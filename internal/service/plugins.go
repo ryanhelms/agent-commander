@@ -90,7 +90,7 @@ type PluginGrant struct {
 	Version  int             `json:"version"`
 	Settings json.RawMessage `json:"settings,omitempty"`
 	// Active is false when the running service has not loaded this grant as
-	// written, because it was added or changed after the service started.
+	// written or does not register the requested version.
 	Active bool `json:"active"`
 }
 
@@ -159,7 +159,7 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 			for _, g := range byTool[t.ID] {
 				key := grantKey(g)
 				seen[key] = true
-				active := view.Loaded && p.loadedGrants[key] == grantValue(g)
+				active := view.Loaded && t.Version == g.Version && p.loadedGrants[key] == grantValue(g)
 				restart = restart || !active
 				tool.Grants = append(tool.Grants, PluginGrant{Project: g.Project, Version: g.Version, Settings: g.Settings, Active: active})
 			}

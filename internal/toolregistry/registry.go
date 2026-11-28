@@ -81,18 +81,22 @@ type toolGrant struct {
 	Settings json.RawMessage `json:"settings,omitempty"`
 }
 
-func (t Registered) bindGrant(raw json.RawMessage) (Registered, error) {
+func parseToolGrant(raw json.RawMessage) (toolGrant, error) {
 	var grant toolGrant
 	if err := json.Unmarshal(raw, &grant.Version); err != nil {
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&grant); err != nil {
-			return Registered{}, errors.New("expected a tool version or an object with version and settings")
+			return toolGrant{}, errors.New("expected a tool version or an object with version and settings")
 		}
 	}
-	if t.tool.Descriptor.Version != grant.Version {
-		return Registered{}, fmt.Errorf("version %d is unavailable", grant.Version)
+	if grant.Version < 1 {
+		return toolGrant{}, errors.New("expected a positive tool version")
 	}
+	return grant, nil
+}
+
+func (t Registered) bindGrant(grant toolGrant) (Registered, error) {
 	if t.tool.Bind == nil {
 		if len(grant.Settings) != 0 {
 			return Registered{}, errors.New("this tool does not accept project settings")
@@ -131,9 +135,16 @@ func (p Project) Lookup(id string, version int) (Registered, bool) {
 }
 
 type Registry struct {
-	projects   map[string]Project
-	registered map[string]Registered
-	companions []Companion
+	projects          map[string]Project
+	registered        map[string]Registered
+	companions        []Companion
+	unavailableGrants []string
+}
+
+// UnavailableGrants lists the tool IDs granted on disk but unavailable in one
+// or more configured projects because this process lacks the requested version.
+func (r *Registry) UnavailableGrants() []string {
+	return slices.Clone(r.unavailableGrants)
 }
 
 // Project authorizes the exact checkout spelling configured by the owner and
@@ -187,6 +198,7 @@ func Load(stateDir string, tools ...Tool) (*Registry, error) {
 		return nil, err
 	}
 	registry := &Registry{projects: make(map[string]Project, len(grants)), registered: registered}
+	unavailable := make(map[string]struct{})
 	for _, grant := range grants {
 		path := filepath.Clean(grant.Path)
 		if !filepath.IsAbs(path) || len(grant.Tools) == 0 {
@@ -205,11 +217,19 @@ func Load(stateDir string, tools ...Tool) (*Registry, error) {
 		}
 		project := Project{Path: resolved, tools: make(map[string]Registered, len(grant.Tools))}
 		for id, raw := range grant.Tools {
-			tool, ok := registered[id]
-			if !ok {
-				return nil, fmt.Errorf("scoped tool %q is unavailable", id)
+			if len(id) > 64 || !toolID.MatchString(id) {
+				return nil, fmt.Errorf("invalid scoped tool ID %q", id)
 			}
-			bound, err := tool.bindGrant(raw)
+			config, err := parseToolGrant(raw)
+			if err != nil {
+				return nil, fmt.Errorf("grant scoped tool %q to %q: %w", id, path, err)
+			}
+			tool, ok := registered[id]
+			if !ok || tool.tool.Descriptor.Version != config.Version {
+				unavailable[id] = struct{}{}
+				continue
+			}
+			bound, err := tool.bindGrant(config)
 			if err != nil {
 				return nil, fmt.Errorf("grant scoped tool %q to %q: %w", id, path, err)
 			}
@@ -217,6 +237,7 @@ func Load(stateDir string, tools ...Tool) (*Registry, error) {
 		}
 		registry.projects[path] = project
 	}
+	registry.unavailableGrants = slices.Sorted(maps.Keys(unavailable))
 	return registry, nil
 }
 

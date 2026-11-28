@@ -1,10 +1,13 @@
 package toolregistry
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -48,8 +51,7 @@ func TestRegistryRequiresPrivateGrantForRegisteredVersion(t *testing.T) {
 		mode    os.FileMode
 		tools   []Tool
 	}{
-		{"wrong version", 2, 0600, []Tool{tool}},
-		{"unknown registration", 1, 0600, nil},
+		{"invalid version", 0, 0600, []Tool{tool}},
 		{"duplicate registration", 1, 0600, []Tool{tool, tool}},
 		{"public file", 1, 0644, []Tool{tool}},
 	} {
@@ -60,6 +62,82 @@ func TestRegistryRequiresPrivateGrantForRegisteredVersion(t *testing.T) {
 				t.Fatal("expected invalid tool configuration to fail closed")
 			}
 		})
+	}
+}
+
+func TestUnavailableGrantIsInactiveUntilItsVersionReturns(t *testing.T) {
+	state, project, otherProject := t.TempDir(), t.TempDir(), t.TempDir()
+	path := filepath.Join(state, "tool-grants.json")
+	body := []byte(fmt.Sprintf(`{"projects":[{"path":%q,"tools":{"fixture.read":1,"adag.mqtt.list_topics":{"version":2,"settings":{"topics":["lab/#"]}}}},{"path":%q,"tools":{"adag.mqtt.list_topics":2}}]}`, project, otherProject))
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	mqtt := fixtureTool()
+	mqtt.Descriptor.ID, mqtt.Descriptor.Version = "adag.mqtt.list_topics", 2
+	handler := mqtt.Run
+	mqtt.Run = nil
+	mqtt.Bind = func(json.RawMessage) (Handler, error) { return handler, nil }
+	olderMQTT := mqtt
+	olderMQTT.Descriptor.Version = 1
+	for _, phase := range []struct {
+		name      string
+		tools     []Tool
+		available bool
+	}{
+		{"supported", []Tool{fixtureTool(), mqtt}, true},
+		{"missing", []Tool{fixtureTool()}, false},
+		{"different version", []Tool{fixtureTool(), olderMQTT}, false},
+		{"supported again", []Tool{fixtureTool(), mqtt}, true},
+	} {
+		t.Run(phase.name, func(t *testing.T) {
+			registry, err := Load(state, phase.tools...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, ok := registry.Project(project).Lookup(mqtt.Descriptor.ID, 2)
+			if ok != phase.available {
+				t.Fatalf("granted version available = %t, want %t", ok, phase.available)
+			}
+			if _, ok := registry.Project(project).Lookup(mqtt.Descriptor.ID, 1); ok {
+				t.Fatal("an ungranted version inherited access")
+			}
+			if _, ok := registry.Project(project).Lookup("fixture.read", 1); !ok {
+				t.Fatal("an independent tool lost access")
+			}
+			if _, ok := registry.Project(otherProject).Lookup("fixture.read", 1); ok {
+				t.Fatal("another project inherited a scoped grant")
+			}
+			var want []string
+			if !phase.available {
+				want = []string{mqtt.Descriptor.ID}
+			}
+			if got := registry.UnavailableGrants(); !slices.Equal(got, want) {
+				t.Fatalf("unavailable grants = %v, want %v", got, want)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(got, body) {
+				t.Fatalf("the configured grant file changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestMissingRegistrationCannotHideMalformedGrant(t *testing.T) {
+	project := t.TempDir()
+	for _, tc := range []struct{ id, grant string }{
+		{"invalid id", "1"},
+		{"fixture.read", "null"},
+		{"fixture.read", "-1"},
+		{"fixture.read", `{"version":1,"unsupported":true}`},
+	} {
+		state := t.TempDir()
+		body := fmt.Sprintf(`{"projects":[{"path":%q,"tools":{%q:%s}}]}`, project, tc.id, tc.grant)
+		if err := os.WriteFile(filepath.Join(state, "tool-grants.json"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(state); err == nil {
+			t.Fatalf("invalid grant %v skipped without an error", tc)
+		}
 	}
 }
 
