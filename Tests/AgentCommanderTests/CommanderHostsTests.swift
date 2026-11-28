@@ -447,6 +447,27 @@ private final class RecordingSocket: @unchecked Sendable {
         #expect(CommanderHostDetail.note(for: host(.disconnected, inUse: true)) == "Waiting for SSH. The host keeps its workers running.")
         #expect(CommanderHostDetail.noteHelp(for: host(.disconnected, inUse: true))?.contains("holds their questions") == true)
         #expect(CommanderHostDetail.noteHelp(for: host(.connected, inUse: true)) == nil)
+    }
+
+    /// A failed or dropped host reads as two sentences that name the footer's one action, with
+    /// agentctl's own words kept apart as output.
+    @Test func aHostThatFailedSaysWhatHappenedAndTheOneThingToDo() throws {
+        func host(_ state: CommanderHostEntry.State, detail: String? = "ssh: exit status 255") -> CommanderHostEntry {
+            CommanderHostEntry(id: "h", destination: "h", name: "acx-headless", kind: "Headless host", typeLabel: "Headless host",
+                               symbol: "server.rack", state: state, isInUse: false, detail: detail)
+        }
+        let failed = try #require(CommanderHostDetail.recovery(for: host(.failed)))
+        #expect(failed.problem == "Agent Commander couldn’t connect to acx-headless.")
+        #expect(failed.next.contains("Try again") && failed.output == "ssh: exit status 255" && failed.tone == .failure)
+        let dropped = try #require(CommanderHostDetail.recovery(for: host(.disconnected)))
+        #expect(dropped.next.contains("Disconnect") && !dropped.next.contains("Try again") && dropped.tone == .attention)
+        // Each is two sentences: one full stop in each part.
+        for recovery in [failed, dropped] {
+            #expect(recovery.problem.filter { $0 == "." }.count == 1 && recovery.next.filter { $0 == "." }.count == 1)
+        }
+        #expect(CommanderHostDetail.recovery(for: host(.failed, detail: nil)) == nil)
+        #expect(CommanderHostDetail.recovery(for: host(.connected)) == nil)
+        #expect(CommanderHostDetail.recovery(for: host(.connecting)) == nil)
 
         // The Hosts row's figure is a name and gives way; a tally never does.
         #expect(CommanderPlace(id: "hosts", title: "Hosts", mark: .symbol("desktopcomputer"), figure: "acx-headless").figureIsName)
@@ -482,6 +503,10 @@ private final class RecordingSocket: @unchecked Sendable {
                     CommanderHostDetail(entry: failed[1]) { _ in }
                 }.padding(32).frame(maxHeight: .infinity, alignment: .top),
                 "commander-hosts-failed", theme: theme, to: folder)
+            try await ThemeRenderTests.write(
+                CommanderHostsPage(hosts: CommanderHostsContext(entries: failed,
+                                                                listError: "agentctl host list: exit status 1: hosts.json: unexpected end of JSON input")),
+                "commander-hosts-list-error", theme: theme, to: folder)
             // The states the inspector and the Hosts row must fit: a dropped host beside
             // Disconnect, and the row with a short and a long host in use.
             func row(_ figure: String) -> some View {

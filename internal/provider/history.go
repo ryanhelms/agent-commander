@@ -245,7 +245,15 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 					event.Text += " · " + reason
 				}
 			case obs.GetGap() != nil:
-				event.Kind, event.Text = "output", obs.GetGap().Reason
+				// A history gap can report missing data without identifying an
+				// original record. Preserve its kind and reason without advertising
+				// an exact source link to a record that may not exist.
+				appendEvent(service.ConsoleEvent{
+					Kind: "output",
+					Text: obs.GetGap().GetReason(),
+					ACP:  acpprocessor.Reference("provider", "", "agentacp.gap", ""),
+				})
+				continue
 			case typedObservation(obs):
 				event = acpExtensionEvent(obs, "provider")
 				typedTail = obs.GetSourceCursor() == ""

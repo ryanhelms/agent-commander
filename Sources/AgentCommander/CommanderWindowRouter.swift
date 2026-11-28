@@ -41,6 +41,11 @@ struct CommanderOpenRequest: Equatable, Sendable {
         /// A request of the Needs you inbox, by its inbox ID, opened in its review. It needs no
         /// server and is never checked against a catalog: the page reads it from the live lists.
         case needsYou(request: String)
+        /// A resource a friend offers, by its ID, opened in Directory's detail.
+        case offer(resource: String)
+        /// One of your resources, by its ID, opened in Shared's detail, with one of its grants
+        /// marked when a grant ID is named. A grant is only marked: a link never opens its Revoke.
+        case shared(resource: String, grant: String? = nil)
     }
 
     var place: String
@@ -87,8 +92,12 @@ extension CommanderOpenRequest {
     /// The items whose page looks for a linked target itself. A link to one keeps its item on a
     /// cold start. Every other linked item is checked against the catalog, as a tray request is.
     static func pageAwaits(_ item: Item) -> Bool {
-        if case .approval = item { return true }
-        return false
+        switch item {
+        case .approval, .offer, .shared, .handoff, .thread, .fanout: return true
+        case .audit(let resource): return !resource.isEmpty
+        // A review lands on the wall, which can't look for one: it stays checked.
+        default: return false
+        }
     }
 
     /// The place and item this request opens, given what exists. An item that is unknown, or has
@@ -308,7 +317,8 @@ extension CommanderOpenCatalog {
             case .remoteWorker(let resource):
                 return CommanderOpenDestination.remoteWorker(resource, on: server, among: share.remoteWorkers) != nil
             case .review(let request): return share.live.review(request, on: server) != nil
-            case .thread, .audit, .reputation, .server, .needsYou: return true
+            // Directory and Shared read the resource from their live lists, and say when nothing lists it.
+            case .thread, .audit, .reputation, .server, .needsYou, .offer, .shared: return true
             }
         }
     }
@@ -341,6 +351,9 @@ extension CommanderOpenDestination {
             return
         }
         guard let item, let server else { return }
+        // A linked hand-off, thread, fan-out or audit log is looked for by its page
+        // (NetworkWorkReview.swift). It returns false for any other page's item.
+        if isAwaited, NetworkWorkReviewStore.launch.open(linked: item, on: server) { return }
         let network = LiveNetworkIntents(model: model, state: ui.networkPages, go: { ui.shellPlace = $0 })
         let teams = ui.teamsPages.pages
         switch item {
@@ -364,6 +377,12 @@ extension CommanderOpenDestination {
         case .remoteWorker(let resource): Self.zoom(ui, toRemoteWorker: resource, on: server, among: model.share.remoteWorkers)
         // The wall has no review view of its own: its review row opens the review on Hand-offs.
         case .review(let request): network.openWork(.review, request: request, on: server)
+        case .offer(let resource):
+            let target = NetworkSharingTarget(kind: .offer, server: server, resource: resource)
+            if isAwaited { ui.networkPages.open(linked: target) } else { ui.networkPages.selection.openSharing(target) }
+        case .shared(let resource, let grant):
+            let target = NetworkSharingTarget(kind: .shared, server: server, resource: resource, grant: grant)
+            if isAwaited { ui.networkPages.open(linked: target) } else { ui.networkPages.selection.openSharing(target) }
         // Shown above: it has no server.
         case .needsYou: break
         }

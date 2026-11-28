@@ -7,6 +7,7 @@ import Foundation
 //
 //   agentcommander://<mode>/<place>?server=<id>&<item key>=<id>[&<declared key>=<value>]
 //   agentcommander://network/approvals?server=srv-studio&approval=ap-2
+//   agentcommander://network/shared?server=srv-studio&resource=res-1&mark=gr-4
 //
 // A link only navigates. No destination declares a key for a credential, a token, a permission, a
 // decision or an answer, so an address that carries one is rejected as an unknown key. The codec
@@ -57,6 +58,25 @@ enum CommanderLinkCodec {
         Destination(mode: "network", segment: "handoffs", place: NetworkPlace.handoffs, key: "handoff",
                     item: { $0["handoff"].map { .handoff(request: $0) } },
                     values: { if case .handoff(let id) = $0 { ["handoff": id] } else { nil } }),
+        Destination(mode: "network", segment: "threads", place: NetworkPlace.threads, key: "thread",
+                    item: { $0["thread"].map { .thread(request: $0, title: "") } },
+                    values: { if case .thread(let id, _) = $0 { ["thread": id] } else { nil } }),
+        // A resource a friend offers, opened in Directory's detail.
+        Destination(mode: "network", segment: "directory", place: NetworkPlace.directory, key: "resource",
+                    item: { $0["resource"].map { .offer(resource: $0) } },
+                    values: { if case .offer(let id) = $0 { ["resource": id] } else { nil } }),
+        // One of your resources on Shared, with one of its grants marked when named. The grant's
+        // ID is under `mark`, the row it marks: no key is named for an authority, and none asks
+        // for a Revoke.
+        Destination(mode: "network", segment: "shared", place: NetworkPlace.shared, key: "resource",
+                    optional: ["mark"],
+                    item: { values in values["resource"].map { .shared(resource: $0, grant: values["mark"]) } },
+                    values: {
+                        guard case .shared(let id, let grant) = $0 else { return nil }
+                        var values = ["resource": id]
+                        values["mark"] = grant
+                        return values
+                    }),
         Destination(mode: "network", segment: "fanout", place: NetworkPlace.fanout, key: "fanout",
                     item: { $0["fanout"].map { .fanout(request: $0) } },
                     values: { if case .fanout(let id) = $0 { ["fanout": id] } else { nil } }),

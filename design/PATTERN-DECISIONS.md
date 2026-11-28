@@ -69,6 +69,8 @@ The ACP Adapter uses a Content-Based Router keyed by the upstream `sessionUpdate
 
 The selected worker's private source uses a separate Publish-Subscribe feed with the same cursor epochs as paged live history. Subscribers receive bounded pages and can resume from the last delivered page. The bundled SDK retains evicted control evidence independently of ordinary output, so a known text gap can recover while an uncertain permission or turn outcome closes the affected control path.
 
+The history adapter keeps the SDK's typed gap and its reason in the activity projection. A historical gap carries no record cursor because the missing observation cannot be opened. Ordinary output with the same words remains ordinary output.
+
 The local cockpit feed uses a GoF Adapter and EIP Message Translator to project retained provider events as AG-UI messages. A Publish-Subscribe Channel signals committed workspace changes over the private socket. Each subscription starts with a current snapshot and sends ordered state patches. Reconnection replaces the projection with a fresh snapshot. Reply commands keep their existing Request-Reply path and Correlation Identifier.
 
 A local ACP broker can own one adapter process for multiple tmux runners. An owner-issued, single-use launch ticket binds each runner to its exact session setup. The broker shares only compatible executable pins, checkouts, policies, credential profiles, and wire versions. It routes messages by native session identity and keeps bounded output queues per runner. Explicit prewarming uses the same broker with a separate process scope for each worker. Qualification measures the added forwarding cost as well as shared process memory.
@@ -352,6 +354,8 @@ The request also says where it lands, in words. `CommanderOpenRequest.landingCru
 The macOS URL handler is an Adapter for the same window-opening Command. `NeedsYouRequestLink` translates `agentcommander://needs-you?request=…` to a request ID. It carries only the ID. The inbox resolves it against its live projection, including results that arrive after the window opens. Opening a link only selects a row. Any answer still passes through the same request owner and service checks as an answer opened from the inbox.
 
 `CommanderLinkCodec` also adapts an exact server and item address to `CommanderOpenRequest`. Each destination declares its own keys, and an unknown key invalidates the address. The codec has no authority to read or act on a record. The receiving page resolves the item against its current list before presenting it.
+
+The network's Hand-offs, Threads, Audit and Fan-out pages reuse the review template and add no pattern. The window's route stays the one selection. `NetworkWorkReviewStore` is presentation state for this launch, as `NewRunDraftStore` is: each item's mode, each page's return row and a linked target still awaited. A link only names the target. `CommanderOpenRequest.pageAwaits` keeps a linked hand-off, thread, fan-out or audited resource whatever the catalog lists, and `CommanderOpenDestination.show` hands it to the store. The page opens it through its own `NetworkPagesActions` open once the live lists hold it. A target that is never listed reads "Not found", and nothing is read for it. A review stays catalog-checked, because it lands on the wall. Status: implemented. Source: `NetworkWorkReview.swift`, `NetworkPagesWork.swift`, `CommanderWindowRouter.swift`. Tests: `NetworkWorkReviewTests`.
 
 ## Agent transcript presentation
 

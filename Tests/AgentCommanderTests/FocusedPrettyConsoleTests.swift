@@ -47,13 +47,11 @@ private func request(question: String, choices: [QuestionChoice]) -> RequestPres
     #expect(request(question: formatted, choices: []).promptWithoutChoiceList == formatted)
 }
 
-@Test func prettyReviewAppliesOnlyToPrettyWithABoundSession() {
+@Test func prettyReviewAppliesOnlyWithABoundSession() {
     let session = NativeSession(harnessInstance: "claude-acp", sessionID: "s-1")
-    #expect(PrettyACPScope.applies(mode: .pretty, session: session))
-    #expect(!PrettyACPScope.applies(mode: .console, session: session))
-    #expect(!PrettyACPScope.applies(mode: .terminal, session: session))
-    #expect(!PrettyACPScope.applies(mode: .pretty, session: nil))
-    #expect(!PrettyACPScope.applies(mode: .pretty, session: NativeSession(harnessInstance: "x", sessionID: "")))
+    #expect(PrettyACPScope.applies(session: session))
+    #expect(!PrettyACPScope.applies(session: nil))
+    #expect(!PrettyACPScope.applies(session: NativeSession(harnessInstance: "x", sessionID: "")))
 }
 
 @Test func harnessChipNamesClaudeCLIOnlyForItsExactBinding() {

@@ -2,11 +2,13 @@ import AppKit
 import SwiftUI
 
 // ATOMIC LEVEL: Organisms.
-// Distinct regions of the cockpit, each composed from molecules, atoms and the shared TerminalWell.
+// Distinct regions of the cockpit, each composed from molecules, atoms and the Pretty console.
 // Organisms receive presentation values and emit targeted actions. They hold no API access.
 //
 //   WorkerTile          = ConsoleTitleBar (ConsoleOptionsControl) + Pretty console + TerminalStatusLine
 //                         + InputOwnership
+//                         (+ the linked request block inside the Pretty console of a bound worker on
+//                            the wall, read-only, with the tile's own request route)
 //                         (+ RequestPrompt in the focused variant of a worker without a provider session)
 //                         (+ ProviderAvailabilityNotice row while a bound Claude adapter has exited or
 //                            is being checked after a restart)
@@ -18,8 +20,8 @@ import SwiftUI
 //                         (+ ProviderSessionPanel popover from the action list for a bound worker:
 //                            status, capabilities, discovery and explicit reattach; the
 //                            CoordinatorConsole opens the same panel from its options menu)
-//                         (+ FollowUpContextMenu and FollowUpContextChip in the focused follow-up's
-//                            TerminalComposer when the session accepts file links or snapshots)
+//                         (+ PrettyComposer as the focused follow-up, with FollowUpContextMenu and
+//                            FollowUpContextChip when the session accepts file links or snapshots)
 //                         (+ ElicitationPanel popover from the action list for a bound worker: the
 //                            agent's form and URL requests with accept, decline and cancel)
 //                         (identityOnly: the title bar and the status line alone, for the parent
@@ -28,16 +30,19 @@ import SwiftUI
 //   WorkerWall          = WorkerTile rows + NestedWorkerGroup
 //   CoordinatorConsole  = ConsoleTitleBar (CoordinatorAssignmentButton, ConsoleOptionsControl)
 //                         + Pretty console + AttentionNotice + TerminalStatusLine
+//                         (+ the linked request block for the coordinator's own waiting request,
+//                            in place of that request's AttentionNotice, when it is bound)
 //                         (+ TerminalComposer as the footer line: the owner's follow-up to a
 //                            recovered coordinator the owner controls, else the preview's message)
 //   AttentionStack      = request controls + ConsoleTitleBar + Pretty console + RequestPrompt
 //                         + TerminalStatusLine (the PiP)
 //
 // Every console is Pretty; there is no display choice and no other renderer. An ACP-bound worker
-// draws PrettyACPConsole: regular with the request form on the focused WorkerTile; compact with
-// no form on a wall tile; regular with no form on CoordinatorConsole, whose AttentionNotices
-// still open each request; pip with the request form in AttentionStack, in place of
-// RequestPrompt. A worker without a provider session draws ConsoleScrollback at the same
+// draws PrettyACPConsole: regular with the request form on the focused WorkerTile; compact on a
+// wall tile and regular on CoordinatorConsole, each with the same block read-only and linked to
+// where the request is answered; pip with the request form in AttentionStack, in place of
+// RequestPrompt. The coordinator's AttentionNotices still open every other waiting request. A
+// request has one form. A worker without a provider session draws ConsoleScrollback at the same
 // densities: its transcript, its unformatted output, or what it is doing before it has any.
 //   RunHeader           = Breadcrumb + StatusLabel + run actions
 //   NavigationRail      = BrandMark + NavigationRow
@@ -76,7 +81,7 @@ struct WorkerTileActions {
 }
 
 /// One worker. The wall and the focused (zoomed) view are variants of this single type, so identity,
-/// status, terminal output, actions and input ownership cannot drift apart between surfaces.
+/// status, conversation, actions and input ownership cannot drift apart between surfaces.
 struct WorkerTile: View {
     enum Variant { case wall, focused }
 
@@ -105,7 +110,7 @@ struct WorkerTile: View {
     /// The provider session when this console shows `PrettyACPConsole`: an ACP-bound worker, in
     /// either variant. Nil for a worker without one, which draws `ConsoleScrollback`.
     private var prettySession: NativeSession? {
-        guard PrettyACPScope.applies(mode: .pretty, session: worker.session) else { return nil }
+        guard PrettyACPScope.applies(session: worker.session) else { return nil }
         return worker.session
     }
 
@@ -172,12 +177,21 @@ struct WorkerTile: View {
         }
     }
 
+    /// The request this tile draws as the linked block: the worker's own, only where the tile
+    /// has a route to where it is answered. That route already opens it by exact ID.
+    static func linkedRequest(_ request: RequestPresentation?, hasRoute: Bool) -> RequestPresentation? {
+        hasRoute ? request : nil
+    }
+
     /// Wall density: the compact Pretty console fills the tile. Its request is answered in the
-    /// PiP or the focused worker.
+    /// PiP or the focused worker; the tile draws it read-only, with its own route.
     @ViewBuilder private var well: some View {
         if let session = prettySession {
             // The tile's own Reply to request action routes the worker's request by exact ID.
-            PrettyACPConsole(worker: worker, session: session, density: .compact,
+            // The block, the footer's view request and the action list all use that one route.
+            PrettyACPConsole(worker: worker, session: session,
+                             linkedRequest: Self.linkedRequest(worker.request, hasRoute: actions.openRequest != nil),
+                             openLinkedRequest: actions.openRequest, density: .compact,
                              stories: actions.openRequest.map { open in
                                  ActivityStoryContext.opens(worker.request.map { [$0] } ?? []) { _ in open() }
                              })
@@ -819,7 +833,7 @@ extension Array {
 
 // MARK: - CoordinatorConsole
 
-/// The coordinator in the stationary left pane: who it is, its live terminal output and any
+/// The coordinator in the stationary left pane: who it is, its Pretty conversation and any
 /// request waiting inside the run. The assignment the developer gave this run stays out of the
 /// scrollback; the title bar's assignment button opens it in a sheet.
 struct CoordinatorConsole: View {
@@ -843,7 +857,7 @@ struct CoordinatorConsole: View {
 
     /// The coordinator's provider session when it has one. Nil draws `ConsoleScrollback`.
     private var prettySession: NativeSession? {
-        guard PrettyACPScope.applies(mode: .pretty, session: coordinator.session) else { return nil }
+        guard PrettyACPScope.applies(session: coordinator.session) else { return nil }
         return coordinator.session
     }
 
@@ -915,26 +929,44 @@ struct CoordinatorConsole: View {
                             + (coordinator.hostIsReconnecting ? ", host reconnecting" : ""))
     }
 
-    /// An ACP-bound coordinator: the structured console at the
-    /// console's own inset, then the error and the waiting-request notices. Each notice opens its
-    /// request where it is answered; the coordinator holds no reply form.
+    /// The coordinator's own waiting request, found by exact ID among the requests this console
+    /// already routes. Nil when it has none, or when the console has no route for it.
+    static func linkedRequest(own: RequestPresentation?, awaiting: [RequestPresentation]) -> RequestPresentation? {
+        guard let own else { return nil }
+        return awaiting.first { $0.id == own.id }
+    }
+
+    /// The waiting requests that keep a notice: every one the linked block does not draw.
+    static func notices(awaiting: [RequestPresentation], linked: RequestPresentation?) -> [RequestPresentation] {
+        guard let linked else { return awaiting }
+        return awaiting.filter { $0.id != linked.id }
+    }
+
+    /// An ACP-bound coordinator: the structured console at the console's own inset, with the
+    /// coordinator's own waiting request as the linked block, then the error and a notice for
+    /// every other waiting request. The block and each notice open their request where it is
+    /// answered; the coordinator holds no reply form.
     private func prettyScrollback(session: NativeSession) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Stories open each waiting request through the same route as its notice below.
-            PrettyACPConsole(worker: coordinator, session: session, density: .regular, inset: 17,
+        let linked = Self.linkedRequest(own: coordinator.request, awaiting: awaiting)
+        let notices = Self.notices(awaiting: awaiting, linked: linked)
+        return VStack(alignment: .leading, spacing: 0) {
+            // Stories open each waiting request through the same route as its block or notice.
+            PrettyACPConsole(worker: coordinator, session: session,
+                             linkedRequest: linked, openLinkedRequest: linked.map { request in { openRequest(request) } },
+                             density: .regular, inset: 17,
                              stories: .opens(awaiting) { request in openRequest(request) })
             VStack(alignment: .leading, spacing: 8) {
                 if let error = coordinator.error, !error.isEmpty {
                     ConsoleNotice(text: error, state: coordinator.state)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(awaiting) { request in
+                ForEach(notices) { request in
                     AttentionNotice(request: request, detail: detail(for: request)) { openRequest(request) }
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 17)
-            .padding(.vertical, (coordinator.error?.isEmpty == false || !awaiting.isEmpty) ? 8 : 0)
+            .padding(.vertical, (coordinator.error?.isEmpty == false || !notices.isEmpty) ? 8 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Term.background)
@@ -972,7 +1004,7 @@ struct AttentionStack: View {
     /// The asking worker's session when the PiP shows `PrettyACPConsole`: an ACP-bound session,
     /// as on that worker's tile. Nil draws `ConsoleScrollback`.
     private var prettySession: NativeSession? {
-        guard PrettyACPScope.applies(mode: .pretty, session: current.workerSession) else { return nil }
+        guard PrettyACPScope.applies(session: current.workerSession) else { return nil }
         return current.workerSession
     }
 

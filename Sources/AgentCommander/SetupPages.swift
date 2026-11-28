@@ -157,6 +157,63 @@ struct ConnectionTimeline: View {
     }
 }
 
+// MARK: - Recovery
+
+/// A setup step that failed, in two sentences: what happened, then the one thing to do about it.
+/// `output` is what the tool itself printed (agentctl, a harness's command), kept as it was sent.
+struct SetupRecovery: Equatable {
+    let problem: String
+    /// Names the one action that retries: a button in the same region, or the page's Refresh.
+    let next: String
+    var output: String? = nil
+    var tone: Tone = .failure
+
+    /// What VoiceOver reads for the two sentences.
+    var spoken: String { "\(problem) \(next)" }
+
+    /// A message of ours is a lead sentence, then the tool's own reason ("Couldn’t start the
+    /// sign-in. No such session."). The lead stays a sentence; the rest is output.
+    static func split(_ message: String) -> (lead: String, rest: String?) {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let end = text.range(of: ". ") else { return (text, nil) }
+        let rest = text[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return (String(text[..<end.lowerBound]) + ".", rest.isEmpty ? nil : rest)
+    }
+}
+
+/// A recovery in place (molecule): a 2 pt rule in the state's ink, the two sentences, then the
+/// tool's output in the output well, which keeps its own height and scroll. It holds no button:
+/// the region it sits in has the one action the second sentence names.
+struct RecoveryNote: View {
+    let recovery: SetupRecovery
+    /// The most output lines shown before the well scrolls.
+    var outputLines = 6
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            Rectangle().fill(.theme(recovery.tone.role)).frame(width: theme.line.selectedMarker > 0 ? theme.line.selectedMarker : 2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Space.s) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(recovery.problem).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
+                    Text(recovery.next).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityLabel(recovery.spoken)
+                if let output = recovery.output, !output.isEmpty {
+                    MultiplayerOutputWell(text: output, lines: outputLines)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 // MARK: - Connect a workspace
 
 struct SetupHost: Identifiable, Equatable {
@@ -1349,6 +1406,21 @@ struct OperationDetailPage: View {
 
 // MARK: - Preferences
 
+/// A section of the Preferences page: the name on its tab and over its heading.
+enum PreferencesSection: String, CaseIterable, Identifiable {
+    case appearance, attention, transcripts
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .appearance: "Appearance"
+        case .attention: "Attention"
+        case .transcripts: "Transcripts"
+        }
+    }
+}
+
 struct PreferencesPage: View {
     let projectName: String
     let retentionOptions: [String]
@@ -1371,6 +1443,15 @@ struct PreferencesPage: View {
     @Environment(\.usesStrongContrast) private var strongContrast
     @State private var recording = true
     @State private var retention: String
+    /// The section last chosen in the section tabs, and how many times one was chosen: each
+    /// choice asks the page to bring that section's heading to the top.
+    @State private var section = PreferencesSection.appearance
+    @State private var jumps = 0
+
+    /// The sections this page stacks, in order. Recording is listed only where it can be set.
+    var sections: [PreferencesSection] {
+        showsRecording ? PreferencesSection.allCases : PreferencesSection.allCases.filter { $0 != .transcripts }
+    }
 
     init(projectName: String, retention: String, retentionOptions: [String], showsSystemAppearance: Bool,
          presentation: AttentionPresentation, choosePresentation: @escaping (AttentionPresentation) -> Void,
@@ -1402,8 +1483,14 @@ struct PreferencesPage: View {
                 }
             }
         } content: {
+            ShellTabBar(tabs: sections.map { ShellTab(id: $0.rawValue, title: $0.title) }, selection: section.rawValue,
+                        label: "Settings sections", identifierPrefix: "settings-section") { id in
+                guard let chosen = PreferencesSection(rawValue: id) else { return }
+                section = chosen
+                jumps += 1
+            }
             if showsSystemAppearance { systemAppearance }
-            heading("Appearance", "Theme", note: "This Mac", symbol: "desktopcomputer")
+            heading(.appearance, "Theme", note: "This Mac", symbol: "desktopcomputer")
             // As many cards across as fit at their least width: three on a wide page, two and one
             // at the default width, one column in a narrow window.
             LazyVGrid(columns: [GridItem(.adaptive(minimum: ThemeChoiceCard.leastWidth), spacing: 14, alignment: .top)],
@@ -1414,7 +1501,7 @@ struct PreferencesPage: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Theme")
-            Label("Consoles, terminals and the pretty view look the same in every theme.", systemImage: "terminal")
+            Label("Agent transcripts look the same in every theme.", systemImage: "terminal")
                 .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
             if ThemeChoice.isFixedByLaunchArgument {
                 Label("This run was launched with a theme argument, so the theme stays as it is until the app is opened without it.",
@@ -1422,7 +1509,7 @@ struct PreferencesPage: View {
                     .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
                     .accessibilityIdentifier("theme-fixed-note")
             }
-            heading("Attention", "When a worker needs you", note: "Workspace preference", symbol: "desktopcomputer")
+            heading(.attention, "When a worker needs you", note: "Workspace preference", symbol: "desktopcomputer")
             HStack(alignment: .top, spacing: 14) {
                 ForEach(presentations) { mode in
                     PresentationChoiceCard(mode: mode, isSelected: mode == presentation) { choosePresentation(mode) }
@@ -1434,7 +1521,7 @@ struct PreferencesPage: View {
     }
 
     @ViewBuilder private var recordingSection: some View {
-            heading("Transcripts", "Recording & retention", note: "\(projectName) project", symbol: "folder")
+            heading(.transcripts, "Recording & retention", note: "\(projectName) project", symbol: "folder")
             VStack(spacing: 0) {
                 SettingRow(title: "Record terminal output",
                            detail: "Make timestamped worker output searchable for \(projectName).") {
@@ -1457,10 +1544,10 @@ struct PreferencesPage: View {
                 .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
     }
 
-    private func heading(_ kicker: String, _ title: String, note: String, symbol: String) -> some View {
-        HStack(alignment: .bottom) {
+    @ViewBuilder private func heading(_ part: PreferencesSection, _ title: String, note: String, symbol: String) -> some View {
+        let row = HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: Space.m - 1) {
-                ThemeHeading(text: kicker)
+                ThemeHeading(text: part.title)
                 Text(title).themeType(theme.pageType.sectionTitle).foregroundStyle(.theme(\.color.foreground))
                     .accessibilityAddTraits(.isHeader)
             }
@@ -1468,6 +1555,14 @@ struct PreferencesPage: View {
             Label(note, systemImage: symbol).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
         }
         .padding(.top, 6)
+        .accessibilityIdentifier("settings-heading-\(part.rawValue)")
+        // Only the section just chosen asks to be shown, under a new name each time, so choosing
+        // the same section again brings it back after the page was scrolled away.
+        if part == section, jumps > 0 {
+            row.shellRevealed("settings-\(part.rawValue)-\(jumps)", anchor: .top)
+        } else {
+            row
+        }
     }
 
     private var systemAppearance: some View {

@@ -37,7 +37,7 @@ State values: **develop** (merged, with its PR), **here** (this branch), **not b
 | Coordinator composer (message box, queue, Remove, Stop) | develop (#71) | Real: live Queue, Remove and Stop (#71) |
 | Result wells: search, web, change, media | develop: change (#133), PNG (#126), file (#236) | Real: Claude ACP edit replay, PNG Read, multiline Read |
 | Result well: terminal output | not built | See capability table: no terminal content reaches Commander |
-| Table drill-down: a roster row opens its worker card | not built | Fixture reproduced the gap; the data is in Source. Lives in `ActivityResultViews.swift` |
+| Table drill-down: a roster row opens its worker card | **here**: `RosterDrillDown`, `ResultRosterWorkers` | Unit: [RosterDrillDownTests](../../../Tests/AgentCommanderTests/RosterDrillDownTests.swift), with the `projectStatus` field set (`internal/mcpbridge/server.go`). Native: not yet run |
 | Named ID chips, shown exactly | develop | Fixture and real Commander tool records |
 | Truncation, property by property | develop (#115) | Real: Claude ACP Read at a 1,024-byte limit. Fixture: structured result |
 | ACP plan joined by event identity, with the count-only fallback | develop (#92, #166) | Fixture: negotiated ACP peer, two plans, replacement, removal |
@@ -78,7 +78,8 @@ State values: **develop** (merged, with its PR), **here** (this branch), **not b
 | `subagent_update`, declined child permission | not built | None. The event is the text "Provider child session" with no ID |
 | Session messages | develop (#176) | Fixture |
 | Suggestion chips | not built | None. The event carries a count only |
-| History gap row | not built | None. The text Pretty receives is not verified |
+| History gap row, live | **here**: `HistoryGapMark` | Source only: the service's `output` event with a live reference of kind `agentacp.gap` and one of two fixed sentences (`internal/provider/acp_source.go`, `captureGap`, `showObservationGap`). Unit: [PrettyHistoryGapTests](../../../Tests/AgentCommanderTests/PrettyHistoryGapTests.swift). No Go test asserts that event, and no real session has shown one |
+| History gap row, from provider history | **here**: `HistoryGapMark` | The replayed gap is an `output` event with the provider's reason as its text and a `provider` reference of kind `agentacp.gap` with no cursor (`internal/provider/history.go`, `obs.GetGap()`). It names no original record, so the row links to none. Go: `TestConsoleHistoryPreservesGapWithoutLinkingAnotherRecord`. Unit: [PrettyHistoryGapTests](../../../Tests/AgentCommanderTests/PrettyHistoryGapTests.swift). The same text without the reference stays a plain line. No real session has shown one |
 
 ### Detail lifecycle, from #69
 
@@ -164,5 +165,12 @@ Use a headless fixture service, not the user's live run. Drive a scripted ACP pe
 3. **Elicitation as a request block.** The card must move from its popover into the transcript. `PrettyACPConsole` needs the worker's `ElicitationAccess` from `Organisms.swift` or `CockpitView.swift`.
 4. **Permission option kinds.** Go: keep the option's kind on `service.QuestionChoice`. Swift: decode it in `ServiceClient.swift`. The block then orders by kind and adds the "always" line.
 5. **Service records** for the network submit line, the ACP sub-agent line, the API error line, hook messages, suggestion texts and the gap row.
-6. **Renderers in other files:** roster drill-down (`ActivityResultViews.swift`), and audio, blob and non-PNG images (`ResultImages.swift`, `ReplyAttachments.swift`).
+6. **Renderers in other files:** audio, blob and non-PNG images (`ResultImages.swift`, `ReplyAttachments.swift`). No real session has sent one. The roster drill-down is built.
+8. **History gap reference.** Done for the replayed gap: `internal/provider/history.go` gives it a `provider` reference of kind `agentacp.gap` with no cursor, and `HistoryGapMark` accepts exactly `live` or `provider`. Still open: a Go test that asserts the live event of `showObservationGap`.
+
+## Roster drill-down and gap row: design-pattern precheck
+
+- **Behaviour affected:** what an opened run roster draws, and how a live gap line is drawn and grouped. No command, route, store or subscription.
+- **Decision record read:** [Pretty conversation](../../PATTERN-DECISIONS.md#pretty-conversation) and [Tool details for the Pretty transcript](../../PATTERN-DECISIONS.md#tool-details-for-the-pretty-transcript).
+- **Result:** the drill-down is local view state over the opened record, keyed by the worker's exact ID. The gap is read from its reference alone, as `NoticeMark` reads a notice. Both reuse the existing decisions, so the record needs no edit.
 7. **Real sessions** for every "fixture missing" row, managed Codex first.

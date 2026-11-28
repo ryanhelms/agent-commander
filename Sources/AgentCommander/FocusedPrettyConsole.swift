@@ -25,18 +25,20 @@ import SwiftUI
 //
 // Densities: `.regular` for the focused worker and coordinator, `.compact` for a wall tile,
 // `.pip` for the attention stack. Only a surface that owns a request's reply passes `reply`, so a
-// request has one form: the focused worker or the PiP. A wall tile and the coordinator link to it;
-// a parent that passes `linkedRequest` has them draw the same block, read-only, with that route.
+// request has one form: the focused worker or the PiP. A wall tile and the coordinator link to it:
+// they pass `linkedRequest` and draw the same block, read-only, with their own route. That block
+// takes at most `PrettyRequestLayout.linkedShare` of the console's height, so the tile and the
+// coordinator keep their size and their transcript.
 // Activity lines take their actions from the same parent (`ActivityStoryContext`): Reply or
 // Review approval focuses this surface's one form; Open request uses the tile's or coordinator's
 // existing route. The PiP anchors its request's story from the whole transcript.
-// A console without a session, and Terminal and Console modes, keep `ConsoleScrollback`.
+// A console without a provider session draws `ConsoleScrollback`, which is Pretty as well.
 
 enum PrettyACPScope {
-    /// True for a console in Pretty mode whose worker the service has bound to a provider
-    /// session. Every other console keeps `ConsoleScrollback`.
-    static func applies(mode: ConsoleDisplayMode, session: NativeSession?) -> Bool {
-        guard mode == .pretty, let session else { return false }
+    /// True for a console whose worker the service has bound to a provider session. Every
+    /// other console draws `ConsoleScrollback`.
+    static func applies(session: NativeSession?) -> Bool {
+        guard let session else { return false }
         return !session.sessionID.isEmpty
     }
 }
@@ -232,10 +234,13 @@ struct PrettyACPConsole: View {
     var request: RequestPresentation? = nil
     var reply: ReplyContext? = nil
     /// The request a surface that does not answer it draws as the same block, read-only: a wall
-    /// tile or the coordinator. Nil draws none, as before. Ignored where `reply` is set.
+    /// tile or the coordinator. Nil draws none. Ignored where `reply` is set.
     var linkedRequest: RequestPresentation? = nil
     /// Opens `linkedRequest` where it is answered. Nil leaves the block without an action.
     var openLinkedRequest: (() -> Void)? = nil
+    /// This console's own height while it draws a linked block, in 8 pt steps. The surface sets
+    /// that height, never the content, so the block is sized from it without a layout loop.
+    @State private var linkedConsoleHeight: CGFloat = 0
     var density: PrettyDensity = .regular
     /// Overrides the density's horizontal inset, to line up with a surface's own padding.
     var inset: CGFloat? = nil
@@ -297,13 +302,23 @@ struct PrettyACPConsole: View {
                     .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
                     .fixedSize(horizontal: false, vertical: true)
             } else if let linkedRequest, reply == nil {
-                PrettyRequestForm(request: linkedRequest, context: nil, density: density, open: openLinkedRequest)
+                // Sized from the console's height, so the surface keeps its size and its transcript.
+                PrettyRequestForm(request: linkedRequest, context: nil, density: density, open: openLinkedRequest,
+                                  layout: .linked(density, consoleHeight: linkedConsoleHeight,
+                                                  hasChoices: !linkedRequest.choices.isEmpty))
                     .id(linkedRequest.id)
                     .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: conversationHeight == nil ? .infinity : nil, alignment: .topLeading)
+        // Measured only while a linked block is drawn, so no other console lays out again for it.
+        .background {
+            if linkedRequest != nil, reply == nil {
+                Color.clear
+                    .onGeometryChange(for: CGFloat.self) { ($0.size.height / 8).rounded(.down) * 8 } action: { linkedConsoleHeight = $0 }
+            }
+        }
         .background(Term.background)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Pretty conversation with \(name)")
@@ -347,12 +362,16 @@ struct PrettyACPConsole: View {
 extension PrettyACPConsole {
     /// A worker's console: the focused worker, a wall tile or the coordinator. With `reply`, its
     /// stories focus the worker's one request form; otherwise `stories` names what the parent
-    /// routes (the wall tile's request, the coordinator's waiting requests), or nothing.
+    /// routes (the wall tile's request, the coordinator's waiting requests), or nothing, and
+    /// `linkedRequest` is the request the parent routes with `openLinkedRequest`, drawn read-only.
     init(worker: WorkerPresentation, session: NativeSession, reply: ReplyContext? = nil,
+         linkedRequest: RequestPresentation? = nil, openLinkedRequest: (() -> Void)? = nil,
          density: PrettyDensity = .regular, inset: CGFloat? = nil, stories: ActivityStoryContext? = nil) {
         self.init(consoleID: worker.id, name: worker.name, client: worker.client, state: worker.state,
                   entries: worker.transcript, session: session,
-                  request: reply == nil ? nil : worker.request, reply: reply, density: density, inset: inset,
+                  request: reply == nil ? nil : worker.request, reply: reply,
+                  linkedRequest: reply == nil ? linkedRequest : nil, openLinkedRequest: openLinkedRequest,
+                  density: density, inset: inset,
                   // The open call's approval anchor holds whoever answers: the developer's request,
                   // or the one the worker's owner answers. Only the form and the actions differ.
                   choiceRequestPending: !(worker.anchoringRequest?.choices.isEmpty ?? true),
@@ -518,6 +537,47 @@ struct PrettyRequestLayout: Equatable {
 
     /// Whether the closed text is cut, so the block offers its one disclosure.
     static func isCut(full: CGFloat, shown: CGFloat) -> Bool { full > shown + 1 }
+
+    // MARK: A linked block, sized from its console
+
+    /// The most of its console's height a linked block takes. The transcript keeps the rest.
+    static let linkedShare: CGFloat = 0.6
+
+    /// The block names the request and its route in one row, with no text or choices: a console
+    /// too short to give them a whole line.
+    var isSummary: Bool { closedLines == 0 }
+
+    private init(closedLines: Int, evidenceHeight: CGFloat, choicesHeight: CGFloat) {
+        self.closedLines = closedLines
+        self.evidenceHeight = evidenceHeight
+        self.choicesHeight = choicesHeight
+    }
+
+    /// The limits of a linked block in a console `consoleHeight` tall: a wall tile or the
+    /// coordinator, whose size the block must not change. The text and the choices share what
+    /// `linkedShare` of that height leaves after the block's own frame, never more than the
+    /// role's limits. Opened text scrolls in the room the closed lines had, so opening it does
+    /// not make the block taller. Without room for one whole line of each, the block is its
+    /// summary row.
+    static func linked(_ density: PrettyDensity, consoleHeight: CGFloat, hasChoices: Bool) -> PrettyRequestLayout {
+        let role = PrettyRequestLayout(density)
+        let line = lineHeight(density)
+        let room = consoleHeight * linkedShare - linkedFrame(density)
+        let text = hasChoices ? room / 2 : room
+        guard text >= line else { return PrettyRequestLayout(closedLines: 0, evidenceHeight: 0, choicesHeight: 0) }
+        return PrettyRequestLayout(closedLines: min(role.closedLines, Int(text / line)),
+                                   evidenceHeight: min(role.evidenceHeight, text),
+                                   choicesHeight: hasChoices ? min(role.choicesHeight, room - text) : 0)
+    }
+
+    /// One line of the request's text with its line spacing, as `PrettyRequestText` sets it.
+    static func lineHeight(_ density: PrettyDensity) -> CGFloat {
+        PrettyMetrics(density).bodySize * 1.25 + (density == .regular ? 3 : 1.5)
+    }
+
+    /// What a linked block draws besides its text and choices: its padding inside and out, the
+    /// line that says who asks, the disclosure, a state line, the action and the gaps between.
+    static func linkedFrame(_ density: PrettyDensity) -> CGFloat { density == .regular ? 140 : 100 }
 }
 
 /// A region that takes its content's height up to a limit and scrolls inside itself beyond it.
@@ -617,6 +677,9 @@ struct PrettyRequestForm: View {
     var density: PrettyDensity = .regular
     /// Opens the request where it is answered. Read only without a reply context.
     var open: (() -> Void)? = nil
+    /// The block's limits where they are not the role's own: a linked block sized from its
+    /// console (`PrettyRequestLayout.linked`). Nil takes the role's.
+    var layout: PrettyRequestLayout? = nil
     @State private var isOpen = false
 
     private var isRegular: Bool { density == .regular }
@@ -633,7 +696,7 @@ struct PrettyRequestForm: View {
 
     var body: some View {
         let metrics = PrettyMetrics(density)
-        let layout = PrettyRequestLayout(density)
+        let layout = layout ?? PrettyRequestLayout(density)
         let isSending = context?.sending.contains(request.id) ?? false
         let unavailable = request.replyUnavailableStatement
         let held = request.replyHeldStatement
@@ -643,30 +706,28 @@ struct PrettyRequestForm: View {
         let shape = RoundedRectangle(cornerRadius: metrics.blockRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: isRegular ? 8 : 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: Self.title(for: request))
-                    .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                IDChip(id: request.id, size: metrics.tagSize + 0.5)
-                    .help("Request \(request.id)")
-            }
-            PrettyRequestText(text: request.promptWithoutChoiceList, metrics: metrics, layout: layout, isOpen: $isOpen)
-            if let reason = stateLine(isOnline: isOnline, isSending: isSending, unavailable: unavailable, held: held) {
-                Text(verbatim: reason.text)
-                    .font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(reason.help).accessibilityValue(reason.help)
-            }
-            if let context {
-                if request.choices.isEmpty {
-                    replyField(context, blocked: blocked, isSending: isSending, isFocused: isFocused,
-                               unavailable: unavailable, held: held, metrics: metrics)
-                } else {
-                    choices(context, blocked: blocked, isFocused: isFocused, unavailable: unavailable,
-                            metrics: metrics, layout: layout)
-                }
+            if layout.isSummary {
+                summary(metrics: metrics)
             } else {
-                linked(metrics: metrics, layout: layout)
+                asker(metrics: metrics)
+                PrettyRequestText(text: request.promptWithoutChoiceList, metrics: metrics, layout: layout, isOpen: $isOpen)
+                if let reason = stateLine(isOnline: isOnline, isSending: isSending, unavailable: unavailable, held: held) {
+                    Text(verbatim: reason.text)
+                        .font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(reason.help).accessibilityValue(reason.help)
+                }
+                if let context {
+                    if request.choices.isEmpty {
+                        replyField(context, blocked: blocked, isSending: isSending, isFocused: isFocused,
+                                   unavailable: unavailable, held: held, metrics: metrics)
+                    } else {
+                        choices(context, blocked: blocked, isFocused: isFocused, unavailable: unavailable,
+                                metrics: metrics, layout: layout)
+                    }
+                } else {
+                    linked(metrics: metrics, layout: layout)
+                }
             }
         }
         .padding(.horizontal, isRegular ? 16 : 10).padding(.vertical, isRegular ? 14 : 8)
@@ -675,6 +736,40 @@ struct PrettyRequestForm: View {
         .overlay { shape.strokeBorder(Palette.attention.opacity(isFocused ? 0.8 : 0.45), lineWidth: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Request \(request.shortID) from \(request.workerName)")
+    }
+
+    /// Who asks, and the request's short ID.
+    private func asker(metrics: PrettyMetrics) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(verbatim: Self.title(for: request))
+                .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            IDChip(id: request.id, size: metrics.tagSize + 0.5)
+                .help("Request \(request.id)")
+        }
+    }
+
+    /// The linked block in a console too short for the request's text: who asks, the request's
+    /// ID and the route, in one row. The text is the row's help tag.
+    private func summary(metrics: PrettyMetrics) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(verbatim: Self.title(for: request))
+                .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                .lineLimit(1)
+            IDChip(id: request.id, size: metrics.tagSize + 0.5)
+                .help("Request \(request.id)")
+            Spacer(minLength: 4)
+            if let open { openButton(open, metrics: metrics) }
+        }
+        .help(request.promptWithoutChoiceList)
+    }
+
+    private func openButton(_ open: @escaping () -> Void, metrics: PrettyMetrics) -> some View {
+        Button(Self.openTitle(for: request), action: open)
+            .buttonStyle(PrettyFormButtonStyle(isPrimary: true, metrics: metrics))
+            .fixedSize()
+            .help("Opens request \(request.shortID) where it is answered")
+            .accessibilityLabel("\(Self.openTitle(for: request)) \(request.shortID) from \(request.workerName)")
     }
 
     /// Why input is disabled or held, in one line. Nil when the form can take input.
@@ -743,12 +838,7 @@ struct PrettyRequestForm: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Choices: " + request.choices.map(\.label).joined(separator: "; "))
         }
-        if let open {
-            Button(Self.openTitle(for: request), action: open)
-                .buttonStyle(PrettyFormButtonStyle(isPrimary: true, metrics: metrics))
-                .help("Opens request \(request.shortID) where it is answered")
-                .accessibilityLabel("\(Self.openTitle(for: request)) \(request.shortID) from \(request.workerName)")
-        }
+        if let open { openButton(open, metrics: metrics) }
     }
 
     /// One full-width button per choice, the first one primary, each label in full. The group is

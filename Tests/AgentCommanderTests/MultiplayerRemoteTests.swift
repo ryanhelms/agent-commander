@@ -351,8 +351,15 @@ import Testing
                 #expect(nodes.contains { $0.role == "AXButton" && $0.label == "Hand over" }, "\(dump)")
                 #expect(nodes.contains { $0.role == "AXButton" && $0.label == "Open Runs in Agent Commander" }, "\(dump)")
             case "watch":
-                let lines = nodes.filter { $0.role == "AXStaticText" && ($0.label + $0.value).contains("Message: ") }
-                #expect(!lines.isEmpty, "\(dump)")
+                // The worker's output is the Pretty transcript: one console, holding its lines.
+                let console = nodes.firstIndex { $0.role == "AXScrollArea" && $0.label.hasPrefix("Output of ") }
+                #expect(console != nil, "\(dump)")
+                if let console {
+                    let depth = nodes[console].depth
+                    let inside = nodes[(console + 1)...].prefix { $0.depth > depth }
+                    #expect(inside.contains { $0.role == "AXStaticText" && !$0.value.isEmpty }, "\(dump)")
+                }
+                #expect(!nodes.contains { ($0.label + $0.value).hasPrefix("Message: ") }, "\(dump)")
             case "review":
                 #expect(nodes.contains { $0.role == "AXButton" && $0.label == "Open Hand-offs in Agent Commander" }, "\(dump)")
                 #expect(!nodes.contains { ($0.label + $0.value).hasPrefix("Important, ") || $0.label == "Post to PR…" }, "\(dump)")

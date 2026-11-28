@@ -158,6 +158,29 @@ enum MultiplayerTheme {
 }
 
 extension Theme {
+    /// The theme the tray is drawn in for the person's choice (DESIGN.md "Quiet theme", rollout
+    /// step 6). The tray keeps the console theme's grid, colours, shapes and behaviour in every
+    /// theme. With Quiet chosen it takes Quiet's type roles and Quiet's control face for button
+    /// labels, and nothing else: control heights, chips, lamps and switches stay console.
+    static func tray(for choice: ThemeID) -> Theme {
+        switch choice {
+        case .console, .blackGlass: .console
+        case .quiet: .quietTray
+        }
+    }
+
+    /// Console with Quiet's type. Built once from the two themes, so it can't drift from either.
+    static let quietTray: Theme = {
+        let console = Theme.console, quiet = Theme.quiet
+        let pageType = PageType(pageTitle: console.pageType.pageTitle, detailTitle: console.pageType.detailTitle,
+                                sectionTitle: console.pageType.sectionTitle, groupTitle: console.pageType.groupTitle,
+                                control: quiet.pageType.control, meta: console.pageType.meta)
+        return Theme(id: console.id, name: console.name, color: console.color, contrast: console.contrast,
+                     material: console.material, surface: console.surface, style: console.style,
+                     radius: console.radius, line: console.line, type: quiet.type, pageType: pageType,
+                     space: console.space, shell: console.shell, wall: console.wall, motion: console.motion)
+    }()
+
     /// The outline of a whole region: the zoom, a group, the panel on its stage.
     var trayTile: RoundedRectangle { RoundedRectangle(cornerRadius: radius.tile, style: .continuous) }
     /// The outline of a field, a notice, a sunken block or joined cells.

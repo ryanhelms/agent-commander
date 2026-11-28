@@ -13,3 +13,15 @@ The primary Agent Commander cockpit was reloaded from the PR #241 worktree with 
 The pending request was still active after both dismissals. The live toolbar exposed no Display mode selector. The coordinator's options contained Inspect Source and Provider Session. The run's test request was answered after verification. No system settings changed.
 
 The running primary build reported `g1ec46c8-dirty`. This verifies the branch build used for the test. The exact final PR head and the rest of the native matrix still require verification.
+
+## Live ACP smoke checks
+
+Separate QA cockpits ran Claude Code 2.1.332 through Claude ACP 0.109.1 and managed Codex through Codex ACP 2.9.0. The isolated services used the existing pinned harness installation and a dedicated test profile for Codex. Both native windows showed the original prompt, provider output, the outstanding request, and Pretty's scoped reply field. I used that field to reply to each request. Both runs finished and the service reported their requests answered. This exercises the transcript and reply workflow for both providers. It does not close the provider capability checklist in the reconciliation.
+
+## Remote Watch
+
+The Watch QA window opened the fixture agent through a cold Directory link. We opened Watch from the beside and full resource details. Both showed the same six shared events as a Pretty transcript with assistant text plus the original status and tool labels. The panel showed that the stream was read-only. Closing Watch restored the same selected resource and presentation. This is fixture coverage of the actual native Watch workflow and its shared transcript renderer.
+
+## Older recorded output
+
+The Recorded History QA window reopened the same completed test run that was visible in the primary `develop` cockpit before the Pretty-only reload. The original transcript contained `SCROLL-QA-001` through `SCROLL-QA-150`. The reopened Pretty transcript exposed all 150 numbered lines in order through accessibility. It offered no Display mode selector.

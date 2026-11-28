@@ -5,8 +5,8 @@ import Foundation
 // MARK: - Shared presentation state
 
 /// How a transcript's entries are folded for a renderer. Every agent console draws Pretty, and no
-/// control, launch argument or environment value selects another display. `.console` remains for
-/// the archived `TranscriptView` fold and its tests; `.terminal` only so an old preview value
+/// control, launch argument or environment value selects another display. `.console` remains as
+/// the reference fold the tests compare Pretty with; `.terminal` only so an old preview value
 /// still parses. Neither is reachable from the app's interface.
 enum ConsoleDisplayMode: String, CaseIterable, Identifiable, Sendable {
     case terminal
@@ -1677,17 +1677,5 @@ struct ConsoleOptionsControl: View {
         .modifier(ConsoleSourcePresentation(source: source))
         // Its own anchor on the same control, so the two panels never share a presenter.
         .background { Color.clear.modifier(ProviderSessionPresentation(access: providerSession)) }
-    }
-}
-
-/// Retired: the toolbar's display selector. It adds nothing to the toolbar. It stays only until
-/// its one call site in `CockpitView` is removed, and goes with it.
-struct ConsoleModeToolbarItem: ToolbarContent {
-    private static let isOffered = false
-
-    @ToolbarContentBuilder var body: some ToolbarContent {
-        if Self.isOffered {
-            ToolbarItem(placement: .automatic) { EmptyView() }
-        }
     }
 }

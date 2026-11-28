@@ -21,7 +21,9 @@ import Testing
 
     /// Hosts the page, runs `open`, and returns how far the page's column was scrolled: the widest
     /// scroll view whose content is taller than it.
-    static func scrolled(_ view: some View, height: CGFloat = window.height, after open: () -> Void) async throws -> CGFloat {
+    ///   inDetail   read the open detail's own scroll view instead of the page's column
+    static func scrolled(_ view: some View, height: CGFloat = window.height, inDetail: Bool = false,
+                         after open: () -> Void) async throws -> CGFloat {
         _ = NSApplication.shared
         let root = view.frame(width: window.width, height: height)
             .environment(\.theme, .console)
@@ -45,6 +47,15 @@ import Testing
         let page = scrollViews(in: host)
             .filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height }
             .max { $0.frame.width < $1.frame.width }
+        if inDetail {
+            // The detail beside the list scrolls itself, and the page hidden under it stays at its
+            // top: the detail is the overflowing scroll view narrower than the page.
+            let widest = scrollViews(in: host).map(\.frame.width).max() ?? 0
+            let detail = scrollViews(in: host)
+                .filter { $0.frame.width < widest && ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height }
+                .max { $0.frame.width < $1.frame.width }
+            return try #require(detail).contentView.bounds.origin.y
+        }
         let found = try #require(page)
         return found.contentView.bounds.origin.y
     }
@@ -64,7 +75,8 @@ import Testing
         let row = try #require(shared)
         state.network.selection.shared = row.id
         let grant = try #require(row.grants.last)
-        let offset = try await Self.scrolled(NetworkRenderTests.shell(.networkShared, state: state), height: 340) {
+        // The resource opens in its detail beside the table, and the detail scrolls to the confirm.
+        let offset = try await Self.scrolled(NetworkRenderTests.shell(.networkShared, state: state), height: 340, inDetail: true) {
             state.network.selection.revoking = "\(row.server)/\(grant.id)"
         }
         #expect(offset > 0)

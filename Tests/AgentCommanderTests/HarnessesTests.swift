@@ -163,6 +163,34 @@ let harnessRenderDirectory = ProcessInfo.processInfo.environment["HARNESS_RENDER
         #expect(ShellPreviewState(scenario: .harnesses).selection == HarnessPlace.installed)
     }
 
+    /// A failure reads as its lead sentence, one sentence naming the action that retries it, and
+    /// the service's or the command's own words as output.
+    @Test func aFailureNamesTheOneActionThatRetriesIt() throws {
+        var signedOut = HarnessFixture.harnesses[0]
+        signedOut.installed = true
+        signedOut.login.available = true
+        signedOut.auth.state = .signedOut
+        let closed = HarnessDetail.recovery(for: "The sign-in terminal closed early. Error: no sessions.", harness: signedOut)
+        #expect(closed == SetupRecovery(problem: "The sign-in terminal closed early.", next: "Choose Sign in to run it again.",
+                                        output: "Error: no sessions."))
+        let refused = HarnessDetail.recovery(for: "Couldn’t start the sign-in. Tmux is not installed. Install it with brew.", harness: signedOut)
+        #expect(refused.problem == "Couldn’t start the sign-in." && refused.output == "Tmux is not installed. Install it with brew.")
+        // A setting and a check are retried where they were made, never through Sign in.
+        #expect(HarnessDetail.recovery(for: "Couldn’t save the setting. Read-only file.", harness: signedOut).next
+                == "Change the setting again to retry.")
+        #expect(HarnessDetail.recovery(for: "Couldn’t check it.", harness: signedOut)
+                == SetupRecovery(problem: "Couldn’t check it.", next: "Choose Refresh to check \(signedOut.name) again."))
+        var missing = signedOut
+        missing.installed = false
+        missing.install.available = true
+        #expect(HarnessDetail.recovery(for: "Couldn’t start the install. No route.", harness: missing).next == "Choose Install to run it again.")
+        // Signed in again since the failure: the inspector has no Sign in button, so the note names Refresh.
+        var signedIn = signedOut
+        signedIn.auth.state = .signedIn
+        #expect(HarnessDetail.recovery(for: "The sign-in terminal closed early. Bye.", harness: signedIn).next.contains("Refresh"))
+        #expect(SetupRecovery.split("One sentence only.").rest == nil && SetupRecovery.split("  No stop ").lead == "No stop")
+    }
+
     @Test(.enabled(if: harnessRenderDirectory != nil)) func drawsTheHarnessPages() async throws {
         let folder = URL(fileURLWithPath: try #require(harnessRenderDirectory), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -181,6 +209,19 @@ let harnessRenderDirectory = ProcessInfo.processInfo.environment["HARNESS_RENDER
         try await ShellRenderTests.write(shell(.harnesses), "fit-1280-harnesses-installed", theme: .console, to: folder,
                                          size: NetworkFitTests.window)
         try await ShellRenderTests.write(shell(.harnesses), "harnesses-installed", theme: .blackGlass, to: folder)
+        try await ShellRenderTests.write(shell(.harnesses), "harnesses-installed", theme: .quiet, to: folder)
+        // A sign-in that closed early: the two sentences, the command's last line in the well, and Sign in.
+        var failed = HarnessFixture.harnesses[2]
+        failed.auth.state = .signedOut
+        for id in ThemeID.allCases {
+            try await ShellRenderTests.write(
+                ThemeCanvas {
+                    HarnessDetail(harness: failed, failure: "The sign-in terminal closed early. Error: device code expired after 15 minutes.",
+                                  actions: HarnessActions())
+                        .frame(width: 420).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                },
+                "harness-sign-in-failed", theme: .named(id), to: folder, size: CGSize(width: 520, height: 760))
+        }
         var missing = HarnessesContext()
         missing.link = .unavailable
         try await ShellRenderTests.write(

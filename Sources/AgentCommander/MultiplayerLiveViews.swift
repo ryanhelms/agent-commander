@@ -4,12 +4,12 @@ import SwiftUI
 // ATOMIC LEVEL: Molecules and organisms for live work (design/COMMANDER-NETWORK-INCREMENT-4.md).
 // They are drawn with the tray's skin (MultiplayerSkin, MultiplayerTheme): hairline grids, corners
 // of two points or less, monospace for data, a lamp and a word for every state. Motion comes only
-// from MultiplayerTheme.Motion: trace lines arrive by sliding in under a fade, a countdown ticks,
-// a live lamp beats, and all of it stands still with Reduce Motion.
+// from MultiplayerTheme.Motion: a countdown ticks, a live lamp beats, and all of it stands still
+// with Reduce Motion. A watched worker's output is the Pretty transcript (MultiplayerTraceConsole).
 //   Atoms:      MultiplayerSignedBadge, MultiplayerHolderBadge, MultiplayerReadOnlyBadge
-//   Molecules:  MultiplayerVerbStrip, MultiplayerTraceRow, MultiplayerCountdown,
-//               MultiplayerHolderRow, MultiplayerFindingRow
-//   Organisms:  MultiplayerControlBand, MultiplayerWatchView, MultiplayerControlPage,
+//   Molecules:  MultiplayerVerbStrip, MultiplayerCountdown, MultiplayerHolderRow, MultiplayerFindingRow
+//   Organisms:  MultiplayerTraceConsole (PrettyConsoleView over MultiplayerTrace.entries),
+//               MultiplayerControlBand, MultiplayerWatchView, MultiplayerControlPage,
 //               MultiplayerReviewComposer, MultiplayerReviewPage, MultiplayerFanoutComposer,
 //               MultiplayerComparePage
 // Each takes values and emits actions; MultiplayerPanel wires them to MultiplayerLiveModel.
@@ -93,51 +93,58 @@ struct MultiplayerReadOnlyBadge: View {
     }
 }
 
-/// One line of a watched worker's output: when, what kind, and the text.
-struct MultiplayerTraceRow: View {
-    let event: MultiplayerWatchEvent
-
-    private var color: Color {
-        switch event.kind {
-        case .message: MultiplayerTheme.foreground
-        case .tool: MultiplayerTheme.focus
-        case .status: MultiplayerTheme.attention
-        }
-    }
-
-    /// "20:14:07", so every line's time is the same width.
+/// A watched worker's output as Pretty entries, so a friend's worker reads like every agent
+/// transcript (DESIGN.md, Pretty transcript). Only the three kinds the remote stream sends are
+/// translated, oldest first, each keyed on its place in the stream:
+///   message  the agent's reply text            -> an assistant turn
+///   tool     a call's title, without a result  -> a "tool" role note, which claims no status
+///   status   a failed call, a turn's end       -> a "status" role note
+/// A tool is never drawn as a Pretty call: the stream says a call started, never that it
+/// finished, and a call without a result reads as running.
+enum MultiplayerTrace {
+    /// "20:14:07", so every time is the same width.
     static func time(_ date: Date?) -> String {
         guard let date else { return "--:--:--" }
         let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
         return String(format: "%02d:%02d:%02d", parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
     }
 
-    @Environment(\.theme) private var theme
+    /// The console's ID: one per watched worker, apart from every local worker's ID.
+    static func consoleID(server: String, resource: String) -> String { "remote:\(server)/\(resource)" }
+
+    static func entries(_ events: [MultiplayerWatchEvent]) -> [TranscriptEntry] {
+        events.map { event in
+            let id = "remote-\(event.id)"
+            switch event.kind {
+            case .message: return TranscriptEntry(id: id, kind: .prose(event.text, fromUser: false))
+            case .tool: return TranscriptEntry(id: id, kind: .other(role: "tool", text: event.text))
+            case .status: return TranscriptEntry(id: id, kind: .other(role: "status", text: event.text))
+            }
+        }
+    }
+}
+
+/// A watched worker's output in Pretty, at the given density and height. The console reads only
+/// the entries it is given: the local service's stores and record actions are kept away from it,
+/// so nothing on this Mac is read or opened for a friend's worker.
+struct MultiplayerTraceConsole: View {
+    let watch: MultiplayerWatchState
+    var density: PrettyDensity = .compact
+    /// The console scrolls inside the page's own scroll view, so it is given a height.
+    var height: CGFloat = 320
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(Self.time(event.at))
-                .font(MultiplayerTheme.fingerprint.monospacedDigit())
-                .foregroundStyle(.inkSecondary)
-            Text(event.tag)
-                .font(MultiplayerTheme.label)
-                .foregroundStyle(color)
-                .frame(width: (theme.type.label.size * 2.5).rounded(.up), alignment: .leading)
-            Text(event.text)
-                .font(event.kind == .message ? .system(size: 12) : MultiplayerTheme.mono.font(in: theme))
-                .foregroundStyle(event.kind == .status ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.foreground))
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 5)
-        .padding(.leading, 8)
-        .overlay(alignment: .leading) { Rectangle().fill(color.opacity(event.kind == .message ? 0.35 : 0.9)).frame(width: 2) }
-        .overlay(alignment: .bottom) { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
-        // One static text per line, so assistive apps get a role with the label.
-        .accessibilityRepresentation {
-            Text("\(event.kindTitle): \(event.text)")
-                .accessibilityValue(event.at.map { $0.formatted(date: .omitted, time: .standard) } ?? "")
-        }
+        PrettyConsoleView(consoleID: MultiplayerTrace.consoleID(server: watch.server, resource: watch.resource),
+                          entries: MultiplayerTrace.entries(watch.events), rawOutput: "", density: density,
+                          horizontalInset: 0)
+            .environment(nil as ToolDetailStore?)
+            .environment(nil as CompactionSummaryStore?)
+            .environment(nil as ReplyAttachmentStore?)
+            .environment(nil as SessionMessageStore?)
+            .environment(\.consoleRecordAccess, nil)
+            .frame(height: height)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Output of \(watch.resource.multiplayerDisplay), \(watch.total) lines")
     }
 }
 
@@ -413,6 +420,9 @@ struct MultiplayerWatchView: View {
     let reply: MultiplayerSentRequest?
     /// False where the view only reads, such as the cockpit's zoom.
     var allowsSuggestion = true
+    /// The trace's Pretty density and height: the tray's compact reading by default.
+    var traceDensity: PrettyDensity = .compact
+    var traceHeight: CGFloat = 320
     let onRetry: () -> Void
 
     private var isLive: Bool { watch.phase == .live }
@@ -452,7 +462,7 @@ struct MultiplayerWatchView: View {
                                spoken: "Worker state, \(stateTitle)"),
             MultiplayerReadout(id: "lines", label: "lines", value: "\(watch.total)",
                                spoken: "\(watch.total) lines read"),
-            MultiplayerReadout(id: "read", label: "last read", value: MultiplayerTraceRow.time(watch.lastAt),
+            MultiplayerReadout(id: "read", label: "last read", value: MultiplayerTrace.time(watch.lastAt),
                                spoken: "Last read at \(watch.lastAt.map { $0.formatted(date: .omitted, time: .standard) } ?? "never")"),
         ])
         .fixedSize(horizontal: false, vertical: true)
@@ -470,12 +480,13 @@ struct MultiplayerWatchView: View {
                     }
                 }
                 phaseNote
-                // Newest first, so a new line arrives where the eye already is.
-                ForEach(watch.events.reversed()) { event in
-                    MultiplayerTraceRow(event: event).multiplayerArriving()
+                // Oldest first, as every Pretty transcript reads; it follows the end while the
+                // reader is there. No line yet draws no console.
+                if !watch.events.isEmpty {
+                    MultiplayerTraceConsole(watch: watch, density: traceDensity, height: traceHeight)
+                        .padding(.top, 6)
                 }
             }
-            .multiplayerStreaming(watch.total)
         }
         if allowsSuggestion, entry?.canSuggest == true {
             MultiplayerBand {

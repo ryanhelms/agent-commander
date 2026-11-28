@@ -7,7 +7,7 @@ import SwiftUI
 //   DataTable             = WeightedRow header + rows of caller-supplied cells
 //   CoordinatorSummary    = run lead + worker tree (built from the production RunContent)
 //   RequestList           = selectable RequestPresentation rows + resolved history
-//   RequestInspector      = WorkerIdentity + question + TerminalWell + LineagePath + RequestReply
+//   RequestInspector      = WorkerIdentity + question + ConsoleScrollback + LineagePath + RequestReply
 //   RuleInspector         = FilterChip clauses that decide a smart view's membership
 //   CheckoutComparison    = DataTable of identity evidence + Callout + explicit decision
 

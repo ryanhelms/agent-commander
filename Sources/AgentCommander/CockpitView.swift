@@ -491,7 +491,6 @@ struct WorkspaceToolbar: ToolbarContent {
         // Flexible space keeps the breadcrumb leading and pins the service indicator to the trailing
         // edge. Without it the native toolbar packs the indicator directly after the breadcrumb.
         ToolbarSpacer(.flexible, placement: .automatic)
-        ConsoleModeToolbarItem()
         if let accessory {
             ToolbarItem(placement: .primaryAction) { accessory }
         }

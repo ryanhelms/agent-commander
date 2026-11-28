@@ -1051,3 +1051,57 @@ enum SecretValues {
         }
     }
 }
+
+/// A run roster's worker rows and the card each row opens (spec section E, "Run roster": "a row
+/// opens its worker card"). A row is tied to its worker by the exact `id` the status projection
+/// sends (`internal/mcpbridge/server.go`, `projectStatus`), never by its name or its place.
+///
+/// Nothing is inferred. A row whose worker has no `id`, an empty one, or one another row shares
+/// opens nothing. The card holds only the fields that worker's own record holds, plus its
+/// parent's name when exactly one row of the same roster has the parent's ID.
+enum RosterDrillDown {
+    /// The card's fields in the order the Worker card shows them. Every other field of the
+    /// record follows, in the order sent.
+    static let cardOrder = ["name", "role", "parent", "parent_id", "state", "task", "host", "client", "connection",
+                            "worktree", "branch", "created_at", "result", "error", "id"]
+    /// The card's labels: the Worker card's own, and the three the roster adds.
+    static let labels = ResultShapeLabels.workerCard.merging(["parent": "Parent", "parent_id": "Parent ID",
+                                                              "id": "Worker ID"]) { $1 }
+
+    /// The exact worker ID of each row, in row order. Nil where the row opens nothing.
+    static func rowIDs(_ workers: [OrderedJSON]) -> [String?] {
+        let ids = workers.map { worker -> String? in
+            guard let id = worker["id"]?.string, !id.isEmpty else { return nil }
+            return id
+        }
+        return ids.map { id in id.flatMap { id in ids.filter { $0 == id }.count == 1 ? id : nil } }
+    }
+
+    /// The row whose worker has exactly `id`, when exactly one row has it.
+    static func row(_ id: String, in workers: [OrderedJSON]) -> Int? {
+        rowIDs(workers).firstIndex { $0 == id }
+    }
+
+    /// The card of the row at `index`: its record's fields, with `shortened` holding the paths
+    /// from the roster's `workers` list. Empty when the row opens nothing.
+    static func card(_ index: Int, in workers: [OrderedJSON], shortened: ShortenedPaths = .none) -> [ResultField] {
+        let ids = rowIDs(workers)
+        guard workers.indices.contains(index), ids[index] != nil else { return [] }
+        let record = workers[index]
+        var rows = ResultField.rows(record, shortened: shortened.under(index))
+        // The parent's name, only from the one row of this roster with exactly the parent's ID.
+        if record["parent"] == nil, let parent = record["parent_id"]?.string, !parent.isEmpty, let at = ids.firstIndex(where: { $0 == parent }),
+           let name = workers[at]["name"]?.string, !name.isEmpty {
+            rows.append(ResultField(key: "parent", value: .string(name)))
+        }
+        func rank(_ key: String) -> Int { cardOrder.firstIndex(of: key) ?? cardOrder.count }
+        return rows.enumerated().sorted { a, b in
+            (rank(a.element.key), a.offset) < (rank(b.element.key), b.offset)
+        }.map(\.element)
+    }
+}
+
+/// Labels a renderer gives its own properties, shared by the views that draw the same record.
+enum ResultShapeLabels {
+    static let workerCard = ["name": "Worker", "host": "Runs on", "client": "With", "created_at": "Created"]
+}

@@ -8,8 +8,9 @@ import Testing
 //
 //     MULTIPLAYER_RENDER_DIR=/tmp/tray swift test --filter MultiplayerRender
 //
-// Every picture is drawn twice: in the console theme into the folder itself, and in black glass
-// into its `black-glass` subfolder. The clock stands still (`fixedNow`), for the fixture, the model
+// Every picture is drawn three times: in the console theme into the folder itself, in black glass
+// into its `black-glass` subfolder, and in the tray's Quiet theme (console with Quiet's type) into
+// its `quiet` subfolder. The clock stands still (`fixedNow`), for the fixture, the model
 // and every countdown, so a picture is the same on every run.
 //
 // Nothing here opens a window on screen, touches the running app or reaches a network.
@@ -27,7 +28,7 @@ let multiplayerRenderDirectory = ProcessInfo.processInfo.environment["MULTIPLAYE
     static let fixedNow = Date(timeIntervalSince1970: 1_779_969_600)
 
     /// The themes drawn, each with the folder under the render folder its pictures go to.
-    static let themes: [(theme: Theme, folder: String?)] = [(.console, nil), (.blackGlass, "black-glass")]
+    static let themes: [(theme: Theme, folder: String?)] = [(.console, nil), (.blackGlass, "black-glass"), (.quietTray, "quiet")]
 
     /// A model on the review fixture with the clock standing still, and a fresh fixture state.
     static func fixtureModel(state: URL, winners: MultiplayerWinnerStore = .scratch()) -> MultiplayerModel {

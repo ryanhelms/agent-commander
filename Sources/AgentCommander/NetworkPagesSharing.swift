@@ -1,10 +1,11 @@
 import SwiftUI
 
 // ATOMIC LEVEL: Organisms and pages (Network: Directory, Approvals, Shared).
-// Three collections with an inspector. The tables are the main window's; what the inspector holds
-// is the tray's organism for that thing, used as it is: the directory card, the request-access
-// form and the grant sheet. An approval opens in the Needs you review, beside the table or over
-// the page (NetworkApprovalReview.swift, ReviewDetail.swift).
+// Three collections. The tables are the main window's; what a detail holds is the tray's organism
+// for that thing, used as it is: the directory card, the request-access form and the grant sheet.
+// An approval opens in the Needs you review, a Directory entry and one of your resources in the
+// sharing detail, each beside the table or over the page (NetworkApprovalReview.swift,
+// NetworkSharingReview.swift, ReviewDetail.swift). The grant sheet stays the page's inspector.
 //
 //   NetworkGrantInspector       the grant sheet, with Cancel and Share (organism)
 //   NetworkDirectoryTable       what friends offer (organism)
@@ -66,11 +67,23 @@ struct NetworkGrantInspector: View {
 
 // MARK: - Directory
 
+/// What friends offer. A row is one button that opens its entry: it takes the keyboard back when
+/// the entry closes, Space and Return open it, and its menu copies the entry's link. `compact`
+/// keeps the resource and your access for the column beside the open entry.
 struct NetworkDirectoryTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkDirectoryRow]
     let selected: String?
-    let select: (NetworkDirectoryRow) -> Void
+    var compact = false
+    /// Copies the link that opens a row. Nil offers no link.
+    var copyLink: ((NetworkDirectoryRow) -> Void)? = nil
+    /// The row keyboard focus goes back to when the entry closes, by row ID.
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// The selected row is kept in view: the list beside an open entry.
+    var revealsSelected = false
+    let open: (NetworkDirectoryRow) -> Void
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let name = ShellColumn(title: "resource")
     private static let owner = ShellColumn(title: "owner", width: NetworkLayout.personColumn)
@@ -78,36 +91,52 @@ struct NetworkDirectoryTable: View {
     private static let access = ShellColumn(title: "your access", width: 84)
 
     var body: some View {
-        ShellTable(columns: [Self.name, Self.owner, Self.agent, Self.access], items: rows,
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        ShellTable(columns: compact ? [Self.name, Self.access] : [Self.name, Self.owner, Self.agent, Self.access], items: rows,
                    empty: "No friend has published a resource yet. When one does, it shows here with what it offers.") { row in
             let entry = row.entry
-            ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows what it offers",
-                          select: { select(row) }) {
+            let isSelected = row.id == selected
+            NetworkSharingRow(id: row.id, spoken: spoken(row), identifier: "network-directory-\(row.id)", isSelected: isSelected,
+                              help: "Show what this resource offers", focus: focus, open: { open(row) },
+                              copyLink: copyLink.map { copy in { copy(row) } }) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: entry.kind),
                                     tone: entry.granted.isEmpty ? .neutral : .working, size: 20)
-                    ShellCellText(title: entry.name.multiplayerDisplay, detail: actions(entry))
+                    ShellCellText(title: entry.name.multiplayerDisplay,
+                                  detail: compact ? "\(owner(row)), \(row.serverName)" : actions(entry))
                 }
                 .shellCell(Self.name)
-                ShellPersonCell(name: entry.owner.isEmpty ? "a friend" : entry.owner.multiplayerDisplay,
-                                serverID: row.server, serverName: row.serverName)
-                    .shellCell(Self.owner)
-                Group {
-                    if let chip = entry.capabilities, chip.headline != nil {
-                        MultiplayerAgentChip(capabilities: chip)
-                    } else {
-                        Text(MultiplayerResourceKind.title(for: entry.kind).multiplayerDisplay)
-                            .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                if !compact {
+                    ShellPersonCell(name: owner(row), serverID: row.server, serverName: row.serverName)
+                        .shellCell(Self.owner)
+                    Group {
+                        if let chip = entry.capabilities, chip.headline != nil {
+                            MultiplayerAgentChip(capabilities: chip)
+                        } else {
+                            Text(MultiplayerResourceKind.title(for: entry.kind).multiplayerDisplay)
+                                .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                        }
                     }
+                    .shellCell(Self.agent)
                 }
-                .shellCell(Self.agent)
-                MultiplayerStateLabel(lamp: entry.granted.isEmpty ? (row.isWaiting ? .waiting : .off) : .on,
-                                      text: row.access.title, tone: row.access.tone)
+                MultiplayerStateLabel(lamp: NetworkDirectoryPage.lamp(row), text: row.access.title, tone: row.access.tone)
                     .shellCell(Self.access)
             }
             .padding(.vertical, Space.xs)
-            .accessibilityIdentifier("network-directory-\(row.id)")
+            // The open row, and the row a closed entry returns to, are brought into view.
+            .modifier(NeedsYouRowReveal(id: reveal(row, isSelected: isSelected)))
         }
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: rows.map(\.id), selectedID: selected, focus: focus))
+    }
+
+    private func owner(_ row: NetworkDirectoryRow) -> String {
+        row.entry.owner.isEmpty ? "a friend" : row.entry.owner.multiplayerDisplay
+    }
+
+    private func reveal(_ row: NetworkDirectoryRow, isSelected: Bool) -> String? {
+        if revealsSelected && isSelected { return "network-directory-open-\(row.id)" }
+        if let returnTo, returnTo.id == row.id { return "network-directory-return-\(row.id)-\(returnTo.token)" }
+        return nil
     }
 
     /// The actions a row names: what is granted, then how many more are offered.
@@ -125,60 +154,130 @@ struct NetworkDirectoryTable: View {
 }
 
 /// Network, Directory.
+///
+/// A row's one action opens its entry here: beside the table when both fit, otherwise as a full
+/// view, chosen per entry (`ReviewDetailLayout`). The entry shows the tray's directory card, and
+/// Request access opens its form in the same detail. Every action names the entry it was pressed
+/// on. Closing returns the keyboard to the entry's row.
 struct NetworkDirectoryPage: View {
+    @Environment(\.theme) private var theme
     let pages: NetworkPages
+    /// Puts a link on the pasteboard.
+    var copy: (String) -> Void = NetworkSharingReview.copy
+
+    static func lamp(_ row: NetworkDirectoryRow) -> MultiplayerLamp.Kind {
+        row.entry.granted.isEmpty ? (row.isWaiting ? .waiting : .off) : .on
+    }
+
+    /// The entry the request-access form is open on, by row ID. The form is the route's composer.
+    private var asking: String? {
+        guard let page = pages.content.sharePage, case .requestAccess(let resource) = page.page else { return nil }
+        return "\(page.server)/\(resource)"
+    }
+
+    /// The entry composer open on a row, by row ID: Watch, Consult, Hand off or Request review on
+    /// that entry's own server. Nil for any other composer, or one on another entry.
+    static func composer(_ selection: NetworkPagesSelection, on rowID: String?) -> NetworkComposer? {
+        guard let rowID, let composer = selection.composer else { return nil }
+        switch composer {
+        case .consult(let server, let resource), .handoff(let server, let resource),
+             .reviewRequest(let server, let resource), .watch(let server, let resource):
+            return "\(server)/\(resource)" == rowID ? composer : nil
+        case .addFriend, .invite, .membership, .addServer:
+            return nil
+        }
+    }
+
+    /// The pages the page under an open entry draws. The open entry's composer shows in its detail,
+    /// so the page under it leaves that composer out: one host, never two.
+    static func underneath(_ pages: NetworkPages, open rowID: String?) -> NetworkPages {
+        guard composer(pages.selection, on: rowID) != nil else { return pages }
+        var under = pages
+        under.selection.composer = nil
+        return under
+    }
 
     var body: some View {
-        let state = pages.content, actions = pages.actions
+        let state = pages.content
         let rows = state.directoryRows
-        NetworkPageScaffold(place: NetworkPlace.directory, pages: pages) {
+        let review = pages.selection.directoryReview
+        let subject = NetworkSharingReview.subject(review, rows: rows.map(\.id), hasLoaded: state.hasLoaded)
+        ReviewDetailLayout(mode: subject.map { _ in review.mode }) {
+            page(rows, review: review, open: subject?.id)
+        } list: {
+            NetworkSharingCompactList(place: NetworkPlace.directory, heading: "Offered by friends", count: "\(rows.count)") {
+                NetworkDirectoryTable(rows: rows, selected: review.selectedID, compact: true, copyLink: copyLink,
+                                      revealsSelected: true, open: open)
+            }
+        } detail: { shown, offersAside in
+            if let subject, let target = NetworkSharingTarget(rowID: subject.id, kind: .offer) {
+                detail(subject, target: target, rows: rows,
+                       chrome: NetworkSharingChrome(shown: shown, mode: review.mode, offersAside: offersAside,
+                                                    close: { close(rows) },
+                                                    setMode: { mode in update { $0.setSharingMode(mode, on: .offer) } },
+                                                    copy: copy))
+            }
+        }
+        .onAppear(perform: adopt)
+        .onChange(of: asking) { _, _ in adopt() }
+    }
+
+    private func page(_ rows: [NetworkDirectoryRow], review: NeedsYouReviewState, open openID: String?) -> some View {
+        NetworkPageScaffold(place: NetworkPlace.directory, pages: Self.underneath(pages, open: openID)) {
             NetworkSplit {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
-                    NetworkDirectoryTable(rows: rows, selected: selected(in: rows)?.id) { row in
-                        var next = pages.selection
-                        next.directory = row.id
-                        actions.select(next)
-                    }
+                    NetworkDirectoryTable(rows: rows, selected: review.selectedID, copyLink: copyLink,
+                                          returnTo: review.returnTo, open: open)
                 }
             } inspector: {
-                inspector(selected(in: rows))
+                NetworkInspectorNote(text: "Choose a resource to see what it offers and what you can do with it.")
             }
         }
     }
 
-    /// The entry being asked for wins; otherwise the row the person chose.
-    private func selected(in rows: [NetworkDirectoryRow]) -> NetworkDirectoryRow? {
-        if let page = pages.content.sharePage, case .requestAccess(let resource) = page.page {
-            return rows.first { $0.server == page.server && $0.entry.id == resource }
-        }
-        return rows.first { $0.id == pages.selection.directory }
-    }
-
-    @ViewBuilder private func inspector(_ row: NetworkDirectoryRow?) -> some View {
+    @ViewBuilder private func detail(_ subject: NetworkSharingSubject, target: NetworkSharingTarget, rows: [NetworkDirectoryRow],
+                                     chrome: NetworkSharingChrome) -> some View {
         let state = pages.content, actions = pages.actions
-        if let row {
-            let asking = state.sharePage.map { $0.server == row.server && $0.page == .requestAccess(resource: row.entry.id) } ?? false
-            if asking {
-                NetworkInspector(title: "Request access", serverID: row.server, serverName: row.serverName,
-                                 note: pages.drafts.access.wrappedValue.actions.isEmpty ? "Choose at least one action." : nil,
-                                 close: actions.back) {
-                    MultiplayerRequestAccessPage(entry: row.entry, draft: pages.drafts.access)
-                } footer: {
-                    Button("Cancel", action: actions.back).buttonStyle(MultiplayerTrayButtonStyle())
-                    Button("Send request", action: actions.sendAccessRequest)
-                        .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                        .disabled(state.isBusy || !pages.drafts.access.wrappedValue.canSend)
+        if case .listed(let id) = subject, let row = rows.first(where: { $0.id == id }),
+           let composer = Self.composer(pages.selection, on: row.id), let host = pages.composerHost {
+            // The entry's composer in place of its card: the network model's own host, with its
+            // own Cancel. Cancelling returns to this entry's card.
+            NetworkSharingDetail(target: target, title: row.entry.name.multiplayerDisplay, serverName: row.serverName,
+                                 chrome: chrome, state: (Self.lamp(row), row.access.title, row.access.tone), pages: pages) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellBandHeading(title: composer.title)
+                    host(composer)
                 }
-            } else {
-                NetworkInspector(title: row.entry.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
-                                 note: nil) {
+                .padding(.horizontal, theme.space.sectionInset)
+                .padding(.vertical, Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // A composer keeps its own draft: another target is another composer.
+                .id(composer)
+                .accessibilityIdentifier("network-composer")
+            }
+        } else if case .listed(let id) = subject, let row = rows.first(where: { $0.id == id }) {
+            let isAsking = asking == row.id
+            NetworkSharingDetail(target: target, title: row.entry.name.multiplayerDisplay, serverName: row.serverName,
+                                 chrome: chrome, state: (Self.lamp(row), row.access.title, row.access.tone),
+                                 note: isAsking && pages.drafts.access.wrappedValue.actions.isEmpty ? "Choose at least one action." : nil,
+                                 pages: pages) {
+                if isAsking {
+                    MultiplayerRequestAccessPage(entry: row.entry, draft: pages.drafts.access)
+                } else {
                     MultiplayerDirectoryPage(entries: [row.entry], isBusy: state.isBusy || state.server(row.server)?.isOnline != true,
                                              isWaiting: { _ in row.isWaiting },
                                              onRequest: { actions.requestAccess($0, row.server) },
                                              onConsult: { actions.consult?($0, row.server) },
                                              onHandOff: { actions.handOff?($0, row.server) })
-                } footer: {
+                }
+            } footer: {
+                if isAsking {
+                    Button("Cancel", action: actions.back).buttonStyle(MultiplayerTrayButtonStyle())
+                    Button("Send request", action: actions.sendAccessRequest)
+                        .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                        .disabled(state.isBusy || !pages.drafts.access.wrappedValue.canSend)
+                } else {
                     if row.entry.canReview, let review = actions.requestReview {
                         Button("Request review") { review(row.entry, row.server) }.buttonStyle(MultiplayerTrayButtonStyle())
                             .help("Ask this worker to review a diff or a pull request")
@@ -190,8 +289,52 @@ struct NetworkDirectoryPage: View {
                 }
             }
         } else {
-            NetworkInspectorNote(text: "Choose a resource to see what it offers and what you can do with it.")
+            let phase: NeedsYouReviewPhase = if case .unlisted(_, let phase) = subject { phase } else { .missing }
+            NetworkSharingDetail(target: target, title: target.resource, serverName: state.serverName(target.server), chrome: chrome) {
+                NetworkSharingUnlisted(target: target, phase: phase)
+            }
         }
+    }
+
+    // MARK: Intents
+
+    private func open(_ row: NetworkDirectoryRow) {
+        // A request-access form open on another entry gives way.
+        if let asking, asking != row.id { pages.actions.back() }
+        let open = pages.selection.directoryReview.selectedID
+        update { next in
+            // So does an entry composer open on another entry.
+            if open != row.id, Self.composer(next, on: open) != nil { next.composer = nil }
+            next.openSharing(NetworkSharingTarget(kind: .offer, server: row.server, resource: row.entry.id))
+        }
+    }
+
+    private func copyLink(_ row: NetworkDirectoryRow) {
+        if let link = NetworkSharingTarget(kind: .offer, server: row.server, resource: row.entry.id).link { copy(link) }
+    }
+
+    /// Closes the entry, its request-access form and its composer. Nothing is sent.
+    private func close(_ rows: [NetworkDirectoryRow]) {
+        if asking != nil { pages.actions.back() }
+        update { next in
+            if Self.composer(next, on: next.directoryReview.selectedID) != nil { next.composer = nil }
+            next.closeSharing(.offer, rows: rows.map(\.id))
+        }
+    }
+
+    /// Opens the entry a request-access form is on, so the form shows in that entry's detail.
+    private func adopt() {
+        guard let asking, pages.selection.directoryReview.selectedID != asking,
+              let target = NetworkSharingTarget(rowID: asking, kind: .offer) else { return }
+        update { $0.openSharing(target) }
+    }
+
+    /// Writes the window's selection, changed.
+    private func update(_ change: (inout NetworkPagesSelection) -> Void) {
+        var next = pages.selection
+        change(&next)
+        guard next != pages.selection else { return }
+        pages.actions.select(next)
     }
 }
 
@@ -526,14 +669,26 @@ struct NetworkApprovalsPage: View {
 
 // MARK: - Shared
 
+/// Your resources. A row's cells are one button that opens the resource, as on Directory; Share…
+/// stays its own button after them. `compact` keeps the resource and its grant count for the
+/// column beside the open resource, with no verbs.
 struct NetworkSharedTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkSharedRow]
     let selected: String?
     let now: Date
     let isBusy: Bool
-    let select: (NetworkSharedRow) -> Void
+    var compact = false
+    /// Copies the link that opens a row. Nil offers no link.
+    var copyLink: ((NetworkSharedRow) -> Void)? = nil
+    /// The row keyboard focus goes back to when the resource closes, by row ID.
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// The selected row is kept in view: the list beside an open resource.
+    var revealsSelected = false
+    let open: (NetworkSharedRow) -> Void
     let share: (NetworkSharedRow) -> Void
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let name = ShellColumn(title: "resource")
     private static let people = ShellColumn(title: "shared with", width: 176)
@@ -542,10 +697,14 @@ struct NetworkSharedTable: View {
     private static let verbs: CGFloat = 64
 
     var body: some View {
-        ShellTable(columns: [Self.name, Self.people, Self.grants, Self.lapses], trailing: Self.verbs, items: rows,
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        ShellTable(columns: compact ? [Self.name, Self.grants] : [Self.name, Self.people, Self.grants, Self.lapses],
+                   trailing: compact ? 0 : Self.verbs, items: rows,
                    empty: "You share nothing yet. Share a worker or a repository from its menu on the wall.") { row in
-            ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows its grants",
-                          select: { select(row) }, trailing: Self.verbs) {
+            let isSelected = row.id == selected
+            NetworkSharingRow(id: row.id, spoken: spoken(row), identifier: "network-shared-\(row.id)", isSelected: isSelected,
+                              help: "Show who can use this resource", trailing: compact ? 0 : Self.verbs, focus: focus,
+                              open: { open(row) }, copyLink: copyLink.map { copy in { copy(row) } }) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: row.resource.kind),
                                     tone: row.grants.isEmpty ? .neutral : .working, size: 20)
@@ -562,18 +721,30 @@ struct NetworkSharedTable: View {
                     }
                 }
                 .shellCell(Self.name)
-                people(row).shellCell(Self.people)
+                if !compact { people(row).shellCell(Self.people) }
                 ShellCellFigure(text: "\(row.grants.count)").shellCell(Self.grants)
-                ShellCellFigure(text: row.nextExpiry.map { MultiplayerTime.display($0, now: now) } ?? "–").shellCell(Self.lapses)
+                if !compact {
+                    ShellCellFigure(text: row.nextExpiry.map { MultiplayerTime.display($0, now: now) } ?? "–").shellCell(Self.lapses)
+                }
             } verbs: {
-                MultiplayerVerbStrip(verbs: [
-                    MultiplayerRowVerb(id: "share", title: "Share…", isEnabled: !isBusy,
-                                       hint: "Share \(row.resource.name.multiplayerDisplay) with a friend", action: { share(row) })
-                ])
+                if !compact {
+                    MultiplayerVerbStrip(verbs: [
+                        MultiplayerRowVerb(id: "share", title: "Share…", isEnabled: !isBusy,
+                                           hint: "Share \(row.resource.name.multiplayerDisplay) with a friend", action: { share(row) })
+                    ])
+                }
             }
             .padding(.vertical, Space.xs)
-            .accessibilityIdentifier("network-shared-\(row.id)")
+            // The open row, and the row a closed resource returns to, are brought into view.
+            .modifier(NeedsYouRowReveal(id: reveal(row, isSelected: isSelected)))
         }
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: rows.map(\.id), selectedID: selected, focus: focus))
+    }
+
+    private func reveal(_ row: NetworkSharedRow, isSelected: Bool) -> String? {
+        if revealsSelected && isSelected { return "network-shared-open-\(row.id)" }
+        if let returnTo, returnTo.id == row.id { return "network-shared-return-\(row.id)-\(returnTo.token)" }
+        return nil
     }
 
     /// The first three people as avatars, then how many more.
@@ -596,15 +767,48 @@ struct NetworkSharedTable: View {
     }
 }
 
-/// One of your resources: every grant on it, and who holds control now.
+/// One of your resources in its detail: every grant on it, and who holds control now. A grant a
+/// link named is marked and brought into view, never revoked: Revoke… still asks under its row.
 struct NetworkSharedInspector: View {
     let row: NetworkSharedRow
     let pages: NetworkPages
+    let chrome: NetworkSharingChrome
+    /// Puts a grant's link on the pasteboard.
+    var copy: (String) -> Void = NetworkSharingReview.copy
+
+    private var target: NetworkSharingTarget {
+        NetworkSharingTarget(kind: .shared, server: row.server, resource: row.resource.id)
+    }
+
+    /// The grant a link named, as `server/grant`, when it is on this resource.
+    private var marked: String? {
+        guard let key = pages.selection.sharedGrant, row.grants.contains(where: { "\(row.server)/\($0.id)" == key }) else { return nil }
+        return key
+    }
+
+    /// The grant a link named that this resource doesn't hold, by its ID.
+    private var missingGrant: String? {
+        guard let key = pages.selection.sharedGrant, marked == nil else { return nil }
+        let prefix = "\(row.server)/"
+        return key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : key
+    }
+
+    /// A Revoke that waits is brought into view first; otherwise the marked grant.
+    private var reveal: String? {
+        if let revoking = pages.selection.revoking { return "revoke-\(revoking)" }
+        return marked.map { "grant-\($0)" }
+    }
 
     var body: some View {
         let state = pages.content, actions = pages.actions
-        NetworkInspector(title: row.resource.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
-                         note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil) {
+        NetworkSharingDetail(target: target, title: row.resource.name.multiplayerDisplay, serverName: row.serverName, chrome: chrome,
+                             note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil,
+                             pages: pages, reveal: reveal) {
+            if let missingGrant {
+                NetworkSharingGrantNote(grant: missingGrant, resourceName: row.resource.name.multiplayerDisplay,
+                                        dismiss: { mark(nil) })
+                ThemeRule()
+            }
             if !row.holders.isEmpty {
                 MultiplayerBand {
                     VStack(alignment: .leading, spacing: Space.s) {
@@ -627,6 +831,7 @@ struct NetworkSharedInspector: View {
                         let key = "\(row.server)/\(grant.id)"
                         let result = state.results[NetworkActionResult.key(.grant, grant.id, on: row.server)]
                         let isRunning = state.running.contains(NetworkActionResult.key(.grant, grant.id, on: row.server))
+                        let link = target.naming(grant: grant.id).link
                         MultiplayerRow(symbol: MultiplayerCapability.symbol(grant.capability), tone: .working,
                                        title: grant.handle, caption: result?.reason ?? Self.caption(grant, now: state.now)) {
                             if isRunning {
@@ -639,6 +844,15 @@ struct NetworkSharedInspector: View {
                                     .accessibilityLabel("Revoke \(MultiplayerCapability.title(grant.capability)) from \(grant.handle.multiplayerDisplay)")
                             }
                         }
+                        .modifier(ShellSelectable(isSelected: marked == key))
+                        .contextMenu {
+                            if let link {
+                                Button("Copy Link to Grant") { copy(link) }
+                            }
+                        }
+                        .accessibilityValue(marked == key ? "Linked" : "")
+                        .accessibilityIdentifier("network-shared-grant-\(grant.id)")
+                        .id("grant-\(key)")
                         if pages.selection.revoking == key, let revoke = actions.revoke {
                             MultiplayerInlineConfirm(
                                 message: "Revoke \(MultiplayerCapability.title(grant.capability)) from \(grant.handle.multiplayerDisplay)? \(grant.handle.multiplayerDisplay) can no longer use \(row.resource.name.multiplayerDisplay) this way. Requests already running finish. You can share it again later.",
@@ -648,7 +862,7 @@ struct NetworkSharedInspector: View {
                                     select(revoking: nil)
                                     revoke(grant, row.server)
                                 })
-                                .shellRevealed("revoke-\(key)")
+                                .id("revoke-\(key)")
                         }
                     }
                 }
@@ -672,6 +886,12 @@ struct NetworkSharedInspector: View {
         pages.actions.select(next)
     }
 
+    private func mark(_ key: String?) {
+        var next = pages.selection
+        next.sharedGrant = key
+        pages.actions.select(next)
+    }
+
     /// "Consult, up to 10 uses, until 14:30".
     static func caption(_ grant: MultiplayerGrant, now: Date) -> String {
         var parts = [MultiplayerCapability.title(grant.capability)]
@@ -682,34 +902,93 @@ struct NetworkSharedInspector: View {
 }
 
 /// Network, Shared.
+///
+/// A row's cells open the resource here, beside the table or as a full view, as on Directory. Its
+/// grants, Revoke… with its confirmation, Take back, Audit and Share… are in the detail and name
+/// that resource. The grant sheet is a form on the page: while it is open the page shows, and
+/// closing it shows the same resource.
 struct NetworkSharedPage: View {
     let pages: NetworkPages
+    /// Puts a link on the pasteboard.
+    var copy: (String) -> Void = NetworkSharingReview.copy
 
     var body: some View {
-        let state = pages.content, actions = pages.actions
+        let state = pages.content
         let rows = state.sharedRows
-        let selected = rows.first { $0.id == pages.selection.shared }
-        NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
+        let review = pages.selection.sharedReview
+        let subject = pages.selection.grant == nil
+            ? NetworkSharingReview.subject(review, rows: rows.map(\.id), hasLoaded: state.hasLoaded) : nil
+        ReviewDetailLayout(mode: subject.map { _ in review.mode }) {
+            page(rows, review: review)
+        } list: {
+            NetworkSharingCompactList(place: NetworkPlace.shared, heading: "You share", count: "\(rows.count)") {
+                NetworkSharedTable(rows: rows, selected: review.selectedID, now: state.now, isBusy: state.isBusy, compact: true,
+                                   copyLink: copyLink, revealsSelected: true, open: open, share: share)
+            }
+        } detail: { shown, offersAside in
+            if let subject, let target = NetworkSharingTarget(rowID: subject.id, kind: .shared) {
+                let chrome = NetworkSharingChrome(shown: shown, mode: review.mode, offersAside: offersAside,
+                                                  close: { update { $0.closeSharing(.shared, rows: rows.map(\.id)) } },
+                                                  setMode: { mode in update { $0.setSharingMode(mode, on: .shared) } },
+                                                  copy: copy)
+                if case .listed(let id) = subject, let row = rows.first(where: { $0.id == id }) {
+                    NetworkSharedInspector(row: row, pages: pages, chrome: chrome, copy: copy)
+                } else {
+                    let phase: NeedsYouReviewPhase = if case .unlisted(_, let phase) = subject { phase } else { .missing }
+                    NetworkSharingDetail(target: target.naming(grant: grantID(of: target)), title: target.resource,
+                                         serverName: state.serverName(target.server), chrome: chrome) {
+                        NetworkSharingUnlisted(target: target.naming(grant: grantID(of: target)), phase: phase)
+                    }
+                }
+            }
+        }
+    }
+
+    private func page(_ rows: [NetworkSharedRow], review: NeedsYouReviewState) -> some View {
+        let state = pages.content
+        return NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
             NetworkSplit {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ShellBandHeading(title: "You share", count: "\(rows.count)")
-                    NetworkSharedTable(rows: rows, selected: selected?.id, now: state.now, isBusy: state.isBusy,
-                                       select: { row in
-                                           var next = pages.selection
-                                           next.shared = row.id
-                                           actions.select(next)
-                                       },
-                                       share: { actions.share($0.server, nil, $0.resource.id) })
+                    NetworkSharedTable(rows: rows, selected: review.selectedID, now: state.now, isBusy: state.isBusy,
+                                       copyLink: copyLink, returnTo: review.returnTo, open: open, share: share)
                 }
             } inspector: {
                 if let server = pages.selection.grant {
                     NetworkGrantInspector(server: server, pages: pages)
-                } else if let selected {
-                    NetworkSharedInspector(row: selected, pages: pages)
                 } else {
                     NetworkInspectorNote(text: "Choose a resource to see who can use it, for how long, and who holds control.")
                 }
             }
         }
+    }
+
+    /// The grant ID a link marked on an unlisted resource, for what was asked for.
+    private func grantID(of target: NetworkSharingTarget) -> String? {
+        let prefix = "\(target.server)/"
+        guard let key = pages.selection.sharedGrant, key.hasPrefix(prefix) else { return nil }
+        return String(key.dropFirst(prefix.count))
+    }
+
+    // MARK: Intents
+
+    private func open(_ row: NetworkSharedRow) {
+        update { $0.openSharing(NetworkSharingTarget(kind: .shared, server: row.server, resource: row.resource.id)) }
+    }
+
+    private func share(_ row: NetworkSharedRow) {
+        pages.actions.share(row.server, nil, row.resource.id)
+    }
+
+    private func copyLink(_ row: NetworkSharedRow) {
+        if let link = NetworkSharingTarget(kind: .shared, server: row.server, resource: row.resource.id).link { copy(link) }
+    }
+
+    /// Writes the window's selection, changed.
+    private func update(_ change: (inout NetworkPagesSelection) -> Void) {
+        var next = pages.selection
+        change(&next)
+        guard next != pages.selection else { return }
+        pages.actions.select(next)
     }
 }

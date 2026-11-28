@@ -119,6 +119,33 @@ func TestSelectHistoryRecordDoesNotSubstituteAnotherRecord(t *testing.T) {
 	}
 }
 
+func TestConsoleHistoryPreservesGapWithoutLinkingAnotherRecord(t *testing.T) {
+	const reason = "Some provider history is no longer available."
+	sourceCursor := "retained-page-cursor"
+	events, err := projectConsoleHistory(func(string) (*model.ReadHistoryResponse, error) {
+		return &model.ReadHistoryResponse{Observations: []*model.Observation{
+			{
+				SourceCursor: &sourceCursor,
+				Event:        &model.Observation_Gap{Gap: &model.HistoryGap{Reason: reason}},
+			},
+			{
+				Event: &model.Observation_Text{Text: &model.TextUpdate{Text: reason}},
+			},
+		}}, nil
+	})
+	if err != nil || len(events) != 2 {
+		t.Fatalf("expected the gap and text previews, got %d events: %v", len(events), err)
+	}
+	gap, text := events[0], events[1]
+	if gap.Kind != "output" || gap.Text != reason || gap.ACP == nil ||
+		gap.ACP.Kind != "agentacp.gap" || gap.ACP.Source != "provider" || gap.ACP.Cursor != "" {
+		t.Errorf("gap lost its type or advertised a source: %+v", gap)
+	}
+	if text.Text != reason || text.ACP != nil {
+		t.Errorf("ordinary output should not be marked as a gap: %+v", text)
+	}
+}
+
 func TestNativeHistoryPageKeepsProviderExtensions(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("Claude history adapter requires Node")

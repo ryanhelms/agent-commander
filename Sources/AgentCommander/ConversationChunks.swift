@@ -65,6 +65,9 @@ struct TranscriptOrigin: Equatable, Sendable {
     /// Set on a provider notice: the level its reference states, when it states one. Pretty keeps
     /// a warning, an error and a notice with no level in the open; see `NoticeMark`.
     var notice: NoticeMark? = nil
+    /// Set on the service's message about a gap in the live provider stream. Pretty draws the gap
+    /// row, which never folds; see `HistoryGapMark`.
+    var gap: HistoryGapMark? = nil
     /// Set on an ACP `plan_update` or `plan_removed` event the service could tie to one provider
     /// plan: its fingerprint of the provider session and that plan's own ID. Two events are about
     /// the same plan only when these are equal. It is opaque, and is never drawn, spoken or copied.
@@ -182,6 +185,7 @@ extension TranscriptOrigin {
         replyAttachment = ReplyAttachmentMark(message: message, acp: acp)
         sessionMessages = SessionMessageMark.marks(message: message, acp: acp)
         notice = NoticeMark(message: message, acp: acp)
+        gap = HistoryGapMark(message: message, acp: acp)
         planIdentity = Self.planIdentity(kind: kind, acp: acp)
         planIsLive = planIdentity != nil && acp["source"]?.stringValue == ConversationChunks.liveSource
         if planIdentity != nil {
@@ -259,8 +263,9 @@ extension TranscriptEntry {
         folded(entries, policy: .pretty)
     }
 
-    /// The entries a console lays out in `mode`, from the entries built from its messages. Both
-    /// renderers call this: `TranscriptView` with `.console`, `PrettyConsoleView` with `.pretty`.
+    /// The entries a console lays out in `mode`, from the entries built from its messages. Every
+    /// console draws `.pretty`; `.console` is kept as the reference fold that tests use to show
+    /// Pretty drops no entry.
     ///
     /// Console is every entry in the order it arrived, with each run of live chunks of one reply
     /// as one turn; diagnostics, usage notes, orphan results and records with no text keep their
@@ -470,6 +475,9 @@ struct ActivityEvent: Equatable, Sendable {
         } else if let notice = entry.origin?.notice {
             // Judged by its reference alone, before any text is read.
             self.init(notice: notice, body: body, hidesSecrets: hidesSecrets)
+        } else if let gap = entry.origin?.gap {
+            // Judged by its reference alone. The sentence is the service's own.
+            self.init(gap: gap, body: body)
         } else if let rest = Self.after("[Provider stderr]", in: body) {
             self.init(symbol: "exclamationmark.bubble", label: "stderr", detail: rest, tone: .attention)
         } else if let rest = Self.after("[Provider stdout]", in: body) {

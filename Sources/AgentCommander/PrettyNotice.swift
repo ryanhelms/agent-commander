@@ -57,7 +57,45 @@ struct NoticeMark: Equatable, Sendable {
     }
 }
 
+/// What the service's reference says about a gap in provider history (spec section H, "ACP
+/// history gap"). The service sends a gap in two ways, both with ACP kind `agentacp.gap`:
+///
+/// - Live: when live provider observations expire, one message with the service's own sentence
+///   about what was kept and a `live` reference (`internal/provider/acp_source.go`,
+///   `showObservationGap`). The provider's own report stays in the worker's scoped source.
+/// - Read back from provider history: one message with the provider's reason as sent and a
+///   `provider` reference with no cursor (`internal/provider/history.go`, `obs.GetGap()`). The
+///   gap names no original record, so the row links to none.
+///
+/// Nothing is inferred. The mark is read only from a message whose ACP kind is exactly
+/// `agentacp.gap` and whose source is exactly `live` or `provider`. The mark carries no cursor or
+/// record ID, so a gap row never offers a source action. The same text without that reference is
+/// plain output.
+struct HistoryGapMark: Equatable, Sendable {
+    /// The ACP kind the service gives the message.
+    static let kind = "agentacp.gap"
+    /// The reference source of a gap read back from provider history.
+    static let providerSource = "provider"
+    /// The row's label, from the approved gap row.
+    static let label = "Some history is missing here"
+
+    init?(message: AGUIMessage, acp: [String: AGUIValue]) {
+        guard message.role != "user", message.role != "assistant",
+              acp["kind"]?.stringValue == Self.kind,
+              let source = acp["source"]?.stringValue,
+              source == ConversationChunks.liveSource || source == Self.providerSource else { return nil }
+    }
+
+    init() {}
+}
+
 extension ActivityEvent {
+    /// The gap row: a hollow dot, the label, and the service's sentence as sent. It never folds,
+    /// so it breaks the group of finished lines it falls in.
+    init(gap: HistoryGapMark, body: String) {
+        self.init(symbol: "circle", label: HistoryGapMark.label, detail: body, tone: .quiet, folds: false)
+    }
+
     /// The row of a provider notice, by the level its reference states.
     ///
     /// - `warning`, `error`: the attention row, labelled "Warning" or "Error", never folded.

@@ -199,8 +199,8 @@ struct MultiplayerNeedsYou: View {
     /// The moment arrival times are measured from.
     var now = Date()
     var onOpenApproval: (MultiplayerPending<MultiplayerApproval>) -> Void = { _ in }
-    /// Where an approval's text goes. The tray says it leaves for the main window.
-    var approvalOpenHint = "Opens the full request"
+    /// Where an approval's text goes. The tray names the window page it opens.
+    var approvalOpenHint: (MultiplayerPending<MultiplayerApproval>) -> String = { _ in "Opens the full request" }
     var onDecide: (MultiplayerPending<MultiplayerApproval>, _ approve: Bool) -> Void = { _, _ in }
     var onReviewAccess: (MultiplayerPending<MultiplayerAccessRequest>) -> Void = { _ in }
     var onDeclineAccess: (MultiplayerPending<MultiplayerAccessRequest>) -> Void = { _ in }
@@ -233,7 +233,7 @@ struct MultiplayerNeedsYou: View {
                                                    : approval.request.isEmpty ? "\(name). Grant is set to Ask each time."
                                                                               : "\(name): \(approval.request)",
                                                outcome: approvalAnswer(pending), isBusy: isBusy,
-                                               openHint: approvalOpenHint,
+                                               openHint: approvalOpenHint(pending),
                                                onOpen: { onOpenApproval(pending) },
                                                onDecline: { onDecide(pending, false) },
                                                onAccept: { onDecide(pending, true) })
@@ -758,16 +758,18 @@ struct MultiplayerCertificateReview: View {
 /// The network tray: the menu bar window, and the cockpit window under AGENT_COMMANDER_NETWORK_PANEL=1.
 struct MultiplayerPanel: View {
     let model: MultiplayerModel
-    /// The theme the tray is drawn in. The menu bar tray stays in the console theme whatever the
-    /// main window uses; whether it follows the person's choice is still to be decided (DESIGN.md
-    /// section 6). Its components read `\.theme`, so another theme here restyles all of it.
-    var theme: Theme = .console
+    /// The theme the tray is drawn in. Nil follows the person's choice through `Theme.tray(for:)`:
+    /// console in every theme, with Quiet's type when Quiet is chosen (DESIGN.md "Quiet theme",
+    /// rollout step 6). A test or preview passes a theme to fix it.
+    var theme: Theme? = nil
     /// Whether an "Open in Agent Commander" row closes the window the panel is in. The review
     /// stage draws the panel in the cockpit window itself, which must stay.
     var closesOnOpen = true
+    @AppStorage(ThemeChoice.key) private var stored = ThemeChoice.fallback.rawValue
 
     var body: some View {
-        MultiplayerPanelContent(model: model, closesOnOpen: closesOnOpen).environment(\.theme, theme)
+        MultiplayerPanelContent(model: model, closesOnOpen: closesOnOpen)
+            .environment(\.theme, theme ?? .tray(for: ThemeChoice.id(for: stored)))
     }
 }
 
@@ -1245,7 +1247,10 @@ private struct MultiplayerPanelContent: View {
                             isBusy: model.isBusy,
                             onAccept: { model.accept($0, on: $1) },
                             onOpenApproval: { pages.show(.approval($0.item.id), on: $0.server) },
-                            approvalOpenHint: "Opens the full request in Agent Commander and closes this panel.",
+                            approvalOpenHint: { pending in
+                                MultiplayerWindowLink(page: .approval(pending.item.id), server: pending.server)?.opensHint
+                                    ?? "Opens the full request in Agent Commander and closes this panel."
+                            },
                             onDecide: { share.decide($0.item, on: $0.server, approve: $1) },
                             onReviewAccess: { share.review($0.item, on: $0.server) },
                             onDeclineAccess: { share.remove($0.item, on: $0.server, declining: true) },
@@ -1262,7 +1267,8 @@ private struct MultiplayerPanelContent: View {
             MultiplayerRemoteWorkBand.Item(id: work.id, symbol: work.symbol, kind: work.kindTitle, title: work.title,
                                            detail: work.detail, color: MultiplayerTheme.swatch(for: work.server),
                                            state: work.state, tone: work.tone, opensWindow: !work.page.staysInTray,
-                                           open: { pages.show(work) })
+                                           open: { pages.show(work) },
+                                           link: work.page.staysInTray ? nil : MultiplayerWindowLink(page: work.page, server: work.server))
         })
         MultiplayerAgentRoster(mine: share.myAgents, theirs: share.friendAgents,
                                serverName: { model.server($0)?.displayName ?? "a server" },

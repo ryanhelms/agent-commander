@@ -165,6 +165,6 @@ import Testing
         store.toggleTool(console: "w", entry: "e")
         store.setDetailExpanded(true, console: "w", entry: "e")
         #expect(store.isToolExpanded(console: "w", entry: "e") && store.isDetailExpanded(console: "w", entry: "e"))
-        #expect(PrettyACPScope.applies(mode: .pretty, session: nil) == false)
+        #expect(PrettyACPScope.applies(session: nil) == false)
     }
 }

@@ -399,7 +399,7 @@ struct PanelTitle: View {
 }
 
 /// Passive console snapshot for an overview tile. It shows a few recent lines and accepts no input;
-/// the worker's live terminal is the TerminalWell on its own tile.
+/// the worker's live conversation is the Pretty console on its own tile.
 struct ConsolePreview: View {
     struct Line: Identifiable, Equatable {
         enum Kind { case label, text, command, quiet, wait, good }

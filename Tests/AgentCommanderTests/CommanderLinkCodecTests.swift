@@ -35,7 +35,16 @@ import Testing
         ("agentcommander://teams/hosts?server=srv-studio&host=res-host",
          .init(place: TeamsPlace.hosts, server: server, item: .host(resource: "res-host"), isLink: true)),
         ("agentcommander://teams/knowledge?server=srv-studio&item=k-1",
-         .init(place: TeamsPlace.knowledge, server: server, item: .knowledge("k-1"), isLink: true))
+         .init(place: TeamsPlace.knowledge, server: server, item: .knowledge("k-1"), isLink: true)),
+        // A thread's title is read when it opens, so its link carries none.
+        ("agentcommander://network/threads?server=srv-studio&thread=rq-1",
+         .init(place: NetworkPlace.threads, server: server, item: .thread(request: "rq-1", title: ""), isLink: true)),
+        ("agentcommander://network/directory?server=srv-studio&resource=res-relay",
+         .init(place: NetworkPlace.directory, server: server, item: .offer(resource: "res-relay"), isLink: true)),
+        ("agentcommander://network/shared?server=srv-studio&resource=res-relay",
+         .init(place: NetworkPlace.shared, server: server, item: .shared(resource: "res-relay"), isLink: true)),
+        ("agentcommander://network/shared?server=srv-studio&resource=res-relay&mark=gr-4",
+         .init(place: NetworkPlace.shared, server: server, item: .shared(resource: "res-relay", grant: "gr-4"), isLink: true))
     ]
 
     // MARK: Round trips
@@ -82,7 +91,6 @@ import Testing
             // The item is not this place's.
             .init(place: NetworkPlace.approvals, server: Self.server, item: .handoff(request: "rq-1")),
             // Items with no destination: no guess is made for them.
-            .init(place: NetworkPlace.threads, server: Self.server, item: .thread(request: "rq-1", title: "Retries")),
             .init(place: TeamsPlace.directory, server: Self.server, item: .reputation(resource: "res-relay")),
             .init(place: TeamsPlace.admin, server: Self.server, item: .server),
             .init(place: LiveShell.wall, server: Self.server, item: .remoteWorker(resource: "res-relay")),
@@ -192,8 +200,10 @@ import Testing
     @Test func noDestinationDeclaresAKeyThatCarriesAuthority() {
         let declared = Set(CommanderLinkCodec.destinations.flatMap(\.keys))
         #expect(declared.isDisjoint(with: Self.authority), "\(declared.intersection(Self.authority))")
-        // What is declared: the server, each item's own ID, and a workspace's band and card.
-        #expect(declared == ["server", "approval", "handoff", "fanout", "resource", "group", "workspace", "band", "card", "host", "item"])
+        // What is declared: the server, each item's own ID, a workspace's band and card, and the
+        // grant row a Shared link marks.
+        #expect(declared == ["server", "approval", "handoff", "fanout", "resource", "group", "workspace", "band", "card", "host", "item",
+                             "thread", "mark"])
     }
 
     @Test(arguments: authority)
@@ -280,9 +290,24 @@ import Testing
                 == .init(place: NetworkPlace.approvals, server: Self.server, item: .approval("ap-2")))
     }
 
+    @Test func everyItemItsPageLooksForIsKeptBeforeAnyListIsRead() throws {
+        let nothing = CommanderWindowRouterTests.catalog { _, _ in false }
+        let awaited = Self.linked.filter { $0.request.item.map(CommanderOpenRequest.pageAwaits) == true }
+        // Approvals, Hand-offs, Fan-out, Audit, Threads, Directory and Shared each look for their item.
+        #expect(Set(awaited.map(\.request.place)) == [NetworkPlace.approvals, NetworkPlace.handoffs, NetworkPlace.fanout,
+                                                      NetworkPlace.audit, NetworkPlace.threads, NetworkPlace.directory,
+                                                      NetworkPlace.shared])
+        for (address, request) in awaited {
+            let item = try #require(request.item)
+            #expect(request.destination(in: nothing)
+                    == .init(place: request.place, server: Self.server, item: item, isAwaited: true), "\(address)")
+            #expect(request.destination(in: CommanderWindowRouterTests.catalog()) == request.destination(in: nothing), "\(address)")
+        }
+    }
+
     @Test func everyOtherLinkedItemIsCheckedAgainstTheCatalogAsATrayRequestIs() {
         let nothing = CommanderWindowRouterTests.catalog { _, _ in false }
-        for (address, request) in Self.linked.dropFirst() {
+        for (address, request) in Self.linked where request.item.map(CommanderOpenRequest.pageAwaits) != true {
             var tray = request
             tray.isLink = false
             #expect(request.destination(in: nothing) == tray.destination(in: nothing), "\(address)")
