@@ -46,7 +46,7 @@ You can also restart the running app yourself: **Agent Commander → Restart Age
 
 To install source changes by hand, quit Agent Commander, run `make app`, then run `make run`. Local app builds omit Git revision and checkout path metadata from the bundled network helper. When the helper’s build inputs and signing configuration stay the same, an app-only change preserves its code hash and the relay credential’s existing Keychain approval.
 
-The login Keychain can use the code hash to identify ad hoc and self-signed helpers. For approval to carry across changes to the helper itself, use an Apple Development or Developer ID Application signing identity with a Team ID. [Apple’s Keychain signing identity rules](https://github.com/apple-oss-distributions/Security/blob/main/securityd/src/clientid.cpp#L1454-L1481)
+The login Keychain can use the code hash to identify ad hoc and self-signed helpers. With `CODE_SIGN_IDENTITY=-` and no helper signing override, a change to the helper’s source, dependencies, or build settings can change that hash and require another approval for the same saved relay credential. For approval to carry across changes to the helper itself, use an Apple Development or Developer ID Application signing identity with a Team ID. [Apple’s Keychain signing identity rules](https://github.com/apple-oss-distributions/Security/blob/main/securityd/src/clientid.cpp#L1454-L1481)
 
 Put the following settings in `agent-commander-signing.mk` inside the directory printed by `git rev-parse --path-format=absolute --git-common-dir`. The file stays in Git's local metadata and applies to this checkout and its linked worktrees.
 
@@ -57,7 +57,9 @@ NETWORK_CODE_SIGN_KEYCHAIN := /absolute/path/to/signing.keychain-db
 
 Use the identity's fingerprint from `security find-identity -p codesigning`. If the identity is in a separate Keychain, pass its path to that command and set `NETWORK_CODE_SIGN_KEYCHAIN` to the same path. Command-line Make settings override the file. The helper uses `CODE_SIGN_IDENTITY` if you leave `NETWORK_CODE_SIGN_IDENTITY` unset.
 
-Run `make reload`. macOS may ask for permission the first time `codesign` uses the signing key. The helper may also need to reauthorize the existing relay credential when its identity changes. Choose **Always Allow** at the relay credential prompt to save that approval. With an Apple-issued signing identity, keep the same Team ID, certificate type, and helper identifier on subsequent builds.
+Run `make reload`. A prompt naming `codesign` during the build can be authorization to use the signing private key. Once the new helper starts, a relay in `keychainPending` is waiting on a Keychain read or save for that relay. The status alone does not establish which dialog macOS showed. At the relay credential prompt naming `commander-network`, choose **Always Allow** to save the approval if macOS offers it. Switching from ad hoc signing to an Apple-issued signing identity can require one approval of the existing relay credential for the new helper identity. Keep the same Team ID, certificate type, and helper identifier on subsequent builds.
+
+To check what changed, run `codesign -dv --verbose=4 "dist/Agent Commander.app/Contents/MacOS/commander-network"` before and after rebuilding and compare `Identifier`, `TeamIdentifier`, and `CDHash`. If the paired relay goes online after you approve access, it can continue with its existing pairing and shares.
 
 Fetch the public Go build inputs pinned by `go.mod` to build a release configuration without sibling checkouts.
 
