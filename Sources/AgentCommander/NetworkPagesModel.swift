@@ -646,6 +646,9 @@ struct NetworkPagesSelection: Equatable {
     var composer: NetworkComposer? = nil
     /// The grant waiting for its second press before it is revoked, as `server/grant`.
     var revoking: String? = nil
+    /// The approval open in its review on Approvals, how each approval is shown, and what was last
+    /// seen of the open one (NetworkApprovalReview.swift). Keyed as Needs you keys an approval.
+    var approvalReview = NeedsYouReviewState()
 }
 
 /// A composer the network model hosts for a view outside the tray, with what it is for.

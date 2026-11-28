@@ -90,13 +90,20 @@ button{font:inherit;color:inherit;background:none}
 .q .btn{font-size:12.5px;border:1px solid var(--hair);padding:3px 11px;border-radius:7px;color:var(--fg)}
 .q .dim{color:var(--ter)}
 
-/* Agent consoles: checked-in native captures, cropped. Never redrawn, never themed. */
+/* Agent transcripts: checked-in native Pretty captures (2026-11-23), cropped to the consoles. Never redrawn, never themed.
+   The crops leave out the toolbar's Display menu, which the Pretty-only change removes. */
 .shot{display:block;width:100%;background-repeat:no-repeat;background-color:#090A0D}
-.shot.wall{aspect-ratio:1255/465;background-image:url(../verification/terminal-cockpit/coordinator-wall.jpg);background-size:159.36% auto;background-position:96.64% 35.56%}
-.shot.focused{aspect-ratio:1255/628;background-image:url(../verification/terminal-cockpit/focused-worker.jpg);background-size:159.36% auto;background-position:96.64% 45.26%}
-.shot.pip{aspect-ratio:438/382;background-image:url(../verification/terminal-cockpit/attention-pip.jpg);background-size:456.6% auto;background-position:98.4% 93.86%}
-img.shot{height:auto}
-.three.top{align-items:start}
+.shot.wall{aspect-ratio:1502/766;background-image:url(../verification/console-modes/all-pretty.jpg);background-size:106.52% auto;background-position:83.67% 98.62%}
+.shot.focused{aspect-ratio:1012/752;background-image:url(../verification/console-modes/pretty-focused.jpg);background-size:158.1% auto;background-position:97.28% 92.64%}
+.shot.pip{aspect-ratio:694/576;background-image:url(../verification/console-modes/pretty-pip.png);background-size:121.61% auto;background-position:50.67% 17.29%;border-radius:4.4%/5.3%}
+.heads{margin-bottom:12px}
+.heads .bar{border-bottom:0}
+.duo{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:1000px){.duo{grid-template-columns:1fr}}
+.frame.bare{border:0}
+.accept{margin:8px 0 0;padding-left:20px;max-width:78ch;font-size:12.5px;color:#B7BAC6}
+.accept li{margin:3px 0}
+.accept b{color:#F5F5F9;font-weight:600}
 .bar{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .c .bar{padding:9px 14px;border-bottom:1px solid var(--hair);font:600 11.5px var(--mono)}
 .c .bar span+span{color:var(--sec);font-weight:500}
@@ -113,7 +120,8 @@ img.shot{height:auto}
 <body>
 <main>
 <h1>App restyle toward the conversation language</h1>
-<p class="lede">A proposal, not DESIGN.md. Left is the Console theme as it ships; right is the chosen option C, the Quiet theme. Quiet restyles the app around the agent consoles: navigation, page headers, tables and forms. Agent tiles and terminals look the same in every theme, and appear below as captures of the native app. Page content is taken from the app's own demo capture of Teams › Workspaces › Relay launch. "After" colours and sizes are proposed values.</p>
+<p class="lede">A proposal, not DESIGN.md. Left is the Console colour theme as it ships; right is the chosen option C, the Quiet theme. Quiet restyles the app around the agent transcripts: navigation, page headers, tables and forms. Every live agent transcript is the Pretty view, and it looks the same in every theme. It appears below as captures of the native app. Page content is taken from the app's own demo capture of Teams › Workspaces › Relay launch. "After" colours and sizes are proposed values.</p>
+<p class="lede">"Console" names two things. The Console colour theme stays, and stays the default. The Console and Terminal transcript views are being removed: Pretty is the only view an agent's transcript uses.</p>
 
 <h2>Main window: before and after</h2>
 <div class="pair">
@@ -159,31 +167,37 @@ img.shot{height:auto}
 </div></figure>
 </div>
 
-<h2>Agent tiles: the same in every theme</h2>
-<div class="pair">
-<figure><figcaption><b>Console.</b> The worker wall as it ships. The tiles are a capture of the native app.</figcaption>
-<div class="frame c">
-  <div class="bar"><span>Worker wall 5</span><span>Group by parent</span></div>
-  <div class="same"><div class="shot wall" role="img" aria-label="Native capture of three worker tiles: Backoff strategy, Retry telemetry and API compatibility"></div></div>
-</div></figure>
-<figure><figcaption><b>Quiet.</b> Only the heading above the wall changes. The tiles are the same capture, unchanged.</figcaption>
-<div class="frame q" style="border-color:rgba(255,255,255,.1)">
-  <div class="bar"><span>Worker wall<small>5</small></span><span>Group by parent</span></div>
-  <div class="same"><div class="shot wall" role="img" aria-label="The same native capture of three worker tiles, unchanged"></div></div>
-</div></figure>
+<h2>Coordinator and worker wall: Pretty, the same in every theme</h2>
+<div class="pair heads">
+<figure><figcaption><b>Console theme.</b> The heading above the wall as it ships.</figcaption>
+<div class="frame c"><div class="bar"><span>Worker wall 2</span><span>Group by parent</span></div></div></figure>
+<figure><figcaption><b>Quiet theme.</b> Only this heading changes.</figcaption>
+<div class="frame q" style="border-color:rgba(255,255,255,.1)"><div class="bar"><span>Worker wall<small>2</small></span><span>Group by parent</span></div></div></figure>
 </div>
-<p class="note">Quiet does not restyle a tile's frame, title bar, status line, controls, type or provider colours. The same holds for the coordinator, group zoom, and the Console, Terminal and Pretty renderers.</p>
+<figure><figcaption><b>Under both headings.</b> The coordinator and two worker tiles in Pretty. One native capture, the same in Console, Black glass and Quiet.</figcaption>
+<div class="frame"><div class="shot wall" role="img" aria-label="Native capture of the coordinator and the worker tiles Rollout notes and Compatibility, all showing the Pretty transcript. Compatibility shows plain output in an Unformatted output block."></div></div></figure>
+<p class="note">Quiet does not restyle a tile's frame, title bar, status line, controls, type or provider colours, or anything in the Pretty transcript. The same holds for the coordinator and group zoom. The Compatibility tile shows how Pretty draws text it cannot structure: an "Unformatted output" block inside the transcript, with no switch to another view.</p>
 
-<h2>Focused worker, PiP and Terminal: also unchanged</h2>
-<div class="three top">
-<figure><figcaption><b>Focused worker.</b> Console, Black glass and Quiet.</figcaption>
-<div class="frame"><div class="shot focused" role="img" aria-label="Native capture of the focused worker Timeout cases with its inline reply prompt"></div></div></figure>
-<figure><figcaption><b>PiP.</b> Console, Black glass and Quiet.</figcaption>
-<div class="frame"><div class="shot pip" role="img" aria-label="Native capture of the Needs attention PiP for Field ownership"></div></div></figure>
-<figure><figcaption><b>Terminal.</b> Console, Black glass and Quiet.</figcaption>
-<div class="frame"><img class="shot" src="../verification/native-terminal/worker-viewer.png" alt="Native capture of the Terminal viewer for Transport review, observing read-only"></div></figure>
+<h2>Focused worker and PiP: Pretty, also unchanged</h2>
+<div class="duo">
+<figure><figcaption><b>Focused worker.</b> Pretty with the request and its reply line. Console, Black glass and Quiet.</figcaption>
+<div class="frame"><div class="shot focused" role="img" aria-label="Native capture of the focused worker Rollout notes in Pretty, with its input request and inline reply line"></div></div></figure>
+<figure><figcaption><b>PiP.</b> The same worker's request in Pretty. Console, Black glass and Quiet.</figcaption>
+<div class="frame bare"><div class="shot pip" role="img" aria-label="Native capture of the Needs attention PiP for Rollout notes in Pretty"></div></div></figure>
 </div>
-<p class="note">Captures: <a href="../verification/terminal-cockpit/README.md">cockpit terminal review</a> and <a href="../verification/native-terminal/README.md">first native terminal</a>. In Terminal the provider's own TUI draws the boxes, glyphs, wording and colours. Commander keeps the well's size, padding, ground and ANSI colours as they are today.</p>
+<p class="note">Captures: <a href="../verification/console-modes/all-pretty.jpg">wall</a>, <a href="../verification/console-modes/pretty-focused.jpg">focused worker</a> and <a href="../verification/console-modes/pretty-pip.png">PiP</a>, checked in on 2026-11-23, when a console could also show Console or Terminal. They are cropped to the Pretty consoles. They are evidence of the Pretty look, not of the finished change. Two things in them are historic: the speech-bubble button in each title bar opened the view choices, and the toolbar's "Display" menu (cropped out) set the view for all consoles. After the change the title-bar button holds the provider accent, Source and Provider Session only. No capture of the finished change exists yet.</p>
+
+<h2>What the finished change must show</h2>
+<ul class="accept">
+<li><b>No view selector.</b> No "Display" menu in the toolbar. No Console, Terminal or Pretty choice on a console, in a menu or in Settings.</li>
+<li><b>No second window.</b> Nothing opens an agent's transcript in a standalone Terminal viewer.</li>
+<li><b>No fall-through.</b> A transcript with nothing structured, or nothing at all, stays in Pretty: plain text as "Unformatted output", an empty one as Pretty's empty state. It never switches to another renderer.</li>
+<li><b>Old histories read.</b> A recorded or reopened session from before the change opens in Pretty with all its text.</li>
+<li><b>Source, Provider Session and controls stay.</b> The Source inspector, record fields, Provider Session, reply, stop, assignment and the provider accent are still reachable from the console.</li>
+<li><b>Plain logs only outside transcripts.</b> A terminal well remains for setup, install and sign-in output. It never shows an agent's transcript.</li>
+<li><b>Providers work as before.</b> The CLI, tmux, API and provider sessions are unchanged. Only what the app draws changes.</li>
+<li><b>Console is still the default colour theme.</b></li>
+</ul>
 
 <h2>Three options, the same row</h2>
 <div class="three">
@@ -191,7 +205,7 @@ img.shot{height:auto}
 <div class="frame c opt"><table style="font:13px var(--sys)"><tr><th style="font:500 12px var(--sys)">Worker</th><th style="font:500 12px var(--sys)">Checks</th></tr><tr><td>relay-worker <span class="lamp ok">Working</span><br><span class="chip">Claude</span></td><td><span class="lamp ok">14 passing</span></td></tr></table></div></figure>
 <figure><figcaption><b>B. Conversation everywhere.</b> No rules or boxes at all, rounded surfaces, hierarchy by ink and space only.</figcaption>
 <div class="frame q opt" style="border-color:transparent"><div style="display:flex;justify-content:space-between;padding:6px 0"><span>relay-worker <span class="lamp ok">Working</span> <span class="chip">Claude</span></span><span class="lamp ok">14 passing</span></div><div style="display:flex;justify-content:space-between;padding:6px 0" class="dim"><span>docs-agent Idle</span><span>none</span></div></div></figure>
-<figure><figcaption><b>C. Two speeds (chosen).</b> Conversation language for reading surfaces; scanned surfaces keep row rules, with B's type and corners. Agent consoles are left as they are.</figcaption>
+<figure><figcaption><b>C. Two speeds (chosen).</b> Conversation language for reading surfaces; scanned surfaces keep row rules, with B's type and corners. Agent transcripts keep their production Pretty look.</figcaption>
 <div class="frame q opt" style="border-color:rgba(255,255,255,.1)"><table><tr><th>Worker</th><th>Checks</th></tr><tr><td>relay-worker <span class="lamp ok">Working</span><br><span class="chip">Claude</span></td><td><span class="lamp ok">14 passing</span></td></tr></table></div></figure>
 </div>
 

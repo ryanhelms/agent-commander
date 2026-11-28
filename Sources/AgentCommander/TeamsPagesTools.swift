@@ -365,6 +365,9 @@ struct TeamsKnowledgePage: View {
             }
         } else if let key = pages.selection.knowledge, let found = state.item(key) {
             let item = found.item
+            // The version being read. Install names it and acts on it, never on another.
+            let shown = state.reading(item, version: pages.selection.knowledgeVersion, on: found.server.id)
+            let kind = MultiplayerKnowledgeKind(rawValue: item.kind)
             let installing: TeamsInstallDraft? = {
                 if case .install(let draft)? = pages.selection.confirming, draft.item == item.id, draft.server == found.server.id { return draft }
                 return nil
@@ -382,13 +385,22 @@ struct TeamsKnowledgePage: View {
                     }
                 }
                 MultiplayerKnowledgeItemPage(item: item, versions: state.versions[key] ?? .loading,
-                                             groupName: { state.groupName($0, on: found.server.id) }, now: state.now, onRetry: {})
+                                             groupName: { state.groupName($0, on: found.server.id) }, now: state.now,
+                                             onRetry: { pages.send(.readAgain(.versions(key))) },
+                                             selected: Binding(get: { pages.selection.knowledgeVersion },
+                                                               set: { pages.send(.readVersion($0)) }))
             } footer: {
-                Button("\(MultiplayerKnowledgeKind(rawValue: item.kind)?.installTitle ?? "Copy")\(MultiplayerKnowledgeKind(rawValue: item.kind) == .mcp ? "" : "…")") {
-                    pages.send(.askInstall(item, server: found.server.id))
+                // An older version is named on the button; the confirmation names every version.
+                if shown.version != item.version {
+                    Text("Version \(shown.version) of \(item.version)").font(MultiplayerTheme.sub).foregroundStyle(MultiplayerTheme.attention)
+                        .accessibilityLabel("Reading version \(shown.version). The latest is version \(item.version).")
+                }
+                Button("\(kind?.installTitle ?? "Copy")\(kind == .mcp ? "" : "…")") {
+                    pages.send(.askInstall(shown, server: found.server.id))
                 }
                 .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                 .disabled(running || installing != nil)
+                .accessibilityLabel("\(kind?.installTitle ?? "Copy"), version \(shown.version)")
                 .accessibilityIdentifier("teams-install")
             }
             .id(key)
@@ -421,8 +433,9 @@ struct TeamsDirectoryPage: View {
 
     var body: some View {
         let state = pages.content
-        let server = pages.selection.searchServer ?? state.servers.first?.id ?? ""
-        let found = state.search?.value
+        // Results belong to the server they were asked of: every key under them is made with it.
+        let server = state.searched?.server ?? pages.selection.searchServer ?? state.servers.first?.id ?? ""
+        let found = state.foundSearch
         TeamsPageScaffold(place: TeamsPlace.directory, pages: pages) {
             HStack(spacing: Space.s) {
                 if state.servers.count > 1 {
@@ -450,50 +463,28 @@ struct TeamsDirectoryPage: View {
                     case nil:
                         ShellNote(text: "Search \(state.serverName(server)) for a person or a listed resource.").themePanel()
                     case .loading?:
-                        ShellNote(text: "Searching \(state.serverName(server))…", lamp: .waiting).themePanel()
+                        ShellNote(text: state.searched.map { "Searching \(state.serverName(server)) for “\($0.query)”…" }
+                                  ?? "Searching \(state.serverName(server))…", lamp: .waiting).themePanel()
                     case .failed(let reason)?:
-                        ShellNote(text: reason, lamp: .error).themePanel()
+                        // The failed search says why and offers itself again. What the last
+                        // answered search found stays under it, said to be out of date.
+                        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                            ShellNote(text: state.searched.map { "Couldn’t search \(state.serverName(server)) for “\($0.query)”. \(reason)" } ?? reason,
+                                      lamp: .error)
+                            if state.searched != nil {
+                                Button("Search again") { pages.send(.retrySearch) }.buttonStyle(ThemeButtonStyle(compact: true))
+                                    .padding(.trailing, Space.m)
+                                    .accessibilityIdentifier("teams-directory-retry")
+                            }
+                        }
+                        .themePanel()
+                        if let stale = state.staleSearch {
+                            ShellNote(text: "These are the results of your earlier search for “\(stale.request.query)”. They may be out of date.")
+                                .accessibilityIdentifier("teams-directory-stale")
+                            results(stale.found, on: server, isStale: true)
+                        }
                     case .loaded(let result)?:
-                        ShellTable(columns: [Self.resource, Self.endorsed, Self.actions], items: result.resources,
-                                   empty: "No listed resource matches “\(result.query)”.") { hit in
-                            let key = TeamsKey.make(hit.id, on: server)
-                            ShellTableRow(isSelected: pages.selection.hit == key,
-                                          spoken: "\(hit.name.multiplayerDisplay), \(MultiplayerResourceKind.title(for: hit.kind)) of \(hit.handle.multiplayerDisplay), \(MultiplayerPlural.count(hit.endorsements.count, "endorsement"))",
-                                          hint: "Shows how it has done", select: { pages.send(.openHit(key)) }) {
-                                HStack(spacing: Space.s) {
-                                    MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: hit.kind), size: 22)
-                                    ShellCellText(title: hit.name.multiplayerDisplay,
-                                                  detail: "\(MultiplayerResourceKind.title(for: hit.kind)), \(hit.handle.multiplayerDisplay)")
-                                }
-                                .shellCell(Self.resource)
-                                Group {
-                                    if hit.endorsements.isEmpty { ShellCellFigure(text: "–") } else {
-                                        MultiplayerEndorsementChips(endorsements: hit.endorsements, limit: 2)
-                                    }
-                                }
-                                .shellCell(Self.endorsed)
-                                ShellCellFigure(text: "\(hit.actions.count)").shellCell(Self.actions)
-                            }
-                            .padding(.vertical, Space.xs)
-                            .accessibilityIdentifier("teams-hit-\(hit.id)")
-                        }
-                        if !result.handles.isEmpty {
-                            ShellBandHeading(title: "People", count: "\(result.handles.count)")
-                            HStack(spacing: Space.s) {
-                                ForEach(result.handles, id: \.self) { handle in
-                                    HStack(spacing: Space.xs + 2) {
-                                        MultiplayerAvatar(image: nil, name: handle.multiplayerDisplay, size: 20)
-                                        ShellCellFigure(text: handle.multiplayerDisplay)
-                                    }
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityAddTraits(.isStaticText)
-                                    .accessibilityLabel(handle.multiplayerDisplay)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(Space.m)
-                            .themePanel()
-                        }
+                        results(result, on: server)
                     }
                 }
             } inspector: {
@@ -508,7 +499,7 @@ struct TeamsDirectoryPage: View {
                                                   canEndorse: !pages.drafts.wrappedValue.skill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                                                   now: state.now, isBusy: busy,
                                                   onEndorse: { pages.send(.endorse(resource: hit.id, server: server)) },
-                                                  onReport: { _, _ in }, onRetry: {})
+                                                  onReport: { _, _ in }, onRetry: { pages.send(.readAgain(.reputation(key))) })
                     } footer: {
                         Button("Request access") { pages.send(.requestAccess(resource: hit.id, server: server)) }
                             .buttonStyle(MultiplayerTrayButtonStyle())
@@ -518,6 +509,51 @@ struct TeamsDirectoryPage: View {
                     NetworkInspectorNote(text: "Choose a resource to see how its finished requests went and who vouches for it.")
                 }
             }
+        }
+    }
+
+    /// A search's resources and people. `server` is the one the search was asked of. Results kept
+    /// from an earlier search are drawn the same and spoken as earlier results.
+    @ViewBuilder private func results(_ result: MultiplayerDirectorySearch, on server: String, isStale: Bool = false) -> some View {
+        ShellTable(columns: [Self.resource, Self.endorsed, Self.actions], items: result.resources,
+                   empty: "No listed resource matches “\(result.query)”.") { hit in
+            let key = TeamsKey.make(hit.id, on: server)
+            ShellTableRow(isSelected: pages.selection.hit == key,
+                          spoken: "\(hit.name.multiplayerDisplay), \(MultiplayerResourceKind.title(for: hit.kind)) of \(hit.handle.multiplayerDisplay), \(MultiplayerPlural.count(hit.endorsements.count, "endorsement"))\(isStale ? ", from an earlier search" : "")",
+                          hint: "Shows how it has done", select: { pages.send(.openHit(key)) }) {
+                HStack(spacing: Space.s) {
+                    MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: hit.kind), size: 22)
+                    ShellCellText(title: hit.name.multiplayerDisplay,
+                                  detail: "\(MultiplayerResourceKind.title(for: hit.kind)), \(hit.handle.multiplayerDisplay)")
+                }
+                .shellCell(Self.resource)
+                Group {
+                    if hit.endorsements.isEmpty { ShellCellFigure(text: "–") } else {
+                        MultiplayerEndorsementChips(endorsements: hit.endorsements, limit: 2)
+                    }
+                }
+                .shellCell(Self.endorsed)
+                ShellCellFigure(text: "\(hit.actions.count)").shellCell(Self.actions)
+            }
+            .padding(.vertical, Space.xs)
+            .accessibilityIdentifier("teams-hit-\(hit.id)")
+        }
+        if !result.handles.isEmpty {
+            ShellBandHeading(title: "People", count: "\(result.handles.count)")
+            HStack(spacing: Space.s) {
+                ForEach(result.handles, id: \.self) { handle in
+                    HStack(spacing: Space.xs + 2) {
+                        MultiplayerAvatar(image: nil, name: handle.multiplayerDisplay, size: 20)
+                        ShellCellFigure(text: handle.multiplayerDisplay)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityLabel(handle.multiplayerDisplay)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(Space.m)
+            .themePanel()
         }
     }
 }
@@ -633,24 +669,23 @@ struct TeamsAdminPage: View {
         let state = pages.content
         let server = pages.selection.adminServer.flatMap(state.server) ?? state.adminServers.first
         TeamsPageScaffold(place: TeamsPlace.admin, pages: pages) {
-            if let server, server.isAdmin, let saved = server.policy {
+            if let server, server.isAdmin {
+                // The policy and the lists are the window's own reads, each by itself: a policy
+                // that can't be read leaves the members, devices and requests usable, and the
+                // other way round. A member or a device is chosen from the list the relay gives,
+                // never typed.
                 serverChoice(server)
                 NetworkSplit {
-                    policy(server, saved: saved)
+                    if let saved = server.policy {
+                        policy(server, saved: saved)
+                    } else {
+                        unreadPolicy(server)
+                    }
                 } inspector: {
                     moderation(server)
                 }
                 // The draft starts from the server's saved policy.
                 .task(id: server.id) { if pages.selection.adminServer != server.id { pages.send(.chooseAdminServer(server.id)) } }
-            } else if let server, server.isAdmin {
-                // The policy and the lists are the window's own reads: a member or a device is
-                // chosen from the list the relay gives, never typed.
-                serverChoice(server)
-                if let problem = server.adminProblem {
-                    ShellLoadNote(text: problem, lamp: .error)
-                } else {
-                    ShellLoadNote(text: "Reading \(server.name)’s policy, members and devices…", lamp: .waiting)
-                }
             } else {
                 ShellLoadNote(text: "You administer no server. A relay’s admin sets its policy and moderates its members here.")
             }
@@ -675,6 +710,11 @@ struct TeamsAdminPage: View {
         let running = pages.isRunning("policy", server.id)
         return VStack(alignment: .leading, spacing: Space.s) {
             ShellBandHeading(title: "Policy", note: "What \(server.name) allows everyone on it.")
+            if let problem = server.policyProblem {
+                // A later read failed. The form keeps the policy read before it.
+                readFailure("Couldn’t read \(server.name)’s policy again. \(problem) This is the policy as it was last read.",
+                            read: .policy(server: server.id))
+            }
             TeamsPolicyForm(draft: pages.drafts.policy)
             HStack(spacing: Space.s) {
                 if running { MultiplayerSpinner() }
@@ -697,37 +737,81 @@ struct TeamsAdminPage: View {
         .frame(maxWidth: TeamsLayout.rowPanel, alignment: .leading)
     }
 
+    /// The policy band before a policy has been read: the read running, or why it failed and a
+    /// way to ask again. The members and devices beside it are their own read.
+    private func unreadPolicy(_ server: TeamsPagesContent.Server) -> some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            ShellBandHeading(title: "Policy", note: "What \(server.name) allows everyone on it.")
+            if let problem = server.policyProblem, !pages.content.reads.contains(.policy(server: server.id)) {
+                readFailure("Couldn’t read \(server.name)’s policy. \(problem)", read: .policy(server: server.id))
+            } else {
+                ShellNote(text: "Reading \(server.name)’s policy…", lamp: .waiting).themePanel()
+            }
+        }
+        .frame(maxWidth: TeamsLayout.rowPanel, alignment: .leading)
+    }
+
+    /// A read of the page's own that failed: why, and the one way to ask for it again.
+    private func readFailure(_ text: String, read: TeamsRead) -> some View {
+        let running = pages.content.reads.contains(read)
+        return HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            ShellNote(text: text, lamp: running ? .waiting : .error)
+            Button("Try again") { pages.send(.readAgain(read)) }.buttonStyle(ThemeButtonStyle(compact: true))
+                .disabled(running)
+                .padding(.trailing, Space.m)
+        }
+        .themePanel()
+    }
+
     private func moderation(_ server: TeamsPagesContent.Server) -> some View {
         let state = pages.content
         let members = state.memberRows(on: server.id)
+        let roster = TeamsRead.roster(server: server.id)
         return NetworkInspector(title: "Members and devices", serverID: server.id, serverName: server.name,
                                 note: "Each of these asks first and names who or what it cuts off.") {
             if let requests = server.requests { requestsBand(requests, server: server) }
-            MultiplayerBand {
-                VStack(alignment: .leading, spacing: 2) {
-                    MultiplayerBandHeading(title: "Members", count: "\(members.count)") { EmptyView() }
-                    if let problem = server.adminProblem {
-                        Text(problem).font(MultiplayerTheme.sub).foregroundStyle(MultiplayerTheme.failure)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if members.isEmpty {
-                        Text("No member is listed.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
-                    }
-                    ForEach(Array(members.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { ThemeRule() }
-                        memberRow(row, server: server)
+            if !server.hasRoster || server.rosterProblem != nil {
+                // The members and devices are one read. Unread, it says so here and lists nothing:
+                // an unread list is not an empty one. Failed after a good read, the lists below
+                // are the ones read before it.
+                MultiplayerBand {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        if !server.hasRoster { MultiplayerBandHeading(title: "Members and devices") { EmptyView() } }
+                        MultiplayerLoadNote(loading: "Reading \(server.name)’s members and devices…",
+                                            failure: state.reads.contains(roster) ? nil : server.rosterProblem.map {
+                                                server.hasRoster ? "Couldn’t read the members and devices again. \($0) These are the lists as they were last read."
+                                                                 : "Couldn’t read the members and devices. \($0)"
+                                            },
+                                            onRetry: { pages.send(.readAgain(roster)) })
                     }
                 }
             }
-            MultiplayerBand {
-                VStack(alignment: .leading, spacing: 2) {
-                    MultiplayerBandHeading(title: "Devices", count: "\(server.devices.count)") { EmptyView() }
-                    if server.devices.isEmpty {
-                        Text("No device is signed in.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
-                    }
-                    ForEach(Array(server.devices.enumerated()), id: \.element.id) { index, device in
-                        if index > 0 { ThemeRule() }
-                        deviceRow(device, server: server)
-                    }
+            if server.hasRoster { rosterBands(members, server: server) }
+        }
+    }
+
+    @ViewBuilder private func rosterBands(_ members: [TeamsMemberRow], server: TeamsPagesContent.Server) -> some View {
+        MultiplayerBand {
+            VStack(alignment: .leading, spacing: 2) {
+                MultiplayerBandHeading(title: "Members", count: "\(members.count)") { EmptyView() }
+                if members.isEmpty {
+                    Text("No member is listed.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                }
+                ForEach(Array(members.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 { ThemeRule() }
+                    memberRow(row, server: server)
+                }
+            }
+        }
+        MultiplayerBand {
+            VStack(alignment: .leading, spacing: 2) {
+                MultiplayerBandHeading(title: "Devices", count: "\(server.devices.count)") { EmptyView() }
+                if server.devices.isEmpty {
+                    Text("No device is signed in.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                }
+                ForEach(Array(server.devices.enumerated()), id: \.element.id) { index, device in
+                    if index > 0 { ThemeRule() }
+                    deviceRow(device, server: server)
                 }
             }
         }

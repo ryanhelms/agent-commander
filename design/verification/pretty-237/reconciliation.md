@@ -1,0 +1,168 @@
+# Pretty #72 reconciliation for #237
+
+This gives every approved Pretty item in [#72](https://github.com/ryanhelms/agent-commander/issues/72) one row, as [slice 4 of the plan](../../REMAINING-UI-IMPLEMENTATION-PLAN.md) requires. Each row says whether the item is built on `develop`, built on this branch, or not built, and what evidence backs it.
+
+How this was produced: #72 and its 62 comments were read with `gh issue view` on 2026-11-28. Each claim was then checked against the source on this branch, which includes `develop` through #236 and #240. Nothing here was verified in the running app in this pass. Evidence is quoted from #72 with the provider version it names. A row says "none" where no session or fixture exists.
+
+## What this branch adds
+
+| Change | File | State |
+|---|---|---|
+| One request block for every surface that draws Pretty, sized by role. It has one disclosure. A long choice wraps and is never cut. Long text and a long choice list scroll inside the block. | [FocusedPrettyConsole.swift](../../../Sources/AgentCommander/FocusedPrettyConsole.swift): `PrettyRequestLayout`, `PrettyBoundedScroll`, `PrettyRequestText`, `PrettyRequestForm` | Built. In use on the focused worker and the PiP, which already drew the form. |
+| The same block, read-only, for a surface that links to a request: choices as rows, one action that opens the request where it is answered. | Same file: `PrettyRequestForm(context: nil, open:)`, `PrettyACPConsole.linkedRequest`, `openLinkedRequest` | Built, not yet in use. A wall tile and the coordinator pass nothing, so they draw as before. See [follow-on 1](#follow-on-work-outside-the-pretty-files). |
+| Tests for the limits, the words and the laid-out size with 200 lines of text and 300-character choices. | [PrettyRequestBlockTests.swift](../../../Tests/AgentCommanderTests/PrettyRequestBlockTests.swift) | Passing: see [Test state](#test-state). |
+
+What the block fixed: the form cut the request's text at 10 lines (6 in the PiP) with no way to read the rest, and cut each choice at 2 lines.
+
+What the block keeps: the reply still goes by exact request ID through `ReplyContext`, a choice still sends its exact ID, and `WorkerInputRoute` still decides who answers. The disclosure is a button that changes its own block. It sets no keyboard focus, edits no draft, changes no console mode, and sits outside the transcript's scroll view. Terminal and Console rendering are untouched.
+
+One behaviour to check in the app: opening the disclosure makes the block taller, so the transcript above it gets shorter. A reader who scrolled up keeps the same top line. A reader at the end keeps the end in view under the existing follow rule (`PrettyScrollEnd`).
+
+## Design-pattern precheck
+
+- **Behaviour affected:** how a pending request is drawn. Not how it is answered.
+- **Decision record read:** [Focused Pretty console](../../PATTERN-DECISIONS.md#focused-pretty-console) and [Pretty conversation](../../PATTERN-DECISIONS.md#pretty-conversation). The native controls carry the request ID and the offered choice ID to the existing reply command (Request-Reply with a Correlation Identifier). The service owns validation and delivery.
+- **Result:** the existing decision fits and is reused unchanged. The block adds layout values and a view. It adds no command, route, store or subscription. No decision changes, so the record needs no edit.
+
+## Inventory
+
+State values: **develop** (merged, with its PR), **here** (this branch), **not built**. Evidence values: **real** (a real provider session, version named), **fixture** (a scripted ACP peer or replay), **none**.
+
+### Main view, from #70
+
+| Item | State | Evidence |
+|---|---|---|
+| Request form in the approved block language, not the pinned legacy form | develop, restyled; **here** for long text and choices | Real: live PiP reply with Claude ACP 0.109.1 (#97). The new disclosure and wrapping: none yet |
+| One request block on coordinator, focused worker, tile and PiP | **here** for the component; tile and coordinator not wired | None |
+| Coordinator composer (message box, queue, Remove, Stop) | develop (#71) | Real: live Queue, Remove and Stop (#71) |
+| Result wells: search, web, change, media | develop: change (#133), PNG (#126), file (#236) | Real: Claude ACP edit replay, PNG Read, multiline Read |
+| Result well: terminal output | not built | See capability table: no terminal content reaches Commander |
+| Table drill-down: a roster row opens its worker card | not built | Fixture reproduced the gap; the data is in Source. Lives in `ActivityResultViews.swift` |
+| Named ID chips, shown exactly | develop | Fixture and real Commander tool records |
+| Truncation, property by property | develop (#115) | Real: Claude ACP Read at a 1,024-byte limit. Fixture: structured result |
+| ACP plan joined by event identity, with the count-only fallback | develop (#92, #166) | Fixture: negotiated ACP peer, two plans, replacement, removal |
+
+### Jobs and requests, from #71
+
+| Item | State | Evidence |
+|---|---|---|
+| Exit summaries masked everywhere, speech included | develop (#74) | Fixture: native masking and Reveal replay |
+| Answered Commander question: one line with the linked request and answer | develop (#125) | Real: Claude ACP `commander_ask` and `commander_wait` |
+| "You chose: …" under a provider's own answered question | not built | None. The repository holds no real `AskUserQuestion` or `request_user_input` result, so its shape is not known. Commander does not answer this tool |
+| Exact-request plan Allow and Reject, with the plan shown before the decision | develop (#113) | Fixture: two-worker `ExitPlanMode`, independent receipts |
+| Timeout line | develop (#92) | Real: Claude Code Bash timeout |
+| API error line ("The model request failed") | not built | None. No reader for the record exists in the service |
+| Hook message lines | not built | None. Not read by the service. A hook that blocks a call is covered by the known-failure table |
+| `followup_task` and `wait_agent` sentences | develop | Fixture only. Managed Codex disables sub-agents |
+| Network submit background line | not built | The receipt exists only inside a call's result, which is not a live record. Needs a service record by operation ID |
+| `Monitor` and `CronCreate` rows | develop | Fixture only |
+
+### ACP section H
+
+| Item | State | Evidence |
+|---|---|---|
+| Tool content `diff` | develop (#133) | Real: Claude ACP edit replay |
+| Tool content `terminal` | not built | Absent capability on the managed path, see below |
+| Tool `locations`, "Open at line" | develop (#127) | Real: Claude ACP Read, line 9 opened in Xcode |
+| Tool `kind` | develop (#179) | Real: `kind=read`. Other kinds: fixture |
+| Result image, PNG | develop (#126) | Real: Claude ACP Read of a PNG |
+| Other content blocks: audio, blob resource, an image of another type, an image in a reply | not built | None. Lives in `ResultImages.swift` and `ReplyAttachments.swift` |
+| Reply resource link and text resource | develop (#149) | Fixture |
+| Stop reasons | develop (#80) | Real: `end_turn`, `cancelled`. Fixture: refusal and both limits |
+| Permission option kinds: order, primary, the "always" line | not built | The service drops the kind where it builds choices (`internal/provider/acp.go:770`, `acp_v2.go:56`). The block draws the provider's order and labels with the first one primary, which is the approved fallback |
+| Elicitation after-reply line | develop (#131) | Fixture |
+| Elicitation card restyled as a request block in the transcript | not built | The card is drawn in a popover owned by `Organisms.swift`. See follow-on 3 |
+| `plan_update`, `plan_removed` | develop (#166) | Fixture |
+| Notices by severity | develop (#161) | Fixture |
+| Compaction divider | develop (#145) | Fixture. The real Claude capture held no compaction |
+| `subagent_update`, declined child permission | not built | None. The event is the text "Provider child session" with no ID |
+| Session messages | develop (#176) | Fixture |
+| Suggestion chips | not built | None. The event carries a count only |
+| History gap row | not built | None. The text Pretty receives is not verified |
+
+### Detail lifecycle, from #69
+
+| Item | State | Evidence |
+|---|---|---|
+| Provider batch end to end | develop | Real: 20 batches, Claude Code 2.1.332, claude-agent-acp 0.109.1 |
+| Legacy thought timing | develop (#114) | Real: 882 ms and 626 ms, zero text bytes |
+| ACP turn end | develop (#80) | Real: `end_turn`, `cancelled` |
+| Retention and refresh | develop (#204, #207, #208) | Fixture, and a real 1,024-byte Read |
+
+### Independent verification
+
+| Item | State | Evidence |
+|---|---|---|
+| Scroll start, follow and hold | done | Native, synthetic stream |
+| PiP failures, expansion, request focus, running TUI | done | Native, Claude ACP 0.109.1 |
+| Tab, Shift-Tab, Space, Return, Left, Right, Option-click | done (#105, #107) | Native |
+| VoiceOver speech and one-time announcements | open | Computer Use could not attach to VoiceOver |
+| Reduce Motion, Increase Contrast | open | None recorded in #72 |
+| Real Claude over ACP | done for the rows marked real | Claude Code 2.1.332, claude-agent-acp 0.109.1 |
+| Managed Codex over ACP | done for completion only | codex-cli 0.171.0, codex-acp 2.9.0, dedicated profile |
+
+## Provider capability table
+
+Result values follow the plan. **Supplied**: a real session sent it. **Absent capability**: a real session shows the provider never sends it on this path. **Fixture missing**: no real session has checked it, so the item stays open.
+
+| Provider | Field | Result | Session or fixture |
+|---|---|---|---|
+| Claude ACP (claude-agent-acp 0.109.1, Claude Code 2.1.332) | Tool kind | Supplied | Real Read, `kind=read` |
+| Claude ACP | Tool location | Supplied | Real Read, path and line |
+| Claude ACP | Diff content | Supplied | Real edit, replayed (#133) |
+| Claude ACP | PNG content block | Supplied | Real Read |
+| Claude ACP | Terminal content | Absent capability | Real captures hold none, and Commander's client advertises no `terminal` capability |
+| Claude ACP | Stop reason `end_turn`, `cancelled` | Supplied | Real runs |
+| Claude ACP | Stop reason refusal, limits | Fixture missing | Synthetic only |
+| Claude ACP | Request text and choices (ID, label) | Supplied | Real `commander_ask` reply from the PiP. Permission choices: fixture |
+| Claude ACP | Permission option kind | Fixture missing | The service drops it before the app. Not a provider gap |
+| Claude ACP | Compaction | Fixture missing | Real capture held none. Negotiated fixture only |
+| Claude ACP | Notices, plans, session messages, reply resources, elicitation | Fixture missing | Negotiated fixtures only |
+| Claude ACP | Sub-agent update | Fixture missing | None |
+| Claude ACP | Suggestions, history gap | Fixture missing | None |
+| Claude, older runner (Claude Code 2.1.332) | Thought timing | Supplied | Real, two runs |
+| Claude, older runner | Thought text | Absent capability | Real, zero bytes in both runs |
+| Managed Codex ACP (codex-cli 0.171.0, codex-acp 2.9.0) | `end_turn`, Commander tool records, session binding | Supplied | Real, dedicated signed-in profile |
+| Managed Codex ACP | Shell and sub-agents | Absent capability | The managed policy disables them. The run reported its shell unavailable |
+| Managed Codex ACP | Every other field above | Fixture missing | Not checked |
+
+The plan's end gate needs no row to read "fixture missing". These rows do, so the gate is not met.
+
+## Test state
+
+The focused tests passed on 2026-11-28 on this shared working tree: 16 tests, the 7 new ones and the 9 existing focused-console ones.
+
+```sh
+swift test --filter 'PrettyRequestBlock|FocusedPrettyConsole|requestBlock|aBoundedRegion'
+```
+
+Other lanes were editing the tree at the time, and several earlier attempts failed to compile in their files. The run above used the first clean build. The full suite and the suites the plan names were not run:
+
+```sh
+swift test --filter 'PrettyRender|PrettyRecords|FocusedPrettyConsole'
+```
+
+## Native fixture steps
+
+Use a headless fixture service, not the user's live run. Drive a scripted ACP peer as [focused-pretty.md](../focused-pretty.md) does.
+
+1. **Long permission.** Send one permission request whose text is 200 lines and whose five choices are 300 characters each. Open the worker in Pretty.
+2. **Focused worker.** Expect 10 lines of text, then "Show all". Expect every choice in full, wrapped, with the list scrolling inside the block. Press "Show all": the text scrolls inside the block and the link reads "Show less".
+3. **Safety.** Before step 2, type a draft in the message box, scroll the transcript up, and note the mode tab and the focused control. After opening, scrolling and closing the block, all four are unchanged.
+4. **PiP.** Send the same request from a background run. Expect 6 lines, the same link, and choices in full. Opening it must not make the panel key or move focus.
+5. **Reply.** Press the last choice. The peer receives that choice's exact ID, and no other request changes.
+6. **Free-form.** Send a question with no choices and 200 lines. Expect the same disclosure above the reply field. A typed draft survives open and close.
+7. **Blocked states.** Stop the service, then reconnect a worker's host. The block stays, input is disabled and one line says why.
+8. **Short request.** A one-line question shows no link.
+9. **Keyboard.** With Keyboard navigation on, Tab reaches the link once. Space, Return, Right and Left work as on a transcript line.
+10. Compare the focused worker with [focused-worker.png](../../concepts/focused-worker.png) and the PiP with [attention-pip.png](../../concepts/attention-pip.png), and with the request panels of the [Pretty mockup](../../mockups/pretty-conversation.html).
+
+## Follow-on work outside the Pretty files
+
+1. **Wire the linked block.** In `Organisms.swift`, the wall tile's `PrettyACPConsole(worker:session:density:stories:)` call (near line 188) and the coordinator's (near line 997) each add `linkedRequest:` and `openLinkedRequest:`. Both parameters are stored properties, so the calls set them after `init` or the convenience `init(worker:…)` gains the two arguments. The tile passes `worker.request` and `actions.openRequest`. Check tile height first: at `.compact` the block shows 4 lines of text plus its choices.
+2. **Specification text.** `DESIGN.md`, "The frame", needs the block's rule: one disclosure; 10, 4 and 6 closed lines; opened text up to 280, 150 and 132 pt; choices up to 300, 160 and 150 pt; a choice wraps and is never cut. Its component list and [ATOMIC-DESIGN.md](../../system/ATOMIC-DESIGN.md) need `PrettyRequestLayout`, `PrettyBoundedScroll` and `PrettyRequestText`. The parts table also lists the session message as both built and not built; it is built.
+3. **Elicitation as a request block.** The card must move from its popover into the transcript. `PrettyACPConsole` needs the worker's `ElicitationAccess` from `Organisms.swift` or `CockpitView.swift`.
+4. **Permission option kinds.** Go: keep the option's kind on `service.QuestionChoice`. Swift: decode it in `ServiceClient.swift`. The block then orders by kind and adds the "always" line.
+5. **Service records** for the network submit line, the ACP sub-agent line, the API error line, hook messages, suggestion texts and the gap row.
+6. **Renderers in other files:** roster drill-down (`ActivityResultViews.swift`), and audio, blob and non-PNG images (`ResultImages.swift`, `ReplyAttachments.swift`).
+7. **Real sessions** for every "fixture missing" row, managed Codex first.

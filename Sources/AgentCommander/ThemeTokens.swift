@@ -2,9 +2,10 @@ import SwiftUI
 
 // ATOMIC LEVEL: Foundations (theme layer).
 // A `Theme` is one complete set of the roles that components read: colour, surface, material,
-// type, radius, line, spacing and motion. The two themes mirror design/system/tokens.json
-// "themes": `blackGlass` holds today's main-window values and `console` holds DESIGN.md section 2.
-// ThemeTests compares every value here with that file.
+// type, radius, line, spacing and motion. The three themes mirror design/system/tokens.json
+// "themes": `blackGlass` holds the earlier main-window values, `console` holds DESIGN.md section 2
+// and `quiet` holds the "Quiet theme" subsection. Console is the default; the other two are chosen
+// in Settings. ThemeTests compares every value here with that file and measures each ink's contrast.
 //
 // The console, the terminal and the pretty view never read a Theme. They keep `Palette`, `Term`
 // and `TypeRole` from DesignTokens.swift, so a theme switch leaves them as they are.
@@ -71,7 +72,7 @@ struct ThemeShadow: Equatable, Sendable {
 }
 
 enum ThemeID: String, CaseIterable, Identifiable, Sendable {
-    case blackGlass, console
+    case blackGlass, console, quiet
 
     var id: String { rawValue }
 }
@@ -79,10 +80,13 @@ enum ThemeID: String, CaseIterable, Identifiable, Sendable {
 // MARK: - Theme
 
 struct Theme: Equatable, Sendable {
-    /// DESIGN.md section 2 "Colour". The same fourteen roles in every theme.
+    /// DESIGN.md section 2 "Colour". The same fifteen roles in every theme.
     struct Colors: Equatable, Sendable {
         let window, panel, well, hair, border: ThemeColor
-        let foreground, secondary, focus, working, attention, failure: ThemeColor
+        let foreground, secondary: ThemeColor
+        /// The quietest ink that is still read: crumbs, group names, quiet counts.
+        let tertiary: ThemeColor
+        let focus, working, attention, failure: ThemeColor
         let selection, onAccent: ThemeColor
         /// The agent is working on its turn: the Pretty live line's mark.
         let live: ThemeColor
@@ -131,10 +135,19 @@ struct Theme: Equatable, Sendable {
         enum ButtonShape: String, Sendable { case capsule, rectangle }
         enum StatusMark: String, Sendable { case dot, lamp }
         enum SwitchShape: String, Sendable { case native, square }
+        /// Figures under a page header: label over figure in ruled cells, or figure then label in a line.
+        enum ReadoutForm: String, Sendable { case cells, line }
+        /// Tabs: joined cells in a frame, or words on one hairline with a marker under the chosen one.
+        enum TabForm: String, Sendable { case cells, underline }
+        /// A page's crumb: as the page wrote it, or in sentence case with "›" between its parts.
+        enum CrumbCase: String, Sendable { case asGiven, sentence }
 
         let buttonShape: ButtonShape
         let statusMark: StatusMark
         let switchShape: SwitchShape
+        let readoutForm: ReadoutForm
+        let tabForm: TabForm
+        let crumbCase: CrumbCase
     }
 
     struct Radius: Equatable, Sendable {
@@ -161,6 +174,33 @@ struct Theme: Equatable, Sendable {
         let controlHeight, controlHeightLarge, fieldHeight, rowIcon: CGFloat
         let tabHeight, chipHeightMin, chipHeightMax: CGFloat
         let pageInset, rowHeight: CGFloat
+        /// The dot of a status mark that is drawn as a dot beside its word.
+        let statusDot: CGFloat
+    }
+
+    /// The main window's frame: the mode rail, the sidebar's rows and groups, the canvas corner and
+    /// a page's crumb. A size of 0 means the part is not drawn.
+    struct Shell: Equatable, Sendable {
+        /// A docked navigation surface, and the rule between it, the rail's list and the canvas.
+        let navigationFill: ThemeColor
+        let navigationRule: CGFloat
+        /// The canvas's top-leading corner, where it meets the navigation and the toolbar.
+        let canvasRadius: CGFloat
+        let railCell, railCellRadius: CGFloat
+        let railCellFill: ThemeColor
+        let railSelectedFill: ThemeFill
+        let rowSelectedFill: ThemeFill
+        /// The selected row's outline, drawn where the theme has no leading marker.
+        let rowSelectedEdge: ThemeColor
+        let rowMarker: CGFloat
+        /// Between two groups: a rule, or `groupGap` of space where the rule is 0.
+        let groupRule, groupGap: CGFloat
+        let groupType: ThemeFont
+        let groupInk: ThemeColor
+        let countType: ThemeFont
+        let countInk, countFill: ThemeColor
+        let crumbType: ThemeFont
+        let crumbInk: ThemeColor
     }
 
     /// The coordinator wall's own frame: its pane headings, their counts and the worker groups.
@@ -200,6 +240,7 @@ struct Theme: Equatable, Sendable {
     let type: TypeScale
     let pageType: PageType
     let space: Space
+    let shell: Shell
     let wall: Wall
     let motion: Motion
 
@@ -207,11 +248,12 @@ struct Theme: Equatable, Sendable {
         switch id {
         case .blackGlass: .blackGlass
         case .console: .console
+        case .quiet: .quiet
         }
     }
 }
 
-// MARK: - The two themes
+// MARK: - The three themes
 
 private func ink(_ hex: UInt32, _ opacity: Double = 1) -> ThemeColor { ThemeColor(hex: hex, opacity: opacity) }
 private func system(_ size: CGFloat, _ weight: ThemeFont.Weight = .regular, tracking: CGFloat = 0, uppercase: Bool = false) -> ThemeFont {
@@ -229,9 +271,12 @@ extension Theme {
     /// Today's main-window look.
     static let blackGlass: Theme = {
         let color = Colors(window: ink(0x090A0D), panel: ink(0x14151A), well: ink(0x0B0C10), hair: ink(0xFFFFFF, 0.11),
-                           border: ink(0x383B44), foreground: ink(0xF5F5F9), secondary: ink(0xB7BAC6), focus: ink(0xB5D6FF),
+                           border: ink(0x383B44), foreground: ink(0xF5F5F9), secondary: ink(0xB7BAC6),
+                           tertiary: ink(0x7E818C), focus: ink(0xB5D6FF),
                            working: ink(0xA8E0C0), attention: ink(0xF1C587), failure: ink(0xEC9B92),
                            selection: ink(0x283344), onAccent: ink(0x101825), live: ink(0xD67B6A))
+        let selectedFill = ThemeFill(axis: .diagonal, stops: [ink(0x293344), ink(0x19212C)])
+        let heading = system(10, .semibold, tracking: 1.1, uppercase: true)
         return Theme(
             id: .blackGlass, name: "Black glass", color: color, contrast: .shared,
             material: Material(window: .glass, windowFill: ink(0x15161A),
@@ -248,7 +293,7 @@ extension Theme {
                 primaryFill: ThemeFill(axis: .vertical, stops: [ink(0xE4EFFF), ink(0xB5D5FB), ink(0x96B8EA)]),
                 primaryEdge: ink(0xD9EAFF),
                 chipFill: ink(0x1A1B22), tagFill: ink(0x16171E), tagEdge: ink(0x3C404E),
-                selectedFill: ThemeFill(axis: .diagonal, stops: [ink(0x293344), ink(0x19212C)]),
+                selectedFill: selectedFill,
                 selectedEdge: ink(0x8BA3C4),
                 unselectedFill: ink(0x111218, 0.55), unselectedEdge: ink(0xFFFFFF, 0.11),
                 footerFill: ink(0x17181F, 0.6), headerFill: ink(0xFFFFFF, 0.03),
@@ -257,11 +302,12 @@ extension Theme {
                 highlightFill: ink(0x4A4630), highlightInk: ink(0xF4E7B2),
                 hitFill: ink(0xFFFFFF, 0.06), hitMarker: ink(0x8E93A6),
                 switchTint: ink(0x96B8EA)),
-            style: Style(buttonShape: .capsule, statusMark: .dot, switchShape: .native),
+            style: Style(buttonShape: .capsule, statusMark: .dot, switchShape: .native,
+                         readoutForm: .cells, tabForm: .cells, crumbCase: .asGiven),
             radius: Radius(tile: 13, control: 9, chip: 5),
             line: Line(hairline: 1, selectedMarker: 0, focusedField: 1.5),
             type: TypeScale(title: system(14, .semibold), name: system(15, .semibold), body: system(14), sub: system(12.5),
-                            heading: system(10, .semibold, tracking: 1.1, uppercase: true), state: system(12, .semibold),
+                            heading: heading, state: system(12, .semibold),
                             data: system(14, .semibold), mono: mono(12), label: system(12, .semibold),
                             fingerprint: mono(10), figure: system(22, .semibold)),
             pageType: PageType(pageTitle: system(33, .semibold, tracking: -1.1), detailTitle: system(30, .semibold, tracking: -0.9),
@@ -269,7 +315,16 @@ extension Theme {
                                control: system(13, .semibold), meta: system(12)),
             space: Space(sectionInset: 25, bandTop: 22, bandBottom: 22, sectionGap: 24,
                          controlHeight: 31, controlHeightLarge: 35, fieldHeight: 40, rowIcon: 37,
-                         tabHeight: 44, chipHeightMin: 24, chipHeightMax: 24, pageInset: 36, rowHeight: 54),
+                         tabHeight: 44, chipHeightMin: 24, chipHeightMax: 24, pageInset: 36, rowHeight: 54,
+                         statusDot: 6),
+            // The navigation floats in this theme, so its docked fill is never drawn.
+            shell: Shell(navigationFill: color.well, navigationRule: 1, canvasRadius: 17,
+                         railCell: 32, railCellRadius: 9, railCellFill: color.window.opacity(0),
+                         railSelectedFill: selectedFill, rowSelectedFill: selectedFill,
+                         rowSelectedEdge: ink(0x8BA3C4), rowMarker: 0, groupRule: 0, groupGap: 16,
+                         groupType: heading, groupInk: color.secondary,
+                         countType: system(12, .semibold), countInk: color.foreground, countFill: color.hair,
+                         crumbType: system(12, .semibold), crumbInk: ink(0xD3D6E0)),
             wall: Wall(headingType: system(14, .semibold), headingInk: color.foreground,
                        countType: mono(10), countInk: ink(0xC4CFD0), countFill: ink(0xFFFFFF, 0.07),
                        countEdge: ink(0xFFFFFF, 0.12), countRadius: 4,
@@ -281,7 +336,8 @@ extension Theme {
     /// The operations-console look of DESIGN.md.
     static let console: Theme = {
         let color = Colors(window: ink(0x090A0D), panel: ink(0x14151A), well: ink(0x0B0C10), hair: ink(0x26282F),
-                           border: ink(0x383B44), foreground: ink(0xF5F5F9), secondary: ink(0xB7BAC6), focus: ink(0xB5D6FF),
+                           border: ink(0x383B44), foreground: ink(0xF5F5F9), secondary: ink(0xB7BAC6),
+                           tertiary: ink(0x7E818C), focus: ink(0xB5D6FF),
                            working: ink(0xA8E0C0), attention: ink(0xF1C587), failure: ink(0xEC9B92),
                            selection: ink(0x283344), onAccent: ink(0x101825), live: ink(0xD67B6A))
         let type = TypeScale(title: system(14, .semibold), name: system(13, .medium), body: system(13), sub: system(11),
@@ -307,7 +363,8 @@ extension Theme {
                 highlightFill: color.attention, highlightInk: color.onAccent,
                 hitFill: color.foreground.opacity(0.06), hitMarker: color.focus,
                 switchTint: color.working),
-            style: Style(buttonShape: .rectangle, statusMark: .lamp, switchShape: .square),
+            style: Style(buttonShape: .rectangle, statusMark: .lamp, switchShape: .square,
+                         readoutForm: .cells, tabForm: .cells, crumbCase: .asGiven),
             radius: Radius(tile: 2, control: 2, chip: 1),
             line: Line(hairline: 1, selectedMarker: 2, focusedField: 1.5),
             type: type,
@@ -315,12 +372,82 @@ extension Theme {
                                groupTitle: type.title, control: mono(12, .medium), meta: type.sub),
             space: Space(sectionInset: 14, bandTop: 10, bandBottom: 12, sectionGap: 18,
                          controlHeight: 24, controlHeightLarge: 28, fieldHeight: 30, rowIcon: 28,
-                         tabHeight: 34, chipHeightMin: 16, chipHeightMax: 18, pageInset: 24, rowHeight: 34),
+                         tabHeight: 34, chipHeightMin: 16, chipHeightMax: 18, pageInset: 24, rowHeight: 34,
+                         statusDot: 6),
+            shell: Shell(navigationFill: color.well, navigationRule: 1, canvasRadius: 0,
+                         railCell: 32, railCellRadius: 2, railCellFill: color.window.opacity(0),
+                         railSelectedFill: .flat(color.selection), rowSelectedFill: .flat(color.selection),
+                         rowSelectedEdge: color.border, rowMarker: 2, groupRule: 1, groupGap: 17,
+                         groupType: type.heading, groupInk: color.secondary,
+                         countType: type.label, countInk: color.foreground, countFill: color.hair,
+                         crumbType: type.label, crumbInk: color.foreground),
             wall: Wall(headingType: type.heading, headingInk: color.secondary,
                        countType: type.heading, countInk: color.foreground, countFill: color.window.opacity(0),
                        countEdge: color.window.opacity(0), countRadius: 1,
                        groupTitleType: type.heading, groupNoteType: type.sub,
                        groupFill: color.panel, groupEdge: color.hair, groupRadius: 2),
+            motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut))
+    }()
+
+    /// "Two speeds": DESIGN.md "Quiet theme". Reading surfaces lose their boxes; scanned ones keep
+    /// their row rules. Words are in the system face and sentence case; mono is for values.
+    /// `tertiary` is lifted from the proposed #7E818C, which measured about 4.3:1 on the content
+    /// surface. #8C8F9A measures 5.16:1 there and 4.63:1 on a selected row's wash.
+    static let quiet: Theme = {
+        let white = ink(0xFFFFFF)
+        let color = Colors(window: ink(0x16171B), panel: ink(0x1D1E23), well: ink(0x101114), hair: white.opacity(0.08),
+                           border: ink(0x3D3F48), foreground: ink(0xECEDF1), secondary: ink(0xA6A9B4),
+                           tertiary: ink(0x8C8F9A), focus: ink(0xB5D6FF),
+                           working: ink(0xA8E0C0), attention: ink(0xF1C587), failure: ink(0xEC9B92),
+                           selection: ink(0x283344), onAccent: ink(0x101825), live: ink(0xD67B6A))
+        let clear = color.window.opacity(0)
+        let type = TypeScale(title: system(14, .semibold), name: system(13, .medium), body: system(13), sub: system(12),
+                             heading: system(12, .medium), state: system(13), data: mono(12),
+                             mono: mono(12), label: system(12, .medium), fingerprint: mono(11), figure: mono(13, .medium))
+        return Theme(
+            id: .quiet, name: "Quiet", color: color, contrast: .shared,
+            // The window is the frame; the content surface is one step up from it.
+            material: Material(window: .opaque, windowFill: color.window, canvasFill: .flat(color.panel),
+                               opaqueCanvasFill: color.panel),
+            surface: Surface(
+                panelFill: .flat(color.panel), panelEdge: color.hair,
+                panelShadow: ThemeShadow(opacity: 0, radius: 0, y: 0),
+                markFill: white.opacity(0.06), markEdge: color.hair,
+                fieldFill: color.well, fieldEdge: color.border,
+                controlFill: .flat(clear), controlEdge: color.border, controlInk: color.foreground,
+                primaryFill: .flat(color.focus), primaryEdge: color.focus,
+                chipFill: white.opacity(0.06), tagFill: white.opacity(0.06), tagEdge: clear,
+                selectedFill: .flat(white.opacity(0.07)), selectedEdge: color.border,
+                unselectedFill: clear, unselectedEdge: color.hair,
+                footerFill: color.window, headerFill: clear,
+                softInk: color.secondary, quietInk: color.tertiary,
+                attentionFill: color.attention.opacity(0.12), attentionEdge: color.attention.opacity(0.45),
+                highlightFill: color.attention, highlightInk: color.onAccent,
+                hitFill: white.opacity(0.04), hitMarker: color.focus,
+                switchTint: color.working),
+            style: Style(buttonShape: .rectangle, statusMark: .dot, switchShape: .native,
+                         readoutForm: .line, tabForm: .underline, crumbCase: .sentence),
+            radius: Radius(tile: 12, control: 7, chip: 5),
+            line: Line(hairline: 1, selectedMarker: 2, focusedField: 1.5),
+            type: type,
+            pageType: PageType(pageTitle: system(20, .semibold), detailTitle: type.title, sectionTitle: type.title,
+                               groupTitle: type.title, control: system(13, .medium), meta: type.sub),
+            space: Space(sectionInset: 16, bandTop: 12, bandBottom: 12, sectionGap: 24,
+                         controlHeight: 26, controlHeightLarge: 30, fieldHeight: 32, rowIcon: 28,
+                         tabHeight: 34, chipHeightMin: 18, chipHeightMax: 20, pageInset: 24, rowHeight: 34,
+                         statusDot: 7),
+            shell: Shell(navigationFill: color.window, navigationRule: 0, canvasRadius: 12,
+                         railCell: 28, railCellRadius: 8, railCellFill: white.opacity(0.04),
+                         railSelectedFill: .flat(color.focus.opacity(0.16)), rowSelectedFill: .flat(white.opacity(0.07)),
+                         rowSelectedEdge: clear, rowMarker: 0, groupRule: 0, groupGap: 12,
+                         groupType: system(12, .medium), groupInk: color.tertiary,
+                         countType: mono(12), countInk: color.tertiary, countFill: clear,
+                         crumbType: system(12), crumbInk: color.tertiary),
+            wall: Wall(headingType: system(13, .medium), headingInk: color.secondary,
+                       countType: mono(12), countInk: color.tertiary, countFill: clear,
+                       countEdge: clear, countRadius: 5,
+                       groupTitleType: system(12, .medium), groupNoteType: type.sub,
+                       groupFill: white.opacity(0.03), groupEdge: color.hair, groupRadius: 12),
             motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut))
     }()
 }

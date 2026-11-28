@@ -1,12 +1,13 @@
 import Foundation
 
 // ATOMIC LEVEL: Pages (design previews).
-// A sample conversation for the cockpit previews, so the Pretty and Console transcripts can be
-// reviewed on the wall, the focused worker and the PiP without a service. It is off unless asked
-// for:
+// A sample conversation for the cockpit previews, so the Pretty transcript can be reviewed on the
+// wall, the focused worker and the PiP without a service. It is off unless asked for:
 //
-//   AGENT_COMMANDER_PREVIEW_DISPLAY=pretty|console   give every sample console this conversation
-//                                                    and start all consoles in that display mode
+//   AGENT_COMMANDER_PREVIEW_DISPLAY=pretty   give every sample console this conversation
+//
+// The value only turns the sample on. Every console draws Pretty whatever it is: the older
+// `console` and `terminal` values still turn the sample on and select no other display.
 //
 // The messages are AG-UI JSON read by the production decoder and turned into entries by the
 // production `TranscriptEntry.entries(from:)`, and an entry's fields come from the production
@@ -16,7 +17,8 @@ import Foundation
 
 @MainActor
 enum ConversationFixture {
-    /// The display mode the preview was asked to start in. Nil leaves the previews as they are.
+    /// Set when the preview was asked for the sample conversation. Nil leaves the previews as
+    /// they are. Its value selects no display: every console is Pretty.
     static let display: ConsoleDisplayMode? =
         ProcessInfo.processInfo.environment["AGENT_COMMANDER_PREVIEW_DISPLAY"].flatMap(ConsoleDisplayMode.init(rawValue:))
 

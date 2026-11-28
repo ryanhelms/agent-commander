@@ -203,15 +203,26 @@ struct TeamsCombinedBand: View {
 
     @ViewBuilder private func claimCell(_ row: TeamsCombinedRow) -> some View {
         if let claim = row.claim {
-            HStack(spacing: Space.xs + 2) {
-                MultiplayerBadge(text: claim.kindTitle, symbol: claim.symbol, tone: row.isMine ? .focus : .neutral)
-                Text(title(of: claim)).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
-                    .lineLimit(1).truncationMode(.middle)
-                if row.moreClaims > 0 {
-                    Text("+\(row.moreClaims)").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-                        .help("\(MultiplayerPlural.count(row.moreClaims, "more claim")) held by this worker. See Claims.")
+            // The claim opens its own target in this workspace: its card on the Board, or its row
+            // in Claims.
+            let isCard = claim.kind == MultiplayerClaim.Kind.card.rawValue && context.pages.content.card(claim.key, in: context.key) != nil
+            Button { context.pages.send(.openClaim(claim, workspace: context.key)) } label: {
+                HStack(spacing: Space.xs + 2) {
+                    MultiplayerBadge(text: claim.kindTitle, symbol: claim.symbol, tone: row.isMine ? .focus : .neutral)
+                    Text(title(of: claim)).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
+                        .lineLimit(1).truncationMode(.middle)
+                    if row.moreClaims > 0 {
+                        Text("+\(row.moreClaims)").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                            .help("\(MultiplayerPlural.count(row.moreClaims, "more claim")) held by this worker. See Claims.")
+                    }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(isCard ? "Opens this card on the Board" : "Shows this claim in Claims")
+            .accessibilityLabel("\(claim.kindTitle) claim \(title(of: claim))")
+            .accessibilityHint(isCard ? "Opens this card on the Board" : "Shows this claim in Claims")
+            .accessibilityIdentifier("teams-combined-claim-\(claim.id)")
         } else {
             ShellCellFigure(text: "–")
         }

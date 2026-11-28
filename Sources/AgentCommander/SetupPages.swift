@@ -1404,11 +1404,16 @@ struct PreferencesPage: View {
         } content: {
             if showsSystemAppearance { systemAppearance }
             heading("Appearance", "Theme", note: "This Mac", symbol: "desktopcomputer")
-            HStack(alignment: .top, spacing: 14) {
+            // As many cards across as fit at their least width: three on a wide page, two and one
+            // at the default width, one column in a narrow window.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: ThemeChoiceCard.leastWidth), spacing: 14, alignment: .top)],
+                      alignment: .leading, spacing: 14) {
                 ForEach(themes, id: \.id) { option in
                     ThemeChoiceCard(option: option, isSelected: option.id == theme.id) { chooseTheme(option.id) }
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Theme")
             Label("Consoles, terminals and the pretty view look the same in every theme.", systemImage: "terminal")
                 .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
             if ThemeChoice.isFixedByLaunchArgument {

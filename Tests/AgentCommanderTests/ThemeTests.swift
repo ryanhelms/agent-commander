@@ -4,10 +4,12 @@ import Testing
 @testable import AgentCommander
 
 // The theme layer's contract:
-//   1. Both themes in ThemeTokens.swift hold exactly the values of design/system/tokens.json "themes".
-//   2. The console theme's base roles are DESIGN.md section 2.
+//   1. Every theme in ThemeTokens.swift holds exactly the values of design/system/tokens.json "themes".
+//   2. The console theme's base roles are DESIGN.md section 2; the quiet theme's are its "Quiet theme".
 //   3. The console, the terminal and the pretty view never read a Theme, nor a component that does.
-//   4. The choice persists under `appearance.theme` and falls back to black glass.
+//   4. The choice persists under `appearance.theme` and falls back to console.
+//   5. Every ink reads at 4.5:1 or better on every surface of its theme (WCAG 2 contrast).
+//   6. The shell roles added for quiet hold, in console and black glass, the values the shell drew before.
 
 @Suite struct ThemeTests {
     static let root = URL(fileURLWithPath: #filePath)
@@ -144,8 +146,207 @@ import Testing
         #expect(Set(ThemeID.allCases.map(\.rawValue)).isSubset(of: Set(themes.keys)))
     }
 
-    @Test func bothThemesDefineTheSameRoles() {
-        #expect(Set(Self.tokens(of: .blackGlass).keys) == Set(Self.tokens(of: .console).keys))
+    @Test func everyThemeDefinesTheSameRoles() {
+        #expect(ThemeID.allCases == [.blackGlass, .console, .quiet])
+        let console = Set(Self.tokens(of: .console).keys)
+        for id in ThemeID.allCases {
+            #expect(Set(Self.tokens(of: .named(id)).keys) == console, "\(id.rawValue)")
+            #expect(Theme.named(id).id == id)
+            #expect(!id.detail.isEmpty)
+        }
+        #expect(console.contains("color.tertiary"))
+        #expect(Theme.quiet.name == "Quiet")
+    }
+
+    /// DESIGN.md "Quiet theme", spelled out so a change to either file is noticed. `tertiary` is
+    /// the measured value, not the proposed one: see `quietTertiaryIsLiftedUntilItReads`.
+    @Test func quietThemeIsTheDesignDocument() {
+        let tokens = Self.tokens(of: .quiet)
+        let expected: [String: String] = [
+            "color.window": "#16171B", "color.panel": "#1D1E23", "color.well": "#101114", "color.hair": "#FFFFFF@0.08",
+            "color.foreground": "#ECEDF1", "color.secondary": "#A6A9B4", "color.tertiary": "#8C8F9A",
+            "color.focus": "#B5D6FF", "color.working": "#A8E0C0", "color.attention": "#F1C587",
+            "color.failure": "#EC9B92", "color.live": "#D67B6A",
+            // Corners: 12 pt tile and panel, 7 pt control, 5 pt chip, 8 pt mode-rail cell.
+            "radius.tile": "12", "radius.control": "7", "radius.chip": "5", "shell.railCellRadius": "8",
+            // Type: system face for words, in sentence case; mono 12 for values.
+            "pageType.pageTitle": "system 20 semibold tracking 0", "type.body": "system 13 regular tracking 0",
+            "pageType.control": "system 13 medium tracking 0", "type.label": "system 12 medium tracking 0",
+            "type.heading": "system 12 medium tracking 0", "type.mono": "mono 12 regular tracking 0",
+            "type.data": "mono 12 regular tracking 0",
+            // Status: a 7 pt dot plus the word in body type.
+            "style.statusMark": "dot", "space.statusDot": "7", "type.state": "system 13 regular tracking 0",
+            // Mode rail: 28 pt cells, a soft focus wash on the selected one, no borders.
+            "shell.railCell": "28", "shell.railSelectedFill": "#B5D6FF@0.16", "shell.rowMarker": "0",
+            // Sidebar: no rules between groups, group names in 12 pt tertiary, 28 pt rows, a wash on the selected row.
+            "shell.groupRule": "0", "shell.groupType": "system 12 medium tracking 0", "shell.groupInk": "#8C8F9A",
+            "space.rowIcon": "28", "shell.rowSelectedFill": "#FFFFFF@0.07", "shell.rowSelectedEdge": "#16171B@0",
+            "shell.countType": "mono 12 regular tracking 0", "shell.navigationRule": "0",
+            // Page header and tabs: a sentence-case crumb in tertiary, figures in a line, text tabs
+            // on one hairline with 2 pt of focus under the selected one.
+            "style.crumbCase": "sentence", "shell.crumbInk": "#8C8F9A", "style.readoutForm": "line",
+            "style.tabForm": "underline", "line.selectedMarker": "2",
+            // Spacing: page gutter 24. Scanned rows keep their height.
+            "space.pageInset": "24", "space.rowHeight": "34",
+            // The content surface is one step up from the window; durations are console's.
+            "material.window": "opaque", "material.windowFill": "#16171B", "material.canvasFill": "#1D1E23",
+            "shell.canvasRadius": "12",
+            "motion.fast": "0.1", "motion.standard": "0.18", "motion.slow": "0.25", "motion.curve": "easeOut",
+        ]
+        for (key, value) in expected { #expect(tokens[key] == value, "quiet.\(key)") }
+        // No word is set in capitals or tracked out.
+        for (key, value) in tokens where key.hasPrefix("type.") || key.hasPrefix("pageType.") || key.hasSuffix("Type") {
+            #expect(!value.hasSuffix("upper") && value.contains("tracking 0"), "quiet.\(key)")
+        }
+    }
+
+    /// What the shell drew in console and black glass before it read `shell` roles. A change here
+    /// changes those two themes.
+    @Test func shellRolesKeepWhatConsoleAndBlackGlassDrew() {
+        let console = Theme.console, glass = Theme.blackGlass
+        for theme in [console, glass] {
+            // A row and a rail cell were one shape with one selected fill; the cell had no fill of its own.
+            #expect(theme.shell.railCell == 32)
+            #expect(theme.shell.railCellRadius == theme.radius.control)
+            #expect(theme.shell.railCellFill.opacity == 0)
+            #expect(theme.shell.railSelectedFill == theme.surface.selectedFill)
+            #expect(theme.shell.rowSelectedFill == theme.surface.selectedFill)
+            #expect(theme.shell.rowMarker == theme.line.selectedMarker)
+            // The rule between the rail and its list.
+            #expect(theme.shell.navigationRule == 1)
+            // Group names, counts and the crumb.
+            #expect(theme.shell.groupType == theme.type.heading)
+            #expect(theme.shell.groupInk == theme.color.secondary)
+            #expect(theme.shell.countType == theme.type.label)
+            #expect(theme.shell.countInk == theme.color.foreground)
+            #expect(theme.shell.countFill == theme.color.hair)
+            #expect(theme.shell.crumbType == theme.type.label)
+            #expect(theme.shell.crumbInk == theme.surface.softInk)
+            #expect(theme.space.statusDot == 6)
+            #expect(theme.style.readoutForm == .cells)
+            #expect(theme.style.tabForm == .cells)
+            #expect(theme.style.crumbCase == .asGiven)
+        }
+        // Console is docked on the well, square, with ruled groups.
+        #expect(console.shell.navigationFill == console.color.well)
+        #expect(console.shell.canvasRadius == 0)
+        #expect(console.shell.groupRule == 1)
+        // Black glass floats, rounds the canvas as the cockpit does, outlines the selected row and
+        // separates groups with the section gap less one step.
+        #expect(glass.shell.canvasRadius == Radius.canvas)
+        #expect(glass.shell.rowSelectedEdge == glass.surface.selectedEdge)
+        #expect(glass.shell.groupRule == 0)
+        #expect(glass.shell.groupGap == glass.space.sectionGap - Space.s)
+    }
+
+    // MARK: Contrast
+
+    /// WCAG 2 relative luminance of an opaque sRGB colour.
+    static func luminance(_ hex: UInt32) -> Double {
+        func linear(_ shift: UInt32) -> Double {
+            let channel = Double((hex >> shift) & 0xFF) / 255
+            return channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+    }
+
+    /// A colour with its opacity, laid over an opaque ground.
+    static func composite(_ color: ThemeColor, over ground: UInt32) -> UInt32 {
+        func mix(_ shift: UInt32) -> UInt32 {
+            let top = Double((color.hex >> shift) & 0xFF), under = Double((ground >> shift) & 0xFF)
+            return UInt32((top * color.opacity + under * (1 - color.opacity)).rounded()) << shift
+        }
+        return mix(16) | mix(8) | mix(0)
+    }
+
+    /// WCAG 2 contrast ratio of an ink on an opaque ground.
+    static func contrast(_ ink: ThemeColor, on ground: UInt32) -> Double {
+        let a = luminance(composite(ink, over: ground)), b = luminance(ground)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    static func inks(_ theme: Theme) -> [(name: String, ink: ThemeColor)] {
+        let color = theme.color
+        return [("foreground", color.foreground), ("secondary", color.secondary), ("tertiary", color.tertiary),
+                ("live", color.live), ("focus", color.focus), ("working", color.working),
+                ("attention", color.attention), ("failure", color.failure),
+                ("strongSecondary", theme.contrast.strongSecondary)]
+    }
+
+    static func grounds(_ theme: Theme) -> [(name: String, hex: UInt32)] {
+        [("window", theme.color.window.hex), ("panel", theme.color.panel.hex), ("well", theme.color.well.hex)]
+    }
+
+    /// Every ink that sets words reads at AA for normal text (4.5:1) on the window, the content
+    /// surface and the well. The measured table is printed for the PR.
+    @Test(arguments: ThemeID.allCases) func everyInkReadsOnEverySurface(_ id: ThemeID) {
+        let theme = Theme.named(id)
+        var table = "contrast \(id.rawValue):"
+        for (name, ink) in Self.inks(theme) {
+            table += "\n  \(name) \(Self.canonical(ink))"
+            for ground in Self.grounds(theme) {
+                let ratio = Self.contrast(ink, on: ground.hex)
+                table += "  \(ground.name) " + String(format: "%.2f", ratio)
+                #expect(ratio >= 4.5, "\(id.rawValue): \(name) on \(ground.name) is \(String(format: "%.2f", ratio)):1")
+            }
+        }
+        print(table)
+        // Ink on a filled action or a hot count.
+        #expect(Self.contrast(theme.color.onAccent, on: theme.color.focus.hex) >= 4.5)
+        #expect(Self.contrast(theme.color.onAccent, on: theme.color.attention.hex) >= 4.5)
+        #expect(Self.contrast(theme.surface.highlightInk, on: Self.composite(theme.surface.highlightFill, over: theme.color.well.hex)) >= 4.5)
+    }
+
+    /// The proposed quiet tertiary, #7E818C, does not reach 4.5:1 on the content surface, so the
+    /// theme holds the nearest step that does, there and on a selected row's wash.
+    @Test func quietTertiaryIsLiftedUntilItReads() {
+        let quiet = Theme.quiet
+        let proposed = ThemeColor(hex: 0x7E818C)
+        #expect(Self.contrast(proposed, on: quiet.color.panel.hex) < 4.5)
+        #expect(Self.contrast(quiet.color.tertiary, on: quiet.color.panel.hex) >= 4.5)
+        // It stays a step below secondary.
+        #expect(Self.luminance(quiet.color.tertiary.hex) < Self.luminance(quiet.color.secondary.hex))
+        // Console and black glass keep the proposed value, which reads on their darker grounds.
+        #expect(Theme.console.color.tertiary == proposed)
+        #expect(Theme.blackGlass.color.tertiary == proposed)
+    }
+
+    /// The quiet shell's washes: every ink drawn on a selected row, a rail cell or a hovered row.
+    @Test func quietShellInksReadOnTheirWashes() {
+        let quiet = Theme.quiet, color = quiet.color, shell = quiet.shell
+        let navigation = shell.navigationFill.hex
+        let row = Self.composite(shell.rowSelectedFill.stops[0], over: navigation)
+        let cell = Self.composite(shell.railSelectedFill.stops[0], over: navigation)
+        let rest = Self.composite(shell.railCellFill, over: navigation)
+        let hover = Self.composite(quiet.surface.hitFill, over: navigation)
+        var table = "contrast quiet shell:"
+        for (name, ink, ground) in [("selected row title", color.foreground, row), ("selected row count", shell.countInk, row),
+                                    ("row title", quiet.surface.softInk, navigation), ("hovered row title", quiet.surface.softInk, hover),
+                                    ("row count", shell.countInk, navigation), ("group name", shell.groupInk, navigation),
+                                    ("selected mode", color.foreground, cell), ("mode", color.secondary, rest),
+                                    ("crumb", shell.crumbInk, color.panel.hex), ("tab", color.secondary, color.panel.hex),
+                                    ("tab count", shell.countInk, color.panel.hex)] {
+            let ratio = Self.contrast(ink, on: ground)
+            table += "\n  \(name) " + String(format: "%.2f", ratio)
+            #expect(ratio >= 4.5, "quiet: \(name) is \(String(format: "%.2f", ratio)):1")
+        }
+        print(table)
+    }
+
+    // MARK: Page crumb
+
+    @Test func crumbIsSentenceCaseOnlyWhereTheThemeAsks() {
+        #expect(PageCrumb.text("TEAMS / WORKSPACES / STUDIO", as: .asGiven) == "TEAMS / WORKSPACES / STUDIO")
+        #expect(PageCrumb.text("TEAMS / WORKSPACES / STUDIO", as: .sentence) == "Teams › Workspaces › Studio")
+        #expect(PageCrumb.text("WORKSPACE / NEEDS YOU", as: .sentence) == "Workspace › Needs you")
+        #expect(PageCrumb.text("NETWORK / HAND-OFFS", as: .sentence) == "Network › Hand-offs")
+        #expect(PageCrumb.text("PEOPLE", as: .sentence) == "People")
+        // A part the page wrote with lower-case letters is a name, and is kept.
+        #expect(PageCrumb.text("Relay / Project settings", as: .sentence) == "Relay › Project settings")
+        #expect(PageCrumb.text("Smart views", as: .sentence) == "Smart views")
+        // Short forms stay in capitals.
+        #expect(PageCrumb.text("PLUGINS / MQTT", as: .sentence) == "Plugins › MQTT")
+        #expect(PageCrumb.text("", as: .sentence) == "")
     }
 
     /// DESIGN.md section 2, spelled out so a change to either file is noticed.
@@ -208,7 +409,22 @@ import Testing
             #expect(ThemeInk(role: \.color.hair).resolve(in: environment) == theme.contrast.strongBorder.color)
             #expect(ThemeInk(role: \.surface.panelEdge).resolve(in: environment) == theme.contrast.strongBorder.color)
             #expect(ThemeInk(role: \.color.foreground).resolve(in: environment) == theme.color.foreground.color)
+            // The tertiary ink rises one step, and a shell ink rises as the ink it names does.
+            #expect(ThemeInk(role: \.color.tertiary).resolve(in: environment) == theme.color.secondary.color)
+            let group = theme.shell.groupInk == theme.color.secondary ? theme.contrast.strongSecondary : theme.color.secondary
+            #expect(ThemeInk(role: \.shell.groupInk).resolve(in: environment) == group.color)
+            environment.increaseContrastOverride = false
+            #expect(ThemeInk(role: \.color.tertiary).resolve(in: environment) == theme.color.tertiary.color)
+            #expect(ThemeInk(role: \.shell.groupInk).resolve(in: environment) == theme.shell.groupInk.color)
+            #expect(ThemeInk(role: \.shell.countInk).resolve(in: environment) == theme.shell.countInk.color)
+            #expect(ThemeInk(role: \.shell.crumbInk).resolve(in: environment) == theme.shell.crumbInk.color)
         }
+        // Console's count and crumb are in full ink, which Increase Contrast leaves alone.
+        var environment = EnvironmentValues()
+        environment.theme = .console
+        environment.increaseContrastOverride = true
+        #expect(ThemeInk(role: \.shell.countInk).resolve(in: environment) == Theme.console.color.foreground.color)
+        #expect(ThemeInk(role: \.shell.crumbInk).resolve(in: environment) == Theme.console.color.foreground.color)
     }
 
     @Test func themeChoiceDefaultsToConsoleAndPersists() throws {
@@ -225,7 +441,15 @@ import Testing
         #expect(ThemeChoice.stored(in: defaults) == .blackGlass)
         ThemeChoice.select(.console, in: defaults)
         #expect(ThemeChoice.stored(in: defaults) == .console)
+        // Quiet is opt-in: it is kept once chosen, and never chosen for the person.
+        ThemeChoice.select(.quiet, in: defaults)
+        #expect(defaults.string(forKey: "appearance.theme") == "quiet")
+        #expect(ThemeChoice.stored(in: defaults) == .quiet)
+        #expect(ThemeChoice.id(for: "quiet") == .quiet)
+        #expect(ThemeChoice.id(for: nil) == .console)
         defaults.set("no-such-theme", forKey: ThemeChoice.key)
+        #expect(ThemeChoice.stored(in: defaults) == .console)
+        defaults.removeObject(forKey: ThemeChoice.key)
         #expect(ThemeChoice.stored(in: defaults) == .console)
         // A view outside the app's theme root still reads black glass.
         #expect(EnvironmentValues().theme == .blackGlass)
@@ -246,7 +470,7 @@ import Testing
         let files = try FileManager.default.contentsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") }
         let exempt = files.filter(Self.isExempt)
         #expect(exempt.count >= 15, "the exempt file list no longer matches the source tree")
-        for required in ["NativeTerminalComponents.swift", "NativeTerminalViewer.swift", "NativeTerminalWell.swift",
+        for required in ["NativeTerminalViewer.swift", "NativeTerminalWell.swift",
                          "ConsoleDisplay.swift", "ConsoleSource.swift", "ConsoleRecordDetail.swift",
                          "ConsolePromptAttachments.swift", "FocusedPrettyConsole.swift", "HarnessAccent.swift",
                          "ConversationChunks.swift"] {

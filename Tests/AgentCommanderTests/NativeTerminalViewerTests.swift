@@ -94,16 +94,6 @@ struct NativeTerminalViewerTests {
         #expect(NativeTerminalLedger(source: .unavailable("x")).feed(for: worker) == nil)
     }
 
-    @Test func prettyIsTheDefaultModeAndOverridesStillApply() {
-        let modes = ConsoleModeStore()
-        #expect(modes.globalMode == .pretty)
-        modes.setMode(.terminal, for: worker.workerID)
-        #expect(modes.mode(for: worker.workerID) == .terminal)
-        #expect(modes.mode(for: sshWorker.workerID) == .pretty)
-        modes.applyGlobal(.console)
-        #expect(modes.mode(for: worker.workerID) == .console)
-    }
-
     /// The window value is the worker: a changed live state still opens the same window.
     @Test func targetIdentityIsTheWorker() {
         var changed = worker

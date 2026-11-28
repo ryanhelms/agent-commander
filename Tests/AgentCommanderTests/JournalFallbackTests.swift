@@ -24,14 +24,11 @@ import Testing
         let samples = try JSONDecoder().decode([Sample].self, from: Data(contentsOf: URL(filePath: path)))
         try #require(samples.count == 4 && Set(samples.map(\.session)).count == 4)
         let service = ServiceClient()
-        let modes = ConsoleModeStore()
         var receipts: [String] = []
+        // Both transcript folds are checked as data. Only Pretty is drawn in the app.
         for mode in [ConsoleDisplayMode.pretty, .console] {
             for sample in samples {
-                modes.setMode(mode, for: sample.worker)
-                let display = modes.mode(for: sample.worker)
-                try #require(display == mode)
-                try await Self.checkTranscript(service, sample, mode: display)
+                try await Self.checkTranscript(service, sample, mode: mode)
                 let model = ConsoleSourceModel { worker, source, cursor in
                     // The title bar opens Provider first. The same UI interaction immediately
                     // selects Journal; no vendor API or CLI is needed in this offline proof.
@@ -87,7 +84,7 @@ import Testing
                 #expect(gap.body == .gap(reason: sample.gap))
                 #expect(RecordFieldTests.string("gap.reason", in: RecordField.rows(json: gap.record)) == sample.gap)
                 #expect(!gap.record.contains("UNRECOGNIZED_"))
-                try await Self.checkTranscript(service, sample, mode: display)
+                try await Self.checkTranscript(service, sample, mode: mode)
                 receipts.append(sample.worker + "/" + mode.rawValue)
                 model.inspect(nil)
             }

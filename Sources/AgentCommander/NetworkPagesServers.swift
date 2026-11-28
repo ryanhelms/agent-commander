@@ -156,6 +156,10 @@ struct NetworkServerInspector: View {
                                             isAdmin: server.isAdmin, membershipMode: server.membershipMode,
                                             isBusy: state.isBusy,
                                             onEdit: {
+                                                // People shows one inspector: the editor opens with no row chosen.
+                                                var next = pages.selection
+                                                next.friend = nil
+                                                actions.select(next)
                                                 actions.go(NetworkPlace.people)
                                                 actions.editProfile(server.id)
                                             },
@@ -177,17 +181,108 @@ struct NetworkServerInspector: View {
     }
 }
 
+/// What the Servers page draws, from what the network holds and whether Add server is open.
+enum NetworkServersMode: Equatable {
+    /// No helper to ask: the scaffold says so, and Add server is not offered.
+    case unavailable
+    /// No server is saved. The page states it and offers Add server, or shows the form.
+    case empty(adding: Bool)
+    /// The servers beside the open one. The scaffold shows the form above them.
+    case populated
+
+    init(_ pages: NetworkPages) {
+        let state = pages.content
+        if state.isUnavailable {
+            self = .unavailable
+        } else if state.servers.isEmpty {
+            self = .empty(adding: pages.selection.composer == .addServer && pages.composerHost != nil)
+        } else {
+            self = .populated
+        }
+    }
+
+    /// Whether the page offers Add server: a helper is there to check and save with, and the page
+    /// has a form to show.
+    func offersAdd(_ pages: NetworkPages) -> Bool {
+        self != .unavailable && pages.actions.addServer != nil && pages.composerHost != nil
+    }
+}
+
+/// The Servers page with no server saved: the header, one sentence saying so, and Add server as
+/// the one action. The first press opens the network's own form in the composer panel, in the
+/// same place and at the same measure the populated page shows it.
+struct NetworkServersEmptyPage: View {
+    @Environment(\.theme) private var theme
+    let pages: NetworkPages
+    let adding: Bool
+
+    var body: some View {
+        let state = pages.content, actions = pages.actions
+        WorkspacePage {
+            PageHeader(kicker: NetworkPlace.kicker(NetworkPlace.servers), title: NetworkPlace.title(NetworkPlace.servers),
+                       subtitle: state.summary(for: NetworkPlace.servers)) { EmptyView() }
+        } content: {
+            VStack(alignment: .leading, spacing: theme.space.sectionGap) {
+                // A check or a save that failed outside the form still says so here.
+                if let working = state.working {
+                    ShellAlertBand(kind: .progress, text: working)
+                } else if let failure = state.failure {
+                    ShellAlertBand(kind: .failure, text: failure, dismiss: actions.dismissFailure)
+                } else if let notice = state.notice {
+                    ShellAlertBand(kind: .success, text: notice, dismiss: actions.dismissNotice)
+                }
+                if adding, let host = pages.composerHost {
+                    NetworkInspector(title: NetworkComposer.addServer.title, close: actions.closeComposer) {
+                        host(.addServer)
+                    }
+                    .frame(maxWidth: NetworkLayout.inspectorWidth + 120, alignment: .leading)
+                    .id(NetworkComposer.addServer)
+                    .accessibilityIdentifier("network-composer")
+                } else {
+                    ShellLoadNote(text: "Add a server by its address. Commander checks its certificate before it saves it.")
+                        .accessibilityIdentifier("network-servers-empty")
+                    if NetworkServersMode.empty(adding: false).offersAdd(pages), let add = actions.addServer {
+                        NetworkAddServerButton(action: add, isPrimary: true)
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("network-page-\(NetworkPlace.servers)")
+    }
+}
+
+/// Add server, the Servers page's one way to start something. It opens the form on the page.
+struct NetworkAddServerButton: View {
+    let action: () -> Void
+    /// The empty page's one action is its primary one.
+    var isPrimary = false
+
+    var body: some View {
+        Button("Add server…", action: action)
+            .buttonStyle(ThemeButtonStyle(prominent: isPrimary))
+            .help("Check a server’s address, then save it")
+            .accessibilityIdentifier("network-add-server")
+    }
+}
+
 /// Network, Servers.
 struct NetworkServersPage: View {
     let pages: NetworkPages
 
     var body: some View {
+        let mode = NetworkServersMode(pages)
+        if case .empty(let adding) = mode {
+            NetworkServersEmptyPage(pages: pages, adding: adding)
+        } else {
+            populated(offersAdd: mode.offersAdd(pages))
+        }
+    }
+
+    private func populated(offersAdd: Bool) -> some View {
         let state = pages.content, actions = pages.actions
-        NetworkPageScaffold(place: NetworkPlace.servers, pages: pages) {
-            if let add = actions.addServer {
-                Button("Add server…", action: add).buttonStyle(ThemeButtonStyle())
-                    .help("Opens the network panel on its Add server form")
-                    .accessibilityIdentifier("network-add-server")
+        return NetworkPageScaffold(place: NetworkPlace.servers, pages: pages) {
+            if offersAdd, let add = actions.addServer {
+                NetworkAddServerButton(action: add)
             }
         } content: {
             NetworkSplit {

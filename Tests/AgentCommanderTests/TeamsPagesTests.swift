@@ -475,7 +475,8 @@ import Testing
         let skill = try #require(state.content.item(TeamsKey.make("k-1", on: Self.studio))?.item)
         Self.send(state, .askInstall(skill, server: Self.studio))
         guard case .install(let draft)? = state.state.selection.confirming else { Issue.record("no confirmation"); return }
-        #expect(draft.shownDestination == "~/.claude/skills/relay-triage/SKILL.md" && draft.question == "Install relay-triage as a skill?")
+        #expect(draft.shownDestination == "~/.claude/skills/relay-triage/SKILL.md")
+        #expect(draft.question == "Install relay-triage version \(skill.version) as a skill?" && draft.reading == skill)
         Self.send(state, .confirm)
         await Self.settle(state) { state.state.notice != nil }
         #expect(state.state.notice == "Installed relay-triage at ~/.claude/skills/relay-triage/SKILL.md.")

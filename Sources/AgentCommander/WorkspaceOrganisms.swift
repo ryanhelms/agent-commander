@@ -82,6 +82,8 @@ struct CoordinatorSummary: View {
     let run: RunContent
     let open: () -> Void
     let openWorker: (WorkerPresentation) -> Void
+    /// The way into the run's detail on the page. Nil shows no Details button.
+    var details: RunDetailOpening? = nil
 
     private struct Node: Identifiable {
         let worker: WorkerPresentation
@@ -117,9 +119,12 @@ struct CoordinatorSummary: View {
                     }
                 }
                 .font(.system(size: 12)).foregroundStyle(.inkSecondary)
-                Button(action: open) { Label("Open coordinator", systemImage: "arrow.right") }
-                    .buttonStyle(CapsuleButtonStyle(prominent: true))
-                    .padding(.top, 6)
+                HStack(spacing: 10) {
+                    Button(action: open) { Label("Open coordinator", systemImage: "arrow.right") }
+                        .buttonStyle(CapsuleButtonStyle(prominent: true))
+                    if let details { RunDetailsButton(run: run, opening: details) }
+                }
+                .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Hairline(vertical: true)
@@ -155,9 +160,34 @@ struct CoordinatorSummary: View {
 struct CoordinatorRow: View {
     let run: RunContent
     let open: () -> Void
+    /// The way into the run's detail on the page. Nil leaves the row as one button.
+    var details: RunDetailOpening? = nil
 
     var body: some View {
-        Button(action: open) {
+        if let details {
+            // The row opens the coordinator, as before. Details sits before the chevron as its own
+            // button, so neither is nested in the other.
+            HStack(spacing: 12) {
+                Button(action: open) { summary(trailing: 0, showsChevron: false) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(run.title), \(run.status.label). Open coordinator.")
+                RunDetailsButton(run: run, opening: details)
+                Button(action: open) {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.inkSecondary)
+                        .padding(.vertical, 16).padding(.trailing, 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+            }
+        } else {
+            Button(action: open) { summary(trailing: 24, showsChevron: true) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(run.title), \(run.status.label). Open coordinator.")
+        }
+    }
+
+    private func summary(trailing: CGFloat, showsChevron: Bool) -> some View {
             HStack(spacing: 14) {
                 IconTile(symbol: "square.stack.3d.up")
                 VStack(alignment: .leading, spacing: 4) {
@@ -173,13 +203,12 @@ struct CoordinatorRow: View {
                     StatusLabel(text: "\(run.awaiting.count) awaiting input", tone: .attention,
                                 symbol: "questionmark.circle.fill", size: 12)
                 }
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.inkSecondary)
+                if showsChevron {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.inkSecondary)
+                }
             }
-            .padding(.horizontal, 24).padding(.vertical, 16)
+            .padding(.leading, 24).padding(.trailing, trailing).padding(.vertical, 16)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(run.title), \(run.status.label). Open coordinator.")
     }
 }
 
@@ -289,26 +318,18 @@ struct RequestInspector: View {
             }
             question.padding(.top, 16)
             if let worker {
-                // Drawn for a transcript, or in Terminal mode for a worker whose live terminal will
-                // show, so the bar's terminal status always has its viewport beneath it.
-                let terminal = NativeTerminalTarget(worker: worker)
-                NativeTerminalRegion(consoleID: worker.id, target: terminal,
-                                     hasTranscript: !worker.output.isEmpty || !worker.transcript.isEmpty) {
+                // Drawn once the worker has a transcript or output to show, in Pretty.
+                if !worker.output.isEmpty || !worker.transcript.isEmpty {
                     HStack {
                         AgentAvatar(client: worker.client, size: 16, onHarnessHeader: true)
                         Kicker(text: "Recent output")
                         Spacer()
-                        ConsoleModeTitlebarControl(consoleID: worker.id, consoleName: worker.name, client: worker.client,
-                                                   terminal: terminal)
+                        ConsoleOptionsControl(consoleName: worker.name, client: worker.client)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 6)
                     .harnessHeaderFill(worker.client)
                     .padding(.top, 18)
-                    ConsoleScrollback(worker: worker, density: .compact, horizontalInset: 8,
-                                      terminal: terminal) {
-                        TerminalWell(output: worker.output, workerID: worker.id, workerName: worker.name,
-                                     fontSize: 12.5, inset: NSSize(width: 14, height: 11))
-                    }
+                    ConsoleScrollback(worker: worker, density: .compact, horizontalInset: 8)
                         .frame(height: 124)
                         .background(Palette.well, in: RoundedRectangle(cornerRadius: 6))
                         .harnessAccentOutline(worker.client, cornerRadius: 6)

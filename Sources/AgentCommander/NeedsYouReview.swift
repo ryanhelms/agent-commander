@@ -90,6 +90,8 @@ struct NeedsYouFactList: View {
 struct NeedsYouCopyLink: View {
     @Environment(\.theme) private var theme
     let link: String
+    /// Where the link lands, in words. Nil keeps the request's own sentence.
+    var help: String? = nil
     let copy: (String) -> Void
     @State private var copied = false
 
@@ -109,7 +111,7 @@ struct NeedsYouCopyLink: View {
             }
         }
         .buttonStyle(ThemeButtonStyle(compact: true))
-        .help("Copy a link that opens this request in Agent Commander on this Mac")
+        .help(help ?? "Copy a link that opens this request in Agent Commander on this Mac")
         .accessibilityLabel(copied ? "Copied link" : "Copy link to this request")
         .accessibilityIdentifier("needs-you-copy-link")
         .animation(theme.motion.animation(theme.motion.fast), value: copied)
@@ -125,6 +127,10 @@ struct NeedsYouReviewBar: View {
     /// False when the window is too narrow to show the review beside the list.
     let offersAside: Bool
     let link: String?
+    /// The page the full view returns to, as Back names it.
+    var backTitle = "Needs you"
+    /// Where the link lands, in words, for the Copy link help tag.
+    var linkHelp: String? = nil
     let act: (NeedsYouReviewAction) -> Void
 
     var body: some View {
@@ -133,13 +139,13 @@ struct NeedsYouReviewBar: View {
                 Button { act(.close) } label: {
                     HStack(spacing: Space.xs) {
                         Image(systemName: "chevron.left").font(.system(size: 9.5, weight: .semibold)).accessibilityHidden(true)
-                        Text("Needs you")
+                        Text(backTitle)
                     }
                 }
                 .buttonStyle(ThemeButtonStyle(compact: true))
                 .keyboardShortcut(.cancelAction)
                 .help("Back to the list, at this request’s row (Esc)")
-                .accessibilityLabel("Back to Needs you")
+                .accessibilityLabel("Back to \(backTitle)")
                 .accessibilityIdentifier("needs-you-review-back")
             } else {
                 ThemeHeading(text: "Review").accessibilityAddTraits(.isHeader)
@@ -155,7 +161,7 @@ struct NeedsYouReviewBar: View {
                     .accessibilityLabel("How this request is shown")
                     .accessibilityIdentifier("needs-you-review-mode")
             }
-            if let link { NeedsYouCopyLink(link: link) { act(.copy($0)) } }
+            if let link { NeedsYouCopyLink(link: link, help: linkHelp) { act(.copy($0)) } }
             if shown == .aside {
                 SymbolButton(symbol: "xmark", label: "Close the review (Esc)", size: 10) { act(.close) }
                     .foregroundStyle(.theme(\.color.secondary))
@@ -461,6 +467,12 @@ struct NeedsYouReview: View {
     @Binding var draft: String
     var isSending = false
     var isOnline = true
+    /// The page the review is on: Back and the source button name it.
+    var backTitle = "Needs you"
+    /// Where the link lands, in words, for the Copy link help tag.
+    var linkHelp: String? = nil
+    /// What a link asked for, shown while nothing lists it. Nil shows the request's ID.
+    var unlistedFacts: [NeedsYouFact]? = nil
     let act: (NeedsYouReviewAction) -> Void
     @AccessibilityFocusState private var titleFocused: Bool
 
@@ -470,7 +482,8 @@ struct NeedsYouReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            NeedsYouReviewBar(shown: shown, mode: mode, offersAside: offersAside, link: item == nil ? nil : link, act: act)
+            NeedsYouReviewBar(shown: shown, mode: mode, offersAside: offersAside, link: item == nil ? nil : link,
+                              backTitle: backTitle, linkHelp: linkHelp, act: act)
             ThemeRule()
             ScrollView(.vertical) {
                 Group {
@@ -634,7 +647,7 @@ struct NeedsYouReview: View {
                 .accessibilityFocused($titleFocused)
                 .accessibilityIdentifier("needs-you-review-statement")
             if subject.phase == .loading { MultiplayerSpinner() }
-            NeedsYouFactList(facts: [NeedsYouFact(label: "Request", value: subject.id, isData: true)])
+            NeedsYouFactList(facts: unlistedFacts ?? [NeedsYouFact(label: "Request", value: subject.id, isData: true)])
             // The way out is the bar's one command: "‹ Needs you" as a full view, the close mark beside the list.
         }
         .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
@@ -695,8 +708,8 @@ struct NeedsYouReview: View {
             }
         }
         .buttonStyle(ThemeButtonStyle(compact: true))
-        .help("\(title). This request stays selected in Needs you.")
-        .accessibilityHint("Leaves Needs you. This request stays selected.")
+        .help("\(title). This request stays selected in \(backTitle).")
+        .accessibilityHint("Leaves \(backTitle). This request stays selected.")
         .accessibilityIdentifier("needs-you-review-source")
     }
 

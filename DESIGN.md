@@ -2,7 +2,7 @@
 
 This is the visual language for every Agent Commander surface: the main window, zoom, PiP and the Commander network tray. It is drawn from the network tray's redesign on `claude/commander-network-f774d6`. Implement new and restyled views from this document.
 
-The tray proves the language. The main window adopts it. Console mode keeps its current rendering, and so does the provider's output in Terminal mode; the language applies to everything around them. The Pretty transcript has its own approved rules, in [Pretty transcript](#pretty-transcript).
+The tray proves the language. The main window adopts it. An agent's transcript is the Pretty view, which has its own approved rules in [Pretty transcript](#pretty-transcript); the language applies to everything around it. Pretty is the only agent transcript view. Its scope is defined in [Pretty is the only transcript view](#pretty-is-the-only-transcript-view). "Console" also names the default colour theme, which stays.
 
 A third theme, `quiet`, is approved but not built: see [Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built). It departs from several rules here on purpose. Until it is built, and afterwards for the Console and Black glass themes, the rules in this document apply as written.
 
@@ -613,9 +613,69 @@ The tray keeps its own versions of these:
 - The three-tab shell
 - The compact server and friend rows
 
+### Pretty is the only transcript view
+
+User direction, 2026-11-28: "Pretty view is going to be the only view that terminals use", and remove the Terminal and Console views. This supersedes every earlier statement that Console mode or Terminal mode is kept. The source still has all three views (`ConsoleDisplayMode` in `ConsoleDisplay.swift`). Until the change lands, a sentence elsewhere in this document that says what Console or Terminal mode shows describes the current build, not the target.
+
+**Two meanings of "Console".** The Console *colour theme* stays and stays the default. The Console *transcript view* is removed. This section is about the view only.
+
+**Where Pretty is the only view.** Every place that shows a live agent's transcript, in its production Pretty look:
+
+| Surface | Today | Target |
+|---|---|---|
+| Coordinator console | Pretty by default; Console or Terminal by choice | Pretty only |
+| Worker wall tile, local and remote | Same | Pretty only |
+| Opened group: pinned parent and children | Same | Pretty only |
+| Focused worker | Same | Pretty only |
+| PiP, in-window and floating | Pretty or Terminal | Pretty only |
+| Inspectors and Review details that show a transcript (Needs-you, a run's or worker's detail) | The console's current view | Pretty only |
+| A recorded or reopened session, and a remote worker's watch view on this Mac | The console's current view | Pretty only, where the app draws a transcript |
+
+**Removed, with nothing in their place.**
+
+- The toolbar's "Display" menu ("Pretty for All", "Console for All", "Terminal for All", and its "Mixed" state).
+- The "Display — This Console" choices and "Follow All Consoles" in a console's title-bar menu and in a worker's action list.
+- Any view choice in Settings, and the per-console override state behind these menus.
+- The standalone Terminal viewer window (`NativeTerminalViewer`) and every action that opens it for an agent.
+- The inline Terminal well on a console, and the Console transcript rows.
+- Every fall-through from Pretty to another renderer. Today a console without a provider session shows Console "when Pretty has nothing to show". That path goes.
+
+**Text Pretty cannot structure stays in Pretty.**
+
+| Case | What Pretty shows |
+|---|---|
+| Plain or legacy output with no typed records (an older runner, a shell, a provider that sends text only) | The text in the existing raw block, captioned "Unformatted output" (`PrettyRawBlock`): literal, selectable, in the terminal face, every line kept |
+| A history recorded before this change | The same: prompts and replies where the records name them, the rest as "Unformatted output". No text is dropped |
+| A transcript with nothing yet | The existing empty state (`PrettyEmptyConversation`), which says so. Never a blank well and never another view |
+| A record Pretty has no renderer for | Its fallback line, as [Pretty transcript](#pretty-transcript) already rules: a fallback, never a guess |
+
+These reuse existing components and tokens. The change adds no type, colour, corner or motion.
+
+**Kept.**
+
+- **Source.** The source inspector and each line's Source and record fields. Source is where the provider's exact text is read.
+- **Provider Session.** The panel and its menu item, on a worker and on the coordinator.
+- **Operational controls.** Reply, the request form, the message box, stop, take and hand back input, the assignment button, the provider accent, usage in the status line, and the worker's action list.
+- **The title-bar menu button.** It keeps its 23 pt target and holds the accent, Source and Provider Session. Its name no longer says "Display mode".
+- **Providers and the service.** The CLI, tmux panes, the API, MCP and provider sessions work as before. A worker still runs in its terminal; the app no longer draws that terminal. This change is in the native app's drawing only.
+- **Plain logs that are not an agent's transcript.** A terminal well remains for a harness's install and sign-in session and for setup output (`HarnessTerminalWell`). It never shows an agent's transcript.
+
+**Screenshots.** A checked-in capture that shows a Console or Terminal view, a "Display" menu or the Terminal viewer is a record of an earlier build. It is not a reference for new work. The references for the transcript are the Pretty captures and the sections below.
+
+**What the finished change must show.**
+
+- [ ] No view selector anywhere: toolbar, title bar, action list, context menu or Settings.
+- [ ] No second window for an agent's transcript.
+- [ ] No fall-through: plain text, a legacy history and an empty transcript each stay in Pretty, on every surface in the table above.
+- [ ] A history from before the change opens with all its text readable.
+- [ ] Source, Provider Session and every operational control listed above are reachable from the console, by pointer and by keyboard, with VoiceOver names that do not mention a display mode.
+- [ ] A terminal well appears only for setup, install and sign-in output.
+- [ ] Pretty looks as it does in production today: the same frame, title bar, status line, type and inks, in every theme.
+- [ ] A fresh launch with no stored preference opens in the Console colour theme.
+
 ### Pretty transcript
 
-This section is the rule for the Pretty view's transcript. Its main view is built: sentences, groups, failure lines, the report, the live line, the Thinking row, typed results with Source, the plan card, the frame and the transcript setting. Background work is built for the records the app holds, the older Claude runner's background commands and child agents among them. So are the edge cases that runner produces. Still to build: a network submit's background line and the ACP edge cases, marked below. Change either from this section, the [spec](design/mockups/pretty-conversation.md) and the [mockup](design/mockups/pretty-conversation.html). Console mode stays as it is, and so does the provider's output in Terminal mode.
+This section is the rule for the Pretty view's transcript. Its main view is built: sentences, groups, failure lines, the report, the live line, the Thinking row, typed results with Source, the plan card, the frame and the transcript setting. Background work is built for the records the app holds, the older Claude runner's background commands and child agents among them. So are the edge cases that runner produces. Still to build: a network submit's background line and the ACP edge cases, marked below. Change either from this section, the [spec](design/mockups/pretty-conversation.md) and the [mockup](design/mockups/pretty-conversation.html). Pretty is becoming the only transcript view; see the section above.
 
 | Part | State | Where |
 |---|---|---|
@@ -805,9 +865,9 @@ Not built, all ACP: the Terminal output renderer for tool content, the other con
 
 Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/app-restyle.md); [mockup](design/mockups/app-restyle.html). Nothing is in `tokens.json` or Swift. It is a third theme, working name `quiet`, beside Console and Black glass. **Console stays the default until the user decides otherwise** (rollout step 7). Every rule elsewhere in this document still governs Console, Black glass and everything built today. The values below are proposed, and the contrast of the new inks is not measured: measure it in step 1 and adjust before building views.
 
-**Agent consoles are the baseline in every theme (user direction, 2026-11-28).** This narrows the approval above. The production agent consoles look the same whichever theme is chosen, `quiet` included: the coordinator, a worker tile, the focused worker, group zoom, the PiP and the native Terminal.
+**Agent consoles are the baseline in every theme (user direction, 2026-11-28).** This narrows the approval above. The production agent consoles look the same whichever theme is chosen, `quiet` included: the coordinator, a worker tile, the focused worker, group zoom and the PiP. Each shows the Pretty transcript and no other view ([Pretty is the only transcript view](#pretty-is-the-only-transcript-view)).
 
-- **Kept exactly.** Live agent tiles; console frames, title bars, status lines and controls; typography; provider colours; the terminal well's metrics and ANSI colours; the Console, Terminal and Pretty renderers.
+- **Kept exactly.** Live agent tiles; console frames, title bars, status lines and controls; typography; provider colours; the Pretty transcript.
 - **What `quiet` may restyle.** The app chrome round the consoles, navigation, standalone pages, Review details and the tray.
 - **Pretty.** The approved functional work goes ahead in the existing styling: transcript content and request evidence. It adds no `quiet` type, ground or corner.
 - **Rejected reference.** The earlier All agents gallery with large coloured-header cards is not a visual reference. Its card, `AgentConsoleCard`, is removed from the source. `AllAgentsPage` is now a directory table, drawn only by the design previews and a render test, and it stays out of live navigation.
@@ -844,10 +904,10 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 | Tabs | Text tabs on one hairline, 2 pt `focus` under the selected one | Counts, ⌘ numbers |
 | Data tables, board, claims | System face for names, mono for values, sentence-case headers, row rules at 8% | Columns, row height, selection, inline confirms |
 | Coordinator wall, worker tiles, group zoom | None (withdrawn 2026-11-28) | The whole production tile and frame: title bar, status, controls, type, provider colours, group nesting, the attention edge |
-| Focused worker | None (withdrawn 2026-11-28) | The whole production console, with its mode switch, source inspector and record fields |
+| Focused worker | None (withdrawn 2026-11-28) | The whole production Pretty console, with its source inspector and record fields. It has no view switch |
 | PiP | None (withdrawn 2026-11-28) | The whole production PiP: type, exact conversation height, arrival motion, attention edge |
 | Needs-you | The list and the Review detail round a request; queue order as a quiet count. A console shown in the review keeps its production look | Routing by exact request ID, keyboard next and previous |
-| Setup, Hosts, Harnesses | Forms as labelled lines without band boxes; one primary button per page; install and sign-in output in a terminal well | Field boxes, the secret field, state labels, confirm wells |
+| Setup, Hosts, Harnesses | Forms as labelled lines without band boxes; one primary button per page; install and sign-in output in a terminal well, which is a plain log and never an agent's transcript | Field boxes, the secret field, state labels, confirm wells |
 | Network and Teams pages | As the tables and page header above; board cards get 8 pt corners and keep the 2 pt state rule | Badges, claims, holder cues, inline confirms |
 | Tray | Last, and the type change only. It keeps its grid | Everything else |
 
@@ -855,7 +915,7 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 
 **Not copied.** Anthropic's typeface, the Claude mark, their spinner glyph and their window layout. Orange is not a brand accent: `harness.claude` stays as the Claude harness's identity only. The target is the reading quality, drawn with the system face and this app's inks.
 
-**Console mode and Terminal mode.** Console mode's rendering does not change. In Terminal mode the provider's output does not change and cannot: the TUI's layout, boxes, glyphs, wording and 24-bit colours are the provider's, so the well cannot be re-laid out or made to read like a conversation. The Terminal well and its frame do not change either: size, padding, ground, default ink, title bar, status line and the ANSI colours stay as built. The 2026-11-26 approval covered restyling the well and its frame; that part is withdrawn, and with it the two SwiftTerm checks (setting the ANSI palette, setting line height).
+**Console mode and Terminal mode are removed, not themed.** `quiet` has nothing to say about them: an agent's transcript is Pretty in every theme. History: the 2026-11-26 approval covered restyling the Terminal well and its frame; that was withdrawn on 2026-11-28 in favour of keeping both modes as built; the same day the user chose to remove both modes. The setup, install and sign-in well keeps its size, padding, ground, default ink and ANSI colours as built in every theme.
 
 **The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles, its `PrettyMetrics` sizes and "no new colours". `quiet` does not change the frame round it. The earlier open question, a 14 pt transcript on a lifted ground, is closed: it is not built.
 
@@ -865,9 +925,9 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 2. Main-window frame: mode rail, sidebar, page header, tabs.
 3. Data tables, board, claims, Hosts, Harnesses, setup forms.
 4. Needs-you and the other Review details. The Pretty transcript work lands alongside in its existing styling. Check that the wall, group zoom, focused worker and PiP with `quiet` chosen match their production captures and the approved wall and PiP screenshots.
-5. Withdrawn (was the Terminal well restyle). Check instead that a real Claude Code and Codex TUI in the well look as they do today with `quiet` chosen.
+5. Withdrawn (was the Terminal well restyle). Check instead that every agent console shows Pretty with no view selector in all three themes, and that the setup, install and sign-in well looks as it does today with `quiet` chosen.
 6. Tray: the type change only.
-7. The user decides the default theme. Update this document to describe it and keep Console selectable.
+7. The user decides the default theme. Update this document to describe it and keep the Console theme selectable.
 
 ## 4. Layout patterns
 
@@ -892,7 +952,7 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 - **Harnesses pages (main window).** The header's title is "Harnesses", its line is the tally ("6 installed, 1 needs sign-in, 5 available.") and its trailing action is Refresh. The body is the harness list beside the harness detail at 420 pt. The list keeps 392 pt at least; in a window too narrow for both, the detail goes under it.
 - **Plugins pages (main window).** The header's title is "Plugins", its line is the tally ("3 installed, 6 tools, 5 grants, 1 refused.") and its trailing action is Refresh, which reads the list and the shown plugin's log again. Under the header comes the restart note when one is due, then the plugin list beside the plugin detail at 420 pt. The list keeps 392 pt at least; in a window too narrow for both, the detail goes under it. The MQTT place has its own page: the header with "Open web UI", the broker readouts, then the topic browser and the message list beside the payload inspector.
 - **Teams pages (main window).** Teams has two groups in the context list: Workspaces, one place per workspace with its live claims as its count, and Team tools: Groups, Hosts, Knowledge, Directory and, for an admin of at least one server, Admin. A workspace page is the header with the goal, the telemetry strip, the facts line, the band tabs, then the chosen band. Board, Integration and Claims are a collection beside an inspector; the Combined view is one full-width table. The team tools are a collection beside an inspector, like the network pages. A form opens in the inspector: where the network model hosts the form (claim, card, queue a branch, share knowledge, run on a host, policy, new workspace), the page shows that host with `scrolls: false`, because the page scrolls; New card and New group are the window's own forms. Every Teams page fits 1280 × 800 and 1440 × 900.
-- **Preferences.** Sections stack: a mono heading, a `title`, and a trailing scope note. Appearance comes first and offers one choice card per theme, followed by the line "Consoles, terminals and the pretty view look the same in every theme."
+- **Preferences.** Sections stack: a mono heading, a `title`, and a trailing scope note. Appearance comes first and offers one choice card per theme, followed by the line "Consoles, terminals and the pretty view look the same in every theme." When the Pretty-only change lands, that line reads "Agent transcripts look the same in every theme.", and Settings offers no transcript view choice.
 
 ## 5. Behaviour
 

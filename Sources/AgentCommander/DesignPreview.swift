@@ -581,7 +581,6 @@ final class PreviewStore {
 
 struct DesignPreviewPage: View {
     @State private var store: PreviewStore
-    @Environment(ConsoleModeStore.self) private var consoleModes: ConsoleModeStore?
 
     init(scenario: DesignPreviewScenario) {
         _store = State(initialValue: PreviewStore(scenario: scenario))
@@ -600,9 +599,6 @@ struct DesignPreviewPage: View {
             .background { if store.scenario.isCockpit { PreviewWallKeys(store: store) } }
             .task { await store.runActivity() }
             .task(id: store.visit) { await store.settle(visit: store.visit) }
-            .onAppear {
-                if let display = ConversationFixture.display { consoleModes?.applyGlobal(display) }
-            }
     }
 
     @ViewBuilder private var page: some View {

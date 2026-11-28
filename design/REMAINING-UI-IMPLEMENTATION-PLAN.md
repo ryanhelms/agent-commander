@@ -1,6 +1,6 @@
 # Remaining UI slices: implementation plan
 
-This plan covers issue [#237](https://github.com/ryanhelms/agent-commander/issues/237): the review findings that are still open after the wall, group zoom, assignment sheet and Needs you shipped, plus the approved Quiet rollout, as the user narrowed it on 2026-11-28, and the rest of the approved Pretty work. It is one issue, one branch and one cumulative draft PR. It is a plan only: nothing here is built, and no claim about the running app is made.
+This plan covers issue [#237](https://github.com/ryanhelms/agent-commander/issues/237): the review findings that are still open after the wall, group zoom, assignment sheet and Needs you shipped, plus the approved Quiet rollout, as the user narrowed it on 2026-11-28, the rest of the approved Pretty work, and the user's later direction the same day that Pretty is the only transcript view. It is one issue, one branch and one cumulative draft PR. The acceptance lists track the work and the running-app checks required before merge.
 
 ## Decisions taken
 
@@ -9,21 +9,22 @@ The user granted autonomy on design decisions. These are settled for this work; 
 | Decision | Reason |
 |---|---|
 | Console stays the default theme. Quiet is a third choice in Settings | The default changes only by a separate user decision, rollout step 7. [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built) |
-| Agent consoles are the visual baseline in every theme, Quiet included: coordinator, worker tile, focused worker, group zoom, PiP and the native Terminal. Quiet restyles only the app chrome round them, navigation, standalone pages, Review details and the tray | User direction, 2026-11-28. It supersedes the earlier visual plan for these surfaces. [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built) |
+| Agent consoles are the visual baseline in every theme, Quiet included: coordinator, worker tile, focused worker, group zoom and PiP. Quiet restyles only the app chrome round them, navigation, standalone pages, Review details and the tray | User direction, 2026-11-28. It supersedes the earlier visual plan for these surfaces. [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built) |
+| Pretty is the only view of an agent's transcript. The Console and Terminal views, every control that chooses a view, and the standalone Terminal viewer are removed. Source, Provider Session and the operational controls stay | User direction, 2026-11-28: "Pretty view is going to be the only view that terminals use". It supersedes every line in earlier drafts of this plan that kept or froze Console mode or Terminal mode. [Pretty is the only transcript view](../DESIGN.md#pretty-is-the-only-transcript-view) |
 | The gallery's All agents and Smart View pages list agent metadata. Open takes you to the existing console | The former colored-header `AgentConsoleCard` prototype has been retired. The directories are preview fixtures |
 | Pretty keeps its `PrettyMetrics` sizes (13 pt body) and its own `Palette` and `Term` inks, in all three themes. Its functional work (content, request evidence) uses the existing styling | Same direction. The 14 pt transcript question is closed: not built |
 | Needs you is the behavioural reference for every detail view: one open item, "Beside" or "Full" kept per item, a named Back, focus returned to the row | It is merged (#216) and specified. [Layout patterns](../DESIGN.md#4-layout-patterns), [Behaviour](../DESIGN.md#5-behaviour) |
 | One link codec over the existing window router. No second router, no new authority | The router is already the one receiver of an open request. [Opening a window page](PATTERN-DECISIONS.md#opening-a-window-page) |
 | The tray takes the Quiet type roles only when the person chose Quiet. Its grid, colours and behaviour stay as they are | Rollout step 6 is "the type change only". The wider question of the tray following the theme stays open. [Open work](../DESIGN.md#6-open-work) |
 | The phone remote gets behaviour fixes only | The approved Quiet spec names native surfaces. [Remote increment](COMMANDER-NETWORK-INCREMENT-6.md) |
-| No terminal setting changes. The well's size, padding, ground and ANSI colours stay as built | The well restyle is withdrawn, so the SwiftTerm palette and line-height checks are not needed. [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built) |
+| A terminal well remains only for setup, install and sign-in output. Its size, padding, ground and ANSI colours stay as built | It is a plain log, not an agent's transcript. The well restyle is withdrawn, so the SwiftTerm palette and line-height checks are not needed. [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built) |
 
 ## Boundaries
 
 - **Not redone.** Adaptive wall (#228), group zoom (#230), assignment sheet and focus (#227), Needs you review (#216), Projects (#95), Plugins (#159, #186), workspace hand-offs (#232) and Pretty source formatting (#236) are baselines. Their geometry, interaction and copy change only where a row in the matrix says so.
-- **Not reopened.** API, relay, provider and MCP features. A slice that needs data the service does not expose records the gap and proposes the endpoint before any build. No core workflow in this plan is waived on those grounds.
-- **Frozen.** Console mode rendering and the provider's bytes in Terminal mode. [Design rules](../.codex/rules/DESIGN.md)
-- **Agent consoles keep their production look in all three themes.** Live agent tiles; console frames, title bars, status lines and controls; typography; provider colours; the terminal well's metrics and ANSI colours; the Console, Terminal and Pretty renderers. With Quiet chosen they draw as they do in Console on `develop`. The tray already pins the console theme at its root (`MultiplayerPanel(model:theme:)`); the agent consoles do the same, and no component branches on the theme.
+- **Not reopened.** API, relay, provider and MCP features. Removing the Console and Terminal views changes what the native app draws and nothing in the CLI, tmux providers, API or MCP. A slice that needs data the service does not expose records the gap and proposes the endpoint before any build. No core workflow in this plan is waived on those grounds.
+- **No longer frozen.** Earlier drafts froze Console mode rendering and the provider's bytes in Terminal mode. Slice 4 now removes both views. The [design rules](../.codex/rules/DESIGN.md) still state the freeze; the lead updates that shared rule in the change that removes the views, following the [rule authoring requirements](../.codex/rules/SHARED-RULES.md).
+- **Agent consoles keep their production look in all three themes.** Live agent tiles; console frames, title bars, status lines and controls; typography; provider colours; the Pretty transcript. With Quiet chosen they draw as they do in Console on `develop`. The tray already pins the console theme at its root (`MultiplayerPanel(model:theme:)`); the agent consoles do the same, and no component branches on the theme.
 - **Agent discovery.** Keep the gallery directories separate from `LiveShell.navigation`. Verify that opening a listed agent lands in its existing console.
 - **Unchanged.** Fresh startup, the launch experience, `agentcommander://join` invites, saved mode and layout preferences, and the primary window layout outside the Quiet cosmetics.
 - **Tracked elsewhere, linked not duplicated.** Pretty remainder: [#72](https://github.com/ryanhelms/agent-commander/issues/72). Tray: [#19](https://github.com/ryanhelms/agent-commander/issues/19). Harnesses: [#60](https://github.com/ryanhelms/agent-commander/issues/60). Work done here is reported on those issues; no sub-issue and no sub-PR is opened.
@@ -36,7 +37,7 @@ The user granted autonomy on design decisions. These are settled for this work; 
 | A | 1. Baseline matrix and foundations | none | Theme tokens, shell | none | Console and Black glass unchanged |
 | B | 2. Routes, selection, Network Approvals | A (step 1 tokens only) | Link codec, detail template, Approvals | Fixture relay states for approvals | Links cold and warm, decisions |
 | C | 3. Remaining review findings | B | Agents, Network, People, Teams, setup, in parallel by mode | Fixture data; phone remote scroll (slice 4) can start here | Each page as it lands |
-| D | 4. Pretty remainder and Quiet steps 4 and 6 | A, and B for the request block | Pretty content and request block in existing styling, Review details, tray type | Provider fixture records, shown and omitted | Agent consoles in Quiet match production; real Claude Code and Codex TUI in the well |
+| D | 4. Pretty only, Pretty remainder and Quiet steps 4 and 6 | A, and B for the request block | View removal, Pretty content and request block in existing styling, Review details, tray type | Provider fixture records, shown and omitted; plain, legacy and empty transcript fixtures | Agent consoles in Quiet match production Pretty; no view selector, viewer window or fall-through; old histories readable |
 | E | 5. End gate | all | Fix defects sent back | Go and phone checks, CI | Full matrix pass |
 
 - Slices in step C touch different files per mode and run as parallel subagents. `ThemeTokens.swift`, `Templates.swift` and `CommanderWindowRouter.swift` have one owner at a time.
@@ -49,16 +50,16 @@ The user granted autonomy on design decisions. These are settled for this work; 
 
 ### Surface matrix
 
-"Quiet" means the cosmetic treatment the Quiet table gives that surface, drawn only when Quiet is chosen. "Interaction" means a behaviour change in this plan. A surface marked "Quiet only" gets no behaviour change. "No restyle" means an agent console: it looks the same in all three themes.
+"Quiet" means the cosmetic treatment the Quiet table gives that surface, drawn only when Quiet is chosen. "Interaction" means a behaviour change in this plan. A surface marked "Quiet only" gets no behaviour change. "No restyle" means an agent console: it shows Pretty and looks the same in all three themes. A reference screenshot that shows a Console or Terminal view records an earlier build. Use it for frame and layout, not for the transcript view.
 
 **Agents**
 
 | Surface | Source | Shipped baseline | Scope here | Reference |
 |---|---|---|---|---|
 | Needs you list and review | [NeedsYouPage.swift](../Sources/AgentCommander/NeedsYouPage.swift), [NeedsYouReview.swift](../Sources/AgentCommander/NeedsYouReview.swift) | #216 | Quiet only, on the list and the Review detail. It is the pattern others copy | [attention-queue.png](concepts/attention-queue.png) |
-| Runs: wall, coordinator, group zoom | [WallGeometry.swift](../Sources/AgentCommander/WallGeometry.swift), [GroupZoom.swift](../Sources/AgentCommander/GroupZoom.swift), [Templates.swift](../Sources/AgentCommander/Templates.swift) | #228, #230, #227 | No restyle. Detail affordance on run and worker facts. No geometry change | [coordinator-wall.png](concepts/coordinator-wall.png) |
-| Focused worker | [FocusedPrettyConsole.swift](../Sources/AgentCommander/FocusedPrettyConsole.swift) | Pretty main view | No restyle. Slice 4 request block in existing styling | [focused-worker.png](concepts/focused-worker.png) |
-| PiP and side panel | [FloatingAttentionPanel.swift](../Sources/AgentCommander/FloatingAttentionPanel.swift) | Shipped | No restyle. Slice 4 request block in existing styling | [attention-pip.png](concepts/attention-pip.png) |
+| Runs: wall, coordinator, group zoom | [WallGeometry.swift](../Sources/AgentCommander/WallGeometry.swift), [GroupZoom.swift](../Sources/AgentCommander/GroupZoom.swift), [Templates.swift](../Sources/AgentCommander/Templates.swift) | #228, #230, #227 | No restyle. Pretty only (slice 4). Detail affordance on run and worker facts. No geometry change | [coordinator-wall.png](concepts/coordinator-wall.png) |
+| Focused worker | [FocusedPrettyConsole.swift](../Sources/AgentCommander/FocusedPrettyConsole.swift) | Pretty main view | No restyle. Pretty only, with no view switch. Slice 4 request block in existing styling | [focused-worker.png](concepts/focused-worker.png) |
+| PiP and side panel | [FloatingAttentionPanel.swift](../Sources/AgentCommander/FloatingAttentionPanel.swift) | Shipped | No restyle. Pretty only. Slice 4 request block in existing styling | [attention-pip.png](concepts/attention-pip.png) |
 | Projects and project page | [Projects.swift](../Sources/AgentCommander/Projects.swift), [WorkspacePages.swift](../Sources/AgentCommander/WorkspacePages.swift) | #95 | Interaction: run detail beside or full. New project flow unchanged | [project.png](concepts/project.png) |
 | New run | [RunViews.swift](../Sources/AgentCommander/RunViews.swift), [ShellLive.swift](../Sources/AgentCommander/ShellLive.swift) | Shipped | Interaction: draft kept; Quiet form | [start-run.png](concepts/start-run.png) |
 | Hosts | [CommanderHostsPage.swift](../Sources/AgentCommander/CommanderHostsPage.swift) | Shipped | Quiet form; recovery states bounded | [hosts.png](concepts/hosts.png) |
@@ -91,7 +92,9 @@ The user granted autonomy on design decisions. These are settled for this work; 
 | Plugins, with the places Problems and Installed and the MQTT panel | [PluginsPage.swift](../Sources/AgentCommander/PluginsPage.swift), [Plugins.swift](../Sources/AgentCommander/Plugins.swift), [MQTTPanel.swift](../Sources/AgentCommander/MQTTPanel.swift) | #159, #186 | Quiet only, on each of the three places | [Plugins API](PLUGINS.md) |
 | Settings | `PreferencesPage` in [SetupPages.swift](../Sources/AgentCommander/SetupPages.swift), [SingleInstanceSettings.swift](../Sources/AgentCommander/SingleInstanceSettings.swift) | Two theme cards | Third theme card; section navigation | [preferences.png](concepts/preferences.png) |
 | Setup and recovery | [SetupPages.swift](../Sources/AgentCommander/SetupPages.swift) | Shipped | Quiet form; bounded recovery. Confirm in this slice which pages are live and which are gallery fixtures | [first-run.png](concepts/first-run.png), [recovery.png](concepts/recovery.png) |
-| Terminal well | [NativeTerminalWell.swift](../Sources/AgentCommander/NativeTerminalWell.swift) | Shipped | No restyle. Well, frame and ANSI colours as built | [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built) |
+| Terminal view on a console, and the standalone Terminal viewer | [NativeTerminalWell.swift](../Sources/AgentCommander/NativeTerminalWell.swift), [NativeTerminalComponents.swift](../Sources/AgentCommander/NativeTerminalComponents.swift) | Shipped | Removed in slice 4 | [Pretty is the only transcript view](../DESIGN.md#pretty-is-the-only-transcript-view) |
+| Console view and the view controls | [ConsoleDisplay.swift](../Sources/AgentCommander/ConsoleDisplay.swift) | Shipped | Removed in slice 4. Source, Provider Session and the accent stay on the title-bar button | same |
+| Setup, install and sign-in well | [HarnessTerminal.swift](../Sources/AgentCommander/HarnessTerminal.swift) | Shipped | No restyle. A plain log, as built | [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built) |
 | Tray | [MultiplayerPanel.swift](../Sources/AgentCommander/MultiplayerPanel.swift), [MultiplayerTray.swift](../Sources/AgentCommander/MultiplayerTray.swift) | Triage tray | Quiet type only, plus the audited triage fixes in slice 4 | [Triage tray plan](MAIN-WINDOW-INCREMENT-6-PLAN.md) |
 | Tray Remote band, with the pairing code and this Mac's paired phones and tablets | [MultiplayerRemote.swift](../Sources/AgentCommander/MultiplayerRemote.swift) | Shipped in the tray | Stays in the tray. Quiet type only, and slice 4 tests its controls there | same |
 | Phone remote | [remote/index.html](../multiplayer/internal/device/remote/index.html), [remote.go](../multiplayer/internal/device/remote.go) | Shipped | Interaction: return scroll and triage navigation only | [Remote increment](COMMANDER-NETWORK-INCREMENT-6.md) |
@@ -103,7 +106,7 @@ The user granted autonomy on design decisions. These are settled for this work; 
 3. **Find theme branches.** List every view that tests which theme is active. A component reads a role and never branches; fix or record each one.
 4. **Settings.** Add the Quiet choice card beside the two existing ones. The stored key stays `appearance.theme`; a missing or unknown value still resolves to Console.
 5. **Quiet step 2, shell first.** Mode rail, sidebar, page header and tabs, per the "By surface" table. [ShellModeRail.swift](../Sources/AgentCommander/ShellModeRail.swift), [ShellTemplate.swift](../Sources/AgentCommander/ShellTemplate.swift), [ShellMolecules.swift](../Sources/AgentCommander/ShellMolecules.swift)
-6. **Terminal and Pretty constraints, restated for every later slice.** Console mode does not change. Terminal mode's provider output does not change: no byte, glyph, wording or 24-bit colour. The well and its frame do not change. Pretty keeps its rules, its 13 pt body and its own inks in every theme. No agent console takes a Quiet value: tile, frame, title bar, status line, controls, type and provider colours stay as on `develop`.
+6. **Pretty constraints, restated for every later slice.** Slices 1 to 3 do not touch the Console or Terminal views; slice 4 removes them. No slice restyles them first. Pretty keeps its rules, its 13 pt body and its own inks in every theme. No agent console takes a Quiet value: tile, frame, title bar, status line, controls, type and provider colours stay as on `develop`.
 
 ### Acceptance
 
@@ -113,7 +116,7 @@ The user granted autonomy on design decisions. These are settled for this work; 
 - [ ] Captures of Console and Black glass before and after are identical for the shell, one Network page, one Teams page and the wall. `ThemeRenderTests` and `ShellRenderTests` pass.
 - [ ] A fresh launch with no stored preference opens in Console, in the same place and layout as on `develop`.
 - [ ] Choosing Quiet restyles the mode rail, sidebar, page header and tabs and nothing else yet. Hot counts, ⌘ numbers and VoiceOver markers are unchanged.
-- [ ] With Quiet chosen, captures of the coordinator, a worker tile, the focused worker, group zoom, the PiP and the Terminal well are identical to their Console captures on `develop`. This check is repeated after every later slice.
+- [ ] With Quiet chosen, captures of the coordinator, a worker tile, the focused worker, group zoom and the PiP, each in Pretty, are identical to their Console-theme captures on `develop`. This check is repeated after every later slice.
 - [ ] The Quiet subsection of DESIGN.md no longer says "not yet built" for the parts built, in the same commit.
 
 ## Slice 2: routes, selection and Network Approvals
@@ -205,7 +208,35 @@ Native sheets and inspector forms with a fixed width, a height limit and their o
 - [ ] Every Network and Teams page still fits 1280 × 800, and Teams fits 1440 × 900. `NetworkFitTests`, `NetworkRenderTests` and `TeamsRenderTests` pass.
 - [ ] Every delete, remove, release, suspend and revoke still waits for a confirmation that names its target.
 
-## Slice 4: Pretty remainder, Quiet steps 4 and 6, tray and phone
+## Slice 4: Pretty only, Pretty remainder, Quiet steps 4 and 6, tray and phone
+
+### Pretty is the only transcript view
+
+The rule is in [DESIGN.md](../DESIGN.md#pretty-is-the-only-transcript-view). This is the build order. It runs before the rest of slice 4, so the request block and new Pretty content are built once, for one view.
+
+1. **Pattern check first.** The view choice is launch-scoped presentation state in `ConsoleModeStore`. Removing it is a deletion, not a new pattern. Record the removal in the [decision record](PATTERN-DECISIONS.md) in the same change, and keep the store's other state (which lines are open).
+2. **Close the gaps in Pretty before removing anything.** For a console with no provider session, confirm on fixtures that Pretty shows plain and legacy text as "Unformatted output", shows its empty state with nothing to draw, and drops no text the Console view showed. Fix any gap in Pretty, in its existing styling.
+3. **Remove the fall-through.** A console never switches from Pretty to another renderer.
+4. **Remove the choices.** The toolbar "Display" menu, the "Display — This Console" items and "Follow All Consoles" in the title-bar menu and the action list, the override state, and any Settings entry. The title-bar button keeps the accent, Source and Provider Session, and its accessibility name stops saying "Display mode".
+5. **Remove the Terminal view and the viewer window.** The inline Terminal slot on the coordinator, wall, focused worker and PiP, the standalone viewer and the actions that open it. Keep the setup, install and sign-in well.
+6. **Remove the Console view's rows** once nothing draws them. Keep any value or parser Pretty also reads.
+7. **Cover every surface.** Coordinator, wall tile (local and remote), opened group, focused worker, PiP (in-window and floating), the inspectors and Review details that show a transcript, and a recorded or reopened session.
+8. **Update the documents in the same change.** DESIGN.md (drop "not yet built" from the section, and correct the sentences that describe Console or Terminal mode as current), [ATOMIC-DESIGN.md](system/ATOMIC-DESIGN.md), the [design rules](../.codex/rules/DESIGN.md) and the file list in `ThemeTests`.
+
+Out of scope: the Go service, the relay, `agentctl`, tmux providers and the phone remote's own page. A preview launch argument that names a removed view is deleted or ignored, and the lead says which in the PR.
+
+**Acceptance, checked in the running app in all three themes:**
+
+- [ ] **No selector.** No control chooses a transcript view: not in the toolbar, a title bar, an action list, a context menu, the menu bar or Settings. VoiceOver finds no "Display mode" control.
+- [ ] **No alternate window.** No action opens an agent's transcript in a standalone Terminal viewer, and no such window is restored from a previous launch.
+- [ ] **No fall-through.** On each surface in step 7, a fixture with only plain text, one with a legacy history and one with nothing each stay in Pretty. Plain text reads as "Unformatted output"; the empty one shows Pretty's empty state.
+- [ ] **Old histories read.** A session recorded before this change opens with every prompt, reply and output line readable. The text is compared with the same session's Console view on `develop`, and nothing is missing.
+- [ ] **Source and Provider Session reachable.** From the coordinator and from a worker, the source inspector, a line's Source and record fields, and Provider Session open by pointer and by keyboard.
+- [ ] **Controls reachable.** Reply, the request form, the message box, stop, take and hand back input, the assignment button, the accent choice and the worker's action list work as on `develop`.
+- [ ] **Plain logs only outside transcripts.** A terminal well appears for setup, install and sign-in output and nowhere else. No agent console shows one.
+- [ ] **Providers unchanged.** A Claude Code worker and a Codex worker start, run in tmux, take a reply and stop as on `develop`. `make test` passes with no Go change from this step.
+- [ ] **Pretty unchanged.** Captures of the coordinator, wall tile, focused worker and PiP in Pretty match their Pretty captures from `develop`: frame, title bar, status line, type and inks.
+- [ ] **Console theme is still the default.** A fresh launch with no stored preference opens in it.
 
 ### Pretty and request context
 
@@ -225,16 +256,16 @@ All Pretty work here is the scope of [#72](https://github.com/ryanhelms/agent-co
 
 - **Remaining parts.** The network submit's background line and ACP `subagent_update`; the ACP edge cases (terminal content, the other content blocks, permission option kinds, the elicitation restyle, session message, suggestion chips, gap row); "You chose: …" under an answered question; the API error line; hook message lines; Approve and Reject on the plan document. [Pretty transcript](../DESIGN.md#pretty-transcript), [spec](mockups/pretty-conversation.md), [edge cases](mockups/pretty-conversation-edge-cases.md)
 - **One request block.** The coordinator, focused worker, wall tile and PiP draw the same request block, sized by role, in the type, inks and corners those consoles already use. It has one disclosure: closed shows the question and the choices; open shows the full evidence. Long evidence scrolls inside the block; a long choice wraps and is never cut.
-- **Safety.** Opening, closing or scrolling a request never moves keyboard focus, never changes the Console, Terminal or Pretty tab, never scrolls the transcript under it, and never loses a draft. `WorkerInputRoute` still decides who answers.
+- **Safety.** Opening, closing or scrolling a request never moves keyboard focus, never scrolls the transcript under it, and never loses a draft. `WorkerInputRoute` still decides who answers.
 - **Provider data.** For each provider, record which fields it supplies (evidence, choices, option kinds, terminal content, sub-agent updates). Each field gets one of three results. Supplied means a real session sent it and the part is built. Absent capability means a real Claude ACP or managed Codex ACP session, with the provider version named, shows that the provider never sends it, and the fallback is drawn in place of a guess. Fixture missing means nobody has checked yet. That result leaves the item open, blocks the end gate and is never recorded as an absent capability. Fixtures cover the supplied case and the absent case for each field.
-- **Renderers.** Console and Terminal renderers are untouched. Pretty gains content only: no change to its type, inks, spacing or frame.
+- **Renderer.** Pretty gains content only: no change to its type, inks, spacing or frame. Nothing is built for the Console or Terminal view, which the step above removes.
 
 ### Quiet rollout
 
 | Step | Surfaces | Check |
 |---|---|---|
 | 4 | Needs you list and Review detail, and the other Review details. No agent console | Wall, group zoom, focused worker and PiP in Quiet identical to their Console captures |
-| 5 | Withdrawn: the Terminal well is not restyled | A real Claude Code and Codex TUI in the well look as on `develop` in all three themes |
+| 5 | Withdrawn: the Terminal well is not restyled | Every agent console shows Pretty with no view selector in all three themes. The setup, install and sign-in well looks as on `develop` |
 | 6 | Tray: type only | Tray grid, colours and behaviour identical |
 
 On the surfaces Quiet reaches, existing controls are restyled; none is added, removed or moved. Step 7 (the default theme) is the user's and is out of scope.
@@ -256,11 +287,11 @@ On the surfaces Quiet reaches, existing controls are restyled; none is added, re
 - [ ] Every row of the #72 reconciliation checklist is closed, and #72 lists the result of each. An item is built from its spec section, or it is recorded as an absent provider capability with the real session that showed it. No item is closed on a missing fixture.
 - [ ] The tray's Remote band turns on, pairs a phone, renames it and revokes it as on `develop`. In Teams Admin, Suspend and Revoke still wait for their named confirmations.
 - [ ] The request block is one component in the coordinator, focused worker, tile and PiP. A fixture with 200 lines of evidence and a 300-character choice is fully readable in each.
-- [ ] With a draft typed and the transcript scrolled, a request arriving, opening and closing leaves the draft, the scroll position, the tab and keyboard focus as they were.
+- [ ] With a draft typed and the transcript scrolled, a request arriving, opening and closing leaves the draft, the scroll position and keyboard focus as they were.
 - [ ] A provider capability table is in the PR. Its columns are provider, field, result (supplied, absent capability or fixture missing) and fixture name. Real Claude ACP and managed Codex ACP sessions back every row, and no row reads fixture missing. `PrettyRenderTests`, `PrettyRecordsTests` and `FocusedPrettyConsoleTests` pass.
-- [ ] Console mode and Terminal provider output are byte-identical before and after, in all three themes. `NativeTerminalViewerTests` passes.
-- [ ] In Quiet, the coordinator, a worker tile, the focused worker, group zoom, the PiP and the Terminal well match their Console captures from `develop`, apart from the new request block and Pretty content. Frames, title bars, status lines, controls, type, provider colours, well metrics and ANSI colours are identical. The wall and PiP are also compared with [coordinator-wall.png](concepts/coordinator-wall.png) and [attention-pip.png](concepts/attention-pip.png).
-- [ ] The request block and new Pretty content use only type, inks and corners already in those consoles. The diff adds no Quiet role to a console, a tile or the well.
+- [ ] The Pretty-only acceptance list above passes. Tests for the removed views and the viewer window are removed with them, and the PR lists each one.
+- [ ] In Quiet, the coordinator, a worker tile, the focused worker, group zoom and the PiP match their Pretty captures in the Console theme from `develop`, apart from the new request block, the new Pretty content and the removed view choices. Frames, title bars, status lines, controls, type and provider colours are identical. The wall and PiP are also compared with [coordinator-wall.png](concepts/coordinator-wall.png) and [attention-pip.png](concepts/attention-pip.png).
+- [ ] The request block and new Pretty content use only type, inks and corners already in those consoles. The diff adds no Quiet role to a console or a tile.
 - [ ] Verify the All agents and Smart View gallery directories show metadata and open the existing console. Verify the live navigation and console appearances against the production baseline.
 - [ ] The tray in Console is pixel-identical to `develop`; in Quiet only type differs.
 - [ ] On the phone, Back from a watched worker and from an approval returns to the same scroll position. `go test ./...` in `multiplayer` passes, with a test for the remote page's behaviour where `remote_test.go` can reach it.
@@ -299,7 +330,8 @@ No view is called done from this plan, a preview or a render test alone. Each is
 
 - [ ] Every row of the surface matrix has captures and a recorded result for each dimension that applies to it, or a stated reason a dimension does not apply.
 - [ ] Console and Black glass captures match `develop` on every surface that got only Quiet work.
-- [ ] Every "No restyle" row matches its `develop` capture in all three themes, apart from the request block and Pretty content added in slice 4.
+- [ ] Every "No restyle" row matches its `develop` Pretty capture in all three themes, apart from the request block and Pretty content added in slice 4 and the view choices removed there.
+- [ ] No view selector, alternate transcript window or fall-through exists anywhere in the built app.
 - [ ] A fresh launch, a launch from each link kind and a launch from an invite behave as specified.
 - [ ] Every fallback taken (an absent provider capability) is listed in the PR with its reason. No fallback stands in for a core workflow, and Add server completes as slice 3 requires.
 - [ ] Work done toward #72, #19 and #60 is reported on those issues; no duplicate issue or sub-PR exists.
@@ -307,7 +339,7 @@ No view is called done from this plan, a preview or a render test alone. Each is
 
 ## Sources
 
-- [Design specification](../DESIGN.md), with [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built), [Pretty transcript](../DESIGN.md#pretty-transcript), [Layout patterns](../DESIGN.md#4-layout-patterns) and [Behaviour](../DESIGN.md#5-behaviour)
+- [Design specification](../DESIGN.md), with [Pretty is the only transcript view](../DESIGN.md#pretty-is-the-only-transcript-view), [Quiet theme](../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built), [Pretty transcript](../DESIGN.md#pretty-transcript), [Layout patterns](../DESIGN.md#4-layout-patterns) and [Behaviour](../DESIGN.md#5-behaviour)
 - [Design rules](../.codex/rules/DESIGN.md), [design pattern rules](../.codex/rules/DESIGN-PATTERNS.md), [AGENTS.md](../AGENTS.md)
 - [Component map](system/ATOMIC-DESIGN.md), [tokens](system/tokens.json), [decision record](PATTERN-DECISIONS.md)
 - [Original concepts](concepts/index.html): [attention queue](concepts/attention-queue.png), [coordinator wall](concepts/coordinator-wall.png), [PiP](concepts/attention-pip.png), [focused worker](concepts/focused-worker.png)

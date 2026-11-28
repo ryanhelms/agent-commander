@@ -5,10 +5,150 @@ import SwiftUI
 // happened lately. The friend row, the identity band, the activity band and the profile editor are
 // the tray's, used as they are; the request table and the grid are the main window's.
 //
-//   PeopleRequestTable   friend requests, with Accept and Decline (organism)
-//   PeopleGrid           friends grouped by server, several to a line (organism)
-//   PeopleInspector      you on each server and the activity feed, or the profile editor (organism)
-//   PeoplePage           (page)
+//   PeopleSelection        the one row the inspector shows: a friend request or a person
+//   PeopleActivityLine     what one person did, in words, without their name or an ID
+//   PeoplePersonCell       one friend in the grid, chosen into the inspector (molecule)
+//   PeopleRequestTable     friend requests, with Accept and Decline (organism)
+//   PeopleGrid             friends grouped by server, several to a line (organism)
+//   PeoplePersonInspector  the chosen friend: who they are, what they did lately, Share (organism)
+//   PeopleInspector        you on each server and the activity feed, or the profile editor (organism)
+//   PeoplePage             (page)
+
+/// The People page has one selection, kept in `selection.friend`: a friend request's row ID, or
+/// a person's key. Choosing either replaces what the inspector shows.
+enum PeopleSelection {
+    private static let personPrefix = "person:"
+
+    /// The key a friend is selected by: the server and the handle, so someone on two servers is
+    /// chosen on the one whose row was pressed.
+    static func key(_ person: MultiplayerContactEntry) -> String { personPrefix + person.id }
+
+    /// The friend a selection names, with the server group it is in. Nil for a friend request's
+    /// ID, and for someone who is no longer listed.
+    static func person(_ selected: String?, in groups: [MultiplayerFriendGroup])
+        -> (person: MultiplayerContactEntry, group: MultiplayerFriendGroup)? {
+        guard let selected, selected.hasPrefix(personPrefix) else { return nil }
+        for group in groups {
+            if let person = group.people.first(where: { key($0) == selected }) { return (person, group) }
+        }
+        return nil
+    }
+}
+
+/// One person's part of the activity feed, said for the inspector that already names them and
+/// their server: each line starts with what they did, and never repeats a name or an identifier.
+enum PeopleActivityLine {
+    /// The person's events on the server their row is on, in the feed's order (newest first).
+    static func events(for person: MultiplayerContactEntry, in feed: [MultiplayerActivityEvent]) -> [MultiplayerActivityEvent] {
+        feed.filter { $0.server == person.server && $0.actor == person.handle }
+    }
+
+    static func text(_ event: MultiplayerActivityEvent) -> String {
+        let base: String
+        switch event.kind {
+        case "friend.request": base = "Sent you a friend request"
+        case "friend.accepted": base = "Accepted your friend request"
+        case "friend.removed": base = "Removed you as a friend"
+        case "grant.received": base = "Shared access with you"
+        case "grant.revoked": base = "Revoked your access"
+        case "member.joined": base = "Joined the server"
+        case "access.requested": base = "Asked for access"
+        case "approval.pending":
+            // The detail is the action's identifier; it is said in words.
+            let wants = event.detail.isEmpty ? "use a resource you shared" : MultiplayerCapability.title(event.detail).lowercasedFirst
+            return "Wants to \(wants). Answer it under Needs you"
+        default: base = words(event.kind)
+        }
+        guard let note = note(event) else { return base }
+        return "\(base): \(note)"
+    }
+
+    /// The event's own note, when it is something to read: not the resource's ID, the person's
+    /// handle again, or a bare identifier.
+    static func note(_ event: MultiplayerActivityEvent) -> String? {
+        // Read as the relay sent it: cleaning redacts a long token, which would hide what it was.
+        let raw = event.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw != event.resource, raw != event.actor, !isIdentifier(raw) else { return nil }
+        let note = MultiplayerText.clean(raw, limit: 120, redact: true)
+        return note.isEmpty ? nil : note
+    }
+
+    /// A kind this build has no sentence for, as words: "claim.released" reads "Claim released".
+    static func words(_ kind: String) -> String {
+        let spaced = String(kind.map { ".-_".contains($0) ? " " : $0 })
+        let text = spaced.split(separator: " ").joined(separator: " ").multiplayerDisplay
+        return text.isEmpty ? "Did something this version can’t name" : text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// One unbroken token of 16 or more hexadecimal digits and dashes: a UUID or a hash, not a name.
+    static func isIdentifier(_ text: String) -> Bool {
+        text.count >= 16 && text.contains(where: \.isNumber) && text.allSatisfy { $0.isHexDigit || $0 == "-" }
+    }
+}
+
+/// One friend in the grid: presence, picture, name and status as the tray's friend row draws
+/// them, with the row itself a button that shows the person in the inspector, and Share beside it.
+struct PeoplePersonCell: View {
+    let person: MultiplayerContactEntry
+    let avatar: Data?
+    let canShare: Bool
+    let isBusy: Bool
+    var isSelected = false
+    /// Shows the person in the inspector. Nil draws the row as text.
+    var select: (() -> Void)? = nil
+    let share: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            if let select {
+                Button(action: select) { who }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(spoken)
+                    .accessibilityHint("Shows who they are and what they did lately")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+            } else {
+                who.accessibilityElement(children: .ignore).accessibilityLabel(spoken)
+            }
+            Button("Share", action: share)
+                .buttonStyle(MultiplayerTrayButtonStyle())
+                .disabled(isBusy || !canShare)
+                .help(canShare ? "Share a resource with \(person.title)" : "Add a resource on this server first")
+                .accessibilityLabel("Share with \(person.title)")
+        }
+        .padding(.horizontal, Space.xs)
+        .frame(minHeight: 32)
+        .modifier(ShellSelectable(isSelected: isSelected))
+    }
+
+    private var who: some View {
+        HStack(spacing: Space.s) {
+            MultiplayerLamp(kind: person.presence.lamp).frame(width: 20)
+            MultiplayerAvatar(image: avatar, name: person.title)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(person.title)
+                        .font(MultiplayerTheme.name)
+                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .layoutPriority(1)
+                    if let badge = person.linkBadge { MultiplayerBadge(text: badge, symbol: "link") }
+                }
+                Text([person.handleCaption, person.caption].compactMap { $0 }.joined(separator: ", "))
+                    .font(MultiplayerTheme.sub)
+                    .foregroundStyle(.inkSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 32)
+        .contentShape(Rectangle())
+    }
+
+    private var spoken: String {
+        ([person.title] + [person.handleCaption, person.caption, person.linkBadge].compactMap { $0 }).joined(separator: ", ")
+    }
+}
 
 struct PeopleRequestTable: View {
     let rows: [NetworkFriendRow]
@@ -66,8 +206,12 @@ struct PeopleRequestTable: View {
 struct PeopleGrid: View {
     @Environment(\.theme) private var theme
     let groups: [MultiplayerFriendGroup]
+    /// The person in the inspector, as `PeopleSelection.key`.
+    var selected: String? = nil
     let isBusy: Bool
     let avatar: (_ handle: String, _ server: String) -> Data?
+    /// Shows a person in the inspector. Nil leaves the rows as text.
+    var select: ((MultiplayerContactEntry) -> Void)? = nil
     let share: (_ handle: String, _ server: String) -> Void
     let loadAvatar: (_ handle: String, _ server: String) -> Void
 
@@ -91,10 +235,13 @@ struct PeopleGrid: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: NetworkLayout.personCell), spacing: Space.l, alignment: .leading)],
                               alignment: .leading, spacing: 0) {
                         ForEach(group.people) { person in
-                            MultiplayerFriendRow(person: person, avatar: avatar(person.handle, person.server),
-                                                 canShare: group.canShare, isBusy: isBusy) {
+                            PeoplePersonCell(person: person, avatar: avatar(person.handle, person.server),
+                                             canShare: group.canShare, isBusy: isBusy,
+                                             isSelected: PeopleSelection.key(person) == selected,
+                                             select: select.map { select in { select(person) } }) {
                                 share(person.handle, group.server.id)
                             }
+                            .accessibilityIdentifier("people-person-\(person.id)")
                             .task(id: person.id) { if person.hasAvatar { loadAvatar(person.handle, person.server) } }
                         }
                     }
@@ -105,6 +252,99 @@ struct PeopleGrid: View {
             if groups.isEmpty { ShellNote(text: "No server yet.") }
         }
         .themePanel()
+    }
+}
+
+/// The chosen friend: the name over the server with their presence, then their handle, status and
+/// other servers, what they did lately, and Share as the one action.
+struct PeoplePersonInspector: View {
+    @Environment(\.theme) private var theme
+    let person: MultiplayerContactEntry
+    let group: MultiplayerFriendGroup
+    let pages: NetworkPages
+    let share: () -> Void
+    let close: () -> Void
+
+    /// The lines shown before "Show all".
+    static let preview = 6
+    @State private var showsAll = false
+
+    var body: some View {
+        let state = pages.content
+        let events = PeopleActivityLine.events(for: person, in: state.activity)
+        NetworkInspector(title: person.title, serverID: person.server, serverName: group.server.displayName,
+                         state: (person.presence.lamp, person.presence.title, .neutral),
+                         note: group.canShare ? nil : "Add a resource on this server before you share.",
+                         close: close) {
+            MultiplayerBand {
+                HStack(alignment: .top, spacing: Space.m) {
+                    MultiplayerAvatar(image: state.avatar(person.handle, on: person.server), name: person.title, size: 40)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        MultiplayerSummaryLine(label: "Handle", value: person.handle.multiplayerDisplay, monospaced: true)
+                        if !person.statusMessage.isEmpty {
+                            MultiplayerSummaryLine(label: "Status", value: person.statusMessage.multiplayerDisplay)
+                        }
+                        if !person.alsoOn.isEmpty {
+                            MultiplayerSummaryLine(label: "Also on", value: person.alsoOn.formatted(.list(type: .and)))
+                        }
+                    }
+                }
+            }
+            MultiplayerBand {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    MultiplayerBandHeading(title: "Activity", count: events.isEmpty ? nil : "\(events.count)")
+                    if events.isEmpty {
+                        Text(emptyActivity)
+                            .font(MultiplayerTheme.sub)
+                            .foregroundStyle(.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ForEach(showsAll ? events : Array(events.prefix(Self.preview))) { event in
+                            line(event, now: state.now)
+                        }
+                        if events.count > Self.preview {
+                            Button(showsAll ? "Show fewer" : "Show all \(events.count)") { showsAll.toggle() }
+                                .buttonStyle(MultiplayerTrayButtonStyle())
+                                .padding(.top, Space.xs)
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("people-person-activity")
+        } footer: {
+            Button("Share", action: share)
+                .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                .disabled(state.isBusy || !group.canShare)
+                .accessibilityLabel("Share with \(person.title)")
+        }
+        .accessibilityIdentifier("people-person-inspector")
+    }
+
+    /// Nothing to list: either nothing happened, or the feed's filters leave this person out.
+    private var emptyActivity: String {
+        let filtered = pages.drafts.activityServer.wrappedValue != nil || pages.drafts.activityFriend.wrappedValue != nil
+        return filtered ? "The activity filters leave \(person.title) out. Clear them to see what they did."
+            : "Nothing from \(person.title) yet. Requests, shared access and joins show here."
+    }
+
+    /// When, then what they did. The header already says who and where.
+    private func line(_ event: MultiplayerActivityEvent, now: Date) -> some View {
+        let time = MultiplayerActivityRow.time(event.at, now: now), text = PeopleActivityLine.text(event)
+        return HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Text(time)
+                .font(MultiplayerTheme.mono)
+                .foregroundStyle(.inkSecondary)
+                .frame(width: 58, alignment: .leading)
+            Text(text)
+                .themeType(theme.type.body)
+                .foregroundStyle(MultiplayerTheme.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(time.isEmpty ? text : "\(time), \(text)")
     }
 }
 
@@ -195,14 +435,20 @@ struct PeoplePage: View {
                         let available = state.friendsAvailable ?? state.people.reduce(0) { $0 + $1.onlineCount }
                         ShellBandHeading(title: "Friends", count: "\(available) online",
                                          note: "Someone on two servers counts once.")
-                        PeopleGrid(groups: state.people, isBusy: state.isBusy, avatar: state.avatar,
-                                   share: { handle, server in actions.share(server, handle, nil) },
+                        PeopleGrid(groups: state.people, selected: pages.selection.friend, isBusy: state.isBusy,
+                                   avatar: state.avatar,
+                                   select: { select(friend: PeopleSelection.key($0)) },
+                                   share: { handle, server in share(with: handle, on: server) },
                                    loadAvatar: actions.loadAvatar)
                     }
                 }
             } inspector: {
+                // One inspector. A form outranks the row it was opened from: the grant sheet belongs
+                // to the chosen friend, and the profile editor is opened with no row chosen.
                 if let server = pages.selection.grant {
                     NetworkGrantInspector(server: server, pages: pages)
+                } else if state.profileServer != nil {
+                    PeopleInspector(pages: pages)
                 } else if let row = requests.first(where: { $0.id == pages.selection.friend }) {
                     NetworkRequestInspector(
                         title: "Friend request", serverID: row.server, serverName: row.serverName,
@@ -210,6 +456,14 @@ struct PeoplePage: View {
                             + (row.waiting.map { [(label: "Waiting", value: NetworkSpoken.duration($0))] } ?? []),
                         note: "Friends see each other’s presence and can ask for access. Declining refuses this request; \(row.who) can ask again.",
                         close: { select(friend: nil) })
+                } else if let found = PeopleSelection.person(pages.selection.friend, in: state.people) {
+                    PeoplePersonInspector(person: found.person, group: found.group, pages: pages,
+                                          share: { share(with: found.person.handle, on: found.group.server.id) },
+                                          close: { select(friend: nil) })
+                        // Another person is another inspector: "Show all" does not carry over.
+                        .id(found.person.id)
+                        // In a narrow window the inspector is under the friends: choosing shows it.
+                        .shellRevealed("people-person-\(found.person.id)")
                 } else {
                     PeopleInspector(pages: pages)
                 }
@@ -219,10 +473,29 @@ struct PeoplePage: View {
 }
 
 private extension PeoplePage {
+    /// Chooses a row, or none. Choosing replaces what the inspector shows: a grant sheet or a
+    /// profile editor opened before it is put away, so no form outlives the row it was for.
     func select(friend id: String?) {
-        var next = pages.selection
+        if id != nil, pages.content.profileServer != nil { pages.actions.close() }
+        pages.actions.select(PeoplePage.selection(pages.selection, choosing: id))
+    }
+
+    /// Share from a friend's row or inspector: the friend becomes the selection, then the grant
+    /// sheet opens for them, so the form in the inspector belongs to the highlighted row.
+    func share(with handle: String, on server: String) {
+        let person = pages.content.people.first { $0.server.id == server }?.people.first { $0.handle == handle }
+        select(friend: person.map(PeopleSelection.key))
+        pages.actions.share(server, handle, nil)
+    }
+}
+
+extension PeoplePage {
+    /// The selection after a row is chosen (or none): the one row, and no grant sheet left open.
+    static func selection(_ current: NetworkPagesSelection, choosing id: String?) -> NetworkPagesSelection {
+        var next = current
         next.friend = id
-        pages.actions.select(next)
+        next.grant = nil
+        return next
     }
 }
 

@@ -91,6 +91,21 @@ final class CockpitPresentationState {
     }
     /// The network pages' own selections and each row's last result.
     let networkPages = NetworkPagesLiveState()
+
+    /// Opens an approval in Network, Approvals from a link. Nothing is checked here: the page reads
+    /// the approval from the live lists, and says it is looking until they have had time to
+    /// arrive. An approval that was open by its route gives way, and the tray's route is not read.
+    func openApproval(linked id: String, on server: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+        let key = NetworkApprovalReview.id(id, on: server)
+        if case .share(_, .approval) = networkPages.route { networkPages.open(.home) }
+        networkPages.selection.approvalReview.open(key, settled: false)
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.networkPages.selection.approvalReview.selectedID == key,
+                  !self.networkPages.selection.approvalReview.isSettled else { return }
+            self.networkPages.selection.approvalReview.isSettled = true
+        }
+    }
     /// The window's own place, reads and drafts on the Teams pages.
     let teamsPages = TeamsPagesLiveState()
     /// The harness shown in the Harnesses inspector. Nil shows the place's first.

@@ -44,42 +44,11 @@ struct TeamsBandTabs: View {
     let choose: (TeamsBand) -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.radius.control, style: .continuous)
-        HStack(spacing: 0) {
-            ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
-                let isOn = cell.band == selection
-                if index > 0 { ThemeRule(vertical: true) }
-                Button { choose(cell.band) } label: {
-                    HStack(spacing: Space.s) {
-                        Text(cell.band.title).themeType(theme.type.heading).textCase(nil)
-                            .foregroundStyle(.theme(isOn ? \.color.foreground : \.color.secondary))
-                        Text("\(cell.count)").themeType(theme.type.heading).monospacedDigit()
-                            .foregroundStyle(.theme(cell.count > 0 && cell.tone != .neutral ? cell.tone.role : \.color.foreground))
-                            .contentTransition(.numericText())
-                    }
-                    .lineLimit(1)
-                    .padding(.horizontal, theme.space.sectionInset)
-                    .frame(minHeight: theme.space.tabHeight)
-                    .background(isOn ? theme.color.panel.color : Color.clear)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(.theme(\.color.focus)).frame(height: isOn ? theme.line.selectedMarker : 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(cell.band.title), \(cell.count)")
-                .accessibilityValue(isOn ? "Selected" : "")
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-                .accessibilityIdentifier("teams-band-\(cell.band.id)")
-            }
-            Spacer(minLength: 0)
+        // The shell's tab bar draws the form the theme asks for: joined cells, or words on a hairline.
+        ShellTabBar(tabs: cells.map { ShellTab(id: $0.band.id, title: $0.band.title, count: $0.count, tone: $0.tone) },
+                    selection: selection.id, label: "Bands", identifierPrefix: "teams-band") { id in
+            if let cell = cells.first(where: { $0.band.id == id }) { choose(cell.band) }
         }
-        .background(theme.color.well.color)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(.theme(\.color.hair), lineWidth: theme.line.hairline) }
-        .animation(theme.motion.animation(theme.motion.fast), value: selection)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Bands")
     }
 }
 

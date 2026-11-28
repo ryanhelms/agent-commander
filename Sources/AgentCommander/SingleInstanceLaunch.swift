@@ -174,7 +174,9 @@ final class SingleInstanceAppDelegate: NSObject, NSApplicationDelegate {
     ///   run         `agentcommander://run/<id>`: the cockpit shows that run's wall
     ///   project     `agentcommander://project/<id>`: the cockpit shows that project
     ///   join        an invite: the network tray opens on its add-server page, filled in from the link
-    /// A needs-you, run or project link only navigates. Each goes through the window router, so
+    ///   network, teams   `agentcommander://network/approvals?server=<id>&approval=<id>` and the other
+    ///               places `CommanderLinkCodec` lists: the main window opens that place with the item
+    /// A needs-you, run, project, network or teams link only navigates. Each goes through the window router, so
     /// one that arrives at a cold launch waits for the cockpit; the window looks a run or a
     /// project up on the service it is using. The join handler takes every address of the scheme,
     /// so only a join link is handed to it: any other would read as a broken invite and open the
@@ -184,6 +186,10 @@ final class SingleInstanceAppDelegate: NSObject, NSApplicationDelegate {
         let links = CommanderExternalLink.first(in: urls)
         if let request = links.needsYou {
             CommanderWindowRouter.shared.open(CommanderOpenRequest(needsYou: request))
+        }
+        // A place link. Its hosts are no other reader's, and an address the codec rejects opens nothing.
+        if let request = CommanderLinkCodec.last(in: urls) {
+            CommanderWindowRouter.shared.open(request)
         }
         if let invite = links.invite {
             MultiplayerLinkWindow.open([invite], in: MultiplayerModel.shared)

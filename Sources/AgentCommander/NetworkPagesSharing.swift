@@ -3,7 +3,8 @@ import SwiftUI
 // ATOMIC LEVEL: Organisms and pages (Network: Directory, Approvals, Shared).
 // Three collections with an inspector. The tables are the main window's; what the inspector holds
 // is the tray's organism for that thing, used as it is: the directory card, the request-access
-// form, the approval page and the grant sheet.
+// form and the grant sheet. An approval opens in the Needs you review, beside the table or over
+// the page (NetworkApprovalReview.swift, ReviewDetail.swift).
 //
 //   NetworkGrantInspector       the grant sheet, with Cancel and Share (organism)
 //   NetworkDirectoryTable       what friends offer (organism)
@@ -199,10 +200,17 @@ struct NetworkDirectoryPage: View {
 struct NetworkApprovalTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkApprovalRow]
+    /// The approval whose review is open, by review key (`NetworkApprovalReview.id`).
     let selected: String?
-    let isBusy: Bool
+    /// Opens a row's review. It is the row's one action: Approve and Deny are in the review.
     let open: (NetworkApprovalRow) -> Void
-    let decide: (NetworkApprovalRow, Bool) -> Void
+    /// Copies the link that opens a row. Nil offers no link.
+    var copyLink: ((NetworkApprovalRow) -> Void)? = nil
+    /// The row keyboard focus goes back to when the review closes, by review key.
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// The row whose one button has keyboard focus, and the one VoiceOver is on, by review key.
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let who = ShellColumn(title: "from", width: NetworkLayout.personColumn)
     private static let wants = ShellColumn(title: "wants to")
@@ -210,31 +218,50 @@ struct NetworkApprovalTable: View {
     private static let verbs: CGFloat = 150
 
     var body: some View {
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
         ShellTable(columns: [Self.who, Self.wants, Self.clock], trailing: Self.verbs, items: rows,
                    empty: "Nothing is waiting for you", emptyLamp: .on) { row in
-            ShellTableRow(isSelected: row.id == selected,
-                          spoken: "\(row.approval.headline), \(row.resourceName) on \(row.serverName)"
-                            + NetworkSpoken.suffix(row.answer?.title ?? NetworkSpoken.clock(waiting: row.waiting, expiresIn: row.expiresIn)),
-                          hint: "Shows the request and the grant it runs under", select: { open(row) }, trailing: Self.verbs) {
-                ShellPersonCell(name: row.who, serverID: row.server, serverName: row.serverName).shellCell(Self.who)
-                ShellCellText(title: row.approval.headline,
-                              detail: row.result?.rowText
-                                ?? (row.approval.request.isEmpty ? row.resourceName : "\(row.resourceName): \(row.approval.request)"),
-                              detailTone: row.result?.rowTone ?? .neutral)
-                    .shellCell(Self.wants)
-                NeedsYouClockLabel(waiting: row.waiting, expiresIn: row.expiresIn).shellCell(Self.clock)
-            } verbs: {
-                // An answer is never refused for being second: it waits its turn (NetworkAnswerQueue).
-                NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer, verbs: [
-                    MultiplayerRowVerb(id: "deny", title: "Deny",
-                                       hint: "Deny \(row.who)’s request", action: { decide(row, false) }),
-                    MultiplayerRowVerb(id: "approve", title: "Approve", isPrimary: true,
-                                       hint: "Approve \(row.who)’s request", action: { decide(row, true) })
-                ])
+            let key = NetworkApprovalReview.id(row)
+            // The whole row is one button. It is laid out as `ShellTableRow` lays out its cells
+            // and verbs, so it lines up with the header.
+            Button { open(row) } label: {
+                HStack(spacing: Space.m) {
+                    HStack(spacing: Space.m) {
+                        ShellPersonCell(name: row.who, serverID: row.server, serverName: row.serverName).shellCell(Self.who)
+                        ShellCellText(title: row.approval.headline,
+                                      detail: row.result?.rowText
+                                        ?? (row.approval.request.isEmpty ? row.resourceName : "\(row.resourceName): \(row.approval.request)"),
+                                      detailTone: row.result?.rowTone ?? .neutral)
+                            .shellCell(Self.wants)
+                        NeedsYouClockLabel(waiting: row.waiting, expiresIn: row.expiresIn).shellCell(Self.clock)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: theme.space.rowHeight, alignment: .leading)
+                    ZStack(alignment: .trailing) {
+                        Color.clear.frame(width: Self.verbs, height: 1)
+                        // An answer on its way and the held outcome take the cue's place.
+                        if row.isRunning || row.answer != nil || row.result?.isDone == true {
+                            NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer, verbs: [])
+                        } else {
+                            NeedsYouReviewCue()
+                        }
+                    }
+                }
+                .padding(.horizontal, Space.m)
+                .padding(.vertical, Space.xs)
+                .frame(minHeight: theme.space.rowHeight)
             }
-            .padding(.vertical, Space.xs)
-            .accessibilityIdentifier("network-approval-\(row.id)")
+            .buttonStyle(ShellRowButtonStyle(isSelected: key == selected))
+            .modifier(ReviewRowOpening(id: key,
+                                       spoken: "\(row.approval.headline), \(row.resourceName) on \(row.serverName)"
+                                        + NetworkSpoken.suffix(row.answer?.title ?? NetworkSpoken.clock(waiting: row.waiting, expiresIn: row.expiresIn)),
+                                       identifier: "network-approval-\(row.id)", isSelected: key == selected,
+                                       help: "Review this request and the grant it runs under",
+                                       copyTitle: "Copy Link to Approval", focus: focus, open: { open(row) },
+                                       copyLink: copyLink.map { copy in { copy(row) } }))
+            // The row a closed review returns to is brought into view when it isn't.
+            .modifier(NeedsYouRowReveal(id: returnTo?.id == key ? "network-approval-return-\(key)-\(returnTo?.token ?? 0)" : nil))
         }
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: rows.map(NetworkApprovalReview.id), selectedID: selected, focus: focus))
     }
 }
 
@@ -303,36 +330,103 @@ struct NetworkAccessTable: View {
 }
 
 /// Network, Approvals.
+///
+/// A row's one action is Review. It opens the approval here, in the review Needs you draws for a
+/// network approval: beside the table when both fit, otherwise over the page, chosen per approval
+/// (`ReviewDetailLayout`). Approve and Deny are in the review and go out as the page's `decide`
+/// action. The page stays under the review at its own scroll position, and closing returns the
+/// keyboard to the approval's row. The grant sheet covers the review; closing it shows the same
+/// approval.
 struct NetworkApprovalsPage: View {
     let pages: NetworkPages
+    /// Puts a link on the pasteboard.
+    var copy: (String) -> Void = NetworkApprovalReview.copy
+    /// What the person pressed in the review, by approval, for a result that names no outcome.
+    @State private var pressed: [String: NeedsYouDecision] = [:]
+
+    /// The approval the window's route names. It is opened in the review and the route is put away.
+    private var routed: String? { NetworkApprovalReview.routed(pages.content.sharePage) }
+
+    /// The review state as it is drawn: an unlisted approval is being looked for until the network
+    /// has been read once.
+    private var review: NeedsYouReviewState {
+        NetworkApprovalReview.state(pages.selection.approvalReview, routed: routed, hasLoaded: pages.content.hasLoaded)
+    }
+
+    /// The review state as it is kept: what the window holds, with a routed approval opened in it.
+    /// What is drawn only while the network loads is never written back.
+    private var kept: NeedsYouReviewState {
+        NetworkApprovalReview.state(pages.selection.approvalReview, routed: routed, hasLoaded: true)
+    }
 
     var body: some View {
+        let state = pages.content
+        let approvals = state.approvalRows
+        let review = review
+        let open = approvals.first { NetworkApprovalReview.id($0) == review.selectedID }
+        let detail = open.map { NetworkApprovalReview.detail($0, in: state) }
+        // The grant sheet is a form on the page: while it is open the page shows, not the review.
+        let subject = pages.selection.grant == nil
+            ? review.subject(in: NetworkApprovalReview.inbox(approvals, pressed: pressed), detail: detail, now: state.now) : nil
+        ReviewDetailLayout(mode: subject.map { _ in review.mode }) {
+            page(approvals, review: review)
+        } list: {
+            NetworkApprovalCompactList(rows: approvals, pressed: pressed, selectedID: review.selectedID,
+                                       accessCount: state.accessRows.filter { $0.answer == nil }.count,
+                                       open: { id in update { $0.open(id) } },
+                                       copyLink: { id in if let link = NetworkApprovalReview.link(to: id) { copy(link) } })
+        } detail: { shown, offersAside in
+            if let subject {
+                NeedsYouReview(subject: subject, shown: shown, mode: review.mode, offersAside: offersAside,
+                               link: NetworkApprovalReview.link(to: subject.id), draft: .constant(""),
+                               isSending: open?.isRunning == true,
+                               backTitle: NetworkApprovalReview.backTitle,
+                               linkHelp: NetworkApprovalReview.linkHelp(for: subject.id),
+                               unlistedFacts: NetworkApprovalReview.unlistedFacts(for: subject.id)) { action in
+                    act(action, on: subject)
+                }
+                .accessibilityIdentifier("network-approval-review")
+            }
+        }
+        .onAppear {
+            adopt()
+            keep(subject, detail)
+        }
+        .onChange(of: routed) { _, _ in adopt() }
+        .onChange(of: subject) { _, next in keep(next, detail) }
+    }
+
+    private func page(_ approvals: [NetworkApprovalRow], review: NeedsYouReviewState) -> some View {
         let state = pages.content, actions = pages.actions
-        let approvals = state.approvalRows, access = state.accessRows
-        NetworkPageScaffold(place: NetworkPlace.approvals, pages: pages) {
+        let access = state.accessRows
+        return NetworkPageScaffold(place: NetworkPlace.approvals, pages: pages) {
             NetworkSplit {
                 VStack(alignment: .leading, spacing: Space.l) {
                     VStack(alignment: .leading, spacing: Space.s) {
                         // An answered row still shows its outcome, but it no longer waits and isn't counted.
                         ShellBandHeading(title: "Waiting on you", count: "\(approvals.filter { $0.answer == nil }.count)",
                                          note: approvals.isEmpty ? nil : "A grant set to Ask each time stops here until you answer.")
-                        NetworkApprovalTable(rows: approvals, selected: openApproval(in: approvals)?.id, isBusy: state.isBusy,
-                                             open: {
-                                                 select(access: nil)
-                                                 actions.openApproval($0.approval.id, $0.server)
+                        NetworkApprovalTable(rows: approvals, selected: review.selectedID,
+                                             open: { row in
+                                                 // One thing open at a time: the access request gives way.
+                                                 var next = pages.selection
+                                                 next.access = nil
+                                                 var opened = kept
+                                                 opened.open(NetworkApprovalReview.id(row))
+                                                 next.approvalReview = opened
+                                                 actions.select(next)
                                              },
-                                             decide: { row, approve in actions.decide(row.approval, row.server, approve) })
+                                             copyLink: { row in
+                                                 if let link = NetworkApprovalReview.link(to: NetworkApprovalReview.id(row)) { copy(link) }
+                                             },
+                                             returnTo: review.returnTo)
                     }
                     VStack(alignment: .leading, spacing: Space.s) {
                         ShellBandHeading(title: "Access requests", count: "\(access.filter { $0.answer == nil }.count)",
                                          note: "Review opens the share sheet. Granting it answers the request.")
-                        NetworkAccessTable(rows: access, selected: openApproval(in: approvals) == nil ? pages.selection.access : nil,
+                        NetworkAccessTable(rows: access, selected: pages.selection.access,
                                            now: state.now, isBusy: state.isBusy,
-                                           select: { row in
-                                               // One thing in the inspector: the open approval gives way.
-                                               actions.close()
-                                               select(access: row.id)
-                                           },
+                                           select: { row in select(access: row.id) },
                                            review: { actions.reviewAccess($0.request, $0.server) },
                                            remove: { actions.removeAccess($0.request, $0.server, $0.isIncoming) })
                     }
@@ -340,12 +434,69 @@ struct NetworkApprovalsPage: View {
             } inspector: {
                 if let server = pages.selection.grant {
                     NetworkGrantInspector(server: server, pages: pages)
-                } else if openApproval(in: approvals) == nil, let row = access.first(where: { $0.id == pages.selection.access }) {
+                } else if let row = access.first(where: { $0.id == pages.selection.access }) {
                     accessInspector(row)
                 } else {
-                    inspector(openApproval(in: approvals))
+                    NetworkInspectorNote(text: "Review opens an approval with the request and the grant it runs under. Choose an access request to see who asks and for what.")
                 }
             }
+        }
+    }
+
+    // MARK: The review's intents
+
+    /// Writes the review state the page draws, changed, into the window's own selection.
+    private func update(_ change: (inout NeedsYouReviewState) -> Void) {
+        var next = pages.selection, changed = kept
+        change(&changed)
+        guard changed != next.approvalReview else { return }
+        next.approvalReview = changed
+        pages.actions.select(next)
+    }
+
+    /// Takes an approval the route names into the review, and puts the route away: the review
+    /// state is then the one place that says which approval is open, so it stays open while
+    /// another network page uses the route.
+    private func adopt() {
+        guard routed != nil else { return }
+        update { _ in }
+        pages.actions.close()
+    }
+
+    /// Keeps what the list says about the open approval, so its outcome outlives its row.
+    private func keep(_ subject: NeedsYouReviewSubject?, _ detail: NeedsYouDetail?) {
+        guard let subject, let item = subject.item, pages.content.approvalRows.contains(where: { NetworkApprovalReview.id($0) == subject.id }),
+              let next = kept.remembering(item, detail: detail, now: pages.content.now) else { return }
+        update { $0 = next }
+    }
+
+    private func act(_ action: NeedsYouReviewAction, on subject: NeedsYouReviewSubject) {
+        let actions = pages.actions
+        switch action {
+        case .close:
+            update { $0.close(rows: pages.content.approvalRows.map(NetworkApprovalReview.id)) }
+            if routed != nil { actions.close() }
+        case .setMode(let mode):
+            update { $0.setMode(mode) }
+        case .copy(let text):
+            copy(text)
+        case .openSource:
+            // Earlier uses of this resource. The approval stays selected here.
+            guard let target = NetworkApprovalReview.target(of: subject.id),
+                  let row = pages.content.approvalRows.first(where: { NetworkApprovalReview.id($0) == subject.id }) else { return }
+            actions.go(NetworkPlace.audit)
+            actions.openAudit(row.approval.resource, target.server)
+        case .choose(let verb):
+            // The approval is read again from the list as it stands. One that is answered, has an
+            // answer on its way, has lapsed or is no longer listed is not sent; the review says which.
+            guard let decision = verb.decision, decision == .approved || decision == .denied,
+                  let row = pages.content.approvalRows.first(where: { NetworkApprovalReview.id($0) == subject.id }),
+                  NetworkApprovalReview.canAnswer(row) else { return }
+            pressed[subject.id] = decision
+            actions.decide(row.approval, row.server, decision == .approved)
+        case .answer:
+            // A network approval takes no written answer.
+            break
         }
     }
 
@@ -370,49 +521,6 @@ struct NetworkApprovalsPage: View {
                                         ? "Review opens the share sheet with what they asked for. Sharing answers the request; Decline refuses it and they can ask again."
                                         : "\(row.who) decides. Withdraw takes the request back.",
                                        close: { select(access: nil) })
-    }
-
-    private func openApproval(in rows: [NetworkApprovalRow]) -> NetworkApprovalRow? {
-        guard let page = pages.content.sharePage, case .approval(let id) = page.page else { return nil }
-        return rows.first { $0.server == page.server && $0.approval.id == id }
-    }
-
-    @ViewBuilder private func inspector(_ row: NetworkApprovalRow?) -> some View {
-        let state = pages.content, actions = pages.actions
-        if let server = pages.selection.grant {
-            NetworkGrantInspector(server: server, pages: pages)
-        } else if let row {
-            let approval = row.approval
-            let server = state.server(row.server)
-            NetworkInspector(title: approval.isSuggestion ? approval.headline : "Approve this action?", serverID: row.server,
-                             serverName: row.serverName, close: actions.close) {
-                MultiplayerApprovalPage(approval: approval, serverName: row.serverName,
-                                        color: MultiplayerTheme.swatch(for: row.server), resourceName: row.resourceName,
-                                        kind: server?.resources.first { $0.id == approval.resource }?.kind ?? "",
-                                        grant: server?.grants.first {
-                                            $0.resource == approval.resource && $0.capability == approval.action
-                                                && (approval.peer.isEmpty || $0.handle == approval.peer)
-                                        },
-                                        now: state.now)
-            } footer: {
-                Button("Audit") {
-                    actions.go(NetworkPlace.audit)
-                    actions.openAudit(approval.resource, row.server)
-                }
-                .buttonStyle(MultiplayerTrayButtonStyle())
-                .help("See earlier uses of this resource")
-                Button("Deny") { actions.decide(approval, row.server, false) }
-                    .buttonStyle(MultiplayerTrayButtonStyle())
-                    .disabled(state.isBusy)
-                Button("Approve") { actions.decide(approval, row.server, true) }
-                    .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                    .disabled(state.isBusy)
-            }
-        } else if let page = state.sharePage, case .approval = page.page {
-            NetworkInspectorNote(text: "This request was answered or expired.")
-        } else {
-            NetworkInspectorNote(text: "Choose a request to see what it runs and the grant it runs under.")
-        }
     }
 }
 

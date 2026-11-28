@@ -18,7 +18,9 @@ import SwiftUI
 //   TeamsPagesSelection  the window's own selections
 //   TeamsComposer        the form open on a page
 //   TeamsConfirmation    the second press a page is waiting for
-//   TeamsInstallDraft    a knowledge item and where installing it writes
+//   TeamsInstallDraft    a knowledge item's version and where installing it writes
+//   TeamsSearchRequest   the server and the query a directory search was sent for
+//   TeamsRead            one of the window's own reads, asked for again
 //   TeamsPagesDrafts     the text and choices being edited
 //   TeamsIntent          what a page can ask for
 //   TeamsPageActions     the one boundary every teams action crosses, as async closures
@@ -204,8 +206,17 @@ struct TeamsPagesContent {
         var requests: [MultiplayerMembershipRequest]? = nil
         /// The widest scope the relay lets a member share knowledge with, as it tells every member.
         var knowledgeWidest: MultiplayerKnowledgeScope? = nil
-        /// Why the policy or the member and device lists couldn't be read.
-        var adminProblem: String? = nil
+        /// Why the policy couldn't be read, and why the member and device lists couldn't. Each is
+        /// its own read: one failing leaves the other as it is. With a problem and a value, the
+        /// value is the last one read.
+        var policyProblem: String? = nil
+        var rosterProblem: String? = nil
+        /// The member and device lists have been read. False while the first read runs or after
+        /// it failed, so an unread list is never shown as an empty one.
+        var hasRoster = true
+
+        /// The first of the Admin reads' problems.
+        var adminProblem: String? { policyProblem ?? rosterProblem }
     }
 
     var now = Date()
@@ -226,6 +237,13 @@ struct TeamsPagesContent {
     var readingCards: Set<String> = []
     /// The window's own reads: the last directory search and the last run on each host.
     var search: MultiplayerLoad<MultiplayerDirectorySearch>? = nil
+    /// The server and the query `search` was sent for. Nil for a search the caller set itself.
+    var searched: TeamsSearchRequest? = nil
+    /// The last search that was answered, kept while a later one has failed. Its rows are shown
+    /// as out of date, under the failure.
+    var staleSearch: TeamsSearchResults? = nil
+    /// The window's reads that are running again now.
+    var reads: Set<TeamsRead> = []
     var hostRuns: [String: MultiplayerSentRequest] = [:]
     /// How the last action on a row ended, and the rows whose action still runs.
     var results: [String: NetworkActionResult] = [:]
@@ -284,6 +302,16 @@ struct TeamsPagesContent {
     }
 
     func card(_ id: String, in workspace: String) -> MultiplayerCard? { cards[workspace]?.first { $0.id == id } }
+
+    /// The directory results on the page: the search's own, or the last good ones under a failure.
+    var foundSearch: MultiplayerDirectorySearch? { search?.value ?? staleSearch?.found }
+
+    /// The version of a knowledge item being read: the one chosen when the versions that were
+    /// read hold it, the listed item otherwise. Every action on the item takes this value.
+    func reading(_ item: MultiplayerKnowledgeItem, version: Int?, on server: String) -> MultiplayerKnowledgeItem {
+        guard let version, version != item.version else { return item }
+        return versions[TeamsKey.make(item.id, on: server)]?.value?.first { $0.version == version } ?? item
+    }
 
     /// Friends on the server who aren't in the group yet.
     func addable(to group: MultiplayerGroup, on server: String) -> [MultiplayerFriend] {
@@ -434,7 +462,7 @@ struct TeamsPagesContent {
                     cell("skills", "skills", rows.filter { $0.item.kind == MultiplayerKnowledgeKind.skill.rawValue }.count),
                     cell("servers", "servers", Set(rows.map(\.server)).count)]
         case TeamsPlace.directory:
-            let found = search?.value
+            let found = foundSearch
             return [cell("resources", "resources found", found?.resources.count ?? 0),
                     cell("people", "people found", found?.handles.count ?? 0),
                     cell("endorsed", "endorsed", found?.resources.filter { !$0.endorsements.isEmpty }.count ?? 0, tone: .working)]
@@ -606,7 +634,29 @@ enum TeamsHosted: Hashable {
     case policy(server: String)
 }
 
-/// A knowledge item and where installing it writes.
+/// The server and the query a directory search was sent for. A result belongs to its request.
+struct TeamsSearchRequest: Equatable {
+    let server: String
+    let query: String
+}
+
+/// An answered directory search with the request it answered.
+struct TeamsSearchResults: Equatable {
+    let request: TeamsSearchRequest
+    var found: MultiplayerDirectorySearch
+}
+
+/// One of the window's own reads, by what it reads. A page asks for it again after it failed.
+enum TeamsRead: Hashable {
+    /// A knowledge item's versions, by item key, and a resource's reputation, by resource key.
+    case versions(String)
+    case reputation(String)
+    /// An administered server's policy, and its members and devices.
+    case policy(server: String)
+    case roster(server: String)
+}
+
+/// A knowledge item's version and where installing it writes.
 struct TeamsInstallDraft: Equatable {
     enum Destination: Equatable {
         /// `~/.claude/skills/<name>/SKILL.md`
@@ -623,6 +673,12 @@ struct TeamsInstallDraft: Equatable {
     let destination: Destination
     /// The `${NAME}` placeholders the item holds.
     var placeholders: [String] = []
+    /// The exact version the confirmation was drawn from: the one being read when Install was
+    /// pressed. The action installs this version and no other. Nil for a caller that names none.
+    var reading: MultiplayerKnowledgeItem? = nil
+
+    /// "relay-triage version 2", or the name alone when no version is named.
+    var subject: String { reading.map { "\(name) version \($0.version)" } ?? name }
 
     /// A skill's file name: letters, digits, dashes, dots and underscores of the item's name.
     static func skillFolder(_ name: String) -> String {
@@ -644,9 +700,9 @@ struct TeamsInstallDraft: Equatable {
 
     var question: String {
         switch destination {
-        case .skill: "Install \(name) as a skill?"
-        case .clipboard: "Copy \(name) to the clipboard?"
-        case .file: "Save \(name) to this file?"
+        case .skill: "Install \(subject) as a skill?"
+        case .clipboard: "Copy \(subject) to the clipboard?"
+        case .file: "Save \(subject) to this file?"
         }
     }
 
@@ -718,6 +774,8 @@ struct TeamsPagesSelection: Equatable {
     /// Your host, or a friend's, by resource key.
     var host: String? = nil
     var knowledge: String? = nil
+    /// The version of the open item being read. Nil reads the latest.
+    var knowledgeVersion: Int? = nil
     /// The search result whose reputation is open, by resource key.
     var hit: String? = nil
     var searchServer: String? = nil
@@ -781,12 +839,20 @@ enum TeamsIntent {
 
     // Knowledge
     case openKnowledge(String?)
+    /// Reads a version of the open item. Nil reads the latest.
+    case readVersion(Int?)
     case startShare(server: String), sendShare
     case askInstall(MultiplayerKnowledgeItem, server: String)
 
     // Directory
     case chooseSearchServer(String)
     case search
+    /// Sends the last search again, to the server and with the query it was sent for.
+    case retrySearch
+    /// Asks for one of the window's own reads again.
+    case readAgain(TeamsRead)
+    /// Opens what a claim holds: its card on the Board, or its row in Claims.
+    case openClaim(MultiplayerClaim, workspace: String)
     case openHit(String?)
     case endorse(resource: String, server: String)
     case requestAccess(resource: String, server: String)
@@ -867,6 +933,8 @@ struct TeamsPageActions {
         = { _, _ in .failed("Not available.") }
     var endorse: @MainActor (_ resource: String, _ skill: String, _ server: String) async -> Result
         = { resource, _, server in unavailable(resource, server) }
+    /// Reads one of the window's own reads again. Nil where nothing is read, as in a preview.
+    var readAgain: (@MainActor (TeamsRead) async -> Void)? = nil
 
     // The network pages' own flows, reached from a Teams page: the grant sheet for a host you lend,
     // and a request for access to a friend's resource. Nil where the window can't open them.
@@ -953,6 +1021,13 @@ final class TeamsPagesState {
     let results = NetworkRowResults()
     /// The window's own reads.
     var search: MultiplayerLoad<MultiplayerDirectorySearch>? = nil
+    /// The request `search` answers or waits on, and the last search that was answered. A result
+    /// is tied to its request: only the newest request's answer is kept.
+    private(set) var searched: TeamsSearchRequest? = nil
+    private(set) var lastSearch: TeamsSearchResults? = nil
+    private var searchToken = 0
+    /// The reads asked for again that still run.
+    private(set) var reads: Set<TeamsRead> = []
     var hostRuns: [String: MultiplayerSentRequest] = [:]
     /// What the last action confirmed, why it failed, and why the open form was refused.
     var notice: String? = nil
@@ -973,6 +1048,10 @@ final class TeamsPagesState {
         shown.results = results.results
         shown.running = results.running
         shown.search = search
+        shown.searched = searched
+        // The last good results show only under a failure, and only for the server it was sent to.
+        if case .failed? = search, let last = lastSearch, last.request.server == searched?.server { shown.staleSearch = last }
+        shown.reads = content.reads.union(reads)
         shown.hostRuns = hostRuns
         let isHere = place == nil || messagePlace == nil || messagePlace == place
         shown.notice = isHere ? notice : nil
@@ -1202,6 +1281,20 @@ final class TeamsPagesState {
         case .openWorker(let row, _):
             // Your own worker is on the wall; a friend's is reached through its hand-off.
             go(row.isMine ? LiveShell.wall : NetworkPlace.handoffs)
+        case .openClaim(let claim, let workspace):
+            // The claim's own target in this workspace, by ID: a card claim is its card, any other
+            // claim is its row in Claims, marked.
+            selection.composer = nil
+            selection.confirming = nil
+            refusal = nil
+            if claim.kind == MultiplayerClaim.Kind.card.rawValue, content.card(claim.key, in: workspace) != nil {
+                selection.band[workspace] = .board
+                selection.card = TeamsKey.make(claim.key, on: workspace)
+                drafts.cardResult = ""
+            } else {
+                selection.band[workspace] = .claims
+                selection.conflict = claim.id
+            }
         case .openLink(let url):
             NSWorkspace.shared.open(url)
 
@@ -1252,13 +1345,19 @@ final class TeamsPagesState {
         // Knowledge
         case .openKnowledge(let key):
             selection.knowledge = key
+            selection.knowledgeVersion = nil
             selection.composer = nil
             selection.confirming = nil
+        case .readVersion(let version):
+            // A confirmation names the version it was asked for, so it goes when another is read.
+            if case .install? = selection.confirming { selection.confirming = nil }
+            selection.knowledgeVersion = version
         case .startShare(let server):
             var draft = MultiplayerKnowledgeDraft()
             draft.scope = content.server(server)?.policy.flatMap { MultiplayerKnowledgeScope(rawValue: $0.knowledgeDefault) } ?? .private
             drafts.knowledge = draft
             selection.knowledge = nil
+            selection.knowledgeVersion = nil
             open(.knowledge(server: server))
         case .sendShare:
             guard case .knowledge(let server)? = selection.composer, drafts.knowledge.canSend else { return }
@@ -1273,22 +1372,35 @@ final class TeamsPagesState {
             let file = MultiplayerKnowledgeKind(rawValue: item.kind) == .mcp ? actions.chooseInstallFile?(item.name.multiplayerDisplay) : nil
             // An MCP item with no file chosen installs nothing.
             guard let destination = TeamsInstallDraft.destination(for: item, file: file) else { return }
+            // `item` is the version being read. The page keeps reading it while the confirmation
+            // waits, so a newer version that arrives meanwhile doesn't change what is confirmed.
+            if selection.knowledge == TeamsKey.make(item.id, on: server) { selection.knowledgeVersion = item.version }
             selection.confirming = .install(TeamsInstallDraft(server: server, item: item.id, name: item.name.multiplayerDisplay,
                                                               kind: item.kind, destination: destination,
-                                                              placeholders: item.placeholders))
+                                                              placeholders: item.placeholders, reading: item))
 
         // Directory
         case .chooseSearchServer(let server):
+            // Another server's results aren't this server's, and an answer still on its way is dropped.
+            searchToken &+= 1
             selection.searchServer = server
             selection.hit = nil
             search = nil
+            searched = nil
+            lastSearch = nil
         case .search:
             let query = drafts.query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !query.isEmpty, let server = selection.searchServer ?? content.servers.first?.id else { return }
-            selection.searchServer = server
-            selection.hit = nil
-            search = .loading
-            Task { [self] in search = await actions.search(query, server) }
+            search(TeamsSearchRequest(server: server, query: query), through: actions)
+        case .retrySearch:
+            guard let searched else { return }
+            search(searched, through: actions)
+        case .readAgain(let read):
+            guard let again = actions.readAgain, reads.insert(read).inserted else { return }
+            Task { [self] in
+                await again(read)
+                reads.remove(read)
+            }
         case .openHit(let key):
             selection.hit = key
             drafts.skill = ""
@@ -1299,14 +1411,21 @@ final class TeamsPagesState {
                 { await actions.endorse(resource, skill, server) },
                 done: { [self] in
                     drafts.skill = ""
-                    // The search holds the endorsements it read, so the new one is laid over it.
-                    if var found = search?.value, let index = found.resources.firstIndex(where: { $0.id == resource }) {
+                    // The search holds the endorsements it read, so the new one is laid over it,
+                    // and over the last good results when those are the ones on the page.
+                    let endorsement = MultiplayerEndorsement(handle: content.handle(on: server), skill: skill)
+                    func laid(_ found: MultiplayerDirectorySearch) -> MultiplayerDirectorySearch {
+                        guard let index = found.resources.firstIndex(where: { $0.id == resource }) else { return found }
+                        var found = found
                         let hit = found.resources[index]
                         found.resources[index] = MultiplayerDirectoryHit(
                             id: hit.id, handle: hit.handle, name: hit.name, kind: hit.kind, actions: hit.actions,
-                            capabilities: hit.capabilities,
-                            endorsements: hit.endorsements + [MultiplayerEndorsement(handle: content.handle(on: server), skill: skill)])
-                        search = .loaded(found)
+                            capabilities: hit.capabilities, endorsements: hit.endorsements + [endorsement])
+                        return found
+                    }
+                    if let found = search?.value { search = .loaded(laid(found)) }
+                    if let last = lastSearch, last.request.server == server {
+                        lastSearch = TeamsSearchResults(request: last.request, found: laid(last.found))
                     }
                 })
 
@@ -1326,6 +1445,24 @@ final class TeamsPagesState {
             selection.confirming = .revokeDevice(device: device, server: server)
         case .decideRequest(let request, let server, let approve):
             run(TeamsKey.result("request", TeamsKey.make(request, on: server)), from: place) { await actions.decideRequest(request, server, approve) }
+        }
+    }
+
+    /// Sends a directory search. Its answer is kept only while it is the newest request: a late
+    /// answer for an older query, or for a server the person has left, is dropped. A failed
+    /// search keeps the last answered one, which the page shows as out of date.
+    private func search(_ request: TeamsSearchRequest, through actions: TeamsPageActions) {
+        searchToken &+= 1
+        let token = searchToken
+        selection.searchServer = request.server
+        selection.hit = nil
+        searched = request
+        search = .loading
+        Task { [self] in
+            let answer = await actions.search(request.query, request.server)
+            guard token == searchToken else { return }
+            search = answer
+            if let found = answer.value { lastSearch = TeamsSearchResults(request: request, found: found) }
         }
     }
 

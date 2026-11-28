@@ -7,7 +7,8 @@ import SwiftUI
 //   AttentionQueuePage  header | RequestList | RequestInspector        (collection with inspector)
 //   AllAgentsPage       WorkspacePage: FilterChip bar + DataTable directory (Open goes to the console)
 //   ProjectPage         WorkspacePage: CoordinatorSummary + CoordinatorRow (running, then earlier
-//                       runs) + DataTable of checkouts where the page has them
+//                       runs) + DataTable of checkouts where the page has them. A run's Details
+//                       opens it in place on ReviewDetailLayout (RunDetailReview.swift)
 //   SmartViewPage       WorkspacePage: CollectionInspector(DataTable directory | RuleInspector)
 //
 // The two directories list agents as metadata only. An agent's console is drawn in one place, the
@@ -341,8 +342,72 @@ struct ProjectPage: View {
     /// False where no run can start now: the service is offline.
     var canStart = true
     var linkCheckout: (() -> Void)? = nil
+    /// A headless host's service is in use: a run's directory is shown as that host names it.
+    var showsHostPaths = false
+    /// Which run's detail is open and how it is shown, where the window keeps it. Nil keeps it in
+    /// the page, for as long as the page is shown.
+    var review: Binding<NeedsYouReviewState>? = nil
+    /// Puts a run's link on the pasteboard.
+    var copy: (String) -> Void = RunDetail.copy
 
+    @State private var pageReview = NeedsYouReviewState()
+    @FocusState private var focusedRun: String?
+    @AccessibilityFocusState private var spokenRun: String?
+
+    private var reviewState: NeedsYouReviewState { review?.wrappedValue ?? pageReview }
+
+    private func update(_ change: (inout NeedsYouReviewState) -> Void) {
+        var next = reviewState
+        change(&next)
+        if let review { review.wrappedValue = next } else { pageReview = next }
+    }
+
+    /// The runs in the order the page lists them: running, then earlier.
+    private var listed: [RunContent] { runs + history }
+
+    /// What a run's Details button needs: it opens the run's detail here, and takes focus back.
+    private func details(_ run: RunContent, selected: String?) -> RunDetailOpening {
+        RunDetailOpening(isSelected: run.id == selected,
+                         focus: NeedsYouRowFocus(keyboard: $focusedRun, voiceOver: $spokenRun),
+                         open: { update { $0.open(run.id) } },
+                         copyLink: RunDetail.link(to: run.id).map { link in { copy(link) } })
+    }
+
+    private func act(_ action: RunDetailAction, on run: RunContent) {
+        switch action {
+        case .close: update { $0.close(rows: listed.map(\.id)) }
+        case .setMode(let mode): update { $0.setMode(mode) }
+        case .copy(let text): copy(text)
+        case .openRun: openRun(run)
+        case .openWorker(let id):
+            if let worker = run.wall.workers.first(where: { $0.id == id }) { openWorker(run, worker) }
+        }
+    }
+
+    /// The page with one run's detail open in place: beside the runs, or over the page.
     var body: some View {
+        let state = reviewState
+        let open = listed.first { $0.id == state.selectedID }
+        ReviewDetailLayout(mode: open.map { _ in state.mode }) {
+            page(selected: open?.id, returnTo: state.returnTo)
+        } list: {
+            RunCompactList(projectName: name, runs: runs, history: history, selectedID: open?.id,
+                           open: { id in update { $0.open(id) } })
+        } detail: { shown, offersAside in
+            if let open {
+                RunDetailReview(run: open, shown: shown, mode: state.mode, offersAside: offersAside,
+                                backTitle: name, showsHostPaths: showsHostPaths) { action in
+                    act(action, on: open)
+                }
+            }
+        }
+        // A run that is no longer listed has no detail: the page shows, and focus goes to a row.
+        .onChange(of: open == nil) { _, isGone in
+            if isGone, state.isOpen { update { $0.close(rows: listed.map(\.id)) } }
+        }
+    }
+
+    private func page(selected: String?, returnTo: NeedsYouReviewState.Return?) -> some View {
         WorkspacePage {
             PageHeader(kicker: "Project", title: name, subtitle: path) {
                 Button(action: startCoordinator) { Label("Start coordinator", systemImage: "plus") }
@@ -365,11 +430,13 @@ struct ProjectPage: View {
                 } else {
                     VStack(spacing: 0) {
                         if let lead = runs.first {
-                            CoordinatorSummary(run: lead, open: { openRun(lead) }, openWorker: { openWorker(lead, $0) })
+                            CoordinatorSummary(run: lead, open: { openRun(lead) }, openWorker: { openWorker(lead, $0) },
+                                               details: details(lead, selected: selected))
+                                .modifier(NeedsYouRowReveal(id: returnTo?.id == lead.id ? "project-run-return-\(lead.id)-\(returnTo?.token ?? 0)" : nil))
                         }
                         ForEach(runs.dropFirst()) { run in
                             Hairline()
-                            CoordinatorRow(run: run) { openRun(run) }
+                            runRow(run, selected: selected, returnTo: returnTo)
                         }
                     }
                     .panelSurface()
@@ -382,7 +449,7 @@ struct ProjectPage: View {
                 VStack(spacing: 0) {
                     ForEach(Array(history.enumerated()), id: \.element.id) { index, run in
                         if index > 0 { Hairline() }
-                        CoordinatorRow(run: run) { openRun(run) }
+                        runRow(run, selected: selected, returnTo: returnTo)
                     }
                 }
                 .panelSurface()
@@ -416,6 +483,16 @@ struct ProjectPage: View {
                 .font(.system(size: 12)).foregroundStyle(.inkSecondary)
             }
         }
+        // A closed detail hands the keyboard and VoiceOver back to its run's Details button.
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: listed.map(\.id), selectedID: selected,
+                                  focus: NeedsYouRowFocus(keyboard: $focusedRun, voiceOver: $spokenRun)))
+    }
+
+    /// One run as a row. The row opens the coordinator; Details opens the run's detail here.
+    private func runRow(_ run: RunContent, selected: String?, returnTo: NeedsYouReviewState.Return?) -> some View {
+        CoordinatorRow(run: run, open: { openRun(run) }, details: details(run, selected: selected))
+            // The row a closed detail returns to is brought into view when it isn't.
+            .modifier(NeedsYouRowReveal(id: returnTo?.id == run.id ? "project-run-return-\(run.id)-\(returnTo?.token ?? 0)" : nil))
     }
 
     private static func count(_ runs: Int) -> String { runs == 1 ? "1 run" : "\(runs) runs" }

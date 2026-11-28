@@ -16,7 +16,7 @@ Use Claude Opus for every new Commander-managed Claude session and project Claud
 
 ## Shared rules
 
-Before any design or interface task, read and follow the [shared design rules](.codex/rules/DESIGN.md). This covers new views, restyles, components, tokens, motion, mockups, and UI defect fixes.
+Before any design or interface task, read and follow the [shared design rules](.codex/rules/DESIGN.md). This covers new views, restyles, components, tokens, motion, mockups, agent transcripts, setup logs, and UI defect fixes.
 
 Before every code change, read and follow the [shared design pattern rules](.codex/rules/DESIGN-PATTERNS.md).
 

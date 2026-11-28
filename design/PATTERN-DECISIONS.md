@@ -347,6 +347,12 @@ The request also says where it lands, in words. `CommanderOpenRequest.landingCru
 
 The macOS URL handler is an Adapter for the same window-opening Command. `NeedsYouRequestLink` translates `agentcommander://needs-you?request=…` to a request ID. It carries only the ID. The inbox resolves it against its live projection, including results that arrive after the window opens. Opening a link only selects a row. Any answer still passes through the same request owner and service checks as an answer opened from the inbox.
 
+`CommanderLinkCodec` also adapts an exact server and item address to `CommanderOpenRequest`. Each destination declares its own keys, and an unknown key invalidates the address. The codec has no authority to read or act on a record. The receiving page resolves the item against its current list before presenting it.
+
+## Agent transcript presentation
+
+Every agent console uses Pretty for its transcript. The app's shared presentation store retains tool disclosure state and offers no choice of renderer. Pretty displays readable unstructured output inside the transcript. Provider transport, tmux, and setup logs still have their own boundaries.
+
 ## Hosting a relay from the app
 
 The app starts and stops this Mac's relay through a GoF Adapter over the bundled `commander-relay` helper, the same shape as the `commander-network` adapter: positional arguments, no shell, one bounded JSON reply on stdout. `commander-relay host --json status|install|uninstall` answers `{"ok": true, "host": {...}}` with the host's state after the action, or `{"ok": false, "error": "..."}`. launchd stays the owner of the relay process, so the relay outlives the app and the helper is the only path that writes the launch agent.

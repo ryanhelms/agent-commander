@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import AgentCommander
 
-// Headless pictures of the three sidebar prototypes and the Needs you inbox in both themes, drawn
+// Headless pictures of the three sidebar prototypes and the Needs you inbox in every theme, drawn
 // from the design-preview samples. Skipped unless SHELL_RENDER_DIR names a folder for the PNG files:
 //
 //     SHELL_RENDER_DIR=design/demos/main-window-2 swift test --filter ShellRender
@@ -17,8 +17,17 @@ let shellRenderDirectory = ProcessInfo.processInfo.environment["SHELL_RENDER_DIR
 @MainActor @Suite struct ShellRenderTests {
     static let size = CGSize(width: 1440, height: 900)
 
+    /// The theme's part of a picture's file name. Each theme has its own, so one never overwrites another.
+    static func slug(_ id: ThemeID) -> String {
+        switch id {
+        case .blackGlass: "black-glass"
+        case .console: "console"
+        case .quiet: "quiet"
+        }
+    }
+
     static func fileName(_ page: String, _ theme: Theme) -> String {
-        "\(page)-\(theme.id == .blackGlass ? "black-glass" : "console").png"
+        "\(page)-\(slug(theme.id)).png"
     }
 
     /// Draws a view at one pixel per point and writes it as a PNG.
@@ -91,6 +100,10 @@ let shellRenderDirectory = ProcessInfo.processInfo.environment["SHELL_RENDER_DIR
         try await Self.write(Self.live(place: LiveShell.servers), "live-network-servers", theme: console, to: folder)
         try await Self.write(Self.live(place: LiveShell.settings), "live-settings", theme: console, to: folder)
         try await Self.write(Self.live(place: LiveShell.needsYou), "live-needs-you", theme: .blackGlass, to: folder)
+        // Quiet restyles the frame: the rail, the sidebar, the page header and the tabs.
+        try await Self.write(Self.live(place: LiveShell.needsYou), "live-needs-you", theme: .quiet, to: folder)
+        try await Self.write(Self.live(place: LiveShell.servers), "live-network-servers", theme: .quiet, to: folder)
+        try await Self.write(Self.live(place: LiveShell.settings), "live-settings", theme: .quiet, to: folder)
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.fileName("live-wall", console)).path))
     }
 

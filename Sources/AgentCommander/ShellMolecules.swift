@@ -3,7 +3,9 @@ import SwiftUI
 
 // ATOMIC LEVEL: Foundations, atoms and molecules (main-window shell).
 // Everything the three navigation templates and the toolbar share. Each reads `\.theme`, takes
-// values and emits one targeted action. Nothing here reads a model.
+// values and emits one targeted action. Nothing here reads a model, and nothing asks which theme
+// is active: the rail, rows, groups, counts and crumb read the theme's `shell` roles, and a form
+// that differs between themes (readouts, tabs) reads a `style` role.
 //
 //   ShellLayout         sizes of the shell's regions (foundation)
 //   ShellCount          a place's count; a hot count is filled in the attention role (atom)
@@ -13,7 +15,8 @@ import SwiftUI
 //   ShellPlaceRow       mark + title + count, as one button with its ⌘-number (molecule)
 //   ShellGroupHeading   a group's name and count, with an optional fold control (molecule)
 //   ShellModeCell       one square cell of the mode rail (molecule)
-//   ShellReadoutStrip   toolbar readouts: label over figure, split by hairlines (molecule)
+//   ShellReadoutStrip   readouts: label over figure in ruled cells, or figures in a line (molecule)
+//   ShellTabBar         a page's tabs with their counts: joined cells, or words on a hairline (molecule)
 //   ShellPresenceMenu   the presence readout, which is also the control (molecule)
 //   ShellSegments       a few options as joined cells (molecule)
 //   ShellProfileRow     avatar, name and presence for a sidebar footer (molecule)
@@ -27,9 +30,7 @@ enum ShellLayout {
     static let sidebarWidth: CGFloat = 224
     /// The mode rail of template B.
     static let railWidth: CGFloat = 48
-    /// One square cell of the mode rail.
-    static let railCell: CGFloat = 32
-    /// A mode's icon inside its cell.
+    /// A mode's icon inside its cell. The cell's own side is the theme's `shell.railCell`.
     static let railIcon: CGFloat = 18
     /// The context list beside the mode rail.
     static let contextWidth: CGFloat = 196
@@ -73,14 +74,14 @@ struct ShellCount: View {
         let shape = RoundedRectangle(cornerRadius: theme.radius.chip, style: .continuous)
         let height = compact ? ShellLayout.cornerCount : theme.space.chipHeightMin
         Text(text)
-            .themeType(compact ? theme.type.fingerprint : theme.type.label)
+            .themeType(compact ? theme.type.fingerprint : theme.shell.countType)
             .monospacedDigit()
-            .foregroundStyle(.theme(isHot ? \.surface.highlightInk : \.color.foreground))
+            .foregroundStyle(.theme(isHot ? \.surface.highlightInk : \.shell.countInk))
             .lineLimit(1)
             .truncationMode(.middle)
             .padding(.horizontal, compact ? 3 : Space.xs + 1)
             .frame(minWidth: height, minHeight: height)
-            .background((isHot ? theme.surface.highlightFill : theme.color.hair).color, in: shape)
+            .background((isHot ? theme.surface.highlightFill : theme.shell.countFill).color, in: shape)
             .fixedSize(horizontal: !truncates, vertical: true)
             .accessibilityHidden(true)
     }
@@ -115,34 +116,41 @@ struct ShellPlaceMark: View {
     }
 }
 
-/// Selection and pointer feedback for a row or cell. The selected one takes the selected fill and,
-/// where the theme has a selection marker, a `focus` leading edge; otherwise the selected outline.
+/// Selection and pointer feedback for a row or cell. The selected one takes the shell's selected
+/// fill and, where the theme has a row marker, a `focus` leading edge; otherwise the selected
+/// outline. A theme whose outline is clear still gets one under Increase Contrast.
 struct ShellSelectable: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.usesStrongContrast) private var strongContrast
     let isSelected: Bool
     var isPressed = false
+    /// A mode-rail cell takes the rail's corner and fills. A row takes the row's.
+    var isRailCell = false
     @State private var hovering = false
 
     func body(content: Content) -> some View {
-        let shape = theme.rowShape
+        let shell = theme.shell
+        let shape = isRailCell ? RoundedRectangle(cornerRadius: shell.railCellRadius, style: .continuous) : theme.rowShape
+        let edge = shell.rowSelectedEdge.opacity == 0 && strongContrast ? theme.contrast.strongBorder : shell.rowSelectedEdge
         content
             .background {
                 if isSelected {
-                    shape.fill(theme.surface.selectedFill.style)
-                } else if isEnabled, hovering || isPressed {
-                    shape.fill(theme.surface.hitFill.color)
+                    shape.fill((isRailCell ? shell.railSelectedFill : shell.rowSelectedFill).style)
+                } else {
+                    if isRailCell { shape.fill(shell.railCellFill.color) }
+                    if isEnabled, hovering || isPressed { shape.fill(theme.surface.hitFill.color) }
                 }
             }
             .overlay(alignment: .leading) {
-                if isSelected, theme.line.selectedMarker > 0 {
-                    Rectangle().fill(.theme(\.color.focus)).frame(width: theme.line.selectedMarker)
+                if isSelected, shell.rowMarker > 0 {
+                    Rectangle().fill(.theme(\.color.focus)).frame(width: shell.rowMarker)
                 }
             }
             .clipShape(shape)
             .overlay {
-                if isSelected, theme.line.selectedMarker == 0 {
-                    shape.strokeBorder(.theme(\.surface.selectedEdge), lineWidth: theme.line.hairline)
+                if isSelected, shell.rowMarker == 0 {
+                    shape.strokeBorder(edge.color, lineWidth: theme.line.hairline)
                 }
             }
             .contentShape(shape)
@@ -155,9 +163,11 @@ struct ShellSelectable: ViewModifier {
 /// A plain button that takes the shell's selection and pointer feedback.
 struct ShellRowButtonStyle: ButtonStyle {
     var isSelected = false
+    var isRailCell = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.modifier(ShellSelectable(isSelected: isSelected, isPressed: configuration.isPressed))
+        configuration.label
+            .modifier(ShellSelectable(isSelected: isSelected, isPressed: configuration.isPressed, isRailCell: isRailCell))
     }
 }
 
@@ -175,8 +185,10 @@ struct ShellSidebarSurface: ViewModifier {
                 .padding(.bottom, Metric.navigationBottom)
         } else {
             content
-                .background(theme.color.well.color)
-                .overlay(alignment: .trailing) { ThemeRule(vertical: true) }
+                .background(theme.shell.navigationFill.color)
+                .overlay(alignment: .trailing) {
+                    if theme.shell.navigationRule > 0 { ThemeRule(vertical: true) }
+                }
         }
     }
 }
@@ -307,7 +319,7 @@ struct ShellGroupHeading: View {
 
     private func label(chevron: String?) -> some View {
         HStack(spacing: Space.xs + 2) {
-            ThemeHeading(text: title)
+            Text(title).themeType(theme.shell.groupType).foregroundStyle(.theme(\.shell.groupInk))
             if count > 0 { ShellCount(text: "\(count)", isHot: true) }
             Spacer(minLength: 0)
             if let chevron {
@@ -338,9 +350,9 @@ struct ShellModeCell: View {
                 .font(.system(size: ShellLayout.railIcon - 3, weight: .regular))
                 .foregroundStyle(.theme(item.isSelected ? \.color.foreground : \.color.secondary))
                 .frame(width: ShellLayout.railIcon, height: ShellLayout.railIcon)
-                .frame(width: ShellLayout.railCell, height: ShellLayout.railCell)
+                .frame(width: theme.shell.railCell, height: theme.shell.railCell)
         }
-        .buttonStyle(ShellRowButtonStyle(isSelected: item.isSelected))
+        .buttonStyle(ShellRowButtonStyle(isSelected: item.isSelected, isRailCell: true))
         .overlay(alignment: .topTrailing) {
             if item.hotCount > 0 {
                 ShellCount(text: "\(min(item.hotCount, 99))", isHot: true, compact: true)
@@ -416,23 +428,39 @@ struct ShellReadoutStrip<Trailing: View>: View {
     var open: ((String) -> Void)? = nil
     @ViewBuilder var trailing: Trailing
 
+    /// The strip under a page header is a line of figures where the theme says so. A toolbar's
+    /// strip is always cells: each is a control with its own target.
+    private var isLine: Bool { large && theme.style.readoutForm == .line }
+
     var body: some View {
+        if isLine { line } else { strip }
+    }
+
+    @ViewBuilder private func cell(_ cell: ShellReadout) -> some View {
+        if let open {
+            Button { open(cell.id) } label: {
+                if isLine { ShellReadoutFigure(readout: cell) } else { ShellReadoutCell(readout: cell, large: large) }
+            }
+            .buttonStyle(.plain)
+            .help(cell.spoken ?? "\(cell.label), \(cell.value)")
+            .accessibilityLabel(cell.spoken ?? "\(cell.label), \(cell.value)")
+            .accessibilityIdentifier("shell-readout-\(cell.id)")
+        } else {
+            Group {
+                if isLine { ShellReadoutFigure(readout: cell) } else { ShellReadoutCell(readout: cell, large: large) }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(cell.spoken ?? "\(cell.label), \(cell.value)")
+        }
+    }
+
+    private var strip: some View {
         let shape = RoundedRectangle(cornerRadius: theme.radius.control, style: .continuous)
-        HStack(spacing: 0) {
-            ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
+        return HStack(spacing: 0) {
+            ForEach(Array(cells.enumerated()), id: \.element.id) { index, readout in
                 if index > 0 { ThemeRule(vertical: true) }
-                if let open {
-                    Button { open(cell.id) } label: { ShellReadoutCell(readout: cell, large: large) }
-                        .buttonStyle(.plain)
-                        .help(cell.spoken ?? "\(cell.label), \(cell.value)")
-                        .accessibilityLabel(cell.spoken ?? "\(cell.label), \(cell.value)")
-                        .accessibilityIdentifier("shell-readout-\(cell.id)")
-                } else {
-                    ShellReadoutCell(readout: cell, large: large)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityAddTraits(.isStaticText)
-                        .accessibilityLabel(cell.spoken ?? "\(cell.label), \(cell.value)")
-                }
+                cell(readout)
             }
             if Trailing.self != EmptyView.self {
                 if !cells.isEmpty { ThemeRule(vertical: true) }
@@ -443,6 +471,143 @@ struct ShellReadoutStrip<Trailing: View>: View {
         .background(theme.color.well.color, in: shape)
         .clipShape(shape)
         .overlay { shape.strokeBorder(.theme(\.color.hair), lineWidth: theme.line.hairline) }
+    }
+
+    /// The same figures and tones, read as a line: no well, no cells, no rules.
+    private var line: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.xl) {
+            ForEach(cells) { readout in cell(readout) }
+            if Trailing.self != EmptyView.self { trailing }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One figure of a readout line: the lamp, the figure in mono, then its label as a word.
+struct ShellReadoutFigure: View {
+    @Environment(\.theme) private var theme
+    let readout: ShellReadout
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.xs + 1) {
+            if let lamp = readout.lamp { MultiplayerLamp(kind: lamp, size: 8) }
+            Text(readout.value)
+                .themeType(theme.type.figure)
+                .monospacedDigit()
+                .foregroundStyle(.theme(readout.tone == .neutral ? \.color.foreground : readout.tone.role))
+                .contentTransition(.numericText())
+                .animation(theme.motion.animation(theme.motion.standard), value: readout.value)
+                .fixedSize()
+            Text(readout.label).themeType(theme.type.body).foregroundStyle(.theme(\.color.secondary))
+        }
+        .lineLimit(1)
+        .contentShape(Rectangle())
+    }
+}
+
+/// One tab of a `ShellTabBar`: its words, its count and the count's tone.
+struct ShellTab: Identifiable, Equatable {
+    let id: String
+    let title: String
+    var count: Int? = nil
+    /// The count takes this tone while it is above zero.
+    var tone: Tone = .neutral
+}
+
+/// A page's tabs. One shows at a time; each carries its count. The theme draws them as joined
+/// cells in a frame, or as words on one hairline with the selection marker under the chosen one.
+struct ShellTabBar: View {
+    @Environment(\.theme) private var theme
+    let tabs: [ShellTab]
+    let selection: String
+    /// What VoiceOver calls the group.
+    var label = "Tabs"
+    /// Each tab's identifier is this, a hyphen and the tab's ID.
+    var identifierPrefix = "shell-tab"
+    let choose: (String) -> Void
+
+    var body: some View {
+        Group {
+            switch theme.style.tabForm {
+            case .cells: cells
+            case .underline: underlined
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.fast), value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+
+    private func button(_ tab: ShellTab, @ViewBuilder label: () -> some View) -> some View {
+        let isOn = tab.id == selection
+        return Button { choose(tab.id) } label: { label() }
+            .buttonStyle(.plain)
+            .accessibilityLabel(tab.count.map { "\(tab.title), \($0)" } ?? tab.title)
+            .accessibilityValue(isOn ? "Selected" : "")
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+            .accessibilityIdentifier("\(identifierPrefix)-\(tab.id)")
+    }
+
+    private func marker(_ isOn: Bool) -> some View {
+        Rectangle().fill(.theme(\.color.focus)).frame(height: isOn ? theme.line.selectedMarker : 0)
+    }
+
+    private var cells: some View {
+        let shape = RoundedRectangle(cornerRadius: theme.radius.control, style: .continuous)
+        return HStack(spacing: 0) {
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+                let isOn = tab.id == selection
+                if index > 0 { ThemeRule(vertical: true) }
+                button(tab) {
+                    HStack(spacing: Space.s) {
+                        Text(tab.title).themeType(theme.type.heading).textCase(nil)
+                            .foregroundStyle(.theme(isOn ? \.color.foreground : \.color.secondary))
+                        if let count = tab.count {
+                            Text("\(count)").themeType(theme.type.heading).monospacedDigit()
+                                .foregroundStyle(.theme(count > 0 && tab.tone != .neutral ? tab.tone.role : \.color.foreground))
+                                .contentTransition(.numericText())
+                        }
+                    }
+                    .lineLimit(1)
+                    .padding(.horizontal, theme.space.sectionInset)
+                    .frame(minHeight: theme.space.tabHeight)
+                    .background(isOn ? theme.color.panel.color : Color.clear)
+                    .overlay(alignment: .bottom) { marker(isOn) }
+                    .contentShape(Rectangle())
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .background(theme.color.well.color)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.theme(\.color.hair), lineWidth: theme.line.hairline) }
+    }
+
+    private var underlined: some View {
+        HStack(spacing: Space.l + Space.xs) {
+            ForEach(tabs) { tab in
+                let isOn = tab.id == selection
+                button(tab) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                        Text(tab.title).themeType(theme.type.body)
+                            .foregroundStyle(.theme(isOn ? \.color.foreground : \.color.secondary))
+                        if let count = tab.count {
+                            Text("\(count)").themeType(theme.shell.countType).monospacedDigit()
+                                .foregroundStyle(.theme(count > 0 && tab.tone != .neutral ? tab.tone.role : \.shell.countInk))
+                                .contentTransition(.numericText())
+                        }
+                    }
+                    .lineLimit(1)
+                    .frame(minHeight: theme.space.tabHeight)
+                    .overlay(alignment: .bottom) { marker(isOn) }
+                    .contentShape(Rectangle())
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        // The one hairline the tabs sit on. The chosen tab's marker is drawn over it.
+        .background(alignment: .bottom) { ThemeRule() }
     }
 }
 

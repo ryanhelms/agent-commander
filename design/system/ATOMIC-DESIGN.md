@@ -116,6 +116,19 @@ The atoms in `Atoms.swift` stay on the black-glass tokens because the console su
 
 ## Native composition and ownership
 
+**Planned, not yet built: Pretty is the only transcript view** (user direction, 2026-11-28; rule in [DESIGN.md](../../DESIGN.md#pretty-is-the-only-transcript-view-approved-target-not-yet-built)). The paragraphs in this document that describe Terminal mode, Console mode, the display menu's mode choices or the terminal window describe the source as it is today. Update them in the change that removes the views.
+
+| Component | After the change |
+|---|---|
+| `PrettyConsoleView`, `PrettyACPConsole`, `PrettyRawBlock`, `PrettyEmptyConversation` | The one transcript on the coordinator, wall tile, opened group, focused worker, PiP and any inspector that shows a transcript. Plain and legacy text use `PrettyRawBlock`; an empty transcript uses `PrettyEmptyConversation` |
+| `ConsoleScrollback` | No longer selects a surface. It never falls through from Pretty to another renderer |
+| `ConsoleDisplayMode`, the mode and override state in `ConsoleModeStore`, `ConsoleModeMenuItems`, `ConsoleModeGlobalMenu`, `ConsoleModeToolbarItem` | Removed. `ConsoleModeStore` keeps its open-line state |
+| `ConsoleModeTitlebarControl` | Kept as the title-bar menu button with the accent, `ConsoleSourceMenuItems` and `ProviderSessionMenuItems`. No mode items, and its name no longer says "Display mode" |
+| `NativeTerminalViewer`, `NativeTerminalViewerModel`, `NativeTerminalHeader`, `NativeTerminalSlot`, and `NativeTerminalWell` on a console | Removed |
+| `TranscriptToolRow` and the other Console-view rows | Removed once nothing draws them |
+| `HarnessTerminalWell` in `HarnessSessionSheet` | Kept: a plain log for install and sign-in, never an agent's transcript |
+| Source inspector, provider-session panel, `TerminalComposer`, `PrettyComposer`, `PrettyRequestForm`, `InputOwnership`, `CoordinatorAssignmentButton`, `WorkerActionMenu` | Kept as built |
+
 The focused native terminal window reuses the existing console title bar and surface. `NativeTerminalWell` is the AppKit leaf for a read-only SwiftTerm grid, and `NativeTerminalHeader` combines worker identity with detach, reconnect and close. The `NativeTerminalViewer` organism receives the attachment state from `NativeTerminalViewerModel`. The existing console display menu opens the matching worker’s window by value. [Terminal well](../../Sources/AgentCommander/NativeTerminalWell.swift) · [Window components](../../Sources/AgentCommander/NativeTerminalComponents.swift)
 
 Inline terminals on the coordinator, wall, focused worker, and PiP use the same `NativeTerminalWell`. `ConsoleScrollback` selects the surface, and `NativeTerminalSlot` keeps the transcript available when attachment is unavailable or the viewer detaches. The shared mode and connection state follow the worker ID. Each visible terminal owns its own read-only, size-neutral attachment. The title bar stays with the containing console, and reply and approval controls remain in their existing places.
