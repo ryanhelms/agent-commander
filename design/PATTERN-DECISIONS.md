@@ -45,6 +45,8 @@ An explicit catalog refresh writes its verified candidate to the same local pin 
 
 ## Host, provider, and worker boundaries
 
+The project catalog persists directory identity in the service and associates runs when they are accepted. Each run retains its original checkout for execution and existing authorization. The app and CLI share the API for opening folders and starting runs. Cockpit links identify saved projects or runs by ID and perform navigation only.
+
 The independently released `agent-acp` SDK generates a GoF Facade for each supported language from its versioned session schema. Each facade delegates runtime calls to an adapter. This supplies one vocabulary for conversation operations. Provider Adapters translate its messages, request IDs and events into the protocol supported by each harness. Share the ACP transport implementation across adapters. Define the public contract in portable session terms so transport negotiation and provider-specific history readers can change independently of callers. Commander maps worker IDs to session handles and applies its ownership policy before invoking the facade.
 
 The SDK candidate packages the same generated contract as a Go module proxy archive, an npm tarball and a Python wheel. Commander records the Go version and checksums in its module files. Its release build verifies the supplied archive with Go's checksum validation in a fresh cache. The language consumers use the same shipped conformance fixture. [SDK release verification](verification/sdk-release/README.md)
@@ -106,6 +108,12 @@ To add a brokered connector, declare a versioned `toolregistry.Tool` with a read
 
 Run the connector proof with `AGENT_COMMANDER_TEST_INTEGRATION=1 go test -count=1 ./cmd/agentctl -run '^TestLinearLookupThroughAgentctlMCP$'`.
 
+## User plugins
+
+User plugins extend the scoped coordinator tools without installing code in the service. A plugin is an out-of-process MCP server with a manifest. `agentctl plugin install` probes it once, freezes its tool schemas and pins a digest of its files. Installing grants nothing; `tool-grants.json` remains the only route to an agent. `internal/plugins` gives `toolregistry.Load` one registered tool per contributed tool, so discovery, authorization, validation, deadlines and result limits stay on the existing Facade path.
+
+Each bound handler is an [Adapter](../.context/design-patterns/adapter.md) from the registry handler to MCP `tools/call`. It passes the resolved project scope and grant settings in `_meta`. One supervisor per plugin acts as a [Service Activator](../.context/design-patterns/service-activator.md). It starts the process lazily from a stripped environment without Commander credentials, verifies the digest before each start, and replaces the process after an exit or a missed deadline. A refused plugin keeps its tools registered with a fixed unavailable outcome, so its grants do not stop the service. This follows the out-of-process rule for third-party extensions in the [relay architecture](MULTIPLAYER-RELAY.md). The process boundary isolates address space and credentials but not file access; sandboxing is a later increment. [User plugins](PLUGINS.md)
+
 ## Incremental follow-ups
 
 A developer-held managed worker keeps its running assignment available between completed turns, including after the coordinator finishes and the service restarts. Releasing the final held worker re-evaluates ordinary run completion. An explicit stop or a coordinator failure still ends the run.
@@ -145,6 +153,8 @@ A disposable Codex 0.171.0 profile with the checkout explicitly marked untrusted
 The same version of native Codex App Server passed that checkout test when called directly. With a dedicated Codex profile, the checkout marked untrusted, apps and plugins disabled, and an explicit MCP server in `thread/start`, the scoped fixture process ran and the checkout process did not start. App Server reported a read-only sandbox and approval policy `never`. This was a disposable native-provider probe. [Project configuration loading](https://github.com/openai/codex/blob/main/codex-rs/config/src/loader/mod.rs)
 
 The native provider regression runs with `AGENT_COMMANDER_TEST_CODEX_POLICY=1 go test ./internal/provider -run TestCodexNativeCheckoutIsolation`. It also shows that an MCP server configured in the dedicated profile still launches even with the checkout explicitly untrusted. A separate disposable test used the pinned ACP adapter's `CODEX_PATH` hook to put a policy bridge in front of App Server. Through ACP `session/new`, the bridge set the native session to read-only, kept the checkout untrusted and passed the one requested MCP server. Only that fixture server started. The managed Codex path now uses a dedicated authenticated profile and gates new launches on its availability. The bridge applies its policy to native thread starts and resumes and to turn starts. [Profile setup](../internal/provider/codex_managed.go) · [Bridge](../internal/provider/codex_bridge.go) · [Policy](../internal/provider/codex_policy.go)
+
+The managed Codex bridge gives already-forwarded skill queries up to 400 ms to reply when the adapter closes stdin. Codex ACP can start a command refresh just before returning the completed turn. Waiting for these replies keeps ordinary teardown from reporting that it interrupted the refresh. Failed transports and canceled contexts still close immediately. [Bridge regression](../internal/provider/codex_bridge_test.go)
 
 Native readers supply a passive history Adapter for each harness. The service queries it outside the command lock and reconstructs a bounded in-memory view. An arriving live update takes precedence over a stale read. A historical permission is display-only. Commander keeps its own assignments, operation receipts, reported results and pending inputs.
 

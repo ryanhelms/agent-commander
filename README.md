@@ -152,6 +152,17 @@ The service also needs Node 24 or newer, Claude Code, the Claude ACP adapter and
 
 ## Try a planning run
 
+In **Agents**, choose **Open Folder** to register a project before starting a run. Select the project to see its runs, then choose **New run** to start in its saved directory. Open any run from the project page and select a worker to zoom.
+
+From a terminal or an app that can invoke a local command, run these commands with the working directory set to the project:
+
+```sh
+agentctl project open
+agentctl run --cwd "Plan the onboarding guide"
+```
+
+Add `--open` after `project open` or `run` to open the exact result in the macOS cockpit. The commands still print the service receipt as JSON. A caller can also open `agentcommander://project/PROJECT_ID` or `agentcommander://run/RUN_ID` using the returned ID on the Mac connected to that service. To watch a new run in the calling terminal, pass its `coordinator_id` to `agentctl terminal observe WORKER_ID`. The same command accepts any worker ID listed by `agentctl show RUN_ID`.
+
 Choose **New run**, select a project directory and enter a planning task. For a quick first run, enter the following task in a small project.
 
 > Plan an onboarding note for this project. Delegate a reader-profile worker and a structure-review worker. Have the first worker ask me which audience I’m writing for and wait for my answer. Have the second suggest three headings while I decide. Bring their findings back together.
@@ -198,6 +209,21 @@ Grant `linear.issue.read` to a specific checkout in the service's `tool-grants.j
 Create a Linear personal API key with **Read** permission and restrict it to the configured teams. In the Commander state directory, save the key as plain text in `linear-credentials/engineering.key`. Set the directory to mode `0700` and both the key and grant file to mode `0600`. Commander reads the key in the service on each call. Grant changes take effect at service restart. [Linear API key permissions](https://linear.app/docs/api-and-webhooks#api-keys)
 
 Ask a coordinator in that checkout to read an issue such as `ENG-123`. It can discover the tool through `commander_list_tools` and call it with ID `linear.issue.read`, version `1`, and arguments `{"issue_id":"ENG-123"}`. The response contains the issue's identifier, title, description, state, and URL. Commander checks the returned team UUID before releasing the result, and flags descriptions it truncates.
+
+## Add your own tools as plugins
+
+A plugin gives coordinators new read tools without changing Commander. It is a folder with a `plugin.json` manifest and a program, in any language, that serves MCP over stdio. Install it, then grant each tool to the checkouts that may use it.
+
+```sh
+agentctl plugin install examples/plugins/hello
+agentctl plugin grant example.hello.echo@1 --project /absolute/path/to/checkout --settings '{"greeting":"Howdy"}'
+agentctl plugin list
+make reload SERVICE=1
+```
+
+A coordinator in that checkout finds the tool through `commander_list_tools` and calls it with `commander_call_tool`. Grants take effect when the service restarts. `agentctl plugin revoke TOOL` withdraws a tool, and `agentctl plugin remove ID` uninstalls a plugin with its grants.
+
+Each plugin runs as its own process with a stripped environment, and never receives Commander's token or sockets. Install pins a digest of the plugin's files, and Commander refuses a plugin whose files changed until you reinstall it. The process still runs as you, so install only plugins you trust. [Writing a plugin](examples/plugins/README.md) · [Design](design/PLUGINS.md)
 
 ## Use the CLI
 
