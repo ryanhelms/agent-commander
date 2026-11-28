@@ -82,6 +82,14 @@ Set AGENT_COMMANDER_HOME for an isolated service or AGENT_COMMANDER_SOCKET for i
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		var busy serviceBusyError
+		var grants serviceGrantError
+		switch {
+		case errors.As(err, &busy):
+			os.Exit(serviceBusyExitCode)
+		case errors.As(err, &grants):
+			os.Exit(serviceGrantConfigExitCode)
+		}
 		os.Exit(1)
 	}
 }
@@ -480,6 +488,19 @@ func operation(args []string) (method, path string, input any, err error) {
 	return invalid()
 }
 
+const (
+	serviceBusyExitCode        = 75
+	serviceGrantConfigExitCode = 78
+)
+
+type serviceBusyError string
+
+func (e serviceBusyError) Error() string { return string(e) }
+
+type serviceGrantError struct{ error }
+
+func (e serviceGrantError) Unwrap() error { return e.error }
+
 func start(ctx context.Context, p localapi.Paths, api *localapi.Client) error {
 	if _, err := api.Do(ctx, "GET", "/v1/health", nil); err == nil {
 		return nil
@@ -515,9 +536,22 @@ func start(ctx context.Context, p localapi.Paths, api *localapi.Client) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-exited:
-			// A concurrent start can own the lock and still be starting its listener.
-			exited = nil
+		case childErr := <-exited:
+			var exit *exec.ExitError
+			if errors.As(childErr, &exit) {
+				switch exit.ExitCode() {
+				case serviceBusyExitCode:
+					// A concurrent start can own the lock before its listener is ready.
+					exited = nil
+					continue
+				case serviceGrantConfigExitCode:
+					return fmt.Errorf("service exited before readiness while loading tool-grants.json (%w); see %s", childErr, logPath)
+				}
+			}
+			if childErr == nil {
+				return fmt.Errorf("service exited before readiness; see %s", logPath)
+			}
+			return fmt.Errorf("service exited before readiness (%w); see %s", childErr, logPath)
 		case <-deadline.C:
 			return fmt.Errorf("service did not become ready; see %s", logPath)
 		case <-ticker.C:
@@ -536,7 +570,7 @@ func lockServiceFile(path, busyMessage string) (*os.File, error) {
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errors.New(busyMessage)
+			return nil, serviceBusyError(busyMessage)
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
@@ -566,7 +600,7 @@ func serve(ctx context.Context, p localapi.Paths) error {
 		conn, dialErr := net.DialTimeout("unix", p.Socket, time.Second)
 		if dialErr == nil {
 			conn.Close()
-			return errors.New("this API socket is in use")
+			return serviceBusyError("this API socket is in use")
 		}
 		if !errors.Is(dialErr, syscall.ECONNREFUSED) && !errors.Is(dialErr, os.ErrNotExist) {
 			return dialErr
@@ -591,7 +625,10 @@ func serve(ctx context.Context, p localapi.Paths) error {
 	}
 	registry, err := toolregistry.Load(p.State, append([]toolregistry.Tool{linear.IssueRead(p.State, nil)}, pluginHost.Tools()...)...)
 	if err != nil {
-		return err
+		return serviceGrantError{err}
+	}
+	for _, id := range registry.UnavailableGrants() {
+		fmt.Fprintf(os.Stderr, "warning: scoped tool %q is unavailable in this build for one or more projects; its grants are preserved but inactive\n", id)
 	}
 	if err := registry.RegisterCompanion(provider.DevflowCompanion()); err != nil {
 		return err
