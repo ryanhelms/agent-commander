@@ -114,25 +114,25 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 	addressed := make(map[messageIdentity]int)
 	for _, item := range events {
 		message := aguiMessage{sequence: item.Sequence, ID: fmt.Sprintf("%s:%d", workerID, item.Sequence), Role: "assistant"}
-		if activity := item.ACP; activity != nil && activity.MessageOp != "" && activity.MessageID != "" {
+		if namespace, id, op := item.textAddress(); op != "" {
 			switch item.Kind {
 			case "user":
 				message.Role = "user"
 			case "output", "thinking":
 				message.Role = "system"
 			}
-			identity := messageIdentity{message.Role, activity.Kind, activity.MessageID}
+			identity := messageIdentity{message.Role, namespace, id}
 			if index, exists := addressed[identity]; exists {
 				previous := &messages[index]
 				content := item.Text
-				if activity.MessageOp == "append" && previous.Content != nil {
+				if op == "append" && previous.Content != nil {
 					content = *previous.Content + content
 				}
 				previous.Content = &content
-				previous.recordSource(activity)
+				previous.recordSource(item.ACP)
 			} else {
 				message.Content = &item.Text
-				message.recordSource(activity)
+				message.recordSource(item.ACP)
 				addressed[identity] = len(messages)
 				messages = append(messages, message)
 			}

@@ -2,38 +2,72 @@ package provider
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
+type claudeTextScope struct{ session, parent string }
+
 type claudePartialBlock struct {
-	session, parent string
-	index           int
-	text            string
-	truncated       bool
+	claudeTextScope
+	message   string // Claude's message ID, when the stream reported one
+	key       string // display address shared by every update for this block
+	index     int
+	text      string
+	truncated bool
+	streamed  string // text last published as a structured update
+	printed   bool   // printed at a boundary; a late envelope may still correct it
 }
 
-// The CLI can send partial blocks and complete assistant envelopes for the
-// same message. Buffer text until the enclosing record arrives. Recover an
-// unmatched block when the stream advances or ends.
-type claudePartialText []claudePartialBlock
+type claudeMessage struct {
+	claudeTextScope
+	id, key string
+}
 
-func (p *claudePartialText) observe(frame streamEvent, emit func(string)) {
+// claudeText is one assistant text block ready for the terminal and console.
+// An empty key is an ordinary unaddressed text event.
+type claudeText struct {
+	text, key, streamed string
+	printed             bool
+}
+
+type claudeBlock struct {
+	contentBlock
+	claudeText
+}
+
+// The CLI sends partial blocks and complete assistant envelopes for the same
+// message. Partial text is published as structured updates under a stable
+// address. The envelope then supplies the exact text for the same address.
+// Unmatched blocks are printed at the next message, tool result, turn result
+// or stream end.
+type claudePartialText struct {
+	blocks   []claudePartialBlock
+	messages []claudeMessage
+}
+
+func (p *claudePartialText) observe(frame streamEvent, emit func(claudeText), stream func(claudeText)) {
 	var event struct {
 		Type         string
 		Index        int
+		Message      struct{ ID string }
 		Delta        struct{ Type, Text string }
 		ContentBlock struct{ Type, Text string } `json:"content_block"`
 	}
 	if json.Unmarshal(frame.Event, &event) != nil {
 		return
 	}
+	scope := claudeTextScope{frame.Session, frame.Parent}
 	var text string
 	switch event.Type {
-	case "message_start", "message_stop":
-		for _, block := range p.merge(frame, nil) {
-			emit(block.Text)
-		}
+	case "message_start":
+		p.finish(scope, emit)
+		p.start(scope, event.Message.ID)
+		return
+	case "message_stop":
+		p.flush(scope, emit)
+		return
 	case "content_block_start":
 		if event.ContentBlock.Type == "text" {
 			text = event.ContentBlock.Text
@@ -46,23 +80,61 @@ func (p *claudePartialText) observe(frame streamEvent, emit func(string)) {
 	if text == "" {
 		return
 	}
-	for i := range *p {
-		block := &(*p)[i]
-		if block.session == frame.Session && block.parent == frame.Parent && block.index == event.Index {
-			block.append(text)
-			return
+	block := p.block(scope, event.Index, emit)
+	block.printed = false
+	block.append(text)
+	if block.text != block.streamed {
+		// streamed carries the previous update, so the first one can publish at once.
+		previous := block.streamed
+		block.streamed = block.text
+		stream(claudeText{text: block.text, key: block.key, streamed: previous})
+	}
+}
+
+func (p *claudePartialText) start(scope claudeTextScope, id string) {
+	p.messages = deleteScope(p.messages, scope)
+	const maxScopes = 64
+	if len(p.messages) == maxScopes {
+		p.messages = p.messages[1:]
+	}
+	p.messages = append(p.messages, claudeMessage{scope, id, newSessionID()})
+}
+
+func deleteScope(messages []claudeMessage, scope claudeTextScope) []claudeMessage {
+	kept := messages[:0]
+	for _, m := range messages {
+		if m.claudeTextScope != scope {
+			kept = append(kept, m)
+		}
+	}
+	return kept
+}
+
+func (p *claudePartialText) message(scope claudeTextScope) claudeMessage {
+	for _, m := range p.messages {
+		if m.claudeTextScope == scope {
+			return m
+		}
+	}
+	p.start(scope, "")
+	return p.messages[len(p.messages)-1]
+}
+
+func (p *claudePartialText) block(scope claudeTextScope, index int, emit func(claudeText)) *claudePartialBlock {
+	for i := range p.blocks {
+		if p.blocks[i].claudeTextScope == scope && p.blocks[i].index == index {
+			return &p.blocks[i]
 		}
 	}
 	const maxPartialBlocks = 16
-	if len(*p) == maxPartialBlocks {
-		for _, block := range (*p)[0].blocks() {
-			emit(block.Text)
-		}
-		*p = (*p)[1:]
+	if len(p.blocks) == maxPartialBlocks {
+		p.blocks[0].emit(emit)
+		p.blocks = p.blocks[1:]
 	}
-	block := claudePartialBlock{session: frame.Session, parent: frame.Parent, index: event.Index}
-	block.append(text)
-	*p = append(*p, block)
+	m := p.message(scope)
+	p.blocks = append(p.blocks, claudePartialBlock{claudeTextScope: scope, message: m.id,
+		key: "claude-text:" + m.key + ":" + strconv.Itoa(index), index: index})
+	return &p.blocks[len(p.blocks)-1]
 }
 
 func (b *claudePartialBlock) append(text string) {
@@ -80,46 +152,89 @@ func (b *claudePartialBlock) append(text string) {
 	b.text += text
 }
 
-func (b claudePartialBlock) blocks() []contentBlock {
-	blocks := []contentBlock{{Type: "text", Text: b.text}}
-	if b.truncated {
-		blocks = append(blocks, contentBlock{Type: "text", Text: "[Claude partial text exceeded the console preview limit]"})
+// emit prints a block that no envelope completed. Its structured row already
+// shows the same text.
+func (b *claudePartialBlock) emit(emit func(claudeText)) {
+	if b.printed {
+		return
 	}
-	return blocks
+	b.printed = true
+	emit(claudeText{text: b.text, key: b.key, streamed: b.streamed})
+	if b.truncated {
+		emit(claudeText{text: "[Claude partial text exceeded the console preview limit]"})
+	}
 }
 
-func (p *claudePartialText) merge(frame streamEvent, blocks []contentBlock) []contentBlock {
-	// Match each full text block once. Two separate blocks may contain the
-	// same words, and nested tool streams may advance independently.
-	next := 0
-	remaining := (*p)[:0]
-	var merged []contentBlock
-	for _, partial := range *p {
-		if partial.session != frame.Session || partial.parent != frame.Parent {
-			remaining = append(remaining, partial)
-			continue
-		}
-		matched := false
-		for i := next; i < len(blocks); i++ {
-			if blocks[i].Type == "text" && strings.HasPrefix(blocks[i].Text, partial.text) {
-				merged = append(merged, blocks[next:i+1]...)
-				next, matched = i+1, true
-				break
+// merge binds each complete text block to the earliest pending block of the
+// same session, parent and message. The envelope's text replaces the partial
+// text, so a correction updates the same row. Blocks that do not belong to
+// this envelope stay pending.
+func (p *claudePartialText) merge(frame streamEvent, blocks []contentBlock) []claudeBlock {
+	var message struct{ ID string }
+	_ = json.Unmarshal(frame.Message, &message)
+	scope := claudeTextScope{frame.Session, frame.Parent}
+	merged := make([]claudeBlock, 0, len(blocks))
+	for _, b := range blocks {
+		item := claudeBlock{contentBlock: b, claudeText: claudeText{text: b.Text}}
+		if b.Type == "text" {
+			match := -1
+			for i, partial := range p.blocks {
+				if partial.claudeTextScope == scope && (message.ID == "" || partial.message == "" || partial.message == message.ID) &&
+					(match < 0 || partial.index < p.blocks[match].index) {
+					match = i
+				}
+			}
+			if match >= 0 {
+				partial := p.blocks[match]
+				item.key, item.streamed, item.printed = partial.key, partial.streamed, partial.printed
+				p.blocks = append(p.blocks[:match], p.blocks[match+1:]...)
 			}
 		}
-		if !matched {
-			merged = append(merged, partial.blocks()...)
-		}
+		merged = append(merged, item)
 	}
-	*p = remaining
-	return append(merged, blocks[next:]...)
+	return merged
 }
 
-func (p *claudePartialText) finishAll(emit func(string)) {
-	for _, block := range *p {
-		for _, part := range block.blocks() {
-			emit(part.Text)
+// flush prints pending blocks at a message boundary but keeps their
+// addresses until the scope's next message, so a late envelope can correct
+// them without printing the same text again.
+func (p *claudePartialText) flush(scope claudeTextScope, emit func(claudeText)) {
+	for i := range p.blocks {
+		if p.blocks[i].claudeTextScope == scope {
+			p.blocks[i].emit(emit)
 		}
 	}
-	*p = nil
+}
+
+func (p *claudePartialText) finish(scope claudeTextScope, emit func(claudeText)) {
+	p.flush(scope, emit)
+	kept := p.blocks[:0]
+	for _, b := range p.blocks {
+		if b.claudeTextScope != scope {
+			kept = append(kept, b)
+		}
+	}
+	p.blocks = kept
+}
+
+func (p *claudePartialText) finishAll(emit func(claudeText)) {
+	for i := range p.blocks {
+		p.blocks[i].emit(emit)
+	}
+	p.blocks, p.messages = nil, nil
+}
+
+// repeatsShownText reports whether a turn result only restates assistant text
+// that was already shown for the final message.
+func repeatsShownText(result string, shown []string) bool {
+	result = strings.TrimSpace(result)
+	if result == "" || len(shown) == 0 {
+		return result == ""
+	}
+	for _, sep := range []string{"\n\n", "\n", ""} {
+		if strings.TrimSpace(strings.Join(shown, sep)) == result {
+			return true
+		}
+	}
+	return strings.TrimSpace(shown[len(shown)-1]) == result
 }
