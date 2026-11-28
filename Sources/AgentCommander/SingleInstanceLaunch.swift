@@ -167,19 +167,27 @@ final class SingleInstanceAppDelegate: NSObject, NSApplicationDelegate {
         MultiplayerModel.shared.startActivityWatch()
     }
 
-    /// The app's `agentcommander://` links. A second copy launched by a link hands off before it
-    /// gets here.
-    ///   join      an invite: the network tray opens on its add-server page, filled in from the link
-    ///   run       `agentcommander://run/<id>`: the cockpit shows that run's wall
-    ///   project   `agentcommander://project/<id>`: the cockpit shows that project
-    /// A run or project link only navigates. It goes through the window router, so one that
-    /// arrives at a cold launch waits for the cockpit, and the window looks its target up on the
-    /// service it is using. Anything else is ignored.
+    /// The app's `agentcommander://` links, on a warm or a cold start. A second copy launched by a
+    /// link hands off before it gets here.
+    ///   needs-you   `agentcommander://needs-you?request=<ID>`: the main window opens Needs you
+    ///               with that request in its review
+    ///   run         `agentcommander://run/<id>`: the cockpit shows that run's wall
+    ///   project     `agentcommander://project/<id>`: the cockpit shows that project
+    ///   join        an invite: the network tray opens on its add-server page, filled in from the link
+    /// A needs-you, run or project link only navigates. Each goes through the window router, so
+    /// one that arrives at a cold launch waits for the cockpit; the window looks a run or a
+    /// project up on the service it is using. The join handler takes every address of the scheme,
+    /// so only a join link is handed to it: any other would read as a broken invite and open the
+    /// network panel. A link with any other host opens nothing.
     func application(_ application: NSApplication, open urls: [URL]) {
         CommanderWindowRouter.shared.open(links: urls)
-        // The join handler takes every address of the scheme, so a run or project link is kept
-        // from it: it would read as a broken invite and open the network panel.
-        MultiplayerLinkWindow.open(urls.filter { CommanderLink($0) == nil }, in: MultiplayerModel.shared)
+        let links = CommanderExternalLink.first(in: urls)
+        if let request = links.needsYou {
+            CommanderWindowRouter.shared.open(CommanderOpenRequest(needsYou: request))
+        }
+        if let invite = links.invite {
+            MultiplayerLinkWindow.open([invite], in: MultiplayerModel.shared)
+        }
     }
 
     /// Dock click or Launch Services reopen: restore the cockpit even when only Settings or the
