@@ -304,7 +304,7 @@ These are 28 page fixtures. Several are deliberately different states of one tem
 | [06 Attention queue](../concepts/index.html#attention-queue) | Collection with inspector, request selection, terminal context and shared reply control. |
 | [07 Attention side panel](../concepts/index.html#attention-panel) | Queue inspector in a drawer, with coordinator and workers visible. |
 | [08 Switch to a blocked run](../concepts/index.html#attention-switch) | Coordinator split with the selected request and return navigation to the prior run and worker. |
-| [09 All agents](../concepts/index.html#all-agents) | Wall with project filters. A disconnected terminal displays its last output and timestamp. |
+| [09 All agents](../concepts/index.html#all-agents) | Wall with project filters. A disconnected terminal displays its last output and timestamp. Preview fixture only. Its earlier card grid is a rejected visual reference, and the card (`AgentConsoleCard`) is removed from the source. `AllAgentsPage` now lists agents in a directory table and stays out of live navigation. [Quiet theme](../../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built) |
 | [10 Project overview](../concepts/index.html#project) | Coordinator collection with repo identity, linked checkout, host and lineage. |
 | [11 Saved smart view](../concepts/index.html#smart-view) | Filter clauses determine collection membership. A different grouping preserves worker identity and parentage. |
 | [12 Link a checkout](../concepts/index.html#link-checkout) | Checkout comparison shows origin evidence and offers an explicit action for ambiguous matches. |

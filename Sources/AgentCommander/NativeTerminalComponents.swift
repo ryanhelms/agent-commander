@@ -12,7 +12,6 @@ import SwiftUI
 //                                          and reconnect generation
 //   Organisms  NativeTerminalSlot         Terminal mode inside ConsoleScrollback: the viewport, or
 //                                          the console's own transcript as fallback
-//              NativeTerminalCardPreview  FIXTURE ONLY: a sample terminal in an All Agents card
 //              NativeTerminalViewer       the standalone window's console: header, well, notice
 //   Page       NativeTerminalWindowPage   one viewer window for one worker
 //   Scene      NativeTerminalScene        a window per worker, opened by value, never restored
@@ -279,33 +278,6 @@ struct NativeTerminalTranscriptOnly<Content: View>: View {
     var body: some View {
         let showsTerminal = modes?.mode(for: consoleID) == .terminal && (ledger?.shouldAttach(target) ?? false)
         if !showsTerminal { content() }
-    }
-}
-
-/// FIXTURE ONLY. In a design preview started in Terminal mode, an All Agents or Smart View card
-/// draws its sample lines in the native well. It starts no process and takes no clicks, so the
-/// card stays one button. Otherwise the card's own preview is shown.
-struct NativeTerminalCardPreview<Fallback: View>: View {
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
-    @Environment(NativeTerminalLedger.self) private var ledger: NativeTerminalLedger?
-
-    let consoleID: String
-    let workerName: String
-    let lines: [String]
-    @ViewBuilder let fallback: () -> Fallback
-
-    var body: some View {
-        if ledger?.source == .fixture, modes?.mode(for: consoleID) == .terminal {
-            let text = (["\u{1B}[2m[fixture · sample terminal]\u{1B}[0m"] + lines).joined(separator: "\r\n")
-            NativeTerminalWell(feed: .fixture(text), fontSize: 11, workerName: workerName) { _, _ in }
-                .id(text)
-                .allowsHitTesting(false)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Term.background)
-        } else {
-            fallback()
-        }
     }
 }
 

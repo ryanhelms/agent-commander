@@ -5,7 +5,6 @@ import SwiftUI
 // Each organism presents one coherent activity from values and emits targeted actions.
 //
 //   DataTable             = WeightedRow header + rows of caller-supplied cells
-//   AgentConsoleCard      = role + identity + ConsolePreview + ValueTag/StatusLabel
 //   CoordinatorSummary    = run lead + worker tree (built from the production RunContent)
 //   RequestList           = selectable RequestPresentation rows + resolved history
 //   RequestInspector      = WorkerIdentity + question + TerminalWell + LineagePath + RequestReply
@@ -55,9 +54,10 @@ struct DataTable<Row: Identifiable, Cell: View>: View {
     }
 }
 
-// MARK: - AgentConsoleCard
+// MARK: - AgentConsole
 
-/// An agent anywhere in the workspace, as the overview shows it.
+/// An agent anywhere in the workspace, as a directory row lists it. The directories show its
+/// metadata in a `DataTable`; its console is drawn only by the run's wall and focused worker.
 struct AgentConsole: Identifiable, Equatable {
     let id: String
     let title: String
@@ -73,59 +73,6 @@ struct AgentConsole: Identifiable, Equatable {
     let lines: [ConsolePreview.Line]
 
     var isCoordinator: Bool { role == "Coordinator" }
-}
-
-/// Overview tile: who the agent is, a passive console snapshot, its worktree and its state.
-struct AgentConsoleCard: View {
-    @Environment(\.usesStrongContrast) private var usesStrongContrast
-    let agent: AgentConsole
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Label(agent.role, systemImage: agent.isCoordinator ? "square.stack.3d.up" : "terminal")
-                            .font(.system(size: 12)).foregroundStyle(Term.text)
-                        Spacer(minLength: 8)
-                        Text(agent.runID).font(TypeRole.monoMeta).foregroundStyle(Term.text)
-                    }
-                    HStack(spacing: 8) {
-                        AgentAvatar(client: agent.client, size: 18, onHarnessHeader: true)
-                        Text(agent.title).font(.system(size: 18, weight: .semibold)).tracking(-0.4)
-                            .foregroundStyle(Palette.foreground).lineLimit(1)
-                    }
-                    Text("\(agent.project)  /  \(agent.client.displayName)  ·  \(agent.host)")
-                        .font(.system(size: 12)).foregroundStyle(Term.text).lineLimit(1)
-                }
-                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 13)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .harnessHeaderFill(agent.client)
-                Hairline()
-                // FIXTURE ONLY in Terminal mode: these cards come from design previews, so the
-                // native well draws their sample lines and never starts a terminal.
-                NativeTerminalCardPreview(consoleID: agent.id, workerName: agent.title,
-                                          lines: agent.lines.map(\.text)) {
-                    ConsolePreview(lines: agent.lines)
-                }
-                Hairline()
-                HStack {
-                    MetaItem(symbol: "arrow.triangle.branch", text: agent.branch, help: "Branch \(agent.branch)")
-                    Spacer(minLength: 8)
-                    StatusLabel(text: agent.state, tone: agent.tone, size: 11.5)
-                }
-                .padding(.horizontal, 16).frame(height: 33)
-                .background(Palette.footer)
-            }
-            .panelSurface(edge: HarnessAccentStore.shared.accent(for: agent.client).edge(strong: usesStrongContrast))
-            .harnessAttentionInset(agent.tone == .attention, cornerRadius: Radius.tile)
-            .registersHarness(agent.client)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(agent.title), \(agent.role), \(agent.client.displayName) on \(agent.host), \(agent.state)")
-        .accessibilityHint("Opens this agent's console")
-    }
 }
 
 // MARK: - CoordinatorSummary

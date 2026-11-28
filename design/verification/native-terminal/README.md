@@ -6,7 +6,7 @@ Computer Use verified the installed app on the isolated RetryLab run. The coordi
 
 The inline views use the approved window’s square console surface, with the connection indicator in each existing title bar. PiP keeps its request controls under the terminal. The tmux status line and dotted padding are visible when a viewport extends past the pane’s current dimensions. The viewer leaves those dimensions under the control of the worker and any writable tmux client.
 
-The native well appears in All Agents and Smart View design previews with sample output. Those pages currently run as design previews.
+All Agents and Smart View draw no terminal. They list agents as a directory, and **Open** goes to the agent’s console in its run. An earlier build drew sample output in the native well on their preview cards. Those card previews are retired.
 
 ## Standalone viewer
 

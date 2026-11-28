@@ -90,29 +90,30 @@ button{font:inherit;color:inherit;background:none}
 .q .btn{font-size:12.5px;border:1px solid var(--hair);padding:3px 11px;border-radius:7px;color:var(--fg)}
 .q .dim{color:var(--ter)}
 
-/* tiles */
-.tile{padding:0;min-width:0}
-.c .tile{border:1px solid var(--hair)}
-.c .tile header{padding:7px 9px;border-bottom:1px solid var(--hair);display:flex;gap:8px;align-items:baseline;font:600 11.5px var(--mono)}
-.c .tile pre{margin:0;padding:9px;font:11px/1.55 var(--mono);color:#D9DCE3;white-space:pre-wrap}
-.c .tile footer{border-top:1px solid var(--hair);padding:6px 9px;display:flex;justify-content:space-between;font:600 10.5px var(--mono)}
-.q .tile{background:var(--p);border-radius:12px;border:1px solid var(--hair)}
-.q .tile header{padding:10px 14px 4px;display:flex;gap:8px;align-items:baseline;font-weight:600}
-.q .tile .conv{padding:4px 14px 10px;display:flex;flex-direction:column;gap:8px}
-.q .tile .sum{color:var(--sec)}
-.q .tile footer{padding:8px 14px;border-top:1px solid var(--hair);display:flex;justify-content:space-between;color:var(--sec);font-size:12.5px}
-.q .need{border:1px solid rgba(241,197,135,.45);border-radius:9px;padding:8px 12px;background:var(--well)}
-.q .bub{align-self:flex-end;background:rgba(255,255,255,.08);border-radius:12px;padding:6px 12px;max-width:85%}
-.walls{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px}
+/* Agent consoles: checked-in native captures, cropped. Never redrawn, never themed. */
+.shot{display:block;width:100%;background-repeat:no-repeat;background-color:#090A0D}
+.shot.wall{aspect-ratio:1255/465;background-image:url(../verification/terminal-cockpit/coordinator-wall.jpg);background-size:159.36% auto;background-position:96.64% 35.56%}
+.shot.focused{aspect-ratio:1255/628;background-image:url(../verification/terminal-cockpit/focused-worker.jpg);background-size:159.36% auto;background-position:96.64% 45.26%}
+.shot.pip{aspect-ratio:438/382;background-image:url(../verification/terminal-cockpit/attention-pip.jpg);background-size:456.6% auto;background-position:98.4% 93.86%}
+img.shot{height:auto}
+.three.top{align-items:start}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.c .bar{padding:9px 14px;border-bottom:1px solid var(--hair);font:600 11.5px var(--mono)}
+.c .bar span+span{color:var(--sec);font-weight:500}
+.q .bar{padding:11px 16px;font-size:13px;font-weight:600}
+.q .bar span+span{color:var(--ter);font-weight:400}
+.q .bar small{font:12px var(--mono);color:var(--ter);margin-left:5px}
+.same{padding:0 12px 12px}
+.c .same{padding-top:12px}
 .opt{padding:14px}
 .note{font-size:12.5px;color:#B7BAC6;margin:8px 0 0;max-width:78ch}
-.term{font:12px/1.5 var(--mono);padding:12px 14px;white-space:pre-wrap}
+.note a{color:var(--focus)}
 </style>
 </head>
 <body>
 <main>
 <h1>App restyle toward the conversation language</h1>
-<p class="lede">A proposal, not DESIGN.md. Left is the console theme as it ships; right is the recommended option C. Content is taken from the app's own demo capture of Teams › Workspaces › Relay launch. "After" colours and sizes are proposed values.</p>
+<p class="lede">A proposal, not DESIGN.md. Left is the Console theme as it ships; right is the chosen option C, the Quiet theme. Quiet restyles the app around the agent consoles: navigation, page headers, tables and forms. Agent tiles and terminals look the same in every theme, and appear below as captures of the native app. Page content is taken from the app's own demo capture of Teams › Workspaces › Relay launch. "After" colours and sizes are proposed values.</p>
 
 <h2>Main window: before and after</h2>
 <div class="pair">
@@ -158,24 +159,31 @@ button{font:inherit;color:inherit;background:none}
 </div></figure>
 </div>
 
-<h2>Worker wall tile and Needs-you: before and after</h2>
+<h2>Agent tiles: the same in every theme</h2>
 <div class="pair">
-<figure><figcaption><b>Before.</b> Illustrative content in the console theme's tile.</figcaption>
-<div class="frame c"><div class="walls">
-  <div class="tile"><header>Backoff strategy <span class="chip h">Codex</span></header><pre>$ git diff --stat
- retry/backoff.ts | 42 ++++++
-$ pnpm test backoff
-✓ jitter stays within cap</pre><footer><span class="lamp ok">Working</span><span>14:16:34</span></footer></div>
-  <div class="tile" style="border-color:var(--attention)"><header>Timeout cases <span class="chip h">Codex</span></header><pre>$ pnpm test timeout
-✓ connection can retry
-<span class="wait">? Should the client retry after response body bytes have already been delivered?</span></pre><footer><span class="lamp wait">Needs input</span><span>14:16:28</span></footer></div>
-</div></div></figure>
-<figure><figcaption><b>After, option C.</b> The tile shows the Pretty transcript. Lamp and word, harness chip and the ownership line stay.</figcaption>
-<div class="frame q" style="border-color:rgba(255,255,255,.1);background:#16171B"><div class="walls">
-  <div class="tile"><header>Backoff strategy <span class="chip">Codex</span></header><div class="conv"><div class="sum">Ran 2 commands, edited 2 files ›</div><div>Jitter now stays within the cap. Running the budget tests next.</div></div><footer><span class="lamp ok">Working</span><span>Input: Retry policy</span></footer></div>
-  <div class="tile" style="border-color:rgba(241,197,135,.5)"><header>Timeout cases <span class="chip">Codex</span></header><div class="conv"><div class="sum">Ran 1 command ›</div><div class="need">Should the client retry after response body bytes have already been delivered?</div></div><footer><span class="lamp wait">Needs you</span><span>Input: Failure paths</span></footer></div>
-</div></div></figure>
+<figure><figcaption><b>Console.</b> The worker wall as it ships. The tiles are a capture of the native app.</figcaption>
+<div class="frame c">
+  <div class="bar"><span>Worker wall 5</span><span>Group by parent</span></div>
+  <div class="same"><div class="shot wall" role="img" aria-label="Native capture of three worker tiles: Backoff strategy, Retry telemetry and API compatibility"></div></div>
+</div></figure>
+<figure><figcaption><b>Quiet.</b> Only the heading above the wall changes. The tiles are the same capture, unchanged.</figcaption>
+<div class="frame q" style="border-color:rgba(255,255,255,.1)">
+  <div class="bar"><span>Worker wall<small>5</small></span><span>Group by parent</span></div>
+  <div class="same"><div class="shot wall" role="img" aria-label="The same native capture of three worker tiles, unchanged"></div></div>
+</div></figure>
 </div>
+<p class="note">Quiet does not restyle a tile's frame, title bar, status line, controls, type or provider colours. The same holds for the coordinator, group zoom, and the Console, Terminal and Pretty renderers.</p>
+
+<h2>Focused worker, PiP and Terminal: also unchanged</h2>
+<div class="three top">
+<figure><figcaption><b>Focused worker.</b> Console, Black glass and Quiet.</figcaption>
+<div class="frame"><div class="shot focused" role="img" aria-label="Native capture of the focused worker Timeout cases with its inline reply prompt"></div></div></figure>
+<figure><figcaption><b>PiP.</b> Console, Black glass and Quiet.</figcaption>
+<div class="frame"><div class="shot pip" role="img" aria-label="Native capture of the Needs attention PiP for Field ownership"></div></div></figure>
+<figure><figcaption><b>Terminal.</b> Console, Black glass and Quiet.</figcaption>
+<div class="frame"><img class="shot" src="../verification/native-terminal/worker-viewer.png" alt="Native capture of the Terminal viewer for Transport review, observing read-only"></div></figure>
+</div>
+<p class="note">Captures: <a href="../verification/terminal-cockpit/README.md">cockpit terminal review</a> and <a href="../verification/native-terminal/README.md">first native terminal</a>. In Terminal the provider's own TUI draws the boxes, glyphs, wording and colours. Commander keeps the well's size, padding, ground and ANSI colours as they are today.</p>
 
 <h2>Three options, the same row</h2>
 <div class="three">
@@ -183,24 +191,10 @@ $ pnpm test backoff
 <div class="frame c opt"><table style="font:13px var(--sys)"><tr><th style="font:500 12px var(--sys)">Worker</th><th style="font:500 12px var(--sys)">Checks</th></tr><tr><td>relay-worker <span class="lamp ok">Working</span><br><span class="chip">Claude</span></td><td><span class="lamp ok">14 passing</span></td></tr></table></div></figure>
 <figure><figcaption><b>B. Conversation everywhere.</b> No rules or boxes at all, rounded surfaces, hierarchy by ink and space only.</figcaption>
 <div class="frame q opt" style="border-color:transparent"><div style="display:flex;justify-content:space-between;padding:6px 0"><span>relay-worker <span class="lamp ok">Working</span> <span class="chip">Claude</span></span><span class="lamp ok">14 passing</span></div><div style="display:flex;justify-content:space-between;padding:6px 0" class="dim"><span>docs-agent Idle</span><span>none</span></div></div></figure>
-<figure><figcaption><b>C. Two speeds (recommended).</b> Conversation language for reading surfaces; scanned surfaces keep row rules, with B's type and corners.</figcaption>
+<figure><figcaption><b>C. Two speeds (chosen).</b> Conversation language for reading surfaces; scanned surfaces keep row rules, with B's type and corners. Agent consoles are left as they are.</figcaption>
 <div class="frame q opt" style="border-color:rgba(255,255,255,.1)"><table><tr><th>Worker</th><th>Checks</th></tr><tr><td>relay-worker <span class="lamp ok">Working</span><br><span class="chip">Claude</span></td><td><span class="lamp ok">14 passing</span></td></tr></table></div></figure>
 </div>
 
-<h2>Terminal mode: what can change</h2>
-<div class="pair">
-<figure><figcaption><b>Today.</b> The provider's own TUI, drawn from a PTY. Illustrative text.</figcaption>
-<div class="frame c"><div class="term" style="background:#090A0D;color:#D9DCE3;padding:6px 8px;font-size:11px">╭──────────────────────────────╮
-│ > make reload SERVICE=1      │
-╰──────────────────────────────╯
-  ⏺ Bash(go test ./...)</div></div></figure>
-<figure><figcaption><b>Possible.</b> Same TUI, same layout. Commander changes only the well: size, padding, default ink and ground, the frame around it.</figcaption>
-<div class="frame q" style="border-color:rgba(255,255,255,.1)"><div class="term" style="background:#101114;color:#DDDEE4;font-size:12.5px;line-height:1.5">╭──────────────────────────────╮
-│ > make reload SERVICE=1      │
-╰──────────────────────────────╯
-  ⏺ Bash(go test ./...)</div></div></figure>
-</div>
-<p class="note">The boxes, glyphs, wording and true-colour inks belong to the provider's TUI. Commander cannot turn them into sentences; Pretty mode is where that happens.</p>
 </main>
 </body>
 </html>

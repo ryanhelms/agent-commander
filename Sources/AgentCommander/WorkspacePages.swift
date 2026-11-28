@@ -5,10 +5,13 @@ import SwiftUI
 // presentation state (selection, filters, drafts). Domain changes leave through closures.
 //
 //   AttentionQueuePage  header | RequestList | RequestInspector        (collection with inspector)
-//   AllAgentsPage       WorkspacePage: FilterChip bar + AgentConsoleCard grid or DataTable
+//   AllAgentsPage       WorkspacePage: FilterChip bar + DataTable directory (Open goes to the console)
 //   ProjectPage         WorkspacePage: CoordinatorSummary + CoordinatorRow (running, then earlier
 //                       runs) + DataTable of checkouts where the page has them
-//   SmartViewPage       WorkspacePage: CollectionInspector(previews + DataTable | RuleInspector)
+//   SmartViewPage       WorkspacePage: CollectionInspector(DataTable directory | RuleInspector)
+//
+// The two directories list agents as metadata only. An agent's console is drawn in one place, the
+// run's own wall and focused worker, which Open navigates to. They draw no console preview.
 //   LinkCheckoutPage    WorkspacePage: CheckoutComparison
 
 // MARK: - Attention queue
@@ -169,7 +172,6 @@ struct AllAgentsPage: View {
     @State private var role = "All roles"
     @State private var run = "All runs"
     @State private var client = "All clients"
-    @State private var showsList = false
     @Environment(\.theme) private var theme
 
     init(agents: [AgentConsole], project: String = "All projects",
@@ -234,7 +236,7 @@ struct AllAgentsPage: View {
     var body: some View {
         WorkspacePage {
             PageHeader(kicker: "Workspace", title: "All agents",
-                       subtitle: "Live consoles across projects and enrolled hosts.") {
+                       subtitle: "Every agent across projects and enrolled hosts.") {
                 Button(action: startRun) { Label("Start run", systemImage: "plus") }
                     .buttonStyle(ThemeButtonStyle(prominent: true))
             }
@@ -244,28 +246,16 @@ struct AllAgentsPage: View {
                 filters
                 ThemeRule()
             }
-            SectionHeading(title: "Live consoles") {
-                MetaText(text: "\(visible.count) visible  ·  Sorted by recent activity")
+            SectionHeading(title: "Agents") {
+                MetaText(text: "\(visible.count) shown, sorted by recent activity")
             }
             if visible.isEmpty {
                 ContentUnavailableView("No agents match", systemImage: "line.3.horizontal.decrease",
-                                       description: Text("Change or clear a filter to see more consoles."))
+                                       description: Text("Change or clear a filter to see more agents."))
                     .frame(maxWidth: .infinity, minHeight: 240)
-            } else if showsList {
-                list
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 330, maximum: 620), spacing: 14)], spacing: 14) {
-                    ForEach(visible) { agent in
-                        AgentConsoleCard(agent: agent) { open(agent) }.frame(height: 275)
-                    }
-                }
+                list
             }
-            HStack {
-                Label("Watching live output", systemImage: "eye")
-                Spacer(minLength: 12)
-                Text("Open a tile to focus its console")
-            }
-            .themeType(theme.pageType.meta).foregroundStyle(.theme(\.color.secondary))
         }
     }
 
@@ -289,44 +279,32 @@ struct AllAgentsPage: View {
             Spacer(minLength: Space.m)
             Button(action: saveView) { Label("Save view", systemImage: "line.3.horizontal.decrease") }
                 .buttonStyle(ThemeButtonStyle(compact: true))
-            HStack(spacing: 2) {
-                layoutButton("square.grid.2x2", "Grid layout", active: !showsList) { showsList = false }
-                layoutButton("list.bullet", "List layout", active: showsList) { showsList = true }
-            }
-            .padding(.horizontal, 5)
-            .frame(height: theme.space.controlHeight)
-            .overlay { theme.controlShape.strokeBorder(.theme(\.surface.controlEdge)) }
         }
     }
 
-    private func layoutButton(_ symbol: String, _ label: String, active: Bool, action: @escaping () -> Void) -> some View {
-        SymbolButton(symbol: symbol, label: label, action: action)
-            .foregroundStyle(.theme(active ? \.color.focus : \.color.secondary))
-            .accessibilityAddTraits(active ? .isSelected : [])
-    }
-
+    /// The directory: who each agent is and where it runs. Open goes to its console.
     private var list: some View {
-        DataTable(headers: ["Agent", "Project / run", "Host", "Worktree", "State"],
-                  weights: [28, 22, 16, 18, 16], rows: visible) { agent, column in
+        DataTable(headers: ["Agent", "Project / run", "Host", "Worktree", "State", ""],
+                  weights: [26, 20, 15, 17, 13, 9], rows: visible) { agent, column in
             switch column {
             case 0:
-                Button { open(agent) } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(agent.title).themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))
-                        Text("\(agent.role) · \(agent.client.displayName)").themeType(theme.pageType.meta).foregroundStyle(.theme(\.color.secondary))
-                    }
-                    .contentShape(Rectangle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.title).themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))
+                    Text("\(agent.role) · \(agent.client.displayName)").themeType(theme.pageType.meta).foregroundStyle(.theme(\.color.secondary))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open \(agent.title)")
             case 1:
                 Text("\(agent.project) · \(agent.runID)").themeType(theme.type.sub).foregroundStyle(.theme(\.surface.softInk))
             case 2:
                 Text(agent.host).themeType(theme.type.sub).foregroundStyle(.theme(\.surface.softInk))
             case 3:
                 ValueTag(text: agent.branch)
-            default:
+            case 4:
                 ThemeStatus(text: agent.state, tone: agent.tone)
+            default:
+                Button("Open") { open(agent) }
+                    .buttonStyle(ThemeButtonStyle(compact: true))
+                    .accessibilityLabel("Open \(agent.title)")
+                    .accessibilityIdentifier("all-agents-open-\(agent.id)")
             }
         }
     }
@@ -482,11 +460,9 @@ struct SmartViewPage: View {
 
     var body: some View {
         let found = matches
-        let pinned = Array(found.prefix(2))
-        let rest = Array(found.dropFirst(2))
         WorkspacePage {
             PageHeader(kicker: "Smart views", title: name,
-                       subtitle: "Live consoles that match your saved rules.") {
+                       subtitle: "Agents that match your saved rules.") {
                 Button { rules = savedRules } label: { Label("Revert rules", systemImage: "arrow.uturn.backward") }
                     .buttonStyle(CapsuleButtonStyle())
                     .disabled(rules == savedRules)
@@ -499,41 +475,31 @@ struct SmartViewPage: View {
         } content: {
             CollectionInspector(spacing: 22, inspectorWidth: 330) {
                 VStack(alignment: .leading, spacing: 16) {
-                    SectionHeading(title: "Console previews") {
-                        MetaText(text: pinned.isEmpty ? "No match" : "\(pinned.count) pinned")
+                    SectionHeading(title: "Matching agents") {
+                        MetaText(text: found.count == 1 ? "1 match" : "\(found.count) matches")
                     }
-                    if pinned.isEmpty {
+                    if found.isEmpty {
                         ContentUnavailableView("No agent matches these rules", systemImage: "line.3.horizontal.decrease",
                                                description: Text("Loosen a rule to widen the view."))
                             .frame(maxWidth: .infinity, minHeight: 220)
                     } else {
-                        HStack(spacing: 14) {
-                            ForEach(pinned) { agent in
-                                AgentConsoleCard(agent: agent) { open(agent) }.frame(height: 262)
-                            }
-                        }
-                    }
-                    if !rest.isEmpty {
-                        SectionHeading(title: "Matching agents") {
-                            MetaText(text: rest.count == 1 ? "1 more match" : "\(rest.count) more matches")
-                        }
-                        DataTable(headers: ["Agent", "Host", "Worktree", "Task state"], weights: [32, 20, 26, 22],
-                                  rows: rest) { agent, column in
+                        DataTable(headers: ["Agent", "Host", "Worktree", "Task state", ""], weights: [29, 18, 23, 19, 11],
+                                  rows: found) { agent, column in
                             switch column {
                             case 0:
-                                Button { open(agent) } label: {
-                                    Label(agent.title, systemImage: "terminal")
-                                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.foreground)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Open \(agent.title)")
+                                Label(agent.title, systemImage: "terminal")
+                                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.foreground)
                             case 1:
                                 Text(agent.host).font(.system(size: 13)).foregroundStyle(Color(hex: 0xD3D6E0))
                             case 2:
                                 ValueTag(text: agent.branch)
-                            default:
+                            case 3:
                                 StatusLabel(text: agent.state, tone: agent.tone, size: 12)
+                            default:
+                                Button("Open") { open(agent) }
+                                    .buttonStyle(ThemeButtonStyle(compact: true))
+                                    .accessibilityLabel("Open \(agent.title)")
+                                    .accessibilityIdentifier("smart-view-open-\(agent.id)")
                             }
                         }
                     }

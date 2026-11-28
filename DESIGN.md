@@ -28,7 +28,7 @@ Sources of truth in code:
 | Plugins mode (main window) | `Plugins.swift`, `PluginSettingsSchema.swift`, `PluginsPage.swift`; the API is in `design/PLUGINS.md` |
 | MQTT panel (Plugins mode) | `MQTTBridge.swift`, `MQTTPanel.swift`; it reads the MQTT Bridge daemon's HTTP API on `127.0.0.1:18830` |
 
-The app has two themes today. **Console** is the default and the language in this document. **Black glass** is the earlier main-window look, kept as an alternative with the same roles. Console is the default. Black glass is chosen in Settings and kept under `appearance.theme`. A component reads a role from `@Environment(\.theme)` and never branches on which theme is active. The console, terminal and pretty view read no theme. Pretty keeps its own `Palette` and `Term` roles and follows the Pretty transcript rules in section 3, in both themes. A third theme, `quiet`, is approved and not yet built; Console stays the default until the user decides otherwise ([Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built)).
+The app has two themes today. **Console** is the default and the language in this document. **Black glass** is the earlier main-window look, kept as an alternative with the same roles. Console is the default. Black glass is chosen in Settings and kept under `appearance.theme`. A component reads a role from `@Environment(\.theme)` and never branches on which theme is active. The console, terminal and pretty view read no theme. Pretty keeps its own `Palette` and `Term` roles and follows the Pretty transcript rules in section 3, in both themes. A third theme, `quiet`, is approved and not yet built; it restyles the app around the agent consoles and never the consoles themselves, and Console stays the default until the user decides otherwise ([Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built)).
 
 The tray's components follow the same rule (see "Tray roles" below). Whatever the main window composes from them (a hosted composer, the dock's holder row, the remote worker zoom and group, an inspector's organism) takes the window's theme. The menu bar tray itself sets the console theme at its root (`MultiplayerPanel(model:theme:)`), so it looks the same whichever theme the window uses.
 | Remote band (increment 6) | `MultiplayerRemote.swift` |
@@ -805,24 +805,32 @@ Not built, all ACP: the Terminal output renderer for tool content, the other con
 
 Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/app-restyle.md); [mockup](design/mockups/app-restyle.html). Nothing is in `tokens.json` or Swift. It is a third theme, working name `quiet`, beside Console and Black glass. **Console stays the default until the user decides otherwise** (rollout step 7). Every rule elsewhere in this document still governs Console, Black glass and everything built today. The values below are proposed, and the contrast of the new inks is not measured: measure it in step 1 and adjust before building views.
 
-**The rule.** A surface is for reading or for scanning, and each gets what it needs. Both share one type scale and one corner set.
+**Agent consoles are the baseline in every theme (user direction, 2026-11-28).** This narrows the approval above. The production agent consoles look the same whichever theme is chosen, `quiet` included: the coordinator, a worker tile, the focused worker, group zoom, the PiP and the native Terminal.
+
+- **Kept exactly.** Live agent tiles; console frames, title bars, status lines and controls; typography; provider colours; the terminal well's metrics and ANSI colours; the Console, Terminal and Pretty renderers.
+- **What `quiet` may restyle.** The app chrome round the consoles, navigation, standalone pages, Review details and the tray.
+- **Pretty.** The approved functional work goes ahead in the existing styling: transcript content and request evidence. It adds no `quiet` type, ground or corner.
+- **Rejected reference.** The earlier All agents gallery with large coloured-header cards is not a visual reference. Its card, `AgentConsoleCard`, is removed from the source. `AllAgentsPage` is now a directory table, drawn only by the design previews and a render test, and it stays out of live navigation.
+- **Withdrawn from the 2026-11-26 approval.** The 14 pt transcript and its lifted ground; the wall tile restyle (content surface, 12 pt corners, one hairline edge, new header and footer); the focused worker's 760 pt column and restyled frame; the PiP restyle; the terminal well at mono 12.5 with new padding, ground, title bar, status line and ANSI palette. The tables below show these as withdrawn.
+
+**The rule.** A surface is for reading or for scanning, and each gets what it needs. Both share one type scale and one corner set. Agent consoles are neither: they keep their own look.
 
 | Speed | Surfaces | Treatment |
 |---|---|---|
-| Reading | Transcripts (wall tile body, focused worker, PiP), Needs-you requests, page headers, forms in Setup, Hosts and Harnesses | No boxes round regions. One surface step, space between groups, prose in the system face |
-| Scanning | Data tables, the board, claims, the wall grid, the sidebar's rows, the tray | Columns and row height stay. Hairline row rules stay. Mono for values |
+| Reading | Needs-you requests and other Review details, page headers, forms in Setup, Hosts and Harnesses | No boxes round regions. One surface step, space between groups, prose in the system face |
+| Scanning | Data tables, the board, claims, the sidebar's rows, the tray | Columns and row height stay. Hairline row rules stay. Mono for values |
 
 **Foundations (proposed).**
 
 | Token | `quiet` value |
 |---|---|
-| Type, system face | `pageTitle` 20 semibold, `body` 13, `control` 13 medium, `label` 12, transcript 14. Words are in sentence case: no uppercase, no tracking |
-| Type, mono | 12 for values a person would copy (IDs, paths, branches, commands, times, counts in a table); 12.5 in the terminal well |
+| Type, system face | `pageTitle` 20 semibold, `body` 13, `control` 13 medium, `label` 12. Words are in sentence case: no uppercase, no tracking |
+| Type, mono | 12 for values a person would copy (IDs, paths, branches, commands, times, counts in a table) |
 | Colour | `window` `#16171B`, content surface (`panel`) `#1D1E23`, `well` `#101114`, `foreground` `#ECEDF1`, `secondary` `#A6A9B4`, `hair` white at 8%. `focus`, `working`, `attention` and `failure` are unchanged. `live` `#D67B6A` |
 | `tertiary` (new role, all three themes) | `#7E818C` in `quiet`: crumbs, group names, quiet counts. Console and Black glass need a value for it in step 1 |
-| Corners | 12 pt tile and panel, 7 pt control, 5 pt chip, 13 pt bubble, 8 pt mode-rail cell and board card |
+| Corners | 12 pt panel, 7 pt control, 5 pt chip, 8 pt mode-rail cell and board card |
 | Spacing | The existing scale (4, 8, 12, 16, 24, 32). Page gutter 24, row padding 9 |
-| Dividers | A hairline between table rows, under a tab bar and round a wall tile. None round regions |
+| Dividers | A hairline between table rows and under a tab bar. None round regions |
 | Status lamp | A 7 pt dot plus the word in `body`. Chips are in secondary ink; colour is reserved for state. The spinner is unchanged |
 | Motion | Durations unchanged. A disclosure chevron turns 90° in `fast`. Only the spinner, the working mark, the shimmer and a countdown move by themselves |
 
@@ -835,10 +843,10 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 | Page header | Sentence-case crumb in `tertiary`; 20 pt title; the readout is figures in a line, without cells; facts read as one sentence with mono values | The same figures and their tones |
 | Tabs | Text tabs on one hairline, 2 pt `focus` under the selected one | Counts, ⌘ numbers |
 | Data tables, board, claims | System face for names, mono for values, sentence-case headers, row rules at 8% | Columns, row height, selection, inline confirms |
-| Coordinator wall | Tiles on the content surface, 12 pt corners, one hairline edge. Header: name, harness chip, lamp and word. Body: the Pretty transcript. Footer: the ownership line | Group nesting, tile controls, the attention edge |
-| Focused worker | Transcript column 760 pt wide; status line, request form and message box as in the Pretty section | Mode switch, source inspector, record fields |
-| PiP | The same parts at 11.5 pt: latest group, every failure of the current turn, request block, live line | Exact conversation height, arrival motion, attention edge |
-| Needs-you | Each item is the request block; queue order as a quiet count | Routing by exact request ID, keyboard next and previous |
+| Coordinator wall, worker tiles, group zoom | None (withdrawn 2026-11-28) | The whole production tile and frame: title bar, status, controls, type, provider colours, group nesting, the attention edge |
+| Focused worker | None (withdrawn 2026-11-28) | The whole production console, with its mode switch, source inspector and record fields |
+| PiP | None (withdrawn 2026-11-28) | The whole production PiP: type, exact conversation height, arrival motion, attention edge |
+| Needs-you | The list and the Review detail round a request; queue order as a quiet count. A console shown in the review keeps its production look | Routing by exact request ID, keyboard next and previous |
 | Setup, Hosts, Harnesses | Forms as labelled lines without band boxes; one primary button per page; install and sign-in output in a terminal well | Field boxes, the secret field, state labels, confirm wells |
 | Network and Teams pages | As the tables and page header above; board cards get 8 pt corners and keep the 2 pt state rule | Badges, claims, holder cues, inline confirms |
 | Tray | Last, and the type change only. It keeps its grid | Everything else |
@@ -847,17 +855,17 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 
 **Not copied.** Anthropic's typeface, the Claude mark, their spinner glyph and their window layout. Orange is not a brand accent: `harness.claude` stays as the Claude harness's identity only. The target is the reading quality, drawn with the system face and this app's inks.
 
-**Console mode and Terminal mode.** Console mode's rendering does not change. In Terminal mode the provider's output does not change and cannot: the TUI's layout, boxes, glyphs, wording and 24-bit colours are the provider's, so the well cannot be re-laid out or made to read like a conversation. This approval does cover the Terminal well and its frame: mono 12.5, more padding, the `quiet` `well` ground and default ink, the title bar and status line, and the 16 ANSI colours matched to the theme. Two things are unverified in the pinned SwiftTerm: setting the ANSI palette, and setting line height. Check both in step 5; drop whichever is unsupported.
+**Console mode and Terminal mode.** Console mode's rendering does not change. In Terminal mode the provider's output does not change and cannot: the TUI's layout, boxes, glyphs, wording and 24-bit colours are the provider's, so the well cannot be re-laid out or made to read like a conversation. The Terminal well and its frame do not change either: size, padding, ground, default ink, title bar, status line and the ANSI colours stay as built. The 2026-11-26 approval covered restyling the well and its frame; that part is withdrawn, and with it the two SwiftTerm checks (setting the ANSI palette, setting line height).
 
-**The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles. `quiet` changes the frame round it: the tile, the 760 pt column, the ground. Open question, to settle before step 4: Pretty says `body` (13 pt) and "no new colours", while `quiet` proposes a 14 pt transcript on a lifted ground. Until the user decides, build Pretty at 13 pt with its own inks, and check those inks on `#1D1E23`.
+**The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles, its `PrettyMetrics` sizes and "no new colours". `quiet` does not change the frame round it. The earlier open question, a 14 pt transcript on a lifted ground, is closed: it is not built.
 
-**Rollout.** Each step compares captures with the demo images, and Console and Black glass must come out unchanged.
+**Rollout.** Each step compares captures with the demo images. Console and Black glass must come out unchanged, and so must every agent console with `quiet` chosen.
 
 1. Add the third `ThemeID` with the values above. Add `tertiary` and the lamp-with-body-type status mark to all three themes. Find any view that branches on a theme. No view changes. Check: `ThemeTests`.
 2. Main-window frame: mode rail, sidebar, page header, tabs.
 3. Data tables, board, claims, Hosts, Harnesses, setup forms.
-4. Wall tile, focused worker frame, PiP, Needs-you, together with the Pretty transcript work. Check against the approved wall and PiP screenshots.
-5. Terminal well: size, padding, ground, ANSI colours if supported. Check by reading a real Claude Code and Codex TUI in it.
+4. Needs-you and the other Review details. The Pretty transcript work lands alongside in its existing styling. Check that the wall, group zoom, focused worker and PiP with `quiet` chosen match their production captures and the approved wall and PiP screenshots.
+5. Withdrawn (was the Terminal well restyle). Check instead that a real Claude Code and Codex TUI in the well look as they do today with `quiet` chosen.
 6. Tray: the type change only.
 7. The user decides the default theme. Update this document to describe it and keep Console selectable.
 
