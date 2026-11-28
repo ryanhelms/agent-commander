@@ -19,6 +19,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Fixed
 
+- Commander starts when a project grants a tool that this build no longer supplies. The grant takes effect again when its tool version returns. If the service still exits during startup, `agentctl start` reports the failure.
 - The Pretty transcript keeps the lines an agent wrote. A reply printed as separate lines is no longer run together into one paragraph, and a paragraph's indented lines keep their indentation. Headings, lists, tables, links and code blocks read as before.
 - An opened file read keeps the file's blank lines at its end, and ends a line only at a line feed. Line numbers are taken off only for Claude Code's Read, so another tool's file that starts each line with a number and a tab is shown whole.
 - Prevent a spurious command-publication error after a managed Codex turn completes.
