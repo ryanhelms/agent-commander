@@ -326,25 +326,58 @@ struct ResultWell: View {
         }
     }
 
-    /// A file read as numbered lines (`N⇥text` or `N→text`), or nil when the text is not one.
-    static func numbered(_ text: String) -> [Line]? {
-        let rows = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        guard !rows.isEmpty else { return nil }
+    /// The rows of a file's text. A row ends only at a line feed, alone or after a carriage
+    /// return: any other character, a form feed or a Unicode line separator included, is part of
+    /// its line.
+    nonisolated static func fileRows(_ text: String) -> [Substring] {
+        text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+    }
+
+    /// A read tool's text as the numbered lines its provider sends (`N⇥text` or `N→text`), or
+    /// nil when the text is not that. This is the Text file renderer's one wrapper: every row
+    /// must carry a number, and the numbers must count up by one, so text that breaks the
+    /// provider's numbering anywhere is drawn whole, as written. Everything after the separator
+    /// is the line, exactly. A number too large to count, or cut text, is not numbering.
+    nonisolated static func numbered(_ text: String) -> [Line]? {
         var lines: [Line] = []
-        for row in rows {
+        var previous: Int?
+        for row in fileRows(text) {
             let trimmed = row.drop { $0 == " " }
-            let digits = trimmed.prefix { $0.isNumber }
+            let digits = trimmed.prefix { $0.isASCII && $0.isNumber }
             let rest = trimmed.dropFirst(digits.count)
-            guard !digits.isEmpty, let separator = rest.first, separator == "\t" || separator == "→" else {
+            // Compared by subtraction from the later number, which cannot overflow.
+            guard let number = Int(digits), let separator = rest.first, separator == "\t" || separator == "→",
+                  previous.map({ number > $0 && number - 1 == $0 }) ?? true else {
                 if row.isEmpty, !lines.isEmpty { continue }
                 return nil
             }
+            previous = number
             lines.append(Line(number: String(digits), text: String(rest.dropFirst())))
         }
-        return lines
+        return lines.isEmpty ? nil : lines
     }
 
-    static func plain(_ text: String, prompt: String? = nil) -> [Line] {
+    /// The tool whose results are numbered lines: Claude Code's `Read`, by its exact wire name.
+    /// Its result always carries the numbering, so taking it off never takes a file's own text.
+    /// No other read tool has that contract here, so no other tool's text is read as numbered.
+    nonisolated static let numberingTool = "Read"
+
+    /// The lines the Text file renderer draws for a read tool's result. `Read`'s numbering goes
+    /// to the gutter. Any other text is the file's own, drawn line for line: a code fence, JSON
+    /// or digits and a tab in it are never taken for a wrapper.
+    nonisolated static func fileLines(_ text: String, tool: String) -> [Line] {
+        (tool == numberingTool ? numbered(text) : nil) ?? fileLines(text)
+    }
+
+    /// A file's text with no numbering, one line per row. The final line feed ends the last line
+    /// and starts no empty one; every other blank line is a line of the file and is kept.
+    nonisolated static func fileLines(_ text: String) -> [Line] {
+        var rows = fileRows(text)
+        if rows.last?.isEmpty == true { rows.removeLast() }
+        return rows.map { Line(text: String($0)) }
+    }
+
+    nonisolated static func plain(_ text: String, prompt: String? = nil) -> [Line] {
         var rows = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { Line(text: String($0)) }
         while let last = rows.last, last.text.isEmpty { rows.removeLast() }
         if let prompt { rows.insert(Line(text: "$ " + prompt, isPrompt: true), at: 0) }
@@ -1021,8 +1054,8 @@ struct ActivityResultView: View {
 
     @ViewBuilder private var textFile: some View {
         let text = source.resultText ?? ""
-        let numbered = ResultWell.numbered(text)
-        let lines = numbered ?? ResultWell.plain(text)
+        let lines = ResultWell.fileLines(text, tool: source.name)
+        let numbered = lines.first?.number == nil ? nil : lines
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 5) {
                 if let path = subject(["file_path", "path", "filePath", "notebook_path", "target_file", "file"]) {

@@ -1305,11 +1305,14 @@ enum PrettyMarkdown {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false,
             interpretedSyntax: .full,
-            failurePolicy: .returnPartiallyParsedIfPossible
+            failurePolicy: .returnPartiallyParsedIfPossible,
+            // Says which source line a run came from, so a line's own indentation can be read.
+            appliesSourcePositionAttributes: true
         )
-        guard let attributed = try? AttributedString(markdown: source, options: options) else {
+        guard let parsed = try? AttributedString(markdown: source, options: options) else {
             return [PrettyBlock(id: 0, content: .text(AttributedString(source), headingLevel: nil))]
         }
+        let attributed = keepingSourceLines(parsed, source: source)
 
         var blocks: [PrettyBlock] = []
         var lastListItem: Int?
@@ -1431,6 +1434,50 @@ enum PrettyMarkdown {
 
     private static func padding(_ count: Int) -> [AttributedString] {
         Array(repeating: AttributedString(), count: max(0, count))
+    }
+
+    /// The parsed text with each line of the source on a line of its own. CommonMark calls a
+    /// line end inside a paragraph, list item or quotation a soft break, and Foundation's full
+    /// syntax turns it into one space, which runs an agent's separate lines together. Foundation
+    /// marks that space as its own run, so it is put back as a line break here, on the parsed
+    /// text: the source is never rewritten, and every other construct reads as it was parsed.
+    ///
+    /// A paragraph that stands in no list or quotation also keeps the indentation a later line
+    /// has beyond its first line, which CommonMark strips. Inside a list or quotation the leading
+    /// columns belong to the container, so no indentation is read there.
+    static func keepingSourceLines(_ parsed: AttributedString, source: String) -> AttributedString {
+        let runs = Array(parsed.runs)
+        guard runs.contains(where: { $0.inlinePresentationIntent?.contains(.softBreak) == true }) else { return parsed }
+        // A line ends where CommonMark ends one: a line feed, a carriage return, or the pair.
+        let lines = source.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" || $0 == "\r" }
+        func indentation(of run: AttributedString.Runs.Run) -> Substring? {
+            guard let line = run.markdownSourcePosition?.startLine, lines.indices.contains(line - 1) else { return nil }
+            return lines[line - 1].prefix { $0 == " " || $0 == "\t" }
+        }
+        var result = AttributedString()
+        var paragraph: (identity: Int, indentation: Int)?
+        for (index, run) in runs.enumerated() {
+            // The paragraph this run is in, when nothing contains that paragraph.
+            let components = run.presentationIntent?.components ?? []
+            let identity = components.count == 1 && components[0].kind == .paragraph ? components[0].identity : nil
+            if identity != paragraph?.identity {
+                paragraph = identity.flatMap { identity in indentation(of: run).map { (identity, $0.count) } }
+            }
+            guard let intent = run.inlinePresentationIntent, intent.contains(.softBreak) else {
+                result.append(parsed[run.range])
+                continue
+            }
+            var text = "\n"
+            if let paragraph, index + 1 < runs.count, let next = indentation(of: runs[index + 1]) {
+                text += next.dropFirst(paragraph.indentation)
+            }
+            // The break keeps its run's other attributes, so emphasis and a link run across it.
+            var attributes = run.attributes
+            let rest = intent.subtracting(.softBreak)
+            attributes.inlinePresentationIntent = rest.isEmpty ? nil : rest
+            result.append(AttributedString(text, attributes: attributes))
+        }
+        return result
     }
 }
 
