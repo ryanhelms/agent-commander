@@ -39,6 +39,11 @@ apply are all kept in the scratch file. Apply writes nothing: it only checks the
 A patch answers `{"applied": name}`. The report answers `{"saved": path}`, under `Result.md`, or
 under `Result.md.1a2b3c4d` when the folder already holds a `Result.md`.
 
+COMMANDER_NETWORK_FIXTURE_APPROVALS controls the outcome for approval ap-3 on s-fixture-home.
+The default, normal, lets the decision succeed. Choose expired to list an expired request,
+relay-error or unauthorized to refuse the decision and keep the row, or answered-elsewhere
+to remove the row when the decision is attempted. Use a fresh scratch state for each scenario.
+
 COMMANDER_NETWORK_FIXTURE_NOW fixes the clock every time here is measured from: seconds since
 1970. A headless picture sets it, with the same instant as the model's clock, so a countdown shows
 the same figure on every run. Without it the fixture reads the real clock.
@@ -822,12 +827,28 @@ def sharing(state, verb, request):
     if verb == "threads":
         return {"threads": thread_list(state, server)}
     if verb == "approvals":
-        return {"approvals": share(state, "approvals").get(server, [])}
+        rows = share(state, "approvals").get(server, [])
+        if server == "s-fixture-home" and os.environ.get("COMMANDER_NETWORK_FIXTURE_APPROVALS") == "expired":
+            rows = [dict(row, expires=now(-1)) if row["id"] == "ap-3" else row for row in rows]
+        return {"approvals": rows}
     if verb in ("approve", "deny"):
         rows = share(state, "approvals").setdefault(server, [])
         hit = [row for row in rows if row["id"] == request.get("id")]
         if not hit:
             raise ValueError("That request is no longer waiting.")
+        if server == "s-fixture-home" and hit[0]["id"] == "ap-3":
+            scenario = os.environ.get("COMMANDER_NETWORK_FIXTURE_APPROVALS")
+            if scenario == "answered-elsewhere":
+                rows.remove(hit[0])
+                save(state)
+                raise ValueError("That request was already answered.")
+            error = {
+                "expired": "That request has expired.",
+                "relay-error": "The relay could not record this decision. Try again.",
+                "unauthorized": "This account can no longer answer the request.",
+            }.get(scenario)
+            if error:
+                raise ValueError(error)
         rows.remove(hit[0])
         share(state, "audit").insert(0, {"request": hit[0]["id"], "peer": hit[0]["peer"], "resource": hit[0]["resource"],
                                          "action": hit[0]["action"], "started": now(), "ended": now(),
