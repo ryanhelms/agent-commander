@@ -323,9 +323,15 @@ struct NeedsYouList: View {
     @FocusState private var focusedRow: String?
     @AccessibilityFocusState private var spokenRow: String?
 
-    /// How long after a review closes focus is sent to its row, and once more if the first did not
-    /// hold: the row is still taking its full form, or the full view is still leaving.
-    static let returnDelays: [Duration] = [.milliseconds(90), .milliseconds(240)]
+    /// The return in progress, from the review closing until the row holds focus or the list gives up.
+    @State private var returning: NeedsYouRowReturn?
+
+    /// How long after a review closes focus is asked for its row, then how long after each request
+    /// its outcome is read back and, if the row does not hold focus, asked again. SwiftUI drops a
+    /// request without a word while the row is still taking its full form or the full view is
+    /// still leaving. Each outcome is read only after the SwiftUI update that carried its request,
+    /// so a busy main thread cannot use the requests up before SwiftUI has seen one.
+    static let returnDelays: [Duration] = [.milliseconds(90), .milliseconds(240), .milliseconds(480), .milliseconds(960)]
 
     var body: some View {
         if items.isEmpty {
@@ -346,18 +352,51 @@ struct NeedsYouList: View {
             .themePanel()
             .animation(theme.motion.animation(theme.motion.standard), value: items.map(\.id))
             .onChange(of: returnTo) { _, target in
-                guard let target else { return }
+                // The same row when it is still listed, otherwise the first row.
+                guard let target, let row = items.contains(where: { $0.id == target.id }) ? target.id : items.first?.id else {
+                    returning = nil
+                    return
+                }
+                let first = NeedsYouRowReturn(row: row, token: target.token)
+                returning = first
                 Task { @MainActor in
-                    for delay in Self.returnDelays {
-                        try? await Task.sleep(for: delay)
-                        guard let row = items.contains(where: { $0.id == target.id }) ? target.id : items.first?.id else { return }
-                        if focusedRow == row { break }
-                        focusedRow = row
-                    }
-                    spokenRow = focusedRow
+                    try? await Task.sleep(for: Self.returnDelays[0])
+                    if returning == first { askForFocus(first) }
                 }
             }
+            // This runs in the SwiftUI update that carried a request, so what is read back after
+            // it is SwiftUI's answer to that request and never the request itself.
+            .onChange(of: returning) { _, asked in
+                guard let asked, asked.askedAt != nil else { return }
+                guard asked.attempt + 1 < Self.returnDelays.count else {
+                    returning = nil
+                    return
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(for: Self.returnDelays[asked.attempt + 1])
+                    guard returning == asked else { return }
+                    let next = asked.next(focused: focusedRow, listed: items.map(\.id), lastPress: NeedsYouRowReturn.lastPress())
+                    returning = next
+                    if let next { askForFocus(next) }
+                }
+            }
+            // A request that opens ends the return: focus is not pulled back to a row from a review.
+            .onChange(of: selectedID) { _, open in
+                if open != nil { returning = nil }
+            }
         }
+    }
+
+    /// Asks for keyboard and VoiceOver focus on the return's row, unless the person has put the
+    /// keyboard on another row by now.
+    private func askForFocus(_ next: NeedsYouRowReturn) {
+        guard focusedRow == nil || focusedRow == next.row else {
+            returning = nil
+            return
+        }
+        returning = next.asked(at: ProcessInfo.processInfo.systemUptime)
+        focusedRow = next.row
+        spokenRow = next.row
     }
 
     @ViewBuilder private func row(_ item: NeedsYouItem) -> some View {
@@ -401,6 +440,16 @@ struct NeedsYouList: View {
             draft = ""
             replyingID = item.id
         }
+    }
+}
+
+extension NeedsYouRowReturn {
+    /// When the app last received a key or mouse press, in system uptime: AppKit's word on whether
+    /// the person has acted since focus was asked for. A release or a movement is not a press.
+    @MainActor static func lastPress() -> TimeInterval? {
+        guard let event = NSApp?.currentEvent,
+              [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) else { return nil }
+        return event.timestamp
     }
 }
 

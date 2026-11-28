@@ -246,6 +246,36 @@ struct NeedsYouReviewState: Equatable, Sendable {
     }
 }
 
+/// Keyboard focus on its way back to a row after its review closed. The list asks SwiftUI for
+/// focus on the row, reads the outcome back, and asks again while the row does not hold it:
+/// SwiftUI drops a request without a word while the row is still taking its full form or the full
+/// view is still leaving.
+struct NeedsYouRowReturn: Equatable, Sendable {
+    let row: String
+    /// The `NeedsYouReviewState.Return` this belongs to.
+    let token: Int
+    /// How many requests the row did not take.
+    var attempt = 0
+    /// When this request was made, in system uptime. Nil until it is made.
+    var askedAt: TimeInterval?
+
+    func asked(at time: TimeInterval) -> NeedsYouRowReturn {
+        var next = self
+        next.askedAt = time
+        return next
+    }
+
+    /// The request to make after this one's outcome is read back, or nil when the return has
+    /// ended: the row holds focus, the person moved the keyboard, or the row left the list.
+    /// `focused` is the row that holds keyboard focus. `lastPress` is the system uptime of the
+    /// last key or mouse press the app received, nil when there was none: a press since the
+    /// request means the person put the keyboard where it is, and it is left there.
+    func next(focused: String?, listed: [String], lastPress: TimeInterval?) -> NeedsYouRowReturn? {
+        guard let askedAt, focused == nil, listed.contains(row), (lastPress ?? 0) <= askedAt else { return nil }
+        return NeedsYouRowReturn(row: row, token: token, attempt: attempt + 1)
+    }
+}
+
 /// Whether the review fits beside the list.
 enum NeedsYouReviewLayout {
     /// The list's column while a review is beside it: its rows condense to a title and an origin.
