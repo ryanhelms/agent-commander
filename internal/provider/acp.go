@@ -592,6 +592,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 	var text strings.Builder
 	var textTimer *time.Timer
 	var textDeadline <-chan time.Time
+	activeTools := make(map[string]string)
 	firstText := true
 	flushText := func() {
 		if text.Len() > 0 {
@@ -702,21 +703,14 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 				flushText()
 				event := consoleTool(e.GetTool())
 				wire := source.takeWire(e.Cursor)
-				if event.Kind == "tool_call" {
-					if wire.toolCallID == event.ToolID {
-						event.CommanderInput = wire.commanderInput
-					}
-					if event.CommanderInput == "" {
-						event.CommanderInput = commanderInputFromACP(e, event.Name)
-					}
-				}
 				event.ACP = sourceReference(wire.Activity, portableRef)
 				s.line(previewText(event.TerminalText()))
 				values := wire.detail
-				if values == nil || values.Key != e.GetTool().GetCallId() {
+				if values == nil || values.Key != event.ToolID {
 					values = observedToolDetail(e)
 				}
 				projectACPToolName(&event, values)
+				projectACPToolInput(&event, values, activeTools)
 				if event.Kind == "tool_result" {
 					if values == nil {
 						values = &service.ToolDetail{Kind: "tool"}

@@ -305,41 +305,59 @@ func TestACPIdleContentUsesSpeakerAndScopedMedia(t *testing.T) {
 	}
 }
 
-func TestCommanderInputIsScopedAndKeepsOnlyTheRequestID(t *testing.T) {
+func TestCommanderInputStaysScopedToTheActiveACPTool(t *testing.T) {
 	const id = "q-0123456789abcdef0123456789abcdef"
-	const raw = `{"sessionId":"s","update":{"sessionUpdate":"tool_call","toolCallId":"poll","rawInput":{"request_id":"` + id + `","other":"private original field"}}}`
-	obs := &model.Observation{
-		Session:      &model.SessionRef{SessionId: "s"},
-		SourceRecord: &model.Extension{Type: runtime.ACPUpdateParamsSource, Data: []byte(raw)},
-		Event:        &model.Observation_Tool{Tool: &model.ToolActivity{CallId: "poll", Name: "mcp__commander__commander_wait"}},
+	const update = `{"sessionUpdate":"tool_call_update","toolCallId":"poll","rawInput":{"request_id":"` + id + `","other":"private original field"}}`
+	const want = `{"request_id":"` + id + `"}`
+	call := consoleTool(&model.ToolActivity{CallId: "poll", Name: "commander: commander_wait", Phase: "pending"})
+	active := make(map[string]string)
+	projectACPToolInput(&call, nil, active)
+	if call.Kind != "tool_call" || call.CommanderInput != "" {
+		t.Fatalf("unexpected initial activity: %+v", call)
 	}
-	if got := commanderInputFromACP(obs, obs.GetTool().Name); got != `{"request_id":"`+id+`"}` {
-		t.Fatalf("expected only the scoped request ID, got %s", got)
-	}
-	if got := commanderInputFromACP(obs, "mcp__other__commander_wait"); got != "" {
-		t.Fatalf("non-Commander record contributed correlation: %s", got)
-	}
-	obs.Session.SessionId = "other"
-	if got := commanderInputFromACP(obs, obs.GetTool().Name); got != "" {
-		t.Fatalf("record from another session contributed correlation: %s", got)
-	}
-}
 
-func TestCommanderInputIsLinkedFromTheNativeACPWire(t *testing.T) {
-	const id = "q-0123456789abcdef0123456789abcdef"
-	const raw = `{"sessionUpdate":"tool_call","toolCallId":"poll","title":"mcp__commander__commander_wait","rawInput":{"request_id":"` + id + `","other":"private original field"}}`
 	p := newACPSourcePublisher()
 	p.capture(runtime.ACPUpdate{Session: &model.SessionRef{HarnessInstance: "fixture", SessionId: "s"},
-		TurnID: "t", Cursor: "cursor", Body: json.RawMessage(raw)})
+		TurnID: "t", Cursor: "cursor", Body: json.RawMessage(update)})
 	wire := p.takeWire("cursor")
-	if wire.Activity == nil || wire.toolCallID != "poll" || wire.commanderInput != `{"request_id":"`+id+`"}` {
-		t.Fatalf("wire correlation was not retained: %+v", wire)
-	}
-	if wire.detail == nil || wire.detail.Key != "poll" || !strings.Contains(wire.detail.Input, "private original field") {
-		t.Fatalf("wire values were not kept for the local app: %+v", wire.detail)
+	if wire.Activity == nil || wire.detail == nil || !strings.Contains(wire.detail.Input, "private original field") {
+		t.Fatalf("wire values were not retained for local detail: %+v", wire)
 	}
 	if p.takeWire("cursor").Activity != nil {
 		t.Fatal("wire reference was consumed twice")
+	}
+
+	obs := &model.Observation{
+		Session:      &model.SessionRef{SessionId: "s"},
+		SourceRecord: &model.Extension{Type: runtime.ACPUpdateParamsSource, Data: []byte(`{"sessionId":"s","update":` + update + `}`)},
+		Event:        &model.Observation_Tool{Tool: &model.ToolActivity{CallId: "poll"}},
+	}
+	for _, detail := range []*service.ToolDetail{wire.detail, observedToolDetail(obs)} {
+		event := consoleTool(obs.GetTool())
+		projectACPToolInput(&event, detail, active)
+		if event.Kind != "tool_update" || event.Name != call.Name || event.CommanderInput != want {
+			t.Fatalf("untitled update did not project only its active request ID: %+v", event)
+		}
+	}
+
+	unrelatedCall := consoleTool(&model.ToolActivity{CallId: "other", Name: "mcp__other__commander_wait", Phase: "pending"})
+	projectACPToolInput(&unrelatedCall, nil, active)
+	wrongTool := consoleTool(&model.ToolActivity{CallId: "other"})
+	projectACPToolInput(&wrongTool, wire.detail, active)
+	if wrongTool.CommanderInput != "" {
+		t.Fatal("another call contributed its input")
+	}
+	obs.Session.SessionId = "other"
+	if observedToolDetail(obs) != nil {
+		t.Fatal("a record bound to another session contributed tool detail")
+	}
+
+	result := consoleTool(&model.ToolActivity{CallId: "poll", Phase: "completed"})
+	projectACPToolInput(&result, nil, active)
+	late := consoleTool(obs.GetTool())
+	projectACPToolInput(&late, wire.detail, active)
+	if late.CommanderInput != "" {
+		t.Fatal("a closed call contributed its input")
 	}
 }
 

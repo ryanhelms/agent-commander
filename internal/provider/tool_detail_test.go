@@ -23,10 +23,10 @@ func collectScreen(t *testing.T, run func(*screen)) outputBatch {
 	return all
 }
 
-func TestClaudeStreamKeepsDetailsBesideAnUnchangedConsole(t *testing.T) {
+func TestClaudeStreamKeepsStatusCallAndDetails(t *testing.T) {
 	stream := strings.Join([]string{
 		`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"look first"},{"type":"tool_use","id":"s1","name":"mcp__commander__commander_status","input":{"wait_seconds":30}},{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls","description":"List files"}}]}}`,
-		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"a.go"}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"s1","content":"status unavailable","is_error":true},{"type":"tool_result","tool_use_id":"b1","content":"a.go"}]}}`,
 		`{"type":"result","subtype":"success","result":""}`,
 	}, "\n")
 	got := collectScreen(t, func(s *screen) {
@@ -34,17 +34,20 @@ func TestClaudeStreamKeepsDetailsBesideAnUnchangedConsole(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if len(got.Events) != 2 || got.Events[0].Kind != "tool_call" || got.Events[1].Kind != "tool_result" {
-		t.Fatalf("console changed: %+v", got.Events)
+	if len(got.Events) != 4 || got.Events[0].Kind != "tool_call" || got.Events[0].ToolID != "s1" ||
+		got.Events[0].Name != "commander_status" || got.Events[2].Kind != "tool_result" ||
+		got.Events[2].ToolID != "s1" || got.Events[2].Phase != "failed" {
+		t.Fatalf("status call and result were not paired: %+v", got.Events)
 	}
 	byName := map[string]service.ToolDetail{}
-	var thought, result service.ToolDetail
+	results := map[string]service.ToolDetail{}
+	var thought service.ToolDetail
 	for _, d := range got.Details {
 		switch {
 		case d.Kind == "thought":
 			thought = d
 		case d.Result != "":
-			result = d
+			results[d.Key] = d
 		default:
 			byName[d.Name] = d
 		}
@@ -52,14 +55,18 @@ func TestClaudeStreamKeepsDetailsBesideAnUnchangedConsole(t *testing.T) {
 	if thought.Result != "look first" || thought.StartedAt != "" || *thought.Event != -1 {
 		t.Fatalf("thought: %+v", thought)
 	}
-	if status := byName["commander_status"]; status.Key != "s1" || status.Input != `{"wait_seconds":30}` {
+	if status := byName["commander_status"]; status.Key != "s1" || status.Input != `{"wait_seconds":30}` ||
+		status.StartedAt == "" || *status.Event != 0 {
 		t.Fatalf("status call: %+v", status)
+	}
+	if result := results["s1"]; result.Result != "status unavailable" || result.EndedAt == "" || *result.Event != 1 {
+		t.Fatalf("status result: %+v", result)
 	}
 	if bash := byName["Bash"]; !strings.Contains(bash.Input, `"description":"List files"`) || bash.StartedAt == "" || *bash.Event != 0 {
 		t.Fatalf("shell call: %+v", bash)
 	}
-	if result.Key != "b1" || result.Result != "a.go" || result.EndedAt == "" || *result.Event != 1 {
-		t.Fatalf("result: %+v", result)
+	if result := results["b1"]; result.Result != "a.go" || result.EndedAt == "" || *result.Event != 2 {
+		t.Fatalf("shell result: %+v", result)
 	}
 }
 

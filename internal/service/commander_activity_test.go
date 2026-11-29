@@ -119,8 +119,9 @@ func TestCommanderCorrelationUsesOriginalInputDuringProgress(t *testing.T) {
 }
 
 func TestRunningCommanderPollCanUseScopedIDWithoutVisibleArguments(t *testing.T) {
-	event := ConsoleEvent{Sequence: 1, Kind: "tool_call", ToolID: "poll", Name: "commander_wait", Text: "other",
-		CommanderInput: `{"request_id":"` + activityQID + `"}`}
+	const title = "commander: commander_wait"
+	event := ConsoleEvent{Sequence: 1, Kind: "tool_call", ToolID: "poll", Name: title, Text: "other",
+		CommanderInput: CommanderToolInput(title, json.RawMessage(`{"request_id":"`+activityQID+`","timeout_seconds":45}`))}
 	messages := aguiMessages("worker", []ConsoleEvent{event})
 	var args struct {
 		Detail    string

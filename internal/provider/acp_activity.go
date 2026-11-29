@@ -394,30 +394,27 @@ func itemPlanDetail(update *acpprocessor.Update) *service.ToolDetail {
 	return &service.ToolDetail{Kind: "plan", Plan: raw.Plan.Entries}
 }
 
-// The SDK's readable preview can omit rawInput. Retain the one safe ID needed
-// to link an in-flight Commander call while its MCP result is still pending.
-func commanderInputFromACP(obs *model.Observation, name string) string {
-	if !strings.Contains(name, "commander_") {
-		return ""
+// Claude can send a title in tool_call and the request ID later in an untitled
+// tool_call_update. Only use arguments from the same active call.
+func projectACPToolInput(event *service.ConsoleEvent, detail *service.ToolDetail, activeTools map[string]string) {
+	if event.ToolID == "" {
+		return
 	}
-	ext := paramsSource(obs)
-	if ext.GetType() != runtime.ACPUpdateParamsSource {
-		return ""
+	switch event.Kind {
+	case "tool_result":
+		delete(activeTools, event.ToolID)
+	case "tool_call", "tool_update":
+		if event.Name != "" {
+			activeTools[event.ToolID] = event.Name
+		}
+		if detail != nil && detail.Key == event.ToolID && detail.Input != "" {
+			name := activeTools[event.ToolID]
+			if input := service.CommanderToolInput(name, json.RawMessage(detail.Input)); input != "" {
+				// The output endpoint validates the scoped input against the tool name.
+				event.Name, event.CommanderInput = name, input
+			}
+		}
 	}
-	inner, err := acpprocessor.ScopedUpdate(ext.Data, obs.GetSession().GetSessionId())
-	if err != nil {
-		return ""
-	}
-	var update struct {
-		SessionUpdate string
-		ToolCallID    string
-		RawInput      json.RawMessage
-	}
-	if json.Unmarshal(inner, &update) != nil || (update.SessionUpdate != "tool_call" && update.SessionUpdate != "tool_call_update") ||
-		update.ToolCallID == "" || update.ToolCallID != obs.GetTool().GetCallId() {
-		return ""
-	}
-	return service.CommanderToolInput(name, update.RawInput)
 }
 
 func idleSourcedEvent(obs *model.Observation, ref *acpprocessor.Activity) service.ConsoleEvent {
