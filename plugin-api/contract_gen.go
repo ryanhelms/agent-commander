@@ -1,0 +1,524 @@
+// Code generated from plugin-api/*.schema.json by `make generate`. DO NOT EDIT.
+
+package pluginapi
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+)
+
+// ManifestV1: Mirrors internal/plugins/manifest.go. The host keeps reading it.
+type ManifestV1 struct {
+	Command        []string              `json:"command"`
+	Contributes    ManifestV1Contributes `json:"contributes"`
+	Description    string                `json:"description,omitempty"`
+	EnvAllow       []string              `json:"env_allow,omitempty"`
+	ID             string                `json:"id"`
+	Name           string                `json:"name"`
+	Schema         int                   `json:"schema"`
+	SettingsSchema json.RawMessage       `json:"settings_schema,omitempty"`
+	Version        string                `json:"version"`
+}
+
+type ManifestV1Contributes struct {
+	Tools []Tool `json:"tools"`
+}
+
+type ManifestV2 struct {
+	API             string                      `json:"api"`
+	Capabilities    *ManifestV2Capabilities     `json:"capabilities,omitempty"`
+	Contributes     *ManifestV2Contributes      `json:"contributes,omitempty"`
+	Description     string                      `json:"description,omitempty"`
+	ExtensionPoints []ManifestV2ExtensionPoints `json:"extension_points,omitempty"`
+	ID              string                      `json:"id"`
+	Name            string                      `json:"name"`
+	Requires        *ManifestV2Requires         `json:"requires,omitempty"`
+	Runtime         *ManifestV2Runtime          `json:"runtime,omitempty"`
+	Schema          int                         `json:"schema"`
+	SettingsSchema  json.RawMessage             `json:"settings_schema,omitempty"`
+	Version         string                      `json:"version"`
+}
+
+// ManifestV2Capabilities: Shown for consent at install.
+type ManifestV2Capabilities struct {
+	Events  []string                   `json:"events,omitempty"`
+	Network []string                   `json:"network,omitempty"`
+	UI      []ManifestV2CapabilitiesUI `json:"ui,omitempty"`
+}
+
+type ManifestV2CapabilitiesUI string
+
+const (
+	ManifestV2CapabilitiesUIPage  ManifestV2CapabilitiesUI = "page"
+	ManifestV2CapabilitiesUIPanel ManifestV2CapabilitiesUI = "panel"
+)
+
+// ManifestV2Contributes: Kernel points by name. Any other dotted key is a plugin-defined point, which the host validates against its owner's schema.
+type ManifestV2Contributes struct {
+	Commands      []Command      `json:"commands,omitempty"`
+	Events        []Event        `json:"events,omitempty"`
+	Layouts       []Layout       `json:"layouts,omitempty"`
+	NavGroups     []NavGroup     `json:"nav.groups,omitempty"`
+	NavModes      []NavMode      `json:"nav.modes,omitempty"`
+	NavPlaces     []NavPlace     `json:"nav.places,omitempty"`
+	Pages         []Page         `json:"pages,omitempty"`
+	Routes        []Route        `json:"routes,omitempty"`
+	StateSections []StateSection `json:"state.sections,omitempty"`
+	Themes        []Theme        `json:"themes,omitempty"`
+	Tools         []Tool         `json:"tools,omitempty"`
+	// Extensions holds the plugin-defined points, by point ID.
+	Extensions map[string][]json.RawMessage `json:"-"`
+}
+
+var manifestV2ContributesKeys = []string{"commands", "events", "layouts", "nav.groups", "nav.modes", "nav.places", "pages", "routes", "state.sections", "themes", "tools"}
+
+// UnmarshalJSON keeps every key the contract does not name in Extensions.
+func (v *ManifestV2Contributes) UnmarshalJSON(raw []byte) error {
+	type known ManifestV2Contributes
+	var out known
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return err
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return err
+	}
+	for _, key := range slices.Sorted(maps.Keys(all)) {
+		if slices.Contains(manifestV2ContributesKeys, key) {
+			continue
+		}
+		var entries []json.RawMessage
+		if err := json.Unmarshal(all[key], &entries); err != nil {
+			return err
+		}
+		if out.Extensions == nil {
+			out.Extensions = map[string][]json.RawMessage{}
+		}
+		out.Extensions[key] = entries
+	}
+	*v = ManifestV2Contributes(out)
+	return nil
+}
+
+// MarshalJSON writes Extensions back beside the named keys.
+func (v ManifestV2Contributes) MarshalJSON() ([]byte, error) {
+	type known ManifestV2Contributes
+	raw, err := json.Marshal(known(v))
+	if err != nil || len(v.Extensions) == 0 {
+		return raw, err
+	}
+	all := map[string]any{}
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, err
+	}
+	for key, entries := range v.Extensions {
+		if !slices.Contains(manifestV2ContributesKeys, key) {
+			all[key] = entries
+		}
+	}
+	return json.Marshal(all)
+}
+
+type ManifestV2ExtensionPoints struct {
+	ID      string          `json:"id"`
+	Schema  json.RawMessage `json:"schema"`
+	Version int             `json:"version"`
+}
+
+type ManifestV2Requires struct {
+	Plugins map[string]string `json:"plugins,omitempty"`
+}
+
+// ManifestV2Runtime: Absent for a plugin with no process.
+type ManifestV2Runtime struct {
+	Command  []string `json:"command"`
+	EnvAllow []string `json:"env_allow,omitempty"`
+}
+
+// NavMode: One entry of contributes["nav.modes"].
+type NavMode struct {
+	ID       string `json:"id"`
+	Order    *int   `json:"order,omitempty"`
+	Symbol   string `json:"symbol"`
+	Title    string `json:"title"`
+	Trailing bool   `json:"trailing,omitempty"`
+}
+
+// NavGroup: One entry of contributes["nav.groups"].
+type NavGroup struct {
+	Collapsible bool   `json:"collapsible,omitempty"`
+	ID          string `json:"id"`
+	Mode        string `json:"mode"`
+	Order       *int   `json:"order,omitempty"`
+	Title       string `json:"title"`
+}
+
+// NavPlace: One entry of contributes["nav.places"].
+type NavPlace struct {
+	Count  *NavPlaceCount  `json:"count,omitempty"`
+	Detail bool            `json:"detail,omitempty"`
+	Group  string          `json:"group,omitempty"`
+	ID     string          `json:"id"`
+	Mark   json.RawMessage `json:"mark"`
+	Order  *int            `json:"order,omitempty"`
+	Page   string          `json:"page"`
+	Title  string          `json:"title"`
+}
+
+// NavPlaceCount: A data source that supplies the count and its hot state.
+type NavPlaceCount struct {
+	Noun   string `json:"noun,omitempty"`
+	Source string `json:"source"`
+}
+
+// Page: One entry of contributes["pages"]. The declarative page vocabulary is a later schema (plan item 3.1).
+type Page struct {
+	Entry  string   `json:"entry,omitempty"`
+	ID     string   `json:"id"`
+	Kind   PageKind `json:"kind"`
+	Source string   `json:"source,omitempty"`
+	Title  string   `json:"title"`
+	View   string   `json:"view,omitempty"`
+}
+
+type PageKind string
+
+const (
+	PageKindNative      PageKind = "native"
+	PageKindDeclarative PageKind = "declarative"
+	PageKindPanel       PageKind = "panel"
+)
+
+// Theme: One entry of contributes["themes"].
+type Theme struct {
+	File  string `json:"file"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// ThemeTokens: The roles of design/system/tokens.json themes, including the Increase Contrast and Reduce Transparency roles. A theme that misses a role is refused.
+type ThemeTokens struct {
+	Color    ThemeTokensColor    `json:"color"`
+	Contrast ThemeTokensContrast `json:"contrast"`
+	Line     ThemeTokensLine     `json:"line"`
+	Material ThemeTokensMaterial `json:"material"`
+	Motion   ThemeTokensMotion   `json:"motion"`
+	Name     string              `json:"name"`
+	PageType ThemeTokensPageType `json:"pageType"`
+	Radius   ThemeTokensRadius   `json:"radius"`
+	Source   string              `json:"source,omitempty"`
+	Space    ThemeTokensSpace    `json:"space"`
+	Style    ThemeTokensStyle    `json:"style"`
+	Surface  ThemeTokensSurface  `json:"surface"`
+	Type     ThemeTokensType     `json:"type"`
+	Wall     ThemeTokensWall     `json:"wall"`
+}
+
+type ThemeTokensColor struct {
+	Attention  string `json:"attention"`
+	Border     string `json:"border"`
+	Failure    string `json:"failure"`
+	Focus      string `json:"focus"`
+	Foreground string `json:"foreground"`
+	Hair       string `json:"hair"`
+	Live       string `json:"live"`
+	OnAccent   string `json:"onAccent"`
+	Panel      string `json:"panel"`
+	Secondary  string `json:"secondary"`
+	Selection  string `json:"selection"`
+	Well       string `json:"well"`
+	Window     string `json:"window"`
+	Working    string `json:"working"`
+}
+
+type ThemeTokensContrast struct {
+	StrongBorder    string `json:"strongBorder"`
+	StrongSecondary string `json:"strongSecondary"`
+}
+
+type ThemeTokensLine struct {
+	FocusedField   float64 `json:"focusedField"`
+	Hairline       float64 `json:"hairline"`
+	SelectedMarker float64 `json:"selectedMarker"`
+}
+
+type ThemeTokensMaterial struct {
+	CanvasFill       json.RawMessage           `json:"canvasFill"`
+	OpaqueCanvasFill json.RawMessage           `json:"opaqueCanvasFill"`
+	Window           ThemeTokensMaterialWindow `json:"window"`
+	WindowFill       json.RawMessage           `json:"windowFill"`
+}
+
+type ThemeTokensMaterialWindow string
+
+const (
+	ThemeTokensMaterialWindowGlass  ThemeTokensMaterialWindow = "glass"
+	ThemeTokensMaterialWindowOpaque ThemeTokensMaterialWindow = "opaque"
+)
+
+type ThemeTokensMotion struct {
+	Curve    ThemeTokensMotionCurve `json:"curve"`
+	Fast     float64                `json:"fast"`
+	Pulse    float64                `json:"pulse"`
+	Slow     float64                `json:"slow"`
+	Standard float64                `json:"standard"`
+	Travel   float64                `json:"travel"`
+}
+
+type ThemeTokensMotionCurve string
+
+const (
+	ThemeTokensMotionCurveEaseOut   ThemeTokensMotionCurve = "easeOut"
+	ThemeTokensMotionCurveEaseInOut ThemeTokensMotionCurve = "easeInOut"
+)
+
+type ThemeTokensPageType struct {
+	Control      json.RawMessage `json:"control"`
+	DetailTitle  json.RawMessage `json:"detailTitle"`
+	GroupTitle   json.RawMessage `json:"groupTitle"`
+	Meta         json.RawMessage `json:"meta"`
+	PageTitle    json.RawMessage `json:"pageTitle"`
+	SectionTitle json.RawMessage `json:"sectionTitle"`
+}
+
+type ThemeTokensRadius struct {
+	Chip    float64 `json:"chip"`
+	Control float64 `json:"control"`
+	Tile    float64 `json:"tile"`
+}
+
+type ThemeTokensSpace struct {
+	BandBottom         float64 `json:"bandBottom"`
+	BandTop            float64 `json:"bandTop"`
+	ChipHeightMax      float64 `json:"chipHeightMax"`
+	ChipHeightMin      float64 `json:"chipHeightMin"`
+	ControlHeight      float64 `json:"controlHeight"`
+	ControlHeightLarge float64 `json:"controlHeightLarge"`
+	FieldHeight        float64 `json:"fieldHeight"`
+	PageInset          float64 `json:"pageInset"`
+	RowHeight          float64 `json:"rowHeight"`
+	RowIcon            float64 `json:"rowIcon"`
+	SectionGap         float64 `json:"sectionGap"`
+	SectionInset       float64 `json:"sectionInset"`
+	TabHeight          float64 `json:"tabHeight"`
+}
+
+type ThemeTokensStyle struct {
+	ButtonShape ThemeTokensStyleButtonShape `json:"buttonShape"`
+	StatusMark  ThemeTokensStyleStatusMark  `json:"statusMark"`
+	SwitchShape ThemeTokensStyleSwitchShape `json:"switchShape"`
+}
+
+type ThemeTokensStyleButtonShape string
+
+const (
+	ThemeTokensStyleButtonShapeCapsule   ThemeTokensStyleButtonShape = "capsule"
+	ThemeTokensStyleButtonShapeRectangle ThemeTokensStyleButtonShape = "rectangle"
+)
+
+type ThemeTokensStyleStatusMark string
+
+const (
+	ThemeTokensStyleStatusMarkDot  ThemeTokensStyleStatusMark = "dot"
+	ThemeTokensStyleStatusMarkLamp ThemeTokensStyleStatusMark = "lamp"
+)
+
+type ThemeTokensStyleSwitchShape string
+
+const (
+	ThemeTokensStyleSwitchShapeNative ThemeTokensStyleSwitchShape = "native"
+	ThemeTokensStyleSwitchShapeSquare ThemeTokensStyleSwitchShape = "square"
+)
+
+type ThemeTokensSurface struct {
+	AttentionEdge  string          `json:"attentionEdge"`
+	AttentionFill  json.RawMessage `json:"attentionFill"`
+	ChipFill       json.RawMessage `json:"chipFill"`
+	ControlEdge    string          `json:"controlEdge"`
+	ControlFill    json.RawMessage `json:"controlFill"`
+	ControlInk     string          `json:"controlInk"`
+	FieldEdge      string          `json:"fieldEdge"`
+	FieldFill      json.RawMessage `json:"fieldFill"`
+	FooterFill     json.RawMessage `json:"footerFill"`
+	HeaderFill     json.RawMessage `json:"headerFill"`
+	HighlightFill  json.RawMessage `json:"highlightFill"`
+	HighlightInk   string          `json:"highlightInk"`
+	HitFill        json.RawMessage `json:"hitFill"`
+	HitMarker      string          `json:"hitMarker"`
+	MarkEdge       string          `json:"markEdge"`
+	MarkFill       json.RawMessage `json:"markFill"`
+	PanelEdge      string          `json:"panelEdge"`
+	PanelFill      json.RawMessage `json:"panelFill"`
+	PanelShadow    json.RawMessage `json:"panelShadow"`
+	PrimaryEdge    string          `json:"primaryEdge"`
+	PrimaryFill    json.RawMessage `json:"primaryFill"`
+	QuietInk       string          `json:"quietInk"`
+	SelectedEdge   string          `json:"selectedEdge"`
+	SelectedFill   json.RawMessage `json:"selectedFill"`
+	SoftInk        string          `json:"softInk"`
+	SwitchTint     string          `json:"switchTint"`
+	TagEdge        string          `json:"tagEdge"`
+	TagFill        json.RawMessage `json:"tagFill"`
+	UnselectedEdge string          `json:"unselectedEdge"`
+	UnselectedFill json.RawMessage `json:"unselectedFill"`
+}
+
+type ThemeTokensType struct {
+	Body        json.RawMessage `json:"body"`
+	Data        json.RawMessage `json:"data"`
+	Figure      json.RawMessage `json:"figure"`
+	Fingerprint json.RawMessage `json:"fingerprint"`
+	Heading     json.RawMessage `json:"heading"`
+	Label       json.RawMessage `json:"label"`
+	Mono        json.RawMessage `json:"mono"`
+	Name        json.RawMessage `json:"name"`
+	State       json.RawMessage `json:"state"`
+	Sub         json.RawMessage `json:"sub"`
+	Title       json.RawMessage `json:"title"`
+}
+
+type ThemeTokensWall struct {
+	CountEdge      string          `json:"countEdge"`
+	CountFill      json.RawMessage `json:"countFill"`
+	CountInk       string          `json:"countInk"`
+	CountRadius    float64         `json:"countRadius"`
+	CountType      json.RawMessage `json:"countType"`
+	GroupEdge      string          `json:"groupEdge"`
+	GroupFill      json.RawMessage `json:"groupFill"`
+	GroupNoteType  json.RawMessage `json:"groupNoteType"`
+	GroupRadius    float64         `json:"groupRadius"`
+	GroupTitleType json.RawMessage `json:"groupTitleType"`
+	HeadingInk     string          `json:"headingInk"`
+	HeadingType    json.RawMessage `json:"headingType"`
+}
+
+// Layout: One entry of contributes["layouts"].
+type Layout struct {
+	Density      LayoutDensity  `json:"density"`
+	ID           string         `json:"id"`
+	Template     LayoutTemplate `json:"template,omitempty"`
+	TemplateFile string         `json:"template_file,omitempty"`
+	Title        string         `json:"title"`
+}
+
+type LayoutDensity string
+
+const (
+	LayoutDensityComfortable LayoutDensity = "comfortable"
+	LayoutDensityCompact     LayoutDensity = "compact"
+)
+
+type LayoutTemplate string
+
+const (
+	LayoutTemplateGroupedSidebar LayoutTemplate = "grouped-sidebar"
+	LayoutTemplateModeRail       LayoutTemplate = "mode-rail"
+	LayoutTemplateNeedsYouFirst  LayoutTemplate = "needs-you-first"
+)
+
+// Command: One entry of contributes["commands"]. Shortcuts and menu positions are fields of the command.
+type Command struct {
+	ID    string       `json:"id"`
+	Key   *CommandKey  `json:"key,omitempty"`
+	Menu  *CommandMenu `json:"menu,omitempty"`
+	Opens string       `json:"opens,omitempty"`
+	Title string       `json:"title"`
+}
+
+// CommandKey: The default shortcut.
+type CommandKey struct {
+	Key       string                `json:"key"`
+	Modifiers []CommandKeyModifiers `json:"modifiers"`
+}
+
+type CommandKeyModifiers string
+
+const (
+	CommandKeyModifiersCommand CommandKeyModifiers = "command"
+	CommandKeyModifiersOption  CommandKeyModifiers = "option"
+	CommandKeyModifiersControl CommandKeyModifiers = "control"
+	CommandKeyModifiersShift   CommandKeyModifiers = "shift"
+)
+
+type CommandMenu struct {
+	Group string `json:"group,omitempty"`
+	Menu  string `json:"menu"`
+	Order *int   `json:"order,omitempty"`
+}
+
+// Route: One entry of contributes["routes"].
+type Route struct {
+	Auth           RouteAuth       `json:"auth"`
+	Description    string          `json:"description,omitempty"`
+	Method         RouteMethod     `json:"method"`
+	Path           string          `json:"path"`
+	RequestSchema  json.RawMessage `json:"request_schema,omitempty"`
+	ResponseSchema json.RawMessage `json:"response_schema,omitempty"`
+}
+
+type RouteAuth string
+
+const (
+	RouteAuthOwner  RouteAuth = "owner"
+	RouteAuthWorker RouteAuth = "worker"
+	RouteAuthDevice RouteAuth = "device"
+	RouteAuthPlugin RouteAuth = "plugin"
+)
+
+type RouteMethod string
+
+const (
+	RouteMethodGET    RouteMethod = "GET"
+	RouteMethodPOST   RouteMethod = "POST"
+	RouteMethodPUT    RouteMethod = "PUT"
+	RouteMethodPATCH  RouteMethod = "PATCH"
+	RouteMethodDELETE RouteMethod = "DELETE"
+)
+
+// Event: One entry of contributes["events"]. A subscription also needs a matching capabilities.events pattern.
+type Event struct {
+	Description   string          `json:"description,omitempty"`
+	Direction     EventDirection  `json:"direction"`
+	PayloadSchema json.RawMessage `json:"payload_schema,omitempty"`
+	Topic         string          `json:"topic"`
+}
+
+type EventDirection string
+
+const (
+	EventDirectionPublish   EventDirection = "publish"
+	EventDirectionSubscribe EventDirection = "subscribe"
+)
+
+// Tool: One entry of contributes["tools"].
+type Tool struct {
+	Action      ToolAction `json:"action"`
+	Description string     `json:"description,omitempty"`
+	ID          string     `json:"id"`
+	MCPTool     string     `json:"mcp_tool"`
+	Version     int        `json:"version"`
+}
+
+type ToolAction string
+
+const (
+	ToolActionRead  ToolAction = "read"
+	ToolActionWrite ToolAction = "write"
+)
+
+// StateSection: One entry of contributes["state.sections"]. A plugin reads and writes its own sections only.
+type StateSection struct {
+	ID           string            `json:"id"`
+	MigratesFrom []int             `json:"migrates_from,omitempty"`
+	Schema       json.RawMessage   `json:"schema"`
+	Scope        StateSectionScope `json:"scope"`
+	Version      int               `json:"version"`
+}
+
+type StateSectionScope string
+
+const (
+	StateSectionScopeDevice  StateSectionScope = "device"
+	StateSectionScopeProject StateSectionScope = "project"
+)

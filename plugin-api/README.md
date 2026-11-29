@@ -1,10 +1,18 @@
 # Plugin contract
 
-JSON Schema (draft 2020-12) for the [plugin platform](../design/PLUGIN-PLATFORM.md). Go, Swift and SDK types will be generated from these files. Nothing reads them at run time yet: the host still validates `plugin.json` with [`internal/plugins`](../internal/plugins/manifest.go).
+JSON Schema (draft 2020-12) for the [plugin platform](../design/PLUGIN-PLATFORM.md). Go and Swift types are generated from these files; SDK types will be. Nothing reads them at run time yet: the host still validates `plugin.json` with [`internal/plugins`](../internal/plugins/manifest.go).
 
 ```bash
 go test ./plugin-api
 ```
+
+## Generated types
+
+```bash
+make generate
+```
+
+[`gen`](gen/main.go) writes [`contract_gen.go`](contract_gen.go) and [`PluginContract.generated.swift`](../Sources/AgentCommander/PluginContract.generated.swift). Commit both with the schema change; `TestGeneratedTypesAreCurrent` fails in CI otherwise. Shapes with `anyOf` or `oneOf` stay raw JSON, and the types check no patterns or conditions: validate against the schema first.
 
 ## Files
 
@@ -39,7 +47,7 @@ go test ./plugin-api
 
 | Part | Plan item |
 | --- | --- |
-| Generated types | 0.2 |
+| Generated tool and tray verb enums | 0.4 |
 | Service route table | 0.5 |
 | `agentcommander/*` messages and the declarative page vocabulary | 3.1 |
 | Declarative layout template format | 3.6 |

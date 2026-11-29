@@ -20,7 +20,7 @@ PG_FORMULA ?= postgresql@17
 # Resolves the agent-acp SDK checkouts from any checkout or worktree.
 SDK_GOWORK := $(shell sh packaging/sdk-workspace.sh)
 
-.PHONY: app cli network network-package relay postgres sdk-paths pilot-macos test test-native test-native-ci test-multiplayer-docker smoke run reload dev
+.PHONY: app cli network network-package relay postgres sdk-paths pilot-macos test test-native test-native-ci test-multiplayer-docker smoke run reload dev generate
 
 app: cli network-package relay postgres
 	swift build -c $(CONFIG) --product AgentCommander
@@ -75,6 +75,10 @@ else ifeq ($(CONFIG),release)
 else
 	GOWORK="$(SDK_GOWORK)" go build -o dist/agentctl ./cmd/agentctl
 endif
+
+# Writes the plugin contract's Go and Swift types from plugin-api/*.schema.json.
+generate:
+	go run ./plugin-api/gen
 
 test:
 	GOWORK="$(SDK_GOWORK)" go test ./...

@@ -1,0 +1,843 @@
+// Code generated from plugin-api/*.schema.json by `make generate`. DO NOT EDIT.
+
+import Foundation
+
+/// A value the contract leaves open.
+enum ContractJSON: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([ContractJSON])
+    case object([String: ContractJSON])
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() {
+            self = .null
+        } else if let bool = try? value.decode(Bool.self) {
+            self = .bool(bool)
+        } else if let number = try? value.decode(Double.self) {
+            self = .number(number)
+        } else if let string = try? value.decode(String.self) {
+            self = .string(string)
+        } else if let array = try? value.decode([ContractJSON].self) {
+            self = .array(array)
+        } else {
+            self = .object(try value.decode([String: ContractJSON].self))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .null: try value.encodeNil()
+        case .bool(let bool): try value.encode(bool)
+        case .number(let number): try value.encode(number)
+        case .string(let string): try value.encode(string)
+        case .array(let array): try value.encode(array)
+        case .object(let object): try value.encode(object)
+        }
+    }
+}
+
+/// A key known only when the value is read.
+struct ContractKey: CodingKey {
+    let stringValue: String
+    var intValue: Int? { nil }
+    init(_ value: String) { stringValue = value }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+}
+
+/// Mirrors internal/plugins/manifest.go. The host keeps reading it.
+struct ContractManifestV1: Codable, Equatable, Sendable {
+    var command: [String]
+    var contributes: ContractManifestV1Contributes
+    var description: String?
+    var envAllow: [String]?
+    var id: String
+    var name: String
+    var schema: Int
+    var settingsSchema: ContractJSON?
+    var version: String
+
+    enum CodingKeys: String, CodingKey {
+        case command
+        case contributes
+        case description
+        case envAllow = "env_allow"
+        case id
+        case name
+        case schema
+        case settingsSchema = "settings_schema"
+        case version
+    }
+}
+
+struct ContractManifestV1Contributes: Codable, Equatable, Sendable {
+    var tools: [ContractTool]
+
+    enum CodingKeys: String, CodingKey {
+        case tools
+    }
+}
+
+struct ContractManifestV2: Codable, Equatable, Sendable {
+    var api: String
+    var capabilities: ContractManifestV2Capabilities?
+    var contributes: ContractManifestV2Contributes?
+    var description: String?
+    var extensionPoints: [ContractManifestV2ExtensionPoints]?
+    var id: String
+    var name: String
+    var requires: ContractManifestV2Requires?
+    var runtime: ContractManifestV2Runtime?
+    var schema: Int
+    var settingsSchema: ContractJSON?
+    var version: String
+
+    enum CodingKeys: String, CodingKey {
+        case api
+        case capabilities
+        case contributes
+        case description
+        case extensionPoints = "extension_points"
+        case id
+        case name
+        case requires
+        case runtime
+        case schema
+        case settingsSchema = "settings_schema"
+        case version
+    }
+}
+
+/// Shown for consent at install.
+struct ContractManifestV2Capabilities: Codable, Equatable, Sendable {
+    var events: [String]?
+    var network: [String]?
+    var ui: [ContractManifestV2CapabilitiesUI]?
+
+    enum CodingKeys: String, CodingKey {
+        case events
+        case network
+        case ui
+    }
+}
+
+enum ContractManifestV2CapabilitiesUI: String, Codable, Equatable, Sendable, CaseIterable {
+    case page
+    case panel
+}
+
+/// Kernel points by name. Any other dotted key is a plugin-defined point, which the host validates against its owner's schema.
+struct ContractManifestV2Contributes: Codable, Equatable, Sendable {
+    var commands: [ContractCommand]?
+    var events: [ContractEvent]?
+    var layouts: [ContractLayout]?
+    var navGroups: [ContractNavGroup]?
+    var navModes: [ContractNavMode]?
+    var navPlaces: [ContractNavPlace]?
+    var pages: [ContractPage]?
+    var routes: [ContractRoute]?
+    var stateSections: [ContractStateSection]?
+    var themes: [ContractTheme]?
+    var tools: [ContractTool]?
+    /// The plugin-defined points, by point ID.
+    var extensions: [String: [ContractJSON]] = [:]
+
+    private static let known: Set<String> = ["commands", "events", "layouts", "nav.groups", "nav.modes", "nav.places", "pages", "routes", "state.sections", "themes", "tools"]
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: ContractKey.self)
+        commands = try values.decodeIfPresent([ContractCommand].self, forKey: ContractKey("commands"))
+        events = try values.decodeIfPresent([ContractEvent].self, forKey: ContractKey("events"))
+        layouts = try values.decodeIfPresent([ContractLayout].self, forKey: ContractKey("layouts"))
+        navGroups = try values.decodeIfPresent([ContractNavGroup].self, forKey: ContractKey("nav.groups"))
+        navModes = try values.decodeIfPresent([ContractNavMode].self, forKey: ContractKey("nav.modes"))
+        navPlaces = try values.decodeIfPresent([ContractNavPlace].self, forKey: ContractKey("nav.places"))
+        pages = try values.decodeIfPresent([ContractPage].self, forKey: ContractKey("pages"))
+        routes = try values.decodeIfPresent([ContractRoute].self, forKey: ContractKey("routes"))
+        stateSections = try values.decodeIfPresent([ContractStateSection].self, forKey: ContractKey("state.sections"))
+        themes = try values.decodeIfPresent([ContractTheme].self, forKey: ContractKey("themes"))
+        tools = try values.decodeIfPresent([ContractTool].self, forKey: ContractKey("tools"))
+        for key in values.allKeys where !Self.known.contains(key.stringValue) {
+            extensions[key.stringValue] = try values.decode([ContractJSON].self, forKey: key)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: ContractKey.self)
+        try values.encodeIfPresent(commands, forKey: ContractKey("commands"))
+        try values.encodeIfPresent(events, forKey: ContractKey("events"))
+        try values.encodeIfPresent(layouts, forKey: ContractKey("layouts"))
+        try values.encodeIfPresent(navGroups, forKey: ContractKey("nav.groups"))
+        try values.encodeIfPresent(navModes, forKey: ContractKey("nav.modes"))
+        try values.encodeIfPresent(navPlaces, forKey: ContractKey("nav.places"))
+        try values.encodeIfPresent(pages, forKey: ContractKey("pages"))
+        try values.encodeIfPresent(routes, forKey: ContractKey("routes"))
+        try values.encodeIfPresent(stateSections, forKey: ContractKey("state.sections"))
+        try values.encodeIfPresent(themes, forKey: ContractKey("themes"))
+        try values.encodeIfPresent(tools, forKey: ContractKey("tools"))
+        for (key, entries) in extensions where !Self.known.contains(key) {
+            try values.encode(entries, forKey: ContractKey(key))
+        }
+    }
+}
+
+struct ContractManifestV2ExtensionPoints: Codable, Equatable, Sendable {
+    var id: String
+    var schema: ContractJSON
+    var version: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case schema
+        case version
+    }
+}
+
+struct ContractManifestV2Requires: Codable, Equatable, Sendable {
+    var plugins: [String: String]?
+
+    enum CodingKeys: String, CodingKey {
+        case plugins
+    }
+}
+
+/// Absent for a plugin with no process.
+struct ContractManifestV2Runtime: Codable, Equatable, Sendable {
+    var command: [String]
+    var envAllow: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case command
+        case envAllow = "env_allow"
+    }
+}
+
+/// One entry of contributes["nav.modes"].
+struct ContractNavMode: Codable, Equatable, Sendable {
+    var id: String
+    var order: Int?
+    var symbol: String
+    var title: String
+    var trailing: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case order
+        case symbol
+        case title
+        case trailing
+    }
+}
+
+/// One entry of contributes["nav.groups"].
+struct ContractNavGroup: Codable, Equatable, Sendable {
+    var collapsible: Bool?
+    var id: String
+    var mode: String
+    var order: Int?
+    var title: String
+
+    enum CodingKeys: String, CodingKey {
+        case collapsible
+        case id
+        case mode
+        case order
+        case title
+    }
+}
+
+/// One entry of contributes["nav.places"].
+struct ContractNavPlace: Codable, Equatable, Sendable {
+    var count: ContractNavPlaceCount?
+    var detail: Bool?
+    var group: String?
+    var id: String
+    var mark: ContractJSON
+    var order: Int?
+    var page: String
+    var title: String
+
+    enum CodingKeys: String, CodingKey {
+        case count
+        case detail
+        case group
+        case id
+        case mark
+        case order
+        case page
+        case title
+    }
+}
+
+/// A data source that supplies the count and its hot state.
+struct ContractNavPlaceCount: Codable, Equatable, Sendable {
+    var noun: String?
+    var source: String
+
+    enum CodingKeys: String, CodingKey {
+        case noun
+        case source
+    }
+}
+
+/// One entry of contributes["pages"]. The declarative page vocabulary is a later schema (plan item 3.1).
+struct ContractPage: Codable, Equatable, Sendable {
+    var entry: String?
+    var id: String
+    var kind: ContractPageKind
+    var source: String?
+    var title: String
+    var view: String?
+
+    enum CodingKeys: String, CodingKey {
+        case entry
+        case id
+        case kind
+        case source
+        case title
+        case view
+    }
+}
+
+enum ContractPageKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case native
+    case declarative
+    case panel
+}
+
+/// One entry of contributes["themes"].
+struct ContractTheme: Codable, Equatable, Sendable {
+    var file: String
+    var id: String
+    var title: String
+
+    enum CodingKeys: String, CodingKey {
+        case file
+        case id
+        case title
+    }
+}
+
+/// The roles of design/system/tokens.json themes, including the Increase Contrast and Reduce Transparency roles. A theme that misses a role is refused.
+struct ContractThemeTokens: Codable, Equatable, Sendable {
+    var color: ContractThemeTokensColor
+    var contrast: ContractThemeTokensContrast
+    var line: ContractThemeTokensLine
+    var material: ContractThemeTokensMaterial
+    var motion: ContractThemeTokensMotion
+    var name: String
+    var pageType: ContractThemeTokensPageType
+    var radius: ContractThemeTokensRadius
+    var source: String?
+    var space: ContractThemeTokensSpace
+    var style: ContractThemeTokensStyle
+    var surface: ContractThemeTokensSurface
+    var type: ContractThemeTokensType
+    var wall: ContractThemeTokensWall
+
+    enum CodingKeys: String, CodingKey {
+        case color
+        case contrast
+        case line
+        case material
+        case motion
+        case name
+        case pageType
+        case radius
+        case source
+        case space
+        case style
+        case surface
+        case type
+        case wall
+    }
+}
+
+struct ContractThemeTokensColor: Codable, Equatable, Sendable {
+    var attention: String
+    var border: String
+    var failure: String
+    var focus: String
+    var foreground: String
+    var hair: String
+    var live: String
+    var onAccent: String
+    var panel: String
+    var secondary: String
+    var selection: String
+    var well: String
+    var window: String
+    var working: String
+
+    enum CodingKeys: String, CodingKey {
+        case attention
+        case border
+        case failure
+        case focus
+        case foreground
+        case hair
+        case live
+        case onAccent
+        case panel
+        case secondary
+        case selection
+        case well
+        case window
+        case working
+    }
+}
+
+struct ContractThemeTokensContrast: Codable, Equatable, Sendable {
+    var strongBorder: String
+    var strongSecondary: String
+
+    enum CodingKeys: String, CodingKey {
+        case strongBorder
+        case strongSecondary
+    }
+}
+
+struct ContractThemeTokensLine: Codable, Equatable, Sendable {
+    var focusedField: Double
+    var hairline: Double
+    var selectedMarker: Double
+
+    enum CodingKeys: String, CodingKey {
+        case focusedField
+        case hairline
+        case selectedMarker
+    }
+}
+
+struct ContractThemeTokensMaterial: Codable, Equatable, Sendable {
+    var canvasFill: ContractJSON
+    var opaqueCanvasFill: ContractJSON
+    var window: ContractThemeTokensMaterialWindow
+    var windowFill: ContractJSON
+
+    enum CodingKeys: String, CodingKey {
+        case canvasFill
+        case opaqueCanvasFill
+        case window
+        case windowFill
+    }
+}
+
+enum ContractThemeTokensMaterialWindow: String, Codable, Equatable, Sendable, CaseIterable {
+    case glass
+    case opaque
+}
+
+struct ContractThemeTokensMotion: Codable, Equatable, Sendable {
+    var curve: ContractThemeTokensMotionCurve
+    var fast: Double
+    var pulse: Double
+    var slow: Double
+    var standard: Double
+    var travel: Double
+
+    enum CodingKeys: String, CodingKey {
+        case curve
+        case fast
+        case pulse
+        case slow
+        case standard
+        case travel
+    }
+}
+
+enum ContractThemeTokensMotionCurve: String, Codable, Equatable, Sendable, CaseIterable {
+    case easeOut
+    case easeInOut
+}
+
+struct ContractThemeTokensPageType: Codable, Equatable, Sendable {
+    var control: ContractJSON
+    var detailTitle: ContractJSON
+    var groupTitle: ContractJSON
+    var meta: ContractJSON
+    var pageTitle: ContractJSON
+    var sectionTitle: ContractJSON
+
+    enum CodingKeys: String, CodingKey {
+        case control
+        case detailTitle
+        case groupTitle
+        case meta
+        case pageTitle
+        case sectionTitle
+    }
+}
+
+struct ContractThemeTokensRadius: Codable, Equatable, Sendable {
+    var chip: Double
+    var control: Double
+    var tile: Double
+
+    enum CodingKeys: String, CodingKey {
+        case chip
+        case control
+        case tile
+    }
+}
+
+struct ContractThemeTokensSpace: Codable, Equatable, Sendable {
+    var bandBottom: Double
+    var bandTop: Double
+    var chipHeightMax: Double
+    var chipHeightMin: Double
+    var controlHeight: Double
+    var controlHeightLarge: Double
+    var fieldHeight: Double
+    var pageInset: Double
+    var rowHeight: Double
+    var rowIcon: Double
+    var sectionGap: Double
+    var sectionInset: Double
+    var tabHeight: Double
+
+    enum CodingKeys: String, CodingKey {
+        case bandBottom
+        case bandTop
+        case chipHeightMax
+        case chipHeightMin
+        case controlHeight
+        case controlHeightLarge
+        case fieldHeight
+        case pageInset
+        case rowHeight
+        case rowIcon
+        case sectionGap
+        case sectionInset
+        case tabHeight
+    }
+}
+
+struct ContractThemeTokensStyle: Codable, Equatable, Sendable {
+    var buttonShape: ContractThemeTokensStyleButtonShape
+    var statusMark: ContractThemeTokensStyleStatusMark
+    var switchShape: ContractThemeTokensStyleSwitchShape
+
+    enum CodingKeys: String, CodingKey {
+        case buttonShape
+        case statusMark
+        case switchShape
+    }
+}
+
+enum ContractThemeTokensStyleButtonShape: String, Codable, Equatable, Sendable, CaseIterable {
+    case capsule
+    case rectangle
+}
+
+enum ContractThemeTokensStyleStatusMark: String, Codable, Equatable, Sendable, CaseIterable {
+    case dot
+    case lamp
+}
+
+enum ContractThemeTokensStyleSwitchShape: String, Codable, Equatable, Sendable, CaseIterable {
+    case native
+    case square
+}
+
+struct ContractThemeTokensSurface: Codable, Equatable, Sendable {
+    var attentionEdge: String
+    var attentionFill: ContractJSON
+    var chipFill: ContractJSON
+    var controlEdge: String
+    var controlFill: ContractJSON
+    var controlInk: String
+    var fieldEdge: String
+    var fieldFill: ContractJSON
+    var footerFill: ContractJSON
+    var headerFill: ContractJSON
+    var highlightFill: ContractJSON
+    var highlightInk: String
+    var hitFill: ContractJSON
+    var hitMarker: String
+    var markEdge: String
+    var markFill: ContractJSON
+    var panelEdge: String
+    var panelFill: ContractJSON
+    var panelShadow: ContractJSON
+    var primaryEdge: String
+    var primaryFill: ContractJSON
+    var quietInk: String
+    var selectedEdge: String
+    var selectedFill: ContractJSON
+    var softInk: String
+    var switchTint: String
+    var tagEdge: String
+    var tagFill: ContractJSON
+    var unselectedEdge: String
+    var unselectedFill: ContractJSON
+
+    enum CodingKeys: String, CodingKey {
+        case attentionEdge
+        case attentionFill
+        case chipFill
+        case controlEdge
+        case controlFill
+        case controlInk
+        case fieldEdge
+        case fieldFill
+        case footerFill
+        case headerFill
+        case highlightFill
+        case highlightInk
+        case hitFill
+        case hitMarker
+        case markEdge
+        case markFill
+        case panelEdge
+        case panelFill
+        case panelShadow
+        case primaryEdge
+        case primaryFill
+        case quietInk
+        case selectedEdge
+        case selectedFill
+        case softInk
+        case switchTint
+        case tagEdge
+        case tagFill
+        case unselectedEdge
+        case unselectedFill
+    }
+}
+
+struct ContractThemeTokensType: Codable, Equatable, Sendable {
+    var body: ContractJSON
+    var data: ContractJSON
+    var figure: ContractJSON
+    var fingerprint: ContractJSON
+    var heading: ContractJSON
+    var label: ContractJSON
+    var mono: ContractJSON
+    var name: ContractJSON
+    var state: ContractJSON
+    var sub: ContractJSON
+    var title: ContractJSON
+
+    enum CodingKeys: String, CodingKey {
+        case body
+        case data
+        case figure
+        case fingerprint
+        case heading
+        case label
+        case mono
+        case name
+        case state
+        case sub
+        case title
+    }
+}
+
+struct ContractThemeTokensWall: Codable, Equatable, Sendable {
+    var countEdge: String
+    var countFill: ContractJSON
+    var countInk: String
+    var countRadius: Double
+    var countType: ContractJSON
+    var groupEdge: String
+    var groupFill: ContractJSON
+    var groupNoteType: ContractJSON
+    var groupRadius: Double
+    var groupTitleType: ContractJSON
+    var headingInk: String
+    var headingType: ContractJSON
+
+    enum CodingKeys: String, CodingKey {
+        case countEdge
+        case countFill
+        case countInk
+        case countRadius
+        case countType
+        case groupEdge
+        case groupFill
+        case groupNoteType
+        case groupRadius
+        case groupTitleType
+        case headingInk
+        case headingType
+    }
+}
+
+/// One entry of contributes["layouts"].
+struct ContractLayout: Codable, Equatable, Sendable {
+    var density: ContractLayoutDensity
+    var id: String
+    var template: ContractLayoutTemplate?
+    var templateFile: String?
+    var title: String
+
+    enum CodingKeys: String, CodingKey {
+        case density
+        case id
+        case template
+        case templateFile = "template_file"
+        case title
+    }
+}
+
+enum ContractLayoutDensity: String, Codable, Equatable, Sendable, CaseIterable {
+    case comfortable
+    case compact
+}
+
+enum ContractLayoutTemplate: String, Codable, Equatable, Sendable, CaseIterable {
+    case groupedSidebar = "grouped-sidebar"
+    case modeRail = "mode-rail"
+    case needsYouFirst = "needs-you-first"
+}
+
+/// One entry of contributes["commands"]. Shortcuts and menu positions are fields of the command.
+struct ContractCommand: Codable, Equatable, Sendable {
+    var id: String
+    var key: ContractCommandKey?
+    var menu: ContractCommandMenu?
+    var opens: String?
+    var title: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case key
+        case menu
+        case opens
+        case title
+    }
+}
+
+/// The default shortcut.
+struct ContractCommandKey: Codable, Equatable, Sendable {
+    var key: String
+    var modifiers: [ContractCommandKeyModifiers]
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case modifiers
+    }
+}
+
+enum ContractCommandKeyModifiers: String, Codable, Equatable, Sendable, CaseIterable {
+    case command
+    case option
+    case control
+    case shift
+}
+
+struct ContractCommandMenu: Codable, Equatable, Sendable {
+    var group: String?
+    var menu: String
+    var order: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case group
+        case menu
+        case order
+    }
+}
+
+/// One entry of contributes["routes"].
+struct ContractRoute: Codable, Equatable, Sendable {
+    var auth: ContractRouteAuth
+    var description: String?
+    var method: ContractRouteMethod
+    var path: String
+    var requestSchema: ContractJSON?
+    var responseSchema: ContractJSON?
+
+    enum CodingKeys: String, CodingKey {
+        case auth
+        case description
+        case method
+        case path
+        case requestSchema = "request_schema"
+        case responseSchema = "response_schema"
+    }
+}
+
+enum ContractRouteAuth: String, Codable, Equatable, Sendable, CaseIterable {
+    case owner
+    case worker
+    case device
+    case plugin
+}
+
+enum ContractRouteMethod: String, Codable, Equatable, Sendable, CaseIterable {
+    case GET
+    case POST
+    case PUT
+    case PATCH
+    case DELETE
+}
+
+/// One entry of contributes["events"]. A subscription also needs a matching capabilities.events pattern.
+struct ContractEvent: Codable, Equatable, Sendable {
+    var description: String?
+    var direction: ContractEventDirection
+    var payloadSchema: ContractJSON?
+    var topic: String
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case direction
+        case payloadSchema = "payload_schema"
+        case topic
+    }
+}
+
+enum ContractEventDirection: String, Codable, Equatable, Sendable, CaseIterable {
+    case publish
+    case subscribe
+}
+
+/// One entry of contributes["tools"].
+struct ContractTool: Codable, Equatable, Sendable {
+    var action: ContractToolAction
+    var description: String?
+    var id: String
+    var mcpTool: String
+    var version: Int
+
+    enum CodingKeys: String, CodingKey {
+        case action
+        case description
+        case id
+        case mcpTool = "mcp_tool"
+        case version
+    }
+}
+
+enum ContractToolAction: String, Codable, Equatable, Sendable, CaseIterable {
+    case read
+    case write
+}
+
+/// One entry of contributes["state.sections"]. A plugin reads and writes its own sections only.
+struct ContractStateSection: Codable, Equatable, Sendable {
+    var id: String
+    var migratesFrom: [Int]?
+    var schema: ContractJSON
+    var scope: ContractStateSectionScope
+    var version: Int
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case migratesFrom = "migrates_from"
+        case schema
+        case scope
+        case version
+    }
+}
+
+enum ContractStateSectionScope: String, Codable, Equatable, Sendable, CaseIterable {
+    case device
+    case project
+}
