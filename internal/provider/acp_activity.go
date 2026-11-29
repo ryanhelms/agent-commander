@@ -315,7 +315,11 @@ func projectACPToolInput(event *service.ConsoleEvent, detail *service.ToolDetail
 			activeTools[event.ToolID] = event.Name
 		}
 		if detail != nil && detail.Key == event.ToolID && detail.Input != "" {
-			event.CommanderInput = service.CommanderToolInput(activeTools[event.ToolID], json.RawMessage(detail.Input))
+			name := activeTools[event.ToolID]
+			if input := service.CommanderToolInput(name, json.RawMessage(detail.Input)); input != "" {
+				// The output endpoint validates the scoped input against the tool name.
+				event.Name, event.CommanderInput = name, input
+			}
 		}
 	}
 }

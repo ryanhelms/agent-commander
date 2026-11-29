@@ -335,7 +335,7 @@ func TestCommanderInputStaysScopedToTheActiveACPTool(t *testing.T) {
 	for _, detail := range []*service.ToolDetail{wire.detail, observedToolDetail(obs)} {
 		event := consoleTool(obs.GetTool())
 		projectACPToolInput(&event, detail, active)
-		if event.Kind != "tool_update" || event.Name != "" || event.CommanderInput != want {
+		if event.Kind != "tool_update" || event.Name != call.Name || event.CommanderInput != want {
 			t.Fatalf("untitled update did not project only its active request ID: %+v", event)
 		}
 	}
