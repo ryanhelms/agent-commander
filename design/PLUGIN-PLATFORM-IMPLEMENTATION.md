@@ -169,7 +169,7 @@ Not scheduled. Each needs its own decision before it starts.
 
 ## Decisions taken for the single-branch build
 
-The user asked on 2026-11-29 for the whole plan in one pull request ([#360](https://github.com/ryanhelms/agent-commander/pull/360)), with a coordinator session making the decisions it needs. That replaces "one issue, one worktree, one PR per item" above for this build. Each decision below was decided by the coordinator under the user's delegation, open to reversal.
+The user asked on 2026-11-29 for the whole plan in one pull request ([#360](https://github.com/ryanhelms/agent-commander/pull/360)), with a coordinator session making the decisions it needs. That replaces "one issue, one worktree, one PR per item" above for this build. Each decision below was decided by the coordinator under the user's delegation, open to reversal. The second machine for 7.7 is the user's own permission.
 
 | Item | Decision |
 | --- | --- |
@@ -179,7 +179,7 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 | 3.13, 3.14, 3.15 | Left undone: `adag.mqtt` lives in another repository, and delegating to it needs the user's word. |
 | 3.2, 3.6, 4.6, 6.3, 6.7, 6.8, 6.10, 7.4 | The mockup is committed and built on as provisional; each goes in the demo for the user's approval. |
 | L.1 to L.4 | Out of this build. |
-| 7.7 | Verify what one machine allows and report the rest as not verified. |
+| 7.1, 7.7 | Verify across two machines. The user, as relayed by the coordinator: "we can use any of the machines on the headscale network that we have access to." Coordinator limits: prefer a lab or idle machine; install only under a user account in its own directory; do not stop or change services already running there; remove what was installed; name the host in the report. |
 
 ## Order
 
