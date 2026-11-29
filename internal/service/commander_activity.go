@@ -91,7 +91,7 @@ func localCommanderID(value, prefix string) string {
 var networkCommanderID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 func commanderToolName(name string) string {
-	for _, prefix := range [...]string{"mcp__commander__", "mcp.commander.", "commander/"} {
+	for _, prefix := range [...]string{"mcp__commander__", "mcp.commander.", "commander/", "commander: ", "commander:"} {
 		if base, found := strings.CutPrefix(name, prefix); found {
 			return base
 		}
@@ -99,7 +99,7 @@ func commanderToolName(name string) string {
 	return name
 }
 
-// CommanderToolInput retains only a validated correlation ID from ACP's raw
+// CommanderToolInput retains only a validated correlation ID from raw tool
 // inputs. The original update, including full arguments, is read through the
 // scoped source.
 func CommanderToolInput(name string, raw json.RawMessage) string {

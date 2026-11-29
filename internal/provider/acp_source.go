@@ -42,8 +42,6 @@ type acpSourcePublisher struct {
 // A wire update never copies raw tool arguments into its console reference.
 type wireActivity struct {
 	*acpprocessor.Activity
-	toolCallID     string
-	commanderInput string
 	// detail is for the local app only and never joins the console reference.
 	detail *service.ToolDetail
 }
@@ -277,25 +275,13 @@ func (p *acpSourcePublisher) capture(source runtime.ACPUpdate) {
 		p.rememberIdle(idleKey(source.Session, source.Cursor))
 	}
 	if source.TurnID != "" {
-		var header struct {
-			SessionUpdate, MessageID, ToolCallID, Title, Name string
-			RawInput                                          json.RawMessage
-		}
+		var header struct{ SessionUpdate, MessageID string }
 		if json.Unmarshal(source.Body, &header) == nil {
 			switch header.SessionUpdate {
 			case "user_message_chunk", "agent_message_chunk", "tool_call", "tool_call_update":
 				ref := acpprocessor.Reference("live", source.Cursor, header.SessionUpdate, header.MessageID)
 				ref.TurnID = source.TurnID
-				wire := wireActivity{Activity: ref, detail: wireToolDetail(source.Body)}
-				if header.ToolCallID != "" && len(header.RawInput) != 0 {
-					name := header.Title
-					if name == "" {
-						name = header.Name
-					}
-					wire.toolCallID = header.ToolCallID
-					wire.commanderInput = service.CommanderToolInput(name, header.RawInput)
-				}
-				p.remember(wire)
+				p.remember(wireActivity{Activity: ref, detail: wireToolDetail(source.Body)})
 			}
 		}
 	}

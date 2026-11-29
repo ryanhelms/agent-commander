@@ -15,7 +15,8 @@ import (
 )
 
 type statusInput struct {
-	Seconds int `json:"wait_seconds,omitempty" jsonschema:"wait up to 30 seconds for a meaningful run change; zero returns immediately"`
+	Seconds        int  `json:"wait_seconds,omitempty" jsonschema:"wait up to 30 seconds for a meaningful run change; zero returns immediately"`
+	WaitForWorkers bool `json:"wait_for_workers,omitempty" jsonschema:"when waiting for your delegated workers, return immediately if all their current turns have ended"`
 }
 type delegate struct {
 	Name   string `json:"name"`
@@ -204,8 +205,8 @@ func buildServer(ctx context.Context, c *localapi.Client, env map[string]string,
 	})
 	register(s, "commander_interrupt", "Interrupt a worker's current turn and keep its conversation available for follow-up.", workerCommand(c, "interrupt"))
 	register(s, "commander_stop_worker", "Stop one managed worker you control without stopping the run.", workerCommand(c, "stop"))
-	register(s, "commander_status", "Read worker assignments, findings and questions. While waiting on workers, set wait_seconds to 30 to return on a status change or timeout.", func(ctx context.Context, in statusInput) (json.RawMessage, error) {
-		return runStatus(ctx, c, runPath, in.Seconds)
+	register(s, "commander_status", "Read worker assignments, findings and questions. Set wait_seconds to wait for a change. When waiting for your delegated workers, also set wait_for_workers to skip the wait if their current turns have already ended.", func(ctx context.Context, in statusInput) (json.RawMessage, error) {
+		return runStatus(ctx, c, runPath, actor, in)
 	})
 	if env["AGENT_COMMANDER_ROLE"] == "coordinator" {
 		registerScopedTools(s, c, runPath+"/workers/"+actor+"/tools")
@@ -275,7 +276,7 @@ func projectStatus(full json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(status)
 }
 
-func runStatus(ctx context.Context, c *localapi.Client, path string, seconds int) (json.RawMessage, error) {
+func runStatus(ctx context.Context, c *localapi.Client, path, actor string, in statusInput) (json.RawMessage, error) {
 	fetch := func(ctx context.Context) (json.RawMessage, error) {
 		full, err := c.Do(ctx, "GET", path, nil)
 		if err != nil {
@@ -284,10 +285,16 @@ func runStatus(ctx context.Context, c *localapi.Client, path string, seconds int
 		return projectStatus(full)
 	}
 	first, err := fetch(ctx)
-	if err != nil || seconds <= 0 {
+	if err != nil || in.Seconds <= 0 {
 		return first, err
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(min(seconds, 30))*time.Second)
+	if in.WaitForWorkers {
+		unfinished, err := hasUnsettledDelegationTurns(first, actor)
+		if err != nil || !unfinished {
+			return first, err
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(min(in.Seconds, 30))*time.Second)
 	defer cancel()
 	poll := time.NewTicker(700 * time.Millisecond)
 	defer poll.Stop()
@@ -305,4 +312,27 @@ func runStatus(ctx context.Context, c *localapi.Client, path string, seconds int
 			}
 		}
 	}
+}
+
+func hasUnsettledDelegationTurns(status json.RawMessage, actor string) (bool, error) {
+	var snapshot struct {
+		Workers []struct {
+			ParentID string `json:"parent_id"`
+			State    string `json:"state"`
+		} `json:"workers"`
+	}
+	if err := json.Unmarshal(status, &snapshot); err != nil {
+		return false, err
+	}
+	for _, worker := range snapshot.Workers {
+		if worker.ParentID != actor {
+			continue
+		}
+		switch worker.State {
+		case "idle", "completed", "failed", "stopped":
+		default:
+			return true, nil
+		}
+	}
+	return false, nil
 }
