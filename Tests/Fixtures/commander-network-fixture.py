@@ -484,8 +484,16 @@ def effective(state):
 
 
 def save(state):
-    with open(STATE, "w") as handle:
-        json.dump(state, handle)
+    # Concurrent readers must see the old snapshot or the new one in full.
+    with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(os.path.abspath(STATE)), delete=False) as handle:
+        path = handle.name
+        try:
+            json.dump(state, handle)
+            handle.close()
+            os.replace(path, STATE)
+        finally:
+            if os.path.exists(path):
+                os.unlink(path)
 
 
 def pending(state):

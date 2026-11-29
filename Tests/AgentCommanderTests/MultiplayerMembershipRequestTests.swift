@@ -397,6 +397,8 @@ enum MembershipRequestFixture {
         let launcher = try Fixture.launcher(MultiplayerRenderTests.fixture, in: folder, named: "network", environment: [
             "COMMANDER_NETWORK_FIXTURE_STATE": folder.appendingPathComponent("state.json").path,
             "COMMANDER_NETWORK_FIXTURE_DISCOVERY": "nearby", "COMMANDER_NETWORK_FIXTURE_ACCESS": "requestable",
+            // The render tests set a fixed clock process-wide while they run in parallel; this one reads the real clock.
+            "COMMANDER_NETWORK_FIXTURE_NOW": "",
         ])
         let helper = MultiplayerProcessHelper(executable: launcher)
         let model = MultiplayerModel(client: MultiplayerClient(helper: helper), usesFixtureHelper: true,
@@ -415,8 +417,11 @@ enum MembershipRequestFixture {
             await model.session(server)?.refresh()?.value
             await model.settle()
         }
-        // The relay turns the sign-in away, and says the person may ask.
+        // The relay turns the sign-in away, and says the person may ask. The login is awaited before
+        // the list is read: the fixture rewrites its state file in place, and a `servers` read that
+        // lands mid-write falls back to the seed list, which has no den-mini, and drops its session.
         model.signIn(server)
+        await model.settle()
         await read()
         #expect(model.session(server)?.status?.membershipAsk == .requestable)
         #expect(discovery.checklist(for: try #require(discovery.selectedRelay)).action == .requestAccess)
