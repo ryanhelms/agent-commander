@@ -373,6 +373,8 @@ People, Teams Groups and Teams Knowledge reuse the review template. The existing
 
 Teams Hosts and Directory use the review store over the existing host and search-result selections. `pageAwaits` keeps a linked host while its saved server's list loads. `TeamsUnlistedHost` reads “Looking”, then “Not found”, without reading or acting on the unlisted host. Status: implemented. Source: `TeamsPagesTools.swift`, `CommanderWindowRouter.swift`. Tests: `TeamsHostsDirectoryReviewTests`, `CommanderLinkCodecTests`.
 
+The workspace Board reuses the same template. `TeamsWorkspaceReviewStore` keeps each card's presentation and return row, and the window selection keeps the open card. The Board gives focus back to the card's existing opening button. A release confirmation retains its existing action and handles the first Escape. Status: implemented. Source: `TeamsPagesWorkspace.swift`, `TeamsPageMolecules.swift`. Tests: `TeamsWorkspaceReviewTests`.
+
 ## Agent transcript presentation
 
 Every agent console uses Pretty for its transcript. The app's shared presentation store retains tool disclosure state and offers no choice of renderer. Pretty displays readable unstructured output inside the transcript. Provider transport, tmux, and setup logs still have their own boundaries.

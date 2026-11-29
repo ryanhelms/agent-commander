@@ -86,10 +86,17 @@ struct TeamsHolderBadge: View {
 }
 
 /// One card of the board: square, no shadow. Its text opens the card; its one verb moves it on.
+/// The text is the review's row opening (`ReviewRowOpening`), keyed by the card's key: it takes the
+/// keyboard back when the open card closes, Space and Return open it, and its menu copies the
+/// card's link.
 struct TeamsBoardCardView: View {
     @Environment(\.theme) private var theme
     let item: TeamsBoardCard
     let isSelected: Bool
+    /// The board's row focus. Nil while the board takes no focus back.
+    var focus: NeedsYouRowFocus? = nil
+    /// Copies the card's link. Nil offers none.
+    var copyLink: (() -> Void)? = nil
     let open: () -> Void
     let claim: () -> Void
 
@@ -116,9 +123,10 @@ struct TeamsBoardCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(spoken)
-            .accessibilityHint("Opens the card")
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .modifier(ReviewRowOpening(id: item.key, spoken: spoken, identifier: "teams-card-open-\(card.id)",
+                                       isSelected: isSelected, help: "Show this card", copyTitle: "Copy Link to Card",
+                                       focus: focus, open: open, copyLink: copyLink))
+            .accessibilityHint(isSelected ? "Shown in the details" : "Opens the card")
             if item.isRunning {
                 MultiplayerSpinner().accessibilityLabel("In progress")
             } else if state == .open {
@@ -154,17 +162,33 @@ struct TeamsBoardCardView: View {
 // MARK: - Organisms
 
 /// The board: one column per state on one panel, divided by hairlines. Each column's heading is
-/// its state as a lamp and a word, then its count.
+/// its state as a lamp and a word, then its count. The board owns its cards' focus: when the open
+/// card closes, the keyboard and VoiceOver go back to the card `returnTo` names (`ReviewRowReturn`),
+/// and that card is brought into view.
 struct TeamsBoardColumns: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let columns: [(state: MultiplayerCard.State, cards: [TeamsBoardCard])]
     /// The open card's ID.
     let selected: String?
+    /// The card the keyboard goes back to once the open card closes, by card key.
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// Copies a card's link. Nil offers none.
+    var copyLink: ((TeamsBoardCard) -> Void)? = nil
     let open: (MultiplayerCard) -> Void
     let claim: (MultiplayerCard) -> Void
+    @FocusState private var focusedCard: String?
+    @AccessibilityFocusState private var spokenCard: String?
 
     var body: some View {
+        let focus = NeedsYouRowFocus(keyboard: $focusedCard, voiceOver: $spokenCard)
+        let cards = columns.flatMap(\.cards)
+        board(focus)
+            .modifier(ReviewRowReturn(returnTo: returnTo, rows: cards.map(\.key),
+                                      selectedID: cards.first { $0.id == selected }?.key, focus: focus))
+    }
+
+    private func board(_ focus: NeedsYouRowFocus) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(Array(columns.enumerated()), id: \.element.state) { index, column in
                 if index > 0 { ThemeRule(vertical: true) }
@@ -188,9 +212,14 @@ struct TeamsBoardColumns: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         ForEach(column.cards) { item in
-                            TeamsBoardCardView(item: item, isSelected: item.id == selected,
+                            TeamsBoardCardView(item: item, isSelected: item.id == selected, focus: focus,
+                                               copyLink: copyLink.map { copy in { copy(item) } },
                                                open: { open(item.card) }, claim: { claim(item.card) })
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -theme.motion.travel)))
+                                // The card a closed one returns to is brought into view.
+                                .modifier(NeedsYouRowReveal(id: TeamsDetailReview.reveal("teams-card", row: item.key,
+                                                                                         isSelected: item.id == selected,
+                                                                                         revealsSelected: false, returnTo: returnTo)))
                         }
                     }
                     .padding(Space.m)

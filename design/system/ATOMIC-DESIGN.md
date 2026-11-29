@@ -100,6 +100,9 @@ Directory and Shared open one resource on the same template, beside the table or
 | Values | `TeamsDetailTarget` adds host and search-result identities. | `TeamsPagesTools.swift` |
 | Molecules | `TeamsDetailRow` keeps its row action separate from trailing verbs. | `TeamsPagesTools.swift` |
 | Organisms | `TeamsHostTables`, `TeamsDirectoryTable`, `TeamsUnlistedHost`. | `TeamsPagesTools.swift` |
+| Values | `TeamsCardTarget`, `TeamsWorkspaceReviewState`, `TeamsWorkspaceReviewStore` hold card identity, presentation and return state. | `TeamsPagesWorkspace.swift` |
+| Molecule | `TeamsBoardCardView` places return focus on the card's opening button. | `TeamsPageMolecules.swift` |
+| Organisms | `TeamsBoardCompactTable`, `TeamsCardDetail`, and `TeamsBoardColumns`. The columns share the board's keyboard focus and reveal the return row. | `TeamsPagesWorkspace.swift`, `TeamsPageMolecules.swift` |
 
 The coordinator split and the worker wall are laid out from plain values, so their rules are tested without a window:
 
