@@ -19,6 +19,9 @@ import SwiftUI
 // a request that arrives never takes the keyboard. Its edges and corners resize it, and the extra
 // room goes to the conversation. Its position and its size are kept across launches under separate
 // keys; both are fitted back onto a screen when the saved place is no longer visible or too small.
+// Until the developer moves it, it sits over the cockpit's workspace, in the in-window PiP's lower
+// trailing corner, and follows the workspace when the cockpit window moves or is resized
+// (WorkspaceScreenProbe reports it). Without a cockpit on screen it takes the main screen's corner.
 //
 // Only the controller sizes the window, and only from a resize drag or a placement. SwiftUI reads
 // the size it is given and never reports a size back, so layout and window frame cannot feed
@@ -110,20 +113,76 @@ enum FloatingPiPGeometry {
     static func conversationHeight(stackHeight: CGFloat, chrome: CGFloat) -> CGFloat {
         max(minimumConversation, (stackHeight - chrome).rounded(.down))
     }
+
+    /// Where a panel the developer has not moved is placed, in screen coordinates (y up).
+    ///
+    /// Over the cockpit: the stack's lower trailing corner sits `pipTrailing` and `pipBottom` in
+    /// from the workspace's, as the in-window PiP does. Only the part of the workspace on the
+    /// screen that shows most of it counts, so a window partly off screen or on another display
+    /// still has the panel over what can be seen. The default size is also kept inside that part,
+    /// clear of its top and leading edges by `screenInset`; a size the developer chose is fitted
+    /// to the screen alone.
+    ///
+    /// With no workspace, or one on no screen, the panel takes the same corner of `main`, as it
+    /// did before it followed the cockpit. Nil only when there is no screen at all.
+    static func unplacedFrame(stack: NSSize, isChosen: Bool, workspace: NSRect?,
+                              screens: [NSRect], main: NSRect?) -> NSRect? {
+        if let workspace, let screen = screens.max(by: { overlap($0, workspace) < overlap($1, workspace) }),
+           overlap(screen, workspace) > 0 {
+            let area = screen.intersection(workspace)
+            var size = fitted(stack, in: screen)
+            if !isChosen {
+                let room = NSSize(width: (area.width - Metric.pipTrailing - screenInset).rounded(.down),
+                                  height: (area.height - Metric.pipBottom - screenInset).rounded(.down))
+                size.width = min(size.width, max(minimumStack.width, room.width))
+                size.height = min(size.height, max(minimumStack.height, room.height))
+            }
+            return frame(stack: size, lowerTrailingOf: area)
+        }
+        guard let main else { return nil }
+        return frame(stack: fitted(stack, in: main), lowerTrailingOf: main)
+    }
+
+    /// The panel frame whose stack sits the in-window PiP's insets in from `area`'s lower trailing
+    /// corner. The clear margin hangs past the stack on every side.
+    private static func frame(stack: NSSize, lowerTrailingOf area: NSRect) -> NSRect {
+        let size = panelSize(stack: stack)
+        return NSRect(x: area.maxX - Metric.pipTrailing - size.width + margin,
+                      y: area.minY + Metric.pipBottom - margin,
+                      width: size.width, height: size.height)
+    }
+
+    /// Shared area of two rectangles; zero when they do not meet.
+    static func overlap(_ a: NSRect, _ b: NSRect) -> CGFloat {
+        let shared = a.intersection(b)
+        return shared.isNull ? 0 : shared.width * shared.height
+    }
+}
+
+/// The shared stores the floating panel's views read, handed over from the window that owns them.
+struct AttentionPanelStores {
+    var consoleModes: ConsoleModeStore?
+    var toolDetails: ToolDetailStore?
+    var compactions: CompactionSummaryStore?
+    var replyAttachments: ReplyAttachmentStore?
+    var sessionMessages: SessionMessageStore?
+    /// Inline terminal status, shared with the main window so the PiP agrees with the wall.
+    var nativeTerminals: NativeTerminalLedger?
 }
 
 @MainActor
 final class FloatingAttentionController: NSObject, NSWindowDelegate {
     private typealias Geometry = FloatingPiPGeometry
     /// Where the panel's top-left corner was last left, in screen coordinates.
-    private static let placementKey = "attentionPiPTopLeft"
+    static let placementKey = "attentionPiPTopLeft"
     /// The stack size the developer last chose by resizing, kept apart from the placement.
-    private static let sizeKey = "attentionPiPStackSize"
+    static let sizeKey = "attentionPiPStackSize"
 
-    private let model: CockpitModel
-    private let consoleModes: ConsoleModeStore
-    /// Inline terminal status, shared with the main window so the PiP agrees with the wall.
-    private let nativeTerminals: NativeTerminalLedger?
+    /// The cockpit's values, read fresh each time: the live model's, or a fixture's.
+    private let content: @MainActor () -> CockpitContent
+    private let stores: AttentionPanelStores
+    /// Where the placement and size are kept: the app's own defaults, or a fixture's throwaway domain.
+    private let defaults: UserDefaults
     private let ui: CockpitPresentationState
     private let actions: CockpitActions
     private var panel: AttentionPanel?
@@ -134,20 +193,30 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     /// The frame and screen area a resize drag started from; nil when no resize is under way.
     private var resizeStart: (frame: NSRect, visible: NSRect)?
 
-    init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions, consoleModes: ConsoleModeStore,
-         nativeTerminals: NativeTerminalLedger? = nil) {
-        self.consoleModes = consoleModes
-        self.nativeTerminals = nativeTerminals
-        self.model = model
+    init(content: @escaping @MainActor () -> CockpitContent, ui: CockpitPresentationState, actions: CockpitActions,
+         stores: AttentionPanelStores, defaults: UserDefaults = .standard) {
+        self.content = content
+        self.stores = stores
+        self.defaults = defaults
         self.ui = ui
         self.actions = actions
         super.init()
+    }
+
+    /// The live app's panel, fed from the cockpit model.
+    convenience init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions, consoleModes: ConsoleModeStore,
+                     nativeTerminals: NativeTerminalLedger? = nil) {
+        self.init(content: { CockpitContent(model: model) }, ui: ui, actions: actions,
+                  stores: AttentionPanelStores(consoleModes: consoleModes, toolDetails: model.toolDetails,
+                                               compactions: model.compactions, replyAttachments: model.replyAttachments,
+                                               sessionMessages: model.sessionMessages, nativeTerminals: nativeTerminals))
     }
 
     func start() {
         guard !isTracking else { return }
         isTracking = true
         ui.bringFloatingPanelForward = { [weak self] in self?.bringForward() }
+        ui.workspace.moved = { [weak self] in self?.workspaceMoved() }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged(_:)),
                                                name: NSApplication.didChangeScreenParametersNotification,
                                                object: nil)
@@ -187,6 +256,7 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     func stop() {
         isTracking = false
         ui.bringFloatingPanelForward = nil
+        ui.workspace.moved = nil
         NotificationCenter.default.removeObserver(self)
         panel?.orderOut(nil)
     }
@@ -196,7 +266,7 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     /// The panel shows while the PiP presentation is chosen and a request is waiting that no
     /// other surface is answering.
     private var wantsPanel: Bool {
-        ui.usesFloatingPanel && !CockpitContent(model: model).attentionQueue(ui).isEmpty
+        ui.usesFloatingPanel && !content().attentionQueue(ui).isEmpty
     }
 
     /// Follows the model and the presentation state directly, so the panel appears and goes
@@ -224,19 +294,19 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     }
 
     private func makePanel() -> AttentionPanel {
-        let root = FloatingAttentionRoot(model: model, ui: ui, actions: actions,
+        let root = FloatingAttentionRoot(content: content, ui: ui, actions: actions,
                                          reveal: { [weak self] request in self?.reveal(request) },
                                          dragEnded: { [weak self] in self?.moveEnded() },
                                          resize: WindowResizeIntents(
                                             began: { [weak self] in self?.resizeBegan() },
                                             changed: { [weak self] edges, delta in self?.resizeChanged(edges, by: delta) },
                                             ended: { [weak self] in self?.resizeEnded() }))
-            .environment(consoleModes)
-            .environment(model.toolDetails)
-            .environment(model.compactions)
-            .environment(model.replyAttachments)
-            .environment(model.sessionMessages)
-            .environment(nativeTerminals)
+            .environment(stores.consoleModes)
+            .environment(stores.toolDetails)
+            .environment(stores.compactions)
+            .environment(stores.replyAttachments)
+            .environment(stores.sessionMessages)
+            .environment(stores.nativeTerminals)
             .preferredColorScheme(.dark)
         let host = NSHostingController(rootView: AnyView(root))
         // Only the controller sizes the panel; the hosting view never resizes the window or
@@ -275,17 +345,23 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
 
     // MARK: Placement
 
-    /// The stack size the developer chose, or the default before they have resized the panel.
-    private var chosenStackSize: NSSize {
-        guard let saved = UserDefaults.standard.string(forKey: Self.sizeKey) else { return Geometry.defaultStack }
+    /// The stack size the developer chose by resizing; nil before they have.
+    private var savedStackSize: NSSize? {
+        guard let saved = defaults.string(forKey: Self.sizeKey) else { return nil }
         let size = NSSizeFromString(saved)
-        return size.width > 0 && size.height > 0 ? size : Geometry.defaultStack
+        return size.width > 0 && size.height > 0 ? size : nil
     }
+
+    /// The stack size the developer chose, or the default before they have resized the panel.
+    private var chosenStackSize: NSSize { savedStackSize ?? Geometry.defaultStack }
+
+    /// The developer has moved the panel, so it keeps their placement.
+    private var isPlaced: Bool { defaults.string(forKey: Self.placementKey) != nil }
 
     private func place(_ panel: NSPanel) {
         isPlacing = true
         defer { isPlacing = false }
-        if let saved = UserDefaults.standard.string(forKey: Self.placementKey) {
+        if let saved = defaults.string(forKey: Self.placementKey) {
             let topLeft = NSPointFromString(saved)
             // The chosen size, fitted to the screen the saved place is on; the corner stays put.
             let stackCorner = NSPoint(x: topLeft.x + Geometry.margin, y: topLeft.y - Geometry.margin)
@@ -294,16 +370,23 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
             let size = Geometry.panelSize(stack: stack)
             panel.setFrame(NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height),
                            display: true)
-        } else if let screen = NSScreen.main {
-            // Not yet moved: the lower trailing corner of the main screen, where the in-window PiP
-            // sits. The stack fills the panel, so its corner is the panel's corner less the margin.
-            let area = screen.visibleFrame
-            let size = Geometry.panelSize(stack: Geometry.fitted(chosenStackSize, in: area))
-            panel.setFrame(NSRect(x: area.maxX - Metric.pipTrailing - size.width + Geometry.margin,
-                                  y: area.minY + Metric.pipBottom - Geometry.margin,
-                                  width: size.width, height: size.height), display: true)
+        } else if let frame = Geometry.unplacedFrame(stack: chosenStackSize, isChosen: savedStackSize != nil,
+                                                     workspace: ui.workspace.frame,
+                                                     screens: NSScreen.screens.map(\.visibleFrame),
+                                                     main: NSScreen.main?.visibleFrame) {
+            // Not yet moved: over the cockpit's workspace, in its lower trailing corner where the
+            // in-window PiP sits. Without a cockpit on screen, the same corner of the main screen.
+            panel.setFrame(frame, display: true)
         }
         recover(panel)
+    }
+
+    /// The cockpit's workspace moved or changed size. A panel the developer has not placed follows
+    /// it, so it stays over the workspace; a placed one stays where it was left. Only the frame
+    /// changes: the panel is not ordered, shown, or made key, and a resize under way is left alone.
+    private func workspaceMoved() {
+        guard let panel, panel.isVisible, resizeStart == nil, !isPlaced else { return }
+        place(panel)
     }
 
     /// The screen that shows most of the panel, or the main screen when none shows any of it.
@@ -369,8 +452,7 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     private func savePlacement() {
         guard let panel else { return }
         let frame = panel.frame
-        UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: frame.minX, y: frame.maxY)),
-                                  forKey: Self.placementKey)
+        defaults.set(NSStringFromPoint(NSPoint(x: frame.minX, y: frame.maxY)), forKey: Self.placementKey)
     }
 
     // MARK: Resizing
@@ -392,15 +474,14 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
 
     /// Saves the size the developer chose. The placement is saved only when the resize moved the
     /// corner it is anchored by: the saved top-left once the panel has been placed, otherwise the
-    /// screen's lower trailing corner, which an unplaced panel keeps following. A resize that leaves
-    /// that corner where it was leaves the placement alone.
+    /// workspace's lower trailing corner (the screen's without a cockpit), which an unplaced panel
+    /// keeps following. A resize that leaves that corner where it was leaves the placement alone.
     private func resizeEnded() {
         guard let panel, let start = resizeStart else { return }
         resizeStart = nil
         let frame = panel.frame
         guard frame != start.frame else { return }
-        UserDefaults.standard.set(NSStringFromSize(Geometry.stackSize(panel: frame.size)), forKey: Self.sizeKey)
-        let isPlaced = UserDefaults.standard.string(forKey: Self.placementKey) != nil
+        defaults.set(NSStringFromSize(Geometry.stackSize(panel: frame.size)), forKey: Self.sizeKey)
         let movedAnchor = isPlaced
             ? frame.minX != start.frame.minX || frame.maxY != start.frame.maxY
             : frame.maxX != start.frame.maxX || frame.minY != start.frame.minY
@@ -421,7 +502,7 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     /// forward, restoring it from the Dock if it was minimized.
     private func reveal(_ request: RequestPresentation) {
         let select = actions.selectRun
-        ui.reveal(request, from: CockpitContent(model: model).selected, selectRun: { id in select(id) })
+        ui.reveal(request, from: content().selected, selectRun: { id in select(id) })
         NSApp.activate()
         guard let window = NSApp.windows.first(where: { !($0 is NSPanel) && $0.canBecomeMain }) else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
@@ -671,7 +752,7 @@ struct WindowResizeFrame: View {
 /// active request as the cockpit window, so a draft follows its request between the two. Keyboard
 /// focus is this window's own.
 struct FloatingAttentionRoot: View {
-    let model: CockpitModel
+    let content: @MainActor () -> CockpitContent
     @Bindable var ui: CockpitPresentationState
     let actions: CockpitActions
     let reveal: (RequestPresentation) -> Void
@@ -686,7 +767,7 @@ struct FloatingAttentionRoot: View {
     @State private var chrome: CGFloat = 250
 
     var body: some View {
-        let content = CockpitContent(model: model)
+        let content = self.content()
         let queue = content.attentionQueue(ui)
         let current = queue.first { $0.id == ui.activeRequestID } ?? queue.first
         // The stack takes the size the panel gives it, less the clear margin; the window's size is
