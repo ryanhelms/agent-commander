@@ -272,15 +272,27 @@ struct TeamsLiveHarnessPage: View {
         #expect(asked, "the inline confirmation is drawn")
         #expect(live.pages.selection.confirming == .releaseCard(card: "card-2", workspace: key),
                 "the page knows a release waits, so its Escape answers it")
-        // A mode chosen meanwhile keeps it waiting.
+        // A mode chosen meanwhile keeps it waiting. The Board offers Beside at every width
+        // (`PageAsideWidth.room`), so both sizes go Beside → Full → Beside. Each bar is waited for:
+        // the redrawn card is not in the accessibility tree the moment the mode changes.
         let target = TeamsCardTarget(workspace: key, id: "card-2")
-        let mode = store.state.mode(for: target)
-        store.state.setMode(mode == .aside ? .full : .aside, for: target)
-        try await NeedsYouReviewFocusTests.settle(window)
-        store.state.setMode(mode, for: target)
-        try await NeedsYouReviewFocusTests.settle(window)
+        #expect(store.state.mode(for: target) == .aside, "the card opened beside the board")
+        let found = try #require(live.content(model).workspace(key))
+        let back = "Back to \(found.workspace.name.multiplayerDisplay)"
+        let close = "Close the details (Esc)"
+        store.state.setMode(.full, for: target)
+        let full = try await NeedsYouReviewFocusTests.wait(in: window) {
+            Self.button(back, in: window) != nil && Self.button("Keep card", in: window) != nil
+        }
+        #expect(full, "Full shows \(back) and the waiting confirmation")
+        #expect(live.pages.selection.confirming == .releaseCard(card: "card-2", workspace: key), "Full left the release waiting")
+        store.state.setMode(.aside, for: target)
+        let beside = try await NeedsYouReviewFocusTests.wait(in: window) {
+            Self.button(close, in: window) != nil && Self.button("Keep card", in: window) != nil
+        }
+        #expect(beside, "Beside shows \(close) and the waiting confirmation")
         #expect(live.pages.selection.confirming == .releaseCard(card: "card-2", workspace: key), "the mode left the release waiting")
-        #expect(Self.button("Keep card", in: window) != nil)
+        #expect(live.content(model).card("card-2", in: key)?.known == .claimed, "no Release was submitted")
 
         // First Escape: Keep. The card stays open and held.
         try NetworkWorkReviewTests.pressEscape(in: window)
