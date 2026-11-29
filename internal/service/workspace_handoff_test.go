@@ -126,15 +126,33 @@ func TestWorkspaceHandoffPreservesDeveloperControlAndVerifiesExactTurn(t *testin
 	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "expected")
 	head := git("rev-parse", "HEAD")
 	f.call("POST", "/v1/workers/"+anchor.ID+"/state", anchor.Token, map[string]string{"state": "completed"}, 200, "")
-	in := workspaceHandoffInput{Workspace: "workspace", Anchor: anchor.RunID, Title: "Handoff", Text: "Check checkout.", AutoStart: true, ExpiresAt: time.Now().Add(time.Hour)}
-	f.call("POST", "/v1/network/workspace-handoffs/start", "", in, 202, "")
+	in := workspaceHandoffInput{Workspace: "workspace", Anchor: anchor.RunID, Title: "Handoff", Text: "Check checkout.",
+		AutoStart: true, ExpectedHead: head, ExpiresAt: time.Now().Add(time.Hour)}
+	start := "/v1/network/workspace-handoffs/start"
+	f.call("POST", start, "", in, 202, "")
 	worker := f.launched()
 	path := "/v1/workers/" + worker.ID
 	f.call("POST", path+"/state", worker.Token, map[string]string{"state": "working"}, 200, "")
-	f.call("POST", path+"/control/ready", worker.Token, struct{}{}, 200, "")
-	f.call("POST", path+"/control/finish", worker.Token, map[string]string{"state": "completed"}, 200, "")
+	ready := path + "/control/ready"
+	session := NativeSession{HarnessInstance: LocalClaudeHarness, SessionID: "handoff-coordinator"}
+	registration := map[string]any{"provider_session": session, "session_capabilities": SessionCapabilities{CanInterrupt: true}}
+	f.call("POST", ready, worker.Token, registration, 409, "")
+	f.call("POST", path+"/native-session", "", session, 200, "")
+	f.call("POST", ready, anchor.Token, registration, 403, "")
+	f.call("POST", ready, worker.Token, map[string]any{"provider_session": NativeSession{
+		HarnessInstance: LocalClaudeHarness, SessionID: "different-session",
+	}}, 409, "")
+	f.call("POST", ready, worker.Token, map[string]any{"provider_session": session, "idle": true}, 409, "")
+	f.call("POST", ready, worker.Token, registration, 200, "")
+	f.call("POST", ready, worker.Token, registration, 200, "")
+	f.call("POST", path+"/control/finish", worker.Token, map[string]any{
+		"state": "completed", "stop_reason": "end_turn", "observed_turn_end": true,
+	}, 200, "")
+	first := workspaceHandoffOutput(t, f.call("GET", start, "", nil, 200, ""))
+	if first.State != "verified" || first.Head != head || first.AcceptedAt == "" || first.VerifiedAt == "" {
+		t.Fatalf("first Claude workspace turn did not verify: %+v", first)
+	}
 	route := "/v1/network/workspace-handoffs/child-two"
-	in.ExpectedHead = head
 	f.call("POST", path+"/control", "", map[string]any{"held": true, "generation": 1}, 200, "")
 	f.call("POST", route, "", in, 409, "")
 	f.call("POST", path+"/control", "", map[string]any{"held": false, "generation": 2}, 200, "")
