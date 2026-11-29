@@ -58,6 +58,12 @@ The first cut keeps the existing authenticated HTTPS long poll, addressed JetStr
 
 Upgrade the relay first to add workspace metadata and admission checks. Existing legacy and coordinator-inbox resources retain their original contracts. Then upgrade the devices and owner service and enroll a new workspace resource. An older local owner service leaves the durable inbox queued until the service understands the reservation endpoint.
 
+#### Measuring handoff latency
+
+Enable relay tracing with `AC_HANDOFF_TRACE=1` in the test relay process. To enable tracing on an enrolled device without restarting its helper, create an empty `handoff-trace.enabled` file in that server's state directory under `~/.agent-commander/network/servers/`. Remove that marker after the run. The helper also accepts `AC_HANDOFF_TRACE=1` on direct launches. Device records go to the existing private, rotated `~/.agent-commander/network/logs/network.log`.
+
+Join the `handoff_trace` records by the opaque child ID. Record each machine's submission-to-receipt elapsed time separately, and retain failed or missing receipts when calculating the target pass rate. Trace discovery, identity lookup, submission and receipt calls on the sender, commit and inbox wake or fallback on the relay, and claim, durable storage, receipt and later milestones on the recipient. Use the stage's monotonic duration for work within an endpoint. Compare UTC timestamps across hosts only when comparing against measured clock offsets. The trace contains no handoff text, request bodies, names, or credentials.
+
 ## Identity, contents and authority
 
 | Boundary | Decision and enforcement |

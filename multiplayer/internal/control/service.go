@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -33,12 +34,13 @@ type Authenticate func(*http.Request) (Principal, error)
 type CheckDevice func(context.Context, pgx.Tx, Principal) (bool, error)
 
 type Service struct {
-	pool        *pgxpool.Pool
-	edge        string
-	auth        Authenticate
-	checkDevice CheckDevice
-	mu          sync.Mutex
-	waiters     map[string]map[chan struct{}]struct{}
+	pool          *pgxpool.Pool
+	edge          string
+	auth          Authenticate
+	checkDevice   CheckDevice
+	traceHandoffs bool
+	mu            sync.Mutex
+	waiters       map[string]map[chan struct{}]struct{}
 }
 
 func New(ctx context.Context, pool *pgxpool.Pool, edge string, auth Authenticate, checkDevice CheckDevice) (*Service, error) {
@@ -52,7 +54,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, edge string, auth Authenticate
 	if err != nil {
 		return nil, err
 	}
-	return &Service{pool: pool, edge: edge, auth: auth, checkDevice: checkDevice, waiters: make(map[string]map[chan struct{}]struct{})}, nil
+	return &Service{pool: pool, edge: edge, auth: auth, checkDevice: checkDevice,
+		traceHandoffs: handoffTraceEnabled(), waiters: make(map[string]map[chan struct{}]struct{})}, nil
 }
 
 func (s *Service) requireDevice(ctx context.Context, tx pgx.Tx, p Principal) error {
@@ -283,10 +286,16 @@ func (s *Service) watch(device string) (chan struct{}, func()) {
 	}
 }
 func (s *Service) PumpOne(ctx context.Context, publish func(context.Context, string) error) (bool, error) {
+	started := time.Now()
 	done := false
+	var id string
+	workspace := false
+	workspaceField := "false"
+	if s.traceHandoffs {
+		workspaceField = `EXISTS (SELECT FROM mp_children c WHERE c.id=o.id AND ` + s.handoffWorkspaceField() + `)`
+	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var id string
-		err := tx.QueryRow(ctx, "SELECT id FROM mp_outbox WHERE NOT published ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED").Scan(&id)
+		err := tx.QueryRow(ctx, "SELECT id,"+workspaceField+" FROM mp_outbox o WHERE NOT published ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED").Scan(&id, &workspace)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -300,6 +309,9 @@ func (s *Service) PumpOne(ctx context.Context, publish func(context.Context, str
 		done = err == nil
 		return err
 	})
+	if done && err == nil && workspace {
+		s.logHandoffStage("outbox_commit", id, started, time.Now())
+	}
 	return done && err == nil, err
 }
 func (s *Service) Route(ctx context.Context, id string) (edge, device string, err error) {

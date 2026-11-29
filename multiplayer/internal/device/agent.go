@@ -74,13 +74,17 @@ type Agent struct {
 	authMu      sync.Mutex
 	edit        sync.Mutex
 	grantReadMu sync.Mutex
-	sendMu      sync.Mutex
 	receiptMu   sync.Mutex
-	// sendMu guards the current account's outstanding requester audits.
-	auditUser string
-	unsettled map[string]bool
-	// sendMu also guards the local coordinator publication index.
+	// submissionMu protects the registry, never the work performed under a gate.
+	submissionMu    sync.Mutex
+	submissionGates map[string]*submissionGate
+	// auditMu guards the current account's outstanding requester audits.
+	auditMu        sync.Mutex
+	requesterAudit *requesterAuditState
+	// The coordinator index lock is never held while taking a journal gate.
+	coordinatorIndexMu          sync.Mutex
 	coordinatorOperations       map[string]bool
+	coordinatorLoadMu           sync.Mutex
 	coordinatorOperationsLoaded bool
 	coordinatorWake             chan struct{}
 	creds                       credentials
@@ -370,7 +374,7 @@ func (a *Agent) signout(ctx context.Context) error {
 	signedOut := false
 	defer func() {
 		if signedOut {
-			a.expireCoordinatorOperations(identity.Session{})
+			a.expireCoordinatorOperations(a.ctx, identity.Session{})
 		}
 	}()
 	a.authMu.Lock()

@@ -96,6 +96,7 @@ func (s *Service) updateLease(ctx context.Context, p Principal, r *http.Request)
 	return v, err
 }
 func (s *Service) inbox(ctx context.Context, p Principal, r *http.Request) (any, error) {
+	started := time.Now()
 	q := r.URL.Query()
 	generation, err := strconv.ParseInt(q.Get("generation"), 10, 64)
 	if err != nil {
@@ -134,7 +135,7 @@ func (s *Service) inbox(ctx context.Context, p Principal, r *http.Request) (any,
 					return conflict("lease is no longer current")
 				}
 			}
-			rows, err := tx.Query(ctx, `SELECT `+childFields+` FROM mp_children c
+			rows, err := tx.Query(ctx, `SELECT `+childFields+`,`+s.handoffWorkspaceField()+` FROM mp_children c
 			WHERE device=$1 AND owner_id=$2 AND expires_at>statement_timestamp()
 			AND ((status='pending' AND `+activeChildGrant+`) OR
 				(status='uncertain' AND action='agent.handoff' AND EXISTS (
@@ -152,6 +153,7 @@ func (s *Service) inbox(ctx context.Context, p Principal, r *http.Request) (any,
 	if err != nil {
 		return nil, err
 	}
+	stage := "inbox_ready"
 	if len(out) == 0 && wait > 0 {
 		// Ingress may send this request to a different edge than the session’s
 		// wake subscriber. Poll authoritative storage on a short bounded interval.
@@ -165,9 +167,19 @@ func (s *Service) inbox(ctx context.Context, p Principal, r *http.Request) (any,
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-wake:
+			stage = "inbox_wakeup"
 		case <-timer.C:
+			stage = "inbox_fallback"
 		}
 		out, err = fetch()
+	}
+	if err == nil {
+		ended := time.Now()
+		for _, child := range out {
+			if child.workspaceHandoff {
+				s.logHandoffStage(stage, child.ID, started, ended)
+			}
+		}
 	}
 	return map[string]any{"children": out}, err
 }

@@ -31,7 +31,8 @@ type Child struct {
 	Status       string          `json:"status"`
 	Result       json.RawMessage `json:"result,omitempty"`
 	// GrantGroup identifies the source debited by a successful execution claim.
-	GrantGroup string `json:"grantGroup,omitempty"`
+	GrantGroup       string `json:"grantGroup,omitempty"`
+	workspaceHandoff bool
 }
 type Submission struct {
 	ID       string  `json:"id"`
@@ -63,7 +64,7 @@ const denyUnavailableChildren = `UPDATE mp_children c SET status='denied'
 
 func scanChild(row pgx.Row) (Child, error) {
 	var c Child
-	err := row.Scan(&c.ID, &c.Device, &c.Resource, &c.Action, &c.Envelope, &c.ExpiresAt, &c.Parent, &c.Sender, &c.SenderDevice, &c.Owner, &c.Status, &c.Result)
+	err := row.Scan(&c.ID, &c.Device, &c.Resource, &c.Action, &c.Envelope, &c.ExpiresAt, &c.Parent, &c.Sender, &c.SenderDevice, &c.Owner, &c.Status, &c.Result, &c.workspaceHandoff)
 	return c, err
 }
 func scanChildren(rows pgx.Rows) ([]Child, error) {
@@ -105,6 +106,7 @@ func validChild(v Addressed) bool {
 	return identifier.MatchString(v.ID) && identifier.MatchString(v.Device) && identifier.MatchString(v.Resource) && identifier.MatchString(v.Action) && sealed(v.Envelope)
 }
 func (s *Service) submit(ctx context.Context, p Principal, r *http.Request) (any, error) {
+	started := time.Now()
 	var in struct {
 		ID       string      `json:"id"`
 		Children []Addressed `json:"children"`
@@ -133,7 +135,9 @@ func (s *Service) submit(ctx context.Context, p Principal, r *http.Request) (any
 		return nil, err
 	}
 	digest := sha256.Sum256(wire)
+	var tracedChildren []string
 	err = s.write(ctx, func(tx pgx.Tx) error {
+		tracedChildren = tracedChildren[:0]
 		if err := s.requireDevice(ctx, tx, p); err != nil {
 			return err
 		}
@@ -154,11 +158,13 @@ func (s *Service) submit(ctx context.Context, p Principal, r *http.Request) (any
 		}
 		for _, c := range in.Children {
 			var owner string
+			var workspaceHandoff bool
 			if c.ExpiresAt.IsZero() || !c.ExpiresAt.After(time.Now()) || time.Until(c.ExpiresAt) > 7*24*time.Hour {
 				return bad("child expiry must be within seven days")
 			}
-			err = tx.QueryRow(ctx, `SELECT r.owner_id FROM mp_resources r JOIN mp_available_actions g ON g.resource=r.id AND g.grantee=$1
-			WHERE r.id=$2 AND r.device=$3 AND $4=g.action AND $4=ANY(r.actions) AND mp_workspace_handoff_allowed(r.workspace_id,r.owner_id,$1) FOR SHARE OF r`, p.User, c.Resource, c.Device, c.Action).Scan(&owner)
+			err = tx.QueryRow(ctx, `SELECT r.owner_id, $5 AND r.workspace_id<>'' FROM mp_resources r JOIN mp_available_actions g ON g.resource=r.id AND g.grantee=$1
+			WHERE r.id=$2 AND r.device=$3 AND $4=g.action AND $4=ANY(r.actions) AND mp_workspace_handoff_allowed(r.workspace_id,r.owner_id,$1) FOR SHARE OF r`,
+				p.User, c.Resource, c.Device, c.Action, s.traceHandoffs && c.Action == "agent.handoff").Scan(&owner, &workspaceHandoff)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return forbidden()
 			}
@@ -176,11 +182,18 @@ func (s *Service) submit(ctx context.Context, p Principal, r *http.Request) (any
 			if _, err = tx.Exec(ctx, "INSERT INTO mp_outbox(id) VALUES($1)", c.ID); err != nil {
 				return err
 			}
+			if workspaceHandoff {
+				tracedChildren = append(tracedChildren, c.ID)
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	committed := time.Now()
+	for _, id := range tracedChildren {
+		s.logHandoffStage("submit_commit", id, started, committed)
 	}
 	return s.getSubmission(ctx, p, in.ID)
 }
@@ -195,7 +208,7 @@ func (s *Service) getSubmission(ctx context.Context, p Principal, id string) (an
 		if _, err := tx.Exec(ctx, denyUnavailableChildren+` AND `+owner, p.User, p.Device, id); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT `+childFields+` FROM mp_children WHERE `+owner+` ORDER BY id`, p.User, p.Device, id)
+		rows, err := tx.Query(ctx, `SELECT `+childFields+`,false FROM mp_children WHERE `+owner+` ORDER BY id`, p.User, p.Device, id)
 		if err != nil {
 			return err
 		}
@@ -208,6 +221,7 @@ func (s *Service) getSubmission(ctx context.Context, p Principal, id string) (an
 	return Submission{id, out}, err
 }
 func (s *Service) claim(ctx context.Context, p Principal, r *http.Request) (any, error) {
+	started := time.Now()
 	var in leaseProof
 	if err := body(r, &in); err != nil {
 		return nil, err
@@ -220,7 +234,7 @@ func (s *Service) claim(ctx context.Context, p Principal, r *http.Request) (any,
 			return err
 		}
 		var err error
-		child, err = scanChild(tx.QueryRow(ctx, "SELECT "+childFields+" FROM mp_children WHERE id=$1 AND device=$2 AND owner_id=$3 FOR UPDATE", r.PathValue("id"), p.Device, p.User))
+		child, err = scanChild(tx.QueryRow(ctx, "SELECT "+childFields+","+s.handoffWorkspaceField()+" FROM mp_children c WHERE id=$1 AND device=$2 AND owner_id=$3 FOR UPDATE", r.PathValue("id"), p.Device, p.User))
 		if err != nil {
 			return err
 		}
@@ -262,9 +276,13 @@ func (s *Service) claim(ctx context.Context, p Principal, r *http.Request) (any,
 		// extension cannot revive them, and polling clients can stop waiting.
 		return denyUnavailableForGrant(ctx, tx, child.Resource, child.Sender)
 	})
+	if err == nil && claimed && child.workspaceHandoff {
+		s.logHandoffStage("claim_commit", child.ID, started, time.Now())
+	}
 	return map[string]any{"claimed": claimed, "child": child}, err
 }
 func (s *Service) receipt(ctx context.Context, p Principal, r *http.Request) (any, error) {
+	started := time.Now()
 	var in struct {
 		leaseProof
 		Status string          `json:"status"`
@@ -277,12 +295,14 @@ func (s *Service) receipt(ctx context.Context, p Principal, r *http.Request) (an
 		return nil, bad("invalid receipt status or sealed result")
 	}
 	var child Child
+	committed := false
 	err := s.write(ctx, func(tx pgx.Tx) error {
+		committed = false
 		if err := s.guardLease(ctx, tx, p, in.leaseProof); err != nil {
 			return err
 		}
 		var err error
-		child, err = scanChild(tx.QueryRow(ctx, "SELECT "+childFields+" FROM mp_children WHERE id=$1 AND device=$2 AND owner_id=$3 FOR UPDATE", r.PathValue("id"), p.Device, p.User))
+		child, err = scanChild(tx.QueryRow(ctx, "SELECT "+childFields+","+s.handoffWorkspaceField()+" FROM mp_children c WHERE id=$1 AND device=$2 AND owner_id=$3 FOR UPDATE", r.PathValue("id"), p.Device, p.User))
 		if err != nil {
 			return err
 		}
@@ -310,8 +330,12 @@ func (s *Service) receipt(ctx context.Context, p Principal, r *http.Request) (an
 		_, err = tx.Exec(ctx, "UPDATE mp_children SET result=$2::jsonb,status=$3,completed_at=clock_timestamp() WHERE id=$1", child.ID, string(in.Result), in.Status)
 		child.Result = in.Result
 		child.Status = in.Status
+		committed = err == nil
 		return err
 	})
+	if err == nil && committed && child.workspaceHandoff && child.Status == "completed" {
+		s.logHandoffStage("receipt_commit", child.ID, started, time.Now())
+	}
 	return child, err
 }
 

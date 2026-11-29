@@ -335,6 +335,10 @@ For reconnect recovery, the sender journals the sealed submission and sending de
 
 An owner decision is bound to the existing handoff ID. The device serializes each decision with scheduling and reloads the current Message Store record while it holds that lock. Start durably authorizes only that ID and reaches the same idempotent Commander reservation after recovery. Decline archives only that ID and refuses to supersede an existing Commander reservation. A replacement started for an individual turn stays outside automatic scheduling while the workspace Auto-start setting is off.
 
+The relay and device use the same correlation identifier in opt-in diagnostic timings. Each process measures the duration of its own work, and tracing leaves message contents and identities out of the logs. The existing signed receipt remains the source of delivery evidence.
+
+The device runs `sent` and `handoffs` history refreshes outside the tray's mutation lock and checks the signed-in owner and device again before returning history. Submission and receipt operations serialize per owner and operation ID. A slow read of one signed receipt can proceed alongside another submission, and concurrent reads of the same operation still project in order. The in-memory audit index has a separate lock that never covers relay I/O. See the [history tests](../multiplayer/internal/device/handoff_history_concurrency_test.go) and [submission tests](../multiplayer/internal/device/submission_concurrency_test.go).
+
 See [relay architecture](MULTIPLAYER-RELAY.md#online-workspace-handoffs), [device action store](../multiplayer/internal/actions/workspace_handoff.go), [owner service](../internal/service/workspace_handoff.go) and [live pilot and restart regression](../multiplayer/internal/device/workspace_handoffs_test.go).
 
 ### Reattaching an existing provider session
@@ -465,3 +469,5 @@ The relay control test exercises outbox recovery and generation fencing through 
 ### Coordinator Network receipt projection
 
 The local Network device owns relay receipt verification and publishes a status observation to the Commander service for the exact originating run, coordinator and public operation ID. The service uses a bounded Message Store and an Idempotent Receiver ordered by observation time. Its existing private workspace stream carries the status and freshness timestamp. Device and account scope stays private. A public ID claimed by distinct sources in one retained run remains delivery unknown. The projection cannot submit, retry or cancel an operation. [Service ingress](../internal/service/network_operation.go) · [Scope, durability and workspace verification](../internal/service/network_operation_test.go)
+
+The device uses the same per-submission gate for receipt projection, restart recovery, and publication acknowledgement. It sends the owner update outside the gate and records acknowledgement only if the journal still holds the published observation. A separate mutex protects the publication index and never covers journal or network I/O. [Device projection](../multiplayer/internal/device/coordinator_operations.go) · [Acknowledgement test](../multiplayer/internal/device/coordinator_operations_test.go)

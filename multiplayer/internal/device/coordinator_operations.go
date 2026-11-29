@@ -74,15 +74,22 @@ func (a *Agent) coordinatorSource(s identity.Session) string {
 	return key(a.cfg.Relay + "\x00" + s.User + "\x00" + s.Device)
 }
 
-// Every caller holds sendMu. Only a committed journal change can enter the
-// publication index, and no local owner API call takes place under this lock.
+// Callers hold this journal's gate. Only a committed journal change can enter
+// the publication index.
 func (a *Agent) saveSubmission(path string, r *sendRecord) error {
 	if err := save(path, r); err != nil {
 		return err
 	}
-	if !r.Coordinator.pending() && !r.Coordinator.active() {
+	a.indexCoordinatorSubmission(path, r.Coordinator)
+	return nil
+}
+
+func (a *Agent) indexCoordinatorSubmission(path string, projection *coordinatorProjection) {
+	a.coordinatorIndexMu.Lock()
+	defer a.coordinatorIndexMu.Unlock()
+	if !projection.pending() && !projection.active() {
 		delete(a.coordinatorOperations, path)
-		return nil
+		return
 	}
 	if a.coordinatorOperations == nil {
 		a.coordinatorOperations = make(map[string]bool)
@@ -92,16 +99,16 @@ func (a *Agent) saveSubmission(path string, r *sendRecord) error {
 	case a.coordinatorWake <- struct{}{}:
 	default:
 	}
-	return nil
 }
 
-func readSendRecord(path string) (sendRecord, error) {
-	var r sendRecord
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return r, err
+func (a *Agent) coordinatorSubmissionPaths() []string {
+	a.coordinatorIndexMu.Lock()
+	defer a.coordinatorIndexMu.Unlock()
+	paths := make([]string, 0, len(a.coordinatorOperations))
+	for path := range a.coordinatorOperations {
+		paths = append(paths, path)
 	}
-	return r, json.Unmarshal(b, &r)
+	return paths
 }
 
 var accountDirectory = regexp.MustCompile("^[0-9a-f]{64}$")
@@ -109,16 +116,15 @@ var accountDirectory = regexp.MustCompile("^[0-9a-f]{64}$")
 // Recover unacknowledged outcomes once after restart. A running status from a
 // previous process or relay identity needs another live receipt before it can
 // show a spinner again. We may still publish its last known uncertainty.
-func (a *Agent) loadCoordinatorOperations() {
+func (a *Agent) loadCoordinatorOperations(ctx context.Context) {
+	a.coordinatorLoadMu.Lock()
+	defer a.coordinatorLoadMu.Unlock()
 	if a.coordinatorOperationsLoaded {
 		return
 	}
 	accounts, err := os.ReadDir(a.cfg.Dir)
 	if err != nil {
 		return
-	}
-	if a.coordinatorOperations == nil {
-		a.coordinatorOperations = make(map[string]bool)
 	}
 	loaded := true
 	for _, account := range accounts {
@@ -135,43 +141,53 @@ func (a *Agent) loadCoordinatorOperations() {
 				continue
 			}
 			path := filepath.Join(dir, entry.Name())
-			if a.coordinatorOperations[path] {
-				continue
-			}
-			r, err := readSendRecord(path)
-			if err != nil {
-				continue
-			}
-			if r.Coordinator.active() {
-				r.Coordinator = r.Coordinator.withState("delivery_unknown")
-				if err := a.saveSubmission(path, &r); err != nil {
-					loaded = false
-					continue
-				}
-			}
-			if r.Coordinator.pending() {
-				a.coordinatorOperations[path] = true
+			if err := a.recoverCoordinatorSubmission(ctx, path); err != nil {
+				loaded = false
 			}
 		}
 	}
 	a.coordinatorOperationsLoaded = loaded
 }
 
+func (a *Agent) recoverCoordinatorSubmission(ctx context.Context, path string) error {
+	unlock, err := a.lockSubmission(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	a.coordinatorIndexMu.Lock()
+	tracked := a.coordinatorOperations[path]
+	a.coordinatorIndexMu.Unlock()
+	if tracked {
+		return nil // A receipt already observed in this process is current.
+	}
+	r, err := readSendRecord(path)
+	if err != nil {
+		return nil
+	}
+	if r.Coordinator.active() {
+		r.Coordinator = r.Coordinator.withState("delivery_unknown")
+		return a.saveSubmission(path, &r)
+	}
+	a.indexCoordinatorSubmission(path, r.Coordinator)
+	return nil
+}
+
 // Mark live rows uncertain once their network identity is unavailable or
 // replaced. Terminal receipts remain independently publishable on sign-out.
-func (a *Agent) expireCoordinatorOperations(s identity.Session) {
-	a.sendMu.Lock()
-	defer a.sendMu.Unlock()
-	a.loadCoordinatorOperations()
-	for path := range a.coordinatorOperations {
-		r, err := readSendRecord(path)
-		if err != nil || !r.Coordinator.active() {
-			continue
+func (a *Agent) expireCoordinatorOperations(ctx context.Context, s identity.Session) {
+	a.loadCoordinatorOperations(ctx)
+	for _, path := range a.coordinatorSubmissionPaths() {
+		unlock, err := a.lockSubmission(ctx, path)
+		if err != nil {
+			return
 		}
-		if s.User == "" || r.Coordinator.SourceID != a.coordinatorSource(s) {
+		r, err := readSendRecord(path)
+		if err == nil && r.Coordinator.active() && (s.User == "" || r.Coordinator.SourceID != a.coordinatorSource(s)) {
 			r.Coordinator = r.Coordinator.withState("delivery_unknown")
 			_ = a.saveSubmission(path, &r)
 		}
+		unlock()
 	}
 }
 
@@ -193,13 +209,8 @@ func (a *Agent) publishCoordinatorOperations(ctx context.Context) {
 	if !filepath.IsAbs(a.cfg.CommanderSocket) {
 		return
 	}
-	a.sendMu.Lock()
-	a.loadCoordinatorOperations()
-	paths := make([]string, 0, len(a.coordinatorOperations))
-	for path := range a.coordinatorOperations {
-		paths = append(paths, path)
-	}
-	a.sendMu.Unlock()
+	a.loadCoordinatorOperations(ctx)
+	paths := a.coordinatorSubmissionPaths()
 	slices.Sort(paths)
 
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -223,13 +234,16 @@ func (a *Agent) publishCoordinatorOperations(ctx context.Context) {
 			}
 			return
 		}
-		a.sendMu.Lock()
+		unlock, err := a.lockSubmission(ctx, path)
+		if err != nil {
+			return
+		}
 		current, err := readSendRecord(path)
 		if err == nil && current.Coordinator != nil && current.Coordinator.coordinatorOperation == snapshot {
 			current.Coordinator.PublishedAt = &snapshot.ObservedAt
 			_ = a.saveSubmission(path, &current)
 		}
-		a.sendMu.Unlock()
+		unlock()
 	}
 }
 

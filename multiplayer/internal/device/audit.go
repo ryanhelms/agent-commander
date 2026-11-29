@@ -77,14 +77,27 @@ func (a *Agent) audit(ctx context.Context, s identity.Session, resource, peer st
 	if err != nil {
 		return nil, err
 	}
-	a.sendMu.Lock()
-	defer a.sendMu.Unlock()
+	needsRefresh := func(r *sendRecord) bool {
+		return len(r.Audit) == 0 || slices.ContainsFunc(r.Audit, func(e AuditEntry) bool {
+			return e.Outcome == "pending" && include(e)
+		})
+	}
 	err = a.walkSubmissions(s.User, func(path string, r *sendRecord) {
 		// Tray sends can return before the owner decides. Opening audit settles
 		// outstanding entries even when the sender never explicitly polls a receipt.
-		if len(r.Audit) == 0 || slices.ContainsFunc(r.Audit, func(e AuditEntry) bool { return e.Outcome == "pending" && include(e) }) {
-			// Offline devices can still display the last locally recorded outcome.
-			_, _ = a.refreshSubmission(ctx, s, path, r)
+		if needsRefresh(r) {
+			if unlock, err := a.lockSubmission(ctx, path); err == nil {
+				// The initial scan is a snapshot. Read again under this
+				// journal's gate before performing any receipt work.
+				if current, err := readSendRecord(path); err == nil {
+					*r = current
+					if needsRefresh(r) {
+						// Offline devices can display the last local outcome.
+						_, _ = a.refreshSubmission(ctx, s, path, r)
+					}
+				}
+				unlock()
+			}
 		}
 		for _, e := range r.Audit {
 			if include(e) {
@@ -115,6 +128,18 @@ func (r *sendRecord) pendingAudit() bool {
 	return slices.ContainsFunc(r.Audit, func(e AuditEntry) bool { return e.Outcome == "pending" })
 }
 
+func readSendRecord(path string) (sendRecord, error) {
+	var record sendRecord
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return record, err
+	}
+	err = json.Unmarshal(b, &record)
+	return record, err
+}
+
+// Records are replaced atomically by save. For a remote refresh, a visitor
+// must still acquire the journal gate and reload the record before using it.
 func (a *Agent) walkSubmissions(user string, visit func(string, *sendRecord)) error {
 	dir := filepath.Join(a.cfg.Dir, key(user), "submissions")
 	files, err := os.ReadDir(dir)
@@ -126,12 +151,8 @@ func (a *Agent) walkSubmissions(user string, visit func(string, *sendRecord)) er
 			continue
 		}
 		path := filepath.Join(dir, f.Name())
-		b, err := os.ReadFile(path)
+		r, err := readSendRecord(path)
 		if err != nil {
-			return err
-		}
-		var r sendRecord
-		if err := json.Unmarshal(b, &r); err != nil {
 			return err
 		}
 		visit(path, &r)
@@ -139,34 +160,79 @@ func (a *Agent) walkSubmissions(user string, visit func(string, *sendRecord)) er
 	return nil
 }
 
+type requesterAuditState struct {
+	user       string
+	recovering bool
+	unsettled  map[string]bool
+}
+
+func (a *Agent) updateRequesterAudit(user, id string, pending bool) {
+	a.auditMu.Lock()
+	defer a.auditMu.Unlock()
+	state := a.requesterAudit
+	if state == nil || state.user != user {
+		return
+	}
+	// During recovery, a terminal update marks an entry so an older disk
+	// snapshot cannot reintroduce it. Afterwards only pending IDs remain.
+	if pending || state.recovering {
+		state.unsettled[id] = pending
+	} else {
+		delete(state.unsettled, id)
+	}
+}
+
 // Settle requests whose caller closed the tray or never polled a receipt.
 // Recover the outstanding IDs from disk once on startup or account change.
 func (a *Agent) pollReceipts(ctx context.Context) {
 	s, err := a.getSession(ctx)
 	if err != nil {
-		a.expireCoordinatorOperations(identity.Session{})
+		a.expireCoordinatorOperations(ctx, identity.Session{})
 		return
 	}
-	a.expireCoordinatorOperations(s)
-	a.sendMu.Lock()
-	if a.auditUser != s.User {
-		pending := map[string]bool{}
+	a.expireCoordinatorOperations(ctx, s)
+	a.auditMu.Lock()
+	if a.requesterAudit == nil || a.requesterAudit.user != s.User {
+		a.requesterAudit = &requesterAuditState{user: s.User, recovering: true, unsettled: make(map[string]bool)}
+	}
+	state := a.requesterAudit
+	recovering := state.recovering
+	a.auditMu.Unlock()
+	var pending map[string]bool
+	if recovering {
+		pending = make(map[string]bool)
 		err = a.walkSubmissions(s.User, func(_ string, r *sendRecord) {
 			if r.pendingAudit() {
 				pending[r.Wire.ID] = true
 			}
 		})
 		if err != nil {
-			a.sendMu.Unlock()
 			return
 		}
-		a.unsettled, a.auditUser = pending, s.User
 	}
-	ids := make([]string, 0, len(a.unsettled))
-	for id := range a.unsettled {
+	a.auditMu.Lock()
+	if a.requesterAudit != state {
+		a.auditMu.Unlock()
+		return
+	}
+	if recovering && state.recovering {
+		for id := range pending {
+			if _, changed := state.unsettled[id]; !changed {
+				state.unsettled[id] = true
+			}
+		}
+		for id, outstanding := range state.unsettled {
+			if !outstanding {
+				delete(state.unsettled, id)
+			}
+		}
+		state.recovering = false
+	}
+	ids := make([]string, 0, len(state.unsettled))
+	for id := range state.unsettled {
 		ids = append(ids, id)
 	}
-	a.sendMu.Unlock()
+	a.auditMu.Unlock()
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return

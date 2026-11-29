@@ -80,7 +80,7 @@ func TestCoordinatorOperationPublishesExactReceiptAndRetriesAfterRestart(t *test
 	a.publishCoordinatorOperations(ctx)
 	running := assertNext("processing")
 
-	a.expireCoordinatorOperations(identity.Session{})
+	a.expireCoordinatorOperations(ctx, identity.Session{})
 	a.publishCoordinatorOperations(ctx)
 	uncertain := assertNext("delivery_unknown")
 	if !uncertain.ObservedAt.After(running.ObservedAt) {
@@ -131,6 +131,84 @@ func coordinatorOwnerSocket(t *testing.T, handler http.Handler) string {
 	go server.Serve(listener)
 	t.Cleanup(func() { _ = server.Close() })
 	return path
+}
+
+func TestCoordinatorOperationAcknowledgesOnlyItsPublishedSnapshot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	started := make(chan coordinatorOperation, 2)
+	acknowledge := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/network/coordinator-operation", func(w http.ResponseWriter, req *http.Request) {
+		var op coordinatorOperation
+		if err := json.NewDecoder(req.Body).Decode(&op); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		started <- op
+		select {
+		case <-acknowledge:
+			w.WriteHeader(http.StatusOK)
+		case <-req.Context().Done():
+		}
+	})
+	a := &Agent{cfg: Config{Dir: dir, CommanderSocket: coordinatorOwnerSocket(t, mux)}}
+	path := filepath.Join(dir, key("account"), "submissions", "receipt.json")
+	if err := privateDir(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	var record sendRecord
+	write := func(state string) {
+		t.Helper()
+		unlock, err := a.lockSubmission(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		if record.Coordinator == nil {
+			record.Coordinator = &coordinatorProjection{coordinatorOperation: coordinatorOperation{OperationID: "public"}}
+		}
+		record.Coordinator = record.Coordinator.withState(state)
+		if err := a.saveSubmission(path, &record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func() coordinatorOperation {
+		t.Helper()
+		select {
+		case op := <-started:
+			return op
+		case <-ctx.Done():
+			t.Fatal("owner did not receive the projection")
+			return coordinatorOperation{}
+		}
+	}
+	write("processing")
+	finished := make(chan struct{})
+	go func() {
+		a.publishCoordinatorOperations(ctx)
+		close(finished)
+	}()
+	if op := next(); op.State != "processing" {
+		t.Fatalf("first projection = %+v, want processing", op)
+	}
+	write("completed")
+	close(acknowledge)
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("the earlier publication did not return")
+	}
+	current, err := readSendRecord(path)
+	if err != nil || current.Coordinator == nil || !current.Coordinator.pending() || current.Coordinator.State != "completed" {
+		t.Fatalf("old acknowledgement changed the newer receipt: %+v, %v", current.Coordinator, err)
+	}
+	a.publishCoordinatorOperations(ctx)
+	if op := next(); op.State != "completed" {
+		t.Fatalf("second projection = %+v, want completed", op)
+	}
 }
 
 func TestCoordinatorOperationRequiresProvableFanoutEvidence(t *testing.T) {
