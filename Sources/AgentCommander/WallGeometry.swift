@@ -68,16 +68,18 @@ struct WorkspaceSplitGeometry: Equatable {
     /// The divider's accessibility value.
     var percent: Int { Int((renderedFraction * 100).rounded()) }
 
-    /// The share to remember after moving the divider by `delta` of the width from where it is
-    /// drawn. The result is always a position this window can show.
-    func fraction(movedBy delta: Double) -> Double { fraction(from: renderedFraction, movedBy: delta) }
-
-    /// The same from a given starting share: a drag moves from where it began.
-    func fraction(from origin: Double, movedBy delta: Double) -> Double {
-        guard width > 0 else { return fraction }
+    /// The share to remember after moving the divider by `delta` of the width, or nil when the
+    /// move leaves it where it is drawn now: the remembered share is then kept, even one this
+    /// window can't show. Without an origin the move starts from where the divider is drawn. A
+    /// drag passes the share it began at and its whole translation; it is still compared with
+    /// where the divider is drawn now, so a drag that comes back to where it began moves it back.
+    /// A result is always a position this window can show.
+    func adjustedFraction(from origin: Double? = nil, movedBy delta: Double) -> Double? {
+        guard showsWorkers, width > 0 else { return nil }
         let range = leadingRange
-        let target = CGFloat(origin + delta) * width
-        return Double(min(max(target, range.lowerBound), range.upperBound) / width)
+        let target = CGFloat((origin ?? renderedFraction) + delta) * width
+        let drawn = min(max(target, range.lowerBound), range.upperBound)
+        return abs(drawn - leadingWidth) > 0.01 ? Double(drawn / width) : nil
     }
 
     /// The pane the side panel sits beside: the worker region, or the coordinator when it is alone.
@@ -166,6 +168,43 @@ struct WallPlan: Equatable {
         }
     }
 
+    /// Tile row heights that share `budget`: the height left after every fixed cost. The rows
+    /// follow the concept's proportions (a standalone row is 1.1 units; an open group is `rows`
+    /// units, heading and insets included) while each stays at the least readable height or
+    /// above. A row whose share would fall short keeps that least, and the others share what is
+    /// left in the same proportions. When the budget can't hold every row's least, every row
+    /// takes it and the wall scrolls by the shortfall only.
+    static func rowHeights(leafRows: Int, groups: [(rows: Int, chrome: CGFloat)],
+                           budget: CGFloat) -> (leaf: CGFloat, groups: [CGFloat]) {
+        let least = Metric.minimumWallRowHeight
+        // Each kind of row: how many there are, its weight, and the chrome each of its rows
+        // carries inside its share. A row is `weight × unit − chromePerRow` tall.
+        struct Kind {
+            let count: CGFloat, weight: CGFloat, chromePerRow: CGFloat
+            func height(_ unit: CGFloat) -> CGFloat { weight * unit - chromePerRow }
+        }
+        let kinds = [Kind(count: CGFloat(leafRows), weight: 1.1, chromePerRow: 0)]
+            + groups.map { Kind(count: CGFloat($0.rows), weight: 1,
+                                chromePerRow: $0.rows > 0 ? $0.chrome / CGFloat($0.rows) : 0) }
+        var held = kinds.map { $0.count == 0 }
+        var unit: CGFloat = 0
+        // A row held at its least gives the others less, so the unit only falls: at most one
+        // pass per kind.
+        while true {
+            let free = kinds.indices.filter { !held[$0] }
+            let totalWeight = free.reduce(0) { $0 + kinds[$1].count * kinds[$1].weight }
+            guard totalWeight > 0 else { break }
+            let secured = kinds.indices.filter { held[$0] }.reduce(0) { $0 + kinds[$1].count * least }
+            let freeChrome = free.reduce(0) { $0 + kinds[$1].count * kinds[$1].chromePerRow }
+            unit = (budget - secured + freeChrome) / totalWeight
+            let short = free.filter { kinds[$0].height(unit) < least }
+            guard !short.isEmpty else { break }
+            for index in short { held[index] = true }
+        }
+        let heights = kinds.indices.map { held[$0] ? least : kinds[$0].height(unit) }
+        return (heights[0], Array(heights.dropFirst()))
+    }
+
     init(_ input: Input) {
         self.input = input
         let width = max(0, input.width)
@@ -186,20 +225,25 @@ struct WallPlan: Equatable {
         }
 
         // Heights. A row of standalone workers weighs 1.1 against 1 for a group's tile row, as in
-        // the concept. The local workers share the height the footer leaves, and no row goes
-        // under the least readable height: the wall scrolls instead.
+        // the concept. The fixed costs (the footer, the gaps between sections, folded headings and
+        // each open group's heading and insets) and every row's least readable height are secured
+        // first; only the height left over is shared. Under that least the rows keep it and the
+        // wall scrolls by exactly the shortfall.
         let collapsedGroups = input.groups.filter(\.collapsed).count
-        let weight = 1.1 * CGFloat(leafRows) + CGFloat(shapes.map(\.rows).reduce(0, +))
+        let chrome = shapes.map { $0.rows > 0 ? Self.groupChrome(rows: $0.rows) : 0 }
         let fixed = CGFloat(collapsedGroups) * Metric.groupHeaderHeight
             + CGFloat(max(0, sections - 1)) * Metric.wallRowGap
-        let unit = weight > 0 ? max(0, input.height - input.footerHeight - fixed) / weight : 0
-        let leafHeight = max(Metric.minimumWallRowHeight, 1.1 * unit)
+            + chrome.reduce(0, +)
+        let rowHeights = Self.rowHeights(
+            leafRows: leafRows, groups: zip(shapes, chrome).map { (rows: $0.rows, chrome: $1) },
+            budget: input.height - input.footerHeight - fixed)
+        let leafHeight = rowHeights.leaf
 
         let frames = Self.tileFrames(count: leafCount, columns: columns, width: width, rowHeight: leafHeight,
                                      rowGap: Metric.wallRowGap)
         var y = leafRows == 0 ? 0 : CGFloat(leafRows) * leafHeight + CGFloat(leafRows - 1) * Metric.wallRowGap
         var groups: [Group] = []
-        for (group, shape) in zip(input.groups, shapes) {
+        for (index, (group, shape)) in zip(input.groups, shapes).enumerated() {
             if y > 0 { y += Metric.wallRowGap }
             guard !group.collapsed else {
                 groups.append(Group(id: group.id, workers: group.workers, collapsed: true,
@@ -208,11 +252,10 @@ struct WallPlan: Equatable {
                 y += Metric.groupHeaderHeight
                 continue
             }
-            let chrome = Self.groupChrome(rows: shape.rows)
-            let height = max(CGFloat(shape.rows) * Metric.minimumWallRowHeight + chrome, CGFloat(shape.rows) * unit)
+            let rowHeight = rowHeights.groups[index]
+            let height = CGFloat(shape.rows) * rowHeight + chrome[index]
             let tiles = Self.tileFrames(count: group.workers.count, columns: shape.columns, width: shape.inner,
-                                        rowHeight: (height - chrome) / CGFloat(shape.rows),
-                                        rowGap: WallFrameLayout.groupInset)
+                                        rowHeight: rowHeight, rowGap: WallFrameLayout.groupInset)
             groups.append(Group(id: group.id, workers: group.workers, collapsed: false,
                                 frame: CGRect(x: 0, y: y, width: shape.width, height: height),
                                 columns: shape.columns, tiles: tiles))
