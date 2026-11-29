@@ -69,3 +69,11 @@ A fresh stock Claude run through the rebuilt Go service reported the pending pla
 With session activity enabled on an isolated stock Claude ACP 0.109.1 service, Claude used the native Agent tool for a disposable echo-only task. The provider sent `subagent_update` for running and then idle with `end_turn`, two informational notices and two incoming `session_message` records. The owner workspace projected one opaque child ID for the running and completed states. The child returned the expected test marker. A declined child permission remains fixture-only, and the native child line still needs its visual pass.
 
 An independent stock Claude probe entered native Plan mode, then searched for the native AskUserQuestion tool. The provider reported the tool unavailable even after entering that mode, and the scoped history had no such call or result. This leaves the shape of a provider-owned answered choice unverified.
+
+### Native plan, child activity and GIF on `1e1ed45`
+
+The isolated Stock Claude QA window ran a fresh stock Claude ACP 0.109.1 session using the signed `1e1ed45` build. Pretty displayed the proposed `ExitPlanMode` document with its heading and two numbered steps. I chose **No, keep planning** in the native attention panel. The service recorded the exact `reject` answer and the coordinator completed.
+
+The isolated Claude Activity QA window ran the same app revision in Quiet with session activity enabled. A fresh stock Claude session exposed one completed background job and a message from that child with the requested test marker. Expanding the real `Read` tool result for a disposable GIF exposed the first-frame thumbnail and `image/gif` in the native accessibility tree.
+
+In a separate direct ACP v1 probe, the same adapter completed one turn with `clientCapabilities.session.promptSuggestions` advertised and one without it. Neither turn supplied a suggestion update. The advertised probe used a direct ACP client, so it does not verify negotiation through Commander's pinned SDK. It does not establish that Claude never generates suggestions.

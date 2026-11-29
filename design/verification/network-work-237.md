@@ -43,3 +43,9 @@ The isolated Agent Commander Branch Gate window ran the branch candidate stamped
 Teams Groups opened ios-crew beside the list. Its full view kept the same group and member list. Escape returned accessibility focus to ios-crew. Teams Knowledge opened relay-triage at version 3. Selecting version 1 changed the privacy label to Only you and named version 1 on Install. Those selections persisted in full view, and Escape focused relay-triage in the list.
 
 These checks used the default theme and window size. No installation, membership change or other fixture action was submitted. The final revision and full accessibility and visual matrix remain open.
+
+### Native network and tray checks on `1e1ed45`
+
+In the isolated Final QA window, the relay-error fixture opened approval `ap-3` from a cold link. Approve reported the relay error, kept `ap-3` selected, and kept all three approvals waiting. Full view opened the same request. Escape returned keyboard focus to that approval's row. Teams Hosts and Directory each returned focus to their exact host row after Escape. Teams Admin named the member and device in the Suspend and Revoke confirmations. **Keep member** and **Keep device** left both active.
+
+The isolated Tray QA window generated a pairing code using the fixture, renamed its fixture phone, revoked only that phone, and kept the other device paired. The separate Loopback Tray QA window used the real bundled device helper for all Remote commands, with a loopback listener and disposable state. A phone user-agent client used the code made by the native tray. The tray showed the new **Phone** entry and the previously unauthenticated client reached the API after pairing. In the native tray I renamed the entry, confirmed the named revocation and turned Remote off. The same client's revoked cookie returned HTTP 401. This run used a loopback HTTP client and synthetic relay rows. No physical phone, live relay or system setting was changed.
