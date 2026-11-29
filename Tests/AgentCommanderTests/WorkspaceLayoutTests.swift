@@ -55,17 +55,42 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
         #expect(split(2000, 0.6).leadingWidth == 1200)
     }
 
-    @Test func movingTheDividerStartsFromWhereItIsDrawn() {
+    @Test func movingTheDividerStartsFromWhereItIsDrawn() throws {
         let remembered = split(700, 0.6)
-        // Further right has no room: the result is the position on screen, not 0.62.
-        #expect(abs(remembered.fraction(movedBy: 0.02) - 360.0 / 700) < 0.0001)
+        // Further right has no room: the divider stays at 360 pt, so nothing is written and the
+        // remembered 60% is kept (not 51.4%).
+        #expect(remembered.adjustedFraction(movedBy: 0.02) == nil)
+        #expect(remembered.adjustedFraction(movedBy: 0.04) == nil)
         // Left moves at once, from the drawn 360 pt, not from the remembered 60%.
-        #expect(abs(remembered.fraction(movedBy: -0.02) - 346.0 / 700) < 0.0001)
+        let left = try #require(remembered.adjustedFraction(movedBy: -0.02))
+        #expect(abs(left - 346.0 / 700) < 0.0001)
         // Every result is a position the window can show.
         for delta in [-1.0, -0.3, 0.3, 1.0] {
-            let moved = split(700, remembered.fraction(movedBy: delta))
+            guard let next = remembered.adjustedFraction(movedBy: delta) else { continue }
+            let moved = split(700, next)
             #expect(abs(moved.renderedFraction - moved.fraction) < 0.0001)
         }
+        // Left at the least, too: 320 pt is as far as it goes.
+        #expect(split(700, 0.2).adjustedFraction(movedBy: -0.02) == nil)
+        // A closed region has no divider to move.
+        #expect(split(700, 0.6, workers: false).adjustedFraction(movedBy: -0.02) == nil)
+    }
+
+    @Test func aDragWritesOnlyWhileTheDividerMovesAndCanComeBack() throws {
+        // A drag keeps the share it began at and its whole translation.
+        let start = split(700, 0.6)
+        let origin = start.renderedFraction
+        // Pushing past the clamp moves nothing: the remembered 60% stays.
+        #expect(start.adjustedFraction(from: origin, movedBy: 30.0 / 700) == nil)
+        // Pulling left moves the divider and is written.
+        let away = try #require(start.adjustedFraction(from: origin, movedBy: -40.0 / 700))
+        #expect(abs(away - 320.0 / 700) < 0.0001)
+        // Back where it began: drawn from the written share, the return is a real move.
+        let during = split(700, away)
+        let back = try #require(during.adjustedFraction(from: origin, movedBy: 0))
+        #expect(abs(back - 360.0 / 700) < 0.0001)
+        // A step that stays put mid-drag writes nothing.
+        #expect(during.adjustedFraction(from: origin, movedBy: -40.0 / 700) == nil)
     }
 
     @Test func aPinnedPanelTakesItsWidthOnlyWhileATileStaysReadable() {
@@ -177,6 +202,72 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
         let short = plan(height: 300, leaves: 3, groups: [group])
         #expect(short.groups[0].tiles.allSatisfy { $0.height == Metric.minimumWallRowHeight })
         #expect(short.scrolls)
+    }
+
+    @Test func theLeastHeightsAndFixedCostsComeFirstAndOnlyTheShortfallScrolls() {
+        let group = WallPlan.GroupInput(id: "g", workers: ["p", "m"], collapsed: false)
+        // Three standalone workers over a two-worker group need 250 + 17 + 47 + 250 = 564 pt.
+        let least = 2 * Metric.minimumWallRowHeight + Metric.wallRowGap + WallPlan.groupChrome(rows: 1)
+        #expect(least == 564)
+
+        // 570 pt: the group keeps its least and the standalone row takes the 6 pt left over.
+        // Nothing scrolls (it drew 603.67 pt before).
+        let roomy = plan(height: 570, leaves: 3, groups: [group])
+        #expect(roomy.groups[0].tiles.allSatisfy { close($0.height, Metric.minimumWallRowHeight) })
+        #expect(close(roomy.leafFrames[0].height, 256))
+        #expect(close(roomy.contentHeight, 570))
+        #expect(!roomy.scrolls)
+
+        // Exactly the least: every row at 250 pt and no scroll.
+        let exact = plan(height: least, leaves: 3, groups: [group])
+        #expect(exact.leafFrames.allSatisfy { close($0.height, Metric.minimumWallRowHeight) })
+        #expect(exact.groups[0].tiles.allSatisfy { close($0.height, Metric.minimumWallRowHeight) })
+        #expect(close(exact.contentHeight, least))
+        #expect(!exact.scrolls)
+
+        // Shorter: every row keeps its least and the wall scrolls by the shortfall only.
+        let short = plan(height: 500, leaves: 3, groups: [group])
+        #expect(close(short.contentHeight, least))
+        #expect(close(short.maximumOffset, least - 500))
+
+        // The remote band is a fixed cost too: it is secured before the rows share the rest.
+        let footed = plan(height: 670, leaves: 3, groups: [group], footer: 100)
+        #expect(close(footed.leafFrames[0].height, 256))
+        #expect(close(footed.contentHeight, 670))
+        #expect(!footed.scrolls)
+    }
+
+    @Test func everyFixedCostCountsAtTheCombinedBoundary() {
+        // Two standalone rows, an open group of two rows, an open group of one row, a folded
+        // group and the remote band: 5 × 250 + 4 gaps (68) + 56 + 47 + 38 + 100 = 1559 pt.
+        let groups = [
+            WallPlan.GroupInput(id: "four", workers: ["a", "b", "c", "d"], collapsed: false),
+            WallPlan.GroupInput(id: "two", workers: ["e", "f"], collapsed: false),
+            WallPlan.GroupInput(id: "folded", workers: ["g", "h"], collapsed: true)
+        ]
+        let exact = plan(height: 1559, leaves: 4, groups: groups, footer: 100)
+        #expect(exact.groups[0].tiles.count == 4 && exact.groups[0].columns == 3)
+        #expect(close(exact.contentHeight, 1559))
+        #expect(!exact.scrolls)
+        let short = plan(height: 1558, leaves: 4, groups: groups, footer: 100)
+        #expect(close(short.contentHeight, 1559))
+        #expect(close(short.maximumOffset, 1))
+        #expect(short.scrolls)
+    }
+
+    @Test func roomBeyondTheLeastKeepsTheConceptsProportions() {
+        // With room to spare no row is held at its least, so the wall is the approved one.
+        let group = WallPlan.GroupInput(id: "g", workers: ["p", "m"], collapsed: false)
+        let tall = plan(height: 900, leaves: 3, groups: [group])
+        #expect(close(tall.leafFrames[0].height / tall.groups[0].frame.height, 1.1))
+        #expect(close(tall.contentHeight, 900))
+        // Two standalone rows over a group: the group is held and both rows share the rest equally.
+        let six = plan(height: 900, leaves: 6, groups: [group])
+        #expect(six.groups[0].tiles.allSatisfy { close($0.height, Metric.minimumWallRowHeight) })
+        #expect(close(six.leafFrames[0].height, six.leafFrames[3].height))
+        #expect(six.leafFrames.allSatisfy { $0.height >= Metric.minimumWallRowHeight })
+        #expect(close(six.contentHeight, 900))
+        #expect(!six.scrolls)
     }
 
     @Test func theLastRowAndGroupKeepTheFullWidthUnderThePiP() {

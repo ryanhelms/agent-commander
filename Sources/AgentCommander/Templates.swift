@@ -168,7 +168,8 @@ struct CoordinatorSplit<Header: View, Leading: View, Trailing: View, Floating: V
                             // share this window could not show.
                             let origin = dragOrigin ?? geometry.renderedFraction
                             dragOrigin = origin
-                            fraction = geometry.fraction(from: origin, movedBy: value.translation.width / max(1, geometry.width))
+                            adjust(geometry.adjustedFraction(from: origin,
+                                                             movedBy: value.translation.width / max(1, geometry.width)))
                         }
                         .onEnded { _ in dragOrigin = nil }
                 )
@@ -176,16 +177,21 @@ struct CoordinatorSplit<Header: View, Leading: View, Trailing: View, Floating: V
             .zIndex(1)
             .focusable()
             .onMoveCommand { direction in
-                if direction == .left { fraction = geometry.fraction(movedBy: -0.02) }
-                if direction == .right { fraction = geometry.fraction(movedBy: 0.02) }
+                if direction == .left { adjust(geometry.adjustedFraction(movedBy: -0.02)) }
+                if direction == .right { adjust(geometry.adjustedFraction(movedBy: 0.02)) }
             }
             .help("Drag, or focus and use the arrow keys, to resize the coordinator")
             .accessibilityElement()
             .accessibilityLabel("Coordinator width")
             .accessibilityValue("\(geometry.percent) percent")
             .accessibilityAdjustableAction { direction in
-                fraction = geometry.fraction(movedBy: direction == .increment ? 0.04 : -0.04)
+                adjust(geometry.adjustedFraction(movedBy: direction == .increment ? 0.04 : -0.04))
             }
+    }
+
+    /// Writes the remembered share only when the divider actually moves.
+    private func adjust(_ next: Double?) {
+        if let next { fraction = next }
     }
 }
 
