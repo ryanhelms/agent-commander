@@ -410,6 +410,15 @@ The probe makes up for what a placement at show time misses: at launch, the pane
 
 Status: implemented. Evidence: `WallPlanTests.theLastRowAndGroupKeepTheFullWidthUnderThePiP`, `FloatingPiPPlacementTests` (full-size, compact and offset, minimum, another display, partly off screen, across two displays, chosen size, no cockpit and no screen) and `WorkspaceAnchorTests`. The design preview's `AGENT_COMMANDER_PREVIEW_FLOATING_PIP=1` switch exercises the real panel against a sample workspace. It covers the cockpit states, which draw the earlier `CockpitShell` frame; the live app's `ShellTemplate` frame carries the same probe on its canvas and is checked in the app itself.
 
+## Fitting the worker wall and keeping the split share
+
+Issue #260. Both are direct functions on plain values in `WallGeometry.swift`; no GoF or EIP pattern is added.
+
+- **Wall heights.** `WallPlan.rowHeights` secures the fixed costs (remote band, section gaps, folded headings, each open group's heading and insets) and every row's 250 pt first, then shares what is left in the concept's 1.1 : 1 proportions. A row whose share would fall short is held at 250 pt and the rest share the remainder. Before, the group's minimum was clamped after the standalone rows were sized, so a 1000 × 570 wall that needs 564 pt drew 603.67 pt and scrolled. With room to spare the frames are unchanged, so the approved wide wall, columns, partial rows, tile identity and scroll anchors stay as they were.
+- **Split share.** `WorkspaceSplitGeometry.adjustedFraction(from:movedBy:)` returns the new share only when the drawn divider moves, and nil otherwise; `CoordinatorSplit` writes nothing on nil. A drag passes its fixed origin and whole translation and is compared with where the divider is drawn now, so a drag that returns to its origin moves the divider back. Before, a move at a window limit wrote the fitted share (60% saved, 360 pt at 700 pt, Right wrote 51.4%).
+
+Status: implemented. Evidence: `WallPlanTests.theLeastHeightsAndFixedCostsComeFirstAndOnlyTheShortfallScrolls`, `WallPlanTests.everyFixedCostCountsAtTheCombinedBoundary`, `WallPlanTests.roomBeyondTheLeastKeepsTheConceptsProportions`, `WallPlanTests.theApprovedWideWallKeepsThreeWorkersOverTwoEqualGroupTiles`, `WorkspaceSplitTests.movingTheDividerStartsFromWhereItIsDrawn` and `WorkspaceSplitTests.aDragWritesOnlyWhileTheDividerMovesAndCanComeBack`.
+
 ## Hosting a relay from the app
 
 The app starts and stops this Mac's relay through a GoF Adapter over the bundled `commander-relay` helper, the same shape as the `commander-network` adapter: positional arguments, no shell, one bounded JSON reply on stdout. `commander-relay host --json status|install|uninstall` answers `{"ok": true, "host": {...}}` with the host's state after the action, or `{"ok": false, "error": "..."}`. launchd stays the owner of the relay process, so the relay outlives the app and the helper is the only path that writes the launch agent.
