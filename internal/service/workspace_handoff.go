@@ -24,6 +24,7 @@ type workspaceHandoffInput struct {
 	Title        string    `json:"title"`
 	Text         string    `json:"text"`
 	AutoStart    bool      `json:"autoStart"`
+	ManualStart  bool      `json:"manualStart,omitempty"`
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 }
@@ -34,6 +35,7 @@ type workspaceHandoff struct {
 	Intent       string    `json:"intent"`
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
+	ManualStart  bool      `json:"manualStart,omitempty"`
 	workspaceHandoffStatus
 }
 
@@ -105,10 +107,10 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 		return outcome{}, bad("invalid workspace handoff")
 	}
 
-	// AutoStart is current local policy, not an immutable part of the
-	// handoff. Toggling it must not prevent replay of a prior reservation.
+	// The local startup decision is independent of the immutable handoff.
 	intentInput := in
 	intentInput.AutoStart = false
+	intentInput.ManualStart = false
 	intentInput.ExpiresAt = in.ExpiresAt.UTC()
 	payload, _ := json.Marshal(intentInput)
 	intent := digest(string(payload))
@@ -137,6 +139,11 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 			r.Path != anchor.Path || r.Client != anchor.Client) {
 			continue
 		}
+		if r.ID != anchor.ID && !in.AutoStart && !in.ManualStart {
+			if initial := s.state.WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; initial != nil && initial.ManualStart {
+				continue
+			}
+		}
 		if r.Status == "stopping" {
 			return outcome{}, conflict("workspace coordinator is still stopping")
 		}
@@ -145,7 +152,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 			break
 		}
 	}
-	record := &workspaceHandoff{Intent: intent, ExpectedHead: in.ExpectedHead, ExpiresAt: in.ExpiresAt.UTC()}
+	record := &workspaceHandoff{Intent: intent, ExpectedHead: in.ExpectedHead, ExpiresAt: in.ExpiresAt.UTC(), ManualStart: in.ManualStart}
 	record.State = "queued"
 	var effect func()
 	if run != nil {
@@ -169,8 +176,10 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 		run.WorkspaceHandoffDestination = in.Workspace
 		record.Run, record.Worker, record.Operation = run.ID, coordinator.ID, message.ID
 	} else {
-		if !in.AutoStart {
-			return outcome{}, conflict("workspace coordinator auto-start is disabled")
+		if !in.AutoStart && !in.ManualStart {
+			return outcome{body: map[string]string{
+				"code": "workspace_auto_start_disabled", "error": "workspace coordinator auto-start is disabled",
+			}, code: http.StatusConflict}, nil
 		}
 		prepared, err := s.prepareLaunch(req.Context(), launchPrerequisites{path: anchor.Path, client: anchor.Client})
 		if err != nil {

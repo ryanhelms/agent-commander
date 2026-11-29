@@ -116,13 +116,15 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 			AutoStart    bool
 			ExpectedHead string
 			ExpiresAt    time.Time
+			ManualStart  bool
 		}
 		if json.NewDecoder(req.Body).Decode(&in) != nil || in.Anchor != who.run || !time.Now().Before(in.ExpiresAt) {
 			http.Error(w, "invalid workspace binding or deadline", http.StatusBadRequest)
 			return
 		}
-		if !in.AutoStart {
-			http.Error(w, "coordinator ended and auto-start is off", http.StatusConflict)
+		if !in.AutoStart && !in.ManualStart {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]string{"code": "workspace_auto_start_disabled"})
 			return
 		}
 		now := time.Now().UTC()

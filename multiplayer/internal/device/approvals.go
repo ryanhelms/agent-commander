@@ -29,16 +29,17 @@ type claimedRequest struct {
 
 // Approval is a request waiting for the owner, as the tray shows it.
 type Approval struct {
-	ID       string    `json:"id"`
-	Server   string    `json:"server"`
-	Handle   string    `json:"handle"`
-	Friend   string    `json:"friend"`
-	Peer     string    `json:"peer"`
-	Resource string    `json:"resource"`
-	Action   string    `json:"action"`
-	Summary  string    `json:"summary"`
-	Arrived  time.Time `json:"arrived"`
-	Expires  time.Time `json:"expires"`
+	ID               string    `json:"id"`
+	Server           string    `json:"server"`
+	Handle           string    `json:"handle"`
+	Friend           string    `json:"friend"`
+	Peer             string    `json:"peer"`
+	Resource         string    `json:"resource"`
+	Action           string    `json:"action"`
+	Summary          string    `json:"summary"`
+	Arrived          time.Time `json:"arrived"`
+	Expires          time.Time `json:"expires"`
+	WorkspaceHandoff bool      `json:"workspaceHandoff,omitempty"`
 }
 
 // AuditEntry records one executed, denied or expired request.
@@ -127,7 +128,7 @@ func (a *Agent) approvals(ctx context.Context, s identity.Session) map[string]an
 	for _, pending := range actions.PendingWorkspaceApprovals(a.localConfig(s)) {
 		list = append(list, Approval{ID: pending.ID, Server: a.cfg.ServerID, Peer: pending.Peer,
 			Resource: pending.Resource, Action: "agent.handoff", Summary: pending.Title,
-			Arrived: pending.DeliveredAt, Expires: pending.ExpiresAt})
+			Arrived: pending.DeliveredAt, Expires: pending.ExpiresAt, WorkspaceHandoff: true})
 	}
 	if len(list) != 0 {
 		handles := a.friendHandles(ctx, s)
@@ -149,7 +150,7 @@ func (a *Agent) resolve(ctx context.Context, id, denial, reason string) error {
 	p, ok := a.pending[id]
 	if !ok || p.child.Owner != s.User {
 		a.mu.Unlock()
-		if found, err := actions.ResolveWorkspaceApproval(a.localConfig(s), id, denial == ""); found || err != nil {
+		if found, err := actions.ResolveWorkspaceApproval(ctx, a.localConfig(s), id, denial == ""); found || err != nil {
 			return err
 		}
 		return errors.New("no such pending request")

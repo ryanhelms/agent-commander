@@ -1,6 +1,7 @@
 package device
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,15 +9,163 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/control"
 	"agentcommander.network/pilot/internal/testpilot"
 	"github.com/jackc/pgx/v5"
 )
+
+func TestWorkspaceHandoffDecisionsAffectOnlySelectedItem(t *testing.T) {
+	pilot := testpilot.Start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	sender := startPeer(t, ctx, pilot, 0, "alice", nil)
+	owner := startPeer(t, ctx, pilot, 1, "bob", nil)
+	for _, peer := range []*pilotPeer{sender, owner} {
+		peer.must(t, ctx, "/tray/login", input{Handle: peer.handle}, nil)
+		peer.waitOnline(t, ctx)
+	}
+	sender.must(t, ctx, "/tray/request", input{Handle: owner.handle}, nil)
+	owner.must(t, ctx, "/tray/accept", input{Handle: sender.handle}, nil)
+	var group, workspace struct{ ID string }
+	owner.must(t, ctx, "/tray/group-create", input{Name: "Handoff partners"}, &group)
+	owner.must(t, ctx, "/tray/group-add", input{Group: group.ID, Handle: sender.handle}, nil)
+	owner.must(t, ctx, "/tray/workspace-create", input{
+		Name: "Pilot", Goal: "Review queued handoffs", Repository: "commander/test",
+		Base: "develop", Group: group.ID, Integration: "pull_request",
+	}, &workspace)
+	const inbox = "owner-decision-inbox"
+	owner.must(t, ctx, "/tray/resource-add", input{ID: inbox, Workspace: workspace.ID, Kind: "agent", Name: "Bob's workspace", Target: owner.run}, nil)
+	for _, action := range []string{"agent.handoff", "agent.result"} {
+		owner.must(t, ctx, "/tray/grant", input{Resource: inbox, Handle: sender.handle, Capability: action, Approval: "auto", MaxUses: 100}, nil)
+	}
+	payload := json.RawMessage(`{"title":"Check the revision","task":"Confirm expected HEAD","expectedHead":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`)
+	var requests [3]Submit
+	var ids [3]string
+	var delivered [3]any
+	for i := range ids {
+		requests[i] = Submit{ID: fmt.Sprintf("review-item-%d", i), Targets: []Target{{inbox, "agent.handoff", payload}}}
+		sender.must(t, ctx, "/coordinator/submit", requests[i], nil)
+		receipt := sender.completed(t, ctx, requests[i].ID, 1)[inbox]
+		ids[i], delivered[i] = receipt.ID, receipt.Result["deliveredAt"]
+		if ids[i] == "" || delivered[i] == nil {
+			t.Fatalf("missing durable delivery for row %d: %+v", i, receipt)
+		}
+	}
+	queueIDs := func() []string {
+		t.Helper()
+		var queue struct{ Approvals []Approval }
+		owner.must(t, ctx, "/tray/approvals", input{}, &queue)
+		got := make([]string, 0, len(queue.Approvals))
+		for _, row := range queue.Approvals {
+			if !row.WorkspaceHandoff || row.Resource != inbox {
+				t.Fatalf("unexpected queue row: %+v", row)
+			}
+			got = append(got, row.ID)
+		}
+		return got
+	}
+	assertQueue := func(want ...string) {
+		t.Helper()
+		got := queueIDs()
+		if !slices.Equal(got, want) {
+			t.Fatalf("queue IDs = %v, want %v", got, want)
+		}
+	}
+	readQueued := func(i int) []byte {
+		t.Helper()
+		session, err := owner.agent.getSession(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := owner.agent.localConfig(session).StateDir
+		body, err := os.ReadFile(filepath.Join(state, "workspace-handoffs", "pending", ids[i]+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	for !slices.Equal(queueIDs(), ids[:]) {
+		if !wait(ctx, 50*time.Millisecond) {
+			t.Fatal("all three handoffs did not reach the owner queue")
+		}
+	}
+	older, newer := readQueued(0), readQueued(2)
+	owner.must(t, ctx, "/tray/approve", input{ID: ids[1]}, nil)
+
+	// Restart the owner helper after recording Start and before checking
+	// execution. The selected ID remains the single durable instruction.
+	cfg := owner.agent.cfg
+	owner.agent.Close()
+	var err error
+	owner.agent, err = New(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(owner.agent.Close)
+	owner.api = owner.agent.Handler()
+	owner.waitOnline(t, ctx)
+	for {
+		if _, started := owner.workspaceRuns.Load(ids[1]); started {
+			break
+		}
+		if !wait(ctx, 50*time.Millisecond) {
+			t.Fatal("Start did not resume after restarting the owner helper")
+		}
+	}
+	assertQueue(ids[0], ids[2])
+	if !bytes.Equal(older, readQueued(0)) || !bytes.Equal(newer, readQueued(2)) {
+		t.Fatal("Start rewrote another queued handoff")
+	}
+	owner.must(t, ctx, "/tray/deny", input{ID: ids[0]}, nil)
+	assertQueue(ids[2])
+	if !bytes.Equal(newer, readQueued(2)) {
+		t.Fatal("Decline rewrote the remaining queued handoff")
+	}
+
+	for _, retry := range []struct{ route, id string }{{"/tray/approve", ids[1]}, {"/tray/deny", ids[0]}} {
+		if _, why := owner.call(t, ctx, retry.route, input{ID: retry.id}); why == "" {
+			t.Fatalf("repeated owner decision succeeded for %s", retry.id)
+		}
+	}
+	for i, want := range []string{"declined", "verified", "delivered"} {
+		sender.must(t, ctx, "/coordinator/submit", requests[i], nil)
+		replayed := sender.completed(t, ctx, requests[i].ID, 1)[inbox]
+		if replayed.ID != ids[i] || replayed.Result["deliveredAt"] != delivered[i] {
+			t.Fatalf("replayed send changed receipt for row %d: %+v", i, replayed)
+		}
+		query, _ := json.Marshal(map[string]string{"run": ids[i]})
+		var receipt struct {
+			Result struct{ Run, State, Failure, DeliveredAt, AcceptedAt, VerifiedAt string }
+			Status string
+		}
+		sender.must(t, ctx, "/tray/send", input{Resource: inbox, Capability: "agent.result", Payload: query}, &receipt)
+		if receipt.Status != "completed" || receipt.Result.Run != ids[i] || receipt.Result.State != want ||
+			receipt.Result.DeliveredAt != delivered[i] ||
+			(want == "declined" && receipt.Result.Failure != "workspace_handoff_declined") ||
+			(want == "verified") != (receipt.Result.AcceptedAt != "" && receipt.Result.VerifiedAt != "") {
+			t.Fatalf("unexpected signed result for row %d: %+v", i, receipt)
+		}
+	}
+	if n := owner.workspaceStarts.Load(); n != 1 {
+		t.Fatalf("workspace started %d handoffs, want one", n)
+	}
+	session, err := owner.agent.getSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources := owner.agent.localConfig(session).Resources
+	if index := slices.IndexFunc(resources, func(r actions.Resource) bool { return r.ID == inbox }); index < 0 || resources[index].AutoStart {
+		t.Fatal("individual Start changed the workspace Auto-start setting")
+	}
+}
 
 func TestWorkspaceHandoffAcrossRelayEdges(t *testing.T) {
 	pilot := testpilot.Start(t)

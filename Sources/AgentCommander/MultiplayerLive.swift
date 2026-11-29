@@ -30,6 +30,59 @@ extension MultiplayerApproval {
         let who = peer.isEmpty ? "a friend" : peer.multiplayerDisplay
         return isSuggestion ? "Suggestion from \(who)" : "\(peer.isEmpty ? "A friend" : who) \(wants)"
     }
+
+    // The words for the two answers, in every place that offers them: the tray's Needs you band,
+    // the main window's Needs you review and Network › Approvals. A queued workspace hand-off
+    // reads Start and Decline; Start asks for this one item to be scheduled and promises no run.
+    // The service still takes the same approve and deny calls with this row's ID alone.
+
+    /// The yes: "Start" for a workspace hand-off, otherwise "Approve".
+    var approveTitle: String { workspaceHandoff ? "Start" : "Approve" }
+    /// The no: "Decline" for a workspace hand-off, otherwise "Deny".
+    var denyTitle: String { workspaceHandoff ? "Decline" : "Deny" }
+
+    /// What VoiceOver names the request by. Several hand-offs from one friend to one worker share
+    /// a headline, so a hand-off adds its own cleaned summary. Other requests keep the headline.
+    var spokenSubject: String {
+        workspaceHandoff && !request.isEmpty ? "\(headline): \(request)" : headline
+    }
+
+    /// The question over the request's detail.
+    var question: String {
+        if isSuggestion { return headline }
+        return workspaceHandoff ? "Start this hand-off?" : "Approve this action?"
+    }
+
+    /// How an answered row reads. A started hand-off is only requested: it runs when it is scheduled.
+    func outcomeTitle(_ answer: MultiplayerAnswer) -> String {
+        guard workspaceHandoff else { return answer.title }
+        switch answer {
+        case .approved: return "Start requested"
+        case .denied, .declined: return "Declined"
+        case .withdrawn: return answer.title
+        }
+    }
+
+    /// What the tray says while an answer is on its way.
+    func answering(_ approve: Bool) -> String {
+        let who = peer.multiplayerDisplay
+        if workspaceHandoff { return approve ? "Asking to start \(who)’s hand-off…" : "Declining \(who)’s hand-off…" }
+        return approve ? "Approving \(who)’s request…" : "Denying \(who)’s request…"
+    }
+
+    /// The lead of the reason an answer didn't go through.
+    func answerFailure(_ approve: Bool) -> String {
+        if workspaceHandoff { return approve ? "Couldn’t request the start." : "Couldn’t decline the hand-off." }
+        return approve ? "Couldn’t approve the request." : "Couldn’t deny the request."
+    }
+
+    /// What the tray says once the answer is taken.
+    func answered(_ approve: Bool) -> String {
+        if workspaceHandoff {
+            return approve ? "Start requested. The hand-off runs when it is scheduled." : "Declined. This hand-off won’t run."
+        }
+        return approve ? "Approved. It runs on this Mac now." : "Denied. \(peer.multiplayerDisplay) is told."
+    }
 }
 
 extension MultiplayerJSON {

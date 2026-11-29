@@ -392,11 +392,18 @@ struct MultiplayerApproval: Decodable, Equatable, Sendable, Identifiable {
     let summary: String
     let arrived: Date?
     let expires: Date?
+    /// A queued durable workspace hand-off. Its row reads Start and Decline: Start asks the
+    /// service to schedule this one item, Decline settles it. False when the field is missing or
+    /// unreadable, so other approvals keep Approve and Deny.
+    let workspaceHandoff: Bool
 
-    private enum CodingKeys: String, CodingKey { case id, peer, friend, handle, resource, action, summary, arrived, expires }
+    private enum CodingKeys: String, CodingKey {
+        case id, peer, friend, handle, resource, action, summary, arrived, expires, workspaceHandoff
+        case workspaceHandoffSnake = "workspace_handoff"
+    }
 
     init(id: String, peer: String, resource: String, action: String, summary: String = "", arrived: Date? = nil,
-         expires: Date? = nil) {
+         expires: Date? = nil, workspaceHandoff: Bool = false) {
         self.id = id
         self.peer = peer
         self.resource = resource
@@ -404,6 +411,7 @@ struct MultiplayerApproval: Decodable, Equatable, Sendable, Identifiable {
         self.summary = summary
         self.arrived = arrived
         self.expires = expires
+        self.workspaceHandoff = workspaceHandoff
     }
 
     init(from decoder: any Decoder) throws {
@@ -415,6 +423,10 @@ struct MultiplayerApproval: Decodable, Equatable, Sendable, Identifiable {
         summary = container.text(.summary)
         arrived = container.date(.arrived)
         expires = container.date(.expires)
+        // Read leniently: a value that isn't a Boolean leaves the row an ordinary approval.
+        workspaceHandoff = [CodingKeys.workspaceHandoff, .workspaceHandoffSnake].contains {
+            ((try? container.decodeIfPresent(Bool.self, forKey: $0)) ?? nil) == true
+        }
     }
 
     /// "Send prompts to the worker", in the words of the request: "wants to send prompts to the worker".
@@ -787,7 +799,12 @@ struct MultiplayerHandoffProgress: Equatable {
             if let at { outcome = .reached(at) } else { outcome = unreached }
             return MultiplayerHandoffMilestone(stage: stage, outcome: outcome)
         }
-        if failed {
+        let declined = state == "declined" || row.value?.firstText("failure") == "workspace_handoff_declined"
+        if declined, verified == nil {
+            // The owner declined the queued hand-off. Delivered stays reached; nothing ran.
+            title = "Declined"
+            tone = .neutral
+        } else if failed {
             title = MultiplayerRequestState.title(state)
             tone = .failure
         } else if verified != nil {
@@ -807,7 +824,7 @@ struct MultiplayerHandoffProgress: Equatable {
             tone = .attention
         }
         if ended, verified == nil {
-            problem = Self.problem(row.value?.firstText("failure") ?? "", state: state)
+            problem = Self.problem(declined ? "workspace_handoff_declined" : row.value?.firstText("failure") ?? "", state: state)
         } else {
             problem = nil
         }
@@ -823,6 +840,7 @@ struct MultiplayerHandoffProgress: Equatable {
         case "missing_evidence": return "The coordinator finished, but nothing was sent to check the result against."
         case "revision_mismatch": return "The coordinator finished on a different commit from the one you asked it to reach."
         case "workspace_handoff_expired": return "No coordinator took this hand-off before it expired."
+        case "workspace_handoff_declined": return "The owner declined this hand-off, so it was not started."
         case "workspace_handoff_revoked": return "The owner stopped offering this workspace, so the hand-off was not started."
         case "coordinator_unavailable", "provider_unavailable": return "The workspace’s coordinator was not available to finish this."
         case "coordinator_failed": return "The workspace’s coordinator failed before it finished."

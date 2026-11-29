@@ -327,6 +327,8 @@ The Go device daemon stores a per-operation handoff record before emitting the s
 
 For reconnect recovery, the sender journals the sealed submission and sending device before POST. A recoverable failure leaves the same request in its history. The sender renews or reuses credentials for the same enrolled device and reads the original, device-scoped relay receipt. An authenticated missing receipt allows a bounded replay of the journaled wire before its deadline. The existing Idempotent Receiver still owns the original digest, child IDs and grant accounting, and the sender reports Delivered only from the signed receipt. See [sender recovery](../multiplayer/internal/device/handoff_recovery.go) and [recovery tests](../multiplayer/internal/device/handoff_recovery_test.go).
 
+An owner decision is bound to the existing handoff ID. The device serializes each decision with scheduling and reloads the current Message Store record while it holds that lock. Start durably authorizes only that ID and reaches the same idempotent Commander reservation after recovery. Decline archives only that ID and refuses to supersede an existing Commander reservation. A replacement started for an individual turn stays outside automatic scheduling while the workspace Auto-start setting is off.
+
 See [relay architecture](MULTIPLAYER-RELAY.md#online-workspace-handoffs), [device action store](../multiplayer/internal/actions/workspace_handoff.go), [owner service](../internal/service/workspace_handoff.go) and [live pilot and restart regression](../multiplayer/internal/device/workspace_handoffs_test.go).
 
 ### Reattaching an existing provider session
