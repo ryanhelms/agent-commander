@@ -139,6 +139,30 @@ private let richReply = """
     }
 }
 
+@Suite struct PrettyScrollFollowTests {
+    @Test func followingGoesToTheExactEndAndAReaderMoveUpDetaches() {
+        var follow = PrettyScrollFollow()
+        #expect(follow.resized(height: 1000, column: 300) == 700)
+        #expect(follow.resized(height: 1040, column: 300) == 740)
+        // A small move up detaches; growth then keeps the reader's top.
+        follow.readerMoved(to: 660, height: 1040, column: 300)
+        #expect(!follow.follows)
+        #expect(follow.resized(height: 1400, column: 300) == 660)
+        #expect(follow.resized(height: 1900, column: 300) == 660)
+        // A document that shrinks under the reader keeps them inside it.
+        #expect(follow.resized(height: 800, column: 300) == 500)
+        // Back at the end by their own move: following again.
+        follow.readerMoved(to: 500, height: 800, column: 300)
+        #expect(follow.follows)
+        #expect(follow.resized(height: 900, column: 300) == 600)
+    }
+
+    @Test func aShortConversationHasNothingToScroll() {
+        var follow = PrettyScrollFollow()
+        #expect(follow.resized(height: 300, column: 300) == 0)
+    }
+}
+
 @MainActor @Suite struct PrettyRevealStoreTests {
     @Test func aRowFirstDrawnShowsWholeAndLaterGrowthIsPaced() {
         let store = PrettyRevealStore()
@@ -255,7 +279,8 @@ private struct LiveHost: View {
     /// The reader scrolls up a little (80 pt, well past the 24 pt reach) while the reply is still
     /// being written. More text arrives, the reveal settles and the turn ends: the view stays on
     /// what they read throughout. Back at the end, it follows again.
-    @Test func aReaderWhoScrolledUpStaysPutWhileTheReplyGrows() async throws {
+    @Test(arguments: [CGFloat(80), 100_000])
+    func aReaderWhoScrolledUpStaysPutWhileTheReplyGrows(distance: CGFloat) async throws {
         _ = NSApplication.shared
         let store = PrettyRevealStore()
         let box = PrettyEntriesBox()
@@ -288,11 +313,14 @@ private struct LiveHost: View {
         func gap() -> CGFloat { document.frame.height - view.documentVisibleRect.maxY }
         #expect(abs(gap()) <= 1, "opens at the end")
 
-        // The reader moves up 80 pt, as accessibility Scroll Up or a wheel does.
-        let read = view.documentVisibleRect.minY - 80
+        // The reader moves up, a little or to the top, as accessibility Scroll Up or a wheel does.
+        // The clip view's bounds move with the document's height unchanged, as a wheel or
+        // accessibility Scroll Up moves them (verified on the live app through Computer Use).
+        let read = max(0, view.documentVisibleRect.minY - distance)
         view.contentView.scroll(to: NSPoint(x: 0, y: read))
         view.reflectScrolledClipView(view.contentView)
         try await settle()
+        #expect(abs(view.documentVisibleRect.minY - read) <= 1, "the move is kept exactly")
         #expect(abs(view.documentVisibleRect.minY - read) <= 1, "the move is kept exactly")
 
         // More of the reply arrives while the turn runs, and the reveal settles.
@@ -308,6 +336,10 @@ private struct LiveHost: View {
         turn.isActive = false
         try await settle(500)
         #expect(abs(view.documentVisibleRect.minY - read) <= 1, "and stays when the turn ends")
+        // Settled: nothing moves it any more, by less than a point.
+        let settled = view.documentVisibleRect.minY
+        try await settle(500)
+        #expect(abs(view.documentVisibleRect.minY - settled) < 1)
 
         // Back to the end: the view follows the next growth again, exactly.
         turn.isActive = true

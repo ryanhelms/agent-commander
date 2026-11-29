@@ -441,6 +441,50 @@ private let reply = """
         #expect(try ids([chunk(1, "A", messageID: "m1", turnID: "t1"), note(2)]) == ["w:1#chunks", "w:2"])
     }
 
+    /// Run r-60481cca: a session title, then the Claude adapter's idle-compaction skip on stderr,
+    /// arrived between "**maintain a" and "generous offing**" of one identified reply.
+    @Test func anIdentifiedReplyGrowsPastTheIdleCompactionSkip() throws {
+        let skip = "[Provider stderr] [idle-compaction] skip: rate limit status is allowed_warning"
+        let messages = [
+            try chunk(1, "Ships **maintain a", messageID: "m1", turnID: "t1"),
+            try message(#"{"id":"w:2","role":"system","content":"[ACP session_info_update] Offing","metadata":{"acp":{"source":"live","cursor":"cursor-2","kind":"session_info_update"}}}"#),
+            try AGUIMessage(fields: ["id": "w:3", "role": "system", "content": .string(skip)]),
+            try chunk(4, " generous offing**.", messageID: "m1", turnID: "t1")
+        ]
+        let text = "Ships **maintain a generous offing**."
+        let entries = TranscriptEntry.entries(from: messages)
+        for mode in [ConsoleDisplayMode.pretty, .console] {
+            let shown = TranscriptEntry.displayed(entries, mode: mode)
+            #expect(shown.map(\.id) == ["w:1#chunks", "w:2", "w:3"])
+            #expect(shown[0].plainText == text)
+            #expect(shown[0].sourceIDs == ["w:1", "w:4"])
+            // The skip row and its record are exactly as before.
+            #expect(shown[2] == entries[2])
+        }
+        #expect(ActivityEvent(entry: entries[2])?.tone == .attention)
+        #expect(ConversationChunks.turn(entryID: "w:1#chunks", in: messages)?.map(\.id) == ["w:1", "w:4"])
+        #expect(ConsoleRecordDetail.messageIDs(entryID: "w:3", in: messages) == ["w:3"])
+        #expect(TranscriptEntry.recent(entries, count: 1).map(\.id) == ["w:1", "w:2", "w:3", "w:4"])
+
+        // Generic stderr, a compaction that ran or failed, a notice, a tool result and an
+        // unidentified reply are still boundaries.
+        let boundaries: [AGUIMessage] = [
+            try AGUIMessage(fields: ["id": "w:3", "role": "system", "content": "[Provider stderr] warn: retrying"]),
+            try AGUIMessage(fields: ["id": "w:3", "role": "system", "content": "[Provider stderr] [idle-compaction] failed: timeout"]),
+            try AGUIMessage(fields: ["id": "w:3", "role": "system", "content": "[Provider stderr] [idle-compaction] compacted 3 turns"]),
+            try message(#"{"id":"w:3","role":"system","content":"[Provider stderr] [idle-compaction] skip: x","metadata":{"acp":{"source":"live","cursor":"c","kind":"notice"}}}"#),
+            try message(#"{"id":"w:3","role":"tool","toolCallId":"gone","content":"[Provider stderr] [idle-compaction] skip: x"}"#)
+        ]
+        for boundary in boundaries {
+            let split = [messages[0], boundary, messages[3]]
+            #expect(TranscriptEntry.conversation(TranscriptEntry.entries(from: split)).last?.id == "w:4#chunks")
+            #expect(ConversationChunks.turn(entryID: "w:1#chunks", in: split)?.map(\.id) == ["w:1"])
+        }
+        let unidentified = [try chunk(1, "A"), messages[2], try chunk(4, "B")]
+        #expect(TranscriptEntry.conversation(TranscriptEntry.entries(from: unidentified)).map(\.id)
+                == ["w:1#chunks", "w:3", "w:4#chunks"])
+    }
+
     @Test func operationalRecordsSummariseToOneLine() throws {
         #expect(TranscriptOrigin.compact(950) == "950")
         #expect(TranscriptOrigin.compact(45_200) == "45.2k")

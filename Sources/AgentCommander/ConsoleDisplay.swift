@@ -305,53 +305,6 @@ enum PrettyContent {
 
 // MARK: - Pretty renderer
 
-/// Where a conversation's scroll view stands: how far its end is below the column's lower edge.
-struct PrettyScrollEnd: Equatable {
-    var offset: CGFloat
-    var column: CGFloat
-    var content: CGFloat
-
-    /// The end counts as in view within this distance.
-    static let reach: CGFloat = 24
-
-    /// The scroll view's top inset, to turn the end back into a content offset.
-    var topInset: CGFloat = 0
-
-    init(offset: CGFloat, column: CGFloat, content: CGFloat, topInset: CGFloat = 0) {
-        self.offset = offset
-        self.column = column
-        self.content = content
-        self.topInset = topInset
-    }
-
-    init(_ geometry: ScrollGeometry) {
-        self.init(offset: geometry.contentOffset.y + geometry.contentInsets.top,
-                  column: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom,
-                  content: geometry.contentSize.height, topInset: geometry.contentInsets.top)
-    }
-
-    /// The content offset that puts the end at the column's lower edge.
-    var bottomOffset: CGFloat { max(0, content - column) - topInset }
-
-    var isAtEnd: Bool { content - (offset + column) <= Self.reach }
-
-    /// Whether the view follows its end from now on, or nil to leave that as it is. Only a move
-    /// of the reader's own decides it: when the content or the column changed size, the offset
-    /// moved with them and says nothing about where the reader wants to be. One exception: the
-    /// view keeps its top in place as content grows (`defaultScrollAnchor(.top, for: .sizeChanges)`),
-    /// so an offset that falls while the column holds and the content does not shrink is the
-    /// reader moving up, even in the same moment a streamed reply grows.
-    func follows(after old: PrettyScrollEnd) -> Bool? {
-        guard abs(column - old.column) < 0.5 else { return nil }
-        // An offset that falls to exactly the end is a clamp after content shrank, which can
-        // arrive in a callback of its own; a reader moving up leaves the end.
-        let clamped = abs(content - (offset + column)) < 0.5
-        if offset < old.offset - 0.5, content >= old.content - 0.5, !clamped { return false }
-        guard abs(content - old.content) < 0.5, offset != old.offset else { return nil }
-        return isAtEnd
-    }
-}
-
 struct PrettyConsoleView: View {
     @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
     @Environment(ToolDetailStore.self) private var details: ToolDetailStore?
@@ -360,12 +313,6 @@ struct PrettyConsoleView: View {
     @Environment(SessionMessageStore.self) private var sessionMessages: SessionMessageStore?
     @Environment(\.consoleRecordAccess) private var access
     @State private var localExpanded: Set<String> = []
-    /// The reader is at the end of the conversation, so new content keeps the end in view.
-    @State private var followsEnd = true
-    /// The reader's own hand is on the scroll view: a drag, a swipe or its momentum. The view
-    /// never moves itself then.
-    @State private var readerScrolls = false
-    @State private var position = ScrollPosition()
 
     let consoleID: String
     let entries: [TranscriptEntry]
@@ -530,50 +477,16 @@ struct PrettyConsoleView: View {
             // first rows measure shorter than the column opens at the top and stays there.
             // The latest content sits at the column's lower edge, as a terminal's does.
             .frame(maxWidth: .infinity, minHeight: column.size.height, alignment: .bottomLeading)
-        }
-        // Opens at the latest content. A change of size leaves what is in view where it is; while
-        // the reader is at the end, the view then moves to the new end. Once they scroll up it
-        // does not, whatever arrives.
-        // No bottom anchor for the initial offset: a lazy stack re-estimates its rows as they
-        // are measured, and that anchor kept pinning the view to the end through later growth,
-        // even after the reader scrolled up. The view opens at its end by the follow below,
-        // which scrolls to a numeric point only while `followsEnd` holds.
-        .defaultScrollAnchor(.top, for: .sizeChanges)
-        .scrollPosition($position)
-        .onScrollPhaseChange { _, phase, context in
-            switch phase {
-            case .tracking, .interacting, .decelerating:
-                readerScrolls = true
-            case .idle, .animating:
-                // The reader let go: back at the end, the view follows it again.
-                if readerScrolls, PrettyScrollEnd(context.geometry).isAtEnd { followsEnd = true }
-                readerScrolls = false
-            @unknown default:
-                readerScrolls = false
-            }
-        }
-        .onScrollGeometryChange(for: PrettyScrollEnd.self) { PrettyScrollEnd($0) } action: { old, new in
-            if let follows = new.follows(after: old) {
-                followsEnd = follows
-            } else if followsEnd, !readerScrolls, abs(new.offset - (new.content - new.column)) > 0.5,
-                      new.content > new.column {
-                // A point, never the bottom edge: a scroll position held at an edge stays pinned
-                // there through later size changes, and would pull a reader who scrolled up back
-                // down as the reply grows.
-                position.scrollTo(y: new.bottomOffset)
-            }
+            // Opens at the latest content and follows the end while the reader is there; once
+            // they move away it keeps their top through any growth (`PrettyScrollBridge`). The
+            // bridge alone moves this scroll view: no SwiftUI anchor or scroll position competes.
+            .background(PrettyScrollBridge())
         }
         }
         // The unformatted output and the conversation are two scroll views. One kept across the
         // change holds the old offset, which lies past the end of a shorter conversation. Another
-        // worker's conversation opens at its own end.
+        // worker's conversation is a new scroll view, which opens at its own end.
         .id(ScrollIdentity(console: consoleID, isUnformatted: isUnformatted))
-        .onChange(of: consoleID) {
-            followsEnd = true
-            readerScrolls = false
-            // No edge is kept: the new scroll view opens at its end by its default anchor.
-            position = ScrollPosition()
-        }
         .textSelection(.enabled)
         .tint(Palette.focus)
         .environment(\.openURL, PrettyContent.linkPolicy)

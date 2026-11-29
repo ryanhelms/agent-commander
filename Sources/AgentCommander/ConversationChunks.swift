@@ -127,20 +127,44 @@ enum ConversationChunks {
         return quietNoteKinds.contains(noteKind)
     }
 
-    /// `bridges` for a service message: a live quiet note with no tool call or result.
+    /// The one ambient line the Claude adapter writes to stderr while a reply streams: its idle
+    /// compaction deciding not to run. Only this exact shape is bridged; any other stderr, a
+    /// compaction that ran or failed included, stays a boundary. The row keeps its attention tone.
+    static let ambientStderrPrefix = "[Provider stderr] [idle-compaction] skip:"
+
+    static func isAmbientStderr(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(ambientStderrPrefix)
+    }
+
+    /// `bridges` for a service message: a live quiet note, or the ambient stderr line, with no
+    /// tool call or result.
     static func bridges(open: Key?, message: AGUIMessage) -> Bool {
         guard message.toolCallID == nil, message.toolCalls?.isEmpty ?? true, !message.hasStructuredContent,
-              case .object(let acp)? = message.metadata?["acp"],
-              acp["source"]?.stringValue == liveSource else { return false }
+              message.role != "tool" else { return false }
+        let acp: [String: AGUIValue]? = if case .object(let fields)? = message.metadata?["acp"] { fields } else { nil }
+        if (acp?["kind"]?.stringValue ?? "").isEmpty, isAmbientStderr(message.content ?? "") {
+            return bridgesAmbient(open: open, role: message.role, isChunk: key(of: message) != nil)
+        }
+        guard let acp, acp["source"]?.stringValue == liveSource else { return false }
         return bridges(open: open, noteKind: acp["kind"]?.stringValue, role: message.role,
                        isChunk: key(of: message) != nil)
     }
 
-    /// `bridges` for a built entry: a note entry whose origin names a quiet kind.
+    /// `bridges` for a built entry: a note entry whose origin names a quiet kind, or the ambient
+    /// stderr line with or without an origin.
     static func bridges(open: Key?, entry: TranscriptEntry) -> Bool {
-        guard let origin = entry.origin, case .other(let role, _) = entry.kind, !entry.isThought,
+        guard case .other(let role, let text) = entry.kind, !entry.isThought,
               entry.toolCallID == nil else { return false }
+        if (entry.origin?.kind ?? "").isEmpty, isAmbientStderr(text) {
+            return bridgesAmbient(open: open, role: role, isChunk: entry.origin?.chunk != nil)
+        }
+        guard let origin = entry.origin else { return false }
         return bridges(open: open, noteKind: origin.kind, role: role, isChunk: origin.chunk != nil)
+    }
+
+    private static func bridgesAmbient(open: Key?, role: String, isChunk: Bool) -> Bool {
+        guard let open, open.isIdentified, !isChunk else { return false }
+        return role != "user" && role != "assistant" && role != "tool"
     }
 
     /// What a display mode does to a transcript beyond joining the chunks of a reply. Joining is
@@ -407,11 +431,11 @@ extension TranscriptEntry {
         }
 
         for (entry, standing) in zip(entries, standings) {
-            guard let origin = entry.origin else { close(); shown.append(entry); continue }
             if standing == .bridgedNote, turn != nil {
                 notes.append(note(entry))
                 continue
             }
+            guard let origin = entry.origin else { close(); shown.append(entry); continue }
             if let chunk = origin.chunk {
                 if standing == .joins, turn != nil {
                     turn?.text += chunk.text
