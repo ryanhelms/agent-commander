@@ -2,6 +2,8 @@
 
 Users add their own tools to Commander as plugins, without compiling them into `agentctl`. Increment 1 ships read tools. [Issue #152](https://github.com/ryanhelms/agent-commander/issues/152) · [Package](../internal/plugins) · [Example plugin](../examples/plugins/hello)
 
+> **Proposed successor.** The [plugin platform plan](PLUGIN-PLATFORM.md) proposes one contribution registry for system and third-party plugins. It supersedes increments 3 to 5 below once accepted. Until then this document describes what ships.
+
 ## Why this shape
 
 Commander already had four extension seams. None of them took user code.
