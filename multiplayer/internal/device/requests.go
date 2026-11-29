@@ -93,6 +93,7 @@ func (a *Agent) logSent(r SentRequest) error {
 
 // sendOne submits one request and waits briefly for its result.
 func (a *Agent) sendOne(ctx context.Context, s identity.Session, resource, action string, payload json.RawMessage, wait time.Duration) (string, map[string]any, error) {
+	started := time.Now()
 	id := newID()
 	sub, e := a.submit(ctx, s, Submit{ID: id, Targets: []Target{{Resource: resource, Action: action, Payload: payload}}})
 	if e != nil {
@@ -114,6 +115,12 @@ func (a *Agent) sendOne(ctx context.Context, s identity.Session, resource, actio
 		status, _ := row["status"].(string)
 		waiting := status == "" || status == "pending" || status == "queued" || status == "claimed" || status == "processing"
 		if !waiting || time.Now().After(deadline) {
+			if action == "agent.handoff" {
+				child, _ := row["id"].(string)
+				value, _ := row["value"].(map[string]any)
+				delivered, _ := value["deliveredAt"].(string)
+				a.traceHandoff("sender", "send_result", child, id, started, time.Now(), status == "completed" && delivered != "")
+			}
 			return id, row, nil
 		}
 		if !waitCtx(ctx, 500*time.Millisecond) {
