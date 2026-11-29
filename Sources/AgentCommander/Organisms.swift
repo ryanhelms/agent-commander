@@ -141,10 +141,10 @@ struct WorkerTile: View {
             // is being checked, so its compose line waits with it.
             if isFocusedVariant, worker.control == .held, !worker.isDisconnected,
                ProviderAvailability.allowsControl(worker.providerAvailability), let sendInput = actions.sendInput {
-                // Pretty's message box: it queues while a turn runs, and Stop interrupts the turn.
-                PrettyComposer(workerName: worker.name, isWorking: worker.isInTurn,
-                               queued: worker.queuedMessages, send: sendInput, context: actions.followUpContext,
-                               removeQueued: actions.removeQueued, stop: actions.interrupt)
+                // Pretty's message box: it queues while a turn runs, Stop interrupts the turn, and
+                // the agent's suggested prompts sit above it.
+                PrettySuggestionComposer(worker: worker, send: sendInput, context: actions.followUpContext,
+                                         removeQueued: actions.removeQueued, stop: actions.interrupt)
             }
         }
         .harnessConsoleSurface(worker.client, attention: isPending)

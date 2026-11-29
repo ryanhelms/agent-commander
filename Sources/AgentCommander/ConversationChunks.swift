@@ -68,6 +68,9 @@ struct TranscriptOrigin: Equatable, Sendable {
     /// for, in the order they arrived. Pretty draws the message those records hold; see
     /// `SessionMessage`.
     var sessionMessages: [SessionMessageMark] = []
+    /// Set on a live `prompt_suggestions_update`: the record behind it. The message box offers
+    /// what that record holds; the transcript does not draw it. See `PromptSuggestions`.
+    var promptSuggestions: PromptSuggestionMark? = nil
     /// Set on a provider notice: the level its reference states, when it states one. Pretty keeps
     /// a warning, an error and a notice with no level in the open; see `NoticeMark`.
     var notice: NoticeMark? = nil
@@ -88,6 +91,10 @@ struct TranscriptOrigin: Equatable, Sendable {
     /// identity, exactly (`PlanEventBinding`). Never drawn, spoken or copied.
     var planCursor: String? = nil
     var planTurnID: String? = nil
+    /// Set on an ACP `subagent_update` or `child_permission` event the service tied to one
+    /// provider child session. Pretty draws its background job line (`ACPChildJobs`). The ID in
+    /// it is opaque, and is never drawn, spoken or copied.
+    var child: ChildActivityMark? = nil
 }
 
 enum ConversationChunks {
@@ -264,6 +271,7 @@ extension TranscriptOrigin {
         compaction = CompactionMark(message: message, acp: acp)
         replyAttachment = ReplyAttachmentMark(message: message, acp: acp)
         sessionMessages = SessionMessageMark.marks(message: message, acp: acp)
+        promptSuggestions = PromptSuggestionMark(message: message, acp: acp)
         notice = NoticeMark(message: message, acp: acp)
         gap = HistoryGapMark(message: message, acp: acp)
         planIdentity = Self.planIdentity(kind: kind, acp: acp)
@@ -272,6 +280,7 @@ extension TranscriptOrigin {
             planCursor = acp["cursor"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             planTurnID = acp["turnId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         }
+        child = message.role == "user" || message.role == "assistant" ? nil : ChildActivityMark(kind: kind, acp: acp)
     }
 
     /// The ACP session update that states a plan as it now is, and the one that removes a plan.
@@ -384,7 +393,8 @@ extension TranscriptEntry {
         switch mode {
         // Terminal mode's fallback is the Console transcript.
         case .terminal, .console: folded(entries, policy: .console)
-        case .pretty: folded(entries, policy: .pretty).filter(PrettyContent.isSubstantive)
+        // Suggested prompts belong to the message box (`PromptSuggestions`), not the transcript.
+        case .pretty: folded(entries, policy: .pretty).filter { PrettyContent.isSubstantive($0) && !$0.isPromptSuggestions }
         }
     }
 
@@ -408,7 +418,8 @@ extension TranscriptEntry {
         let standings = continuity(entries)
 
         func note(_ entry: TranscriptEntry) -> TranscriptEntry {
-            if policy.summarisesNotes, let origin = entry.origin, let summary = origin.summary,
+            // A provider signal keeps its own text: the failure line or hook row reads it.
+            if policy.summarisesNotes, entry.providerSignal == nil, let origin = entry.origin, let summary = origin.summary,
                case .other(let role, _) = entry.kind {
                 return TranscriptEntry(id: entry.id, kind: .other(role: role, text: summary), origin: origin)
             }
@@ -588,7 +599,12 @@ struct ActivityEvent: Equatable, Sendable {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let kind = entry.origin?.kind ?? ""
 
-        if SessionMessageMark.Kind(rawValue: kind) != nil {
+        if let signal = entry.providerSignal {
+            // Judged by the service's stated type alone, before any kind or text is read. A
+            // failed model request is a failure line, not an event (`ActivityStep(modelFailure:)`).
+            guard let event = ActivityEvent(hook: signal, body: body, hidesSecrets: hidesSecrets) else { return nil }
+            self = event
+        } else if SessionMessageMark.Kind(rawValue: kind) != nil {
             // An update of a message from another session that is not drawn as that message: its
             // record is not read, is still being read, or says the message is not incoming. The
             // line names the update and nothing else. The service's text for one update may hold

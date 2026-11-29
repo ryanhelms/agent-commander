@@ -470,7 +470,7 @@ enum LiveShell {
                 identity.append(NeedsYouFact(label: "Session", value: session, isData: true))
             }
             return NeedsYouDetail(reference: request.shortID, prompt: request.promptWithoutChoiceList,
-                                  choices: request.choices.map { NeedsYouDetail.Choice(id: $0.id, label: $0.label) },
+                                  choices: request.orderedChoices.map { NeedsYouDetail.Choice(id: $0.id, label: $0.label) },
                                   identity: identity, scope: scope, evidence: request.contextTail,
                                   evidenceTitle: "Recent output from \(request.workerName)", answersHere: true,
                                   unavailable: request.replyUnavailableStatement, held: request.replyHeldStatement,

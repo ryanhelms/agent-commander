@@ -38,6 +38,7 @@ struct AgentCommander: App {
             .environment(model.compactions)
             .environment(model.replyAttachments)
             .environment(model.sessionMessages)
+            .environment(model.promptSuggestions)
             .appTheme()
             .frame(minWidth: 800, minHeight: 540)
             .preferredColorScheme(.dark)

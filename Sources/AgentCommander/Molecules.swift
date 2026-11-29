@@ -412,7 +412,7 @@ struct RequestChoiceButtons: View {
 
     @ViewBuilder
     private func buttons(blocked: Bool, isSending: Bool, unavailable: String?) -> some View {
-        ForEach(request.choices) { choice in
+        ForEach(request.orderedChoices) { choice in
             Button {
                 // The exact ID, through the request's own draft and reply action. A send already
                 // in flight for this request disables the buttons, and the model refuses a

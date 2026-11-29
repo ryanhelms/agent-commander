@@ -824,7 +824,7 @@ struct PrettyRequestForm: View {
         if !request.choices.isEmpty {
             PrettyBoundedScroll(maxHeight: layout.choicesHeight) {
                 VStack(alignment: .leading, spacing: isRegular ? 5 : 3) {
-                    ForEach(request.choices) { choice in
+                    ForEach(request.orderedChoices) { choice in
                         HStack(alignment: .firstTextBaseline, spacing: 9) {
                             Image(systemName: "circle")
                                 .font(.system(size: metrics.bodySize - 2)).foregroundStyle(.inkSecondary)
@@ -836,18 +836,25 @@ struct PrettyRequestForm: View {
                 }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Choices: " + request.choices.map(\.label).joined(separator: "; "))
+            .accessibilityLabel("Choices: " + request.orderedChoices.map(\.label).joined(separator: "; "))
         }
         if let open { openButton(open, metrics: metrics) }
     }
 
-    /// One full-width button per choice, the first one primary, each label in full. The group is
-    /// the request's focus target; it never selects or sends a choice by itself.
+    /// The line under the choices when one of them is an always choice (section H).
+    static let alwaysChoiceNote = "An always choice also answers later requests of this kind."
+
+    /// One full-width button per choice in `orderedChoices`, each label in full. The primary one
+    /// is `primaryChoiceID`: allow once when the choices name kinds, otherwise the first. The
+    /// group is the request's focus target; it never selects or sends a choice by itself. The
+    /// always line sits below the group, outside its focus ring.
+    @ViewBuilder
     private func choices(_ context: ReplyContext, blocked: Bool, isFocused: Bool, unavailable: String?,
                          metrics: PrettyMetrics, layout: PrettyRequestLayout) -> some View {
+        let primaryID = request.primaryChoiceID
         PrettyBoundedScroll(maxHeight: layout.choicesHeight) {
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
+                ForEach(request.orderedChoices) { choice in
                     Button {
                         guard !blocked else { return }
                         context.draft(request.id).wrappedValue = RequestChoiceButtons.answer(for: choice)
@@ -857,7 +864,7 @@ struct PrettyRequestForm: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(PrettyFormButtonStyle(isPrimary: index == 0, metrics: metrics, fillsWidth: true))
+                    .buttonStyle(PrettyFormButtonStyle(isPrimary: choice.id == primaryID, metrics: metrics, fillsWidth: true))
                     .disabled(blocked)
                     .help(unavailable ?? "Reply with \(choice.id)")
                     .accessibilityLabel(choice.label)
@@ -877,6 +884,11 @@ struct PrettyRequestForm: View {
         .focused(context.focus, equals: request.id)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Choices for request \(request.shortID)")
+        if request.offersAlwaysChoice {
+            Text(verbatim: Self.alwaysChoiceNote)
+                .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

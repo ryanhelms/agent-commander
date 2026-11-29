@@ -295,6 +295,10 @@ struct TranscriptEntry: Identifiable, Equatable {
     /// For a result whose call the service did not send: the tool call ID the result names, when
     /// it names one. Stored details are kept under it.
     var toolCallID: String? = nil
+    /// The legacy provider signal the service stated in `metadata.providerSignal`, with or
+    /// without an ACP reference. Nil for every other entry. Pretty draws a failed model request
+    /// and hook messages from it; see `ProviderSignalMark`.
+    var providerSignal: ProviderSignalMark? = nil
 
     /// The key the entry's stored details are kept under: the call's ID.
     var detailKey: String { toolCallID ?? id }
@@ -353,7 +357,15 @@ struct RequestPresentation: Identifiable, Equatable {
     var workerSession: NativeSession? = nil
     /// The explicit choices the service offered. When present, the reply must be the exact ID of
     /// one of them; the service rejects any other answer. Empty for a free-form request.
+    /// In the service's order, which `promptWithoutChoiceList` matches. Surfaces draw
+    /// `orderedChoices`.
     var choices: [QuestionChoice] = []
+    /// The choices in the order every request surface draws them (`QuestionChoice.presentationOrder`).
+    var orderedChoices: [QuestionChoice] { QuestionChoice.presentationOrder(choices) }
+    /// The ID of the one choice drawn as primary (`QuestionChoice.primaryID`).
+    var primaryChoiceID: String? { QuestionChoice.primaryID(choices) }
+    /// A choice also answers later requests of its kind, so the form says so once.
+    var offersAlwaysChoice: Bool { QuestionChoice.offersAlways(choices) }
     /// The asking worker's reported provider usage, as on its tile. Nil without a session.
     var workerTelemetry: ProviderTelemetry? = nil
     /// The asking worker's one tool call that is awaiting this request's approval, resolved from
@@ -847,7 +859,8 @@ extension TranscriptEntry {
                     entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: ""), origin: origin))
                 }
             } else if !text.isEmpty || calls.isEmpty {
-                entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: text), origin: origin))
+                entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: text), origin: origin,
+                                               providerSignal: ProviderSignalMark(message: message)))
             }
             for call in message.toolCalls ?? [] {
                 entries.append(TranscriptEntry(
@@ -914,6 +927,7 @@ extension RunContent {
         // Who answers each worker's pending input, by the one rule `CockpitModel.pending` reads.
         let routes = Dictionary(workers.map { ($0.id, run.inputRoute(of: $0)) }, uniquingKeysWith: { first, _ in first })
         let records = BackgroundJobs.Records(workers: byID, requests: run.requests ?? [], integrations: live.integrations,
+                                             networkOperations: live.networkOperations,
                                              transcript: { transcript(of: $0) },
                                              questionOwner: { worker in
                                                  routes[worker.id]?.isDeveloper == false ? run.inputOwner(of: worker) : nil

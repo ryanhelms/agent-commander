@@ -496,7 +496,7 @@ import Testing
         let record = ToolDetailRecord(key: "call-w:1", kind: "tool", name: "Edit", result: image, content: Self.content([Self.part()]))
         let (entry, step) = Self.edit(record)
         let source = ActivityResultSource(entry: entry, step: step, record: record)
-        #expect(source.images?.images == [ResultImageTests.plum])
+        #expect(source.images?.images == [ResultImageTests.kept(ResultImageTests.plum)])
         #expect(source.changes?.counts == ChangeCounts(added: 3, removed: 1))
     }
 

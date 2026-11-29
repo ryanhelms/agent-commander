@@ -495,6 +495,8 @@ struct PrettyConsoleView: View {
         let jobs = background + ProviderJobs.jobs(summaries: records, record: { key in store?.record(worker: worker, key: key) },
                                                   entries: entries, worker: worker,
                                                   hidesSecrets: store?.hidesSecrets ?? false)
+            // ACP child sessions, from the typed child reference on this console's own events.
+            + ACPChildJobs.jobs(entries: entries)
         guard let live, live.isActive || live.isDisconnected, let thought = ActivityConversation.liveThought(in: items) else {
             return Layout(items: chosen, jobs: jobs)
         }
@@ -926,6 +928,12 @@ struct PrettyConsoleView: View {
                     }
                 }
                 .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
+            } else if let failure = ActivityStep(modelFailure: entry, hidesSecrets: details?.hidesSecrets ?? false) {
+                // A failed model request: the failure line with no tool, in the open where it
+                // arrived. It has nothing to open to; the record keeps the provider's text.
+                ActivityFailureLine(step: failure, isExpanded: false, metrics: metrics, opens: false, toggle: {}) { EmptyView() }
+                    .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+                    .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
             } else if let event = ActivityEvent(entry: entry, hidesSecrets: details?.hidesSecrets ?? false) {
                 // A warning, harness stderr or a permission notice: one visible line in the
                 // attention ink. It never carries a reply; a request is answered only in its form.

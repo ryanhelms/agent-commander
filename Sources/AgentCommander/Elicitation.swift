@@ -1186,7 +1186,8 @@ struct ElicitationLinkView: View {
     }
 }
 
-/// The owner's three decisions on one pending request. Accept is the prominent action and is
+/// The owner's three decisions on one pending request, in the request form's buttons
+/// (`PrettyFormButtonStyle`): Submit or Accept primary, then Decline and Cancel. Accept is
 /// disabled with its reason when the request cannot be answered here; decline and cancel stay.
 struct ElicitationDecisionBar: View {
     let mode: Elicitation.Mode
@@ -1196,20 +1197,19 @@ struct ElicitationDecisionBar: View {
 
     var body: some View {
         let busy = replying != nil
+        let metrics = PrettyMetrics(.regular)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
-                Button { decide(.accept) } label: {
-                    Label(mode == .form ? "Submit" : "Accept", systemImage: "checkmark")
-                }
-                .buttonStyle(CapsuleButtonStyle(prominent: true, height: 28))
-                .disabled(busy || acceptUnavailable != nil)
-                .help(acceptUnavailable ?? acceptHelp)
+                Button(mode == .form ? "Submit" : "Accept") { decide(.accept) }
+                    .buttonStyle(PrettyFormButtonStyle(isPrimary: true, metrics: metrics))
+                    .disabled(busy || acceptUnavailable != nil)
+                    .help(acceptUnavailable ?? acceptHelp)
                 Button("Decline") { decide(.decline) }
-                    .buttonStyle(CapsuleButtonStyle(height: 28))
+                    .buttonStyle(PrettyFormButtonStyle(metrics: metrics))
                     .disabled(busy)
                     .help("Tell the agent you will not answer this request")
                 Button("Cancel") { decide(.cancel) }
-                    .buttonStyle(TermButtonStyle(ink: Term.text, size: 11))
+                    .buttonStyle(PrettyFormButtonStyle(metrics: metrics))
                     .disabled(busy)
                     .help("Dismiss the request without answering it")
                     .accessibilityLabel("Cancel the request")
@@ -1237,8 +1237,9 @@ struct ElicitationDecisionBar: View {
 
 // MARK: - Organisms
 
-/// One request: its kind and status, the agent's message, the form or the address, and the
-/// owner's decision. Opening an address always asks for confirmation first.
+/// One request, in the request form's block (`PrettyRequestForm`): who asks and the status, the
+/// agent's message as prose, the form or the address, and the owner's decision. Opening an
+/// address always asks for confirmation first.
 struct ElicitationCard: View {
     let item: Elicitation
     let draft: ElicitationDraft
@@ -1249,19 +1250,25 @@ struct ElicitationCard: View {
     let decide: (ElicitationAction) -> Void
     let open: () -> Void
     let copy: (String) -> Void
+    /// The worker whose agent asks. Nil names the request by its kind alone.
+    var asker: String? = nil
 
     @State private var confirmingOpen = false
 
     var body: some View {
         let schema = item.schema
+        let metrics = PrettyMetrics(.regular)
+        let shape = RoundedRectangle(cornerRadius: metrics.blockRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Kicker(text: kindTitle)
+                Text(verbatim: askerTitle)
+                    .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 StatusLabel(text: item.status.label, tone: item.status.tone, symbol: statusSymbol)
             }
             if !item.message.isEmpty {
-                Text(verbatim: item.message).font(TypeRole.body).foregroundStyle(Palette.foreground)
+                Text(verbatim: item.message).font(metrics.body).foregroundStyle(Palette.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -1289,13 +1296,12 @@ struct ElicitationCard: View {
                 caption(statement, tone: item.status.tone)
             }
         }
-        .padding(12)
+        .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.field, in: RoundedRectangle(cornerRadius: Radius.field, style: .continuous))
+        .background(Palette.well, in: shape)
         .overlay {
-            RoundedRectangle(cornerRadius: Radius.field, style: .continuous)
-                .strokeBorder(item.status == .pending ? AnyShapeStyle(Palette.attention.opacity(0.55))
-                                                      : AnyShapeStyle(.inkEdge), lineWidth: 1)
+            shape.strokeBorder(item.status == .pending ? AnyShapeStyle(Palette.attention.opacity(0.45))
+                                                       : AnyShapeStyle(.inkEdge), lineWidth: 1)
         }
         .alert("Open this address in your browser?", isPresented: $confirmingOpen) {
             Button("Open in Browser", action: open)
@@ -1313,6 +1319,15 @@ struct ElicitationCard: View {
         case .url: "Link request"
         case .other: "Request"
         }
+    }
+
+    /// Who asks, in the request form's words. Without a name, the kind alone. The kind stays in
+    /// the card's accessibility label.
+    private var askerTitle: String { Self.askerTitle(asker: asker, kind: kindTitle) }
+
+    static func askerTitle(asker: String?, kind: String) -> String {
+        guard let asker, !asker.isEmpty else { return kind }
+        return "\(asker) asks"
     }
 
     private var statusSymbol: String {
@@ -1496,7 +1511,8 @@ struct ElicitationPanel: View {
                                 edit: { field, value in panel.edit(item.id, field, value) },
                                 decide: { action in panel.reply(item.id, action) },
                                 open: { panel.open(item.id) },
-                                copy: panel.copy)
+                                copy: panel.copy,
+                                asker: workerName)
             }
         }
         if inspection.outOfScope > 0 {

@@ -51,10 +51,10 @@ State values: **develop** (merged, with its PR), **here** (this branch), **not b
 | "You chose: …" under a provider's own answered question | not built | None. The repository holds no real `AskUserQuestion` or `request_user_input` result, so its shape is not known. Commander does not answer this tool |
 | Exact-request plan Allow and Reject, with the plan shown before the decision | develop (#113) | Fixture: two-worker `ExitPlanMode`, independent receipts |
 | Timeout line | develop (#92) | Real: Claude Code Bash timeout |
-| API error line ("The model request failed") | not built | None. No reader for the record exists in the service |
-| Hook message lines | not built | None. Not read by the service. A hook that blocks a call is covered by the known-failure table |
+| API error line ("The model request failed") | **here**: `ProviderSignalMark` | Fixture only. Go: `TestClaudeProviderSignalsUseTypedLegacyFrames`, `TestAGUIProviderSignalPromotesAnAddressedConsoleRow`. Unit: [PrettyProviderSignalTests](../../../Tests/AgentCommanderTests/PrettyProviderSignalTests.swift). Not observed in the recorded real runs. Native: not yet run |
+| Hook message lines | **here**: `ProviderSignalMark` | Fixture only, the same tests as the API error line. A real stock Claude ACP transcript showed hook notices only as assistant text, which is not a typed signal ([native-pretty-only.md](native-pretty-only.md)). A hook that blocks a call is also covered by the known-failure table. Native: not yet run |
 | `followup_task` and `wait_agent` sentences | develop | Fixture only. Managed Codex disables sub-agents |
-| Network submit background line | not built | The receipt exists only inside a call's result, which is not a live record. Needs a service record by operation ID |
+| Network submit background line | **here**: `NetworkOperationLine` | Fixture only. The service keeps a `network_operations` record by operation ID (Go: `internal/service/network_operation_test.go`). Unit: [NetworkOperationJobTests](../../../Tests/AgentCommanderTests/NetworkOperationJobTests.swift). No real network submit was recorded. Native: not yet run |
 | `Monitor` and `CronCreate` rows | develop | Fixture only |
 
 ### ACP section H
@@ -66,7 +66,8 @@ State values: **develop** (merged, with its PR), **here** (this branch), **not b
 | Tool `locations`, "Open at line" | develop (#127) | Real: Claude ACP Read, line 9 opened in Xcode |
 | Tool `kind` | develop (#179) | Real: `kind=read`. Other kinds: fixture |
 | Result image, PNG | develop (#126) | Real: Claude ACP Read of a PNG |
-| Other content blocks: audio, blob resource, an image of another type, an image in a reply | not built | None. Lives in `ResultImages.swift` and `ReplyAttachments.swift` |
+| Result image, GIF, as a still of its first frame | **here**: `ResultImages` | Real to the service: a stock Claude ACP 0.109.1 Read of a one-pixel GIF; the typed live history kept `image/gif` and the original bytes ([native-pretty-only.md](native-pretty-only.md)). The native thumbnail was not shown in that pass. Unit: [ResultImageTests](../../../Tests/AgentCommanderTests/ResultImageTests.swift) |
+| Other content blocks: audio, blob resource, an image other than PNG or GIF, an image in a reply | not built | None. Lives in `ResultImages.swift` and `ReplyAttachments.swift` |
 | Reply resource link and text resource | develop (#149) | Fixture |
 | Stop reasons | develop (#80) | Real: `end_turn`, `cancelled`. Fixture: refusal and both limits |
 | Permission option kinds: order, primary, the "always" line | not built | The service drops the kind where it builds choices (`internal/provider/acp.go:770`, `acp_v2.go:56`). The block draws the provider's order and labels with the first one primary, which is the approved fallback |
@@ -75,9 +76,9 @@ State values: **develop** (merged, with its PR), **here** (this branch), **not b
 | `plan_update`, `plan_removed` | develop (#166) | Fixture |
 | Notices by severity | develop (#161) | Fixture |
 | Compaction divider | develop (#145) | Fixture. The real Claude capture held no compaction |
-| `subagent_update`, declined child permission | not built | None. The event is the text "Provider child session" with no ID |
+| `subagent_update`, declined child permission | **here**: `ACPChildJobs` | Fixture only. Go: `internal/provider/acp_activity_test.go`. Unit: [ACPChildActivityTests](../../../Tests/AgentCommanderTests/ACPChildActivityTests.swift), including a declined line that stays after later prompts. Not observed in the recorded real runs: the managed Claude profile withheld Agent and Task, and managed Codex prohibited child tools. Neither shows what an unmanaged provider sends. Native: not yet run |
 | Session messages | develop (#176) | Fixture |
-| Suggestion chips | not built | None. The event carries a count only |
+| Suggestion chips | **here**: `PromptSuggestionStore`, `PrettySuggestionChips` | Fixture only. Go: `TestACPPromptSuggestionsKeepTextInLiveSourceOnly`. Unit: [PromptSuggestionTests](../../../Tests/AgentCommanderTests/PromptSuggestionTests.swift). The pinned Go SDK v0.1.20 does not advertise `session.promptSuggestions`, and Claude ACP 0.109.1 documents that it sends suggestions only when the client does, so no real session has sent one. Native: not yet run |
 | History gap row, live | **here**: `HistoryGapMark` | Source only: the service's `output` event with a live reference of kind `agentacp.gap` and one of two fixed sentences (`internal/provider/acp_source.go`, `captureGap`, `showObservationGap`). Unit: [PrettyHistoryGapTests](../../../Tests/AgentCommanderTests/PrettyHistoryGapTests.swift). No Go test asserts that event, and no real session has shown one |
 | History gap row, from provider history | **here**: `HistoryGapMark` | The replayed gap is an `output` event with the provider's reason as its text and a `provider` reference of kind `agentacp.gap` with no cursor (`internal/provider/history.go`, `obs.GetGap()`). It names no original record, so the row links to none. Go: `TestConsoleHistoryPreservesGapWithoutLinkingAnotherRecord`. Unit: [PrettyHistoryGapTests](../../../Tests/AgentCommanderTests/PrettyHistoryGapTests.swift). The same text without the reference stays a plain line. No real session has shown one |
 
@@ -112,6 +113,7 @@ Result values follow the plan. **Supplied**: a real session sent it. **Absent ca
 | Claude ACP | Tool location | Supplied | Real Read, path and line |
 | Claude ACP | Diff content | Supplied | Real edit, replayed (#133) |
 | Claude ACP | PNG content block | Supplied | Real Read |
+| Claude ACP, stock profile | GIF content block | Supplied | Real Read of a disposable GIF, to the service's typed history. Native drawing: fixture only |
 | Claude ACP | Terminal content | Absent capability | Real captures hold none, and Commander's client advertises no `terminal` capability |
 | Claude ACP | Stop reason `end_turn`, `cancelled` | Supplied | Real runs |
 | Claude ACP | Stop reason refusal, limits | Fixture missing | Synthetic only |
@@ -119,8 +121,10 @@ Result values follow the plan. **Supplied**: a real session sent it. **Absent ca
 | Claude ACP | Permission option kind | Fixture missing | The service drops it before the app. Not a provider gap |
 | Claude ACP | Compaction | Fixture missing | Real capture held none. Negotiated fixture only |
 | Claude ACP | Notices, plans, session messages, reply resources, elicitation | Fixture missing | Negotiated fixtures only |
-| Claude ACP | Sub-agent update | Fixture missing | None |
-| Claude ACP | Suggestions, history gap | Fixture missing | None |
+| Claude ACP | Sub-agent update, declined child permission | Fixture missing | Fixture and unit tests only. The managed profile withheld Agent and Task, so no real session sent one. That does not show the provider never sends it |
+| Claude ACP | Suggestions | Fixture missing | Fixture and unit tests only. Commander's pinned SDK does not advertise the capability the provider requires |
+| Claude ACP | History gap | Fixture missing | None |
+| Claude, older runner | API error, hook signals (`metadata.providerSignal`) | Fixture missing | Go and unit fixtures only. Hook text seen in a real transcript was assistant text, not a typed signal |
 | Claude, older runner (Claude Code 2.1.332) | Thought timing | Supplied | Real, two runs |
 | Claude, older runner | Thought text | Absent capability | Real, zero bytes in both runs |
 | Managed Codex ACP (codex-cli 0.171.0, codex-acp 2.9.0) | `end_turn`, Commander tool records, session binding | Supplied | Real, dedicated signed-in profile |
@@ -164,8 +168,8 @@ Use a headless fixture service, not the user's live run. Drive a scripted ACP pe
 2. **Specification text.** `DESIGN.md`, "The frame", needs the block's rule: one disclosure; 10, 4 and 6 closed lines; opened text up to 280, 150 and 132 pt; choices up to 300, 160 and 150 pt; a choice wraps and is never cut. Its component list and [ATOMIC-DESIGN.md](../../system/ATOMIC-DESIGN.md) need `PrettyRequestLayout`, `PrettyBoundedScroll` and `PrettyRequestText`. The parts table also lists the session message as both built and not built; it is built.
 3. **Elicitation as a request block.** The card must move from its popover into the transcript. `PrettyACPConsole` needs the worker's `ElicitationAccess` from `Organisms.swift` or `CockpitView.swift`.
 4. **Permission option kinds.** Go: keep the option's kind on `service.QuestionChoice`. Swift: decode it in `ServiceClient.swift`. The block then orders by kind and adds the "always" line.
-5. **Service records** for the network submit line, the ACP sub-agent line, the API error line, hook messages and suggestion texts.
-6. **Renderers in other files:** audio, blob and non-PNG images (`ResultImages.swift`, `ReplyAttachments.swift`). No real session has sent one. The roster drill-down is built.
+5. **Service records** for the network submit line, the ACP sub-agent line, the API error line, hook messages and suggestion texts. Done here; each still needs a real session and a native check (see the inventory).
+6. **Renderers in other files:** audio, blob and images other than PNG or GIF (`ResultImages.swift`, `ReplyAttachments.swift`). No real session has sent one. GIF and the roster drill-down are built.
 7. **Real sessions** for every "fixture missing" row, managed Codex first.
 8. **History gap reference.** Done for the replayed gap: `internal/provider/history.go` gives it a `provider` reference of kind `agentacp.gap` with no cursor, and `HistoryGapMark` accepts exactly `live` or `provider`. Still open: a Go test that asserts the live event of `showObservationGap`.
 9. **Native check of the roster drill-down.** Open a `commander_status` result in Pretty, open and close two rows that share a name, and check Tab, Space, Return and VoiceOver on the row.

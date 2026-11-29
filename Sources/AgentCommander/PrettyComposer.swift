@@ -6,7 +6,7 @@ import SwiftUI
 //
 //   Value      QueuedFollowUp            a follow-up the service holds for the worker's next turn
 //   Molecules  PrettyQueuedMessage       "Queued for the next turn: …" with Remove
-//              PrettyComposer            rounded field, Add file, Queue or Send, and Stop
+//              PrettyComposer            suggestion chips, rounded field, Add file, Queue or Send, and Stop
 //   Organism   TranscriptSettingsSection Settings › Transcript: keep, hide secrets, limit values
 //
 // The composer sends a message to one named worker, exactly as written. It is not keystrokes
@@ -70,6 +70,11 @@ struct PrettyComposer: View {
     var stop: (() -> Void)? = nil
     /// Why Stop is disabled, when the service refuses an interrupt.
     var stopUnavailable: String? = nil
+    /// The agent's suggested prompts (`PrettySuggestionChips`). Shown above the field while the
+    /// box is empty and nothing is sending, so a chip never replaces what the developer wrote.
+    var suggestions: [String] = []
+    /// Called once the service accepts a send, whether or not the draft changed meanwhile.
+    var accepted: (() -> Void)? = nil
 
     @State private var text = ""
     @State private var isSending = false
@@ -88,6 +93,13 @@ struct PrettyComposer: View {
             ForEach(queued) { message in
                 PrettyQueuedMessage(message: message, metrics: metrics,
                                     remove: removeQueued.map { remove in { remove(message.id) } })
+            }
+            if !suggestions.isEmpty, isEmpty, !isSending {
+                PrettySuggestionChips(prompts: suggestions, metrics: metrics) { prompt in
+                    // Fills this box only. Nothing is sent until the developer sends it.
+                    text = prompt
+                    isFocused = true
+                }
             }
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Follow-up message for \(workerName)", text: $text, prompt: Text(placeholder), axis: .vertical)
@@ -210,6 +222,7 @@ struct PrettyComposer: View {
                 accepted = await send(message)
             }
             isSending = false
+            if accepted { self.accepted?() }
             // Cleared only on acceptance, and only if the developer has not edited it meanwhile.
             if accepted, text == message, files == attached {
                 text = ""

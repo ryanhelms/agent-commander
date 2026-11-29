@@ -189,7 +189,7 @@ struct ToolDetailRecord: Decodable, Equatable, Sendable {
     /// record or service. The store compares it with the summary's, so a copy read before a
     /// change is never kept over the change.
     var revision: UInt64? = nil
-    /// The PNG images of `result` and `content`, read once by the store when it keeps the
+    /// The PNG and GIF images of `result` and `content`, read once by the store when it keeps the
     /// record. Never sent by the service; nil on a record the store has not kept.
     var images: ResultImages? = nil
     /// The typed diff blocks of `content`, compared once by the store when it keeps the record.

@@ -66,6 +66,8 @@ final class CockpitModel {
     let replyAttachments: ReplyAttachmentStore
     /// The sender and text of each message from another session, read from its source records.
     let sessionMessages: SessionMessageStore
+    /// The prompts each worker's latest suggestions update offers, read from its source record.
+    let promptSuggestions: PromptSuggestionStore
 
     init(endpoint: ServiceEndpoint = .live) {
         api = ServiceClient(endpoint: endpoint)
@@ -77,6 +79,7 @@ final class CockpitModel {
         compactions = CompactionFixture.isRequested ? CompactionFixture.store : .live(reader: reader)
         replyAttachments = .live(reader: reader)
         sessionMessages = .live(reader: reader)
+        promptSuggestions = .live(reader: reader)
         adapterUpdates = AdapterUpdateFeed { reader.watchAdapterUpdates() }
         toolDetails = ToolDetailStore(source: ToolDetailSource(
             page: { try await reader.toolDetails($0, after: $1) },
@@ -162,6 +165,7 @@ final class CockpitModel {
         compactions.serviceChanged()
         replyAttachments.serviceChanged()
         sessionMessages.serviceChanged()
+        promptSuggestions.serviceChanged()
         sending = []
         replyAttempts = [:]
         followUpAttempts = [:]
