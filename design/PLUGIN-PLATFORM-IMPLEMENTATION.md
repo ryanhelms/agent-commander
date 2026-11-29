@@ -175,7 +175,7 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 | --- | --- |
 | 4.4 | Releases are signed with the ed25519 publisher signature only, with the key pinned on first install. GitHub artifact attestations are a later addition. |
 | 6.6 | A veto hook that times out or has crashed blocks the operation (fail closed) and raises it in Needs you with "Allow once" and "Disable this hook". |
-| 3.10, 3.11, 3.12, 6.2 | No public repository is created. The Go SDK, Node SDK, plugin template and index format are built in this repository so conformance passes. Publishing them stays the user's call. |
+| 3.10, 3.11, 3.12, 6.2 | Public repositories `agent-commander-sdk-go`, `agent-commander-sdk-node`, `agent-commander-plugin-template` and `agent-commander-plugin-index`, under this repository's owner. The user, as relayed by the coordinator: "You also have full authority to create the public github repos (making sure they are agent-commander prefixed )." Create each only when its content is ready and passes conformance. Before the first push, check every file for secrets, personal data, internal host names, local paths and private code beyond the contract and SDK, and confirm with the user. No LICENSE until the user picks one; each README says so. |
 | 3.13, 3.14, 3.15 | Left undone: `adag.mqtt` lives in another repository, and delegating to it needs the user's word. |
 | 3.2, 3.6, 4.6, 6.3, 6.7, 6.8, 6.10, 7.4 | The mockup is committed and built on as provisional; each goes in the demo for the user's approval. |
 | L.1 to L.4 | Out of this build. |
