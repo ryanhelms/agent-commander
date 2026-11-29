@@ -132,6 +132,40 @@ func TestManagedClaudeModelScope(t *testing.T) {
 	}
 }
 
+func TestCoordinatorPolicySendsProseBeforeBlocking(t *testing.T) {
+	const instruction = "Send it as assistant text before calling the tools"
+	for _, tc := range []struct {
+		name    string
+		role    string
+		focused bool
+		want    bool
+	}{
+		{"coordinator", "coordinator", false, true},
+		{"worker", "worker", false, false},
+		{"focused proof", "coordinator", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := job{Harness: "claude", Worker: service.LaunchSpec{Role: tc.role}, FocusedProof: tc.focused}
+			cmd, err := agentCommand(t.Context(), j, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := slices.Index(cmd.Args, "--append-system-prompt")
+			if at < 0 || strings.Contains(cmd.Args[at+1], instruction) != tc.want {
+				t.Fatalf("unexpected legacy early reply policy for %s", tc.name)
+			}
+			config, err := planningConfig(j)
+			if err != nil {
+				t.Fatal(err)
+			}
+			systemPrompt, ok := config.SessionMeta["systemPrompt"].(map[string]string)
+			if !ok || strings.Contains(systemPrompt["append"], instruction) != tc.want {
+				t.Fatalf("unexpected ACP early reply policy for %s", tc.name)
+			}
+		})
+	}
+}
+
 func TestIsolatedTmuxConversation(t *testing.T) {
 	if os.Getenv("AGENT_COMMANDER_TEST_TMUX") != "1" {
 		t.Skip("set AGENT_COMMANDER_TEST_TMUX=1 for a real isolated tmux session")
@@ -221,7 +255,7 @@ func TestIsolatedTmuxConversation(t *testing.T) {
 func TestStreamShowsResolvedRequestWithoutDumpingRun(t *testing.T) {
 	input := strings.Join([]string{
 		`{"type":"system","message":"provider status"}`,
-		`{"type":"assistant","message":{"content":[{"id":"tool1","type":"tool_use","name":"mcp__commander__commander_wait"}]}}`,
+		`{"type":"assistant","message":{"content":[{"id":"tool1","type":"tool_use","name":"mcp__commander__commander_wait","input":{"request_id":"q-0123456789abcdef0123456789abcdef","timeout_seconds":45}}]}}`,
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool1","content":[{"type":"text","text":"{\"id\":\"q-1\",\"status\":\"answered\",\"answer\":\"Use $5 and 'x'.\"}"}]}]}}`,
 		`{"type":"assistant","message":{"content":[{"type":"text","text":"Using your answer."}]}}`,
 		`{"type":"result","subtype":"success","result":"Using your answer."}`,
@@ -232,6 +266,10 @@ func TestStreamShowsResolvedRequestWithoutDumpingRun(t *testing.T) {
 	}
 	if !strings.Contains(string(screen.pending), "Answer to q-1: Use $5 and 'x'.") || strings.Count(string(screen.pending), "Using your answer.") != 1 {
 		t.Fatalf("unexpected terminal output %s", screen.pending)
+	}
+	if call := screen.events[0]; call.Kind != "tool_call" ||
+		call.CommanderInput != `{"request_id":"q-0123456789abcdef0123456789abcdef"}` {
+		t.Fatalf("active wait did not expose its validated request ID: %+v", call)
 	}
 }
 

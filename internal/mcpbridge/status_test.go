@@ -2,7 +2,18 @@ package mcpbridge
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"agentcommander/internal/localapi"
 )
 
 func TestStatusOmitsTerminalChurnAndKeepsCoordination(t *testing.T) {
@@ -49,5 +60,82 @@ func TestStatusKeepsRequestChoicesAndWakesOnHandback(t *testing.T) {
 	after, err := projectStatus(handback)
 	if err != nil || bytes.Equal(before, after) || !bytes.Contains(after, []byte(`"held":false`)) {
 		t.Fatalf("status must wake on handback: %s, %v", after, err)
+	}
+}
+
+func TestStatusWorkerWaitReturnsAsSoonAsDirectDelegationsAreSettled(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		first      string
+		workerWait bool
+		requests   int32
+	}{
+		{"already settled", "completed", true, 1},
+		{"idle after a cancelled or limited turn", "idle", true, 1},
+		{"still working", "working", true, 2},
+		{"general wait still observes changes after settlement", "completed", false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := os.MkdirTemp("", "ac-status-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			socket := filepath.Join(dir, "test.sock")
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var requests atomic.Int32
+			const route = "/v1/runs/run"
+			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != route {
+					http.NotFound(w, r)
+					return
+				}
+				state, result := tc.first, ""
+				if requests.Add(1) > 1 {
+					state, result = "completed", "new finding"
+				}
+				_, _ = fmt.Fprintf(w, `{"workers":[
+					{"id":"coordinator","state":"working"},
+					{"id":"child","parent_id":"coordinator","state":%q,"result":%q},
+					{"id":"failed","parent_id":"coordinator","state":"failed"},
+					{"id":"stopped","parent_id":"coordinator","state":"stopped"},
+					{"id":"unrelated","parent_id":"child","state":"working"}
+				]}`, state, result)
+			})}
+			go server.Serve(listener)
+			t.Cleanup(func() { _ = server.Close() })
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			got, err := runStatus(ctx, localapi.New(socket, "fixture-token"), route, "coordinator",
+				statusInput{Seconds: 30, WaitForWorkers: tc.workerWait})
+			if err != nil || requests.Load() != tc.requests {
+				t.Fatalf("got %s after %d fetches, want %d fetches: %v", got, requests.Load(), tc.requests, err)
+			}
+			wantState, wantResult := tc.first, ""
+			if tc.requests == 2 {
+				wantState, wantResult = "completed", "new finding"
+			}
+			var snapshot struct {
+				Workers []struct {
+					ID     string `json:"id"`
+					State  string `json:"state"`
+					Result string `json:"result"`
+				} `json:"workers"`
+			}
+			if err := json.Unmarshal(got, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if len(snapshot.Workers) != 5 {
+				t.Fatalf("returned the wrong workers: %s", got)
+			}
+			child := snapshot.Workers[1]
+			if child.ID != "child" || child.State != wantState || child.Result != wantResult {
+				t.Fatalf("returned the wrong status snapshot: %s", got)
+			}
+		})
 	}
 }
