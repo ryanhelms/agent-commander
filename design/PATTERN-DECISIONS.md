@@ -325,6 +325,8 @@ The app writes its immutable startup build into its existing owner-only launch l
 
 The Go device daemon stores a per-operation handoff record before emitting the signed delivery receipt and independently schedules after the relay rechecks admission. The join between relay child, durable inbox, local coordinator operation and signed updates is the Correlation Identifier. The file-backed Message Store and idempotent local reservation cover helper loss between delivery, claim and response. Direct local state transitions bind the exact managed turn and separate checkout revision evidence from provider completion. Legacy resources use the existing executor and result projection.
 
+For reconnect recovery, the sender journals the sealed submission and sending device before POST. A recoverable failure leaves the same request in its history. The sender renews or reuses credentials for the same enrolled device and reads the original, device-scoped relay receipt. An authenticated missing receipt allows a bounded replay of the journaled wire before its deadline. The existing Idempotent Receiver still owns the original digest, child IDs and grant accounting, and the sender reports Delivered only from the signed receipt. See [sender recovery](../multiplayer/internal/device/handoff_recovery.go) and [recovery tests](../multiplayer/internal/device/handoff_recovery_test.go).
+
 See [relay architecture](MULTIPLAYER-RELAY.md#online-workspace-handoffs), [device action store](../multiplayer/internal/actions/workspace_handoff.go), [owner service](../internal/service/workspace_handoff.go) and [live pilot and restart regression](../multiplayer/internal/device/workspace_handoffs_test.go).
 
 ### Reattaching an existing provider session

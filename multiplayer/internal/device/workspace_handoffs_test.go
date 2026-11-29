@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -13,6 +15,7 @@ import (
 
 	"agentcommander.network/pilot/internal/control"
 	"agentcommander.network/pilot/internal/testpilot"
+	"github.com/jackc/pgx/v5"
 )
 
 func TestWorkspaceHandoffAcrossRelayEdges(t *testing.T) {
@@ -180,5 +183,181 @@ func TestWorkspaceHandoffAcrossRelayEdges(t *testing.T) {
 	req.ID = "departed-workspace-request"
 	if _, why := sender.call(t, ctx, "/coordinator/submit", req); why == "" {
 		t.Fatal("removed member could still hand off to workspace")
+	}
+}
+
+func TestWorkspaceHandoffsRecoverOnceAcrossDisruptions(t *testing.T) {
+	pilot := testpilot.Start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	clk := newFakeClock()
+	sender := startPeerWithConfig(t, ctx, pilot, 0, "reconnect-sender", func(cfg *Config) {
+		cfg.clock = clk
+		cfg.Log = slog.Default().With("peer", "sender")
+	})
+	owner := startPeerWithConfig(t, ctx, pilot, 1, "reconnect-owner", func(cfg *Config) {
+		cfg.Log = slog.Default().With("peer", "owner")
+	})
+	for _, peer := range []*pilotPeer{sender, owner} {
+		peer.must(t, ctx, "/tray/login", input{Handle: peer.handle}, nil)
+		peer.waitOnline(t, ctx)
+	}
+	sender.must(t, ctx, "/tray/request", input{Handle: owner.handle}, nil)
+	owner.must(t, ctx, "/tray/accept", input{Handle: sender.handle}, nil)
+	var group, workspace struct{ ID string }
+	owner.must(t, ctx, "/tray/group-create", input{Name: "Reconnect pilot"}, &group)
+	owner.must(t, ctx, "/tray/group-add", input{Group: group.ID, Handle: sender.handle}, nil)
+	owner.must(t, ctx, "/tray/workspace-create", input{
+		Name: "Reconnect pilot", Goal: "Verify interrupted handoffs", Repository: "commander/test",
+		Base: "develop", Group: group.ID, Integration: "pull_request",
+	}, &workspace)
+	const inbox = "reconnect-test-inbox"
+	owner.must(t, ctx, "/tray/resource-add", input{ID: inbox, Workspace: workspace.ID, Kind: "agent", Name: "Reconnect inbox", Target: owner.run}, nil)
+	for _, action := range []string{"agent.handoff", "agent.result"} {
+		owner.must(t, ctx, "/tray/grant", input{Resource: inbox, Handle: sender.handle, Capability: action, Approval: "auto", MaxUses: 20}, nil)
+	}
+	leaseGeneration := func(a *Agent) int64 {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.lease.Generation
+	}
+	waitLease := func(t *testing.T, a *Agent, previous int64) {
+		t.Helper()
+		deadline, stop := context.WithTimeout(ctx, 20*time.Second)
+		defer stop()
+		for leaseGeneration(a) <= previous {
+			if !wait(deadline, 50*time.Millisecond) {
+				t.Fatalf("device did not recover a lease after generation %d", previous)
+			}
+		}
+	}
+	cleanup := t.Cleanup
+	cases := []struct {
+		name          string
+		beforeReceipt bool
+		disrupt       func(*testing.T)
+	}{
+		{"sleep-wake-clock-gap", false, func(t *testing.T) {
+			// Model a sleeping sender with the same Go wake detector macOS
+			// uses, while retaining its live process and durable journal.
+			woke := make(chan bool, 1)
+			entered := make(chan struct{})
+			go func() {
+				close(entered)
+				woke <- sender.agent.pause(ctx, "handoff-pilot", time.Minute)
+			}()
+			<-entered
+			if !wait(ctx, 50*time.Millisecond) {
+				t.Fatal(ctx.Err())
+			}
+			clk.sleepMac(10 * time.Minute)
+			select {
+			case ok := <-woke:
+				if !ok {
+					t.Fatal("the sender did not wake")
+				}
+			case <-time.After(3 * wakePoll):
+				t.Fatal("wake did not shorten the reconnect wait")
+			}
+		}},
+		{"network-route-change", false, func(t *testing.T) {
+			previous := owner.agent
+			generation := leaseGeneration(previous)
+			previous.Close()
+			next, err := prepareAgent(ctx, previous.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cleanup(next.Close)
+			nextEdge, err := url.Parse(pilot.Edges[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Keep the origin, certificate checks and policy namespace
+			// unchanged while the new network path reaches another edge.
+			next.http.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, nextEdge.Host)
+			}
+			next.start()
+			owner.agent, owner.api = next, next.Handler()
+			waitLease(t, next, generation)
+		}},
+		{"relay-process-restart", true, func(t *testing.T) {
+			beforeSender, beforeOwner := leaseGeneration(sender.agent), leaseGeneration(owner.agent)
+			pilot.RestartEdge(0)
+			waitLease(t, sender.agent, beforeSender)
+			waitLease(t, owner.agent, beforeOwner)
+		}},
+	}
+	const expected = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	payload := json.RawMessage(`{"title":"Reconnect recovery","task":"Verify this revision","expectedHead":"` + expected + `"}`)
+	exercised := 0
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			exercised++
+			disabled, enabled := false, true
+			before := owner.workspaceStarts.Load()
+			owner.must(t, ctx, "/tray/resource-update", input{Resource: inbox, AutoStart: &disabled}, nil)
+			operation := Submit{ID: "reconnect-" + tc.name, Targets: []Target{{inbox, "agent.handoff", payload}}}
+			sender.must(t, ctx, "/coordinator/submit", operation, nil)
+			if tc.beforeReceipt {
+				t.Log("relay committed the submission; interrupting before reading its delivery receipt")
+				tc.disrupt(t)
+			}
+			first := sender.completed(t, ctx, operation.ID, 1)[inbox]
+			if first.Result["deliveredAt"] == nil || owner.workspaceStarts.Load() != before {
+				t.Fatal("handoff was not delivered and queued before acceptance")
+			}
+			if !tc.beforeReceipt {
+				t.Logf("handoff %s delivered and queued before interruption", first.ID)
+				tc.disrupt(t)
+			}
+			t.Log("transport recovered")
+			sender.must(t, ctx, "/coordinator/submit", operation, nil)
+			owner.must(t, ctx, "/tray/resource-update", input{Resource: inbox, AutoStart: &enabled}, nil)
+			statusBody, _ := json.Marshal(map[string]string{"run": first.ID})
+			result := func() map[string]any {
+				var reply struct{ Result map[string]any }
+				sender.must(t, ctx, "/tray/send", input{Resource: inbox, Capability: "agent.result", Payload: statusBody}, &reply)
+				return reply.Result
+			}
+			deadline, stop := context.WithTimeout(ctx, 8*time.Second)
+			defer stop()
+			for {
+				outcome := result()
+				if outcome["state"] == "verified" {
+					if outcome["run"] != first.ID || outcome["deliveredAt"] != first.Result["deliveredAt"] ||
+						outcome["acceptedAt"] == nil || outcome["verifiedAt"] == nil || outcome["head"] != expected {
+						t.Fatalf("wrong authenticated lifecycle: %+v", outcome)
+					}
+					break
+				}
+				if !wait(deadline, 200*time.Millisecond) {
+					t.Fatalf("operation did not verify after %s: %+v", tc.name, outcome)
+				}
+			}
+			sender.must(t, ctx, "/coordinator/submit", operation, nil)
+			after := sender.completed(t, ctx, operation.ID, 1)[inbox]
+			if first.ID != after.ID || first.Result["deliveredAt"] != after.Result["deliveredAt"] ||
+				owner.workspaceStarts.Load() != before+1 {
+				t.Fatalf("recovery changed the receipt or execution count after %s", tc.name)
+			}
+			t.Logf("%s: original child %s, one coordinator execution, authenticated Delivered/Accepted/Verified", tc.name, first.ID)
+		})
+	}
+	db, err := pgx.Connect(ctx, pilot.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(ctx)
+	var children, uses int
+	if err := db.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM mp_children WHERE resource=$1 AND action='agent.handoff'),
+		(SELECT COALESCE(sum(used), 0) FROM mp_grant_limits WHERE resource=$1 AND action='agent.handoff')`,
+		inbox).Scan(&children, &uses); err != nil {
+		t.Fatal(err)
+	}
+	if children != exercised || uses != exercised {
+		t.Fatalf("each original handoff must have one child and debit one use: children=%d uses=%d", children, uses)
 	}
 }

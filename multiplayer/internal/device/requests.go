@@ -94,8 +94,15 @@ func (a *Agent) logSent(r SentRequest) error {
 // sendOne submits one request and waits briefly for its result.
 func (a *Agent) sendOne(ctx context.Context, s identity.Session, resource, action string, payload json.RawMessage, wait time.Duration) (string, map[string]any, error) {
 	id := newID()
-	if _, e := a.submit(ctx, s, Submit{ID: id, Targets: []Target{{Resource: resource, Action: action, Payload: payload}}}); e != nil {
+	sub, e := a.submit(ctx, s, Submit{ID: id, Targets: []Target{{Resource: resource, Action: action, Payload: payload}}})
+	if e != nil {
 		return id, nil, e
+	}
+	if action == "agent.handoff" {
+		row := firstRow(sub)
+		if row["state"] == "recovering" {
+			return id, row, nil
+		}
 	}
 	deadline := time.Now().Add(wait)
 	for {
@@ -232,6 +239,9 @@ func (a *Agent) requesterVerb(ctx context.Context, s identity.Session, verb stri
 			if res, e := a.receipt(ctx, s, r.ID); e == nil {
 				fr = firstRow(res)
 				row["status"], row["value"] = fr["status"], fr["value"]
+				if failure, ok := fr["failure"]; ok {
+					row["failure"] = failure
+				}
 				if evidence, ok := fr["buildEvidence"]; ok {
 					row["buildEvidence"] = evidence
 				}
@@ -256,6 +266,9 @@ func (a *Agent) requesterVerb(ctx context.Context, s identity.Session, verb stri
 				row["state"], row["updatedAt"] = "unknown", r.At
 				if status, ok := fr["status"].(string); ok {
 					row["state"] = status
+				}
+				if state, ok := fr["state"].(string); ok {
+					row["state"] = state
 				}
 				value, _ := fr["value"].(map[string]any)
 				var milestones handoffMilestones

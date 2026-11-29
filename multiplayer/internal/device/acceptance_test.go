@@ -143,6 +143,12 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 }
 
 func startPeer(t *testing.T, ctx context.Context, p *testpilot.Pilot, edge int, handle string, configureActions func(actions.Config) actions.Config) *pilotPeer {
+	return startPeerWithConfig(t, ctx, p, edge, handle, func(cfg *Config) {
+		cfg.configureActions = configureActions
+	})
+}
+
+func startPeerWithConfig(t *testing.T, ctx context.Context, p *testpilot.Pilot, edge int, handle string, configure func(*Config)) *pilotPeer {
 	t.Helper()
 	who, socket := startPilotCommander(t, handle)
 	dir := t.TempDir()
@@ -152,7 +158,9 @@ func startPeer(t *testing.T, ctx context.Context, p *testpilot.Pilot, edge int, 
 	}
 	issuerHTTP := p.OIDCHTTP()
 	t.Cleanup(issuerHTTP.CloseIdleConnections)
-	who.agent, err = New(ctx, Config{Relay: p.Edges[edge], Dir: filepath.Join(dir, "device"), CommanderSocket: socket, Roots: p.Roots, OpenBrowser: p.Browser(handle), Secrets: secrets, OIDCHTTP: issuerHTTP, configureActions: configureActions})
+	cfg := Config{Relay: p.Edges[edge], Dir: filepath.Join(dir, "device"), CommanderSocket: socket, Roots: p.Roots, OpenBrowser: p.Browser(handle), Secrets: secrets, OIDCHTTP: issuerHTTP}
+	configure(&cfg)
+	who.agent, err = New(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
