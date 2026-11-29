@@ -218,7 +218,7 @@ struct BackgroundStack: View {
             }
             .padding(.top, 12)
             .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
-            .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(layout.spoken)
             .onChange(of: ended(layout), initial: true) { _, ended in announce(ended, layout: layout) }

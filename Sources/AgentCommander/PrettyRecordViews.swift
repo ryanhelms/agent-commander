@@ -22,7 +22,7 @@ struct PrettyTurnEndLine: View {
     var body: some View {
         ActivitySentenceText(sentence: end.sentence, metrics: metrics,
                              ink: end.tone == .attention ? Palette.attention : Palette.secondary)
-            .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(end.spoken)
     }
@@ -37,7 +37,7 @@ struct PrettyFormOutcomeLine: View {
 
     var body: some View {
         ActivitySentenceText(sentence: outcome.sentence, metrics: metrics, ink: Palette.secondary)
-            .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(outcome.spoken)
     }
@@ -84,7 +84,7 @@ struct PrettyCompactionDivider: View {
                 .accessibilityLabel("Compaction summary")
             }
         }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The boundary row. `ViewThatFits` measures each layout at its ideal width, where a rule is
@@ -190,7 +190,7 @@ struct PrettyChoiceCard: View {
             Text("Answer this in the terminal.").font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
         }
         .padding(.horizontal, metrics.lineInset.width).padding(.vertical, metrics.density == .pip ? 6 : 10)
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { shape.strokeBorder(Palette.hairline, lineWidth: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Question from the provider. Answer this in the terminal.")
@@ -210,7 +210,7 @@ struct PrettyPlanDocument: View {
         }
         .padding(.leading, metrics.density == .pip ? 9 : 14)
         .overlay(alignment: .leading) { Rectangle().fill(Palette.border).frame(width: 2) }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Proposed plan")
     }
@@ -246,7 +246,7 @@ struct PrettyDeliverableCard: View {
             }
         }
         .padding(.horizontal, metrics.lineInset.width).padding(.vertical, metrics.density == .pip ? 3 : 6)
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { shape.strokeBorder(Palette.hairline, lineWidth: 1) }
         .accessibilityElement(children: .contain)
     }
@@ -304,6 +304,6 @@ struct PrettyToolCardView<Detail: View>: View {
                 }
             }
         }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

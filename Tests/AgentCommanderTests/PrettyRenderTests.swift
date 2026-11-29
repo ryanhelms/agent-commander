@@ -346,6 +346,10 @@ private struct PrettySwapHost: View {
         try await write(Self.console(worker, density: .regular, coordinator: false, open: Self.openIDs(worker), size: regular),
                         "pretty-focused-worker", regular)
         try await write(Self.console(live, state: .working, density: .regular, size: regular), "pretty-coordinator-live", regular)
+        // A broad console: the column fills it, and text wraps only at its edge.
+        let wide = CGSize(width: 1600, height: 1500)
+        try await write(Self.console(coordinator, density: .regular, open: Self.openIDs(coordinator), size: wide),
+                        "pretty-coordinator-wide", wide)
         try await write(Self.console(live, state: .working, density: .compact, size: tile), "pretty-wall-tile", tile)
         try await write(Self.console(coordinator, density: .compact, open: Self.openIDs(coordinator), size: CGSize(width: 440, height: 900)),
                         "pretty-wall-tile-open", CGSize(width: 440, height: 900))

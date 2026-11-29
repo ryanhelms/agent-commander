@@ -643,7 +643,7 @@ This section is the rule for the Pretty view's transcript. Its main view is buil
 | ACP tool kind: the verb of a tool Commander does not know, with the provider's title as its object | Built | `ProviderToolKind.swift` |
 | ACP form reply: the line "Answered a form", "Declined a form" or "Cancelled a form" | Built | `PrettyRecords.swift` (`PrettyFormOutcome`), `PrettyRecordViews.swift` |
 
-**Metrics.** `PrettyMetrics` holds every Pretty size: `body` 13 pt on the focused worker and coordinator, 12.5 pt on a wall tile, 11.5 pt in the PiP; the 9 pt list and field corner, the 5 pt tag and well corner, and the 13 pt corner of the prompt bubble, request form and message box. A Pretty view takes its sizes from there and its inks from `Palette` and `Term`.
+**Metrics.** `PrettyMetrics` holds every Pretty size: `body` 13 pt on the focused worker and coordinator, 12.5 pt on a wall tile, 11.5 pt in the PiP; the 9 pt list and field corner, the 5 pt tag and well corner, and the 13 pt corner of the prompt bubble, request form and message box. A Pretty view takes its sizes from there and its inks from `Palette` and `Term`. **Width.** The conversation column fills the console at every width, less its insets, on the focused worker, the coordinator, a wall tile and the PiP. Agent text, reports, cards, groups and dividers wrap or end at the column's edge; no narrower reading measure is applied. The developer's prompt bubble stays at the trailing edge, as wide as its own text.
 
 It allows four departures from the rules above, inside the Pretty transcript only:
 
@@ -841,7 +841,7 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 | Tabs | Text tabs on one hairline, 2 pt `focus` under the selected one | Counts, ⌘ numbers |
 | Data tables, board, claims | System face for names, mono for values, sentence-case headers, row rules at 8% | Columns, row height, selection, inline confirms |
 | Coordinator wall | Tiles on the content surface, 12 pt corners, one hairline edge. Header: name, harness chip, lamp and word. Body: the Pretty transcript. Footer: the ownership line | Group nesting, tile controls, the attention edge |
-| Focused worker | Transcript column 760 pt wide; status line, request form and message box as in the Pretty section | Mode switch, source inspector, record fields |
+| Focused worker | Transcript column as wide as the console (changed on 2026-11-29 from 760 pt; see Pretty transcript, Width); status line, request form and message box as in the Pretty section | Mode switch, source inspector, record fields |
 | PiP | The same parts at 11.5 pt: latest group, every failure of the current turn, request block, live line | Exact conversation height, arrival motion, attention edge |
 | Needs-you | Each item is the request block; queue order as a quiet count | Routing by exact request ID, keyboard next and previous |
 | Setup, Hosts, Harnesses | Forms as labelled lines without band boxes; one primary button per page; install and sign-in output in a terminal well | Field boxes, the secret field, state labels, confirm wells |
@@ -854,7 +854,7 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 
 **Console mode and Terminal mode.** Console mode's rendering does not change. In Terminal mode the provider's output does not change and cannot: the TUI's layout, boxes, glyphs, wording and 24-bit colours are the provider's, so the well cannot be re-laid out or made to read like a conversation. This approval does cover the Terminal well and its frame: mono 12.5, more padding, the `quiet` `well` ground and default ink, the title bar and status line, and the 16 ANSI colours matched to the theme. Two things are unverified in the pinned SwiftTerm: setting the ANSI palette, and setting line height. Check both in step 5; drop whichever is unsupported.
 
-**The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles. `quiet` changes the frame round it: the tile, the 760 pt column, the ground. Open question, to settle before step 4: Pretty says `body` (13 pt) and "no new colours", while `quiet` proposes a 14 pt transcript on a lifted ground. Until the user decides, build Pretty at 13 pt with its own inks, and check those inks on `#1D1E23`.
+**The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles. `quiet` changes the frame round it: the tile and the ground. The column fills the console, as in every theme. Open question, to settle before step 4: Pretty says `body` (13 pt) and "no new colours", while `quiet` proposes a 14 pt transcript on a lifted ground. Until the user decides, build Pretty at 13 pt with its own inks, and check those inks on `#1D1E23`.
 
 **Rollout.** Each step compares captures with the demo images, and Console and Black glass must come out unchanged.
 

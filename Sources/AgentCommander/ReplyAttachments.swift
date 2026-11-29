@@ -376,7 +376,7 @@ struct ReplyLinkRow: View {
                 }
             }
         }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .help(ReplyAttachment.shown(link.uri, hidesSecrets: hidesSecrets))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Linked resource")
@@ -423,7 +423,7 @@ struct ReplyResourceQuote: View {
                     .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
             }
         }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Embedded resource, " + caption)
     }
