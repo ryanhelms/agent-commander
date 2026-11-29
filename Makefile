@@ -84,6 +84,7 @@ test-multiplayer-docker:
 	python3 multiplayer/deploy/rehearsal/acceptance.py
 
 # Hosted CI keeps the deadline-sensitive suites off the bulk test executor.
+# Keep the membership lifecycle fixture's consecutive subprocess reads out of the parallel pass.
 test-native test-native-ci:
 	@set -eu; \
 	dev="$${DEVELOPER_DIR:-$$(xcode-select -p)}"; \
@@ -95,12 +96,12 @@ test-native test-native-ci:
 			-Xlinker "-F$$frameworks" -Xlinker -rpath -Xlinker "$$frameworks" \
 			-Xlinker -rpath -Xlinker "$$dev/Library/Developer/usr/lib"; \
 	fi; \
+	isolated='theReviewFixtureWalksARequestFromRefusalToSignIn'; \
 	if [ "$@" = test-native-ci ]; then \
-		isolated_suites='AdapterUpdateFeedTests|MultiplayerLiveModelTests'; \
-		swift test "$$@" --skip "$$isolated_suites"; \
-		exec swift test "$$@" --skip-build --no-parallel --filter "$$isolated_suites"; \
+		isolated="$$isolated|AdapterUpdateFeedTests|MultiplayerLiveModelTests"; \
 	fi; \
-	exec swift test "$$@"
+	swift test "$$@" --skip "$$isolated"; \
+	exec swift test "$$@" --skip-build --no-parallel --filter "$$isolated"
 
 smoke:
 	AGENT_COMMANDER_TEST_INTEGRATION=1 AGENT_COMMANDER_TEST_TMUX=1 go test -count=1 ./cmd/agentctl ./internal/provider

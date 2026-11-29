@@ -49,6 +49,7 @@ type ConsoleEvent struct {
 	Name           string `json:"name,omitempty"`
 	Phase          string `json:"phase,omitempty"`
 	Text           string `json:"text,omitempty"`
+	ProviderSignal string `json:"provider_signal,omitempty"`
 	// TextID addresses one provider text block across console events. TextOp
 	// appends to or replaces that block's displayed text.
 	TextID string `json:"text_id,omitempty"`
@@ -116,6 +117,9 @@ type Run struct {
 	Integrations                []*Integration `json:"integrations,omitempty"`
 	WorkspaceHandoffDestination string         `json:"workspace_handoff_destination,omitempty"`
 	InitialWorkspaceHandoffID   string         `json:"initial_workspace_handoff_id,omitempty"`
+
+	// The owner can correlate a coordinator call with the device receipt.
+	NetworkOperations []networkOperation `json:"network_operations,omitempty"`
 }
 
 type retryReceipt struct {
@@ -137,6 +141,9 @@ type database struct {
 	Receipts          map[string]retryReceipt       `json:"receipts"`
 	PromptParts       map[string][]PromptPart       `json:"prompt_parts,omitempty"`
 	WorkspaceHandoffs map[string]*workspaceHandoff  `json:"workspace_handoffs,omitempty"`
+
+	// Private receipt source bindings are not part of the Run API.
+	NetworkOperationSources map[string]networkOperationSource `json:"network_operation_sources,omitempty"`
 }
 
 type service struct {

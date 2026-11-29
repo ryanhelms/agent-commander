@@ -144,8 +144,10 @@ func (a *Agent) walkSubmissions(user string, visit func(string, *sendRecord)) er
 func (a *Agent) pollReceipts(ctx context.Context) {
 	s, err := a.getSession(ctx)
 	if err != nil {
+		a.expireCoordinatorOperations(identity.Session{})
 		return
 	}
+	a.expireCoordinatorOperations(s)
 	a.sendMu.Lock()
 	if a.auditUser != s.User {
 		pending := map[string]bool{}

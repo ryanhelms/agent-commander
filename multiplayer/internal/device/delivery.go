@@ -55,9 +55,14 @@ type sendRecord struct {
 	Audit           []AuditEntry                             `json:"audit,omitempty"`
 	BuildChallenges map[string]actions.DesktopBuildChallenge `json:"buildChallenges,omitempty"`
 	HandoffRecovery *handoffRecovery                         `json:"handoffRecovery,omitempty"`
+	Coordinator     *coordinatorProjection                   `json:"coordinator,omitempty"`
 }
 
 func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any, error) {
+	return a.submitOwned(ctx, s, in, nil)
+}
+
+func (a *Agent) submitOwned(ctx context.Context, s identity.Session, in Submit, owner *coordinatorOperation) (any, error) {
 	if !idPattern.MatchString(in.ID) || len(in.Targets) < 1 || len(in.Targets) > 32 {
 		return nil, errors.New("supply a stable id and 1–32 targets")
 	}
@@ -75,6 +80,7 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 	}
 	digest := key(string(intent))
 	data, e := os.ReadFile(path)
+	firstAttempt := false
 	switch {
 	case e == nil:
 		if e = json.Unmarshal(data, &record); e != nil {
@@ -83,10 +89,14 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		if record.Digest != digest {
 			return nil, errors.New("submission id already binds a different intent")
 		}
+		if err := a.bindCoordinatorOperation(path, &record, owner); err != nil {
+			return nil, err
+		}
 		if record.HandoffRecovery != nil {
 			return a.refreshSubmission(ctx, s, path, &record)
 		}
 	case errors.Is(e, os.ErrNotExist):
+		firstAttempt = true
 		onlyHandoffs := !slices.ContainsFunc(in.Targets, func(t Target) bool { return t.Action != "agent.handoff" })
 		var resources []control.Resource
 		discover := func(current identity.Session) error {
@@ -156,7 +166,10 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		if workspace {
 			record.HandoffRecovery = &handoffRecovery{Device: s.Device}
 		}
-		if e = save(path, record); e != nil {
+		if owner != nil {
+			record.Coordinator = (&coordinatorProjection{coordinatorOperation: *owner}).withState("delivery_unknown")
+		}
+		if e = a.saveSubmission(path, &record); e != nil {
 			return nil, e
 		}
 	default:
@@ -166,20 +179,31 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 	if a.auditUser == s.User && record.pendingAudit() {
 		a.unsettled[in.ID] = true
 	}
-	res, e := a.postSubmission(ctx, s, path, &record)
+	res, e := a.postSubmission(ctx, s, path, &record, firstAttempt)
 	if e != nil {
 		if record.HandoffRecovery != nil && recoverableHandoffError(e) {
 			return a.reconcileHandoff(ctx, s, path, &record, e)
 		}
 		return nil, e
 	}
-	return a.projectSubmission(s, path, &record, res)
+	return a.projectObservedSubmission(s, path, &record, res)
 }
 
-func (a *Agent) postSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord) (control.Submission, error) {
+func (a *Agent) postSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord, firstAttempt bool) (control.Submission, error) {
 	var res control.Submission
 	if e := a.remote(ctx, s, "POST", "/v1/submissions", record.Wire, &res); e != nil {
+		state := "delivery_unknown"
 		var rejected statusError
+		// A refusal of a retry cannot prove that an earlier attempt failed.
+		if firstAttempt && errors.As(e, &rejected) {
+			switch rejected.code {
+			case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusGone, http.StatusUnprocessableEntity:
+				state = "failed"
+			}
+		}
+		if err := a.updateCoordinatorOperation(path, record, state); err != nil {
+			return res, err
+		}
 		if errors.As(e, &rejected) && rejected.code >= 400 && rejected.code < 500 &&
 			(record.HandoffRecovery == nil || !recoverableHandoffError(e)) {
 			for i := range record.Audit {
@@ -193,7 +217,7 @@ func (a *Agent) postSubmission(ctx context.Context, s identity.Session, path str
 				}
 				entry.Ended, entry.Summary = time.Now().UTC(), rejected.message
 			}
-			if err := save(path, record); err != nil {
+			if err := a.saveSubmission(path, record); err != nil {
 				return res, err
 			}
 			if a.auditUser == s.User {
@@ -212,6 +236,14 @@ func header(c control.Child, kind string) devicekeys.Header {
 	}
 	return h
 }
+func (a *Agent) projectObservedSubmission(s identity.Session, path string, record *sendRecord, sub control.Submission) (any, error) {
+	result, err := a.projectSubmission(s, path, record, sub)
+	if err != nil {
+		_ = a.updateCoordinatorOperation(path, record, "delivery_unknown")
+	}
+	return result, err
+}
+
 func (a *Agent) projectSubmission(s identity.Session, path string, record *sendRecord, sub control.Submission) (any, error) {
 	sent := record.Wire
 	updated := *record
@@ -225,6 +257,7 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 		expected[target.ID] = target
 	}
 	out := []map[string]any{}
+	var aggregate coordinatorAggregate
 	for _, c := range sub.Children {
 		target, found := expected[c.ID]
 		if !found || c.Parent != sub.ID || c.Sender != s.User || c.SenderDevice != s.Device ||
@@ -239,14 +272,16 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 		if !pinned || peer.User != c.Owner {
 			return nil, errors.New("receipt sender differs from the pinned device")
 		}
-		row := map[string]any{"id": c.ID, "peer": c.Owner, "resource": c.Resource, "action": c.Action, "status": c.Status}
+		state := c.Status
+		row := map[string]any{"id": c.ID, "peer": c.Owner, "resource": c.Resource, "action": c.Action, "status": state}
 		challenge, hasChallenge := record.BuildChallenges[c.ID]
 		now := time.Now().UTC()
 		if c.Action == "app.build" && hasChallenge && !now.Before(challenge.ExpiresAt()) && len(c.Result) == 0 &&
 			(c.Status == "pending" || c.Status == "processing" || c.Status == "expired") {
 			// A claimed request can remain at the relay during a disconnect.
 			// This is local timeout evidence, not a signed peer outcome.
-			row["status"], row["buildEvidence"] = "expired", "expired"
+			state = "expired"
+			row["status"], row["buildEvidence"] = state, state
 		}
 		if c.Action == "app.build" && c.Status == "completed" {
 			row["buildEvidence"] = "invalid"
@@ -278,6 +313,9 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 				row["result"] = value
 			}
 		}
+		if updated.Coordinator != nil {
+			aggregate.add(state, len(c.Result) > 0 && row["buildEvidence"] != "invalid")
+		}
 		if updated.updateAudit(c, value) {
 			changed = true
 		}
@@ -289,8 +327,12 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 		updated.HandoffRecovery = &next
 		changed = true
 	}
+	if next := updated.Coordinator.withVerifiedState(aggregate.state()); next != updated.Coordinator {
+		updated.Coordinator = next
+		changed = true
+	}
 	if changed {
-		if err := save(path, &updated); err != nil {
+		if err := a.saveSubmission(path, &updated); err != nil {
 			return nil, err
 		}
 		*record = updated
@@ -323,7 +365,12 @@ func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any
 }
 
 // Callers hold sendMu so an older receipt cannot replace a newer audit outcome.
-func (a *Agent) refreshSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord) (any, error) {
+func (a *Agent) refreshSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord) (_ any, err error) {
+	defer func() {
+		if err != nil {
+			_ = a.updateCoordinatorOperation(path, record, "delivery_unknown")
+		}
+	}()
 	if record.HandoffRecovery != nil {
 		return a.reconcileHandoff(ctx, s, path, record, nil)
 	}

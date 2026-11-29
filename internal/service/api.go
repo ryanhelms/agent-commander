@@ -131,6 +131,7 @@ func NewWithToolRegistry(stateDir string, launcher Launcher, registry *toolregis
 	(&harnessRoutes{stateDir: stateDir, launcher: launcher}).register(mux)
 	newPluginRoutes(stateDir).register(mux)
 	mux.HandleFunc("GET /v1/network/coordinator", s.handleJSON(s.networkCoordinator))
+	mux.HandleFunc("POST /v1/network/coordinator-operation", s.handle(s.recordNetworkOperation))
 	mux.HandleFunc("GET /v1/network/workspace-handoffs/{handoff}", s.handle(s.getWorkspaceHandoff))
 	mux.HandleFunc("POST /v1/network/workspace-handoffs/{handoff}", s.handle(s.postWorkspaceHandoff))
 	mux.HandleFunc("GET /v1/runs/{run}/workers/{worker}/tools", s.listScopedTools)
@@ -348,11 +349,12 @@ func (s *service) canRead(actor string, target *Run) bool {
 	return own != nil && own.Path == target.Path
 }
 
-func (s *service) listRuns(_ *http.Request, actor string) (outcome, error) {
+func (s *service) listRuns(req *http.Request, actor string) (outcome, error) {
+	owner := actor == "" && hosted.From(req.Context()) == nil
 	runs := []*Run{}
 	for _, r := range s.state.Runs {
 		if s.canRead(actor, r) {
-			runs = append(runs, r)
+			runs = append(runs, r.withNetworkOperationAccess(owner))
 		}
 	}
 	return read(map[string]any{"runs": runs}), nil
@@ -365,6 +367,7 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 	if !s.canRead(actor, r) {
 		return outcome{}, denied()
 	}
+	r = r.withNetworkOperationAccess(actor == "" && hosted.From(req.Context()) == nil)
 	if req.URL.Query().Get("view") == "ag-ui" {
 		projected := aguiRun{Run: *r, Workers: make([]aguiWorker, len(r.Workers))}
 		projected.Run.Workers = nil
@@ -607,6 +610,9 @@ func (s *service) output(req *http.Request, actor string) (outcome, error) {
 		}
 		if !event.validTextStream() {
 			return outcome{}, bad("invalid console text stream")
+		}
+		if !event.validProviderSignal() {
+			return outcome{}, bad("invalid console provider signal")
 		}
 		if len(event.Text) > 17<<10 || len(event.ToolID) > 256 || len(event.Name) > 256 || len(event.Phase) > 64 {
 			return outcome{}, bad("console event exceeds size limit")

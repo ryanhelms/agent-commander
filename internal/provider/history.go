@@ -223,8 +223,9 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 				}
 				continue
 			}
-			event := service.ConsoleEvent{}
+			event, claudeSignal := retainedClaudeSignal(obs)
 			switch {
+			case claudeSignal:
 			case obs.GetText() != nil:
 				event.Text = obs.GetText().GetText()
 				switch obs.GetText().Speaker {
@@ -232,6 +233,10 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 					event.Kind = "user"
 				case model.Speaker_SPEAKER_ASSISTANT:
 					event.Kind = "text"
+					if retainedClaudeModelError(obs) {
+						event.Text = claudeSignalPreview(event.Text, true)
+						event.ProviderSignal = service.ProviderModelAPIError
+					}
 				default:
 					event.Kind = "output"
 				}

@@ -17,6 +17,7 @@ func appendConsoleEvents(retained, incoming []ConsoleEvent) []ConsoleEvent {
 			}
 			if event.TextOp == "replace" {
 				retained[last].Text, retained[last].TextOp = event.Text, event.TextOp
+				retained[last].ProviderSignal = event.ProviderSignal
 			} else {
 				retained[last].Text += event.Text
 			}

@@ -35,3 +35,11 @@ These runs used the native app with synthetic relay responses. The final layout,
 The later Knowledge Cold QA build also opened version 1 directly from a cold launch. A link to an item missing from the library showed Looking, then Not found, without an Install action.
 
 On November 29, 2026 the separate Review QA window used the `f5ec39d-dirty` app and the synthetic relay-error fixture. A cold link opened approval `ap-3` beside the queue. Approve reported “The relay could not record this decision. Try again.” The same approval stayed selected and all three approvals remained waiting. This records the relay-error workflow on that build. It remains to be checked on the final integrated build.
+
+### Native detail and focus check on November 29
+
+The isolated Agent Commander Branch Gate window ran the branch candidate stamped `5f26088-dirty` with the network fixture. The People list showed Sam Rivera on ryan-mac and studio-relay. Selecting the studio-relay row opened that server's identity beside the list. Full view kept that exact identity. Escape closed it and accessibility reported focus on the original studio-relay row.
+
+Teams Groups opened ios-crew beside the list. Its full view kept the same group and member list. Escape returned accessibility focus to ios-crew. Teams Knowledge opened relay-triage at version 3. Selecting version 1 changed the privacy label to Only you and named version 1 on Install. Those selections persisted in full view, and Escape focused relay-triage in the list.
+
+These checks used the default theme and window size. No installation, membership change or other fixture action was submitted. The final revision and full accessibility and visual matrix remain open.

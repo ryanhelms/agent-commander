@@ -115,7 +115,10 @@ func (a *Agent) reconcileHandoff(ctx context.Context, s identity.Session, path s
 		s, err = a.readHandoff(ctx, s, read)
 	}
 	if err == nil {
-		return a.projectSubmission(s, path, record, res)
+		return a.projectObservedSubmission(s, path, record, res)
+	}
+	if updateErr := a.updateCoordinatorOperation(path, record, "delivery_unknown"); updateErr != nil {
+		return nil, updateErr
 	}
 	var status statusError
 	if !errors.As(err, &status) || status.code != http.StatusNotFound {
@@ -166,14 +169,14 @@ func (a *Agent) reconcileHandoff(ctx context.Context, s identity.Session, path s
 	if err := save(path, record); err != nil {
 		return nil, err
 	}
-	res, err = a.postSubmission(ctx, s, path, record)
+	res, err = a.postSubmission(ctx, s, path, record, false)
 	if err != nil {
 		if recoverableHandoffError(err) {
 			return handoffRecoveryView(record), nil
 		}
 		return nil, err
 	}
-	return a.projectSubmission(s, path, record, res)
+	return a.projectObservedSubmission(s, path, record, res)
 }
 
 func handoffRecoveryView(record *sendRecord) map[string]any {
