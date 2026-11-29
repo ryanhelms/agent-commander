@@ -56,19 +56,69 @@ type sendRecord struct {
 	BuildChallenges map[string]actions.DesktopBuildChallenge `json:"buildChallenges,omitempty"`
 }
 
+type submissionGate struct {
+	token chan struct{}
+	refs  int
+}
+
+// A journal belongs to one account and one submission. Its immutable intent
+// and receipt projection stay ordered without waiting on other journals' I/O.
+func (a *Agent) lockSubmission(ctx context.Context, path string) (func(), error) {
+	a.submissionMu.Lock()
+	if a.submissionGates == nil {
+		a.submissionGates = make(map[string]*submissionGate)
+	}
+	gate := a.submissionGates[path]
+	if gate == nil {
+		gate = &submissionGate{token: make(chan struct{}, 1)}
+		gate.token <- struct{}{}
+		a.submissionGates[path] = gate
+	}
+	gate.refs++
+	a.submissionMu.Unlock()
+	unref := func() {
+		a.submissionMu.Lock()
+		gate.refs--
+		if gate.refs == 0 {
+			delete(a.submissionGates, path)
+		}
+		a.submissionMu.Unlock()
+	}
+	select {
+	case <-ctx.Done():
+		unref()
+		return nil, ctx.Err()
+	case <-gate.token:
+		unlock := func() {
+			gate.token <- struct{}{}
+			unref()
+		}
+		// If cancellation and release became ready together, do not begin
+		// journal or remote work on behalf of the canceled caller.
+		if err := ctx.Err(); err != nil {
+			unlock()
+			return nil, err
+		}
+		return unlock, nil
+	}
+}
+
 func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any, error) {
 	if !idPattern.MatchString(in.ID) || len(in.Targets) < 1 || len(in.Targets) > 32 {
 		return nil, errors.New("supply a stable id and 1–32 targets")
 	}
-	lockStarted := time.Now()
-	a.sendMu.Lock()
-	lockAcquired := time.Now()
-	defer a.sendMu.Unlock()
 	dir := filepath.Join(a.cfg.Dir, key(s.User), "submissions")
+	path := filepath.Join(dir, key(in.ID)+".json")
+	lockStarted := time.Now()
+	unlock, err := a.lockSubmission(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	lockAcquired := time.Now()
+	defer unlock()
 	if e := privateDir(dir); e != nil {
 		return nil, e
 	}
-	path := filepath.Join(dir, key(in.ID)+".json")
 	var record sendRecord
 	intent, e := json.Marshal(in)
 	if e != nil {
@@ -145,8 +195,8 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		return nil, e
 	}
 	// A lost HTTP response can still mean the relay accepted these children.
-	if a.auditUser == s.User && record.pendingAudit() {
-		a.unsettled[in.ID] = true
+	if record.pendingAudit() {
+		a.updateRequesterAudit(s.User, in.ID, true)
 	}
 	var res control.Submission
 	traceSubmission(a, "submit_lock", record.Wire, lockStarted, lockAcquired, true)
@@ -170,9 +220,7 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 			if err := save(path, record); err != nil {
 				return nil, err
 			}
-			if a.auditUser == s.User {
-				delete(a.unsettled, in.ID)
-			}
+			a.updateRequesterAudit(s.User, in.ID, false)
 		}
 		return nil, e
 	}
@@ -263,37 +311,31 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 		}
 		*record = updated
 	}
-	if a.auditUser == s.User {
-		if record.pendingAudit() {
-			a.unsettled[sub.ID] = true
-		} else {
-			delete(a.unsettled, sub.ID)
-		}
-	}
+	a.updateRequesterAudit(s.User, sub.ID, record.pendingAudit())
 	return map[string]any{"id": sub.ID, "children": out}, nil
 }
 func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any, error) {
-	started := time.Now()
-	a.sendMu.Lock()
-	acquired := time.Now()
-	defer a.sendMu.Unlock()
 	path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(id)+".json")
-	data, e := os.ReadFile(path)
+	started := time.Now()
+	unlock, err := a.lockSubmission(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	acquired := time.Now()
+	defer unlock()
+	record, e := readSendRecord(path)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, errors.New("unknown coordinator submission")
 	}
 	if e != nil {
 		return nil, e
 	}
-	var record sendRecord
-	if e = json.Unmarshal(data, &record); e != nil {
-		return nil, e
-	}
 	traceSubmission(a, "receipt_lock", record.Wire, started, acquired, true)
 	return a.refreshSubmission(ctx, s, path, &record)
 }
 
-// Callers hold sendMu so an older receipt cannot replace a newer audit outcome.
+// Callers hold this journal's gate so an older receipt cannot replace a newer
+// audit outcome.
 func (a *Agent) refreshSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord) (any, error) {
 	part, e := segment(record.Wire.ID)
 	if e != nil {
