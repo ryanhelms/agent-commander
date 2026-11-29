@@ -745,6 +745,10 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	var sessionReady time.Time
+	if traceSend {
+		sessionReady = time.Now()
+	}
 	switch verb {
 	case "profile":
 		body := map[string]any{}
@@ -775,6 +779,7 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 			child, _ := row["id"].(string)
 			request, _ := row["request"].(string)
 			a.traceHandoff("sender", "tray_queue", child, request, queuedAt, acquiredAt, err == nil)
+			a.traceHandoff("sender", "session_ready", child, request, acquiredAt, sessionReady, true)
 		}
 		return result, err
 	case "threads", "thread", "comment", "apply-artifact":

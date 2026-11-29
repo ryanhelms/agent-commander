@@ -75,6 +75,61 @@ func TestTrayHistoryDoesNotMarkServerUsed(t *testing.T) {
 	}
 }
 
+func TestTrayHandoffSendCompletesDuringSlowHistoryRead(t *testing.T) {
+	a := historyRequester(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	historyDone := make(chan struct{})
+	defer func() {
+		close(resume)
+		<-historyDone
+	}()
+	relay := a.http.Transport.(relayTransport)
+	a.http.Transport = relayTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/friends" {
+			close(entered)
+			select {
+			case <-resume:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		relay.ServeHTTP(w, r)
+	})}
+	go func() {
+		defer close(historyDone)
+		a.Handler().ServeHTTP(httptest.NewRecorder(),
+			httptest.NewRequestWithContext(ctx, "POST", "/tray/handoffs", strings.NewReader("{}")))
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("history never reached the slow relay read")
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		body := strings.NewReader(`{"resource":"workspace","capability":"agent.handoff","payload":{"title":"Second handoff","task":"Verify the revision"}}`)
+		a.Handler().ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", "/tray/send", body))
+		done <- w
+	}()
+	select {
+	case w := <-done:
+		var response struct {
+			Data struct {
+				DeliveredAt string
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.Data.DeliveredAt == "" {
+			t.Fatalf("send did not return a signed delivery: %s", w.Body.String())
+		}
+	case <-ctx.Done():
+		t.Fatal("handoff waited for the slow history read")
+	}
+}
+
 func TestTrayHandoffHistoryRejectsIdentityChangeDuringRead(t *testing.T) {
 	a := historyRequester(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
