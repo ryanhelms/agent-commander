@@ -49,6 +49,10 @@ type ConsoleEvent struct {
 	Name           string `json:"name,omitempty"`
 	Phase          string `json:"phase,omitempty"`
 	Text           string `json:"text,omitempty"`
+	// TextID addresses one provider text block across console events. TextOp
+	// appends to or replaces that block's displayed text.
+	TextID string `json:"text_id,omitempty"`
+	TextOp string `json:"text_op,omitempty"`
 }
 
 type Worker struct {

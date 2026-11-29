@@ -148,8 +148,22 @@ func (s *screen) recordDetailed(event service.ConsoleEvent, values *service.Tool
 	if s.closed {
 		return
 	}
+	// A pending replacement for the same text block is superseded. Keep one
+	// event per block per batch, at its first position.
+	if event.TextOp == "replace" && values == nil {
+		for i := len(s.events) - 1; i >= 0; i-- {
+			if pending := &s.events[i]; pending.TextID == event.TextID && pending.TextOp == "replace" && pending.Kind == event.Kind {
+				s.eventBytes += len(event.Text) - len(pending.Text)
+				pending.Text = event.Text
+				if s.batches != nil && s.eventBytes >= 48<<10 {
+					s.queueLocked(nil)
+				}
+				return
+			}
+		}
+	}
 	s.events = append(s.events, event)
-	s.eventBytes += len(event.Text) + len(event.ToolID) + len(event.Name) + len(event.Phase) + len(event.CommanderInput)
+	s.eventBytes += len(event.Text) + len(event.ToolID) + len(event.Name) + len(event.Phase) + len(event.CommanderInput) + len(event.TextID)
 	if detail := mergeDetail(eventTiming(event), values); detail != nil {
 		s.addDetailLocked(*detail)
 	}
@@ -172,6 +186,7 @@ func consoleToolID(id string) string {
 
 func previewConsoleEvent(event service.ConsoleEvent) service.ConsoleEvent {
 	event.ToolID = consoleToolID(event.ToolID)
+	event.TextID = consoleToolID(event.TextID)
 	event.Name = previewPrefix(event.Name, 256)
 	event.Phase = previewPrefix(event.Phase, 64)
 	event.Text = previewText(event.Text)
@@ -427,7 +442,7 @@ func agentCommand(ctx context.Context, j job, dir string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"--print", "--model", managedClaudeModel, "--verbose", "--output-format", "stream-json", "--strict-mcp-config", "--mcp-config", path, "--tools", "Read,Grep,Glob", "--allowedTools", allowed, "--permission-mode", "dontAsk", "--append-system-prompt", base}
+	args := []string{"--print", "--model", managedClaudeModel, "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--strict-mcp-config", "--mcp-config", path, "--tools", "Read,Grep,Glob", "--allowedTools", allowed, "--permission-mode", "dontAsk", "--append-system-prompt", base}
 	cmd := exec.CommandContext(ctx, j.Claude, args...)
 	cmd.Dir = j.Worker.Path
 	cmd.Stdin = strings.NewReader(j.Worker.Task)
@@ -557,17 +572,35 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 	questionCalls := map[string]bool{}
 	statusCalls := map[string]bool{}
 	var final bool
+	// Text shown since the last tool boundary. A turn result that repeats it
+	// is not printed again.
+	var shownText []string
 	var lastAssistant string
 	var checkingWorkerStatus bool
 	var failed error
 	var partials claudePartialText
 	var jobs claudeJobs
 	defer jobs.finish(s)
-	showText := func(text string) {
-		checkingWorkerStatus = false
-		lastAssistant = text
-		s.line(text)
-		s.event("text", "", "", text)
+	// Partial text updates only its structured row. The terminal keeps the
+	// complete text, printed once per block.
+	streamText := func(t claudeText) {
+		s.recordEvent(service.ConsoleEvent{Kind: "text", Text: t.text, TextID: t.key, TextOp: "replace"})
+		if t.streamed == "" {
+			s.publishAvailable()
+		}
+	}
+	showText := func(t claudeText) {
+		if !t.printed || t.text != t.streamed {
+			checkingWorkerStatus = false
+			shownText = append(shownText, t.text)
+			lastAssistant = t.text
+			s.line(t.text)
+		}
+		if t.key == "" {
+			s.event("text", "", "", t.text)
+		} else if t.text != t.streamed {
+			s.recordEvent(service.ConsoleEvent{Kind: "text", Text: t.text, TextID: t.key, TextOp: "replace"})
+		}
 	}
 	for scan.Scan() {
 		var e streamEvent
@@ -584,17 +617,18 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 		case "system":
 			jobs.task(e.Subtype, scan.Bytes(), s)
 		case "stream_event":
-			partials.observe(e, showText)
+			partials.observe(e, showText, streamText)
 		case "assistant":
 			blocks := partials.merge(e, messageBlocks(e.Message))
 			for _, b := range blocks {
 				switch b.Type {
 				case "text":
-					showText(b.Text)
+					showText(b.claudeText)
 				case "thinking":
 					claudeThought(scan.Bytes(), b.Thinking, s)
 				case "tool_use":
-					jobs.child(e.Parent, b, s)
+					shownText = nil
+					jobs.child(e.Parent, b.contentBlock, s)
 					if b.Name == "mcp__commander__commander_status" {
 						statusCalls[b.ID] = true
 						s.recordDetail(service.ToolDetail{Kind: "tool", Key: b.ID, Name: "commander_status",
@@ -632,9 +666,8 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 				}
 			}
 		case "user":
-			for _, partial := range partials.merge(e, nil) {
-				showText(partial.Text)
-			}
+			partials.finish(claudeTextScope{e.Session, e.Parent}, showText)
+			shownText = nil
 			for _, b := range messageBlocks(e.Message) {
 				if b.Type != "tool_result" {
 					continue
@@ -664,7 +697,7 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 					msg = e.Subtype
 				}
 				failed = fmt.Errorf("Claude reported: %s", msg)
-			} else if e.Result != "" && e.Result != lastAssistant {
+			} else if !repeatsShownText(e.Result, shownText) && strings.TrimSpace(e.Result) != strings.TrimSpace(lastAssistant) {
 				s.line(e.Result)
 				s.event("text", "", "", e.Result)
 			}
