@@ -49,7 +49,7 @@ State values: **develop** (merged, with its PR), **here** (this branch), **not b
 | Exit summaries masked everywhere, speech included | develop (#74) | Fixture: native masking and Reveal replay |
 | Answered Commander question: one line with the linked request and answer | develop (#125) | Real: Claude ACP `commander_ask` and `commander_wait` |
 | "You chose: …" under a provider's own answered question | not built | None. The repository holds no real `AskUserQuestion` or `request_user_input` result, so its shape is not known. Commander does not answer this tool |
-| Exact-request plan Allow and Reject, with the plan shown before the decision | develop (#113) | Fixture: two-worker `ExitPlanMode`, independent receipts |
+| Exact-request plan Allow and Reject, with the plan shown before the decision | develop (#113), real ACP tool identity fixed here | Two-worker decision fixture. In the real stock Claude profile, the native reject option reached the exact request. The corrected service preserved the Markdown and the same tool ID in a fresh live run. The corrected native plan document remains to be checked. [Evidence](native-pretty-only.md#real-plan-permission) |
 | Timeout line | develop (#92) | Real: Claude Code Bash timeout |
 | API error line ("The model request failed") | **here**: `ProviderSignalMark` | Fixture only. Go: `TestClaudeProviderSignalsUseTypedLegacyFrames`, `TestAGUIProviderSignalPromotesAnAddressedConsoleRow`. Unit: [PrettyProviderSignalTests](../../../Tests/AgentCommanderTests/PrettyProviderSignalTests.swift). Not observed in the recorded real runs. Native: not yet run |
 | Hook message lines | **here**: `ProviderSignalMark` | Fixture only, the same tests as the API error line. A real stock Claude ACP transcript showed hook notices only as assistant text, which is not a typed signal ([native-pretty-only.md](native-pretty-only.md)). A hook that blocks a call is also covered by the known-failure table. Native: not yet run |
@@ -70,9 +70,9 @@ State values: **develop** (merged, with its PR), **here** (this branch), **not b
 | Other content blocks: audio, blob resource, an image other than PNG or GIF, an image in a reply | not built | None. Lives in `ResultImages.swift` and `ReplyAttachments.swift` |
 | Reply resource link and text resource | develop (#149) | Fixture |
 | Stop reasons | develop (#80) | Real: `end_turn`, `cancelled`. Fixture: refusal and both limits |
-| Permission option kinds: order, primary, the "always" line | not built | The service drops the kind where it builds choices (`internal/provider/acp.go:770`, `acp_v2.go:56`). The block draws the provider's order and labels with the first one primary, which is the approved fallback |
+| Permission option kinds: order, primary, the "always" line | **here**: `PermissionOptionKind`, `PrettyRequestForm` | Real Claude ACP sent allow-once and reject-once. The native choices preserved both exact labels and sent the original reject ID. Once-only policy filtered always choices. Tests cover ordering and always-choice cases. [Evidence](native-pretty-only.md#real-plan-permission) |
 | Elicitation after-reply line | develop (#131) | Fixture |
-| Elicitation card restyled as a request block in the transcript | not built | The card is drawn in a popover owned by `Organisms.swift`. See follow-on 3 |
+| Elicitation card restyled as a request block | **here** in the Input requests panel | The panel reuses the established form styling. Inline transcript placement and native verification are open. See follow-on 3 |
 | `plan_update`, `plan_removed` | develop (#166) | Fixture |
 | Notices by severity | develop (#161) | Fixture |
 | Compaction divider | develop (#145) | Fixture. The real Claude capture held no compaction |
@@ -117,8 +117,8 @@ Result values follow the plan. **Supplied**: a real session sent it. **Absent ca
 | Claude ACP | Terminal content | Absent capability | Real captures hold none, and Commander's client advertises no `terminal` capability |
 | Claude ACP | Stop reason `end_turn`, `cancelled` | Supplied | Real runs |
 | Claude ACP | Stop reason refusal, limits | Fixture missing | Synthetic only |
-| Claude ACP | Request text and choices (ID, label) | Supplied | Real `commander_ask` reply from the PiP. Permission choices: fixture |
-| Claude ACP | Permission option kind | Fixture missing | The service drops it before the app. Not a provider gap |
+| Claude ACP | Request text and choices (ID, label) | Supplied | Real Commander reply and stock Claude plan permission. [Evidence](native-pretty-only.md#real-plan-permission) |
+| Claude ACP, stock profile | Permission option kinds | Supplied | The real permission carried allow-once, allow-always and reject-once. Commander forwarded the once-only choices. The native form submitted the exact reject option. [Evidence](native-pretty-only.md#real-plan-permission) |
 | Claude ACP | Compaction | Fixture missing | Real capture held none. Negotiated fixture only |
 | Claude ACP | Notices, plans, session messages, reply resources, elicitation | Fixture missing | Negotiated fixtures only |
 | Claude ACP | Sub-agent update, declined child permission | Fixture missing | Fixture and unit tests only. The managed profile withheld Agent and Task, so no real session sent one. That does not show the provider never sends it |
