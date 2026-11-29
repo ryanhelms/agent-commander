@@ -333,9 +333,15 @@ func (s *service) workerControlReady(req *http.Request, actor string) (outcome, 
 	if err := decode(req, &input); err != nil {
 		return outcome{}, err
 	}
-	if input.ProviderSession != nil &&
-		(!w.isLocalClaudeWorker() || *w.NativeSession != *input.ProviderSession || input.Idle) {
-		return outcome{}, conflict("control registration does not match the original Claude session")
+	if input.ProviderSession != nil {
+		// A workspace handoff launches its coordinator before it has a control record.
+		firstHandoffTurn := w.Role == "coordinator" && w.Host == "localhost" &&
+			w.Control == nil && r.InitialWorkspaceHandoffID != ""
+		if w.NativeSession == nil || *w.NativeSession != *input.ProviderSession ||
+			input.ProviderSession.HarnessInstance != LocalClaudeHarness || input.Idle ||
+			(!w.isLocalClaudeWorker() && !firstHandoffTurn) {
+			return outcome{}, conflict("control registration does not match the original Claude session")
+		}
 	}
 	if w.Control != nil {
 		updated := false
