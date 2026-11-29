@@ -327,6 +327,8 @@ The Go device daemon stores a per-operation handoff record before emitting the s
 
 The relay and device use the same correlation identifier in opt-in diagnostic timings. Each process measures the duration of its own work, and tracing leaves message contents and identities out of the logs. The existing signed receipt remains the source of delivery evidence.
 
+The device runs `sent` and `handoffs` history refreshes outside the tray's mutation lock. Each receipt still uses the existing submission lock and verified receipt projection. The device checks the signed-in owner and device again before returning history. This removes the full history scan from a new handoff's wait for the tray lock. The contention and account-change regression tests are in [device history tests](../multiplayer/internal/device/handoff_history_concurrency_test.go).
+
 See [relay architecture](MULTIPLAYER-RELAY.md#online-workspace-handoffs), [device action store](../multiplayer/internal/actions/workspace_handoff.go), [owner service](../internal/service/workspace_handoff.go) and [live pilot and restart regression](../multiplayer/internal/device/workspace_handoffs_test.go).
 
 ### Reattaching an existing provider session

@@ -700,6 +700,21 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 	switch verb {
 	case "status":
 		return a.status(ctx)
+	case "sent", "handoffs":
+		// History can fetch many relay receipts. Each has its own submission
+		// synchronization and must not exclude a new tray operation.
+		s, err := a.getSession(ctx)
+		if err != nil {
+			return nil, err
+		}
+		result, err := a.requesterVerb(ctx, s, verb, in)
+		a.mu.Lock()
+		sameIdentity := a.creds.Session.User == s.User && a.creds.Session.Device == s.Device
+		a.mu.Unlock()
+		if !sameIdentity {
+			return nil, errors.New("local identity changed")
+		}
+		return result, err
 	case "login":
 		return a.startLogin(in.Handle, in.Invite)
 	case "membership-request":
@@ -713,8 +728,16 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 			return a.teamRelay(ctx, identity.Session{}, in.Method, in.Path, in.Body)
 		}
 	}
+	var queuedAt, acquiredAt time.Time
+	traceSend := verb == "send" && in.Capability == "agent.handoff" && a.handoffTraceEnabled()
+	if traceSend {
+		queuedAt = time.Now()
+	}
 	a.edit.Lock()
 	defer a.edit.Unlock()
+	if traceSend {
+		acquiredAt = time.Now()
+	}
 	if verb == "logout" {
 		return nil, a.signout(ctx)
 	}
@@ -745,7 +768,16 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 		return a.combinedWorkspace(ctx, s, in)
 	case "watch", "handover", "handback", "handovers", "review-post", "fanout":
 		return a.liveVerb(ctx, s, verb, in)
-	case "send", "sent", "handoffs", "threads", "thread", "comment", "apply-artifact":
+	case "send":
+		result, err := a.requesterVerb(ctx, s, verb, in)
+		if traceSend {
+			row, _ := result.(map[string]any)
+			child, _ := row["id"].(string)
+			request, _ := row["request"].(string)
+			a.traceHandoff("sender", "tray_queue", child, request, queuedAt, acquiredAt, err == nil)
+		}
+		return result, err
+	case "threads", "thread", "comment", "apply-artifact":
 		return a.requesterVerb(ctx, s, verb, in)
 	case "approvals":
 		return a.approvals(ctx, s), nil
