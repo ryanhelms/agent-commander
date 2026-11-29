@@ -123,6 +123,9 @@ struct TeamsBoardCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // The card's own button is the way into its aside: the board's row return
+            // (`ReviewRowReturn`) hands the keyboard back to it when the card closes, from the
+            // aside or the full view, and Space and Return open it again.
             .modifier(ReviewRowOpening(id: item.key, spoken: spoken, identifier: "teams-card-open-\(card.id)",
                                        isSelected: isSelected, help: "Show this card", copyTitle: "Copy Link to Card",
                                        focus: focus, open: open, copyLink: copyLink))

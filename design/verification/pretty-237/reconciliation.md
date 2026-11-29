@@ -122,13 +122,14 @@ Result values follow the plan. **Supplied**: a real session sent it. **Absent ca
 | Claude ACP, stock profile | Compaction | Supplied | Real `/compact` after reattach produced typed updates and a provider summary in native Pretty. [Evidence](native-pretty-only.md#native-plan-child-activity-and-gif-on-1e1ed45) |
 | Claude ACP, stock profile | Informational notices, incoming session messages, sub-agent updates | Supplied | The enabled stock profile sent all three in a native Agent run. [Evidence](native-pretty-only.md#real-stock-claude-child-activity) |
 | Claude ACP, stock profile | Plan from `ExitPlanMode` | Supplied | The native Pretty document showed the proposed heading and two steps, and the actual permission request accepted the exact `reject` option. [Evidence](native-pretty-only.md#native-plan-child-activity-and-gif-on-1e1ed45) |
-| Claude ACP | Plan updates (`plan_update`, `plan_removed`), reply resources, elicitation, declined child permission | Fixture missing | Negotiated fixtures only |
+| Claude ACP | Plan updates (`plan_update`, `plan_removed`) | Supplied to direct ACP client | A real v1 client advertising `plan` received both events for one ID. The control received legacy `plan`. The new events remain unverified through Commander. [Evidence](native-pretty-only.md#focused-prompt-suggestions-on-bf94dec) |
+| Claude ACP | Reply resources, elicitation, declined child permission | Fixture missing | Negotiated fixtures only |
 | Claude ACP | Suggestions | Absent capability on the pinned Commander path | The pinned SDK cannot advertise `session.promptSuggestions`, which Claude ACP 0.109.1 requires. [Pipeline fixture for chips and fallback](native-pretty-only.md#focused-prompt-suggestions-on-bf94dec) |
 | Claude ACP | History gap | Fixture missing | None |
 | Claude, older runner | API error, hook signals (`metadata.providerSignal`) | Fixture missing | Go and unit fixtures only. Hook text seen in a real transcript was assistant text, not a typed signal |
 | Claude, older runner (Claude Code 2.1.332) | Thought timing | Supplied | Real, two runs |
 | Claude, older runner | Thought text | Absent capability | Real, zero bytes in both runs |
-| Managed Codex ACP (codex-cli 0.171.0, codex-acp 2.9.0) | `end_turn`, Commander tool records, session binding | Supplied | Real, dedicated signed-in profile |
+| Managed Codex ACP (codex-cli 0.171.0, codex-acp 2.9.0) | `end_turn`, `cancelled`, Commander reply, tool kind, session binding | Supplied | Real, dedicated signed-in profile. Exact reply delivered, a separate request was cancelled by interrupt, and Commander tool calls reported `kind=execute`. [Evidence](native-pretty-only.md#focused-prompt-suggestions-on-bf94dec) |
 | Managed Codex ACP | Shell and sub-agents | Absent capability | The managed policy disables them. The run reported its shell unavailable |
 | Managed Codex ACP | Every other field above | Fixture missing | Not checked |
 

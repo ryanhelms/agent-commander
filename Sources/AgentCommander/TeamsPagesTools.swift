@@ -12,6 +12,8 @@ import SwiftUI
 // `ReviewRowOpening`, `ReviewRowReturn`, `ObjectDetailBar`). Which one is open, and which version
 // of an item is read, stay the window's selection; what is kept here is only how each is shown
 // and the row the keyboard returns to. Every action keeps its intent and its confirmation.
+// Knowledge shows Beside in the page's resizable trailing aside (`pageAside`) over the library at
+// its full width, as the Board does; Full is over the page.
 //
 //   TeamsDetailTarget       one group or knowledge item, by server and ID (values)
 //   TeamsDetailReviewState  each object's mode and each page's return row (values)
@@ -640,9 +642,10 @@ struct TeamsKnowledgeTable: View {
 
 /// Teams, Knowledge.
 ///
-/// A row's one action opens its item here: beside the table when both fit, otherwise as a full
-/// view, chosen per item. The item keeps the version being read while it is shown either way, and
-/// Install names and acts on that version only. Share… stays a form in the page's inspector.
+/// A row's one action opens its item here, chosen per item: Beside, in the page's trailing aside
+/// over the library at its full width (`pageAside`, resizable, narrower in a narrow window); or
+/// Full, over the page. The item keeps the version being read while it is shown either way, and
+/// Install names and acts on that version only. Share… opens its form in the same aside.
 struct TeamsKnowledgePage: View {
     let pages: TeamsPages
     var store: TeamsDetailReviewStore = .launch
@@ -653,22 +656,23 @@ struct TeamsKnowledgePage: View {
         let open = TeamsDetailReview.subject(selected: pages.selection.knowledge, composer: pages.selection.composer,
                                              on: TeamsPlace.knowledge)
         let target = open.flatMap { TeamsDetailTarget(kind: .knowledge, key: $0) }
-        ReviewDetailLayout(mode: target.map { store.state.mode(for: $0) }) {
-            page(rows, open: open)
+        let mode = target.map { store.state.mode(for: $0) }
+        // Only the full view is drawn over the page; Beside is the page's own aside.
+        ReviewDetailLayout(mode: mode == .full ? .full : nil) {
+            page(rows, open: open, beside: mode == .aside ? target : nil)
         } list: {
-            TeamsDetailCompactList(place: TeamsPlace.knowledge, pages: pages, heading: "Library", count: "\(rows.count)") {
-                share
-            } table: {
-                TeamsKnowledgeTable(rows: rows, selected: open, now: state.now, compact: true, copyLink: copyLink,
-                                    revealsSelected: true, open: { press($0, open: open) })
-            }
-        } detail: { shown, offersAside in
-            if let target {
-                detail(target, chrome: TeamsDetailChrome(shown: shown, mode: store.state.mode(for: target), offersAside: offersAside,
-                                                         close: { close(target, rows: rows) },
-                                                         setMode: { store.state.setMode($0, for: target) }, copy: copy))
-            }
+            EmptyView()
+        } detail: { _, _ in
+            if let target { detail(target, chrome: chrome(target, shown: .full, rows: rows)) }
         }
+    }
+
+    /// The open item's bar. The aside fits every window (`PageAsideWidth.room`), so Beside is
+    /// always offered.
+    private func chrome(_ target: TeamsDetailTarget, shown: NeedsYouReviewMode, rows: [TeamsKnowledgeRow]) -> TeamsDetailChrome {
+        TeamsDetailChrome(shown: shown, mode: store.state.mode(for: target), offersAside: true,
+                          close: { close(target, rows: rows) },
+                          setMode: { store.state.setMode($0, for: target) }, copy: copy)
     }
 
     @ViewBuilder private var share: some View {
@@ -678,18 +682,21 @@ struct TeamsKnowledgePage: View {
         }
     }
 
-    private func page(_ rows: [TeamsKnowledgeRow], open: String?) -> some View {
+    /// The library at the page's full width. `beside` is the item shown in the aside, nil while
+    /// none is (none is open, or it is shown full).
+    private func page(_ rows: [TeamsKnowledgeRow], open: String?, beside: TeamsDetailTarget?) -> some View {
         TeamsPageScaffold(place: TeamsPlace.knowledge, pages: pages) {
             share
         } content: {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Library", count: "\(rows.count)")
-                    TeamsKnowledgeTable(rows: rows, selected: open, now: pages.content.now, copyLink: copyLink,
-                                        returnTo: store.state.returnTo(on: TeamsPlace.knowledge), open: { press($0, open: open) })
-                }
-            } inspector: {
-                inspector
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Library", count: "\(rows.count)")
+                TeamsKnowledgeTable(rows: rows, selected: open, now: pages.content.now, copyLink: copyLink,
+                                    returnTo: store.state.returnTo(on: TeamsPlace.knowledge), open: { press($0, open: open) })
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: sharing || beside != nil,
+                       label: sharing ? "Share knowledge" : "Knowledge item") {
+                aside(beside, rows: rows)
             }
         }
     }
@@ -784,8 +791,17 @@ struct TeamsKnowledgePage: View {
     /// The version an item's link names: the one the selection asked for, otherwise the one shown.
     static func linkedVersion(selected: Int?, shown: Int) -> Int { selected ?? shown }
 
-    /// What the page's inspector holds: the Share form, or what choosing a row does.
-    @ViewBuilder private var inspector: some View {
+    /// The width key of the Knowledge aside: an item and the Share knowledge form share it.
+    static let asideKey = "teams.knowledge.item"
+
+    /// The Share knowledge form is open.
+    private var sharing: Bool {
+        if case .knowledge? = pages.selection.composer { return true }
+        return false
+    }
+
+    /// The page's aside: the Share knowledge form, otherwise the open item shown beside the library.
+    @ViewBuilder private func aside(_ beside: TeamsDetailTarget?, rows: [TeamsKnowledgeRow]) -> some View {
         let state = pages.content
         if case .knowledge(let server)? = pages.selection.composer, let found = state.server(server), let host = pages.host {
             // The form is the network model's own. The window adds what it knows of the server's
@@ -808,9 +824,16 @@ struct TeamsKnowledgePage: View {
                 Button("Share") { pages.send(.sendShare) }.buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                     .disabled(!pages.drafts.wrappedValue.knowledge.canSend || pages.isRunning("composer", server))
             }
-        } else {
-            // The open item is drawn once, in the detail over the page, never here as well.
-            NetworkInspectorNote(text: "Choose an item to read it, see its versions and install it. Installing asks first and names where it writes.")
+        } else if case .knowledge? = pages.selection.composer {
+            // The server the form was opened on is gone.
+            NetworkInspector(title: "Share knowledge", close: { pages.send(.closeComposer) }) {
+                ShellNote(text: "This server is no longer available.", lamp: .off)
+            }
+        } else if let beside {
+            // The open item on the version being read. One no library lists keeps its exact
+            // target (`TeamsUnlistedKnowledge`), never another item or its latest version.
+            detail(beside, chrome: chrome(beside, shown: .aside, rows: rows))
+                .teamsFillsPageAside()
         }
     }
 
@@ -1689,6 +1712,16 @@ struct TeamsDetailChrome {
     let close: () -> Void
     let setMode: (NeedsYouReviewMode) -> Void
     let copy: (String) -> Void
+}
+
+extension View {
+    /// A Teams detail that scrolls on its own and keeps its actions at its foot (`TeamsDetail`,
+    /// `TeamsCardDetail`), drawn in a page aside. It takes the aside's whole height and, past the
+    /// aside's padding, its whole width, so the aside's own scroll view has nothing to scroll and
+    /// the detail's footer stays in view, as the network pages' details do.
+    func teamsFillsPageAside() -> some View {
+        containerRelativeFrame(.vertical).padding(-Space.m)
+    }
 }
 
 /// A table row whose cells are the one way into its object, laid out as `ShellTableRow` lays out

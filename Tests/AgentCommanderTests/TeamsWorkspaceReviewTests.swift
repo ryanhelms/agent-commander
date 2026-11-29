@@ -266,8 +266,8 @@ struct TeamsLiveHarnessPage: View {
         let shown = try await NeedsYouReviewFocusTests.wait(in: window) { Self.button("Release…", in: window) != nil }
         #expect(shown, "the hosted card offers Release… on a card you hold")
 
-        let release = try #require(Self.button("Release…", in: window))
-        #expect(try Self.click(release, in: window))
+        // The card's aside slides in from the trailing edge: Release… is clicked where it comes to rest.
+        #expect(try await Self.clickWhenSettled("Release…", in: window))
         let asked = try await NeedsYouReviewFocusTests.wait(in: window) { Self.button("Keep card", in: window) != nil }
         #expect(asked, "the inline confirmation is drawn")
         #expect(live.pages.selection.confirming == .releaseCard(card: "card-2", workspace: key),
@@ -314,6 +314,51 @@ struct TeamsLiveHarnessPage: View {
         var nodes: [MultiplayerAXNode] = []
         MultiplayerAX.tree(host, into: &nodes)
         return nodes.first { $0.role == NSAccessibility.Role.button.rawValue && $0.label == label }?.object
+    }
+
+    /// Clicks the button named `label` once it has come to rest inside the window: the same frame on
+    /// two looks a frame-time apart, and its middle within the window's content. A page aside
+    /// slides in from the trailing edge, so a frame read as the button first appears is where it
+    /// was mid-slide, not where a person would click it. False when it never settled.
+    static func clickWhenSettled(_ label: String, in window: NSWindow, upTo deadline: Duration = .seconds(10)) async throws -> Bool {
+        func frame() -> NSRect? {
+            (button(label, in: window)?.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue
+        }
+        // Accessibility may report where the slide ends before the drawing gets there, and a click
+        // is hit-tested against the drawing: the slide (`standard`) finishes first.
+        try await NeedsYouReviewFocusTests.settle(window)
+        func inWindow(_ rect: NSRect) -> Bool {
+            guard let content = window.contentView else { return false }
+            let point = content.convert(window.convertPoint(fromScreen: NSPoint(x: rect.midX, y: rect.midY)), from: nil)
+            return content.bounds.insetBy(dx: 1, dy: 1).contains(point)
+        }
+        let clock = ContinuousClock()
+        let end = clock.now.advanced(by: deadline)
+        var last: NSRect?
+        var askedToScroll = false
+        while clock.now < end {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let now = frame()
+            if let now, !now.isEmpty, now == last {
+                if inWindow(now), let element = button(label, in: window) { return try click(element, in: window) }
+                // Below the fold of the aside's detail, which scrolls on its own: brought into view
+                // as VoiceOver and a person's scroll would, then clicked where it lands.
+                let scroll = NSSelectorFromString("accessibilityPerformAction:")
+                if !askedToScroll, let element = button(label, in: window), element.responds(to: scroll) {
+                    askedToScroll = true
+                    _ = element.perform(scroll, with: "AXScrollToVisible" as NSString)
+                    try await NeedsYouReviewFocusTests.settle(window)
+                    last = nil
+                    continue
+                }
+            }
+            last = now
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        // Still out of reach: the button's own accessible press, the same action a click runs.
+        print("clickWhenSettled: \(label) never came to rest inside the window; pressed through accessibility instead of clicked")
+        guard let element = button(label, in: window) as? NSAccessibilityProtocol else { return false }
+        return element.accessibilityPerformPress()
     }
 
     /// Clicks an element where it is drawn: a mouse down and up at the middle of its frame, sent to

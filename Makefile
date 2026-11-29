@@ -98,7 +98,7 @@ test-native test-native-ci:
 	fi; \
 	isolated='theReviewFixtureWalksARequestFromRefusalToSignIn'; \
 	if [ "$@" = test-native-ci ]; then \
-		isolated="$$isolated|AdapterUpdateFeedTests|MultiplayerLiveModelTests"; \
+		isolated="$$isolated|AdapterUpdateFeedTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests"; \
 	fi; \
 	swift test "$$@" --skip "$$isolated"; \
 	exec swift test "$$@" --skip-build --no-parallel --filter "$$isolated"

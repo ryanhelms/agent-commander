@@ -283,15 +283,12 @@ struct LiveNetworkPage: View {
         }
     }
 
-    /// Opens what a place shows first, so its page never starts empty: the server that needs a
-    /// look, or the audit log of the first server you're signed in to.
+    /// Opens what a place shows first: the audit log of the first server you're signed in to.
+    /// Servers opens nothing by itself; its aside opens when a row is chosen or a route names a
+    /// server, and the table's state column already marks a blocked server.
     private func enter() {
         let live = LiveNetworkIntents(model: model, state: state, go: go)
         switch place {
-        case NetworkPlace.servers:
-            if case .server = state.route { return }
-            let first = model.servers.first { $0.state == .certChanged } ?? model.servers.first
-            if let first { live.openServer(first.id) }
         case NetworkPlace.audit:
             if case .share(_, .audit) = state.route { return }
             if let first = model.friendServers.first { live.openAudit("", on: first.id) }

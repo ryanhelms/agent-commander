@@ -1,13 +1,15 @@
 import SwiftUI
 
 // ATOMIC LEVEL: Values, organisms and the page (People).
-// Who wants to be a friend, your friends on each server, and beside them who you are and what has
-// happened lately. The friend row, the identity band, the activity band and the profile editor are
-// the tray's, used as they are; the request table and the grid are the main window's.
+// Who wants to be a friend and your friends on each server, at the page's full width. A request,
+// a person, your profile, the activity feed, the grant sheet and the page's composers open on
+// demand in its trailing aside (`pageAside`). The friend row, the identity band, the activity band
+// and the profile editor are the tray's, used as they are; the request table and the grid are the
+// main window's.
 //
-// A chosen friend opens where they are listed, on the template Needs you, Directory and Shared use
-// (`ReviewDetailLayout`, `ReviewRowOpening`, `ReviewRowReturn`, `ObjectDetailBar`): beside a
-// compact list of friends, or as a full view, chosen per person. The window's selection
+// A chosen friend opens on the detail Needs you, Directory and Shared use (`ReviewRowOpening`,
+// `ReviewRowReturn`, `ObjectDetailBar`): in the page's aside, or over the page when the person
+// chose Full (`ReviewDetailLayout`), per person. The window's selection
 // (`NetworkPagesSelection.friend`) stays the one selection, so a link and the router open the same
 // person. `PeopleReviewStore` holds only how each person is shown and the row focus returns to.
 //
@@ -21,7 +23,9 @@ import SwiftUI
 //   PeopleDetail           the open person's frame: bar, name and server, body, actions (organism)
 //   PeoplePersonInspector  the chosen friend: who they are, what they did lately, Share (organism)
 //   PeopleUnlistedPerson   a person the selection names whom no list holds: Looking, then Not found (organism)
-//   PeopleInspector        you on each server and the activity feed, or the profile editor (organism)
+//   PeopleAside            what the aside shows, from the open thing that wins (value)
+//   PeopleInspector        you on each server, or the profile editor (organism)
+//   PeopleActivityInspector  the activity feed with its filters (organism)
 //   PeoplePage             (page)
 
 /// The People page has one selection, kept in `selection.friend`: a friend request's row ID, or
@@ -644,11 +648,44 @@ struct PeopleUnlistedPerson: View {
     }
 }
 
-/// Beside the friends: the profile editor while it is open, otherwise you on each server and the
-/// activity feed.
+/// What the People aside shows, from the open thing that wins. The model's own (the grant sheet, a
+/// composer, the profile editor, a friend request) wins over the panel the page opened itself.
+/// A chosen person is the page's review, not one of these: it shows when none of them wins.
+enum PeopleAside: Equatable {
+    case grant(server: String)
+    case composer(NetworkComposer)
+    case profile
+    case friendRequest(String)
+    case you
+    case activity
+
+    /// A panel the page opens from its header, with no route in the network model.
+    enum Panel: Equatable { case you, activity }
+
+    static func resolve(grant: String?, composer: NetworkComposer?, editingProfile: Bool,
+                        friendRequest: String?, panel: Panel?) -> PeopleAside? {
+        if let grant { return .grant(server: grant) }
+        if let composer {
+            switch composer {
+            case .addFriend, .invite, .membership: return .composer(composer)
+            default: break
+            }
+        }
+        if editingProfile { return .profile }
+        if let friendRequest { return .friendRequest(friendRequest) }
+        switch panel {
+        case .you?: return .you
+        case .activity?: return .activity
+        case nil: return nil
+        }
+    }
+}
+
+/// The profile editor while it is open, otherwise you on each server, with Edit, Invite and Membership.
 struct PeopleInspector: View {
     @Environment(\.theme) private var theme
     let pages: NetworkPages
+    var close: (() -> Void)? = nil
 
     var body: some View {
         let state = pages.content, actions = pages.actions
@@ -667,7 +704,8 @@ struct PeopleInspector: View {
             }
         } else {
             let mine = state.online.filter { !$0.handle.isEmpty }
-            NetworkInspector(title: "You and your network") {
+            NetworkInspector(title: "You and your network", close: close) {
+                if mine.isEmpty { ShellNote(text: "Sign in to a server to see yourself here.", lamp: .off) }
                 ForEach(mine) { server in
                     HStack(spacing: Space.xs + 2) {
                         ShellServerTag(id: server.id, name: server.name)
@@ -684,21 +722,35 @@ struct PeopleInspector: View {
                                             onInvite: { actions.invite?(server.id) },
                                             onMembership: { actions.membership?(server.id) })
                 }
-                MultiplayerActivityBand(events: state.activity, hasAny: state.hasActivity, unseen: state.unseen,
-                                        servers: state.servers.map(\.summary), actors: state.activityActors,
-                                        server: pages.drafts.activityServer, friend: pages.drafts.activityFriend,
-                                        now: state.now, onMarkSeen: actions.markActivitySeen)
             }
         }
     }
 }
 
+/// What has happened lately on your network: the tray's activity band, with its server and friend
+/// filters and who did each thing.
+struct PeopleActivityInspector: View {
+    let pages: NetworkPages
+    let close: () -> Void
+
+    var body: some View {
+        let state = pages.content
+        NetworkInspector(title: "Activity", close: close) {
+            MultiplayerActivityBand(events: state.activity, hasAny: state.hasActivity, unseen: state.unseen,
+                                    servers: state.servers.map(\.summary), actors: state.activityActors,
+                                    server: pages.drafts.activityServer, friend: pages.drafts.activityFriend,
+                                    now: state.now, onMarkSeen: pages.actions.markActivitySeen)
+        }
+        .accessibilityIdentifier("people-activity")
+    }
+}
+
 /// People.
 ///
-/// A friend's row opens them here: beside a compact list of friends when both fit, otherwise as a
-/// full view, chosen per person (`ReviewDetailLayout`). Back, the close button and Escape close the
-/// person and return the keyboard to their row, where Space opens them again. A friend request,
-/// the grant sheet and the profile editor stay the page's one inspector.
+/// A friend's row opens them here: in the page's aside, or over the page when the person chose
+/// Full, per person. Back, the close button and Escape close the person and return the keyboard to
+/// their row, where Space opens them again. A friend request, the grant sheet, the profile editor
+/// and the composers take the same aside; the activity feed has its own.
 struct PeoplePage: View {
     let pages: NetworkPages
     /// How each person is shown and the row focus returns to.
@@ -706,32 +758,52 @@ struct PeoplePage: View {
     /// Puts a link on the pasteboard.
     var copy: (String) -> Void = PeopleReview.copy
 
+    /// The panel opened from the header: you on each server, or the activity feed.
+    @State private var panel: PeopleAside.Panel?
+
+    /// The width key of the People aside: friend requests, a person, your profile, the grant sheet
+    /// and the page's composers share it.
+    static let asideKey = "network.people.detail"
+    /// The width key of the activity feed's aside.
+    static let activityAsideKey = "network.people.activity"
+
     var body: some View {
         let state = pages.content
         let subject = PeopleReview.subject(pages.selection, people: state.people, hasProfile: state.profileServer != nil)
-        ReviewDetailLayout(mode: subject.map { store.mode(for: $0.key) }) {
-            page
+        let aside = resolveAside(subject)
+        // Full, when the person chose it, covers the page; otherwise the person lies in the aside.
+        // Anything the model opens (a composer, the grant sheet) takes the aside over either.
+        ReviewDetailLayout(mode: subject != nil && aside == nil && subject.map { store.mode(for: $0.key) } == .full ? .full : nil) {
+            page(subject: subject, aside: aside)
         } list: {
-            NetworkSharingCompactList(place: NetworkPlace.people, heading: "Friends", count: "\(available) online") {
-                PeopleGrid(groups: state.people, selected: pages.selection.friend, isBusy: state.isBusy, avatar: state.avatar,
-                           compact: true, revealsSelected: true, copyLink: copyLink,
-                           select: { select(friend: PeopleSelection.key($0)) },
-                           share: { handle, server in share(with: handle, on: server) },
-                           loadAvatar: pages.actions.loadAvatar)
-            }
-        } detail: { shown, offersAside in
-            if let subject {
-                detail(subject, chrome: NetworkSharingChrome(shown: shown, mode: store.mode(for: subject.key), offersAside: offersAside,
-                                                             close: { close(subject.key) },
-                                                             setMode: { store.setMode($0, for: subject.key) }, copy: copy))
-            }
+            EmptyView()
+        } detail: { _, _ in
+            if let subject { detail(subject, shown: .full) }
         }
+    }
+
+    /// What the aside shows. A person open beside the page shows when none of the model's own wins,
+    /// and over the page's own panel, which choosing a person puts away.
+    private func resolveAside(_ subject: PeopleReviewSubject?) -> PeopleAside? {
+        let state = pages.content
+        return PeopleAside.resolve(grant: pages.selection.grant,
+                                   composer: NetworkComposerPanel.isShown(pages) ? pages.selection.composer : nil,
+                                   editingProfile: state.profileServer != nil,
+                                   friendRequest: state.friendRequests.first(where: { $0.id == pages.selection.friend })?.id,
+                                   panel: subject == nil ? panel : nil)
     }
 
     /// The friends online, counted once across servers.
     private var available: Int {
         let state = pages.content
         return state.friendsAvailable ?? state.people.reduce(0) { $0 + $1.onlineCount }
+    }
+
+    /// The open person, beside the page or Full. The aside fits at every width, so Beside is always offered.
+    private func detail(_ subject: PeopleReviewSubject, shown: NeedsYouReviewMode) -> some View {
+        detail(subject, chrome: NetworkSharingChrome(shown: shown, mode: store.mode(for: subject.key), offersAside: true,
+                                                     close: { close(subject.key) },
+                                                     setMode: { store.setMode($0, for: subject.key) }, copy: copy))
     }
 
     @ViewBuilder private func detail(_ subject: PeopleReviewSubject, chrome: NetworkSharingChrome) -> some View {
@@ -751,11 +823,19 @@ struct PeoplePage: View {
         }
     }
 
-    private var page: some View {
+    private func page(subject: PeopleReviewSubject?, aside: PeopleAside?) -> some View {
         let state = pages.content, actions = pages.actions
         let requests = state.friendRequests
         let addable = state.online.filter { $0.summary.state != .certChanged }
-        return NetworkPageScaffold(place: NetworkPlace.people, pages: pages) {
+        let person = aside == nil ? subject.flatMap { store.mode(for: $0.key) == .aside ? $0 : nil } : nil
+        // Add friend, Invite and Membership open in the aside, not on the page.
+        return NetworkPageScaffold(place: NetworkPlace.people, pages: pages, showsComposerInline: false) {
+            Button("Profile") { open(.you) }.buttonStyle(ThemeButtonStyle())
+                .help("Your profile on each server, with Invite and Membership")
+                .accessibilityIdentifier("people-you")
+            Button("Activity") { open(.activity) }.buttonStyle(ThemeButtonStyle())
+                .help("What has happened lately on your network")
+                .accessibilityIdentifier("people-activity-open")
             if let add = actions.addFriend {
                 if addable.count == 1, let only = addable.first {
                     Button("Add friend…") { add(only.id) }.buttonStyle(ThemeButtonStyle()).disabled(state.isBusy)
@@ -772,44 +852,71 @@ struct PeoplePage: View {
                 }
             }
         } content: {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.l) {
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "Friend requests", count: "\(requests.count)")
-                        PeopleRequestTable(rows: requests, selected: pages.selection.friend, isBusy: state.isBusy,
-                                           select: { select(friend: $0.id) },
-                                           accept: { actions.acceptFriend($0.request, $0.server) },
-                                           decline: actions.declineFriend.map { decline in { decline($0.request, $0.server) } })
-                    }
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "Friends", count: "\(available) online",
-                                         note: "Someone on two servers counts once.")
-                        PeopleGrid(groups: state.people, selected: pages.selection.friend, isBusy: state.isBusy,
-                                   avatar: state.avatar, returnTo: store.returnTo, copyLink: copyLink,
-                                   select: { select(friend: PeopleSelection.key($0)) },
-                                   share: { handle, server in share(with: handle, on: server) },
-                                   loadAvatar: actions.loadAvatar)
-                    }
+            VStack(alignment: .leading, spacing: Space.l) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellBandHeading(title: "Friend requests", count: "\(requests.count)")
+                    PeopleRequestTable(rows: requests, selected: pages.selection.friend, isBusy: state.isBusy,
+                                       select: { select(friend: $0.id) },
+                                       accept: { actions.acceptFriend($0.request, $0.server) },
+                                       decline: actions.declineFriend.map { decline in { decline($0.request, $0.server) } })
                 }
-            } inspector: {
-                // One inspector. A form outranks the row it was opened from: the grant sheet belongs
-                // to the chosen friend, and the profile editor is opened with no row chosen. A chosen
-                // person is drawn over the page (`detail`), so here they leave the default.
-                if let server = pages.selection.grant {
-                    NetworkGrantInspector(server: server, pages: pages)
-                } else if state.profileServer != nil {
-                    PeopleInspector(pages: pages)
-                } else if let row = requests.first(where: { $0.id == pages.selection.friend }) {
-                    NetworkRequestInspector(
-                        title: "Friend request", serverID: row.server, serverName: row.serverName,
-                        lines: [("From", row.who), ("Server", row.serverName)]
-                            + (row.waiting.map { [(label: "Waiting", value: NetworkSpoken.duration($0))] } ?? []),
-                        note: "Friends see each other’s presence and can ask for access. Declining refuses this request; \(row.who) can ask again.",
-                        close: { select(friend: nil) })
-                } else {
-                    PeopleInspector(pages: pages)
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellBandHeading(title: "Friends", count: "\(available) online",
+                                     note: "Someone on two servers counts once.")
+                    PeopleGrid(groups: state.people, selected: pages.selection.friend, isBusy: state.isBusy,
+                               avatar: state.avatar, returnTo: store.returnTo, copyLink: copyLink,
+                               select: { select(friend: PeopleSelection.key($0)) },
+                               share: { handle, server in share(with: handle, on: server) },
+                               loadAvatar: actions.loadAvatar)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            // One aside at a time; the activity feed keeps its own width.
+            .pageAside(widthKey: Self.asideKey, isPresented: person != nil || (aside.map { $0 != .activity } ?? false),
+                       label: person.map { PeopleSelection.person($0.key, in: state.people)?.person.title ?? "Person" } ?? label(aside)) {
+                if let aside, aside != .activity {
+                    content(aside, requests: requests)
+                } else if let person {
+                    detail(person, shown: .aside).fillsPageAside()
+                }
+            }
+            .pageAside(widthKey: Self.activityAsideKey, isPresented: aside == .activity, label: "Activity") {
+                PeopleActivityInspector(pages: pages, close: { panel = nil })
+            }
+        }
+    }
+
+    @ViewBuilder private func content(_ aside: PeopleAside, requests: [NetworkFriendRow]) -> some View {
+        switch aside {
+        case .grant(let server):
+            NetworkGrantInspector(server: server, pages: pages)
+        case .composer:
+            NetworkComposerPanel(pages: pages)
+        case .profile, .you:
+            PeopleInspector(pages: pages, close: { panel = nil })
+        case .friendRequest(let id):
+            if let row = requests.first(where: { $0.id == id }) {
+                NetworkRequestInspector(
+                    title: "Friend request", serverID: row.server, serverName: row.serverName,
+                    lines: [("From", row.who), ("Server", row.serverName)]
+                        + (row.waiting.map { [(label: "Waiting", value: NetworkSpoken.duration($0))] } ?? []),
+                    note: "Friends see each other’s presence and can ask for access. Declining refuses this request; \(row.who) can ask again.",
+                    close: { select(friend: nil) })
+            }
+        case .activity:
+            EmptyView()
+        }
+    }
+
+    private func label(_ aside: PeopleAside?) -> String {
+        switch aside {
+        case .grant?: "Share"
+        case .composer(let composer)?: composer.title
+        case .profile?: "Your profile"
+        case .friendRequest?: "Friend request"
+        case .you?: "You and your network"
+        case .activity?: "Activity"
+        case nil: "Details"
         }
     }
 }
@@ -829,8 +936,16 @@ private extension PeoplePage {
     /// Chooses a row, or none. Choosing replaces what the inspector shows: a grant sheet or a
     /// profile editor opened before it is put away, so no form outlives the row it was for.
     func select(friend id: String?) {
+        // A row chosen from the table or the grid takes the page's own panel's place.
+        if id != nil { panel = nil }
         if id != nil, pages.content.profileServer != nil { pages.actions.close() }
         pages.actions.select(PeoplePage.selection(pages.selection, choosing: id))
+    }
+
+    /// Opens a header panel. A friend request or a person open in the aside gives way to it.
+    func open(_ next: PeopleAside.Panel) {
+        if pages.selection.friend != nil { select(friend: nil) }
+        panel = next
     }
 
     /// Share from a friend's row or inspector: the friend becomes the selection, then the grant
@@ -839,6 +954,15 @@ private extension PeoplePage {
         let person = pages.content.people.first { $0.server.id == server }?.people.first { $0.handle == handle }
         select(friend: person.map(PeopleSelection.key))
         pages.actions.share(server, handle, nil)
+    }
+}
+
+fileprivate extension View {
+    /// A detail that scrolls on its own and keeps its actions at its foot (`PeopleDetail`), drawn
+    /// in a page aside. It takes the aside's whole height and, past the aside's padding, its whole
+    /// width, so the aside's own scroll view has nothing to scroll and the footer stays in view.
+    func fillsPageAside() -> some View {
+        containerRelativeFrame(.vertical).padding(-Space.m)
     }
 }
 

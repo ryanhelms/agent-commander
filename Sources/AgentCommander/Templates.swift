@@ -242,6 +242,9 @@ struct WorkspacePage<Header: View, Content: View>: View {
                                 height: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom,
                                 content: geometry.contentSize.height)
         } action: { _, next in viewport = next }
+        // A card, a server or a form opened from the page lies over its trailing edge, outside
+        // the scrolled column, so the page keeps its width and its place (`PageAside`).
+        .pageAsideHost()
     }
 
     private func reveal(_ frame: CGRect, anchor: UnitPoint?) {

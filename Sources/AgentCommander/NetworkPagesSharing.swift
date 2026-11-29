@@ -1,11 +1,14 @@
 import SwiftUI
 
 // ATOMIC LEVEL: Organisms and pages (Network: Directory, Approvals, Shared).
-// Three collections. The tables are the main window's; what a detail holds is the tray's organism
-// for that thing, used as it is: the directory card, the request-access form and the grant sheet.
-// An approval opens in the Needs you review, a Directory entry and one of your resources in the
-// sharing detail, each beside the table or over the page (NetworkApprovalReview.swift,
-// NetworkSharingReview.swift, ReviewDetail.swift). The grant sheet stays the page's inspector.
+// Three collections at the page's full width. What a row opens lies in the page's trailing aside
+// (`pageAside`), over the collection without resizing it, each page with its own remembered width;
+// a detail the person chose to see Full covers the page instead (`ReviewDetailLayout`). The tables
+// are the main window's; what a detail holds is the tray's organism for that thing, used as it is:
+// the directory card, the request-access form and the grant sheet. An approval opens in the Needs
+// you review, a Directory entry and one of your resources in the sharing detail
+// (NetworkApprovalReview.swift, NetworkSharingReview.swift). The queues' rows open their detail;
+// the answers are in it.
 //
 //   NetworkGrantInspector       the grant sheet, with Cancel and Share (organism)
 //   NetworkDirectoryTable       what friends offer (organism)
@@ -26,17 +29,15 @@ struct NetworkGrantInspector: View {
 
     var body: some View {
         let state = pages.content, actions = pages.actions
-        let found = state.server(server)
         if let host = pages.grantHost {
             // The network model's own sheet, with its footer: Share reports its result there, and a
             // refusal stays on the sheet.
+            // It opens in the page's aside, which is always in view, so it needs no reveal.
             NetworkInspector(title: "Share", serverID: server, serverName: state.serverName(server), close: actions.closeGrant) {
                 host(server)
             }
-            // A sheet opened by Review or Share may be under the table in a narrow window.
-            .shellRevealed("grant-sheet", anchor: .top)
         } else {
-            sample.shellRevealed("grant-sheet", anchor: .top)
+            sample
         }
     }
 
@@ -155,10 +156,10 @@ struct NetworkDirectoryTable: View {
 
 /// Network, Directory.
 ///
-/// A row's one action opens its entry here: beside the table when both fit, otherwise as a full
-/// view, chosen per entry (`ReviewDetailLayout`). The entry shows the tray's directory card, and
-/// Request access opens its form in the same detail. Every action names the entry it was pressed
-/// on. Closing returns the keyboard to the entry's row.
+/// A row's one action opens its entry here: in the page's aside, or over the page when the person
+/// chose Full, per entry. The entry shows the tray's directory card, and Request access and the
+/// entry's composers open in the same detail. Every action names the entry it was pressed on.
+/// Closing returns the keyboard to the entry's row.
 struct NetworkDirectoryPage: View {
     @Environment(\.theme) private var theme
     let pages: NetworkPages
@@ -197,42 +198,50 @@ struct NetworkDirectoryPage: View {
         return under
     }
 
+    /// The width key of the Directory aside: a resource, its access request and its composers share it.
+    static let asideKey = "network.directory.resource"
+
     var body: some View {
         let state = pages.content
         let rows = state.directoryRows
         let review = pages.selection.directoryReview
         let subject = NetworkSharingReview.subject(review, rows: rows.map(\.id), hasLoaded: state.hasLoaded)
-        ReviewDetailLayout(mode: subject.map { _ in review.mode }) {
-            page(rows, review: review, open: subject?.id)
+        // Full, when the person chose it, covers the page; otherwise the entry lies in the aside.
+        ReviewDetailLayout(mode: subject != nil && review.mode == .full ? .full : nil) {
+            page(rows, review: review, subject: subject)
         } list: {
-            NetworkSharingCompactList(place: NetworkPlace.directory, heading: "Offered by friends", count: "\(rows.count)") {
-                NetworkDirectoryTable(rows: rows, selected: review.selectedID, compact: true, copyLink: copyLink,
-                                      revealsSelected: true, open: open)
-            }
-        } detail: { shown, offersAside in
-            if let subject, let target = NetworkSharingTarget(rowID: subject.id, kind: .offer) {
-                detail(subject, target: target, rows: rows,
-                       chrome: NetworkSharingChrome(shown: shown, mode: review.mode, offersAside: offersAside,
-                                                    close: { close(rows) },
-                                                    setMode: { mode in update { $0.setSharingMode(mode, on: .offer) } },
-                                                    copy: copy))
-            }
+            EmptyView()
+        } detail: { _, _ in
+            if let subject { detail(subject, rows: rows, shown: .full) }
         }
         .onAppear(perform: adopt)
         .onChange(of: asking) { _, _ in adopt() }
     }
 
-    private func page(_ rows: [NetworkDirectoryRow], review: NeedsYouReviewState, open openID: String?) -> some View {
-        NetworkPageScaffold(place: NetworkPlace.directory, pages: Self.underneath(pages, open: openID)) {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
-                    NetworkDirectoryTable(rows: rows, selected: review.selectedID, copyLink: copyLink,
-                                          returnTo: review.returnTo, open: open)
-                }
-            } inspector: {
-                NetworkInspectorNote(text: "Choose a resource to see what it offers and what you can do with it.")
+    private func page(_ rows: [NetworkDirectoryRow], review: NeedsYouReviewState, subject: NetworkSharingSubject?) -> some View {
+        let beside = subject != nil && review.mode == .aside
+        return NetworkPageScaffold(place: NetworkPlace.directory, pages: Self.underneath(pages, open: subject?.id)) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
+                NetworkDirectoryTable(rows: rows, selected: review.selectedID, copyLink: copyLink,
+                                      returnTo: review.returnTo, open: open)
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: beside,
+                       label: subject.flatMap { s in rows.first { $0.id == s.id }?.entry.name.multiplayerDisplay } ?? "Resource") {
+                if beside, let subject { detail(subject, rows: rows, shown: .aside).fillsPageAside() }
+            }
+        }
+    }
+
+    /// The open entry, beside the page or Full. The aside fits at every width, so Beside is always offered.
+    @ViewBuilder private func detail(_ subject: NetworkSharingSubject, rows: [NetworkDirectoryRow], shown: NeedsYouReviewMode) -> some View {
+        if let target = NetworkSharingTarget(rowID: subject.id, kind: .offer) {
+            detail(subject, target: target, rows: rows,
+                   chrome: NetworkSharingChrome(shown: shown, mode: pages.selection.directoryReview.mode, offersAside: true,
+                                                close: { close(rows) },
+                                                setMode: { mode in update { $0.setSharingMode(mode, on: .offer) } },
+                                                copy: copy))
         }
     }
 
@@ -415,28 +424,24 @@ struct NetworkApprovalTable: View {
 struct NetworkAccessTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkAccessRow]
-    /// The row in the inspector.
+    /// The row in the aside.
     var selected: String? = nil
     let now: Date
-    let isBusy: Bool
-    /// Shows a request in the inspector. Nil leaves the rows as text.
-    var select: ((NetworkAccessRow) -> Void)? = nil
+    /// Opens the request in the page's aside, where it is shared, declined or withdrawn.
     let review: (NetworkAccessRow) -> Void
-    /// Declines a request sent to you, or withdraws one you sent.
-    let remove: (NetworkAccessRow) -> Void
 
     private static let who = ShellColumn(title: "who", width: NetworkLayout.personColumn)
     private static let what = ShellColumn(title: "asks for")
     private static let way = ShellColumn(title: "sent", width: 56)
     private static let sent = ShellColumn(title: "when", width: 72, alignment: .trailing)
-    private static let verbs: CGFloat = 150
+    private static let verbs: CGFloat = 96
 
     var body: some View {
         ShellTable(columns: [Self.who, Self.what, Self.way, Self.sent], trailing: Self.verbs, items: rows,
                    empty: "No access request is open. Ask for access from the Directory.") { row in
             let request = row.request
             ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows the request",
-                          select: select.map { select in { select(row) } }, trailing: Self.verbs) {
+                          select: { review(row) }, trailing: Self.verbs) {
                 ShellPersonCell(name: row.who, serverID: row.server, serverName: row.serverName).shellCell(Self.who)
                 ShellCellText(title: row.resourceName, detail: row.result?.rowText ?? MultiplayerAccessRequestsPage.detail(request),
                               detailTone: row.result?.rowTone ?? .neutral)
@@ -445,17 +450,13 @@ struct NetworkAccessTable: View {
                     .shellCell(Self.way)
                 ShellCellFigure(text: MultiplayerActivityRow.time(request.createdAt, now: now)).shellCell(Self.sent)
             } verbs: {
-                if row.isIncoming {
+                // Review is the queue's one verb; Share, Decline and Withdraw are in the aside.
+                if row.isIncoming || request.isPending {
                     NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer, verbs: [
-                        MultiplayerRowVerb(id: "decline", title: "Decline",
-                                           hint: "Decline \(row.who)’s request", action: { remove(row) }),
-                        MultiplayerRowVerb(id: "review", title: "Review", isPrimary: true, isEnabled: !isBusy,
-                                           hint: "Review \(row.who)’s request in the share sheet", action: { review(row) })
-                    ])
-                } else if request.isPending {
-                    NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer, verbs: [
-                        MultiplayerRowVerb(id: "withdraw", title: "Withdraw",
-                                           hint: "Withdraw your request for \(row.resourceName)", action: { remove(row) })
+                        MultiplayerRowVerb(id: "review", title: "Review", isPrimary: row.isIncoming,
+                                           hint: row.isIncoming ? "Review \(row.who)’s request"
+                                                                : "Review your request for \(row.resourceName)",
+                                           action: { review(row) })
                     ])
                 } else {
                     MultiplayerStateLabel(lamp: request.status == "granted" ? .on : .off, text: request.statusTitle,
@@ -479,11 +480,12 @@ struct NetworkAccessTable: View {
 /// Network, Approvals.
 ///
 /// A row's one action is Review. It opens the approval here, in the review Needs you draws for a
-/// network approval: beside the table when both fit, otherwise over the page, chosen per approval
-/// (`ReviewDetailLayout`). Approve and Deny are in the review and go out as the page's `decide`
-/// action. The page stays under the review at its own scroll position, and closing returns the
-/// keyboard to the approval's row. The grant sheet covers the review; closing it shows the same
-/// approval.
+/// network approval: in the page's aside, or over the page when the person chose Full, per
+/// approval. Approve and Deny are in the review and go out as the page's `decide` action. The
+/// page stays under the review at its full width and its own scroll position, and closing returns
+/// the keyboard to the approval's row. An access request opens in the same aside with Share,
+/// Decline or Withdraw. The grant sheet takes the aside; closing it shows the same approval or
+/// request.
 struct NetworkApprovalsPage: View {
     let pages: NetworkPages
     /// Puts a link on the pasteboard.
@@ -512,28 +514,16 @@ struct NetworkApprovalsPage: View {
         let review = review
         let open = approvals.first { NetworkApprovalReview.id($0) == review.selectedID }
         let detail = open.map { NetworkApprovalReview.detail($0, in: state) }
-        // The grant sheet is a form on the page: while it is open the page shows, not the review.
+        // The grant sheet is a form in the aside: while it is open the aside shows it, not the review.
         let subject = pages.selection.grant == nil
             ? review.subject(in: NetworkApprovalReview.inbox(approvals, pressed: pressed), detail: detail, now: state.now) : nil
-        ReviewDetailLayout(mode: subject.map { _ in review.mode }) {
-            page(approvals, review: review)
+        // Full, when the person chose it, covers the page; otherwise the review lies in the aside.
+        ReviewDetailLayout(mode: subject != nil && review.mode == .full ? .full : nil) {
+            page(approvals, review: review, subject: subject, isSending: open?.isRunning == true)
         } list: {
-            NetworkApprovalCompactList(rows: approvals, pressed: pressed, selectedID: review.selectedID,
-                                       accessCount: state.accessRows.filter { $0.answer == nil }.count,
-                                       open: { id in update { $0.open(id) } },
-                                       copyLink: { id in if let link = NetworkApprovalReview.link(to: id) { copy(link) } })
-        } detail: { shown, offersAside in
-            if let subject {
-                NeedsYouReview(subject: subject, shown: shown, mode: review.mode, offersAside: offersAside,
-                               link: NetworkApprovalReview.link(to: subject.id), draft: .constant(""),
-                               isSending: open?.isRunning == true,
-                               backTitle: NetworkApprovalReview.backTitle,
-                               linkHelp: NetworkApprovalReview.linkHelp(for: subject.id),
-                               unlistedFacts: NetworkApprovalReview.unlistedFacts(for: subject.id)) { action in
-                    act(action, on: subject)
-                }
-                .accessibilityIdentifier("network-approval-review")
-            }
+            EmptyView()
+        } detail: { _, _ in
+            if let subject { approvalReview(subject, shown: .full, mode: review.mode, isSending: open?.isRunning == true) }
         }
         .onAppear {
             adopt()
@@ -543,48 +533,71 @@ struct NetworkApprovalsPage: View {
         .onChange(of: subject) { _, next in keep(next, detail) }
     }
 
-    private func page(_ approvals: [NetworkApprovalRow], review: NeedsYouReviewState) -> some View {
+    /// The width key of the Approvals aside: the approval, the access request and the grant sheet
+    /// it opens share it.
+    static let asideKey = "network.approvals.request"
+
+    /// The review Needs you draws for a network approval. The aside fits at every width, so Beside
+    /// is always offered.
+    private func approvalReview(_ subject: NeedsYouReviewSubject, shown: NeedsYouReviewMode, mode: NeedsYouReviewMode,
+                                isSending: Bool) -> some View {
+        NeedsYouReview(subject: subject, shown: shown, mode: mode, offersAside: true,
+                       link: NetworkApprovalReview.link(to: subject.id), draft: .constant(""),
+                       isSending: isSending,
+                       backTitle: NetworkApprovalReview.backTitle,
+                       linkHelp: NetworkApprovalReview.linkHelp(for: subject.id),
+                       unlistedFacts: NetworkApprovalReview.unlistedFacts(for: subject.id)) { action in
+            act(action, on: subject)
+        }
+        .accessibilityIdentifier("network-approval-review")
+    }
+
+    private func page(_ approvals: [NetworkApprovalRow], review: NeedsYouReviewState, subject: NeedsYouReviewSubject?,
+                      isSending: Bool) -> some View {
         let state = pages.content, actions = pages.actions
         let access = state.accessRows
+        let request = access.first { $0.id == pages.selection.access }
+        let beside = subject.flatMap { review.mode == .aside ? $0 : nil }
         return NetworkPageScaffold(place: NetworkPlace.approvals, pages: pages) {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.l) {
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        // An answered row still shows its outcome, but it no longer waits and isn't counted.
-                        ShellBandHeading(title: "Waiting on you", count: "\(approvals.filter { $0.answer == nil }.count)",
-                                         note: approvals.isEmpty ? nil : "A grant set to Ask each time stops here until you answer.")
-                        NetworkApprovalTable(rows: approvals, selected: review.selectedID,
-                                             open: { row in
-                                                 // One thing open at a time: the access request gives way.
-                                                 var next = pages.selection
-                                                 next.access = nil
-                                                 var opened = kept
-                                                 opened.open(NetworkApprovalReview.id(row))
-                                                 next.approvalReview = opened
-                                                 actions.select(next)
-                                             },
-                                             copyLink: { row in
-                                                 if let link = NetworkApprovalReview.link(to: NetworkApprovalReview.id(row)) { copy(link) }
-                                             },
-                                             returnTo: review.returnTo)
-                    }
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "Access requests", count: "\(access.filter { $0.answer == nil }.count)",
-                                         note: "Review opens the share sheet. Granting it answers the request.")
-                        NetworkAccessTable(rows: access, selected: pages.selection.access,
-                                           now: state.now, isBusy: state.isBusy,
-                                           select: { row in select(access: row.id) },
-                                           review: { actions.reviewAccess($0.request, $0.server) },
-                                           remove: { actions.removeAccess($0.request, $0.server, $0.isIncoming) })
-                    }
+            VStack(alignment: .leading, spacing: Space.l) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    // An answered row still shows its outcome, but it no longer waits and isn't counted.
+                    ShellBandHeading(title: "Waiting on you", count: "\(approvals.filter { $0.answer == nil }.count)",
+                                     note: approvals.isEmpty ? nil : "A grant set to Ask each time stops here until you answer.")
+                    NetworkApprovalTable(rows: approvals, selected: review.selectedID,
+                                         open: { row in
+                                             // One thing in the aside: an open grant sheet or access request gives way.
+                                             var next = pages.selection
+                                             next.access = nil
+                                             next.grant = nil
+                                             var opened = kept
+                                             opened.open(NetworkApprovalReview.id(row))
+                                             next.approvalReview = opened
+                                             actions.select(next)
+                                         },
+                                         copyLink: { row in
+                                             if let link = NetworkApprovalReview.link(to: NetworkApprovalReview.id(row)) { copy(link) }
+                                         },
+                                         returnTo: review.returnTo)
                 }
-            } inspector: {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellBandHeading(title: "Access requests", count: "\(access.filter { $0.answer == nil }.count)",
+                                     note: "Review shows the request. Sharing it answers the request.")
+                    NetworkAccessTable(rows: access, selected: request?.id, now: state.now,
+                                       review: { row in select(access: row.id) })
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: pages.selection.grant != nil || request != nil || beside != nil,
+                       label: pages.selection.grant != nil ? "Share" : request != nil ? "Access request" : "Approval") {
+                // The grant sheet wins: Share on an access request turns the aside into it, and
+                // Cancel returns to the same request because its selection is kept.
                 if let server = pages.selection.grant {
                     NetworkGrantInspector(server: server, pages: pages)
-                } else if let row = access.first(where: { $0.id == pages.selection.access }) {
-                    accessInspector(row)
-                } else {
-                    NetworkInspectorNote(text: "Review opens an approval with the request and the grant it runs under. Choose an access request to see who asks and for what.")
+                } else if let request {
+                    accessInspector(request)
+                } else if let beside {
+                    approvalReview(beside, shown: .aside, mode: review.mode, isSending: isSending).fillsPageAside()
                 }
             }
         }
@@ -649,27 +662,80 @@ struct NetworkApprovalsPage: View {
         }
     }
 
+    /// Chooses an access request, or none, in one selection: `select` replaces the whole selection,
+    /// so two writes would undo each other. Choosing one closes the grant sheet and the open
+    /// approval without sending the keyboard back to the approval's row: the person is on the
+    /// request's row.
     private func select(access id: String?) {
+        // An approval a route still names would open again over the request.
+        if id != nil, routed != nil { pages.actions.close() }
         var next = pages.selection
         next.access = id
+        next.grant = nil
+        if id != nil, next.approvalReview.isOpen {
+            var closed = kept
+            closed.close(rows: [])
+            next.approvalReview = closed
+        }
         pages.actions.select(next)
     }
 
+    /// An access request, with the answers that were the row's: Share and Decline on one sent to
+    /// you, Withdraw on one you sent that still waits.
     private func accessInspector(_ row: NetworkAccessRow) -> some View {
-        let request = row.request, now = pages.content.now
+        let state = pages.content, actions = pages.actions
+        let request = row.request, now = state.now
         var lines: [(label: String, value: String)] = [
             (row.isIncoming ? "From" : "To", row.who),
             ("Resource", row.resourceName),
-            ("Asks to", MultiplayerAccessRequestsPage.detail(request))
+            ("Actions", request.actionsTitle)
         ]
         let when = MultiplayerActivityRow.time(request.createdAt, now: now)
         if !when.isEmpty { lines.append(("Sent", when)) }
         if !row.isIncoming { lines.append(("State", request.statusTitle)) }
-        return NetworkRequestInspector(title: "Access request", serverID: row.server, serverName: row.serverName, lines: lines,
-                                       note: row.isIncoming
-                                        ? "Review opens the share sheet with what they asked for. Sharing answers the request; Decline refuses it and they can ask again."
-                                        : "\(row.who) decides. Withdraw takes the request back.",
-                                       close: { select(access: nil) })
+        // The whole note, cleaned and redacted as the row's is, without the row's 140-character cut.
+        let note = MultiplayerText.clean(request.note, limit: max(request.note.count, 1), redact: true)
+        let settled = row.isRunning || row.answer != nil || row.result?.isDone == true
+        let explanation = row.isIncoming
+            ? "Share opens the share sheet with what they asked for. Sharing answers the request; Decline refuses it and they can ask again."
+            : "\(row.who) decides. Withdraw takes the request back."
+        return NetworkInspector(title: "Access request", serverID: row.server, serverName: row.serverName,
+                                state: row.isRunning ? (.waiting, "Sending", .neutral) : nil,
+                                note: row.result?.rowText, close: { select(access: nil) }) {
+            MultiplayerBand {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        MultiplayerSummaryLine(label: line.label, value: line.value)
+                    }
+                    if !note.isEmpty {
+                        Text("“\(note)”").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            .accessibilityLabel("Note: \(note)")
+                            .accessibilityIdentifier("network-access-note")
+                    }
+                    Text(explanation).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } footer: {
+            if row.isIncoming {
+                Button("Decline") { actions.removeAccess(request, row.server, true) }
+                    .buttonStyle(MultiplayerTrayButtonStyle())
+                    .disabled(settled)
+                    .accessibilityLabel("Decline \(row.who)’s request")
+                    .accessibilityIdentifier("network-access-decline")
+                Button("Share…") { actions.reviewAccess(request, row.server) }
+                    .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                    .disabled(state.isBusy || settled)
+                    .help("Open the share sheet with what \(row.who) asked for")
+                    .accessibilityIdentifier("network-access-share")
+            } else if request.isPending {
+                Button("Withdraw") { actions.removeAccess(request, row.server, false) }
+                    .buttonStyle(MultiplayerTrayButtonStyle())
+                    .disabled(settled)
+                    .accessibilityLabel("Withdraw your request for \(row.resourceName)")
+                    .accessibilityIdentifier("network-access-withdraw")
+            }
+        }
     }
 }
 
@@ -909,10 +975,9 @@ struct NetworkSharedInspector: View {
 
 /// Network, Shared.
 ///
-/// A row's cells open the resource here, beside the table or as a full view, as on Directory. Its
-/// grants, Revoke… with its confirmation, Take back, Audit and Share… are in the detail and name
-/// that resource. The grant sheet is a form on the page: while it is open the page shows, and
-/// closing it shows the same resource.
+/// A row's cells open the resource here, in the page's aside or Full, as on Directory. Its grants,
+/// Revoke… with its confirmation, Take back, Audit and Share… are in the detail and name that
+/// resource. Share… turns the aside into the grant sheet, and closing it shows the same resource.
 struct NetworkSharedPage: View {
     let pages: NetworkPages
     /// Puts a link on the pasteboard.
@@ -924,46 +989,57 @@ struct NetworkSharedPage: View {
         let review = pages.selection.sharedReview
         let subject = pages.selection.grant == nil
             ? NetworkSharingReview.subject(review, rows: rows.map(\.id), hasLoaded: state.hasLoaded) : nil
-        ReviewDetailLayout(mode: subject.map { _ in review.mode }) {
-            page(rows, review: review)
+        // Full, when the person chose it, covers the page; otherwise the resource lies in the aside.
+        ReviewDetailLayout(mode: subject != nil && review.mode == .full ? .full : nil) {
+            page(rows, review: review, subject: subject)
         } list: {
-            NetworkSharingCompactList(place: NetworkPlace.shared, heading: "You share", count: "\(rows.count)") {
-                NetworkSharedTable(rows: rows, selected: review.selectedID, now: state.now, isBusy: state.isBusy, compact: true,
-                                   copyLink: copyLink, revealsSelected: true, open: open, share: share)
+            EmptyView()
+        } detail: { _, _ in
+            if let subject { detail(subject, rows: rows, shown: .full) }
+        }
+    }
+
+    /// The width key of the Shared aside: a resource and the grant sheet it opens share it.
+    static let asideKey = "network.shared.resource"
+
+    private func page(_ rows: [NetworkSharedRow], review: NeedsYouReviewState, subject: NetworkSharingSubject?) -> some View {
+        let state = pages.content
+        let beside = subject.flatMap { review.mode == .aside ? $0 : nil }
+        let shown = beside.flatMap { s in rows.first { $0.id == s.id } }
+        return NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "You share", count: "\(rows.count)")
+                NetworkSharedTable(rows: rows, selected: review.selectedID, now: state.now, isBusy: state.isBusy,
+                                   copyLink: copyLink, returnTo: review.returnTo, open: open, share: share)
             }
-        } detail: { shown, offersAside in
-            if let subject, let target = NetworkSharingTarget(rowID: subject.id, kind: .shared) {
-                let chrome = NetworkSharingChrome(shown: shown, mode: review.mode, offersAside: offersAside,
-                                                  close: { update { $0.closeSharing(.shared, rows: rows.map(\.id)) } },
-                                                  setMode: { mode in update { $0.setSharingMode(mode, on: .shared) } },
-                                                  copy: copy)
-                if case .listed(let id) = subject, let row = rows.first(where: { $0.id == id }) {
-                    NetworkSharedInspector(row: row, pages: pages, chrome: chrome, copy: copy)
-                } else {
-                    let phase: NeedsYouReviewPhase = if case .unlisted(_, let phase) = subject { phase } else { .missing }
-                    NetworkSharingDetail(target: target.naming(grant: grantID(of: target)), title: target.resource,
-                                         serverName: state.serverName(target.server), chrome: chrome) {
-                        NetworkSharingUnlisted(target: target.naming(grant: grantID(of: target)), phase: phase)
-                    }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: pages.selection.grant != nil || beside != nil,
+                       label: pages.selection.grant != nil ? "Share" : shown?.resource.name.multiplayerDisplay ?? "Resource") {
+                // Share… turns the aside into the grant sheet; Cancel returns to the same resource.
+                if let server = pages.selection.grant {
+                    NetworkGrantInspector(server: server, pages: pages)
+                } else if let beside {
+                    detail(beside, rows: rows, shown: .aside).fillsPageAside()
                 }
             }
         }
     }
 
-    private func page(_ rows: [NetworkSharedRow], review: NeedsYouReviewState) -> some View {
-        let state = pages.content
-        return NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "You share", count: "\(rows.count)")
-                    NetworkSharedTable(rows: rows, selected: review.selectedID, now: state.now, isBusy: state.isBusy,
-                                       copyLink: copyLink, returnTo: review.returnTo, open: open, share: share)
-                }
-            } inspector: {
-                if let server = pages.selection.grant {
-                    NetworkGrantInspector(server: server, pages: pages)
-                } else {
-                    NetworkInspectorNote(text: "Choose a resource to see who can use it, for how long, and who holds control.")
+    /// The open resource, beside the page or Full. The aside fits at every width, so Beside is always offered.
+    @ViewBuilder private func detail(_ subject: NetworkSharingSubject, rows: [NetworkSharedRow], shown: NeedsYouReviewMode) -> some View {
+        let state = pages.content, review = pages.selection.sharedReview
+        if let target = NetworkSharingTarget(rowID: subject.id, kind: .shared) {
+            let chrome = NetworkSharingChrome(shown: shown, mode: review.mode, offersAside: true,
+                                              close: { update { $0.closeSharing(.shared, rows: rows.map(\.id)) } },
+                                              setMode: { mode in update { $0.setSharingMode(mode, on: .shared) } },
+                                              copy: copy)
+            if case .listed(let id) = subject, let row = rows.first(where: { $0.id == id }) {
+                NetworkSharedInspector(row: row, pages: pages, chrome: chrome, copy: copy)
+            } else {
+                let phase: NeedsYouReviewPhase = if case .unlisted(_, let phase) = subject { phase } else { .missing }
+                NetworkSharingDetail(target: target.naming(grant: grantID(of: target)), title: target.resource,
+                                     serverName: state.serverName(target.server), chrome: chrome) {
+                    NetworkSharingUnlisted(target: target.naming(grant: grantID(of: target)), phase: phase)
                 }
             }
         }
@@ -996,5 +1072,15 @@ struct NetworkSharedPage: View {
         change(&next)
         guard next != pages.selection else { return }
         pages.actions.select(next)
+    }
+}
+
+fileprivate extension View {
+    /// A detail that scrolls on its own and keeps its actions at its foot (`NetworkSharingDetail`,
+    /// `NeedsYouReview`), drawn in a page aside. It takes the aside's whole height and, past the
+    /// aside's padding, its whole width, so the aside's own scroll view has nothing to scroll and
+    /// the detail's footer stays in view.
+    func fillsPageAside() -> some View {
+        containerRelativeFrame(.vertical).padding(-Space.m)
     }
 }

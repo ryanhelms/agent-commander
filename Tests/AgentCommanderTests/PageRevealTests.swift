@@ -3,10 +3,11 @@ import SwiftUI
 import Testing
 @testable import AgentCommander
 
-// A confirmation or a sheet that opens below the fold is scrolled into view by its page. The
-// first three tests host a page in a window that is never shown, with the bands' sideways scroll
-// on as it is in the live window, open something under the fold and read where the page's own
-// scroll view ends up. The last checks the offsets themselves.
+// A confirmation that opens below the fold on the page is scrolled into view by its page. A sheet
+// or a confirmation in a page aside is not: the aside scrolls on its own and the page keeps its
+// place. The first three tests host a page in a window that is never shown, with the bands'
+// sideways scroll on as it is in the live window, open something and read the page's and the
+// aside's scroll views. The last checks the offsets themselves.
 
 @MainActor @Suite struct PageRevealTests {
     /// Shorter than the default window, so the sample pages reach under the fold as the fixture's do at 1280 x 800.
@@ -69,28 +70,108 @@ import Testing
         #expect(offset > 0)
     }
 
-    @Test func theRevokeConfirmationIsScrolledIntoView() async throws {
+    /// A hosted page's scroll views: the page's own column (the widest whose content is taller
+    /// than it) and the aside's (at the window's trailing edge, at an aside's width, most of the
+    /// window's height). Frames are in the host's coordinates.
+    struct Scrolls {
+        let page: NSScrollView?
+        let aside: NSScrollView?
+    }
+
+    static func frame(_ scroll: NSScrollView, in host: NSView) -> CGRect { scroll.convert(scroll.bounds, to: host) }
+
+    static func scrolls(in host: NSView) -> Scrolls {
+        let all = scrollViews(in: host)
+        let page = all.filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height }
+            .max { $0.frame.width < $1.frame.width }
+        let aside = all.filter { scroll in
+            let rect = frame(scroll, in: host)
+            return scroll !== page
+                && rect.width >= PageAsideWidth.minimum - 1
+                && rect.width <= host.bounds.width - PageAsideWidth.pageReveal + 1
+                && abs(rect.maxX - host.bounds.maxX) < 2
+                && rect.height > host.bounds.height / 2
+        }.max { $0.frame.height < $1.frame.height }
+        return Scrolls(page: page, aside: aside)
+    }
+
+    /// Hosts the page, lays it out, and hands the host to `body`.
+    static func hosting(_ view: some View, height: CGFloat = window.height,
+                        _ body: (NSView) async throws -> Void) async throws {
+        _ = NSApplication.shared
+        let root = view.frame(width: window.width, height: height)
+            .environment(\.theme, .console)
+            .environment(\.reduceTransparencyOverride, true)
+            .environment(\.networkPageScrollsSideways, true)
+        let host = NSHostingView(rootView: root)
+        let panel = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: window.width, height: height),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.contentView = host
+        defer { panel.contentView = nil }
+        try await settle(host)
+        try await body(host)
+    }
+
+    /// Lets the hosted page lay out and finish its animations.
+    static func settle(_ host: NSView) async throws {
+        for _ in 0..<8 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(120))
+        }
+    }
+
+    @Test func theRevokeConfirmationStaysInTheSharedAsidesOwnScroll() async throws {
         let state = ShellPreviewState(selection: NetworkPlace.shared)
         let shared = state.network.pages(go: { _ in }).content.sharedRows.first { !$0.grants.isEmpty }
         let row = try #require(shared)
-        state.network.selection.shared = row.id
         let grant = try #require(row.grants.last)
-        // The resource opens in its detail beside the table, and the detail scrolls to the confirm.
-        let offset = try await Self.scrolled(NetworkRenderTests.shell(.networkShared, state: state), height: 340, inDetail: true) {
+        try await Self.hosting(NetworkRenderTests.shell(.networkShared, state: state), height: 340) { host in
+            state.network.selection.shared = row.id
+            try await Self.settle(host)
+            let opened = Self.scrolls(in: host)
+            let aside = try #require(opened.aside, "the resource opens in its own scroll view at the trailing edge")
+            let page = try #require(opened.page)
+            #expect(page.contentView.bounds.origin.y == 0, "opening the aside leaves the page where it was")
+            #expect(Self.frame(aside, in: host).width < Self.frame(page, in: host).width, "the page keeps its width under the aside")
+
             state.network.selection.revoking = "\(row.server)/\(grant.id)"
+            try await Self.settle(host)
+            let confirming = Self.scrolls(in: host)
+            let same = try #require(confirming.aside)
+            #expect(same === aside, "the confirm is drawn in the same aside")
+            // The open resource scrolls to the confirm below its fold: the aside's own scroll view,
+            // or the detail's inside it when the detail fills the aside and keeps its footer.
+            let asideFrame = Self.frame(same, in: host).insetBy(dx: -1, dy: -1)
+            let inAside = Self.scrollViews(in: host).filter { asideFrame.contains(Self.frame($0, in: host)) }
+            #expect(inAside.contains { $0.contentView.bounds.origin.y > 0 }, "the aside scrolls to the confirm")
+            #expect(confirming.page === page)
+            #expect(page.contentView.bounds.origin.y == 0, "the page under the aside doesn't scroll to the confirm")
         }
-        #expect(offset > 0)
     }
 
-    @Test func theGrantSheetIsScrolledIntoView() async throws {
+    @Test func theGrantSheetOpensInTheApprovalsAsideWithoutMovingThePage() async throws {
         let state = ShellPreviewState(selection: NetworkPlace.approvals)
         let pages = state.network.pages(go: { _ in })
         let incoming = pages.content.accessRows.first { $0.isIncoming }
         let row = try #require(incoming)
-        let offset = try await Self.scrolled(NetworkRenderTests.shell(.networkApprovals, state: state)) {
+        try await Self.hosting(NetworkRenderTests.shell(.networkApprovals, state: state)) { host in
+            // The fixture opens its first approval in the aside; the grant sheet takes its place.
+            let before = Self.scrolls(in: host)
+            let approval = before.aside?.documentView?.frame.height
+            let page = try #require(before.page)
+            let pageFrame = Self.frame(page, in: host)
             pages.actions.reviewAccess(row.request, row.server)
+            try await Self.settle(host)
+            let opened = Self.scrolls(in: host)
+            let aside = try #require(opened.aside, "the grant sheet opens in its own scroll view at the trailing edge")
+            #expect(opened.page === page, "the page's own scroll view is kept")
+            #expect(page.contentView.bounds.origin.y == 0, "the page isn't scrolled to the sheet")
+            #expect(Self.frame(page, in: host) == pageFrame, "the page keeps its frame under the aside")
+            #expect(Self.frame(aside, in: host).minX > pageFrame.minX, "the aside lies over the page's trailing part")
+            let sheet = aside.documentView?.frame.height ?? 0
+            #expect(sheet > 0, "the sheet is drawn in the aside")
+            if let approval { #expect(sheet != approval, "the grant sheet replaces the approval in the aside") }
         }
-        #expect(offset > 0)
     }
 
     @Test func thePageMovesTheLeastThatShowsTheView() {
