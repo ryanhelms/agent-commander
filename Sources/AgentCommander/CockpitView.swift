@@ -1131,9 +1131,12 @@ struct CockpitScreen: View {
         let network = shell.network, answers = shell.actions.answers
         let work: @MainActor () async -> NetworkActionResult
         switch (item.kind, decision) {
-        case (.networkApproval, .approved), (.networkApproval, .denied):
+        case (.networkApproval, .approved), (.networkApproval, .denied),
+             (.networkApproval, .startRequested), (.networkApproval, .declined):
+            // A workspace hand-off's Start and Decline take the same approve and deny calls, for this row alone.
             guard let approval = network.approvals.first(where: { LiveShell.id($0) == id }) else { return }
-            work = { await answers.decide(approval.item, approval.server, decision == .approved) }
+            let approve = decision == .approved || decision == .startRequested
+            work = { await answers.decide(approval.item, approval.server, approve) }
         case (.accessRequest, .declined):
             guard let request = network.access.first(where: { LiveShell.id($0) == id }) else { return }
             work = { await answers.removeAccess(request.item, request.server, true) }

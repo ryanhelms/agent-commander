@@ -26,6 +26,12 @@ struct MultiplayerDecisionRow: View {
     var acceptTitle = "Approve"
     /// How the request came out, while its answered row is still listed. Nil while it waits.
     var outcome: MultiplayerAnswer? = nil
+    /// The outcome's word when the request names it its own way: "Start requested" for a
+    /// workspace hand-off. Nil uses the answer's own word.
+    var outcomeTitle: String? = nil
+    /// The subject VoiceOver gives each answer and the outcome, when the title alone is not unique.
+    /// Nil uses the title.
+    var spokenTitle: String? = nil
     let isBusy: Bool
     /// Where the text goes, for the tooltip and VoiceOver.
     var openHint = "Opens the full request"
@@ -58,17 +64,17 @@ struct MultiplayerDecisionRow: View {
             .accessibilityLabel("\(title). \(detail)")
             .accessibilityHint(outcome == nil ? openHint : "")
             if let outcome {
-                MultiplayerRowOutcome(answer: outcome)
-                    .accessibilityLabel("\(outcome.title): \(title)")
+                MultiplayerRowOutcome(answer: outcome, title: outcomeTitle)
+                    .accessibilityLabel("\(outcomeTitle ?? outcome.title): \(spokenTitle ?? title)")
             } else {
                 Button(declineTitle, action: onDecline)
                     .buttonStyle(MultiplayerTrayButtonStyle())
                     .disabled(isBusy)
-                    .accessibilityLabel("\(declineTitle): \(title)")
+                    .accessibilityLabel("\(declineTitle): \(spokenTitle ?? title)")
                 Button(acceptTitle, action: onAccept)
                     .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                     .disabled(isBusy)
-                    .accessibilityLabel("\(acceptTitle): \(title)")
+                    .accessibilityLabel("\(acceptTitle): \(spokenTitle ?? title)")
             }
         }
         .frame(minHeight: 30)
@@ -81,10 +87,12 @@ struct MultiplayerDecisionRow: View {
 /// and leaves with its row.
 struct MultiplayerRowOutcome: View {
     let answer: MultiplayerAnswer
+    /// The word in place of the answer's own, such as "Start requested".
+    var title: String? = nil
     @Environment(\.theme) private var theme
 
     var body: some View {
-        MultiplayerStateLabel(lamp: answer == .approved ? .on : .off, text: answer.title,
+        MultiplayerStateLabel(lamp: answer == .approved ? .on : .off, text: title ?? answer.title,
                               tone: answer == .approved ? .working : .neutral)
             .frame(minHeight: theme.space.controlHeight)
             .transition(.opacity)
@@ -835,7 +843,9 @@ struct MultiplayerApprovalPage: View {
                 if let expires = approval.expires {
                     row("Answer by") { Text(MultiplayerTime.display(expires, now: now)).font(MultiplayerTheme.data.monospacedDigit()) }
                 }
-                Text("It runs on this Mac with your provider account. \(approval.peer.isEmpty ? "Your friend" : approval.peer.multiplayerDisplay) sees the result, not your files. Unanswered requests expire by themselves.")
+                Text(approval.workspaceHandoff
+                     ? "Start asks for this hand-off to be scheduled. It runs on this Mac when its turn comes, not necessarily now. Decline settles it, and it won’t run."
+                     : "It runs on this Mac with your provider account. \(approval.peer.isEmpty ? "Your friend" : approval.peer.multiplayerDisplay) sees the result, not your files. Unanswered requests expire by themselves.")
                     .font(MultiplayerTheme.sub)
                     .foregroundStyle(.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)

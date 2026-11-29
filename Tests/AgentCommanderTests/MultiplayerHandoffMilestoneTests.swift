@@ -30,6 +30,15 @@ import Testing
         }
     }
 
+    @Test func aDeclinedHandOffKeepsDeliveredAndSaysTheOwnerDeclined() throws {
+        for fields in [#""state":"declined","#, #""state":"failed","value":{"failure":"workspace_handoff_declined"},"#] {
+            let progress = MultiplayerHandoffProgress(row: try Self.row(fields + Self.delivered))
+            #expect(progress.title == "Declined" && progress.isSettled)
+            #expect(progress.problem == "The owner declined this hand-off, so it was not started.")
+            #expect(Self.outcomes(progress).first == "reached")
+        }
+    }
+
     @Test func anOlderCompletedHandOffIsNeverVerified() throws {
         // What a device without milestones sends: a finished run and no timestamps.
         let row = try Self.row(#""state":"done","value":{"run":"run-1","state":"done"}"#)

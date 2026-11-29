@@ -94,6 +94,39 @@ struct NetworkApprovalHarnessPage: View {
         #expect(NetworkApprovalReview.item(Self.row(isRunning: true), pressed: .approved).decision == nil)
     }
 
+    /// A queued workspace hand-off (#250) reads Decline and Start in the review, its outcome in its
+    /// own words, and its answers take the same approve and deny calls as any other approval.
+    @Test func aWorkspaceHandoffReadsStartAndDeclineInTheReview() {
+        let plain = Self.row()
+        let handoff = NetworkApprovalRow(server: Self.studio, serverName: "studio",
+                                         approval: MultiplayerApproval(id: "ap-2", peer: "mira", resource: "res-relay",
+                                                                       action: MultiplayerSharePolicy.handoff,
+                                                                       summary: "Fix the reconnect test", workspaceHandoff: true),
+                                         resourceName: "relay", waiting: 40, expiresIn: 600, result: nil, isRunning: false, answer: nil)
+        #expect(NetworkApprovalReview.item(plain).verbs == [.deny, .approve])
+        #expect(NetworkApprovalReview.item(handoff).verbs == [.decline, .start])
+
+        var started = handoff
+        started.answer = .approved
+        #expect(NetworkApprovalReview.item(started).decision == .startRequested)
+        var declined = handoff
+        declined.answer = .denied
+        #expect(NetworkApprovalReview.item(declined).decision == .declined)
+        #expect(NetworkApprovalReview.decision(.denied) == .denied)
+
+        // Only the row's own answers are sent, and each as the same approve or deny call.
+        #expect(NetworkApprovalReview.approves(.startRequested, handoff: true) == true)
+        #expect(NetworkApprovalReview.approves(.declined, handoff: true) == false)
+        #expect(NetworkApprovalReview.approves(.approved, handoff: true) == nil)
+        #expect(NetworkApprovalReview.approves(.approved, handoff: false) == true)
+        #expect(NetworkApprovalReview.approves(.denied, handoff: false) == false)
+        #expect(NetworkApprovalReview.approves(.startRequested, handoff: false) == nil)
+
+        // The Start fact takes the Grant fact's place.
+        let detail = NetworkApprovalReview.detail(handoff, in: NetworkSample.content)
+        #expect(detail.scope.map(\.label) == ["Resource", "Action", "Start"])
+    }
+
     @Test func theDetailNamesTheRequestTheResourceAndTheGrantItRunsUnder() throws {
         let content = NetworkSample.content
         let row = try #require(content.approvalRows.first { $0.approval.id == "ap-2" })

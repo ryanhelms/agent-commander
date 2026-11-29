@@ -383,7 +383,9 @@ struct NetworkApprovalTable: View {
                         Color.clear.frame(width: Self.verbs, height: 1)
                         // An answer on its way and the held outcome take the cue's place.
                         if row.isRunning || row.answer != nil || row.result?.isDone == true {
-                            NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer, verbs: [])
+                            // A hand-off's outcome reads in its own words (#250).
+                            NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer,
+                                            answerTitle: row.answer.map(row.approval.outcomeTitle), verbs: [])
                         } else {
                             NeedsYouReviewCue()
                         }
@@ -395,8 +397,10 @@ struct NetworkApprovalTable: View {
             }
             .buttonStyle(ShellRowButtonStyle(isSelected: key == selected))
             .modifier(ReviewRowOpening(id: key,
-                                       spoken: "\(row.approval.headline), \(row.resourceName) on \(row.serverName)"
-                                        + NetworkSpoken.suffix(row.answer?.title ?? NetworkSpoken.clock(waiting: row.waiting, expiresIn: row.expiresIn)),
+                                       // A hand-off names its own summary, so same-headline rows stay distinct (#250).
+                                       spoken: "\(row.approval.spokenSubject), \(row.resourceName) on \(row.serverName)"
+                                        + NetworkSpoken.suffix(row.answer.map(row.approval.outcomeTitle)
+                                                               ?? NetworkSpoken.clock(waiting: row.waiting, expiresIn: row.expiresIn)),
                                        identifier: "network-approval-\(row.id)", isSelected: key == selected,
                                        help: "Review this request and the grant it runs under",
                                        copyTitle: "Copy Link to Approval", focus: focus, open: { open(row) },
@@ -632,11 +636,13 @@ struct NetworkApprovalsPage: View {
         case .choose(let verb):
             // The approval is read again from the list as it stands. One that is answered, has an
             // answer on its way, has lapsed or is no longer listed is not sent; the review says which.
-            guard let decision = verb.decision, decision == .approved || decision == .denied,
+            // A workspace hand-off's Start and Decline take the same approve and deny calls (#250).
+            guard let decision = verb.decision,
                   let row = pages.content.approvalRows.first(where: { NetworkApprovalReview.id($0) == subject.id }),
+                  let approve = NetworkApprovalReview.approves(decision, handoff: row.approval.workspaceHandoff),
                   NetworkApprovalReview.canAnswer(row) else { return }
             pressed[subject.id] = decision
-            actions.decide(row.approval, row.server, decision == .approved)
+            actions.decide(row.approval, row.server, approve)
         case .answer:
             // A network approval takes no written answer.
             break

@@ -123,11 +123,10 @@ extension MultiplayerModel {
     func decide(_ approval: MultiplayerApproval, on server: String, approve: Bool) async -> MultiplayerActionResult {
         if let answer = share.answer(for: approval, on: server) {
             return .failed(id: approval.id, server: server,
-                           reason: MultiplayerSentence.join(approve ? "Couldn’t approve the request." : "Couldn’t deny the request.",
-                                                            "It was already \(answer.title.lowercased())."))
+                           reason: MultiplayerSentence.join(approval.answerFailure(approve),
+                                                            "It was already \(approval.outcomeTitle(answer).lowercased())."))
         }
-        return await result(id: approval.id, server: server,
-                     failing: approve ? "Couldn’t approve the request." : "Couldn’t deny the request.") {
+        return await result(id: approval.id, server: server, failing: approval.answerFailure(approve)) {
             share.decide(approval, on: server, approve: approve, report: $0)
         }
     }

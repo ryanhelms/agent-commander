@@ -5,7 +5,7 @@ import SwiftUI
 // An approval opens where it is listed, beside the table or as a full view, in the review Needs
 // you draws for a network approval (`NeedsYouReview`). The values here turn the page's own rows
 // into what that review reads, and name the approval's link. None of them answers an approval:
-// Approve and Deny go through the page's `decide` action, the one the network's answers already
+// Approve and Deny (Start and Decline for a queued workspace hand-off) go through the page's `decide` action, the one the network's answers already
 // take (`NetworkAnswerQueue`).
 //
 //   NetworkApprovalReview              the approval's key, link, inbox row, full request and answer gate
@@ -79,11 +79,23 @@ enum NetworkApprovalReview {
 
     // MARK: Rows as the review reads them
 
-    static func decision(_ answer: MultiplayerAnswer) -> NeedsYouDecision {
+    /// The network's word on an answered row, as the review's outcome. A workspace hand-off's yes
+    /// is a start asked for, and its no settles it as declined (as `LiveShell` reads it).
+    static func decision(_ answer: MultiplayerAnswer, handoff: Bool = false) -> NeedsYouDecision {
         switch answer {
-        case .approved: .approved
-        case .denied: .denied
+        case .approved: handoff ? .startRequested : .approved
+        case .denied: handoff ? .declined : .denied
         case .declined, .withdrawn: .declined
+        }
+    }
+
+    /// The call a pressed answer makes: true approves, false denies. A workspace hand-off takes
+    /// Start and Decline; every other approval takes Approve and Deny. Nil for any other verb.
+    static func approves(_ decision: NeedsYouDecision, handoff: Bool) -> Bool? {
+        switch decision {
+        case .startRequested where handoff, .approved where !handoff: true
+        case .declined where handoff, .denied where !handoff: false
+        default: nil
         }
     }
 
@@ -99,7 +111,10 @@ enum NetworkApprovalReview {
         var item = NeedsYouItem(id: id(row), kind: .networkApproval,
                                 origin: .friend(handle: row.who, server: row.serverName, serverID: row.server),
                                 title: approval.headline, detail: detail, waiting: row.waiting, expiresIn: row.expiresIn)
-        item.decision = row.answer.map(decision) ?? (row.result?.isDone == true ? pressed : nil)
+        // A queued workspace hand-off is started or declined, one item at a time.
+        if approval.workspaceHandoff { item.answers = [.decline, .start] }
+        item.decision = row.answer.map { decision($0, handoff: approval.workspaceHandoff) }
+            ?? (row.result?.isDone == true ? pressed : nil)
         item.failure = item.decision == nil ? row.result?.reason : nil
         return item
     }
@@ -124,7 +139,9 @@ enum NetworkApprovalReview {
                                          NeedsYouFact(label: "Request ID", value: approval.id, isData: true)],
                               scope: [NeedsYouFact(label: "Resource", value: "\(row.resourceName) on \(row.serverName)"),
                                       NeedsYouFact(label: "Action", value: MultiplayerCapability.title(approval.action)),
-                                      NeedsYouFact(label: "Grant", value: grantLine)],
+                                      approval.workspaceHandoff
+                                          ? NeedsYouFact(label: "Start", value: "Asks for this hand-off to be scheduled. It runs when its turn comes, not necessarily now.")
+                                          : NeedsYouFact(label: "Grant", value: grantLine)],
                               sourceTitle: "Open audit")
     }
 

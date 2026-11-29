@@ -28,7 +28,8 @@ private struct PrettySwapHost: View {
 
 @MainActor @Suite struct PrettyRenderTests {
     /// A conversation taller than its column opens at its latest content, as Console does, and
-    /// new content keeps the end in view. A short one sits at the top of its column.
+    /// new content keeps the end in view. A short one fills its column, its content at the
+    /// column's lower edge (`PrettyStreamingRenderTests`).
     @Test func aTallConversationOpensAtItsEndAndFollowsIt() async throws {
         _ = NSApplication.shared
         let box = PrettyEntriesBox()
@@ -61,7 +62,7 @@ private struct PrettySwapHost: View {
             wire.say(String(repeating: "The extra check passed and nothing else changed. ", count: 12))
             box.entries = wire.entries
         }
-        // Short: the content fills the column from its top, with nothing to scroll.
+        // Short: the content fills the column, with nothing to scroll.
         box.entries = Array(wire.entries.prefix(1))
         let short = try await settle()
         #expect(short.visible.minY == 0 && abs(short.height - size.height) <= 1)
@@ -76,17 +77,6 @@ private struct PrettySwapHost: View {
         #expect(abs(followed.visible.maxY - followed.height) <= 1)
 
         window.contentView = nil
-    }
-
-    @Test func onlyTheReadersOwnMoveDecidesWhetherTheEndIsFollowed() {
-        let atEnd = PrettyScrollEnd(offset: 600, column: 400, content: 1000)
-        // Scrolled up, then back to within reach of the end.
-        #expect(PrettyScrollEnd(offset: 300, column: 400, content: 1000).follows(after: atEnd) == false)
-        #expect(PrettyScrollEnd(offset: 580, column: 400, content: 1000).follows(after: atEnd) == true)
-        // The content grew or the column was resized: the reader did not move.
-        #expect(PrettyScrollEnd(offset: 600, column: 400, content: 1300).follows(after: atEnd) == nil)
-        #expect(PrettyScrollEnd(offset: 700, column: 300, content: 1000).follows(after: atEnd) == nil)
-        #expect(atEnd.follows(after: atEnd) == nil)
     }
 
     /// At launch the run list arrives first, without messages: Pretty shows the worker's

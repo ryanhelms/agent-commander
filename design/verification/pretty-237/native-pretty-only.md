@@ -25,3 +25,11 @@ The Watch QA window opened the fixture agent through a cold Directory link. We o
 ## Older recorded output
 
 The Recorded History QA window reopened the same completed test run that was visible in the primary `develop` cockpit before the Pretty-only reload. The original transcript contained `SCROLL-QA-001` through `SCROLL-QA-150`. The reopened Pretty transcript exposed all 150 numbered lines in order through accessibility. It offered no Display mode selector.
+
+## Integration with develop b1d44ce
+
+The Integration QA window showed Pretty on the coordinator and worker wall. The unbound sample worker showed Unformatted output inside Pretty. Neither the title bars nor the toolbar exposed a transcript view selector. Close and Escape both returned accessibility keyboard focus to the coordinator in the assignment fixture.
+
+The Handoff QA window opened a synthetic queued workspace hand-off by its exact Network approval link. The review offered Start and Decline. Start changed that approval to Start requested and left the other two approvals waiting. This exercised the integrated native review against fixture data.
+
+Both QA windows used separate bundle identities. The primary app and system settings were left alone.
