@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/theme.schema.json",
+  "title": "themes entry",
+  "description": "One entry of contributes[\"themes\"].",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "file"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "file": {
+      "$ref": "common.schema.json#/$defs/packagePath",
+      "description": "A token file matching theme-tokens.schema.json."
+    }
+  }
+}

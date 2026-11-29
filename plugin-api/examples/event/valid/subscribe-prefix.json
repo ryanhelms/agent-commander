@@ -1,0 +1,4 @@
+{
+  "topic": "run.*",
+  "direction": "subscribe"
+}

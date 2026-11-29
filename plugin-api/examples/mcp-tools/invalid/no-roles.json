@@ -1,0 +1,8 @@
+{
+  "tools": [
+    {
+      "name": "commander_delegate",
+      "case": "delegate"
+    }
+  ]
+}

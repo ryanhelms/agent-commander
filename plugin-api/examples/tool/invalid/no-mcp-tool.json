@@ -1,0 +1,5 @@
+{
+  "id": "acme.jira.get_issue",
+  "version": 1,
+  "action": "read"
+}

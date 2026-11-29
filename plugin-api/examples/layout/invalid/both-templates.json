@@ -1,0 +1,7 @@
+{
+  "id": "acme.compact",
+  "title": "Compact rail",
+  "template": "mode-rail",
+  "density": "compact",
+  "template_file": "a.json"
+}

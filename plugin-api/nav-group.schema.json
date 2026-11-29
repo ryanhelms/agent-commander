@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/nav-group.schema.json",
+  "title": "nav.groups entry",
+  "description": "One entry of contributes[\"nav.groups\"].",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "mode"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "mode": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "collapsible": {
+      "type": "boolean"
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

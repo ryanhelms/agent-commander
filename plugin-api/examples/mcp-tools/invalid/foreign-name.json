@@ -1,0 +1,12 @@
+{
+  "tools": [
+    {
+      "name": "delegate",
+      "case": "delegate",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    }
+  ]
+}

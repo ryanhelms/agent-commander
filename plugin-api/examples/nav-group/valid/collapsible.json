@@ -1,0 +1,7 @@
+{
+  "id": "acme.jira.boards",
+  "title": "Boards",
+  "mode": "plugins",
+  "collapsible": true,
+  "order": 2
+}

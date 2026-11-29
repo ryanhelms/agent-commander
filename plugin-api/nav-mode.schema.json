@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/nav-mode.schema.json",
+  "title": "nav.modes entry",
+  "description": "One entry of contributes[\"nav.modes\"].",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "symbol"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "SF Symbol name."
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Position on the rail. System plugins only, so their \u2318-numbers never move."
+    },
+    "trailing": {
+      "type": "boolean",
+      "description": "Pinned to the foot of the rail."
+    }
+  }
+}

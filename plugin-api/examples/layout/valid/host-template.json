@@ -1,0 +1,6 @@
+{
+  "id": "acme.compact",
+  "title": "Compact rail",
+  "template": "mode-rail",
+  "density": "compact"
+}

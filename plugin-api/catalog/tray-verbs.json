@@ -1,0 +1,514 @@
+{
+  "verbs": [
+    {
+      "verb": "status",
+      "case": "status",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "login",
+      "case": "login",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "logout",
+      "case": "logout",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "profile",
+      "case": "profile",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "search",
+      "case": "search",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "request",
+      "case": "request",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "accept",
+      "case": "accept",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "grant",
+      "case": "grant",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "revoke",
+      "case": "revoke",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "decline",
+      "case": "decline",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "resource-add",
+      "case": "resourceAdd",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "resource-update",
+      "case": "resourceUpdate",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "repo-credential",
+      "case": "repoCredential",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "servers",
+      "case": "servers",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-probe",
+      "case": "serverProbe",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-add",
+      "case": "serverAdd",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-update",
+      "case": "serverUpdate",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-remove",
+      "case": "serverRemove",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-trust",
+      "case": "serverTrust",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "tailnet-status",
+      "case": "tailnetStatus",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "tailnet-join",
+      "case": "tailnetJoin",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "tailnet-relays",
+      "case": "tailnetRelays",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "relay-discover",
+      "case": "relayDiscover",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "relay-discover-seen",
+      "case": "relayDiscoverSeen",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "relay-join",
+      "case": "relayJoin",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "membership-request",
+      "case": "membershipRequest",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "membership-request-status",
+      "case": "membershipRequestStatus",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "admin-requests",
+      "case": "adminRequests",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "admin-request-decide",
+      "case": "adminRequestDecide",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "presence",
+      "case": "presence",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "contacts",
+      "case": "contacts",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "activity",
+      "case": "activity",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "avatar",
+      "case": "avatar",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "membership",
+      "case": "membership",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "join",
+      "case": "join",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "me",
+      "case": "me",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "activity-seen",
+      "case": "activitySeen",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "membership-set",
+      "case": "membershipSet",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "invite-create",
+      "case": "inviteCreate",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "approvals",
+      "case": "approvals",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "approve",
+      "case": "approve",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "deny",
+      "case": "deny",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "audit",
+      "case": "audit",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "send",
+      "case": "send",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "sent",
+      "case": "sent",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "handoffs",
+      "case": "handoffs",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "thread",
+      "case": "thread",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "comment",
+      "case": "comment",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "relay",
+      "case": "relay",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "apply-artifact",
+      "case": "applyArtifact",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "threads",
+      "case": "threads",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "watch",
+      "case": "watch",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "handover",
+      "case": "handover",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "handback",
+      "case": "handback",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "handovers",
+      "case": "handovers",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "fanout",
+      "case": "fanout",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "review-post",
+      "case": "reviewPost",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "queue",
+      "case": "queue",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "queue-add",
+      "case": "queueAdd",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "queue-merge",
+      "case": "queueMerge",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "queue-remove",
+      "case": "queueRemove",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "workspace-prs",
+      "case": "workspacePRs",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "knowledge-share",
+      "case": "knowledgeShare",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "knowledge-install",
+      "case": "knowledgeInstall",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "admin-members",
+      "case": "adminMembers",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "workspace-combined",
+      "case": "workspaceCombined",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "workspace-edit",
+      "case": "workspaceEdit",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "workspace-leave",
+      "case": "workspaceLeave",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-enable",
+      "case": "remoteEnable",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-disable",
+      "case": "remoteDisable",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-devices",
+      "case": "remoteDevices",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-revoke",
+      "case": "remoteRevoke",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-rename",
+      "case": "remoteRename",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "claim",
+      "case": "claim",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "diagnostics",
+      "case": "diagnostics",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "group-add",
+      "case": "groupAdd",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "group-create",
+      "case": "groupCreate",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "group-delete",
+      "case": "groupDelete",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "group-remove",
+      "case": "groupRemove",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "groups",
+      "case": "groups",
+      "app": false,
+      "read_only": true
+    },
+    {
+      "verb": "knowledge",
+      "case": "knowledge",
+      "app": false,
+      "read_only": true
+    },
+    {
+      "verb": "release",
+      "case": "release",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "unfriend",
+      "case": "unfriend",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "workspace-create",
+      "case": "workspaceCreate",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "workspaces",
+      "case": "workspaces",
+      "app": false,
+      "read_only": true
+    }
+  ]
+}

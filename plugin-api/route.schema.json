@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/route.schema.json",
+  "title": "routes entry",
+  "description": "One entry of contributes[\"routes\"].",
+  "type": "object",
+  "required": [
+    "path",
+    "method",
+    "auth"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "path": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(/([A-Za-z0-9_.-]+|\\{[a-z_]+\\}))+$",
+      "description": "Relative to /v1/plugins/{id}.",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      }
+    },
+    "method": {
+      "enum": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "auth": {
+      "enum": [
+        "owner",
+        "worker",
+        "device",
+        "plugin"
+      ],
+      "description": "Declared, never inferred from headers."
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/description"
+    },
+    "request_schema": {
+      "type": "object"
+    },
+    "response_schema": {
+      "type": "object"
+    }
+  }
+}

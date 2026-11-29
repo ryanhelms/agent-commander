@@ -1,0 +1,9 @@
+{
+  "id": "acme.jira.issues",
+  "title": "Issues",
+  "mark": {
+    "symbol": "a",
+    "letter": "A"
+  },
+  "page": "acme.jira.issues_page"
+}

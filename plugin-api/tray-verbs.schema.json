@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/tray-verbs.schema.json",
+  "title": "Multiplayer tray verbs",
+  "description": "Every verb `commander-network tray <verb>` serves (multiplayer/internal/device).",
+  "type": "object",
+  "required": [
+    "verbs"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "verbs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "verb",
+          "case",
+          "app",
+          "read_only"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "verb": {
+            "type": "string",
+            "pattern": "^[a-z]+(-[a-z]+)*$"
+          },
+          "case": {
+            "type": "string",
+            "pattern": "^[a-z][A-Za-z]*$",
+            "description": "The generated enum case."
+          },
+          "app": {
+            "type": "boolean",
+            "description": "The app sends it, so it is in the generated Swift enum."
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Does not mark the server as used (readOnlyVerbs)."
+          }
+        }
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  }
+}

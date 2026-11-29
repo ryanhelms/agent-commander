@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/layout.schema.json",
+  "title": "layouts entry",
+  "description": "One entry of contributes[\"layouts\"].",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "density"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "template": {
+      "enum": [
+        "grouped-sidebar",
+        "mode-rail",
+        "needs-you-first"
+      ],
+      "description": "One of the host's navigation templates."
+    },
+    "template_file": {
+      "$ref": "common.schema.json#/$defs/packagePath",
+      "description": "A declarative template. Its format is defined by plan item 3.6."
+    },
+    "density": {
+      "enum": [
+        "comfortable",
+        "compact"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "template"
+      ]
+    },
+    {
+      "required": [
+        "template_file"
+      ]
+    }
+  ]
+}

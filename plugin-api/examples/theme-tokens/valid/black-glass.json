@@ -1,0 +1,260 @@
+{
+  "name": "Black glass",
+  "color": {
+    "window": "#090A0D",
+    "panel": "#14151A",
+    "well": "#0B0C10",
+    "hair": "#FFFFFF@0.11",
+    "border": "#383B44",
+    "foreground": "#F5F5F9",
+    "secondary": "#B7BAC6",
+    "focus": "#B5D6FF",
+    "working": "#A8E0C0",
+    "attention": "#F1C587",
+    "failure": "#EC9B92",
+    "selection": "#283344",
+    "onAccent": "#101825",
+    "live": "#D67B6A"
+  },
+  "contrast": {
+    "strongSecondary": "#E3E5EC",
+    "strongBorder": "#A6A8B2"
+  },
+  "material": {
+    "window": "glass",
+    "windowFill": "#15161A",
+    "canvasFill": {
+      "axis": "diagonal",
+      "stops": [
+        "#030408@0.46",
+        "#040508@0.66",
+        "#0B0B12@0.44"
+      ]
+    },
+    "opaqueCanvasFill": "window"
+  },
+  "surface": {
+    "panelFill": {
+      "axis": "diagonal",
+      "stops": [
+        "#1A1B22",
+        "#0C0D12"
+      ]
+    },
+    "panelEdge": "#FFFFFF@0.16",
+    "panelShadow": {
+      "opacity": 0.22,
+      "radius": 6,
+      "y": 3
+    },
+    "markFill": "#1C1D24",
+    "markEdge": "#FFFFFF@0.11",
+    "fieldFill": "#111218",
+    "fieldEdge": "#464957",
+    "controlFill": {
+      "axis": "vertical",
+      "stops": [
+        "#464750@0.66",
+        "#24262E@0.55"
+      ]
+    },
+    "controlEdge": "#FFFFFF@0.22",
+    "controlInk": "#EBECF4",
+    "primaryFill": {
+      "axis": "vertical",
+      "stops": [
+        "#E4EFFF",
+        "#B5D5FB",
+        "#96B8EA"
+      ]
+    },
+    "primaryEdge": "#D9EAFF",
+    "chipFill": "#1A1B22",
+    "tagFill": "#16171E",
+    "tagEdge": "#3C404E",
+    "selectedFill": {
+      "axis": "diagonal",
+      "stops": [
+        "#293344",
+        "#19212C"
+      ]
+    },
+    "selectedEdge": "#8BA3C4",
+    "unselectedFill": "#111218@0.55",
+    "unselectedEdge": "#FFFFFF@0.11",
+    "footerFill": "#17181F@0.6",
+    "headerFill": "#FFFFFF@0.03",
+    "softInk": "#D3D6E0",
+    "quietInk": "#6F7483",
+    "attentionFill": "#28251D",
+    "attentionEdge": "#665236",
+    "highlightFill": "#4A4630",
+    "highlightInk": "#F4E7B2",
+    "hitFill": "#FFFFFF@0.06",
+    "hitMarker": "#8E93A6",
+    "switchTint": "#96B8EA"
+  },
+  "style": {
+    "buttonShape": "capsule",
+    "statusMark": "dot",
+    "switchShape": "native"
+  },
+  "radius": {
+    "tile": 13,
+    "control": 9,
+    "chip": 5
+  },
+  "line": {
+    "hairline": 1,
+    "selectedMarker": 0,
+    "focusedField": 1.5
+  },
+  "type": {
+    "title": {
+      "face": "system",
+      "size": 14,
+      "weight": "semibold"
+    },
+    "name": {
+      "face": "system",
+      "size": 15,
+      "weight": "semibold"
+    },
+    "body": {
+      "face": "system",
+      "size": 14,
+      "weight": "regular"
+    },
+    "sub": {
+      "face": "system",
+      "size": 12.5,
+      "weight": "regular"
+    },
+    "heading": {
+      "face": "system",
+      "size": 10,
+      "weight": "semibold",
+      "tracking": 1.1,
+      "case": "upper"
+    },
+    "state": {
+      "face": "system",
+      "size": 12,
+      "weight": "semibold"
+    },
+    "data": {
+      "face": "system",
+      "size": 14,
+      "weight": "semibold"
+    },
+    "mono": {
+      "face": "mono",
+      "size": 12,
+      "weight": "regular"
+    },
+    "label": {
+      "face": "system",
+      "size": 12,
+      "weight": "semibold"
+    },
+    "fingerprint": {
+      "face": "mono",
+      "size": 10,
+      "weight": "regular"
+    },
+    "figure": {
+      "face": "system",
+      "size": 22,
+      "weight": "semibold"
+    }
+  },
+  "pageType": {
+    "pageTitle": {
+      "face": "system",
+      "size": 33,
+      "weight": "semibold",
+      "tracking": -1.1
+    },
+    "detailTitle": {
+      "face": "system",
+      "size": 30,
+      "weight": "semibold",
+      "tracking": -0.9
+    },
+    "sectionTitle": {
+      "face": "system",
+      "size": 22,
+      "weight": "semibold",
+      "tracking": -0.7
+    },
+    "groupTitle": {
+      "face": "system",
+      "size": 19,
+      "weight": "semibold",
+      "tracking": -0.4
+    },
+    "control": {
+      "face": "system",
+      "size": 13,
+      "weight": "semibold"
+    },
+    "meta": {
+      "face": "system",
+      "size": 12,
+      "weight": "regular"
+    }
+  },
+  "space": {
+    "sectionInset": 25,
+    "bandTop": 22,
+    "bandBottom": 22,
+    "sectionGap": 24,
+    "controlHeight": 31,
+    "controlHeightLarge": 35,
+    "fieldHeight": 40,
+    "rowIcon": 37,
+    "tabHeight": 44,
+    "chipHeightMin": 24,
+    "chipHeightMax": 24,
+    "pageInset": 36,
+    "rowHeight": 54
+  },
+  "wall": {
+    "headingType": {
+      "face": "system",
+      "size": 14,
+      "weight": "semibold"
+    },
+    "headingInk": "foreground",
+    "countType": {
+      "face": "mono",
+      "size": 10,
+      "weight": "regular"
+    },
+    "countInk": "#C4CFD0",
+    "countFill": "#FFFFFF@0.07",
+    "countEdge": "#FFFFFF@0.12",
+    "countRadius": 4,
+    "groupTitleType": {
+      "face": "system",
+      "size": 12,
+      "weight": "semibold"
+    },
+    "groupNoteType": {
+      "face": "system",
+      "size": 10.5,
+      "weight": "regular"
+    },
+    "groupFill": "#101117@0.73",
+    "groupEdge": "#FFFFFF@0.22",
+    "groupRadius": 15
+  },
+  "motion": {
+    "fast": 0.15,
+    "standard": 0.25,
+    "slow": 0.35,
+    "pulse": 1.7,
+    "travel": 0,
+    "curve": "easeInOut"
+  }
+}

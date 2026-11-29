@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/state-section.schema.json",
+  "title": "state.sections entry",
+  "description": "One entry of contributes[\"state.sections\"]. A plugin reads and writes its own sections only.",
+  "type": "object",
+  "required": [
+    "id",
+    "version",
+    "scope",
+    "schema"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/dottedId"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "scope": {
+      "enum": [
+        "device",
+        "project"
+      ]
+    },
+    "schema": {
+      "$ref": "common.schema.json#/$defs/objectSchema"
+    },
+    "migrates_from": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "uniqueItems": true,
+      "description": "Earlier versions the plugin can migrate."
+    }
+  }
+}

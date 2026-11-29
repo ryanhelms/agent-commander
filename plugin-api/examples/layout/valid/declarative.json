@@ -1,0 +1,6 @@
+{
+  "id": "acme.compact",
+  "title": "Compact rail",
+  "density": "compact",
+  "template_file": "layouts/two-rail.json"
+}

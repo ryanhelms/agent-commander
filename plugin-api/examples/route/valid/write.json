@@ -1,0 +1,8 @@
+{
+  "path": "/sync",
+  "method": "POST",
+  "auth": "owner",
+  "request_schema": {
+    "type": "object"
+  }
+}

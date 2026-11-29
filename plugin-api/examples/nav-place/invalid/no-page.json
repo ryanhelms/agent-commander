@@ -1,0 +1,7 @@
+{
+  "id": "acme.jira.issues",
+  "title": "Issues",
+  "mark": {
+    "symbol": "ticket"
+  }
+}

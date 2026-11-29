@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/command.schema.json",
+  "title": "commands entry",
+  "description": "One entry of contributes[\"commands\"]. Shortcuts and menu positions are fields of the command.",
+  "type": "object",
+  "required": [
+    "id",
+    "title"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "key": {
+      "type": "object",
+      "required": [
+        "key",
+        "modifiers"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "command",
+              "option",
+              "control",
+              "shift"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "description": "The default shortcut."
+    },
+    "menu": {
+      "type": "object",
+      "required": [
+        "menu"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "menu": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "group": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "opens": {
+      "$ref": "common.schema.json#/$defs/localId",
+      "description": "A place the command opens. Without it the press is sent to the plugin."
+    }
+  }
+}

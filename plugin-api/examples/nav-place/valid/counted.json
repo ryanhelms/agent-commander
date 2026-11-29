@@ -1,0 +1,13 @@
+{
+  "id": "acme.jira.issues",
+  "title": "Issues",
+  "mark": {
+    "letter": "J"
+  },
+  "page": "acme.jira.issues_page",
+  "group": "acme.jira.boards",
+  "count": {
+    "source": "acme.jira.open",
+    "noun": "open"
+  }
+}

@@ -1,0 +1,46 @@
+# Plugin contract
+
+JSON Schema (draft 2020-12) for the [plugin platform](../design/PLUGIN-PLATFORM.md). Go, Swift and SDK types will be generated from these files. Nothing reads them at run time yet: the host still validates `plugin.json` with [`internal/plugins`](../internal/plugins/manifest.go).
+
+```bash
+go test ./plugin-api
+```
+
+## Files
+
+| File | Describes |
+| --- | --- |
+| `manifest.schema.json` | `plugin.json`, either version |
+| `manifest-v1.schema.json` | Schema 1, as the host reads it today |
+| `manifest-v2.schema.json` | Schema 2 |
+| `common.schema.json` | Shared definitions |
+| `nav-mode`, `nav-group`, `nav-place` | One entry of `nav.modes`, `nav.groups`, `nav.places` |
+| `page`, `theme`, `layout`, `command`, `route`, `event`, `tool`, `state-section` | One entry of `pages`, `themes`, `layouts`, `commands`, `routes`, `events`, `tools`, `state.sections` |
+| `theme-tokens.schema.json` | The token file a theme points at |
+| `mcp-tools.schema.json`, `catalog/mcp-tools.json` | The `mcpbridge` tools and the roles that get each |
+| `tray-verbs.schema.json`, `catalog/tray-verbs.json` | The verbs `commander-network tray` serves; `app` marks those the Swift enum has |
+
+## Changing the contract
+
+- Every schema has `examples/<name>/valid/` and `examples/<name>/invalid/`. The test needs at least one of each.
+- Add a tool or tray verb to its catalog in the same change as the code. The test fails otherwise.
+- Add a theme role to `theme-tokens.schema.json` in the same change as `design/system/tokens.json`.
+
+## Rules the host checks, not these schemas
+
+- A third-party contribution ID, tool ID and extension point ID starts with its plugin ID.
+- IDs are unique, and referenced places, pages, modes and data sources exist.
+- A plugin-defined contribution matches its owner's schema, and the owner is in `requires`.
+- Size limits in bytes, and that a package path stays inside the package.
+- Only system plugins use `native` pages and `order` on a mode.
+- `write` tools are refused until plan item 6.4.
+
+## Not here yet
+
+| Part | Plan item |
+| --- | --- |
+| Generated types | 0.2 |
+| Service route table | 0.5 |
+| `agentcommander/*` messages and the declarative page vocabulary | 3.1 |
+| Declarative layout template format | 3.6 |
+| Veto and plugin-to-plugin call capabilities | 6.6, 6.12 |

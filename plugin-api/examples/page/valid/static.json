@@ -1,0 +1,6 @@
+{
+  "id": "acme.jira.issues_page",
+  "title": "Issues",
+  "kind": "declarative",
+  "source": "pages/help.json"
+}
