@@ -1,6 +1,6 @@
 # Plugin contract
 
-JSON Schema (draft 2020-12) for the [plugin platform](../design/PLUGIN-PLATFORM.md). Go and Swift types are generated from these files; SDK types will be. Nothing reads them at run time yet: the host still validates `plugin.json` with [`internal/plugins`](../internal/plugins/manifest.go).
+JSON Schema (draft 2020-12) for the [plugin platform](../design/PLUGIN-PLATFORM.md). Go and Swift types are generated from these files; SDK types will be. The host validates a schema 2 `plugin.json` against `manifest-v2.schema.json`, then applies the rules below in [`internal/plugins`](../internal/plugins/schema2.go). Schema 1 keeps its Go validator.
 
 ```bash
 go test ./plugin-api

@@ -6,14 +6,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"maps"
-	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,6 +20,7 @@ import (
 
 	"agentcommander/internal/mcpbridge"
 	"agentcommander/internal/plugins"
+	pluginapi "agentcommander/plugin-api"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -49,29 +47,10 @@ func decode[T any](t *testing.T, name string) T {
 	return value
 }
 
-func parse(name string) (*jsonschema.Schema, error) {
-	raw, err := os.ReadFile(name)
-	if err != nil {
-		return nil, err
-	}
-	schema := new(jsonschema.Schema)
-	if err := json.Unmarshal(raw, schema); err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-	return schema, nil
-}
-
-// load resolves one schema. A $ref to another file is read from this directory.
+// load compiles one schema as the host does.
 func load(t *testing.T, name string) *jsonschema.Resolved {
 	t.Helper()
-	schema, err := parse(name + suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, err := schema.Resolve(&jsonschema.ResolveOptions{
-		BaseURI: schema.ID,
-		Loader:  func(uri *url.URL) (*jsonschema.Schema, error) { return parse(path.Base(uri.Path)) },
-	})
+	resolved, err := pluginapi.Schema(name)
 	if err != nil {
 		t.Fatalf("resolve %s: %v", name, err)
 	}

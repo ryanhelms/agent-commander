@@ -47,6 +47,9 @@ func Load(stateDir string) (*Host, error) {
 			host.Problems = append(host.Problems, refused)
 		}
 		record := record
+		if len(record.Tools) == 0 {
+			continue
+		}
 		sup := newSupervisor(record.launch(stateDir), func() error { return record.check(stateDir) })
 		host.supervisors = append(host.supervisors, sup)
 		for _, tool := range record.Tools {

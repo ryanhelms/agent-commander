@@ -36,7 +36,8 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 	if err != nil {
 		return Record{}, err
 	}
-	for _, t := range manifest.Contributes.Tools {
+	contributed := toolContributions(manifest)
+	for _, t := range contributed {
 		if slices.Contains(opts.Reserved, t.ID) {
 			return Record{}, fmt.Errorf("tool id %q is already registered by Commander", t.ID)
 		}
@@ -72,25 +73,38 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 	}
 	record := Record{
 		ID: manifest.ID, Version: manifest.Version, Name: manifest.Name, Description: manifest.Description,
-		Command: manifest.Command, EnvAllow: manifest.EnvAllow, SettingsSchema: manifest.SettingsSchema,
-		Digest: digest, InstalledAt: time.Now().UTC().Truncate(time.Second),
+		Digest: digest, InstalledAt: time.Now().UTC().Truncate(time.Second), Tools: []ToolRecord{},
+		API: manifest.API, Capabilities: manifest.Capabilities, Requires: manifest.Requires,
+		Contributes: manifest.Contributes, ExtensionPoints: manifest.ExtensionPoints,
 	}
-	probe := record.launch(stateDir)
-	probe.dir, probe.dataDir, probe.logPath = pkg, filepath.Join(staging, "data"), filepath.Join(staging, "probe.log")
-	if opts.environ != nil {
-		probe.environ = opts.environ
+	if hasSettings(manifest.SettingsSchema) {
+		record.SettingsSchema = manifest.SettingsSchema
 	}
-	if !strings.ContainsRune(manifest.Command[0], '/') {
-		if program, err := probe.program(); err == nil {
-			record.Program = program
+	for _, file := range packageFiles(manifest) {
+		if info, err := os.Stat(filepath.Join(pkg, filepath.FromSlash(file))); err != nil || !info.Mode().IsRegular() {
+			return Record{}, fmt.Errorf("%s names %s, which is not a file in the package", ManifestName, file)
 		}
 	}
-	record.Tools, err = probeTools(ctx, probe, manifest.Contributes.Tools)
-	if err != nil {
-		if log, _ := readLimited(probe.logPath, 4<<10); len(bytes.TrimSpace(log)) > 0 {
-			err = fmt.Errorf("%w\nplugin stderr:\n%s", err, bytes.TrimSpace(log))
+	// A plugin with no runtime has nothing to start.
+	if runtime := manifest.Runtime; runtime != nil {
+		record.Command, record.EnvAllow = runtime.Command, runtime.EnvAllow
+		probe := record.launch(stateDir)
+		probe.dir, probe.dataDir, probe.logPath = pkg, filepath.Join(staging, "data"), filepath.Join(staging, "probe.log")
+		if opts.environ != nil {
+			probe.environ = opts.environ
 		}
-		return Record{}, err
+		if !strings.ContainsRune(runtime.Command[0], '/') {
+			if program, err := probe.program(); err == nil {
+				record.Program = program
+			}
+		}
+		record.Tools, err = probeTools(ctx, probe, contributed)
+		if err != nil {
+			if log, _ := readLimited(probe.logPath, 4<<10); len(bytes.TrimSpace(log)) > 0 {
+				err = fmt.Errorf("%w\nplugin stderr:\n%s", err, bytes.TrimSpace(log))
+			}
+			return Record{}, err
+		}
 	}
 
 	// An upgrade must still serve every existing grant of the plugin's tools:
@@ -213,6 +227,10 @@ func probeTools(ctx context.Context, l launch, contributed []ToolContribution) (
 		return nil, err
 	}
 	defer session.Close()
+	// A runtime may serve routes or pages and no tools.
+	if len(contributed) == 0 {
+		return []ToolRecord{}, nil
+	}
 	listed := map[string]*mcp.Tool{}
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {

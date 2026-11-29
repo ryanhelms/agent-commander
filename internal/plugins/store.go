@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	pluginapi "agentcommander/plugin-api"
 )
 
 const (
@@ -27,11 +29,12 @@ const (
 
 // Record is one installed plugin as frozen at install time.
 type Record struct {
-	ID          string   `json:"id"`
-	Version     string   `json:"version"`
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Command     []string `json:"command"`
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Command is empty for a plugin with no process.
+	Command []string `json:"command,omitempty"`
 	// Program is the absolute path a bare command resolved to at install. The
 	// service falls back to it when its own PATH lacks the program, as when
 	// the app starts the service without a login shell's PATH.
@@ -41,6 +44,13 @@ type Record struct {
 	Digest         string          `json:"digest"`
 	InstalledAt    time.Time       `json:"installed_at"`
 	Tools          []ToolRecord    `json:"tools"`
+	// The rest of the schema 2 manifest, as consented at install. Contributes
+	// holds every point; Tools above adds each tool's frozen input schema.
+	API             string                                `json:"api"`
+	Capabilities    *pluginapi.ManifestV2Capabilities     `json:"capabilities,omitempty"`
+	Requires        *pluginapi.ManifestV2Requires         `json:"requires,omitempty"`
+	Contributes     *pluginapi.ManifestV2Contributes      `json:"contributes,omitempty"`
+	ExtensionPoints []pluginapi.ManifestV2ExtensionPoints `json:"extension_points,omitempty"`
 }
 
 // ToolRecord freezes a contributed tool's schema as the plugin reported it.
@@ -51,6 +61,10 @@ type ToolRecord struct {
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"input_schema"`
 }
+
+// installedSchema is the installed.json format this build writes. Schema 1 is
+// read, and rewritten as schema 2 at the next install or remove.
+const installedSchema = 2
 
 type installedFile struct {
 	Schema  int      `json:"schema"`
@@ -93,8 +107,13 @@ func List(stateDir string) ([]Record, error) {
 	var file installedFile
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&file); err != nil || file.Schema != 1 {
+	if err := decoder.Decode(&file); err != nil || file.Schema < 1 || file.Schema > installedSchema {
 		return nil, fmt.Errorf("invalid %s", installedName)
+	}
+	if file.Schema == 1 {
+		for i := range file.Plugins {
+			file.Plugins[i].migrate()
+		}
 	}
 	slices.SortFunc(file.Plugins, func(a, b Record) int { return strings.Compare(a.ID, b.ID) })
 	return file.Plugins, nil
@@ -105,11 +124,22 @@ func saveInstalled(stateDir string, records []Record) error {
 	if records == nil {
 		records = []Record{}
 	}
-	raw, err := json.MarshalIndent(installedFile{Schema: 1, Plugins: records}, "", "  ")
+	raw, err := json.MarshalIndent(installedFile{Schema: installedSchema, Plugins: records}, "", "  ")
 	if err != nil {
 		return err
 	}
 	return writePrivate(filepath.Join(Root(stateDir), installedName), append(raw, '\n'))
+}
+
+// migrate fills a schema 1 record's schema 2 fields from what it froze.
+func (r *Record) migrate() {
+	tools := make([]pluginapi.Tool, 0, len(r.Tools))
+	for _, t := range r.Tools {
+		tools = append(tools, pluginapi.Tool{
+			ID: t.ID, Version: t.Version, Action: pluginapi.ToolActionRead, MCPTool: t.MCPTool, Description: t.Description,
+		})
+	}
+	r.API, r.Contributes = SupportedAPI, &pluginapi.ManifestV2Contributes{Tools: tools}
 }
 
 func ensurePrivateDir(path string) error {

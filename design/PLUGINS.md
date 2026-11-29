@@ -42,6 +42,10 @@ A plugin is a directory with `plugin.json` at its root and a program that serves
 - Each tool maps one MCP tool to a Commander tool ID and integer version. `action` must be `read`.
 - `settings_schema`, when present, validates the per-project settings a grant carries. Without it, grants cannot carry settings.
 
+## Manifest schema 2
+
+The host also reads [schema 2](PLUGIN-PLATFORM.md#manifest-schema-2), defined in [`plugin-api/`](../plugin-api/README.md). A schema 1 manifest is read through an Adapter, so everything above still holds. Schema 2 adds `api` (this host speaks `"1"`), an optional `runtime` in place of `command` and `env_allow`, `capabilities`, `requires`, `extension_points` and more contribution points. A plugin with no `runtime` is installed without starting a process. Install records these in `installed.json`; today only tools do anything, so a theme installs but does not apply yet. `installed.json` is schema 2: the file written by an older build is read as is and rewritten at the next install or remove, after which an older build can no longer read it.
+
 ## Install, grant, remove
 
 ```sh
