@@ -578,12 +578,9 @@ final class MultiplayerShareModel {
     @discardableResult
     func decide(_ approval: MultiplayerApproval, on server: String, approve: Bool,
                 report: (@MainActor (_ failure: String?) -> Void)? = nil) -> Task<Void, Never>? {
-        let who = approval.peer.multiplayerDisplay
         guard answer(for: approval, on: server) == nil else { return nil }
-        return tray?.act(approve ? "Approving \(who)’s request…" : "Denying \(who)’s request…",
-                         failing: approve ? "Couldn’t approve the request." : "Couldn’t deny the request.",
-                         confirmation: approve ? "Approved. It runs on this Mac now." : "Denied. \(who) is told.",
-                         report: report) { client in
+        return tray?.act(approval.answering(approve), failing: approval.answerFailure(approve),
+                         confirmation: approval.answered(approve), report: report) { client in
             try await client.scoped(to: server).decide(approval: approval.id, approve: approve)
             self.leave(approve ? .approved : .denied, key: Self.answerKey(.approval, approval.id, on: server)) {
                 self.approvals[server]?.removeAll { $0.id == approval.id }

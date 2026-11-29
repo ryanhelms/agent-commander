@@ -89,16 +89,21 @@ enum NeedsYouVerb: String, Sendable {
     case approve, deny, decline, review, accept, reply
     /// Opens the harness's own sign-in. Like Reply, it decides nothing by itself.
     case signIn
+    /// Asks for one queued workspace hand-off to be scheduled. It promises no immediate run.
+    case start
 
     var title: String { self == .signIn ? "Sign in" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 
     /// The row's one primary answer.
-    var isPrimary: Bool { self == .approve || self == .review || self == .accept || self == .reply || self == .signIn }
+    var isPrimary: Bool {
+        self == .approve || self == .review || self == .accept || self == .reply || self == .signIn || self == .start
+    }
 
     /// The decision the verb makes at once. Reply first needs the text.
     var decision: NeedsYouDecision? {
         switch self {
         case .approve: .approved
+        case .start: .startRequested
         case .deny: .denied
         case .decline: .declined
         case .review: .inReview
@@ -111,6 +116,8 @@ enum NeedsYouVerb: String, Sendable {
 /// What the person decided.
 enum NeedsYouDecision: Equatable, Sendable {
     case approved, denied, declined, accepted
+    /// A workspace hand-off's start was asked for. It runs once it is scheduled.
+    case startRequested
     /// The full review is open; the request is no longer waiting in the inbox.
     case inReview
     case replied(String)
@@ -119,6 +126,7 @@ enum NeedsYouDecision: Equatable, Sendable {
     var title: String {
         switch self {
         case .approved: "Approved"
+        case .startRequested: "Start requested"
         case .denied: "Denied"
         case .declined: "Declined"
         case .accepted: "Accepted"
@@ -129,7 +137,7 @@ enum NeedsYouDecision: Equatable, Sendable {
 
     var tone: Tone {
         switch self {
-        case .approved, .accepted, .replied: .working
+        case .approved, .startRequested, .accepted, .replied: .working
         case .denied: .failure
         case .declined: .neutral
         case .inReview: .focus

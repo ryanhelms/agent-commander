@@ -358,14 +358,19 @@ struct NetworkRowVerbs: View {
     let result: NetworkActionResult?
     /// How the row was answered, while the network still lists it: the outcome takes the verbs' place.
     var answer: MultiplayerAnswer? = nil
+    /// The outcome's word when the request names it its own way. A declined workspace hand-off
+    /// reads "Declined" in secondary ink, not as a refusal. Nil uses the answer's own word.
+    var answerTitle: String? = nil
     let verbs: [MultiplayerRowVerb]
 
     var body: some View {
         if isRunning {
             MultiplayerSpinner().accessibilityLabel("In progress")
         } else if let answer {
-            MultiplayerStateLabel(lamp: answer == .approved ? .on : answer == .denied ? .error : .off, text: answer.title,
-                                  tone: answer == .approved ? .working : answer == .denied ? .failure : .neutral)
+            let text = answerTitle ?? answer.title
+            let refused = answer == .denied && text == MultiplayerAnswer.denied.title
+            MultiplayerStateLabel(lamp: answer == .approved ? .on : refused ? .error : .off, text: text,
+                                  tone: answer == .approved ? .working : refused ? .failure : .neutral)
                 .accessibilityIdentifier("network-row-answered")
         } else if result?.isDone == true {
             MultiplayerStateLabel(lamp: .on, text: "Done", tone: .working)

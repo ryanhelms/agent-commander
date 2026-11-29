@@ -20,6 +20,41 @@ func workspaceHandoffOutput(t *testing.T, body []byte) workspaceHandoffStatus {
 	return result
 }
 
+func TestWorkspaceHandoffManualStartKeepsAutoStartOff(t *testing.T) {
+	f := newFixture(t)
+	anchor := f.run()
+	f.call("POST", "/v1/workers/"+anchor.ID+"/state", anchor.Token, map[string]string{"state": "completed"}, 200, "")
+	in := workspaceHandoffInput{Workspace: "workspace", Anchor: anchor.RunID, Title: "Handoff", Text: "Check checkout.", ExpiresAt: time.Now().Add(time.Hour)}
+	route := "/v1/network/workspace-handoffs/"
+	assertWaiting := func(id string) {
+		t.Helper()
+		var body struct{ Code string }
+		if err := json.Unmarshal(f.call("POST", route+id, "", in, 409, ""), &body); err != nil || body.Code != "workspace_auto_start_disabled" {
+			t.Fatalf("unselected handoff %s was not left for the owner: %+v, %v", id, body, err)
+		}
+		f.call("GET", route+id, "", nil, 404, "")
+	}
+	assertWaiting("older")
+	in.ManualStart = true
+	started := workspaceHandoffOutput(t, f.call("POST", route+"selected", "", in, 202, ""))
+	worker := f.launched()
+	if started.Run != worker.RunID {
+		t.Fatalf("selected handoff did not start its coordinator: %+v", started)
+	}
+	path := "/v1/workers/" + worker.ID
+	f.call("POST", path+"/state", worker.Token, map[string]string{"state": "working"}, 200, "")
+	f.call("POST", path+"/control/ready", worker.Token, struct{}{}, 200, "")
+	f.call("POST", path+"/control/finish", worker.Token, map[string]string{"state": "completed"}, 200, "")
+	in.ManualStart = false
+	assertWaiting("older")
+	assertWaiting("newer")
+	in.AutoStart = true
+	followed := workspaceHandoffOutput(t, f.call("POST", route+"older", "", in, 202, ""))
+	if followed.Run != started.Run || followed.Operation == "" {
+		t.Fatalf("explicitly enabling Auto-start did not resume normal scheduling: %+v", followed)
+	}
+}
+
 func TestWorkspaceHandoffAutoStartAndReplay(t *testing.T) {
 	f := newFixture(t)
 	anchor := f.run()

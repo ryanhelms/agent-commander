@@ -426,8 +426,7 @@ final class NetworkPreviewState {
                 await pause()
                 if content.route == .share(server, .approval(approval.id)) { open(.home) }
                 afterResult { [self] in update(server) { $0.approvals.removeAll { $0.id == approval.id } } }
-                return .done(id: approval.id, server: server,
-                             message: approve ? "Approved. It runs on this Mac now." : "Denied. \(approval.peer) is told.")
+                return .done(id: approval.id, server: server, message: approval.answered(approve))
             },
             removeAccess: { [self] request, server, declining in
                 await pause()

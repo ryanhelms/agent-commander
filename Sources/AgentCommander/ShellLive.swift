@@ -414,7 +414,9 @@ enum LiveShell {
                                     title: approval.headline, detail: detail,
                                     waiting: answer == nil ? approval.arrived.map { max(0, now.timeIntervalSince($0)) } : nil,
                                     expiresIn: answer == nil ? approval.expires.map { max(0, $0.timeIntervalSince(now)) } : nil)
-            item.decision = answer.map(decision)
+            // A queued workspace hand-off is started or declined, one item at a time.
+            if approval.workspaceHandoff { item.answers = [.decline, .start] }
+            item.decision = answer.map { Self.decision($0, handoff: approval.workspaceHandoff) }
             return item
         }
         items += network.access.map { pending in
@@ -426,7 +428,7 @@ enum LiveShell {
                                     title: "\(handle(request.requester)) asks for access",
                                     detail: "\(network.resourceName(request.resource, on: pending.server)) on \(server). \(MultiplayerAccessRequestsPage.detail(request))",
                                     waiting: answer == nil ? request.createdAt.map { max(0, now.timeIntervalSince($0)) } : nil)
-            item.decision = answer.map(decision)
+            item.decision = answer.map { Self.decision($0) }
             return item
         }
         items += network.friendRequests.map { friend in
@@ -494,8 +496,10 @@ enum LiveShell {
                                              NeedsYouFact(label: "Request ID", value: approval.id, isData: true)],
                                   scope: [NeedsYouFact(label: "Resource", value: "\(resource) on \(server)"),
                                           NeedsYouFact(label: "Action", value: MultiplayerCapability.title(approval.action)),
-                                          NeedsYouFact(label: "Grant", value: approval.isSuggestion ? "A suggestion always waits for you"
-                                                                                                    : "Ask each time")],
+                                          approval.workspaceHandoff
+                                              ? NeedsYouFact(label: "Start", value: "Asks for this hand-off to be scheduled. It runs when its turn comes, not necessarily now.")
+                                              : NeedsYouFact(label: "Grant", value: approval.isSuggestion ? "A suggestion always waits for you"
+                                                                                                          : "Ask each time")],
                                   sourceTitle: "Open in Approvals")
         }
         if let pending = network.access.first(where: { self.id($0) == id }) {
@@ -526,10 +530,11 @@ enum LiveShell {
     }
 
     /// The network's word on an answered request, as the inbox's outcome.
-    private static func decision(_ answer: MultiplayerAnswer) -> NeedsYouDecision {
+    /// A workspace hand-off's yes is a start asked for, and its no settles it as declined.
+    private static func decision(_ answer: MultiplayerAnswer, handoff: Bool = false) -> NeedsYouDecision {
         switch answer {
-        case .approved: .approved
-        case .denied: .denied
+        case .approved: handoff ? .startRequested : .approved
+        case .denied: handoff ? .declined : .denied
         case .declined, .withdrawn: .declined
         }
     }
