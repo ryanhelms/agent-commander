@@ -292,7 +292,7 @@ This plan supersedes increments 3 to 5 of [PLUGINS.md](PLUGINS.md): harness cont
 
 Decided on 2026-11-29: private repositories install through `gh`; a third-party hook with the veto capability may block any hooked operation; third parties may add declarative navigation templates.
 
-1. **Signing.** Reuse the catalog's ed25519 publisher proof, or accept GitHub artifact attestations as well.
-2. **Hook failure.** What happens to an operation when a veto hook times out or its plugin has crashed.
+1. **Signing** (decided by the coordinator under the user's delegation, open to reversal). The ed25519 publisher signature only, with the key pinned on first install. GitHub artifact attestations are a later addition.
+2. **Hook failure** (decided by the coordinator under the user's delegation, open to reversal). When a veto hook times out or its plugin has crashed, the operation is blocked (fail closed) and raised in Needs you with "Allow once" and "Disable this hook".
 3. **Web panel engine.** `WKWebView` content rules and the exact MCP Apps profile.
 4. **Console freeze.** Result renderers and tool kinds apply to Pretty only. A request to reach Console mode needs your approval first.

@@ -167,13 +167,19 @@ Not scheduled. Each needs its own decision before it starts.
 | [L.3](https://github.com/ryanhelms/agent-commander/issues/356) | B | **Third-party relay extensions.** Out of process, with their conformance suite. | A fixture extension passes the suite | 7.2 |
 | [L.4](https://github.com/ryanhelms/agent-commander/issues/357) | B | **Open relay resource, knowledge and claim kinds.** Replace the Postgres CHECK constraints with registered kinds, working with peers on mixed versions. | A new kind registers without a schema migration | 7.2 |
 
-## Decisions that block an item
+## Decisions taken for the single-branch build
 
-| Item | Ryan decides |
+The user asked on 2026-11-29 for the whole plan in one pull request ([#360](https://github.com/ryanhelms/agent-commander/pull/360)), with a coordinator session making the decisions it needs. That replaces "one issue, one worktree, one PR per item" above for this build. Each decision below was decided by the coordinator under the user's delegation, open to reversal.
+
+| Item | Decision |
 | --- | --- |
-| 4.4 | Sign releases with the catalog's ed25519 publisher proof only, or also accept GitHub artifact attestations. |
-| 6.6 | What happens to an operation when a veto hook times out or its plugin has crashed: allow, block, or ask in Needs you. |
-| 3.10, 3.11, 3.12, 6.2 | Who creates the public repositories for the Go SDK, Node SDK, plugin template and index. |
+| 4.4 | Releases are signed with the ed25519 publisher signature only, with the key pinned on first install. GitHub artifact attestations are a later addition. |
+| 6.6 | A veto hook that times out or has crashed blocks the operation (fail closed) and raises it in Needs you with "Allow once" and "Disable this hook". |
+| 3.10, 3.11, 3.12, 6.2 | No public repository is created. The Go SDK, Node SDK, plugin template and index format are built in this repository so conformance passes. Publishing them stays the user's call. |
+| 3.13, 3.14, 3.15 | Left undone: `adag.mqtt` lives in another repository, and delegating to it needs the user's word. |
+| 3.2, 3.6, 4.6, 6.3, 6.7, 6.8, 6.10, 7.4 | The mockup is committed and built on as provisional; each goes in the demo for the user's approval. |
+| L.1 to L.4 | Out of this build. |
+| 7.7 | Verify what one machine allows and report the rest as not verified. |
 
 ## Order
 
