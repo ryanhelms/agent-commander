@@ -8,6 +8,7 @@ import SwiftUI
 // moderation fields with it.
 //
 //   TeamsGroupsPage, TeamsHostsPage, TeamsKnowledgePage, TeamsDirectoryPage, TeamsAdminPage   pages
+//   TeamsUnlistedKnowledge  an item the selection names that no library lists: Looking, then Not found (organism)
 //   TeamsPolicyForm     the relay policy at page scale (organism)
 //   TeamsPolicyChange   what a policy draft changes, in words (values)
 //   TeamsPageView       the page for a Teams place
@@ -414,6 +415,13 @@ struct TeamsKnowledgePage: View {
                 .accessibilityIdentifier("teams-install")
             }
             .id(key)
+        } else if let key = pages.selection.knowledge {
+            // A link that arrived before the library, or an item that has gone: said, never
+            // swapped for another server's item or the latest of something else.
+            let server = TeamsKey.split(key).flatMap { state.server($0.server) }
+            TeamsUnlistedKnowledge(version: pages.selection.knowledgeVersion, serverID: server?.id, serverName: server?.name,
+                                   close: { pages.send(.openKnowledge(nil)) })
+                .id("\(key)#\(pages.selection.knowledgeVersion.map(String.init) ?? "")")
         } else {
             NetworkInspectorNote(text: "Choose an item to read it, see its versions and install it. Installing asks first and names where it writes.")
         }
@@ -450,6 +458,41 @@ struct TeamsKnowledgePage: View {
         case .group: "a group"
         case .server: "everyone on it"
         }
+    }
+}
+
+/// A knowledge item the selection names that no library lists: a link that arrived before the
+/// library, or an item that has gone. It looks while the library has time to arrive, then says
+/// nothing lists it, as People does for a person. It has no Install and reads no versions; when the
+/// item is listed, the item's own inspector takes its place.
+struct TeamsUnlistedKnowledge: View {
+    let version: Int?
+    let serverID: String?
+    let serverName: String?
+    var grace: Duration = CockpitPresentationState.needsYouLinkGrace
+    let close: () -> Void
+    @State private var isSettled = false
+
+    var body: some View {
+        NetworkInspector(title: "Knowledge item", serverID: serverID, serverName: serverName,
+                         state: isSettled ? (.off, "Not found", .neutral) : (.waiting, "Looking", .neutral),
+                         close: close) {
+            NetworkInspectorNote(text: Self.text(version: version, serverName: serverName, isSettled: isSettled),
+                                 lamp: isSettled ? .off : .waiting)
+        }
+        .task { try? await Task.sleep(for: grace); isSettled = true }
+        .accessibilityIdentifier("teams-knowledge-unlisted")
+    }
+
+    /// What is said while looking, and once the library has had time to arrive. The same words
+    /// for an item that is gone, never existed or isn't shared with this person.
+    static func text(version: Int?, serverName: String?, isSettled: Bool) -> String {
+        let what = version.map { "version \($0) of this item" } ?? "this item"
+        guard let serverName else {
+            return "None of your servers is the one this link names. Add the server under Servers, then open the link again."
+        }
+        guard isSettled else { return "Looking for \(what) in the library on \(serverName)…" }
+        return "\(serverName) doesn’t list this item for you. It may have been removed or not shared with you, or the server may be offline."
     }
 }
 

@@ -97,7 +97,8 @@ extension CommanderOpenRequest {
     static func pageAwaits(_ item: Item) -> Bool {
         switch item {
         // People says "Looking", then "Not found", for a person no friend list holds.
-        case .approval, .offer, .shared, .handoff, .thread, .fanout, .person: return true
+        // Knowledge does the same for an item, and its version, that no library lists yet.
+        case .approval, .offer, .shared, .handoff, .thread, .fanout, .person, .knowledge: return true
         case .audit(let resource): return !resource.isEmpty
         // A review lands on the wall, which can't look for one: it stays checked.
         default: return false

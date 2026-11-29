@@ -7,8 +7,9 @@ import Testing
 //      knowledge link, with no version, reads and writes exactly as before.
 //   2. A version is a positive whole number in decimal; every other spelling is rejected whole.
 //   3. A link only shows: no key shares, revokes, installs or copies.
-//   4. A person link is kept on a cold start and People says it is looking; a knowledge link is
-//      still checked against the catalog, as it always was.
+//   4. A person or knowledge link is kept on a cold start and its page says it is looking, then
+//      that nothing lists it. A tray request is still checked against the catalog. Knowledge
+//      reads no versions for an item no library lists.
 //   5. Opening either puts away a form drawn for something else, and a named version that can't
 //      be read is said and never installed in place of the latest.
 
@@ -71,18 +72,78 @@ import Testing
 
     // MARK: Cold and warm
 
-    @Test func aPersonLinkIsKeptOnAColdStartAndAKnowledgeLinkIsChecked() throws {
+    @Test func aPersonOrKnowledgeLinkIsKeptOnAColdStart() throws {
         let cold = CommanderOpenCatalog(places: [NetworkPlace.people, TeamsPlace.knowledge]) { _, _ in false }
         let person = try #require(CommanderLinkCodec.request(from: Self.person))
         #expect(person.destination(in: cold) == CommanderOpenDestination(place: NetworkPlace.people, server: Self.server,
                                                                           item: .person(handle: "mara"), isAwaited: true))
-        // As before: a knowledge item nothing lists yet opens Knowledge alone, whatever the version.
-        let knowledge = try #require(CommanderLinkCodec.request(from: Self.versioned))
-        #expect(knowledge.destination(in: cold) == CommanderOpenDestination(place: TeamsPlace.knowledge))
-        let warm = CommanderOpenCatalog(places: [TeamsPlace.knowledge]) { _, _ in true }
-        #expect(knowledge.destination(in: warm) == CommanderOpenDestination(place: TeamsPlace.knowledge, server: Self.server,
-                                                                             item: .knowledge("k-1", version: 2)))
+        // The item and its version are kept, for the page to look for.
+        for (address, version) in [(Self.versioned, 2 as Int?), (Self.older, nil)] {
+            let knowledge = try #require(CommanderLinkCodec.request(from: address))
+            #expect(knowledge.destination(in: cold) == CommanderOpenDestination(place: TeamsPlace.knowledge, server: Self.server,
+                                                                                 item: .knowledge("k-1", version: version),
+                                                                                 isAwaited: true), "\(address)")
+        }
         #expect(person.landingCrumbs == ["People"])
+    }
+
+    @Test func aTrayKnowledgeRequestIsStillCheckedAgainstTheCatalog() {
+        let tray = CommanderOpenRequest(place: TeamsPlace.knowledge, server: Self.server, item: .knowledge("k-1", version: 2))
+        #expect(!tray.isLink)
+        let cold = CommanderOpenCatalog(places: [TeamsPlace.knowledge]) { _, _ in false }
+        #expect(tray.destination(in: cold) == CommanderOpenDestination(place: TeamsPlace.knowledge))
+        let warm = CommanderOpenCatalog(places: [TeamsPlace.knowledge]) { _, _ in true }
+        #expect(tray.destination(in: warm) == CommanderOpenDestination(place: TeamsPlace.knowledge, server: Self.server,
+                                                                        item: .knowledge("k-1", version: 2)))
+    }
+
+    @Test func aKnowledgeLinkIsNotAwaitedWhereTheNavigationHasNoKnowledge() throws {
+        let knowledge = try #require(CommanderLinkCodec.request(from: Self.versioned))
+        let elsewhere = CommanderOpenCatalog(places: [NetworkPlace.people]) { _, _ in false }
+        #expect(knowledge.destination(in: elsewhere) == CommanderOpenDestination(place: TeamsPlace.knowledge))
+    }
+
+    // MARK: Knowledge, cold
+
+    @Test func versionsAreReadOnlyForAnItemALibraryLists() {
+        var asked: [String] = []
+        let listed: (String, String) -> Bool = { id, server in asked.append("\(server)/\(id)"); return id == "k-1" && server == Self.server }
+        #expect(TeamsPagesLiveState.readsVersions(of: TeamsKey.make("k-1", on: Self.server), listed: listed))
+        #expect(!TeamsPagesLiveState.readsVersions(of: TeamsKey.make("k-9", on: Self.server), listed: listed))
+        #expect(!TeamsPagesLiveState.readsVersions(of: TeamsKey.make("k-1", on: "srv-other"), listed: listed))
+        // A key that names no server and item asks nothing.
+        #expect(!TeamsPagesLiveState.readsVersions(of: "k-1", listed: listed))
+        #expect(asked == ["\(Self.server)/k-1", "\(Self.server)/k-9", "srv-other/k-1"])
+    }
+
+    @Test func anUnlistedKnowledgeItemIsLookedForThenSaidToBeMissing() {
+        let looking = TeamsUnlistedKnowledge.text(version: 2, serverName: "Studio", isSettled: false)
+        #expect(looking == "Looking for version 2 of this item in the library on Studio…")
+        #expect(TeamsUnlistedKnowledge.text(version: nil, serverName: "Studio", isSettled: false)
+            == "Looking for this item in the library on Studio…")
+        // One sentence for gone, never existed or not shared, whatever the version.
+        let missing = TeamsUnlistedKnowledge.text(version: 2, serverName: "Studio", isSettled: true)
+        #expect(missing == TeamsUnlistedKnowledge.text(version: nil, serverName: "Studio", isSettled: true))
+        #expect(missing.hasPrefix("Studio doesn’t list this item for you."))
+        // An unsaved server is named as such, looking or not: no other server is opened.
+        for settled in [false, true] {
+            #expect(TeamsUnlistedKnowledge.text(version: 2, serverName: nil, isSettled: settled).contains("Add the server under Servers"))
+        }
+    }
+
+    @Test func aColdLinkKeepsItsVersionUntilTheItemArrivesAndInstallStaysOff() throws {
+        var content = TeamsSample.content
+        let server = try #require(content.servers.first { $0.knowledge.contains { $0.id == "k-1" } }?.id)
+        let key = TeamsKey.make("k-1", on: server)
+        let selection = TeamsPagesSelection().opening(knowledge: key, version: 2)
+        // Cold: no server lists the item, so the page has nothing to read or install.
+        var cold = content
+        cold.servers = cold.servers.map { var s = $0; s.knowledge = []; return s }
+        #expect(cold.item(key) == nil)
+        // Warm, before the versions are read: the named version is looked for, never the latest.
+        content.versions[key] = nil
+        let item = try #require(content.item(key)?.item)
+        #expect(content.named(item, version: selection.knowledgeVersion, on: server) == .looking(2))
     }
 
     // MARK: People

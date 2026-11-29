@@ -23,3 +23,13 @@ The native app was not driven from this lane, so the following are still outstan
 - beside and full captures at 1280 × 800 and 800 × 540;
 - cold and warm links from Terminal (`open 'agentcommander://network/handoffs?…'`);
 - the comparison with the approved screenshots.
+
+## Native checks on 2026-11-28
+
+The isolated Work QA cockpit opened the linked hand-off on a cold launch. Its Thread action opened the thread for the same request. A warm Fan-out link opened the selected result with both replies. Audit opened on the named server with the selected resource's entries. A Shared link to a grant opened the exact resource and marked the requested grant in the details. The Watch QA cockpit opened the exact Directory resource from a cold link. Watch opened in both detail layouts and kept that resource selected after Close.
+
+The People Teams QA cockpit opened the named person on a cold launch, matching the requested server when the same person appeared on two servers. The Teams workspace showed Board, Combined view, Integration, and Claims. Groups, Hosts, Directory, and Admin each opened with fixture content. The warm Knowledge link displayed version 1 of an item whose latest version was 3. A link to version 99 showed the unavailable version and disabled Install. No fixture grants, memberships, or knowledge items were changed.
+
+These runs used the native app with synthetic relay responses. The final layout, focus, accessibility, and unavailable-target matrix remains the merge gate.
+
+The later Knowledge Cold QA build also opened version 1 directly from a cold launch. A link to an item missing from the library showed Looking, then Not found, without an Install action.

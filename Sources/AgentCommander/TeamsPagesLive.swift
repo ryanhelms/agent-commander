@@ -213,10 +213,22 @@ final class TeamsPagesLiveState {
         // The lists the model keeps per server, for a window opened before the tray.
         model.share.teams.refresh()
         if let key = TeamsPlace.workspaceKey(of: place) { await readWorkspace(key, model) }
-        if place == TeamsPlace.knowledge, let key = pages.selection.knowledge { await readVersions(key, model) }
+        // Only an item a library lists has its versions read. A link that arrived first waits:
+        // when the item is listed, the page reads again.
+        if place == TeamsPlace.knowledge, let key = pages.selection.knowledge,
+           Self.readsVersions(of: key, listed: { model.share.teams.item($0, on: $1) != nil }) {
+            await readVersions(key, model)
+        }
         if place == TeamsPlace.directory, let key = pages.selection.hit { await readReputation(key, model) }
         if place == TeamsPlace.knowledge { await readMe(model) }
         if place == TeamsPlace.admin, let server = adminServer(model) { await readAdmin(server, model) }
+    }
+
+    /// Whether an open knowledge item's versions are read: only when a saved server's library
+    /// lists it. Nothing is read for an ID a link named on its own, or on a server not saved.
+    nonisolated static func readsVersions(of key: String, listed: (_ id: String, _ server: String) -> Bool) -> Bool {
+        guard let parts = TeamsKey.split(key) else { return false }
+        return listed(parts.id, parts.server)
     }
 
     /// The server the Admin page shows: the one chosen, or the first the person administers.
