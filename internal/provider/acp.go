@@ -716,6 +716,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 				if values == nil || values.Key != e.GetTool().GetCallId() {
 					values = observedToolDetail(e)
 				}
+				projectACPToolName(&event, values)
 				if event.Kind == "tool_result" {
 					if values == nil {
 						values = &service.ToolDetail{Kind: "tool"}
@@ -778,6 +779,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 					continue
 				}
 				s.line(q.ID + " · " + q.Question)
+				recordACPApprovalTool(s, e, false, portableRef)
 				if portableRef != nil {
 					s.recordEvent(service.ConsoleEvent{Kind: "output", Text: "[Provider event: Permission requested] " + q.Question, ACP: portableRef})
 				}

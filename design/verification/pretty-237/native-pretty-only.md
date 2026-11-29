@@ -55,3 +55,11 @@ The pinned Go SDK (v0.1.20) can advertise child sessions, notices and compaction
 The isolated Provider QA window was the only cockpit used for the live reply in this pass. No system settings changed.
 
 The registered stock Claude ACP path supplied a real `image/gif` block from reading a disposable one-pixel GIF. The typed live history records the media type and original bytes. Its transcript also included hook notices as assistant text. That text alone does not establish a typed ACP hook event. Stock Bash and Edit completed without a permission prompt on the disposable workspace.
+
+### Real plan permission
+
+The registered stock Claude ACP 0.109.1 profile entered plan mode and emitted `ExitPlanMode`, shown as “Approve Plan” in the provider title. Its exact `acp.permission_request` offered four choices. Commander's once-only policy retained `exit-plan-default` with `allow_once` and `reject` with `reject_once`. The two always choices did not reach the form.
+
+The isolated Agent Commander Plan QA window showed the two remaining verbatim labels. I chose “No, keep planning.” The service recorded the addressed request as answered with the exact option ID `reject`, and the coordinator completed. On the tested build, the transcript showed the approval line and form but did not render the plan as a document. The service had used the display title in place of the provider's tool name. This exposed a remaining plan-rendering defect for the final pass.
+
+A fresh stock Claude run through the rebuilt Go service reported the pending plan as `ExitPlanMode` on the same tool ID as the permission request. The latest owner-only detail for that ID held the plan Markdown, and the request still carried the two typed once-only choices. This rechecks the live provider-to-service path for the correction. The revised document still needs a native visual pass.

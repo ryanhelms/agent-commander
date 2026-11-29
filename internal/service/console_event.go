@@ -66,6 +66,19 @@ func (event ConsoleEvent) ToolFailure() string {
 	}
 }
 
+// Native form names carry meaning that later ACP progress titles do not.
+func revisedToolName(previous, reported string) string {
+	if reported == "" {
+		return previous
+	}
+	switch previous {
+	case "ExitPlanMode", "AskUserQuestion", "request_user_input":
+		return previous
+	default:
+		return reported
+	}
+}
+
 func (event ConsoleEvent) TerminalText() string {
 	switch event.Kind {
 	case "thinking":

@@ -61,6 +61,9 @@ func (p *acpV2Inputs) observe(ctx context.Context, source *acpSourcePublisher, s
 		return err
 	}
 	screen.line(question.ID + " · " + question.Question)
+	if question.Status != "cancelled" {
+		recordACPApprovalTool(screen, event, true, activity)
+	}
 	if activity != nil {
 		screen.recordEvent(service.ConsoleEvent{Kind: "output", Text: "[Provider event: Permission requested] " + question.Question, ACP: activity})
 	}

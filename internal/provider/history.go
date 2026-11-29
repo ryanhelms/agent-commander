@@ -242,6 +242,7 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 				}
 			case obs.GetTool() != nil:
 				event = retainedToolEvent(obs.GetTool())
+				projectACPToolName(&event, observedToolDetail(obs))
 			case obs.GetInput() != nil:
 				event.Kind, event.Text = "output", "Past request: "+obs.GetInput().Prompt
 			case obs.GetTurnEnded() != nil && obs.GetSourceCursor() != "":
@@ -398,6 +399,9 @@ func linkReplaySource(event *service.ConsoleEvent, update *acpprocessor.Update, 
 			toolID = string(v.ToolCallUpdate.ToolCallId)
 		}
 		matches = toolID != "" && event.ToolID == previewConsoleEvent(service.ConsoleEvent{ToolID: toolID}).ToolID
+		if matches {
+			projectACPToolName(event, wireToolDetail(update.Raw))
+		}
 	}
 	if matches {
 		event.ACP = update.Activity("provider", cursor)

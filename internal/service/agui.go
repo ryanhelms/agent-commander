@@ -191,9 +191,8 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 			appendToolText(&tool.detail, item.Text)
 			if tool.call >= 0 {
 				messages[tool.call].recordSource(item.ACP)
-				if item.Name != "" {
-					messages[tool.call].ToolCalls[0].Function.Name = item.Name
-				}
+				name := &messages[tool.call].ToolCalls[0].Function.Name
+				*name = revisedToolName(*name, item.Name)
 				continue
 			}
 			tool.call = len(messages)
