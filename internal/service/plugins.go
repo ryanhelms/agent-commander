@@ -65,7 +65,7 @@ func grantValue(g plugins.ProjectGrant) string {
 	return string(raw)
 }
 
-func (p *pluginRoutes) register(mux *http.ServeMux) {
+func (p *pluginRoutes) register(mux *routeMux) {
 	mux.HandleFunc("GET /v1/plugins", p.owner(p.list))
 	mux.HandleFunc("POST /v1/plugins/grants", p.owner(p.grant))
 	mux.HandleFunc("POST /v1/plugins/grants/revoke", p.owner(p.revoke))

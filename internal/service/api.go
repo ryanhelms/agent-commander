@@ -126,7 +126,7 @@ func NewWithToolRegistry(stateDir string, launcher Launcher, registry *toolregis
 	for _, id := range individualStops {
 		go s.stopOne(id)
 	}
-	mux := http.NewServeMux()
+	mux := newRouteMux()
 	mux.HandleFunc("GET /v1/catalog/notices/events", s.streamCatalogNotices)
 	(&harnessRoutes{stateDir: stateDir, launcher: launcher}).register(mux)
 	newPluginRoutes(stateDir).register(mux)

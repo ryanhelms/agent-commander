@@ -1,0 +1,3170 @@
+{
+  "$defs": {
+    "Run": {
+      "type": "object",
+      "description": "Go type service.Run (internal/service/store.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "client": {
+          "type": "string"
+        },
+        "coordinator_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "worker_limit": {
+          "type": "integer"
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Worker"
+          }
+        },
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Question"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "status",
+        "coordinator_id",
+        "workers",
+        "requests"
+      ]
+    },
+    "Worker": {
+      "type": "object",
+      "description": "Go type service.Worker (internal/service/store.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "coordinator",
+            "worker"
+          ]
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "client": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "control": {
+          "$ref": "#/$defs/WorkerControl"
+        },
+        "provider_availability": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "state"
+      ]
+    },
+    "Question": {
+      "type": "object",
+      "description": "Go type service.Question (internal/service/store.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "answered",
+            "cancelled"
+          ]
+        },
+        "answer": {
+          "type": "string"
+        },
+        "delivery": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "worker_id",
+        "question",
+        "status"
+      ]
+    },
+    "WorkerControl": {
+      "type": "object",
+      "description": "Go type service.WorkerControl (internal/service/control.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "held": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkerFollowUp"
+          }
+        }
+      },
+      "required": [
+        "held",
+        "generation"
+      ]
+    },
+    "WorkerFollowUp": {
+      "type": "object",
+      "description": "Go type service.WorkerFollowUp (internal/service/control.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "stop_reason": {
+          "type": "string"
+        },
+        "workspace_handoff_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "text",
+        "generation"
+      ]
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "name"
+      ],
+      "description": "Go type service.Project (internal/service/projects.go)."
+    },
+    "Elicitation": {
+      "type": "object",
+      "description": "Go type service.Elicitation (internal/service/elicitation.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "form",
+            "url"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "worker_id",
+        "status"
+      ]
+    },
+    "Integration": {
+      "type": "object",
+      "description": "Go type service.Integration (internal/service/integration.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "workers"
+      ]
+    },
+    "PluginList": {
+      "type": "object",
+      "description": "Go type service.PluginList (internal/service/plugins.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "restart_required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "plugins",
+        "restart_required"
+      ]
+    },
+    "HarnessStatus": {
+      "type": "object",
+      "description": "Go type harness.Status (internal/harness/probe.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "installed"
+      ]
+    },
+    "HarnessAttachment": {
+      "type": "object",
+      "description": "Go type harness.Attachment (internal/harness/session.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "harness_id": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "socket_path": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness_id",
+        "socket_path",
+        "session_id"
+      ]
+    },
+    "WorkspaceHandoffStatus": {
+      "type": "object",
+      "description": "Go type service.workspaceHandoffStatus (internal/service/workspace_handoff.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "failure": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "worker",
+        "state"
+      ]
+    },
+    "TranscriptSettings": {
+      "type": "object",
+      "properties": {
+        "hide_secrets": {
+          "type": "boolean"
+        },
+        "limit_bytes": {
+          "type": "integer"
+        }
+      },
+      "description": "Go type service.TranscriptSettings (internal/service/tool_details.go)."
+    },
+    "WorkerId": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "streamConsole refuses any Authorization header"
+      },
+      "gap": "Does not refuse a hosted context; the gateway does not forward this route.",
+      "query": {
+        "projection": "incremental for delta frames"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "AG-UI workspace projection: a snapshot, then deltas. ?projection=incremental selects incremental frames."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/workers/{worker}",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "workerRunInfo refuses a worker actor; requestActor refuses an expired hosted grant"
+      },
+      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "client": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "runStatus": {
+              "type": "string"
+            },
+            "nativeHistory": {
+              "type": "boolean"
+            },
+            "frontendTools": {
+              "type": "boolean"
+            },
+            "promptCapabilities": {
+              "type": "object"
+            },
+            "sessionCapabilities": {
+              "type": "object"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "workerId",
+            "role",
+            "status",
+            "runId",
+            "runStatus",
+            "nativeHistory"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/workers/{worker}/operations",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "workerRunReceipt refuses a worker actor; requestActor refuses an expired hosted grant"
+      },
+      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "query": {
+        "runId": "the AG-UI runId to look up"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string"
+            },
+            "operationId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "runId",
+            "operationId"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/workers/{worker}/operations/{operation}",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "observeWorkerRun refuses any Authorization header; the runId receipt must name this operation for the same principal"
+      },
+      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "query": {
+        "runId": "the AG-UI runId that started the operation",
+        "frontendTools": "observe to receive tool calls as data only"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "AG-UI events for one operation."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:frontend-tools"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "resolveFrontendCall refuses a worker actor; the frontend round must belong to the same principal"
+      },
+      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "AG-UI tool message: the result content or an error for the call."
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "The accepted frontend call."
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ag-ui/workers/{worker}/requests/{qid}/reply",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:reply"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "replyToWorkerRun refuses a worker actor; a hosted caller must hold the worker's input generation; then reply()"
+      },
+      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "answer"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ag-ui/workers/{worker}/run",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe",
+        "commander:prompt"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "streamWorkerRun refuses any Authorization header, then runs sendWorkerMessage as the owner"
+      },
+      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string"
+                  },
+                  "content": {}
+                }
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "parameters": {
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "forwardedProps": {
+              "type": "object",
+              "properties": {
+                "generation": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "generation"
+              ]
+            }
+          },
+          "required": [
+            "threadId",
+            "runId",
+            "messages",
+            "forwardedProps"
+          ],
+          "description": "AG-UI RunAgentInput; threadId is the worker ID."
+        }
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "AG-UI events for the operation the run started."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/catalog/notices/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "streamCatalogNotices refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "ACP catalog pin notices read from the state directory's catalog/pins."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/harnesses",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "harnesses": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HarnessStatus"
+              }
+            }
+          },
+          "required": [
+            "harnesses"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/harnesses/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "Each frame is {\"harnesses\": [harness.Status]}; heartbeat comments every 10 seconds."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/harnesses/{id}/check",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HarnessStatus"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/harnesses/{id}/install",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HarnessAttachment"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/harnesses/{id}/login",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HarnessAttachment"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/harnesses/{id}/settings",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "default_model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HarnessStatus"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/health",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "any"
+        ],
+        "check": "None: the handler reads no credential"
+      },
+      "gap": "Answers any caller on the socket, including one with an invalid bearer. If workers probe it too, it needs a class for unauthenticated liveness, which the design does not have.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "ok"
+            },
+            "api": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "api",
+            "version"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/network/coordinator",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "today": {
+        "accepts": [
+          "worker-coordinator"
+        ],
+        "check": "networkCoordinator: exactly one Authorization header whose actor is the running coordinator named by X-Commander-Run and X-Commander-Worker"
+      },
+      "gap": "The worker token must also match the X-Commander-Run and X-Commander-Worker headers and a live coordinator state. 1.2 must keep these checks inside the handler.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "worker": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "worker"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/network/workspace-handoffs/{handoff}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkspaceHandoffStatus"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/network/workspace-handoffs/{handoff}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string"
+            },
+            "anchor": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "autoStart": {
+              "type": "boolean"
+            },
+            "manualStart": {
+              "type": "boolean"
+            },
+            "expectedHead": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "workspace",
+            "anchor",
+            "title",
+            "text",
+            "expiresAt"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkspaceHandoffStatus"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/grants",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            },
+            "project": {
+              "type": "string"
+            },
+            "settings": {}
+          },
+          "required": [
+            "tool",
+            "project"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/grants/revoke",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "project"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/log",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "size": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "description": "Go type service.PluginLog; the last 16 KiB of plugin.log."
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "listProjects refuses a worker actor or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "projects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Project"
+              }
+            }
+          },
+          "required": [
+            "projects"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "openProject refuses a worker actor or hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Project"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/requests/{qid}/reconcile",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "sshReconciliationTarget parses its own bearer: no token is the owner; a token must be the asker's parent or the run's coordinator, never the asker"
+      },
+      "gap": "Parses the bearer itself instead of requestActor and does not look at hosted context.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "request_id": {
+              "type": "string"
+            },
+            "delivery": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "request_id",
+            "delivery",
+            "source"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/requests/{qid}/reply",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "reply: no actor answers any question; a token must be the asker's parent or the run's coordinator, never the asker"
+      },
+      "gap": "Does not refuse a hosted context; the hosted reply route goes through replyToWorkerRun instead.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "answer"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "project",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-project"
+        ],
+        "check": "canRead: no actor reads every run; a worker reads runs whose path equals its own run's path"
+      },
+      "gap": "A worker can read every run on the same project path, including other runs' workers and requests. Does not refuse a hosted context.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "runs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Run"
+              }
+            }
+          },
+          "required": [
+            "runs"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "createRun refuses a worker actor"
+      },
+      "gap": "The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            },
+            "client": {
+              "type": "string"
+            },
+            "worker_limit": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "title": {
+              "type": "string"
+            },
+            "test_command": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "task"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Run"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/{run}",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "project",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-project"
+        ],
+        "check": "canRead, as GET /v1/runs"
+      },
+      "gap": "A worker can read any run on the same project path. Does not refuse a hosted context.",
+      "query": {
+        "view": "ag-ui for the AG-UI projection"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Run"
+        },
+        "description": "?view=ag-ui projects each worker's messages."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/integrations",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "coordinator",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-coordinator"
+        ],
+        "check": "beginIntegration: no actor, or the actor is the run's coordinator"
+      },
+      "gap": "Does not refuse a hosted context.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "worker_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "worker_ids"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Integration"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/stop",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "stopRun refuses a worker actor"
+      },
+      "gap": "The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Run"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/workers",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-self"
+        ],
+        "check": "delegate: no actor assigns under parent_id or the coordinator; a token must be the parent it names (default itself)"
+      },
+      "gap": "Does not refuse a hosted context.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            },
+            "parent_id": {
+              "type": "string"
+            },
+            "client": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "research",
+                "review",
+                "coding"
+              ]
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "task"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/{run}/workers/{worker}/tools",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "today": {
+        "accepts": [
+          "worker-coordinator"
+        ],
+        "check": "scopedToolScope: refuses hosted; parses its own bearer; the actor must be the running, localhost coordinator of the run in the path and the worker in the path"
+      },
+      "gap": "Parses the bearer itself instead of requestActor, and requires a localhost coordinator.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "description": "toolregistry.Descriptor"
+              }
+            }
+          },
+          "required": [
+            "tools"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/workers/{worker}/tools/calls",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "today": {
+        "accepts": [
+          "worker-coordinator"
+        ],
+        "check": "scopedToolScope: refuses hosted; parses its own bearer; the actor must be the running, localhost coordinator of the run in the path and the worker in the path"
+      },
+      "gap": "Parses the bearer itself instead of requestActor, and requires a localhost coordinator.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "arguments": {}
+          },
+          "required": [
+            "id",
+            "version"
+          ],
+          "additionalProperties": false,
+          "description": "toolregistry.Invocation, decoded with DisallowUnknownFields; 16 KiB limit."
+        }
+      },
+      "response": {
+        "opaque": "The tool's result, at most 64 KiB; its shape belongs to the tool."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/settings/transcript",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/TranscriptSettings"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/settings/transcript",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+      },
+      "request": {
+        "json": {
+          "$ref": "#/$defs/TranscriptSettings"
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/TranscriptSettings"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/coding/commit",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "revision"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/control",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "workerControlSnapshot: the request actor must be the worker in the path"
+      },
+      "query": {
+        "after": "the last revision seen",
+        "turn": "provider turn whose answers to include",
+        "wait_seconds": "0 to 25"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "long-poll",
+        "description": "Waits up to wait_seconds for the worker's control feed to change from the revision in after, then returns one JSON workerControlFeed."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "setWorkerControl refuses a worker actor, then controlTarget"
+      },
+      "gap": "The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "held": {
+              "type": "boolean"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "held"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/finish",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "observed_turn_end": {
+              "type": "boolean"
+            },
+            "delivery_unknown": {
+              "type": "boolean"
+            },
+            "stop_reason": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/interrupt/claim",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            },
+            "permission_turn_id": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/interrupt/report",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            },
+            "phase": {
+              "enum": [
+                "sent",
+                "unconfirmed"
+              ]
+            }
+          },
+          "required": [
+            "phase"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/provider-exit",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "last_state": {
+              "enum": [
+                "completed",
+                "idle"
+              ]
+            },
+            "reason": {
+              "enum": [
+                "",
+                "observation_gap"
+              ]
+            }
+          },
+          "required": [
+            "last_state"
+          ],
+          "description": "service.NativeSession fields plus last_state and reason."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/ready",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "promptCapabilities": {
+              "type": "object"
+            },
+            "session_capabilities": {
+              "type": "object"
+            },
+            "provider_session": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/reattached",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "service.ReattachSpec fields plus PromptCapabilities and session_capabilities."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/reconcile",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "object"
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "session",
+            "turn_id",
+            "generation"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/elicitations",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "listElicitations refuses a worker actor or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "elicitations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Elicitation"
+              }
+            }
+          },
+          "required": [
+            "elicitations"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/elicitations/await",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "awaitElicitation refuses hosted; bindElicitation calls own()"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "runtime.ElicitationRequest (agent-acp): mode form or url, message, requestedSchema or url."
+        }
+      },
+      "response": {
+        "stream": "long-poll",
+        "description": "Holds the request until the owner answers, the caller leaves, or the wait ends; returns runtime.ElicitationResponse."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/elicitations/complete",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "completeElicitation refuses hosted, then own()"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "elicitationId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sessionId",
+            "elicitationId"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/elicitations/{elicitation}/reply",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "answerElicitation refuses a worker actor or hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "accept",
+                "decline",
+                "cancel"
+              ]
+            },
+            "content": {}
+          },
+          "required": [
+            "action"
+          ],
+          "description": "runtime.ElicitationResponse"
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Elicitation"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/frontend-tools",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/frontend-tools/calls",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "arguments": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "arguments": {}
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "description": "service.frontendCall"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/frontend-tools/calls/{call}",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "arguments": {},
+            "result": {
+              "type": "object"
+            },
+            "cancelled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "description": "service.frontendCall"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/frontend-tools/calls/{call}/cancel",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "cancelled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "description": "service.frontendCall"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/frontend-tools/ready",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "frontendTools": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "frontendTools"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/history",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:history"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "serveNativeHistoryPage refuses any Authorization header; a hosted grant is rechecked before writing"
+      },
+      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "query": {
+        "source": "provider, journal or live",
+        "view": "acp",
+        "turnId": "limit to one turn",
+        "cursor": "page cursor"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "opaque": "A native history page as the provider's reader returns it (JSON bytes passed through), or the ACP view of it."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/interrupt",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "controlTarget, as POST /v1/workers/{worker}/messages"
+      },
+      "gap": "Does not refuse a hosted context.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/live-source",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "Go type service.LiveSourceUpdate. body is base64 bytes of a raw ACP record, not described here."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerId"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/live-source/batch",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "description": "service.LiveSourceUpdate"
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerId"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/live-source/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "streamLiveSource refuses any Authorization header; refuses an expired hosted grant"
+      },
+      "gap": "Accepts a hosted context although the gateway does not forward this route.",
+      "query": {
+        "after": "cursor; Last-Event-ID takes precedence"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "The worker's bound ACP live-source records after a cursor."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/messages",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "controlTarget: the owner may address any worker-role target, and the run's coordinator when it has control; a token must be the target's parent or the run's coordinator. prepareWorkerPrompt refuses a token when the body uses ordered content"
+      },
+      "gap": "A worker token is refused only for ordered content, not for text. controlTarget does not refuse a hosted context.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            },
+            "content": {
+              "description": "Ordered AG-UI prompt content; owner only"
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerFollowUp"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/messages/{message}/cancel",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localOwner: no Authorization header, no worker actor and no hosted context, then controlTarget"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerFollowUp"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/messages/{message}/claim",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerFollowUp"
+        },
+        "description": "service.ClaimedWorkerFollowUp: the follow-up plus its ordered prompt parts."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/native-session",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "bindNativeSession refuses a worker actor"
+      },
+      "gap": "The caller is the local runner over the owner socket, not the developer. The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "service.NativeSession fields, plus provider_binding and peer_capabilities."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/output",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "stream_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "stream_id"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/output",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "stream_id": {
+              "type": "string"
+            },
+            "replaces_stream_id": {
+              "type": "string"
+            },
+            "batch": {
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "claude_progress": {
+              "type": "object"
+            },
+            "details": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "Go type service.workerOutput; 16 MiB limit; at most 24 console events."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerId"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/provider-sessions",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localSessionOwner: no Authorization header and no hosted context"
+      },
+      "query": {
+        "cursor": "provider cursor",
+        "limit": "1 to 128, default 32"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "The launcher's provider session page (ListProviderSessions)."
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/questions",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string"
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "label"
+                ]
+              }
+            },
+            "provider_turn": {
+              "type": "string"
+            },
+            "provider_request": {
+              "type": "string"
+            },
+            "provider_tool_call_id": {
+              "type": "string"
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "question"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/questions/dismiss-provider",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "dismissProviderPermission: own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "provider_request": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider_request"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Question"
+            },
+            {
+              "type": "object",
+              "maxProperties": 0
+            }
+          ]
+        },
+        "description": "An empty object when nothing matched."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/questions/{qid}",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-project"
+        ],
+        "check": "canRead on the question's run"
+      },
+      "gap": "Any worker on the same project path can read another worker's question and answer. The class should be the asking worker (self) or its supervisor. Does not refuse a hosted context.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/questions/{qid}/withdraw",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/reattach",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localSessionOwner: no Authorization header and no hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "acknowledge_delivery_unknown": {
+              "type": "boolean"
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "generation"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/result",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            },
+            "tests": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "result"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "result": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/session",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localSessionOwner: no Authorization header and no hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "Go type service.providerSessionStatus."
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/ssh-link",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "workerSSHLink refuses a worker actor"
+      },
+      "gap": "The caller is the local runner over the owner socket, not the developer. The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "enum": [
+                "connected",
+                "reconnecting"
+              ]
+            }
+          },
+          "required": [
+            "connection"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/state",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "enum": [
+                "working",
+                "waiting",
+                "idle",
+                "completed",
+                "failed"
+              ]
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "state"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/stop",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "controlTarget, as POST /v1/workers/{worker}/messages"
+      },
+      "gap": "Does not refuse a hosted context.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/terminal",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "serveTerminalAttachment refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "Go type service.TerminalAttachment: how to attach to the worker's tmux session."
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/tool-details",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+      },
+      "query": {
+        "after": "revision cursor",
+        "key": "one full record"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "Either one service.ToolDetail (with ?key) or {revision, records, retained_keys}."
+        }
+      }
+    }
+  ]
+}

@@ -33,7 +33,7 @@ func (h *harnessRoutes) get() (*harness.Monitor, error) {
 	return h.monitor, h.err
 }
 
-func (h *harnessRoutes) register(mux *http.ServeMux) {
+func (h *harnessRoutes) register(mux *routeMux) {
 	mux.HandleFunc("GET /v1/harnesses", h.owner(h.list))
 	mux.HandleFunc("GET /v1/harnesses/events", h.owner(h.stream))
 	mux.HandleFunc("POST /v1/harnesses/{id}/check", h.owner(h.check))

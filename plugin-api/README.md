@@ -27,11 +27,13 @@ make generate
 | `theme-tokens.schema.json` | The token file a theme points at |
 | `mcp-tools.schema.json`, `catalog/mcp-tools.json` | The `mcpbridge` tools and the roles that get each |
 | `tray-verbs.schema.json`, `catalog/tray-verbs.json` | The verbs `commander-network tray` serves; `app` marks those the Swift enum has |
+| `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth class it should have, and what its handler accepts today (`gap`) |
 
 ## Changing the contract
 
 - Every schema has `examples/<name>/valid/` and `examples/<name>/invalid/`. The test needs at least one of each.
 - Add a tool or tray verb to its catalog in the same change as the code. The test fails otherwise.
+- Register a service route and add its entry to `catalog/service-routes.json` in the same change.
 - Add a theme role to `theme-tokens.schema.json` in the same change as `design/system/tokens.json`.
 
 ## Rules the host checks, not these schemas
@@ -48,7 +50,6 @@ make generate
 | Part | Plan item |
 | --- | --- |
 | Generated tool and tray verb enums | 0.4 |
-| Service route table | 0.5 |
 | `agentcommander/*` messages and the declarative page vocabulary | 3.1 |
 | Declarative layout template format | 3.6 |
 | Veto and plugin-to-plugin call capabilities | 6.6, 6.12 |

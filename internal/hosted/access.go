@@ -221,12 +221,29 @@ func (g *Gateway) Handler(next http.Handler) http.Handler {
 			next.ServeHTTP(w, request)
 		})
 	}
-	bind("POST /v1/ag-ui/workers/{worker}/run", "commander:observe", "commander:prompt")
-	bind("GET /v1/ag-ui/workers/{worker}", "commander:observe")
-	bind("GET /v1/ag-ui/workers/{worker}/operations/{operation}", "commander:observe")
-	bind("GET /v1/ag-ui/workers/{worker}/operations", "commander:observe")
-	bind("POST /v1/ag-ui/workers/{worker}/requests/{qid}/reply", "commander:reply")
-	bind("POST /v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result", "commander:frontend-tools")
-	bind("GET /v1/workers/{worker}/history", "commander:history")
+	for _, route := range Routes() {
+		bind(route.Pattern, route.Scopes...)
+	}
 	return mux
+}
+
+// Route is one service route the gateway forwards, with the OAuth scopes a
+// token and the developer grant must both hold.
+type Route struct {
+	Pattern string
+	Scopes  []string
+}
+
+// Routes lists the service routes the gateway forwards. Every other path is
+// refused before it reaches the service.
+func Routes() []Route {
+	return []Route{
+		{"POST /v1/ag-ui/workers/{worker}/run", []string{"commander:observe", "commander:prompt"}},
+		{"GET /v1/ag-ui/workers/{worker}", []string{"commander:observe"}},
+		{"GET /v1/ag-ui/workers/{worker}/operations/{operation}", []string{"commander:observe"}},
+		{"GET /v1/ag-ui/workers/{worker}/operations", []string{"commander:observe"}},
+		{"POST /v1/ag-ui/workers/{worker}/requests/{qid}/reply", []string{"commander:reply"}},
+		{"POST /v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result", []string{"commander:frontend-tools"}},
+		{"GET /v1/workers/{worker}/history", []string{"commander:history"}},
+	}
 }
