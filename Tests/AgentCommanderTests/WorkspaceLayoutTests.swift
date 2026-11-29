@@ -94,9 +94,9 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
     private func leaves(_ count: Int) -> [String] { (0..<count).map { "l\($0)" } }
 
     private func plan(width: CGFloat = 1000, height: CGFloat = 700, leaves count: Int = 0,
-                      groups: [WallPlan.GroupInput] = [], reserved: CGFloat = 0, footer: CGFloat = 0) -> WallPlan {
+                      groups: [WallPlan.GroupInput] = [], footer: CGFloat = 0) -> WallPlan {
         WallPlan(WallPlan.Input(width: width, height: height, leaves: leaves(count), groups: groups,
-                                reservedTrailing: reserved, footerHeight: footer))
+                                footerHeight: footer))
     }
 
     private func close(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.01 }
@@ -145,15 +145,13 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
 
     @Test func theApprovedWideWallKeepsThreeWorkersOverTwoEqualGroupTiles() {
         let group = WallPlan.GroupInput(id: "g", workers: ["p", "m"], collapsed: false)
-        let wide = plan(height: 760, leaves: 3, groups: [group], reserved: Metric.pipReservedWidth)
+        let wide = plan(height: 760, leaves: 3, groups: [group])
         #expect(wide.leafFrames.count == 3)
         #expect(wide.leafFrames.allSatisfy { close($0.width, 980 / 3) && $0.minY == 0 })
         let framed = wide.groups[0]
-        // The group gives way to the PiP; its tiles are equal inside its own edge.
-        #expect(wide.reserved == Metric.pipReservedWidth)
-        #expect(framed.frame.width == 1000 - Metric.pipReservedWidth)
-        #expect(framed.columns == 2)
-        #expect(framed.tiles.map(\.width) == [302.5, 302.5])
+        // The group takes the wall's full width; its tiles are equal inside its own edge.
+        #expect(framed.frame.width == 1000)
+        #expect(framed.tiles.map(\.width) == [486, 486])
         // The standalone row weighs 1.1 against the group's 1, and together they fill the wall.
         #expect(close(wide.leafFrames[0].height / framed.frame.height, 1.1))
         #expect(close(framed.frame.maxY, 760))
@@ -181,20 +179,15 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
         #expect(short.scrolls)
     }
 
-    @Test func theLastRowGivesWayToThePiPOnlyWhereItsTilesStayReadable() {
-        // One tile in the last row: it fits beside the PiP at the column width.
-        let roomy = plan(leaves: 4, reserved: Metric.pipReservedWidth)
-        #expect(roomy.reserved == Metric.pipReservedWidth)
-        #expect(close(roomy.leafFrames[3].width, roomy.columnWidth))
-        // 253 pt beside the PiP is not a readable tile: nothing is reserved and the tile keeps its width.
-        let cramped = plan(width: 620, leaves: 3, reserved: Metric.pipReservedWidth)
-        #expect(cramped.reserved == 0)
-        #expect(cramped.leafFrames[2].width == 305)
-        // A single row is never squeezed.
-        #expect(plan(leaves: 3, reserved: Metric.pipReservedWidth).reserved == 0)
-        // A folded group is a heading, not a row to make room in.
+    @Test func theLastRowAndGroupKeepTheFullWidthUnderThePiP() {
+        // The PiP lies over the wall: the last row keeps the column width at the leading edge.
+        let four = plan(leaves: 4)
+        #expect(close(four.leafFrames[3].width, four.columnWidth) && four.leafFrames[3].minX == 0)
+        // The last group spans the wall, open or folded.
+        let open = WallPlan.GroupInput(id: "g", workers: ["p", "m"], collapsed: false)
+        #expect(plan(leaves: 3, groups: [open]).groups[0].frame.width == 1000)
         let folded = WallPlan.GroupInput(id: "g", workers: ["p", "m"], collapsed: true)
-        #expect(plan(leaves: 3, groups: [folded], reserved: Metric.pipReservedWidth).reserved == 0)
+        #expect(plan(leaves: 3, groups: [folded]).groups[0].frame.width == 1000)
     }
 
     @Test func remoteSectionsShareTheScrollAndNeverStarveATile() {

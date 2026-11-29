@@ -37,9 +37,22 @@ import SwiftUI
 //                                           W-047; Journal fails
 //   AGENT_COMMANDER_PREVIEW_ASSIGNMENT=long               give the sample run a long assignment, so
 //                                           the coordinator's assignment sheet wraps and scrolls
+//   AGENT_COMMANDER_PREVIEW_FLOATING_PIP=1  show the PiP presentation in the live app's floating
+//                                           panel (FloatingAttentionController) instead of inside
+//                                           the window, placed over this window's workspace. The
+//                                           Side panel is unchanged, so the presentation menu
+//                                           compares both. Its placement and size are kept in a
+//                                           throwaway defaults domain, emptied at launch, so the
+//                                           fixture starts unplaced and never touches the app's own
+//   AGENT_COMMANDER_PREVIEW_PIP_TOPLEFT=<x>,<y>           with FLOATING_PIP: start from a saved
+//                                           placement, the panel's top-left in screen points (y up)
+//   AGENT_COMMANDER_PREVIEW_WINDOW=<w>x<h>[+<x>+<y>]      the window's size, and optionally its
+//                                           offset from the screen's top-left, for a compact or
+//                                           offset cockpit. Never below 800 x 540
 //
 // Preview mode asks for a 1600 x 1000 window frame placed 62 pt below the top of the screen, as in
-// the concept captures. Production windows get no special sizing.
+// the concept captures, unless AGENT_COMMANDER_PREVIEW_WINDOW asks for another. Production windows
+// get no special sizing.
 
 enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     case coordinatorWall = "coordinator-wall"
@@ -355,6 +368,48 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     static let hidesGallery = ProcessInfo.processInfo.environment["AGENT_COMMANDER_PREVIEW_GALLERY"] == "hidden"
 }
 
+/// Preview only: the parts of a design-preview launch that set up the floating PiP fixture.
+enum FloatingPiPFixture {
+    /// The PiP presentation opens in the floating panel (AGENT_COMMANDER_PREVIEW_FLOATING_PIP=1).
+    static let isRequested = ProcessInfo.processInfo.environment["AGENT_COMMANDER_PREVIEW_FLOATING_PIP"] == "1"
+
+    /// The window frame AGENT_COMMANDER_PREVIEW_WINDOW asks for.
+    static let requestedWindow = windowFrame(ProcessInfo.processInfo.environment["AGENT_COMMANDER_PREVIEW_WINDOW"])
+
+    /// The panel's throwaway placement and size, emptied at launch and seeded from
+    /// AGENT_COMMANDER_PREVIEW_PIP_TOPLEFT when it is set. The app's own defaults are never read
+    /// or written, whatever bundle the preview runs from.
+    @MainActor static let defaults: UserDefaults = {
+        let domain = "local.agentcommander.design-preview.floating-pip"
+        // A fixed name that is neither the app's bundle identifier nor the global domain is
+        // always accepted.
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        if let raw = ProcessInfo.processInfo.environment["AGENT_COMMANDER_PREVIEW_PIP_TOPLEFT"] {
+            let values = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            if values.count == 2 {
+                defaults.set(NSStringFromPoint(NSPoint(x: values[0], y: values[1])),
+                             forKey: FloatingAttentionController.placementKey)
+            }
+        }
+        return defaults
+    }()
+
+    /// `<width>x<height>`, optionally `+<x>+<y>` from the screen's top-left corner, as in
+    /// `AGENT_COMMANDER_PREVIEW_WINDOW=1100x700+120+160`. The size never goes below the cockpit's
+    /// 800 × 540 minimum. Nil for a missing or unreadable value.
+    static func windowFrame(_ raw: String?) -> (size: NSSize, offset: NSPoint?)? {
+        guard let raw else { return nil }
+        let parts = raw.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        let sides = parts[0].lowercased().split(separator: "x").compactMap { Double($0) }
+        guard sides.count == 2, parts.count == 1 || parts.count == 3 else { return nil }
+        let size = NSSize(width: max(800, sides[0]), height: max(540, sides[1]))
+        guard parts.count == 3 else { return (size, nil) }
+        guard let x = Double(parts[1]), let y = Double(parts[2]) else { return nil }
+        return (size, NSPoint(x: x, y: y))
+    }
+}
+
 /// Preview only: how many workers the sample run "Retry policy" has. Stepping through the stages
 /// changes the wall inside the one cockpit that is already on screen, the way the service would
 /// report workers arriving, finishing, dropping and being cleared, so the coordinator, its focus
@@ -581,6 +636,12 @@ final class PreviewStore {
 
 struct DesignPreviewPage: View {
     @State private var store: PreviewStore
+    // Handed to the floating PiP fixture's panel, as the live cockpit hands over its model's.
+    @Environment(ConsoleModeStore.self) private var consoleModes: ConsoleModeStore?
+    @Environment(ToolDetailStore.self) private var toolDetails: ToolDetailStore?
+    @Environment(CompactionSummaryStore.self) private var compactions: CompactionSummaryStore?
+    @Environment(ReplyAttachmentStore.self) private var replyAttachments: ReplyAttachmentStore?
+    @Environment(SessionMessageStore.self) private var sessionMessages: SessionMessageStore?
 
     init(scenario: DesignPreviewScenario) {
         _store = State(initialValue: PreviewStore(scenario: scenario))
@@ -599,6 +660,22 @@ struct DesignPreviewPage: View {
             .background { if store.scenario.isCockpit { PreviewWallKeys(store: store) } }
             .task { await store.runActivity() }
             .task(id: store.visit) { await store.settle(visit: store.visit) }
+            .task(id: store.visit) { await floatPiP() }
+    }
+
+    /// The floating PiP fixture: the live app's panel, fed from this visit's sample state, for as
+    /// long as the visit lasts. A visit replaces the presentation state, so each gets its own.
+    private func floatPiP() async {
+        guard FloatingPiPFixture.isRequested, store.scenario.isCockpit else { return }
+        let store = self.store
+        let controller = FloatingAttentionController(
+            content: { DesignFixture.content(for: store) }, ui: store.ui, actions: DesignFixture.actions(for: store),
+            stores: AttentionPanelStores(consoleModes: consoleModes, toolDetails: toolDetails, compactions: compactions,
+                                         replyAttachments: replyAttachments, sessionMessages: sessionMessages),
+            defaults: FloatingPiPFixture.defaults)
+        controller.start()
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+        controller.stop()
     }
 
     @ViewBuilder private var page: some View {
@@ -843,10 +920,14 @@ private struct PreviewWindowFrame: NSViewRepresentable {
 
         private func applyFrame() {
             guard let window else { return }
-            let size = NSSize(width: 1600, height: 1000)
+            let requested = FloatingPiPFixture.requestedWindow
+            let size = requested?.size ?? NSSize(width: 1600, height: 1000)
             let screen = window.screen?.frame ?? NSScreen.main?.frame ?? NSRect(origin: .zero, size: size)
-            let origin = NSPoint(x: (screen.midX - size.width / 2).rounded(),
+            var origin = NSPoint(x: (screen.midX - size.width / 2).rounded(),
                                  y: (screen.maxY - 62 - size.height).rounded())
+            if let offset = requested?.offset {
+                origin = NSPoint(x: screen.minX + offset.x, y: screen.maxY - offset.y - size.height)
+            }
             window.setFrame(NSRect(origin: origin, size: size), display: true)
         }
     }
@@ -946,6 +1027,9 @@ enum DesignFixture {
     static func state(for scenario: DesignPreviewScenario) -> CockpitPresentationState {
         let ui = CockpitPresentationState()
         ui.offersReturnNavigation = true
+        // The floating PiP fixture: the PiP presentation leaves the window for the live panel,
+        // which DesignPreviewPage starts for the cockpit states only.
+        ui.floatsPiP = FloatingPiPFixture.isRequested && scenario.isCockpit
         switch scenario {
         case .coordinatorWall:
             ui.dismissedRequests = ["Q-018", "Q-021"]

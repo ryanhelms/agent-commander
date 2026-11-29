@@ -694,16 +694,14 @@ enum NestedWorkerGroupLabel {
 // MARK: - WorkerWall
 
 /// Multirow wall, laid out from a `WallPlan`. Standalone workers fill rows of up to three columns;
-/// each parent with nested workers gets a collapsible group. The last row can give way to the
-/// attention stack. Whatever follows the local workers (the remote band) is the `footer`, in the
+/// each parent with nested workers gets a collapsible group. The PiP lies over the wall and takes
+/// no width from it. Whatever follows the local workers (the remote band) is the `footer`, in the
 /// same scroll, so it never takes height the tiles need. Every tile is one child keyed by its
 /// worker's ID, so a new column count, or a worker moving into a group, moves tiles without
 /// rebuilding them.
 struct WorkerWall<Tile: View, Footer: View>: View {
     let layout: WallLayout
     let collapsed: Set<String>
-    /// Width kept clear at the trailing edge of the last row for the PiP. Zero when no PiP is showing.
-    var reservedTrailing: CGFloat = 0
     /// Where the wall is scrolled to, kept by its owner so it survives a zoom and the way back.
     /// The wall starts from it and reports every change. Nil keeps the offset to the wall itself.
     var scrollOffset: Binding<CGFloat>? = nil
@@ -732,7 +730,7 @@ struct WorkerWall<Tile: View, Footer: View>: View {
         } else {
             GeometryReader { geo in
                 let plan = WallPlan(WallPlan.Input(width: geo.size.width, height: geo.size.height, layout: layout,
-                                                   collapsed: collapsed, reservedTrailing: reservedTrailing,
+                                                   collapsed: collapsed,
                                                    footerHeight: footerHeight))
                 ScrollView(.vertical) {
                     VStack(spacing: 0) {
@@ -807,11 +805,11 @@ struct WorkerWall<Tile: View, Footer: View>: View {
 
 extension WorkerWall where Footer == EmptyView {
     /// A wall with nothing after its local workers.
-    init(layout: WallLayout, collapsed: Set<String>, reservedTrailing: CGFloat = 0,
+    init(layout: WallLayout, collapsed: Set<String>,
          scrollOffset: Binding<CGFloat>? = nil, reveal: WallReveal? = nil,
          toggleGroup: @escaping (String) -> Void, openGroup: ((String) -> Void)? = nil,
          @ViewBuilder tile: @escaping (WorkerPresentation) -> Tile) {
-        self.init(layout: layout, collapsed: collapsed, reservedTrailing: reservedTrailing, scrollOffset: scrollOffset,
+        self.init(layout: layout, collapsed: collapsed, scrollOffset: scrollOffset,
                   reveal: reveal, toggleGroup: toggleGroup, openGroup: openGroup, tile: tile, footer: { EmptyView() })
     }
 }
