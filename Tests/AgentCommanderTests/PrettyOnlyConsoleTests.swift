@@ -158,7 +158,7 @@ import Testing
         try await write(console(.needsInput, .pip), "pretty-only-pending-pip", pip)
         let output = (1...9).map { "$ step \($0): checked the lease table, 0 rows changed" }.joined(separator: "\n")
         try await write(console(.working, .compact, output: output), "pretty-only-unformatted-tile", tile)
-        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("pretty-only-pending-pip.png").path))
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(ShellRenderTests.fileName("pretty-only-pending-pip", .console)).path))
     }
 
     /// The store keeps what is open and holds no display mode, whatever an old preview value says.
