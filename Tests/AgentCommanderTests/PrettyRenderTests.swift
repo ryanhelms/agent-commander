@@ -28,7 +28,8 @@ private struct PrettySwapHost: View {
 
 @MainActor @Suite struct PrettyRenderTests {
     /// A conversation taller than its column opens at its latest content, as Console does, and
-    /// new content keeps the end in view. A short one sits at the top of its column.
+    /// new content keeps the end in view. A short one fills its column, its content at the
+    /// column's lower edge (`PrettyStreamingRenderTests`).
     @Test func aTallConversationOpensAtItsEndAndFollowsIt() async throws {
         _ = NSApplication.shared
         let box = PrettyEntriesBox()
@@ -61,7 +62,7 @@ private struct PrettySwapHost: View {
             wire.say(String(repeating: "The extra check passed and nothing else changed. ", count: 12))
             box.entries = wire.entries
         }
-        // Short: the content fills the column from its top, with nothing to scroll.
+        // Short: the content fills the column, with nothing to scroll.
         box.entries = Array(wire.entries.prefix(1))
         let short = try await settle()
         #expect(short.visible.minY == 0 && abs(short.height - size.height) <= 1)
@@ -80,13 +81,32 @@ private struct PrettySwapHost: View {
 
     @Test func onlyTheReadersOwnMoveDecidesWhetherTheEndIsFollowed() {
         let atEnd = PrettyScrollEnd(offset: 600, column: 400, content: 1000)
-        // Scrolled up, then back to within reach of the end.
-        #expect(PrettyScrollEnd(offset: 300, column: 400, content: 1000).follows(after: atEnd) == false)
-        #expect(PrettyScrollEnd(offset: 580, column: 400, content: 1000).follows(after: atEnd) == true)
+        // Scrolled up, then back down to within reach of the end.
+        let up = PrettyScrollEnd(offset: 300, column: 400, content: 1000)
+        #expect(up.follows(after: atEnd) == false)
+        #expect(PrettyScrollEnd(offset: 580, column: 400, content: 1000).follows(after: up) == true)
+        // Any move up lets go of the end at once, however small: a slow scroll is never pulled back.
+        #expect(PrettyScrollEnd(offset: 590, column: 400, content: 1000).follows(after: atEnd) == false)
         // The content grew or the column was resized: the reader did not move.
         #expect(PrettyScrollEnd(offset: 600, column: 400, content: 1300).follows(after: atEnd) == nil)
         #expect(PrettyScrollEnd(offset: 700, column: 300, content: 1000).follows(after: atEnd) == nil)
         #expect(atEnd.follows(after: atEnd) == nil)
+    }
+
+    /// A streamed reply grows in the same moment the reader scrolls up. The view keeps its top as
+    /// content grows, so the fall of the offset is the reader's own, and it lets go of the end.
+    @Test func movingUpWhileAReplyGrowsLetsGoOfTheEnd() {
+        let atEnd = PrettyScrollEnd(offset: 600, column: 400, content: 1000)
+        #expect(PrettyScrollEnd(offset: 560, column: 400, content: 1018).follows(after: atEnd) == false)
+        // Content that shrank (a group closed) clamps the offset: that says nothing of the reader.
+        #expect(PrettyScrollEnd(offset: 500, column: 400, content: 900).follows(after: atEnd) == nil)
+        // A taller column clamps it too.
+        #expect(PrettyScrollEnd(offset: 550, column: 450, content: 1000).follows(after: atEnd) == nil)
+        // Content that shrank, then the offset clamped to the end in a callback of its own.
+        #expect(PrettyScrollEnd(offset: 500, column: 400, content: 900)
+            .follows(after: PrettyScrollEnd(offset: 600, column: 400, content: 900)) != false)
+        // Growth alone leaves the decision as it was; the view then moves to the new end.
+        #expect(PrettyScrollEnd(offset: 600, column: 400, content: 1018).follows(after: atEnd) == nil)
     }
 
     /// At launch the run list arrives first, without messages: Pretty shows the worker's

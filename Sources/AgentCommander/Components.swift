@@ -1009,9 +1009,20 @@ extension TranscriptEntry {
         // The live-chunk key of the message before this one, so a chunk knows whether it
         // continues a reply. Any other message, a tool result included, ends the reply.
         var previousChunk: ConversationChunks.Key?
+        // The reply open before this message, past quiet notes, and whether a boundary message
+        // came since its last chunk. An absorbed tool result builds no entry but still ends it.
+        var openReply: ConversationChunks.Key?
+        var boundary = false
         for message in messages {
             let chunk = ConversationChunks.key(of: message)
             defer { previousChunk = chunk }
+            let followsBoundary = chunk != nil && boundary
+            if chunk != nil {
+                openReply = chunk
+                boundary = false
+            } else if !ConversationChunks.bridges(open: openReply, message: message) {
+                boundary = true
+            }
             if message.role == "tool" {
                 // A result with a known call is shown inside that call's entry.
                 if let callID = message.toolCallID, callIDs.contains(callID) { continue }
@@ -1029,7 +1040,8 @@ extension TranscriptEntry {
             }
             let text = (message.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let calls = message.toolCalls ?? []
-            let origin = TranscriptOrigin(message: message, key: chunk, previous: previousChunk)
+            var origin = TranscriptOrigin(message: message, key: chunk, previous: previousChunk)
+            origin?.chunk?.followsBoundary = followsBoundary
             if message.role == "user" || message.role == "assistant" || message.role.isEmpty {
                 if !text.isEmpty {
                     entries.append(TranscriptEntry(id: message.id, kind: .prose(text, fromUser: message.role == "user"), origin: origin))

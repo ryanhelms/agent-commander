@@ -314,25 +314,40 @@ struct PrettyScrollEnd: Equatable {
     /// The end counts as in view within this distance.
     static let reach: CGFloat = 24
 
-    init(offset: CGFloat, column: CGFloat, content: CGFloat) {
+    /// The scroll view's top inset, to turn the end back into a content offset.
+    var topInset: CGFloat = 0
+
+    init(offset: CGFloat, column: CGFloat, content: CGFloat, topInset: CGFloat = 0) {
         self.offset = offset
         self.column = column
         self.content = content
+        self.topInset = topInset
     }
 
     init(_ geometry: ScrollGeometry) {
         self.init(offset: geometry.contentOffset.y + geometry.contentInsets.top,
                   column: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom,
-                  content: geometry.contentSize.height)
+                  content: geometry.contentSize.height, topInset: geometry.contentInsets.top)
     }
+
+    /// The content offset that puts the end at the column's lower edge.
+    var bottomOffset: CGFloat { max(0, content - column) - topInset }
 
     var isAtEnd: Bool { content - (offset + column) <= Self.reach }
 
     /// Whether the view follows its end from now on, or nil to leave that as it is. Only a move
     /// of the reader's own decides it: when the content or the column changed size, the offset
-    /// moved with them and says nothing about where the reader wants to be.
+    /// moved with them and says nothing about where the reader wants to be. One exception: the
+    /// view keeps its top in place as content grows (`defaultScrollAnchor(.top, for: .sizeChanges)`),
+    /// so an offset that falls while the column holds and the content does not shrink is the
+    /// reader moving up, even in the same moment a streamed reply grows.
     func follows(after old: PrettyScrollEnd) -> Bool? {
-        guard abs(content - old.content) < 0.5, abs(column - old.column) < 0.5, offset != old.offset else { return nil }
+        guard abs(column - old.column) < 0.5 else { return nil }
+        // An offset that falls to exactly the end is a clamp after content shrank, which can
+        // arrive in a callback of its own; a reader moving up leaves the end.
+        let clamped = abs(content - (offset + column)) < 0.5
+        if offset < old.offset - 0.5, content >= old.content - 0.5, !clamped { return false }
+        guard abs(content - old.content) < 0.5, offset != old.offset else { return nil }
         return isAtEnd
     }
 }
@@ -347,6 +362,9 @@ struct PrettyConsoleView: View {
     @State private var localExpanded: Set<String> = []
     /// The reader is at the end of the conversation, so new content keeps the end in view.
     @State private var followsEnd = true
+    /// The reader's own hand is on the scroll view: a drag, a swipe or its momentum. The view
+    /// never moves itself then.
+    @State private var readerScrolls = false
     @State private var position = ScrollPosition()
 
     let consoleID: String
@@ -376,6 +394,13 @@ struct PrettyConsoleView: View {
     var reportsAsCoordinator = false
     /// The jobs this console's calls started, each read by exact ID (`BackgroundJobs`).
     var background: [BackgroundJob] = []
+    /// How far each streamed reply has shown, shared by every surface (`PrettyRevealStore`).
+    var reveals: PrettyRevealStore = .shared
+
+    private struct ScrollIdentity: Hashable {
+        let console: String
+        let isUnformatted: Bool
+    }
 
     private struct Layout {
         var items: [PrettyItem]
@@ -470,16 +495,20 @@ struct PrettyConsoleView: View {
         // No entry and no line: the unformatted output. A form reply from before the worker's
         // first event is a line, and is drawn as one.
         let isUnformatted = entries.isEmpty && shown.isEmpty
+        let writing = writingReply(shown)
         GeometryReader { column in
         ScrollView(.vertical) {
             // One conversation column. It fills a tile, and stops widening in a broad console so
-            // a prompt stays within reach of the answer beneath it.
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // a prompt stays within reach of the answer beneath it. An eager stack: every row is
+            // measured, so the content height is exact. A lazy stack re-estimated rows above the
+            // reader and moved the offset under them while a reply grew. The live projection is
+            // bounded and Markdown is cached, so measuring every row stays cheap.
+            VStack(alignment: .leading, spacing: 0) {
                 if isUnformatted {
                     PrettyRawBlock(text: rawOutput, metrics: metrics, caption: "Unformatted output")
                 } else {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                        self.item(item, scope: scope, metrics: metrics)
+                        self.item(item, scope: scope, metrics: metrics, writing: writing)
                             .padding(.top, index == 0 ? 0 : spacing(before: item, after: shown[index - 1], metrics: metrics))
                     }
                     // Background work sits at the bottom, above the agent's own live line.
@@ -499,26 +528,52 @@ struct PrettyConsoleView: View {
             // The content is never shorter than the column, and a short conversation sits at its
             // top. The scroll view's own top alignment is not used: with it, a lazy stack whose
             // first rows measure shorter than the column opens at the top and stays there.
-            .frame(maxWidth: .infinity, minHeight: column.size.height, alignment: .topLeading)
+            // The latest content sits at the column's lower edge, as a terminal's does.
+            .frame(maxWidth: .infinity, minHeight: column.size.height, alignment: .bottomLeading)
         }
         // Opens at the latest content. A change of size leaves what is in view where it is; while
         // the reader is at the end, the view then moves to the new end. Once they scroll up it
         // does not, whatever arrives.
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(.bottom, for: .alignment)
+        // No bottom anchor for the initial offset: a lazy stack re-estimates its rows as they
+        // are measured, and that anchor kept pinning the view to the end through later growth,
+        // even after the reader scrolled up. The view opens at its end by the follow below,
+        // which scrolls to a numeric point only while `followsEnd` holds.
         .defaultScrollAnchor(.top, for: .sizeChanges)
         .scrollPosition($position)
+        .onScrollPhaseChange { _, phase, context in
+            switch phase {
+            case .tracking, .interacting, .decelerating:
+                readerScrolls = true
+            case .idle, .animating:
+                // The reader let go: back at the end, the view follows it again.
+                if readerScrolls, PrettyScrollEnd(context.geometry).isAtEnd { followsEnd = true }
+                readerScrolls = false
+            @unknown default:
+                readerScrolls = false
+            }
+        }
         .onScrollGeometryChange(for: PrettyScrollEnd.self) { PrettyScrollEnd($0) } action: { old, new in
             if let follows = new.follows(after: old) {
                 followsEnd = follows
-            } else if followsEnd, !new.isAtEnd {
-                position.scrollTo(edge: .bottom)
+            } else if followsEnd, !readerScrolls, abs(new.offset - (new.content - new.column)) > 0.5,
+                      new.content > new.column {
+                // A point, never the bottom edge: a scroll position held at an edge stays pinned
+                // there through later size changes, and would pull a reader who scrolled up back
+                // down as the reply grows.
+                position.scrollTo(y: new.bottomOffset)
             }
         }
         }
         // The unformatted output and the conversation are two scroll views. One kept across the
-        // change holds the old offset, which lies past the end of a shorter conversation.
-        .id(isUnformatted)
+        // change holds the old offset, which lies past the end of a shorter conversation. Another
+        // worker's conversation opens at its own end.
+        .id(ScrollIdentity(console: consoleID, isUnformatted: isUnformatted))
+        .onChange(of: consoleID) {
+            followsEnd = true
+            readerScrolls = false
+            // No edge is kept: the new scroll view opens at its end by its default anchor.
+            position = ScrollPosition()
+        }
         .textSelection(.enabled)
         .tint(Palette.focus)
         .environment(\.openURL, PrettyContent.linkPolicy)
@@ -579,10 +634,11 @@ struct PrettyConsoleView: View {
     }
 
     @ViewBuilder
-    private func item(_ item: PrettyItem, scope: ActivityStoryScope, metrics: PrettyMetrics) -> some View {
+    private func item(_ item: PrettyItem, scope: ActivityStoryScope, metrics: PrettyMetrics,
+                      writing: String? = nil) -> some View {
         switch item {
         case .entry(let entry):
-            row(entry, metrics: metrics)
+            row(entry, metrics: metrics, writing: writing)
         case .group(let group):
             VStack(alignment: .leading, spacing: metrics.blockSpacing * 0.8) {
                 ActivityGroupView(group: group, metrics: metrics, isExpanded: isExpanded, toggle: toggle,
@@ -706,6 +762,15 @@ struct PrettyConsoleView: View {
         }
     }
 
+    /// The reply the agent is writing now: the conversation's last item, a reply of the agent's,
+    /// while its turn runs over a live connection. Every other reply settles (`PrettyReveal.settle`).
+    private func writingReply(_ items: [PrettyItem]) -> String? {
+        guard let live, live.isActive, !live.isDisconnected,
+              case .entry(let entry)? = PrettyRecordPlacement.beforeTrailingOutcomes(items).items.last,
+              case .prose(_, fromUser: false) = entry.kind else { return nil }
+        return entry.id
+    }
+
     private func endsWithOpenCall(_ items: [PrettyItem]) -> Bool {
         // A form reply's line after the open call does not close it.
         switch PrettyRecordPlacement.beforeTrailingOutcomes(items).items.last {
@@ -820,7 +885,7 @@ struct PrettyConsoleView: View {
 
     /// An entry that is not folded: a prompt, a reply, an attention-tone event or a role note.
     @ViewBuilder
-    private func row(_ entry: TranscriptEntry, metrics: PrettyMetrics) -> some View {
+    private func row(_ entry: TranscriptEntry, metrics: PrettyMetrics, writing: String? = nil) -> some View {
         switch entry.kind {
         case .prose(let text, let fromUser):
             if fromUser {
@@ -828,7 +893,10 @@ struct PrettyConsoleView: View {
                 PrettyUserTurn(text: shown.text, attachmentNote: shown.note, metrics: metrics)
                     .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
             } else {
-                PrettyAssistantTurn(text: text, metrics: metrics)
+                // Eased onto the screen as it streams; whole when first drawn (`PrettyReveal`).
+                PrettyAssistantTurn(text: text, metrics: metrics,
+                                    reveal: PrettyRevealKey(console: consoleID, row: entry.id),
+                                    settling: entry.id != writing, store: reveals)
                     .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: density != .pip), density: density)
             }
         case .tool, .output:
@@ -1154,16 +1222,110 @@ struct PrettyRoleNote: View {
 }
 
 struct PrettyAssistantTurn: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Set when the reveal's last change is due, so the row stops its timeline then.
+    @State private var settled = Date.distantPast
+
     let text: String
     let metrics: PrettyMetrics
+    /// The reply's reveal (`PrettyRevealStore`). Nil draws the whole text at once.
+    var reveal: PrettyRevealKey? = nil
+    /// The reply is no longer being written: what is left shows within `PrettyReveal.settle`.
+    var settling = true
+    var store: PrettyRevealStore = .shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: metrics.blockSpacing) {
-            ForEach(PrettyMarkdownCache.shared.blocks(for: text)) { block in
-                PrettyBlockView(block: block, metrics: metrics)
+        let blocks = PrettyMarkdownCache.shared.blocks(for: text)
+        let length = PrettyRevealPlan.length(blocks)
+        if let reveal {
+            // One structure whether or not the reply is still showing, so its change handlers
+            // stay attached; the timeline runs only while there is more to show.
+            let done = settled <= Date() && isDone(reveal, length)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: done)) { context in
+                column(blocks, shown: store.shown(reveal, target: length, at: context.date), length: length)
+            }
+            .modifier(RevealAccessibility(isRevealing: !done, label: PrettyRevealPlan.plain(blocks)))
+            .modifier(RevealTracking(key: reveal, length: length, settling: settling, store: store, settled: $settled))
+        } else {
+            column(blocks, shown: length, length: length)
+        }
+    }
+
+    private func isDone(_ key: PrettyRevealKey, _ length: Int) -> Bool {
+        guard let anchor = store.reveal(key) else { return true }
+        return anchor.target == length && anchor.isComplete(at: Date())
+    }
+
+    private func column(_ blocks: [PrettyBlock], shown: Int, length: Int) -> some View {
+        let plan = shown >= length ? (blocks: blocks, fading: 0) : PrettyRevealPlan.visible(blocks, shown: shown)
+        let fades = reduceMotion ? 0 : plan.fading
+        let last = plan.blocks.last?.id
+        return VStack(alignment: .leading, spacing: metrics.blockSpacing) {
+            ForEach(plan.blocks) { block in
+                PrettyBlockView(block: block.id == last ? Self.faded(block, count: fades) : block, metrics: metrics)
             }
         }
         .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+    }
+
+    /// A text block with its newest characters fading toward the reveal's edge.
+    static func faded(_ block: PrettyBlock, count: Int) -> PrettyBlock {
+        guard count > 0, case .text(let string, let level) = block.content else { return block }
+        var faded = block
+        faded.content = .text(PrettyRevealPlan.fading(string, count: count,
+                                                      ink: block.quoted ? Palette.secondary : Palette.foreground),
+                              headingLevel: level)
+        return faded
+    }
+}
+
+/// While a reply is still showing, VoiceOver reads all of it, not as far as it has shown.
+private struct RevealAccessibility: ViewModifier {
+    let isRevealing: Bool
+    let label: String
+
+    func body(content: Content) -> some View {
+        if isRevealing {
+            content.accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: label))
+        } else {
+            content
+        }
+    }
+}
+
+/// Keeps a reply's reveal in step with its text: the first draw, every change of length or
+/// state, and the moment the reveal is due to finish, when the row stops its timeline.
+private struct RevealTracking: ViewModifier {
+    let key: PrettyRevealKey?
+    let length: Int
+    let settling: Bool
+    let store: PrettyRevealStore
+    @Binding var settled: Date
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard let key else { return }
+                store.appear(key, target: length, settling: settling, at: Date())
+            }
+            .onChange(of: length) { _, new in
+                guard let key else { return }
+                store.update(key, target: new, settling: settling, at: Date())
+                settled = store.reveal(key)?.completes ?? Date()
+            }
+            .onChange(of: settling) { _, new in
+                guard let key else { return }
+                store.update(key, target: length, settling: new, at: Date())
+                settled = store.reveal(key)?.completes ?? Date()
+            }
+            .task(id: settled) {
+                // Draw once more when the reveal is due to finish, so the timeline pauses.
+                let wait = settled.timeIntervalSinceNow
+                guard wait > 0 else { return }
+                try? await Task.sleep(for: .seconds(wait + 0.05))
+                guard !Task.isCancelled else { return }
+                settled = Date.distantPast
+            }
     }
 }
 
