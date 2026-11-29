@@ -375,6 +375,8 @@ Teams Hosts and Directory use the review store over the existing host and search
 
 The workspace Board reuses the same template. `TeamsWorkspaceReviewStore` keeps each card's presentation and return row, and the window selection keeps the open card. The Board gives focus back to the card's existing opening button. A release confirmation retains its existing action and handles the first Escape. Status: implemented. Source: `TeamsPagesWorkspace.swift`, `TeamsPageMolecules.swift`. Tests: `TeamsWorkspaceReviewTests`.
 
+In the live window the open card is the network model's `MultiplayerCardHost`. Its waiting release used to be the host's own state, so the detail never saw it. One Escape then closed the whole card. The live window now binds the host's release to the window selection (`TeamsConfirmation.releaseCard`), the same state the preview inspector uses. The host's Close stays visible but takes no Escape there, so the detail bar alone answers Escape: Keep first, then close with the focus return. A click on that Close also answers a waiting release first. Elsewhere the host keeps its own state and its Escape. Direct state binding, no new pattern. Status: implemented. Source: `MultiplayerTeamsHosts.swift`, `TeamsPagesLive.swift`, `TeamsPagesModel.swift`. Tests: `TeamsWorkspaceReviewTests.escapeAnswersAHostedReleaseBeforeItGoesBack`.
+
 ## Agent transcript presentation
 
 Every agent console uses Pretty for its transcript. The app's shared presentation store retains tool disclosure state and offers no choice of renderer. Pretty displays readable unstructured output inside the transcript. Provider transport, tmux, and setup logs still have their own boundaries.

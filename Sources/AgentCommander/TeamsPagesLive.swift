@@ -509,8 +509,17 @@ final class TeamsPagesLiveState {
                                                     onCancel: cancel, onFinish: finish))
             case .card(let card, let key):
                 let parts = TeamsKey.split(key) ?? ("", "")
+                // The page keeps the card's waiting release, as it does for its own inspector, so
+                // the open card's Back, close and Escape answer Keep first. The open card closes
+                // with Escape itself, so the host's Close takes no Escape.
+                let waiting = TeamsConfirmation.releaseCard(card: card, workspace: key)
+                let releasing = Binding<Bool>(get: { [self] in pages.selection.confirming == waiting },
+                                              set: { [self] asked in
+                                                  if asked { pages.selection.confirming = waiting }
+                                                  else if pages.selection.confirming == waiting { pages.selection.confirming = nil }
+                                              })
                 return AnyView(MultiplayerCardHost(model: model, server: parts.server, workspace: parts.id, card: card, scrolls: false,
-                                                   onCancel: cancel, onFinish: finish))
+                                                   onCancel: cancel, onFinish: finish, releasing: releasing, closesWithEscape: false))
             case .queue(let key):
                 let parts = TeamsKey.split(key) ?? ("", "")
                 return AnyView(MultiplayerQueueHost(model: model, server: parts.server, workspace: parts.id, scrolls: false,

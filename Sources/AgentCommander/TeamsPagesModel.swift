@@ -1115,7 +1115,10 @@ final class TeamsPagesState {
     /// A host put itself away.
     func hostCancelled(_ hosted: TeamsHosted) {
         switch hosted {
-        case .card: selection.card = nil
+        case .card(let card, let workspace):
+            selection.card = nil
+            // Closing the card puts its waiting release away with it.
+            if selection.confirming == .releaseCard(card: card, workspace: workspace) { selection.confirming = nil }
         case .hostRun: selection.host = nil
         case .policy: break
         case .workspace, .claim, .queue, .knowledge:

@@ -29,6 +29,22 @@ struct TeamsWorkspaceHarnessPage: View {
     }
 }
 
+/// A workspace page as the live window builds it: the network model's content and its own hosts.
+struct TeamsLiveHarnessPage: View {
+    let place: String
+    let model: MultiplayerModel
+    let live: TeamsPagesLiveState
+    let store: TeamsWorkspaceReviewStore
+
+    var body: some View {
+        let actions = live.actions(model, share: { _, _ in }, requestAccess: { _, _ in })
+        TeamsWorkspacePage(place: place,
+                           pages: live.pages.pages(live.content(model), place: place, through: actions, go: { _ in },
+                                                   host: live.host(model, place: place)),
+                           store: store, copy: { _ in })
+    }
+}
+
 @MainActor @Suite(.serialized) struct TeamsWorkspaceReviewTests {
     static let studio = TeamsSample.studio
     static let workspace = TeamsSample.relayKey
@@ -228,6 +244,90 @@ struct TeamsWorkspaceHarnessPage: View {
         #expect(teams.state.selection.confirming == nil, "Escape never answers the release")
         #expect(teams.state.results.running.isEmpty, "nothing was released")
         #expect(teams.content.card("card-3", in: Self.workspace)?.known == .claimed)
+    }
+
+    /// The live window's card is the network model's own host (`MultiplayerCardHost`), not the
+    /// preview's inspector. Its Release… is found by accessibility and clicked with the mouse, and
+    /// Escape is a key event: the first answers Keep, the second goes back, Space reopens.
+    @Test(arguments: [556.0, 1_036.0])
+    func escapeAnswersAHostedReleaseBeforeItGoesBack(_ width: Double) async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("teams-hosted-release-\(Int(width))")
+        defer { model.close() }
+        let home = MultiplayerRemoteTests.home
+        let key = TeamsKey.make("ws-relay", on: home), place = TeamsPlace.workspace("ws-relay", on: home)
+        let held = TeamsKey.make("card-2", on: key)
+        let live = TeamsPagesLiveState(), store = TeamsWorkspaceReviewStore()
+        await live.read(place: place, model: model)
+        let window = try await NeedsYouReviewFocusTests.host(TeamsLiveHarnessPage(place: place, model: model, live: live, store: store),
+                                                             width: CGFloat(width))
+        defer { window.close() }
+        live.pages.selection.band[key] = .board
+        live.pages.selection.card = held
+        let shown = try await NeedsYouReviewFocusTests.wait(in: window) { Self.button("Release…", in: window) != nil }
+        #expect(shown, "the hosted card offers Release… on a card you hold")
+
+        let release = try #require(Self.button("Release…", in: window))
+        #expect(try Self.click(release, in: window))
+        let asked = try await NeedsYouReviewFocusTests.wait(in: window) { Self.button("Keep card", in: window) != nil }
+        #expect(asked, "the inline confirmation is drawn")
+        #expect(live.pages.selection.confirming == .releaseCard(card: "card-2", workspace: key),
+                "the page knows a release waits, so its Escape answers it")
+        // A mode chosen meanwhile keeps it waiting.
+        let target = TeamsCardTarget(workspace: key, id: "card-2")
+        let mode = store.state.mode(for: target)
+        store.state.setMode(mode == .aside ? .full : .aside, for: target)
+        try await NeedsYouReviewFocusTests.settle(window)
+        store.state.setMode(mode, for: target)
+        try await NeedsYouReviewFocusTests.settle(window)
+        #expect(live.pages.selection.confirming == .releaseCard(card: "card-2", workspace: key), "the mode left the release waiting")
+        #expect(Self.button("Keep card", in: window) != nil)
+
+        // First Escape: Keep. The card stays open and held.
+        try NetworkWorkReviewTests.pressEscape(in: window)
+        let kept = try await NeedsYouReviewFocusTests.wait(in: window) { Self.button("Keep card", in: window) == nil }
+        #expect(kept, "Escape put the confirmation away")
+        try await NeedsYouReviewFocusTests.settle(window)
+        #expect(live.pages.selection.card == held, "the first Escape left the card open")
+        #expect(live.pages.selection.confirming == nil)
+        #expect(Self.button("Release…", in: window) != nil, "the card is still held")
+
+        // Second Escape: back to the board, with the keyboard on the same card; Space opens it.
+        try NetworkWorkReviewTests.pressEscape(in: window)
+        let closed = try await NeedsYouReviewFocusTests.wait(in: window) { live.pages.selection.card == nil }
+        #expect(closed)
+        #expect(store.state.returnTo(on: key)?.id == held, "closing named the card's row for the keyboard")
+        let returned = try await NeedsYouReviewFocusTests.wait(in: window) { window.firstResponder !== window }
+        #expect(returned, "the keyboard is on a card again, not on the window")
+        try NeedsYouReviewFocusTests.pressSpace(in: window)
+        let reopened = try await NeedsYouReviewFocusTests.wait(in: window, upTo: .seconds(10)) { live.pages.selection.card != nil }
+        #expect(reopened && live.pages.selection.card == held, "Space opened the card the keyboard returned to")
+        #expect(live.content(model).card("card-2", in: key)?.known == .claimed, "nothing was released")
+    }
+
+    /// The first enabled button the window's accessibility tree names `label`.
+    /// SwiftUI builds its accessibility tree once an assistive client asks, as Codex's QA does.
+    static func button(_ label: String, in window: NSWindow) -> NSObject? {
+        guard let host = window.contentView else { return nil }
+        (NSApp as NSObject).perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber,
+                                    with: "AXEnhancedUserInterface" as NSString)
+        _ = host.accessibilityChildren()
+        var nodes: [MultiplayerAXNode] = []
+        MultiplayerAX.tree(host, into: &nodes)
+        return nodes.first { $0.role == NSAccessibility.Role.button.rawValue && $0.label == label }?.object
+    }
+
+    /// Clicks an element where it is drawn: a mouse down and up at the middle of its frame, sent to
+    /// the window as AppKit delivers a person's click.
+    static func click(_ element: NSObject, in window: NSWindow) throws -> Bool {
+        guard let frame = (element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue, !frame.isEmpty else { return false }
+        let point = window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                        clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+        return true
     }
 
     @Test func theFullViewsBackClosesTheCard() async throws {
