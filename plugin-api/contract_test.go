@@ -3,7 +3,6 @@
 package pluginapi_test
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"go/ast"
@@ -185,6 +184,8 @@ func TestThemeRolesMatchDesignTokens(t *testing.T) {
 	}
 }
 
+// `make generate` rewrites the catalog from the bridge, and the generator's drift
+// check fails when it is stale. This also holds the catalog to its schema.
 func TestToolCatalogMatchesBridge(t *testing.T) {
 	catalog := decode[any](t, "catalog/mcp-tools.json")
 	if err := load(t, "mcp-tools").Validate(catalog); err != nil {
@@ -213,22 +214,20 @@ func TestToolCatalogMatchesBridge(t *testing.T) {
 
 type trayVerb struct {
 	Verb     string `json:"verb"`
-	App      bool   `json:"app"`
 	ReadOnly bool   `json:"read_only"`
 }
 
-func TestTrayVerbCatalogMatchesHelperAndApp(t *testing.T) {
+// The app's MultiplayerVerb enum is generated from the entries marked `app`, so
+// the generator's drift check covers the app's side.
+func TestTrayVerbCatalogMatchesHelper(t *testing.T) {
 	if err := load(t, "tray-verbs").Validate(decode[any](t, "catalog/tray-verbs.json")); err != nil {
 		t.Fatal(err)
 	}
-	var all, app, readOnly []string
+	var all, readOnly []string
 	for _, verb := range decode[struct {
 		Verbs []trayVerb `json:"verbs"`
 	}](t, "catalog/tray-verbs.json").Verbs {
 		all = append(all, verb.Verb)
-		if verb.App {
-			app = append(app, verb.Verb)
-		}
 		if verb.ReadOnly {
 			readOnly = append(readOnly, verb.Verb)
 		}
@@ -236,7 +235,6 @@ func TestTrayVerbCatalogMatchesHelperAndApp(t *testing.T) {
 	served, servedReadOnly := helperVerbs(t)
 	same(t, "verbs the helper serves", all, served)
 	same(t, "read-only verbs", readOnly, servedReadOnly)
-	same(t, "verbs the app sends", app, appVerbs(t))
 }
 
 // helperVerbs reads the verbs the device agent dispatches on: the cases of each
@@ -300,34 +298,6 @@ func helperVerbs(t *testing.T) (served, readOnly []string) {
 	}
 	slices.Sort(served)
 	return slices.Compact(served), readOnly
-}
-
-// appVerbs reads the raw values of the app's hand-copied MultiplayerVerb enum.
-// Plan item 0.4 generates that enum from the catalog and replaces this reader.
-func appVerbs(t *testing.T) []string {
-	t.Helper()
-	source := string(read(t, "../Sources/AgentCommander/MultiplayerContract.swift"))
-	_, body, found := strings.Cut(source, "enum MultiplayerVerb")
-	body, _, ended := strings.Cut(body, "var arguments")
-	if !found || !ended {
-		t.Fatal("MultiplayerVerb not found")
-	}
-	var verbs []string
-	entry := regexp.MustCompile(`^(\w+)(?: = "([a-z-]+)")?$`)
-	for _, line := range strings.Split(body, "\n") {
-		list, ok := strings.CutPrefix(strings.TrimSpace(line), "case ")
-		if !ok {
-			continue
-		}
-		for _, part := range strings.Split(list, ",") {
-			match := entry.FindStringSubmatch(strings.TrimSpace(part))
-			if match == nil {
-				t.Fatalf("unreadable enum case %q", part)
-			}
-			verbs = append(verbs, cmp.Or(match[2], match[1]))
-		}
-	}
-	return verbs
 }
 
 func same(t *testing.T, what string, catalog, code []string) {

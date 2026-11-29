@@ -1,6 +1,7 @@
 // Command gen writes the Go and Swift types of the plugin contract from its
-// JSON Schemas. Run it with `make generate`; TestGeneratedTypesAreCurrent fails
-// when a committed file no longer matches the schemas.
+// JSON Schemas, and the Swift tool and tray verb enums from its catalogs
+// (catalog.go). Run it with `make generate`; TestGeneratedTypesAreCurrent fails
+// when a committed file no longer matches the schemas or the registered tools.
 //
 // It reads the part of JSON Schema the contract uses: objects with properties,
 // $ref to a file or a $def, string enums, arrays, maps and scalars. A shape it
@@ -10,6 +11,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -270,14 +272,21 @@ func goName(key string) string {
 	return b.String()
 }
 
-func swiftName(key string) string {
+// caseName is the lowerCamel name of a key, before any escaping.
+func caseName(key string) string {
 	parts := words(key)
 	name := parts[0]
 	for _, word := range parts[1:] {
 		name += goName(word)
 	}
-	switch name {
-	case "case", "class", "default", "enum", "extension", "func", "operator", "private", "protocol", "public", "repeat", "static", "switch":
+	return name
+}
+
+var swiftKeywords = strings.Fields("as case class default enum extension false func import in init is nil operator private protocol public repeat return self static super switch throw true try where")
+
+func swiftName(key string) string {
+	name := caseName(key)
+	if slices.Contains(swiftKeywords, name) {
 		return "`" + name + "`"
 	}
 	return name
@@ -561,8 +570,18 @@ func writeSwiftExtra(b *bytes.Buffer, d *decl) {
 `)
 }
 
-// generate returns each output file's content, by path from the repository root.
+// generate returns each output file's content, by path from the repository
+// root, for the tools the bridge registers now.
 func generate(repository string) (map[string][]byte, error) {
+	registered, err := registeredTools(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	return generateFor(repository, registered)
+}
+
+// generateFor is generate for a given set of registered tool names, by role.
+func generateFor(repository string, registered map[string][]string) (map[string][]byte, error) {
 	m, err := build(filepath.Join(repository, "plugin-api"))
 	if err != nil {
 		return nil, err
@@ -571,7 +590,11 @@ func generate(repository string) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string][]byte{goFile: golang, swiftFile: writeSwift(m)}, nil
+	files := map[string][]byte{goFile: golang, swiftFile: writeSwift(m)}
+	if err := catalogs(repository, registered, files); err != nil {
+		return nil, err
+	}
+	return files, nil
 }
 
 func main() {

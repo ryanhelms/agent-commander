@@ -11,37 +11,14 @@ import Foundation
 //                                   plus the live request state the projection read for it
 //
 // A name that is not one of these stays on the generic tool row, exactly as before.
+//
+// The cases of `CommanderTool` are generated from the tools the bridge registers
+// (plugin-api/catalog/mcp-tools.json, ContractCatalog.generated.swift). After `make generate` a
+// new tool is a case here, and the switches below and in `ActivityWords.commander` do not compile
+// until it has a label, a symbol, a domain and its sentences. That is deliberate: no tool reaches
+// Pretty with words nobody chose.
 
-enum CommanderTool: String, CaseIterable, Sendable {
-    // server.go: every managed session
-    case delegate = "commander_delegate"
-    case ask = "commander_ask"
-    case wait = "commander_wait"
-    case withdrawQuestion = "commander_withdraw_question"
-    case reply = "commander_reply"
-    case reconcileReply = "commander_reconcile_reply"
-    case result = "commander_result"
-    case commit = "commander_commit"
-    case integrate = "commander_integrate"
-    case send = "commander_send"
-    case interrupt = "commander_interrupt"
-    case stopWorker = "commander_stop_worker"
-    case status = "commander_status"
-    // scoped_tools.go: coordinator only
-    case listTools = "commander_list_tools"
-    case callTool = "commander_call_tool"
-    // network.go: coordinator only
-    case networkInbox = "commander_network_inbox"
-    case networkDiscover = "commander_network_discover"
-    case networkSubmit = "commander_network_submit"
-    case networkReceipt = "commander_network_receipt"
-    case networkOnline = "commander_network_online"
-    case networkThread = "commander_network_thread"
-    case networkBoard = "commander_network_board"
-    // frontend.go: every managed session
-    case frontendTools = "commander_frontend_tools"
-    case callFrontend = "commander_call_frontend"
-
+extension CommanderTool {
     enum Domain: String, Sendable {
         case question, workers, code, status, extensions, app, network
     }
@@ -177,7 +154,7 @@ enum CommanderTool: String, CaseIterable, Sendable {
     }
 
     // What Pretty says while a call is open, when it is done and when it fails is in
-    // `ActivityWords.commander` (ActivitySentence.swift), for all 24 tools.
+    // `ActivityWords.commander` (ActivitySentence.swift), for every tool.
 }
 
 // MARK: - Payload

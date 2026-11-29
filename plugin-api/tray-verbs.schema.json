@@ -30,9 +30,14 @@
             "pattern": "^[a-z][A-Za-z]*$",
             "description": "The generated enum case."
           },
+          "doc": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The generated case's documentation comment."
+          },
           "app": {
             "type": "boolean",
-            "description": "The app sends it, so it is in the generated Swift enum."
+            "description": "The app sends it, so it is a case of the generated MultiplayerVerb."
           },
           "read_only": {
             "type": "boolean",

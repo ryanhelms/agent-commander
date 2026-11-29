@@ -76,9 +76,11 @@ else
 	GOWORK="$(SDK_GOWORK)" go build -o dist/agentctl ./cmd/agentctl
 endif
 
-# Writes the plugin contract's Go and Swift types from plugin-api/*.schema.json.
+# Writes the plugin contract's Go and Swift types from plugin-api/*.schema.json,
+# refreshes plugin-api/catalog/mcp-tools.json from the tools mcpbridge registers,
+# and writes the Swift tool and tray verb enums from the catalogs.
 generate:
-	go run ./plugin-api/gen
+	GOWORK="$(SDK_GOWORK)" go run ./plugin-api/gen
 
 test:
 	GOWORK="$(SDK_GOWORK)" go test ./...

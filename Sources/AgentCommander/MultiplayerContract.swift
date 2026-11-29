@@ -8,74 +8,9 @@ import Observation
 // here stores, logs or draws it. Components receive these values; only
 // MultiplayerModel calls the helper (GoF Command for each verb, Adapter for the process boundary).
 
-/// One helper verb. Each invocation is `commander-network tray <verb>` with one JSON object on stdin.
-enum MultiplayerVerb: String, Sendable, CaseIterable {
-    case status, login, logout, profile, search, request, accept, grant, revoke
-    /// Refuses a friend request sent to you. The relay drops the pending pair.
-    case decline
-    case resourceAdd = "resource-add"
-    /// Changes a resource this Mac already offers. The panel uses it for a workspace inbox's Auto-start.
-    case resourceUpdate = "resource-update"
-    /// Stores a repository's GitHub token in the helper's Keychain. Never a `MultiplayerCommand`.
-    case repoCredential = "repo-credential"
-    /// The server list (increment 1). These act on the device agent's list, not on one relay.
-    case servers
-    case serverProbe = "server-probe"
-    case serverAdd = "server-add"
-    case serverUpdate = "server-update"
-    case serverRemove = "server-remove"
-    case serverTrust = "server-trust"
-    /// The tailnet this Mac is on, joining one, and the relays tagged on it. These name no server.
-    case tailnetStatus = "tailnet-status"
-    case tailnetJoin = "tailnet-join"
-    case tailnetRelays = "tailnet-relays"
-    /// Relay discovery: the relays found on the tailnet and the local network, marking them seen,
-    /// and adding one to the server list (MultiplayerDiscovery.swift). These name no server.
-    case relayDiscover = "relay-discover"
-    case relayDiscoverSeen = "relay-discover-seen"
-    case relayJoin = "relay-join"
-    /// Membership requests (MultiplayerMembershipRequests.swift): asking a relay's admins to admit
-    /// this account after a refused sign-in, and an admin's list and answer. Each names a server.
-    case membershipRequest = "membership-request"
-    case membershipRequestStatus = "membership-request-status"
-    case adminRequests = "admin-requests"
-    case adminRequestDecide = "admin-request-decide"
-    /// Social (increment 2). `contacts`, `activity`, `activity-seen` and `join` name no server.
-    case presence, contacts, activity, avatar, membership, join, me
-    case activitySeen = "activity-seen"
-    case membershipSet = "membership-set"
-    case inviteCreate = "invite-create"
-    /// Share and consult (increment 3). `relay` reaches the relay's access-request routes.
-    case approvals, approve, deny, audit, send, sent, handoffs, thread, comment, relay
-    case applyArtifact = "apply-artifact"
-    /// The threads the person takes part in, sent and received, consults included. Read-only.
-    case threads
-    /// Live work (increment 4). Review requests and suggestions travel through `send`.
-    case watch, handover, handback, handovers, fanout
-    case reviewPost = "review-post"
-    /// Teams (increment 5). Groups, workspaces, cards, reputation, the directory and admin policy
-    /// travel through `relay`; these act on the device itself.
-    case queue
-    case queueAdd = "queue-add"
-    case queueMerge = "queue-merge"
-    case queueRemove = "queue-remove"
-    /// A pull-request workspace's open pull requests, read by `gh` with the person's own login.
-    case workspacePRs = "workspace-prs"
-    case knowledgeShare = "knowledge-share"
-    case knowledgeInstall = "knowledge-install"
-    /// A relay's members and devices, for its admin. Read-only.
-    case adminMembers = "admin-members"
-    /// A workspace's members and their workers. Read-only.
-    case workspaceCombined = "workspace-combined"
-    case workspaceEdit = "workspace-edit"
-    case workspaceLeave = "workspace-leave"
-    /// Remote (increment 6): the web view this Mac serves on the tailnet. These name no server.
-    case remoteEnable = "remote-enable"
-    case remoteDisable = "remote-disable"
-    case remoteDevices = "remote-devices"
-    case remoteRevoke = "remote-revoke"
-    case remoteRename = "remote-rename"
-
+// `MultiplayerVerb` itself is generated from plugin-api/catalog/tray-verbs.json
+// (ContractCatalog.generated.swift). Add a verb there, then run `make generate`.
+extension MultiplayerVerb {
     /// Positional process arguments. Never passed through a shell.
     var arguments: [String] { ["tray", rawValue] }
 }
