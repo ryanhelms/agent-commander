@@ -371,6 +371,8 @@ People and Knowledge links reuse the same awaited path and add no pattern. The c
 
 People, Teams Groups and Teams Knowledge reuse the review template. The existing window selection identifies the person, group or knowledge item. `PeopleReviewStore` and `TeamsDetailReviewStore` keep presentation and the return row for this launch. Forms and confirmations retain their existing owners. The project overview uses window-kept `RunDetailReview` state for the same purpose. Status: implemented. Source: `PeoplePage.swift`, `TeamsPagesTools.swift`, `WorkspacePages.swift`, `CockpitView.swift`. Tests: `PeopleReviewTests`, `TeamsDetailReviewTests`, `RunDetailReviewTests`.
 
+Teams Hosts and Directory use the review store over the existing host and search-result selections. `pageAwaits` keeps a linked host while its saved server's list loads. `TeamsUnlistedHost` reads “Looking”, then “Not found”, without reading or acting on the unlisted host. Status: implemented. Source: `TeamsPagesTools.swift`, `CommanderWindowRouter.swift`. Tests: `TeamsHostsDirectoryReviewTests`, `CommanderLinkCodecTests`.
+
 ## Agent transcript presentation
 
 Every agent console uses Pretty for its transcript. The app's shared presentation store retains tool disclosure state and offers no choice of renderer. Pretty displays readable unstructured output inside the transcript. Provider transport, tmux, and setup logs still have their own boundaries.

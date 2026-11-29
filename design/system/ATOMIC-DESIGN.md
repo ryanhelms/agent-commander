@@ -95,6 +95,12 @@ Directory and Shared open one resource on the same template, beside the table or
 | Pages | `PeoplePage`, `TeamsGroupsPage`, `TeamsKnowledgePage`, `ProjectPage` | `PeoplePage.swift`, `TeamsPagesTools.swift`, `WorkspacePages.swift` |
 | Organism | `RunChooser` shows a separate Details button for a run with a project row. The action opens the project page's existing detail. | `Organisms.swift`, `CockpitView.swift` |
 
+| Level | Additional Teams review components | File |
+| --- | --- | --- |
+| Values | `TeamsDetailTarget` adds host and search-result identities. | `TeamsPagesTools.swift` |
+| Molecules | `TeamsDetailRow` keeps its row action separate from trailing verbs. | `TeamsPagesTools.swift` |
+| Organisms | `TeamsHostTables`, `TeamsDirectoryTable`, `TeamsUnlistedHost`. | `TeamsPagesTools.swift` |
+
 The coordinator split and the worker wall are laid out from plain values, so their rules are tested without a window:
 
 | Level | Component | Responsibility |

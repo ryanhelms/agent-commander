@@ -297,10 +297,11 @@ import Testing
     @Test func everyItemItsPageLooksForIsKeptBeforeAnyListIsRead() throws {
         let nothing = CommanderWindowRouterTests.catalog { _, _ in false }
         let awaited = Self.linked.filter { $0.request.item.map(CommanderOpenRequest.pageAwaits) == true }
-        // Approvals, Hand-offs, Fan-out, Audit, Threads, Directory, Shared, People and Knowledge each look for their item.
+        // Approvals, Hand-offs, Fan-out, Audit, Threads, Directory, Shared, People, Knowledge and Hosts each look for their item.
         #expect(Set(awaited.map(\.request.place)) == [NetworkPlace.approvals, NetworkPlace.handoffs, NetworkPlace.fanout,
                                                       NetworkPlace.audit, NetworkPlace.threads, NetworkPlace.directory,
-                                                      NetworkPlace.shared, NetworkPlace.people, TeamsPlace.knowledge])
+                                                      NetworkPlace.shared, NetworkPlace.people, TeamsPlace.knowledge,
+                                                      TeamsPlace.hosts])
         for (address, request) in awaited {
             let item = try #require(request.item)
             #expect(request.destination(in: nothing)

@@ -97,8 +97,9 @@ extension CommanderOpenRequest {
     static func pageAwaits(_ item: Item) -> Bool {
         switch item {
         // People says "Looking", then "Not found", for a person no friend list holds.
-        // Knowledge does the same for an item, and its version, that no library lists yet.
-        case .approval, .offer, .shared, .handoff, .thread, .fanout, .person, .knowledge: return true
+        // Knowledge does the same for an item, and its version, that no library lists yet, and
+        // Hosts for a host no host list holds yet.
+        case .approval, .offer, .shared, .handoff, .thread, .fanout, .person, .knowledge, .host: return true
         case .audit(let resource): return !resource.isEmpty
         // A review lands on the wall, which can't look for one: it stays checked.
         default: return false
@@ -375,6 +376,8 @@ extension CommanderOpenDestination {
             let key = TeamsKey.make(id, on: server)
             if let band { teams.selection.band[key] = band }
             if let card { teams.selection.card = TeamsKey.make(card, on: key) }
+        // A linked host is selected by its row's key whether or not a list holds it yet: Hosts
+        // says "Looking", then "Not found", until one does. Nothing is read or run for it.
         case .host(let resource): teams.selection.host = TeamsKey.make(resource, on: server)
         case .knowledge(let id, let version):
             teams.selection = teams.selection.opening(knowledge: TeamsKey.make(id, on: server), version: version)

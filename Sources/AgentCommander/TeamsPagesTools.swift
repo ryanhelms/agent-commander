@@ -7,7 +7,7 @@ import SwiftUI
 // the reputation page are the tray's, used as they are. The policy form is drawn again at page
 // scale from the tray's own fields, because the tray's form carries its moderation fields with it.
 //
-// A group and a knowledge item open where they are listed, beside the table or as a full view,
+// A group, a knowledge item, a host and a directory result open where they are listed, beside the table or as a full view,
 // on the template the Needs you review and the network pages use (`ReviewDetailLayout`,
 // `ReviewRowOpening`, `ReviewRowReturn`, `ObjectDetailBar`). Which one is open, and which version
 // of an item is read, stay the window's selection; what is kept here is only how each is shown
@@ -20,11 +20,12 @@ import SwiftUI
 //   TeamsDetailChrome       how the open object is shown and what its bar asks for (values)
 //   TeamsDetailRow          a row whose cells are the one way into its object (molecule)
 //   TeamsDetailUnlisted     an object nothing lists, with what was asked for (molecule)
-//   TeamsGroupTable, TeamsKnowledgeTable   the page's rows, full or compact (organisms)
+//   TeamsGroupTable, TeamsKnowledgeTable, TeamsHostTables, TeamsDirectoryTable   the page's rows, full or compact (organisms)
 //   TeamsDetailCompactList  the rows in the column beside the open object (organism)
 //   TeamsDetail             the open object: bar, title, the tray's organism, actions (organism)
 //   TeamsGroupsPage, TeamsHostsPage, TeamsKnowledgePage, TeamsDirectoryPage, TeamsAdminPage   pages
 //   TeamsUnlistedKnowledge  an item the selection names that no library lists: Looking, then Not found (organism)
+//   TeamsUnlistedHost       a host the selection names that no host list holds: Looking, then Not found (organism)
 //   TeamsPolicyForm     the relay policy at page scale (organism)
 //   TeamsPolicyChange   what a policy draft changes, in words (values)
 //   TeamsPageView       the page for a Teams place
@@ -265,9 +266,26 @@ extension TeamsGroupsPage {
 
 // MARK: - Hosts
 
-struct TeamsHostsPage: View {
+/// The hosts you lend and the hosts friends lend you, as two bands of one list: the keyboard
+/// moves through both, and a closed host gives it back to its own row in either band. A row's
+/// cells are the one way into its host; its verb (Share…, Run, Request) stays a button of its own.
+/// `compact` keeps the host and its access for the column beside the open host, without verbs.
+struct TeamsHostTables: View {
     @Environment(\.theme) private var theme
-    let pages: TeamsPages
+    let lent: [TeamsHostRow]
+    let offered: [TeamsOfferedHostRow]
+    let selected: String?
+    var compact = false
+    /// Copies the link that opens a row, by row ID. Nil offers no link.
+    var copyLink: ((String) -> Void)? = nil
+    var returnTo: NeedsYouReviewState.Return? = nil
+    var revealsSelected = false
+    /// Opens a row's host, by row ID.
+    let open: (String) -> Void
+    let share: (TeamsHostRow) -> Void
+    let request: (TeamsOfferedHostRow) -> Void
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let host = ShellColumn(title: "host")
     private static let commands = ShellColumn(title: "enrolled commands")
@@ -275,46 +293,33 @@ struct TeamsHostsPage: View {
     private static let access = ShellColumn(title: "access", width: 88)
     private static let verbs: CGFloat = 72
 
+    /// Every row in the order shown: what you lend, then what friends lend.
+    static func rows(lent: [TeamsHostRow], offered: [TeamsOfferedHostRow]) -> [String] { lent.map(\.id) + offered.map(\.id) }
+
     var body: some View {
-        let state = pages.content
-        TeamsPageScaffold(place: TeamsPlace.hosts, pages: pages) {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: theme.space.sectionGap) {
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "You lend", count: "\(state.hostRows.count)",
-                                         note: "Nothing runs on your Mac except these commands.")
-                        ShellTable(columns: [Self.host, Self.commands, Self.grants], trailing: Self.verbs, items: state.hostRows,
-                                   empty: "You lend no host. Enroll a command in agentctl to lend this Mac.") { row in
-                            ShellTableRow(isSelected: pages.selection.host == row.id,
-                                          spoken: "\(row.host.name.multiplayerDisplay), \(MultiplayerPlural.count(row.host.commands.count, "command")), \(MultiplayerPlural.count(row.host.grants, "grant"))",
-                                          hint: "Shows its enrolled commands", select: { pages.send(.openHost(row.id)) },
-                                          trailing: Self.verbs) {
-                                hostCell(row.host.name, detail: [row.host.environment, row.serverName], tone: .focus).shellCell(Self.host)
-                                ShellCellText(title: row.host.commands.map(\.name.multiplayerDisplay).joined(separator: ", "), isData: true)
-                                    .shellCell(Self.commands)
-                                ShellCellFigure(text: "\(row.host.grants)").shellCell(Self.grants)
-                            } verbs: {
-                                MultiplayerVerbStrip(verbs: [
-                                    MultiplayerRowVerb(id: "share", title: "Share…", hint: "Opens the share sheet for \(row.host.name.multiplayerDisplay)",
-                                                       action: { pages.send(.shareHost(resource: row.host.id, server: row.server)) })
-                                ])
-                            }
-                            .padding(.vertical, Space.xs)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "Friends lend", count: "\(state.offeredHostRows.count)",
-                                         note: "Each run follows the owner’s grant and approval.")
-                        ShellTable(columns: [Self.host, Self.commands, Self.access], trailing: Self.verbs, items: state.offeredHostRows,
-                                   empty: "No friend lends a host on your servers.") { row in
-                            offeredRow(row)
-                        }
-                    }
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        VStack(alignment: .leading, spacing: compact ? Space.m : theme.space.sectionGap) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "You lend", count: "\(lent.count)",
+                                 note: compact ? nil : "Nothing runs on your Mac except these commands.")
+                ShellTable(columns: compact ? [Self.host, Self.grants] : [Self.host, Self.commands, Self.grants],
+                           trailing: compact ? 0 : Self.verbs, items: lent,
+                           empty: "You lend no host. Enroll a command in agentctl to lend this Mac.") { row in
+                    lentRow(row, focus: focus)
                 }
-            } inspector: {
-                inspector
+            }
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Friends lend", count: "\(offered.count)",
+                                 note: compact ? nil : "Each run follows the owner’s grant and approval.")
+                ShellTable(columns: compact ? [Self.host, Self.access] : [Self.host, Self.commands, Self.access],
+                           trailing: compact ? 0 : Self.verbs, items: offered,
+                           empty: "No friend lends a host on your servers.") { row in
+                    offeredRow(row, focus: focus)
+                }
             }
         }
+        // One return for both bands: a row that left gives the keyboard to the first row of the list.
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: Self.rows(lent: lent, offered: offered), selectedID: selected, focus: focus))
     }
 
     private func hostCell(_ name: String, detail: [String], tone: Tone) -> some View {
@@ -324,17 +329,44 @@ struct TeamsHostsPage: View {
         }
     }
 
-    private func offeredRow(_ row: TeamsOfferedHostRow) -> some View {
-        let entry = row.entry, usable = entry.canRunOnHost
+    private func lentRow(_ row: TeamsHostRow, focus: NeedsYouRowFocus) -> some View {
+        let isSelected = row.id == selected
+        return TeamsDetailRow(id: row.id, spoken: Self.spoken(row), identifier: "teams-lent-host-\(row.host.id)", isSelected: isSelected,
+                              help: "Show its enrolled commands", copyTitle: TeamsDetailTarget.Kind.host.copyTitle, focus: focus,
+                              open: { open(row.id) }, copyLink: copyLink.map { copy in { copy(row.id) } },
+                              trailing: compact ? 0 : Self.verbs) {
+            hostCell(row.host.name, detail: [row.host.environment, row.serverName], tone: .focus).shellCell(Self.host)
+            if !compact {
+                ShellCellText(title: row.host.commands.map(\.name.multiplayerDisplay).joined(separator: ", "), isData: true)
+                    .shellCell(Self.commands)
+            }
+            ShellCellFigure(text: "\(row.host.grants)").shellCell(Self.grants)
+        } verbs: {
+            MultiplayerVerbStrip(verbs: [
+                MultiplayerRowVerb(id: "share", title: "Share…", hint: "Opens the share sheet for \(row.host.name.multiplayerDisplay)",
+                                   action: { share(row) })
+            ])
+        }
+        .padding(.vertical, Space.xs)
+        .modifier(NeedsYouRowReveal(id: TeamsDetailReview.reveal("teams-host", row: row.id, isSelected: isSelected,
+                                                                 revealsSelected: revealsSelected, returnTo: returnTo)))
+    }
+
+    private func offeredRow(_ row: TeamsOfferedHostRow, focus: NeedsYouRowFocus) -> some View {
+        let entry = row.entry, usable = entry.canRunOnHost, isSelected = row.id == selected
         let last = row.run.map { "Last run: exit \($0.exitCode), \(MultiplayerPlural.count($0.seconds, "second"))" }
-        return ShellTableRow(isSelected: pages.selection.host == row.id,
-                             spoken: "\(entry.name.multiplayerDisplay), \(entry.owner.multiplayerDisplay), \(usable ? "you can run on it" : "not granted")\(NetworkSpoken.suffix(last))",
-                             hint: "Shows what you can run on it", select: { pages.send(.openHost(row.id)) }, trailing: Self.verbs) {
+        return TeamsDetailRow(id: row.id, spoken: Self.spoken(row, last: last), identifier: "teams-host-\(entry.id)",
+                              isSelected: isSelected, help: "Show what you can run on it",
+                              copyTitle: TeamsDetailTarget.Kind.host.copyTitle, focus: focus,
+                              open: { open(row.id) }, copyLink: copyLink.map { copy in { copy(row.id) } },
+                              trailing: compact ? 0 : Self.verbs) {
             hostCell(entry.name, detail: [entry.owner] + (entry.capabilities?.environments ?? []), tone: usable ? .working : .neutral)
                 .shellCell(Self.host)
-            ShellCellText(title: row.commands.isEmpty ? "not published" : row.commands.map(\.multiplayerDisplay).joined(separator: ", "),
-                          detail: last, isData: true, detailTone: row.run.map { $0.succeeded ? .working : .failure } ?? .neutral)
-                .shellCell(Self.commands)
+            if !compact {
+                ShellCellText(title: row.commands.isEmpty ? "not published" : row.commands.map(\.multiplayerDisplay).joined(separator: ", "),
+                              detail: last, isData: true, detailTone: row.run.map { $0.succeeded ? .working : .failure } ?? .neutral)
+                    .shellCell(Self.commands)
+            }
             MultiplayerStateLabel(lamp: usable ? .on : .off, text: usable ? "Granted" : "Offered", tone: usable ? .working : .neutral)
                 .shellCell(Self.access)
         } verbs: {
@@ -343,35 +375,116 @@ struct TeamsHostsPage: View {
             } else if usable {
                 MultiplayerVerbStrip(verbs: [
                     MultiplayerRowVerb(id: "run", title: "Run", isPrimary: true, hint: "Opens the commands you can run on \(entry.name.multiplayerDisplay)",
-                                       action: { pages.send(.openHost(row.id)) })
+                                       action: { open(row.id) })
                 ])
             } else {
                 MultiplayerVerbStrip(verbs: [
                     MultiplayerRowVerb(id: "request", title: "Request", hint: "Asks \(entry.owner.multiplayerDisplay) for access",
-                                       action: { pages.send(.requestHost(resource: entry.id, server: row.server)) })
+                                       action: { request(row) })
                 ])
             }
         }
         .padding(.vertical, Space.xs)
-        .accessibilityIdentifier("teams-host-\(entry.id)")
+        .modifier(NeedsYouRowReveal(id: TeamsDetailReview.reveal("teams-host", row: row.id, isSelected: isSelected,
+                                                                 revealsSelected: revealsSelected, returnTo: returnTo)))
     }
 
-    @ViewBuilder private var inspector: some View {
+    static func spoken(_ row: TeamsHostRow) -> String {
+        "\(row.host.name.multiplayerDisplay), \(MultiplayerPlural.count(row.host.commands.count, "command")), \(MultiplayerPlural.count(row.host.grants, "grant"))"
+    }
+
+    static func spoken(_ row: TeamsOfferedHostRow, last: String?) -> String {
+        let entry = row.entry
+        return "\(entry.name.multiplayerDisplay), \(entry.owner.multiplayerDisplay), \(entry.canRunOnHost ? "you can run on it" : "not granted")\(NetworkSpoken.suffix(last))"
+    }
+}
+
+/// Teams, Hosts.
+///
+/// A row's one action opens its host here: beside the list when both fit, otherwise as a full
+/// view, chosen per host. A friend's host shows its run form, which keeps its draft while the
+/// host is open; yours shows its enrolled commands. Run, Request access and Share… keep their
+/// intents. However the host closes (Back, the close mark, Escape or the run form's own Cancel),
+/// the keyboard goes back to its row.
+struct TeamsHostsPage: View {
+    let pages: TeamsPages
+    var store: TeamsDetailReviewStore = .launch
+    var copy: (String) -> Void = TeamsDetailReview.copy
+
+    var body: some View {
         let state = pages.content
-        if let key = pages.selection.host, let found = state.offeredHost(key), let host = pages.host {
+        let open = TeamsDetailReview.subject(selected: pages.selection.host, composer: pages.selection.composer, on: TeamsPlace.hosts)
+        let target = open.flatMap { TeamsDetailTarget(kind: .host, key: $0) }
+        let rows = TeamsHostTables.rows(lent: state.hostRows, offered: state.offeredHostRows)
+        ReviewDetailLayout(mode: target.map { store.state.mode(for: $0) }) {
+            TeamsPageScaffold(place: TeamsPlace.hosts, pages: pages) {
+                NetworkSplit {
+                    tables(open: open, compact: false)
+                } inspector: {
+                    // The open host is drawn once, in the detail over the page, never here as well.
+                    NetworkInspectorNote(text: "Choose a host. On a friend’s host you choose an enrolled command, run it and read the end of its output.")
+                }
+            }
+        } list: {
+            TeamsDetailCompactList(place: TeamsPlace.hosts, pages: pages, heading: "Hosts", count: "\(rows.count)") {
+                EmptyView()
+            } table: {
+                tables(open: open, compact: true)
+            }
+        } detail: { shown, offersAside in
+            if let target {
+                detail(target, chrome: TeamsDetailChrome(shown: shown, mode: store.state.mode(for: target), offersAside: offersAside,
+                                                         close: { pages.send(.openHost(nil)) },
+                                                         setMode: { store.state.setMode($0, for: target) }, copy: copy))
+                    .id(target.key)
+            }
+        }
+        // Every way the open host closes names the row the keyboard returns to: the bar's, and the
+        // run form's own Cancel, which clears the selection itself.
+        .onChange(of: pages.selection.host) { old, new in
+            guard let old, new == nil else { return }
+            store.state.close(row: old, on: TeamsPlace.hosts, rows: rows)
+        }
+    }
+
+    private func tables(open: String?, compact: Bool) -> some View {
+        let state = pages.content
+        return TeamsHostTables(lent: state.hostRows, offered: state.offeredHostRows, selected: open, compact: compact,
+                               copyLink: copyLink, returnTo: compact ? nil : store.state.returnTo(on: TeamsPlace.hosts),
+                               revealsSelected: compact,
+                               open: { press($0, open: open) },
+                               share: { pages.send(.shareHost(resource: $0.host.id, server: $0.server)) },
+                               request: { pages.send(.requestHost(resource: $0.entry.id, server: $0.server)) })
+    }
+
+    /// A row or its Run was pressed. The open host's own row changes nothing: opening it again
+    /// would start its run form over.
+    private func press(_ row: String, open: String?) {
+        guard TeamsDetailReview.opens(row, shown: open) else { return }
+        pages.send(.openHost(row))
+    }
+
+    private func copyLink(_ row: String) {
+        if let link = TeamsDetailTarget(kind: .host, key: row)?.link() { copy(link) }
+    }
+
+    /// The open host: a friend's run form, or your enrolled commands, or what is said once no list
+    /// holds it.
+    @ViewBuilder private func detail(_ target: TeamsDetailTarget, chrome: TeamsDetailChrome) -> some View {
+        let state = pages.content, key = target.key
+        if let found = state.offeredHost(key), let host = pages.host {
             // The network model's own host: it keeps the draft and shows the run's exit code and output.
-            NetworkInspector(title: "Run on \(found.entry.name.multiplayerDisplay)", serverID: found.server.id, serverName: found.server.name,
-                             state: found.entry.canRunOnHost ? (.on, "Granted", .working) : (.off, "Offered", .neutral),
-                             close: { pages.send(.openHost(nil)) }) {
+            TeamsDetail(target: target, title: "Run on \(found.entry.name.multiplayerDisplay)", serverID: found.server.id,
+                        serverName: found.server.name, chrome: chrome, state: Self.access(found.entry), link: target.link(),
+                        pages: pages) {
                 host(.hostRun(resource: key))
             }
-            .id(key)
-        } else if let key = pages.selection.host, let found = state.offeredHost(key) {
+        } else if let found = state.offeredHost(key) {
             let entry = found.entry, running = pages.isRunning("host", key)
-            NetworkInspector(title: "Run on \(entry.name.multiplayerDisplay)", serverID: found.server.id, serverName: found.server.name,
-                             state: entry.canRunOnHost ? (.on, "Granted", .working) : (.off, "Offered", .neutral),
-                             note: running ? "Running on \(entry.owner.multiplayerDisplay)’s Mac…" : "The output’s last 64 KB comes back.",
-                             close: { pages.send(.openHost(nil)) }) {
+            TeamsDetail(target: target, title: "Run on \(entry.name.multiplayerDisplay)", serverID: found.server.id,
+                        serverName: found.server.name, chrome: chrome, state: Self.access(entry),
+                        note: running ? "Running on \(entry.owner.multiplayerDisplay)’s Mac…" : "The output’s last 64 KB comes back.",
+                        link: target.link(), pages: pages) {
                 MultiplayerHostRunPage(draft: pages.drafts.hostRun, entry: entry, reply: running ? nil : state.hostRuns[key])
             } footer: {
                 if running {
@@ -386,10 +499,10 @@ struct TeamsHostsPage: View {
                         .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                 }
             }
-            .id(key)
-        } else if let key = pages.selection.host, let found = state.host(key) {
-            NetworkInspector(title: found.host.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
-                             note: MultiplayerPlural.count(found.host.grants, "grant"), close: { pages.send(.openHost(nil)) }) {
+        } else if let found = state.host(key) {
+            TeamsDetail(target: target, title: found.host.name.multiplayerDisplay, serverID: found.server.id,
+                        serverName: found.server.name, chrome: chrome,
+                        note: MultiplayerPlural.count(found.host.grants, "grant"), link: target.link(), pages: pages) {
                 MultiplayerBand {
                     VStack(alignment: .leading, spacing: 2) {
                         MultiplayerBandHeading(title: "Enrolled commands", count: "\(found.host.commands.count)") { EmptyView() }
@@ -416,8 +529,55 @@ struct TeamsHostsPage: View {
                     .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
             }
         } else {
-            NetworkInspectorNote(text: "Choose a host. On a friend’s host you choose an enrolled command, run it and read the end of its output.")
+            // A link that arrived before the saved servers or their host lists, a host that is
+            // gone or hidden, or one that stopped being lent while it was open: looked for, then
+            // said to be missing, with the link's own IDs and nothing else.
+            let server = state.server(target.server)
+            TeamsUnlistedHost(target: target, serverID: server?.id, serverName: server?.name, chrome: chrome, pages: pages)
         }
+    }
+
+    /// A friend's host: granted to you, or only offered.
+    static func access(_ entry: MultiplayerDirectoryEntry) -> (lamp: MultiplayerLamp.Kind, text: String, tone: Tone) {
+        entry.canRunOnHost ? (.on, "Granted", .working) : (.off, "Offered", .neutral)
+    }
+}
+
+/// A host the selection names that no host list holds: a link that arrived before the saved
+/// servers or their lists, or a host that is gone or not lent to this person. It looks while the
+/// lists have time to arrive, then says nothing lists it, as Knowledge does for an item. It offers
+/// no link, no Run, no Share… and no Request access, and nothing is read for it; when a list holds
+/// the host, the host's own detail takes its place.
+struct TeamsUnlistedHost: View {
+    let target: TeamsDetailTarget
+    /// The saved server the link names. Nil while servers are still arriving, or when none is it.
+    let serverID: String?
+    let serverName: String?
+    var grace: Duration = CockpitPresentationState.needsYouLinkGrace
+    let chrome: TeamsDetailChrome
+    var pages: TeamsPages? = nil
+    @State private var isSettled = false
+
+    var body: some View {
+        TeamsDetail(target: target, title: "Host", serverID: serverID, serverName: serverName ?? "", chrome: chrome,
+                    state: isSettled ? (.off, "Not found", .neutral) : (.waiting, "Looking", .neutral), link: nil, pages: pages) {
+            TeamsDetailUnlisted(text: Self.text(serverName: serverName, isSettled: isSettled), lamp: isSettled ? .off : .waiting,
+                                facts: target.facts)
+        }
+        .task { try? await Task.sleep(for: grace); isSettled = true }
+        .accessibilityIdentifier("teams-host-unlisted")
+    }
+
+    /// What is said while looking, and once the lists have had time to arrive. The same words for
+    /// a host that is gone, never existed, isn't lent to this person or is on a server that is
+    /// offline. A server that isn't saved is named only once the saved servers have had time to
+    /// arrive.
+    static func text(serverName: String?, isSettled: Bool) -> String {
+        guard isSettled else { return "Looking for this host\(serverName.map { " on \($0)" } ?? "")…" }
+        guard let serverName else {
+            return "None of your servers is the one this link names. Add the server under Servers, then open the link again."
+        }
+        return "\(serverName) doesn’t list this host for you. It may no longer be lent, your grant may have ended, or the server may be offline."
     }
 }
 
@@ -726,21 +886,167 @@ struct TeamsUnlistedKnowledge: View {
 
 // MARK: - Directory
 
-struct TeamsDirectoryPage: View {
-    @Environment(\.theme) private var theme
-    let pages: TeamsPages
-    @FocusState private var searching: Bool
+/// A search's resources. A row is one button that opens its resource's reputation, as on Groups:
+/// it takes the keyboard back when the reputation closes, and Space and Return open it. No link is
+/// offered: the codec declares no address for a search result. `compact` keeps the resource and
+/// its action count for the column beside the open reputation.
+struct TeamsDirectoryTable: View {
+    let result: MultiplayerDirectorySearch
+    /// The server the search was asked of. Every row's key is made with it.
+    let server: String
+    let selected: String?
+    /// The results are an earlier search's, kept under a failed one.
+    var isStale = false
+    var compact = false
+    var returnTo: NeedsYouReviewState.Return? = nil
+    var revealsSelected = false
+    /// Opens a row's reputation, by row key.
+    let open: (String) -> Void
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let resource = ShellColumn(title: "resource")
     private static let endorsed = ShellColumn(title: "endorsed for")
     private static let actions = ShellColumn(title: "actions", width: 52, alignment: .trailing)
+
+    /// The rows' keys in the order shown.
+    static func rows(_ result: MultiplayerDirectorySearch?, on server: String) -> [String] {
+        result?.resources.map { TeamsKey.make($0.id, on: server) } ?? []
+    }
+
+    var body: some View {
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        ShellTable(columns: compact ? [Self.resource, Self.actions] : [Self.resource, Self.endorsed, Self.actions], items: result.resources,
+                   empty: "No listed resource matches “\(result.query)”.") { hit in
+            let key = TeamsKey.make(hit.id, on: server)
+            let isSelected = key == selected
+            TeamsDetailRow(id: key, spoken: Self.spoken(hit, isStale: isStale), identifier: "teams-hit-\(hit.id)", isSelected: isSelected,
+                           help: "Show how it has done", copyTitle: TeamsDetailTarget.Kind.hit.copyTitle, focus: focus,
+                           open: { open(key) }) {
+                HStack(spacing: Space.s) {
+                    MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: hit.kind), size: 22)
+                    ShellCellText(title: hit.name.multiplayerDisplay,
+                                  detail: "\(MultiplayerResourceKind.title(for: hit.kind)), \(hit.handle.multiplayerDisplay)")
+                }
+                .shellCell(Self.resource)
+                if !compact {
+                    Group {
+                        if hit.endorsements.isEmpty { ShellCellFigure(text: "–") } else {
+                            MultiplayerEndorsementChips(endorsements: hit.endorsements, limit: 2)
+                        }
+                    }
+                    .shellCell(Self.endorsed)
+                }
+                ShellCellFigure(text: "\(hit.actions.count)").shellCell(Self.actions)
+            }
+            .padding(.vertical, Space.xs)
+            .modifier(NeedsYouRowReveal(id: TeamsDetailReview.reveal("teams-hit", row: key, isSelected: isSelected,
+                                                                     revealsSelected: revealsSelected, returnTo: returnTo)))
+        }
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: Self.rows(result, on: server), selectedID: selected, focus: focus))
+    }
+
+    static func spoken(_ hit: MultiplayerDirectoryHit, isStale: Bool) -> String {
+        "\(hit.name.multiplayerDisplay), \(MultiplayerResourceKind.title(for: hit.kind)) of \(hit.handle.multiplayerDisplay), \(MultiplayerPlural.count(hit.endorsements.count, "endorsement"))\(isStale ? ", from an earlier search" : "")"
+    }
+}
+
+/// Teams, Directory.
+///
+/// A result's one action opens its reputation here: beside the results when both fit, otherwise
+/// as a full view, chosen per resource. The reputation opens only on a result the page lists now,
+/// the answered search's or, under a failed search, the earlier one's, said to be out of date.
+/// Search, Search again, Endorse and Request access keep their intents. The search field stays on
+/// the page: Back returns to it.
+struct TeamsDirectoryPage: View {
+    @Environment(\.theme) private var theme
+    let pages: TeamsPages
+    var store: TeamsDetailReviewStore = .launch
+    var copy: (String) -> Void = TeamsDetailReview.copy
+    @FocusState private var searching: Bool
+
+    /// The open reputation: the selected result, while the results the page lists hold it.
+    static func subject(hit: String?, found: MultiplayerDirectorySearch?, on server: String) -> String? {
+        guard let hit, TeamsDirectoryTable.rows(found, on: server).contains(hit) else { return nil }
+        return hit
+    }
 
     var body: some View {
         let state = pages.content
         // Results belong to the server they were asked of: every key under them is made with it.
         let server = state.searched?.server ?? pages.selection.searchServer ?? state.servers.first?.id ?? ""
         let found = state.foundSearch
-        TeamsPageScaffold(place: TeamsPlace.directory, pages: pages) {
+        let open = Self.subject(hit: pages.selection.hit, found: found, on: server)
+        let target = open.flatMap { TeamsDetailTarget(kind: .hit, key: $0) }
+        ReviewDetailLayout(mode: target.map { store.state.mode(for: $0) }) {
+            page(server: server, found: found, open: open)
+        } list: {
+            TeamsDetailCompactList(place: TeamsPlace.directory, pages: pages, heading: "Resources",
+                                   count: found.map { "\($0.resources.count)" } ?? "0") {
+                EmptyView()
+            } table: {
+                if let found {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        if let stale = state.staleSearch, state.search?.value == nil {
+                            ShellNote(text: Self.staleText(stale.request.query))
+                                .accessibilityIdentifier("teams-directory-stale")
+                        }
+                        TeamsDirectoryTable(result: found, server: server, selected: open, isStale: state.search?.value == nil,
+                                            compact: true, revealsSelected: true, open: { press($0, open: open) })
+                    }
+                }
+            }
+        } detail: { shown, offersAside in
+            if let target, let hit = found?.resources.first(where: { TeamsKey.make($0.id, on: server) == target.key }) {
+                detail(target, hit: hit, server: server,
+                       chrome: TeamsDetailChrome(shown: shown, mode: store.state.mode(for: target), offersAside: offersAside,
+                                                 close: { close(target, rows: TeamsDirectoryTable.rows(found, on: server)) },
+                                                 setMode: { store.state.setMode($0, for: target) }, copy: copy))
+                    .id(target.key)
+            }
+        }
+    }
+
+    /// "These are the results of your earlier search for “swift”. They may be out of date."
+    static func staleText(_ query: String) -> String {
+        "These are the results of your earlier search for “\(query)”. They may be out of date."
+    }
+
+    /// A result was pressed. The open result's own row changes nothing: opening it again would
+    /// clear the endorsement being written.
+    private func press(_ key: String, open: String?) {
+        guard TeamsDetailReview.opens(key, shown: open) else { return }
+        pages.send(.openHit(key))
+    }
+
+    private func close(_ target: TeamsDetailTarget, rows: [String]) {
+        store.state.close(row: target.key, on: TeamsPlace.directory, rows: rows)
+        pages.send(.openHit(nil))
+    }
+
+    /// The open resource's reputation, as the inspector drew it.
+    private func detail(_ target: TeamsDetailTarget, hit: MultiplayerDirectoryHit, server: String,
+                        chrome: TeamsDetailChrome) -> some View {
+        let state = pages.content, key = target.key, busy = pages.isRunning("endorse", key)
+        return TeamsDetail(target: target, title: "Reputation", serverID: server, serverName: state.serverName(server), chrome: chrome,
+                           note: "An endorsement is listed with the resource.", link: target.link(), pages: pages) {
+            MultiplayerReputationPage(name: hit.name, owner: hit.handle, kind: hit.kind,
+                                      state: state.reputation[key] ?? .loading,
+                                      endorsements: hit.endorsements, judgeable: [], outcomes: [:],
+                                      skill: pages.drafts.skill,
+                                      canEndorse: !pages.drafts.wrappedValue.skill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                      now: state.now, isBusy: busy,
+                                      onEndorse: { pages.send(.endorse(resource: hit.id, server: server)) },
+                                      onReport: { _, _ in }, onRetry: { pages.send(.readAgain(.reputation(key))) })
+        } footer: {
+            Button("Request access") { pages.send(.requestAccess(resource: hit.id, server: server)) }
+                .buttonStyle(MultiplayerTrayButtonStyle())
+        }
+    }
+
+    private func page(server: String, found: MultiplayerDirectorySearch?, open: String?) -> some View {
+        let state = pages.content
+        return TeamsPageScaffold(place: TeamsPlace.directory, pages: pages) {
             HStack(spacing: Space.s) {
                 if state.servers.count > 1 {
                     ShellSegments(options: state.servers.map { (value: $0.id, title: $0.name, help: "Search \($0.name)") },
@@ -783,65 +1089,27 @@ struct TeamsDirectoryPage: View {
                         }
                         .themePanel()
                         if let stale = state.staleSearch {
-                            ShellNote(text: "These are the results of your earlier search for “\(stale.request.query)”. They may be out of date.")
+                            ShellNote(text: Self.staleText(stale.request.query))
                                 .accessibilityIdentifier("teams-directory-stale")
-                            results(stale.found, on: server, isStale: true)
+                            results(stale.found, on: server, open: open, isStale: true)
                         }
                     case .loaded(let result)?:
-                        results(result, on: server)
+                        results(result, on: server, open: open)
                     }
                 }
             } inspector: {
-                if let key = pages.selection.hit, let hit = found?.resources.first(where: { TeamsKey.make($0.id, on: server) == key }) {
-                    let busy = pages.isRunning("endorse", key)
-                    NetworkInspector(title: "Reputation", serverID: server, serverName: state.serverName(server),
-                                     note: "An endorsement is listed with the resource.", close: { pages.send(.openHit(nil)) }) {
-                        MultiplayerReputationPage(name: hit.name, owner: hit.handle, kind: hit.kind,
-                                                  state: state.reputation[key] ?? .loading,
-                                                  endorsements: hit.endorsements, judgeable: [], outcomes: [:],
-                                                  skill: pages.drafts.skill,
-                                                  canEndorse: !pages.drafts.wrappedValue.skill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                                  now: state.now, isBusy: busy,
-                                                  onEndorse: { pages.send(.endorse(resource: hit.id, server: server)) },
-                                                  onReport: { _, _ in }, onRetry: { pages.send(.readAgain(.reputation(key))) })
-                    } footer: {
-                        Button("Request access") { pages.send(.requestAccess(resource: hit.id, server: server)) }
-                            .buttonStyle(MultiplayerTrayButtonStyle())
-                    }
-                    .id(key)
-                } else {
-                    NetworkInspectorNote(text: "Choose a resource to see how its finished requests went and who vouches for it.")
-                }
+                // The open reputation is drawn once, in the detail over the page, never here as well.
+                NetworkInspectorNote(text: "Choose a resource to see how its finished requests went and who vouches for it.")
             }
         }
     }
 
     /// A search's resources and people. `server` is the one the search was asked of. Results kept
     /// from an earlier search are drawn the same and spoken as earlier results.
-    @ViewBuilder private func results(_ result: MultiplayerDirectorySearch, on server: String, isStale: Bool = false) -> some View {
-        ShellTable(columns: [Self.resource, Self.endorsed, Self.actions], items: result.resources,
-                   empty: "No listed resource matches “\(result.query)”.") { hit in
-            let key = TeamsKey.make(hit.id, on: server)
-            ShellTableRow(isSelected: pages.selection.hit == key,
-                          spoken: "\(hit.name.multiplayerDisplay), \(MultiplayerResourceKind.title(for: hit.kind)) of \(hit.handle.multiplayerDisplay), \(MultiplayerPlural.count(hit.endorsements.count, "endorsement"))\(isStale ? ", from an earlier search" : "")",
-                          hint: "Shows how it has done", select: { pages.send(.openHit(key)) }) {
-                HStack(spacing: Space.s) {
-                    MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: hit.kind), size: 22)
-                    ShellCellText(title: hit.name.multiplayerDisplay,
-                                  detail: "\(MultiplayerResourceKind.title(for: hit.kind)), \(hit.handle.multiplayerDisplay)")
-                }
-                .shellCell(Self.resource)
-                Group {
-                    if hit.endorsements.isEmpty { ShellCellFigure(text: "–") } else {
-                        MultiplayerEndorsementChips(endorsements: hit.endorsements, limit: 2)
-                    }
-                }
-                .shellCell(Self.endorsed)
-                ShellCellFigure(text: "\(hit.actions.count)").shellCell(Self.actions)
-            }
-            .padding(.vertical, Space.xs)
-            .accessibilityIdentifier("teams-hit-\(hit.id)")
-        }
+    @ViewBuilder private func results(_ result: MultiplayerDirectorySearch, on server: String, open: String?,
+                                      isStale: Bool = false) -> some View {
+        TeamsDirectoryTable(result: result, server: server, selected: open, isStale: isStale,
+                            returnTo: store.state.returnTo(on: TeamsPlace.directory), open: { press($0, open: open) })
         if !result.handles.isEmpty {
             ShellBandHeading(title: "People", count: "\(result.handles.count)")
             HStack(spacing: Space.s) {
@@ -1254,16 +1522,27 @@ extension TeamsAdminPage {
     }
 }
 
-// MARK: - One group or item read in place
+// MARK: - One group, item, host or result read in place
 
-/// One group or knowledge item, by the server's own IDs. Its key is the selection's
-/// (`TeamsKey`): the same object whichever row, link or version names it.
+/// One group, knowledge item, host or directory resource, by the server's own IDs. Its key is the
+/// selection's (`TeamsKey`): the same object whichever row, link or version names it.
 struct TeamsDetailTarget: Hashable, Sendable {
     enum Kind: String, Sendable {
         case group, knowledge
+        /// A host you lend, or one a friend lends you.
+        case host
+        /// A resource a directory search found, read for its reputation.
+        case hit
 
         /// What a row's menu calls its link.
-        var copyTitle: String { self == .group ? "Copy Link to Group" : "Copy Link to Item" }
+        var copyTitle: String {
+            switch self {
+            case .group: "Copy Link to Group"
+            case .knowledge: "Copy Link to Item"
+            case .host: "Copy Link to Host"
+            case .hit: "Copy Link to Resource"
+            }
+        }
     }
 
     let kind: Kind
@@ -1286,10 +1565,24 @@ struct TeamsDetailTarget: Hashable, Sendable {
     /// reading another version keeps how the item is shown.
     var key: String { TeamsKey.make(id, on: server) }
 
-    var place: String { kind == .group ? TeamsPlace.groups : TeamsPlace.knowledge }
+    var place: String {
+        switch kind {
+        case .group: TeamsPlace.groups
+        case .knowledge: TeamsPlace.knowledge
+        case .host: TeamsPlace.hosts
+        case .hit: TeamsPlace.directory
+        }
+    }
 
     /// The object in a sentence: "this group".
-    var noun: String { kind == .group ? "group" : "knowledge item" }
+    var noun: String {
+        switch kind {
+        case .group: "group"
+        case .knowledge: "knowledge item"
+        case .host: "host"
+        case .hit: "resource"
+        }
+    }
 
     /// The request that opens it, through the window's own router. A knowledge item's names a
     /// version when one is given.
@@ -1297,16 +1590,24 @@ struct TeamsDetailTarget: Hashable, Sendable {
         switch kind {
         case .group: CommanderOpenRequest(place: TeamsPlace.groups, server: server, item: .group(id))
         case .knowledge: CommanderOpenRequest(place: TeamsPlace.knowledge, server: server, item: .knowledge(id, version: version))
+        case .host: CommanderOpenRequest(place: TeamsPlace.hosts, server: server, item: .host(resource: id))
+        case .hit: CommanderOpenRequest(place: TeamsPlace.directory, server: server, item: .reputation(resource: id))
         }
     }
 
-    /// Its link, exactly as the codec writes it. Nil when an ID can't be linked.
+    /// Its link, exactly as the codec writes it. Nil when an ID can't be linked, and for a kind
+    /// the codec declares no address for: a directory resource has none.
     func link(version: Int? = nil) -> String? { CommanderLinkCodec.url(for: request(version: version))?.absoluteString }
 
     /// What the detail says it was asked for while nothing lists it: the IDs and nothing else.
     var facts: [NeedsYouFact] {
-        [NeedsYouFact(label: kind == .group ? "Group" : "Item", value: id, isData: true),
-         NeedsYouFact(label: "Server", value: server, isData: true)]
+        let label = switch kind {
+        case .group: "Group"
+        case .knowledge: "Item"
+        case .host: "Host"
+        case .hit: "Resource"
+        }
+        return [NeedsYouFact(label: label, value: id, isData: true), NeedsYouFact(label: "Server", value: server, isData: true)]
     }
 }
 
@@ -1393,7 +1694,7 @@ struct TeamsDetailChrome {
 /// A table row whose cells are the one way into its object, laid out as `ShellTableRow` lays out
 /// its cells, so it lines up with the header. It takes the keyboard back when the detail closes,
 /// Space and Return open it, and its menu copies the object's link.
-struct TeamsDetailRow<Cells: View>: View {
+struct TeamsDetailRow<Cells: View, Verbs: View>: View {
     @Environment(\.theme) private var theme
     /// The row's ID: the selection's key.
     let id: String
@@ -1405,21 +1706,41 @@ struct TeamsDetailRow<Cells: View>: View {
     let focus: NeedsYouRowFocus
     let open: () -> Void
     var copyLink: (() -> Void)? = nil
+    /// The room kept for the verbs, so every row's cells line up with the header. Zero draws none.
+    var trailing: CGFloat = 0
     @ViewBuilder var cells: Cells
+    /// The row's own buttons after its cells. They stay buttons of their own, outside the opening one.
+    @ViewBuilder var verbs: Verbs
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: Space.m) { cells }
-                .frame(maxWidth: .infinity, minHeight: theme.space.rowHeight, alignment: .leading)
-                .contentShape(Rectangle())
+        HStack(spacing: Space.m) {
+            Button(action: open) {
+                HStack(spacing: Space.m) { cells }
+                    .frame(maxWidth: .infinity, minHeight: theme.space.rowHeight, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .modifier(ReviewRowOpening(id: id, spoken: spoken, identifier: identifier, isSelected: isSelected, help: help,
+                                       copyTitle: copyTitle, focus: focus, open: open, copyLink: copyLink))
+            .accessibilityHint(isSelected ? "Shown in the details" : "Shows its details")
+            if trailing > 0 {
+                ZStack(alignment: .trailing) {
+                    Color.clear.frame(width: trailing, height: 1)
+                    verbs
+                }
+            }
         }
-        .buttonStyle(.plain)
-        .modifier(ReviewRowOpening(id: id, spoken: spoken, identifier: identifier, isSelected: isSelected, help: help,
-                                   copyTitle: copyTitle, focus: focus, open: open, copyLink: copyLink))
-        .accessibilityHint(isSelected ? "Shown in the details" : "Shows its details")
         .padding(.horizontal, Space.m)
         .frame(minHeight: theme.space.rowHeight)
         .modifier(ShellSelectable(isSelected: isSelected))
+    }
+}
+
+extension TeamsDetailRow where Verbs == EmptyView {
+    init(id: String, spoken: String, identifier: String, isSelected: Bool = false, help: String, copyTitle: String,
+         focus: NeedsYouRowFocus, open: @escaping () -> Void, copyLink: (() -> Void)? = nil, @ViewBuilder cells: () -> Cells) {
+        self.init(id: id, spoken: spoken, identifier: identifier, isSelected: isSelected, help: help, copyTitle: copyTitle,
+                  focus: focus, open: open, copyLink: copyLink, trailing: 0, cells: cells) { EmptyView() }
     }
 }
 
