@@ -12,6 +12,8 @@ Apply Brad Frost’s Atomic Design strictly to each implemented view. Start with
 
 When changing a screen, identify its actual Swift components and compare the rendered state with the matching [original screenshot](../../design/concepts/index.html). Record any visible differences that matter. Use the approved coordinator wall and PiP as the starting point for the local build.
 
+Use keyboard navigation, screenshots, and the macOS accessibility tree for accessibility testing and verification. Do not activate or use macOS VoiceOver.
+
 ## Console, Terminal, and Pretty
 
 Preserve Console mode rendering and the provider's output in Terminal mode. Limit changes to the Terminal well or frame to those described in the [Quiet theme section](../../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built). Follow the [Pretty transcript section](../../DESIGN.md#pretty-transcript) for the Pretty transcript.
