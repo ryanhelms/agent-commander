@@ -32,6 +32,12 @@ struct TranscriptOrigin: Equatable, Sendable {
         var text: String
         /// The message directly before this one is a chunk of the same reply.
         var joinsPrevious: Bool
+        /// The reply this chunk belongs to, so a reply can be followed past a quiet note.
+        var key: ConversationChunks.Key? = nil
+        /// Since the last chunk, a message that is a reply boundary arrived, even one that built
+        /// no entry of its own (a tool result shown inside its call). Read from the original
+        /// messages, so folding, the recent window and source lookup agree.
+        var followsBoundary = false
     }
 
     /// The ACP session update, such as `agent_message_chunk` or `usage_update`.
@@ -94,6 +100,71 @@ enum ConversationChunks {
         let turnID: String?
         /// A thought chunk. A thought and a reply never join.
         var isThought = false
+
+        /// A reply the provider names explicitly, by a non-empty message ID and turn ID. Only
+        /// such a reply grows past a quiet note (`bridges`); an unidentified chunk never does.
+        var isIdentified: Bool { !isThought && messageID != nil && turnID != nil }
+    }
+
+    // MARK: Quiet notes inside a reply
+
+    /// Out-of-band ACP session notes that report state and carry no conversation: a provider can
+    /// send one between two chunks of the same reply, such as the new title in the middle of a
+    /// word. Every other record, a notice, diagnostic, tool, user, attachment or thought included,
+    /// is a reply boundary.
+    static let quietNoteKinds: Set<String> = [
+        "session_info_update", "usage_update", "available_commands_update",
+        "current_mode_update", "config_option_update"
+    ]
+
+    /// The single proof of continuity shared by folding (`TranscriptEntry.entries(from:)` and
+    /// `folded`), the recent window (`TranscriptEntry.recent`) and source lookup (`turn`): an open,
+    /// explicitly identified reply continues past a note of `kind` that is not a chunk and not the
+    /// developer's. The note itself stays its own entry.
+    static func bridges(open: Key?, noteKind: String?, role: String, isChunk: Bool) -> Bool {
+        guard let open, open.isIdentified, !isChunk, role != "user", role != "assistant",
+              let noteKind else { return false }
+        return quietNoteKinds.contains(noteKind)
+    }
+
+    /// The one ambient line the Claude adapter writes to stderr while a reply streams: its idle
+    /// compaction deciding not to run. Only this exact shape is bridged; any other stderr, a
+    /// compaction that ran or failed included, stays a boundary. The row keeps its attention tone.
+    static let ambientStderrPrefix = "[Provider stderr] [idle-compaction] skip:"
+
+    static func isAmbientStderr(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(ambientStderrPrefix)
+    }
+
+    /// `bridges` for a service message: a live quiet note, or the ambient stderr line, with no
+    /// tool call or result.
+    static func bridges(open: Key?, message: AGUIMessage) -> Bool {
+        guard message.toolCallID == nil, message.toolCalls?.isEmpty ?? true, !message.hasStructuredContent,
+              message.role != "tool" else { return false }
+        let acp: [String: AGUIValue]? = if case .object(let fields)? = message.metadata?["acp"] { fields } else { nil }
+        if (acp?["kind"]?.stringValue ?? "").isEmpty, isAmbientStderr(message.content ?? "") {
+            return bridgesAmbient(open: open, role: message.role, isChunk: key(of: message) != nil)
+        }
+        guard let acp, acp["source"]?.stringValue == liveSource else { return false }
+        return bridges(open: open, noteKind: acp["kind"]?.stringValue, role: message.role,
+                       isChunk: key(of: message) != nil)
+    }
+
+    /// `bridges` for a built entry: a note entry whose origin names a quiet kind, or the ambient
+    /// stderr line with or without an origin.
+    static func bridges(open: Key?, entry: TranscriptEntry) -> Bool {
+        guard case .other(let role, let text) = entry.kind, !entry.isThought,
+              entry.toolCallID == nil else { return false }
+        if (entry.origin?.kind ?? "").isEmpty, isAmbientStderr(text) {
+            return bridgesAmbient(open: open, role: role, isChunk: entry.origin?.chunk != nil)
+        }
+        guard let origin = entry.origin else { return false }
+        return bridges(open: open, noteKind: origin.kind, role: role, isChunk: origin.chunk != nil)
+    }
+
+    private static func bridgesAmbient(open: Key?, role: String, isChunk: Bool) -> Bool {
+        guard let open, open.isIdentified, !isChunk else { return false }
+        return role != "user" && role != "assistant" && role != "tool"
     }
 
     /// What a display mode does to a transcript beyond joining the chunks of a reply. Joining is
@@ -149,14 +220,23 @@ enum ConversationChunks {
     }
 
     /// The original messages of a joined turn, oldest first: the first chunk and each chunk of
-    /// the same reply that directly follows it. Nil when `entryID` is not a turn of `messages`.
-    static func turn(entryID: String, in messages: [AGUIMessage]) -> ArraySlice<AGUIMessage>? {
+    /// the same reply that follows it, directly or past quiet notes (`bridges`). The notes are
+    /// not part of the turn; each keeps its own record. Nil when `entryID` is not a turn.
+    static func turn(entryID: String, in messages: [AGUIMessage]) -> [AGUIMessage]? {
         guard let firstID = firstChunkID(ofTurn: entryID),
               let start = messages.firstIndex(where: { $0.id == firstID }),
               let key = key(of: messages[start]) else { return nil }
-        var end = start + 1
-        while end < messages.count, self.key(of: messages[end]) == key { end += 1 }
-        return messages[start..<end]
+        var chunks = [messages[start]]
+        var index = start + 1
+        while index < messages.count {
+            if self.key(of: messages[index]) == key {
+                chunks.append(messages[index])
+            } else if !bridges(open: key, message: messages[index]) {
+                break
+            }
+            index += 1
+        }
+        return chunks
     }
 
     /// The text of a turn: each chunk's content end to end.
@@ -173,7 +253,7 @@ extension TranscriptOrigin {
         guard case .object(let acp)? = message.metadata?["acp"] else { return nil }
         kind = acp["kind"]?.stringValue ?? ""
         sourceIDs = [message.id]
-        chunk = key.map { Chunk(text: message.content ?? "", joinsPrevious: $0 == previous) }
+        chunk = key.map { Chunk(text: message.content ?? "", joinsPrevious: $0 == previous, key: $0) }
         summary = message.role == "user" || message.role == "assistant" ? nil : Self.operationalSummary(kind: kind, acp: acp)
         promptMedia = message.role == "user" ? PromptMediaIndicator(acp: acp) : nil
         messageID = acp["messageId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
@@ -250,6 +330,34 @@ extension TranscriptEntry {
     /// True when the message directly before this entry's is a chunk of the same reply.
     var continuesTurn: Bool { origin?.chunk?.joinsPrevious ?? false }
 
+    /// How each entry stands to the reply open before it, from one forward pass that applies
+    /// `ConversationChunks.bridges`. Both `folded` and `recent` read it.
+    enum Continuity: Equatable { case opens, joins, bridgedNote }
+
+    static func continuity(_ entries: [TranscriptEntry]) -> [Continuity] {
+        var open: ConversationChunks.Key?
+        var pastNote = false
+        return entries.map { entry in
+            if let chunk = entry.origin?.chunk {
+                let key = chunk.key
+                // Directly after a chunk, the entries' own adjacency decides; past a note, only an
+                // explicitly identified reply continues.
+                let joins = open != nil && key == open && !chunk.followsBoundary
+                    && (pastNote ? key?.isIdentified == true : chunk.joinsPrevious)
+                open = key
+                pastNote = false
+                return joins ? .joins : .opens
+            }
+            if ConversationChunks.bridges(open: open, entry: entry) {
+                pastNote = true
+                return .bridgedNote
+            }
+            open = nil
+            pastNote = false
+            return .opens
+        }
+    }
+
     /// Reasoning the provider emitted as live ACP thought chunks, joined like a reply.
     var isThought: Bool { origin?.kind == ConversationChunks.thoughtKind }
 
@@ -290,8 +398,20 @@ extension TranscriptEntry {
         // The open turn. It is held apart so its text grows in place. `thoughtRole` is the role
         // of a thought's first chunk, nil for a reply.
         var turn: (id: String, origin: TranscriptOrigin, text: String, thoughtRole: String?)?
+        // Quiet notes that arrived inside the open reply. They follow it, in their own order.
+        var notes: [TranscriptEntry] = []
+        let standings = continuity(entries)
+
+        func note(_ entry: TranscriptEntry) -> TranscriptEntry {
+            if policy.summarisesNotes, let origin = entry.origin, let summary = origin.summary,
+               case .other(let role, _) = entry.kind {
+                return TranscriptEntry(id: entry.id, kind: .other(role: role, text: summary), origin: origin)
+            }
+            return entry
+        }
 
         func close() {
+            defer { shown += notes; notes = [] }
             guard let open = turn else { return }
             // A thought stays the service's record of its role, text exactly as joined.
             if let role = open.thoughtRole {
@@ -310,10 +430,14 @@ extension TranscriptEntry {
             turn = nil
         }
 
-        for entry in entries {
+        for (entry, standing) in zip(entries, standings) {
+            if standing == .bridgedNote, turn != nil {
+                notes.append(note(entry))
+                continue
+            }
             guard let origin = entry.origin else { close(); shown.append(entry); continue }
             if let chunk = origin.chunk {
-                if chunk.joinsPrevious, turn != nil {
+                if standing == .joins, turn != nil {
                     turn?.text += chunk.text
                     turn?.origin.sourceIDs += origin.sourceIDs
                 } else {
@@ -330,11 +454,7 @@ extension TranscriptEntry {
                 continue
             }
             close()
-            if policy.summarisesNotes, let summary = origin.summary, case .other(let role, _) = entry.kind {
-                shown.append(TranscriptEntry(id: entry.id, kind: .other(role: role, text: summary), origin: origin))
-            } else {
-                shown.append(entry)
-            }
+            shown.append(note(entry))
         }
         close()
         return shown
@@ -345,10 +465,12 @@ extension TranscriptEntry {
     /// a reply.
     static func recent(_ entries: [TranscriptEntry], count: Int = recentWindow) -> [TranscriptEntry] {
         var start = entries.count, units = 0
+        // A quiet note inside a reply belongs to that reply's unit, so it never opens a window.
+        let standings = continuity(entries)
         // Walking back, a unit is counted at the entry that opens it, so the walk stops on one.
         while start > 0, units < count {
             start -= 1
-            if !entries[start].continuesTurn { units += 1 }
+            if standings[start] == .opens { units += 1 }
         }
         return Array(entries[start...])
     }
@@ -382,7 +504,7 @@ extension ConsoleRecordDetail {
 
     /// The fields behind a joined turn: the turn as the console reads it, then every chunk's message
     /// exactly as the service sent it, metadata included, in the order they arrived.
-    static func turnSections(_ chunks: ArraySlice<AGUIMessage>) -> [Section] {
+    static func turnSections(_ chunks: [AGUIMessage]) -> [Section] {
         let originals: [AGUIValue] = chunks.map { message in
             let fields: AGUIValue = message.allFields
             return fields

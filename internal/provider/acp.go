@@ -595,7 +595,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 	firstText := true
 	flushText := func() {
 		if text.Len() > 0 {
-			s.event("text", "", "", text.String())
+			s.recordEvent(acpAssistantChunk(turnID, text.String(), nil))
 			text.Reset()
 		}
 	}
@@ -682,7 +682,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 						continue
 					}
 					flushText()
-					s.recordEvent(service.ConsoleEvent{Kind: "text", Text: value, ACP: ref})
+					s.recordEvent(acpAssistantChunk(turnID, value, ref))
 					if firstText && value != "" {
 						firstText = false
 						s.publishAvailable()
@@ -808,6 +808,19 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 			}
 		}
 	}
+}
+
+// The display groups adjacent text by turn and provider message ID. Ordinary
+// text batches carry that identity even when no original was archived.
+func acpAssistantChunk(turnID, text string, source *acpprocessor.Activity) service.ConsoleEvent {
+	activity := acpprocessor.Activity{Source: "live"}
+	if source != nil {
+		activity = *source
+	}
+	activity.Kind = "agent_message_chunk"
+	activity.ContentType = "text"
+	activity.TurnID = turnID
+	return service.ConsoleEvent{Kind: "text", Text: text, ACP: &activity}
 }
 
 // recordACPTurnEnd keeps a genuine peer result for the local transcript. The
