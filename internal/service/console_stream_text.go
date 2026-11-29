@@ -2,9 +2,8 @@ package service
 
 import "slices"
 
-// Keep deltas in bounded text segments so a sustained reply
-// does not evict its own opening just because it crosses many flushes.
-// Each archived ACP source keeps its original event and cursor.
+// Keep deltas in bounded text segments and count an archived ACP reply as
+// one preview item even when each of its chunks has its own source cursor.
 func appendConsoleEvents(retained, incoming []ConsoleEvent) []ConsoleEvent {
 	previousCount := len(retained)
 	for i := range incoming {
@@ -31,7 +30,10 @@ func appendConsoleEvents(retained, incoming []ConsoleEvent) []ConsoleEvent {
 		retained = append(retained, *event)
 	}
 	if len(retained) > consoleEventWindow {
-		retained = slices.Clone(retained[len(retained)-consoleEventWindow:])
+		start := consolePreviewStart(retained)
+		if start > 0 {
+			retained = slices.Clone(retained[start:])
+		}
 	}
 	return retained
 }
@@ -44,12 +46,47 @@ func extendsConsoleText(previous, next ConsoleEvent) bool {
 		return next.TextOp == "replace" || next.TextOp == "append" && fits
 	}
 	a, b := previous.ACP, next.ACP
-	return fits && ordinaryACPText(previous) && ordinaryACPText(next) && a.TurnID == b.TurnID
+	return fits && joinsACPText(previous, next) && a.MessageOp == "" && b.MessageOp == "" &&
+		a.Cursor == "" && b.Cursor == ""
 }
 
-func ordinaryACPText(event ConsoleEvent) bool {
+// An addressed ACP message and adjacent ordinary chunks can grow across
+// hundreds of source records. Keep each original sequence within the byte
+// and record caps so the projected reply keeps its opening and source links.
+func consolePreviewStart(events []ConsoleEvent) int {
+	const maxRecords = 2048
+	const maxTextBytes = consoleEventWindow * (17 << 10)
+	oldest := max(0, len(events)-maxRecords)
+	start, items, size := len(events), 0, 0
+	for start > oldest {
+		event := events[start-1]
+		if size+len(event.Text) > maxTextBytes {
+			break
+		}
+		joins := start < len(events) && joinsACPText(event, events[start])
+		if !joins {
+			if items == consoleEventWindow {
+				break
+			}
+			items++
+		}
+		size += len(event.Text)
+		start--
+	}
+	return start
+}
+
+func joinsACPText(previous, next ConsoleEvent) bool {
+	if !acpReplyText(previous) || !acpReplyText(next) {
+		return false
+	}
+	a, b := previous.ACP, next.ACP
+	return a.Kind == b.Kind && a.TurnID == b.TurnID && a.MessageID == b.MessageID
+}
+
+func acpReplyText(event ConsoleEvent) bool {
 	a := event.ACP
 	return event.Kind == "text" && a != nil && a.Source == "live" &&
-		a.Kind == "agent_message_chunk" && a.ContentType == "text" && a.TurnID != "" &&
-		a.Cursor == "" && a.MessageID == "" && a.MessageOp == ""
+		a.ContentType == "text" && a.TurnID != "" &&
+		(a.Kind == "agent_message_chunk" || a.Kind == "agent_message" && a.MessageID != "" && a.MessageOp != "")
 }

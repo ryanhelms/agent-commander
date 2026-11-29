@@ -2,11 +2,78 @@ package service
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
 	"agentcommander/internal/acpprocessor"
 )
+
+func TestACPTextPreviewKeepsArchivedChunksAndMarkdownThroughCompletion(t *testing.T) {
+	worker := &Worker{ID: "worker", RunID: "run"}
+	projection := workspaceProjection{incrementalReaders: 1}
+	projection.rebuild([]*Run{{ID: worker.RunID, Workers: []*Worker{worker}}})
+	publish := func(events ...ConsoleEvent) {
+		worker.Console = appendConsoleEvents(worker.Console, events)
+		projection.updateWorker(worker, "", events)
+	}
+	publish(ConsoleEvent{Kind: "user", Text: "Write Markdown."})
+	var exact strings.Builder
+	for i := range 3 * consoleEventWindow {
+		text := " word"
+		if i == 0 {
+			text = "## Fog\n\n- First "
+		} else if i == 128 {
+			text = "\n- Second "
+		}
+		exact.WriteString(text)
+		publish(ConsoleEvent{Kind: "text", Text: text, ACP: &acpprocessor.Activity{
+			Source: "live", Cursor: fmt.Sprint(i), Kind: "agent_message_chunk", ContentType: "text",
+			TurnID: "turn", MessageID: "provider-message",
+		}})
+	}
+	publish(ConsoleEvent{Kind: "output", Text: "Turn ended."})
+	result := projection.workers[worker.ID].messages
+	if len(result) != 3*consoleEventWindow+2 || result[0].Role != "user" ||
+		result[1].ID != "worker:2" || result[len(result)-1].Role != "system" {
+		t.Fatalf("reply displaced its prompt or start after %d events", len(result))
+	}
+	var shown strings.Builder
+	for i, message := range result[1 : len(result)-1] {
+		if message.Metadata.ACP.Cursor != fmt.Sprint(i) {
+			t.Fatalf("source %d changed to %q", i, message.Metadata.ACP.Cursor)
+		}
+		shown.WriteString(*message.Content)
+	}
+	if shown.String() != exact.String() {
+		t.Fatal("projected chunks did not preserve the exact Markdown")
+	}
+}
+
+func TestConsolePreviewStillCountsUnrelatedEventsAndBoundsLongReplies(t *testing.T) {
+	unrelated := make([]ConsoleEvent, consoleEventWindow+2)
+	for i := range unrelated {
+		unrelated[i] = ConsoleEvent{Kind: "output", Text: "Activity"}
+	}
+	if got := appendConsoleEvents(nil, unrelated); len(got) != consoleEventWindow || got[0].Sequence != 3 {
+		t.Fatalf("ordinary preview window changed: %d events", len(got))
+	}
+	chunk := &acpprocessor.Activity{Source: "live", Cursor: "source", Kind: "agent_message_chunk",
+		ContentType: "text", TurnID: "turn", MessageID: "reply"}
+	archive := make([]ConsoleEvent, 2300)
+	for i := range archive {
+		archive[i] = ConsoleEvent{Kind: "text", Text: "x", ACP: chunk}
+	}
+	if got := appendConsoleEvents(nil, archive); len(got) != 2048 {
+		t.Fatalf("sourced preview has %d records, expected the hard cap", len(got))
+	}
+	for i := range archive {
+		archive[i].Text = strings.Repeat("x", 17<<10)
+	}
+	if got := appendConsoleEvents(nil, archive); len(got) != consoleEventWindow {
+		t.Fatalf("large sourced records bypassed the byte cap: %d events", len(got))
+	}
+}
 
 func TestACPTextPreviewReplacesWorkspaceMessageInPlace(t *testing.T) {
 	worker := &Worker{ID: "worker", RunID: "run"}
