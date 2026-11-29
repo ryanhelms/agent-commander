@@ -54,6 +54,7 @@ type sendRecord struct {
 	Wire            outbound
 	Audit           []AuditEntry                             `json:"audit,omitempty"`
 	BuildChallenges map[string]actions.DesktopBuildChallenge `json:"buildChallenges,omitempty"`
+	HandoffRecovery *handoffRecovery                         `json:"handoffRecovery,omitempty"`
 }
 
 type submissionGate struct {
@@ -134,14 +135,30 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		if record.Digest != digest {
 			return nil, errors.New("submission id already binds a different intent")
 		}
+		if record.HandoffRecovery != nil {
+			traceSubmission(a, "submit_lock", record.Wire, lockStarted, lockAcquired, true)
+			return a.refreshSubmission(ctx, s, path, &record)
+		}
 	case errors.Is(e, os.ErrNotExist):
 		discoverStarted := time.Now()
-		resources, e := a.resources(ctx, s)
+		onlyHandoffs := !slices.ContainsFunc(in.Targets, func(t Target) bool { return t.Action != "agent.handoff" })
+		var resources []control.Resource
+		discover := func(current identity.Session) error {
+			var err error
+			resources, err = a.resources(ctx, current)
+			return err
+		}
+		if onlyHandoffs {
+			s, e = a.readHandoff(ctx, s, discover)
+		} else {
+			e = discover(s)
+		}
 		discovered := time.Now()
 		if e != nil {
 			return nil, e
 		}
 		record = sendRecord{Digest: digest, Wire: outbound{ID: in.ID}}
+		workspace := onlyHandoffs
 		started := time.Now().UTC()
 		for _, t := range in.Targets {
 			expiry := started.Add(maxApprovalWait).Truncate(time.Microsecond)
@@ -154,7 +171,18 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 			r := resources[i]
 			id := newID()
 			pinStarted := time.Now()
-			p, e := a.pin(ctx, s, r.Owner, r.Device)
+			workspace = workspace && r.Workspace != ""
+			var p devicekeys.Public
+			lookup := func(current identity.Session) error {
+				var err error
+				p, err = a.pin(ctx, current, r.Owner, r.Device)
+				return err
+			}
+			if onlyHandoffs {
+				s, e = a.readHandoff(ctx, s, lookup)
+			} else {
+				e = lookup(s)
+			}
 			if t.Action == "agent.handoff" {
 				a.traceHandoff("sender", "discover", id, in.ID, discoverStarted, discovered, true)
 				a.traceHandoff("sender", "pin", id, in.ID, pinStarted, time.Now(), e == nil)
@@ -185,6 +213,9 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 			record.Audit = append(record.Audit, AuditEntry{Request: id, Peer: r.Owner, Resource: r.ID, Action: t.Action, Started: started, Outcome: "pending"})
 			record.Wire.Children = append(record.Wire.Children, control.Addressed{ID: id, Device: r.Device, Resource: r.ID, Action: t.Action, ExpiresAt: expiry, Envelope: env})
 		}
+		if workspace {
+			record.HandoffRecovery = &handoffRecovery{Device: s.Device}
+		}
 		saveStarted := time.Now()
 		e = save(path, record)
 		traceSubmission(a, "journal", record.Wire, saveStarted, time.Now(), e == nil)
@@ -198,14 +229,26 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 	if record.pendingAudit() {
 		a.updateRequesterAudit(s.User, in.ID, true)
 	}
-	var res control.Submission
 	traceSubmission(a, "submit_lock", record.Wire, lockStarted, lockAcquired, true)
+	res, e := a.postSubmission(ctx, s, path, &record)
+	if e != nil {
+		if record.HandoffRecovery != nil && recoverableHandoffError(e) {
+			return a.reconcileHandoff(ctx, s, path, &record, e)
+		}
+		return nil, e
+	}
+	return a.projectSubmission(s, path, &record, res)
+}
+
+func (a *Agent) postSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord) (control.Submission, error) {
+	var res control.Submission
 	submitStarted := time.Now()
-	e = a.remote(ctx, s, "POST", "/v1/submissions", record.Wire, &res)
+	e := a.remote(ctx, s, "POST", "/v1/submissions", record.Wire, &res)
 	traceSubmission(a, "submit_roundtrip", record.Wire, submitStarted, time.Now(), e == nil)
 	if e != nil {
 		var rejected statusError
-		if errors.As(e, &rejected) && rejected.code >= 400 && rejected.code < 500 {
+		if errors.As(e, &rejected) && rejected.code >= 400 && rejected.code < 500 &&
+			(record.HandoffRecovery == nil || !recoverableHandoffError(e)) {
 			for i := range record.Audit {
 				entry := &record.Audit[i]
 				if entry.Outcome != "pending" {
@@ -218,13 +261,13 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 				entry.Ended, entry.Summary = time.Now().UTC(), rejected.message
 			}
 			if err := save(path, record); err != nil {
-				return nil, err
+				return res, err
 			}
-			a.updateRequesterAudit(s.User, in.ID, false)
+			a.updateRequesterAudit(s.User, record.Wire.ID, false)
 		}
-		return nil, e
+		return res, e
 	}
-	return a.projectSubmission(s, path, &record, res)
+	return res, nil
 }
 func header(c control.Child, kind string) devicekeys.Header {
 	h := devicekeys.Header{Sender: c.Sender, SenderDevice: c.SenderDevice, Recipient: c.Owner, RecipientDevice: c.Device, Operation: c.ID, Resource: c.Resource, Action: c.Action, Kind: kind, ExpiresAt: c.ExpiresAt}
@@ -305,6 +348,12 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 		}
 		out = append(out, row)
 	}
+	if recovery := updated.HandoffRecovery; recovery != nil && !recovery.Confirmed {
+		next := *recovery
+		next.Confirmed = true
+		updated.HandoffRecovery = &next
+		changed = true
+	}
 	if changed {
 		if err := save(path, &updated); err != nil {
 			return nil, err
@@ -337,6 +386,9 @@ func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any
 // Callers hold this journal's gate so an older receipt cannot replace a newer
 // audit outcome.
 func (a *Agent) refreshSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord) (any, error) {
+	if record.HandoffRecovery != nil {
+		return a.reconcileHandoff(ctx, s, path, record, nil)
+	}
 	part, e := segment(record.Wire.ID)
 	if e != nil {
 		return nil, e

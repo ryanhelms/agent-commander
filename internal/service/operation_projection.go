@@ -8,7 +8,8 @@ import (
 	"strconv"
 )
 
-// Each worker keeps this many chronological console events in its live preview.
+// Each worker keeps this many logical items in its live console preview.
+// A sourced ACP reply can span multiple chronological events.
 const consoleEventWindow = 128
 
 func operationStateDelta(old, next aguiRunState) []aguiPatch {

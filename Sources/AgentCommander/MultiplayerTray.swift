@@ -232,8 +232,11 @@ struct MultiplayerNeedsYou: View {
                                                    ? (approval.request.isEmpty ? "For \(name)." : "For \(name): \(approval.request)")
                                                    : approval.request.isEmpty ? "\(name). Grant is set to Ask each time."
                                                                               : "\(name): \(approval.request)",
-                                               outcome: approvalAnswer(pending), isBusy: isBusy,
-                                               openHint: approvalOpenHint,
+                                               declineTitle: approval.denyTitle, acceptTitle: approval.approveTitle,
+                                               outcome: approvalAnswer(pending),
+                                               outcomeTitle: approvalAnswer(pending).map(approval.outcomeTitle),
+                                               spokenTitle: approval.spokenSubject,
+                                               isBusy: isBusy, openHint: approvalOpenHint,
                                                onOpen: { onOpenApproval(pending) },
                                                onDecline: { onDecide(pending, false) },
                                                onAccept: { onDecide(pending, true) })

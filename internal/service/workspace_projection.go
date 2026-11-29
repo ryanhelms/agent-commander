@@ -311,7 +311,8 @@ func (p *workspaceProjection) rebuild(runs []*Run) {
 
 func plainConsole(events []ConsoleEvent) bool {
 	for _, e := range events {
-		if e.ACP != nil && e.ACP.MessageOp != "" {
+		// An addressed event can change a message an earlier event created.
+		if e.ACP != nil && e.ACP.MessageOp != "" || e.TextOp != "" {
 			return false
 		}
 		switch e.Kind {
@@ -342,16 +343,18 @@ func (p *workspaceProjection) updateWorker(w *Worker, appended string, events []
 	}
 	if len(events) > 0 {
 		var next []aguiMessage
-		if v.plain && plainConsole(events) && len(w.Console) > 0 {
+		extendsLast := len(v.events) > 0 && events[0].Sequence <= v.events[len(v.events)-1].Sequence
+		if v.plain && !extendsLast && plainConsole(events) && len(w.Console) > 0 {
 			first := w.Console[0].Sequence
 			keep := 0
 			for keep < len(v.messages) && v.messages[keep].sequence < first {
 				keep++
 			}
-			for len(events) > 0 && events[0].Sequence < first {
-				events = events[1:]
+			start := len(w.Console)
+			for start > 0 && w.Console[start-1].Sequence >= events[0].Sequence {
+				start--
 			}
-			next = append(v.messages[keep:], aguiMessages(w.ID, events)...)
+			next = append(v.messages[keep:], aguiMessages(w.ID, w.Console[start:])...)
 		} else {
 			next = aguiMessages(w.ID, w.Console)
 			v.plain = plainConsole(w.Console)

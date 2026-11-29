@@ -350,6 +350,141 @@ private let reply = """
         #expect(TranscriptEntry.conversation(plain) == plain)
     }
 
+    /// The real Claude ACP wire: a `session_info_update` with the new title arrives between two
+    /// chunks of one identified reply, in the middle of the word "CINNAMONEND".
+    @Test func anIdentifiedReplyGrowsPastAQuietSessionNote() throws {
+        let titleNote = #"{"id":"w:6","role":"system","content":"[ACP session_info_update] Harbor light","metadata":{"acp":{"source":"live","cursor":"cursor-6","kind":"session_info_update","title":"Harbor light"}}}"#
+        let usageNote = #"{"id":"w:7","role":"system","content":"[ACP usage_update] 812 tokens","metadata":{"acp":{"source":"live","cursor":"cursor-7","kind":"usage_update","usage":{"used":812}}}}"#
+        let messages = [
+            try message(#"{"id":"w:1","role":"user","content":"say it"}"#),
+            try chunk(2, "C", messageID: "m1", turnID: "t1"),
+            try chunk(3, "INNAMONSTART", messageID: "m1", turnID: "t1"),
+            try chunk(4, ": the harbor light is **green", messageID: "m1", turnID: "t1"),
+            try chunk(5, "**. CINNAMONE", messageID: "m1", turnID: "t1"),
+            try message(titleNote),
+            try message(usageNote),
+            try chunk(8, "ND", messageID: "m1", turnID: "t1")
+        ]
+        let replyText = "CINNAMONSTART: the harbor light is **green**. CINNAMONEND"
+        let entries = TranscriptEntry.entries(from: messages)
+
+        for mode in [ConsoleDisplayMode.pretty, .console] {
+            let shown = TranscriptEntry.displayed(entries, mode: mode)
+            // One reply, then the notes in their own order after it.
+            #expect(shown.map(\.id) == ["w:1", "w:2#chunks", "w:6", "w:7"])
+            #expect(shown[1].plainText == replyText)
+            #expect(shown[1].sourceIDs == ["w:2", "w:3", "w:4", "w:5", "w:8"])
+        }
+
+        // Show all fields reaches every chunk and no note; each note keeps its own record.
+        let turn = try #require(ConversationChunks.turn(entryID: "w:2#chunks", in: messages))
+        #expect(turn.map(\.id) == ["w:2", "w:3", "w:4", "w:5", "w:8"])
+        #expect(ConversationChunks.text(of: turn) == replyText)
+        #expect(!ConversationChunks.text(of: turn).contains("Harbor"))
+        #expect(ConsoleRecordDetail.messageIDs(entryID: "w:6", in: messages) == ["w:6"])
+        #expect(ConsoleRecordDetail.messageIDs(entryID: "w:7", in: messages) == ["w:7"])
+
+        // The request window counts the reply and its notes once and never opens between them.
+        let recent = TranscriptEntry.recent(entries, count: 1)
+        #expect(recent.map(\.id) == ["w:2", "w:3", "w:4", "w:5", "w:6", "w:7", "w:8"])
+        #expect(TranscriptEntry.conversation(recent).map(\.id) == ["w:2#chunks", "w:6", "w:7"])
+    }
+
+    @Test func aQuietNoteBridgesOnlyTheSameExplicitlyIdentifiedReply() throws {
+        let note = { (id: Int) in
+            try message(#"{"id":"w:\#(id)","role":"system","content":"title","metadata":{"acp":{"source":"live","cursor":"c","kind":"session_info_update"}}}"#)
+        }
+        func ids(_ messages: [AGUIMessage]) -> [String] {
+            TranscriptEntry.conversation(TranscriptEntry.entries(from: messages)).map(\.id)
+        }
+        // Unidentified chunks are not matched across a note.
+        #expect(try ids([chunk(1, "A"), note(2), chunk(3, "B")]) == ["w:1#chunks", "w:2", "w:3#chunks"])
+        #expect(try ids([chunk(1, "A", messageID: "m1"), note(2), chunk(3, "B", messageID: "m1")])
+                == ["w:1#chunks", "w:2", "w:3#chunks"])
+        // A different provider message or turn is a new reply.
+        #expect(try ids([chunk(1, "A", messageID: "m1", turnID: "t1"), note(2), chunk(3, "B", messageID: "m2", turnID: "t1")])
+                == ["w:1#chunks", "w:2", "w:3#chunks"])
+        #expect(try ids([chunk(1, "A", messageID: "m1", turnID: "t1"), note(2), chunk(3, "B", messageID: "m1", turnID: "t2")])
+                == ["w:1#chunks", "w:2", "w:3#chunks"])
+        // A diagnostic, a notice, a user prompt or a tool call between them is a boundary.
+        let boundaries = [
+            #"{"id":"w:2","role":"system","content":"[Provider stderr] warn"}"#,
+            #"{"id":"w:2","role":"system","content":"heads up","metadata":{"acp":{"source":"live","cursor":"c","kind":"notice"}}}"#,
+            #"{"id":"w:2","role":"user","content":"wait"}"#,
+            #"{"id":"w:2","role":"assistant","toolCalls":[{"id":"w:2","type":"function","function":{"name":"shell","arguments":"{}"}}],"metadata":{"acp":{"source":"live","cursor":"c","kind":"tool_call"}}}"#,
+            #"{"id":"w:2","role":"assistant","content":"hm","metadata":{"acp":{"source":"live","cursor":"c","kind":"agent_thought_chunk","messageId":"m1","turnId":"t1"}}}"#
+        ]
+        for boundary in boundaries {
+            let messages = [try chunk(1, "A", messageID: "m1", turnID: "t1"), try message(boundary),
+                            try chunk(3, "B", messageID: "m1", turnID: "t1")]
+            #expect(ids(messages).first == "w:1#chunks")
+            #expect(ids(messages).last == "w:3#chunks")
+            #expect(ConversationChunks.turn(entryID: "w:1#chunks", in: messages)?.map(\.id) == ["w:1"])
+        }
+        // The same identified reply grows past the note.
+        let bridged = [try chunk(1, "A", messageID: "m1", turnID: "t1"), try note(2), try chunk(3, "B", messageID: "m1", turnID: "t1")]
+        #expect(ids(bridged) == ["w:1#chunks", "w:2"])
+        // A tool result absorbed into an earlier call builds no entry of its own, but it is still
+        // a boundary, even right after a quiet note: folding, recent and source lookup agree.
+        let absorbed = [
+            try message(#"{"id":"w:0","role":"assistant","toolCalls":[{"id":"call-0","type":"function","function":{"name":"shell","arguments":"{}"}}]}"#),
+            try chunk(1, "A", messageID: "m1", turnID: "t1"), try note(2),
+            try message(#"{"id":"w:3","role":"tool","toolCallId":"call-0","content":"ok"}"#),
+            try chunk(4, "B", messageID: "m1", turnID: "t1")
+        ]
+        let absorbedEntries = TranscriptEntry.entries(from: absorbed)
+        #expect(!absorbedEntries.contains { $0.id == "w:3" })
+        #expect(ids(absorbed).filter { $0.hasSuffix("#chunks") } == ["w:1#chunks", "w:4#chunks"])
+        #expect(ConversationChunks.turn(entryID: "w:1#chunks", in: absorbed)?.map(\.id) == ["w:1"])
+        #expect(TranscriptEntry.recent(absorbedEntries, count: 1).map(\.id) == ["w:4"])
+        // A note after the reply with nothing following stays where it is.
+        #expect(try ids([chunk(1, "A", messageID: "m1", turnID: "t1"), note(2)]) == ["w:1#chunks", "w:2"])
+    }
+
+    /// Run r-60481cca: a session title, then the Claude adapter's idle-compaction skip on stderr,
+    /// arrived between "**maintain a" and "generous offing**" of one identified reply.
+    @Test func anIdentifiedReplyGrowsPastTheIdleCompactionSkip() throws {
+        let skip = "[Provider stderr] [idle-compaction] skip: rate limit status is allowed_warning"
+        let messages = [
+            try chunk(1, "Ships **maintain a", messageID: "m1", turnID: "t1"),
+            try message(#"{"id":"w:2","role":"system","content":"[ACP session_info_update] Offing","metadata":{"acp":{"source":"live","cursor":"cursor-2","kind":"session_info_update"}}}"#),
+            try AGUIMessage(fields: ["id": "w:3", "role": "system", "content": .string(skip)]),
+            try chunk(4, " generous offing**.", messageID: "m1", turnID: "t1")
+        ]
+        let text = "Ships **maintain a generous offing**."
+        let entries = TranscriptEntry.entries(from: messages)
+        for mode in [ConsoleDisplayMode.pretty, .console] {
+            let shown = TranscriptEntry.displayed(entries, mode: mode)
+            #expect(shown.map(\.id) == ["w:1#chunks", "w:2", "w:3"])
+            #expect(shown[0].plainText == text)
+            #expect(shown[0].sourceIDs == ["w:1", "w:4"])
+            // The skip row and its record are exactly as before.
+            #expect(shown[2] == entries[2])
+        }
+        #expect(ActivityEvent(entry: entries[2])?.tone == .attention)
+        #expect(ConversationChunks.turn(entryID: "w:1#chunks", in: messages)?.map(\.id) == ["w:1", "w:4"])
+        #expect(ConsoleRecordDetail.messageIDs(entryID: "w:3", in: messages) == ["w:3"])
+        #expect(TranscriptEntry.recent(entries, count: 1).map(\.id) == ["w:1", "w:2", "w:3", "w:4"])
+
+        // Generic stderr, a compaction that ran or failed, a notice, a tool result and an
+        // unidentified reply are still boundaries.
+        let boundaries: [AGUIMessage] = [
+            try AGUIMessage(fields: ["id": "w:3", "role": "system", "content": "[Provider stderr] warn: retrying"]),
+            try AGUIMessage(fields: ["id": "w:3", "role": "system", "content": "[Provider stderr] [idle-compaction] failed: timeout"]),
+            try AGUIMessage(fields: ["id": "w:3", "role": "system", "content": "[Provider stderr] [idle-compaction] compacted 3 turns"]),
+            try message(#"{"id":"w:3","role":"system","content":"[Provider stderr] [idle-compaction] skip: x","metadata":{"acp":{"source":"live","cursor":"c","kind":"notice"}}}"#),
+            try message(#"{"id":"w:3","role":"tool","toolCallId":"gone","content":"[Provider stderr] [idle-compaction] skip: x"}"#)
+        ]
+        for boundary in boundaries {
+            let split = [messages[0], boundary, messages[3]]
+            #expect(TranscriptEntry.conversation(TranscriptEntry.entries(from: split)).last?.id == "w:4#chunks")
+            #expect(ConversationChunks.turn(entryID: "w:1#chunks", in: split)?.map(\.id) == ["w:1"])
+        }
+        let unidentified = [try chunk(1, "A"), messages[2], try chunk(4, "B")]
+        #expect(TranscriptEntry.conversation(TranscriptEntry.entries(from: unidentified)).map(\.id)
+                == ["w:1#chunks", "w:3", "w:4#chunks"])
+    }
+
     @Test func operationalRecordsSummariseToOneLine() throws {
         #expect(TranscriptOrigin.compact(950) == "950")
         #expect(TranscriptOrigin.compact(45_200) == "45.2k")

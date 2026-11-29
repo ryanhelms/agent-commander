@@ -605,6 +605,9 @@ func (s *service) output(req *http.Request, actor string) (outcome, error) {
 		if !event.ACP.Valid() {
 			return outcome{}, bad("invalid ACP activity")
 		}
+		if !event.validTextStream() {
+			return outcome{}, bad("invalid console text stream")
+		}
 		if len(event.Text) > 17<<10 || len(event.ToolID) > 256 || len(event.Name) > 256 || len(event.Phase) > 64 {
 			return outcome{}, bad("console event exceeds size limit")
 		}
@@ -645,19 +648,10 @@ func (s *service) output(req *http.Request, actor string) (outcome, error) {
 		w.Output = w.Output[i:]
 	}
 	if len(in.Events) > 0 {
-		sequence := 0
-		if count := len(w.Console); count > 0 {
-			sequence = w.Console[count-1].Sequence
+		for _, event := range in.Events {
+			w.observeTelemetry(event.ACP)
 		}
-		for i := range in.Events {
-			sequence++
-			in.Events[i].Sequence = sequence
-			w.observeTelemetry(in.Events[i].ACP)
-		}
-		w.Console = append(w.Console, in.Events...)
-		if len(w.Console) > consoleEventWindow {
-			w.Console = append([]ConsoleEvent(nil), w.Console[len(w.Console)-consoleEventWindow:]...)
-		}
+		w.Console = appendConsoleEvents(w.Console, in.Events)
 	}
 	receipt := in.receipt(req)
 	if durable {

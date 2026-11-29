@@ -39,7 +39,12 @@ type Pilot struct {
 	IssuerRoots  *x509.CertPool
 	DatabaseURL  string
 	BrokerURL    string
+	restartEdge  [2]func()
 }
+
+// RestartEdge replaces the Go process while keeping its listener address,
+// identity, PostgreSQL database and JetStream broker.
+func (p *Pilot) RestartEdge(edge int) { p.restartEdge[edge]() }
 
 func fixtureHTTP(roots *x509.CertPool) *http.Client {
 	return &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}}}
@@ -217,8 +222,6 @@ func Start(t *testing.T) *Pilot {
 		t.Fatal(err)
 	}
 	hc := p.Client(t, keys)
-	readyCtx, stopReady := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer stopReady()
 	for i := range p.Edges {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
@@ -230,48 +233,72 @@ func Start(t *testing.T) *Pilot {
 		cfg := map[string]any{"edge": edge, "listen": addr, "certificate": crt, "private_key": key, "database_url_file": dbFile, "broker_urls": []string{burl.String()}, "broker_user": login, "broker_password_file": brokerPass, "issuer": p.Issuer, "client_id": "pilot-fixture", "issuer_ca": issuerCA, "loopback_test": true}
 		raw, _ := json.Marshal(cfg)
 		path := write(t, filepath.Join(dir, edge+".json"), raw)
-		cmd := exec.Command(bin, "-config", path)
-		var log bytes.Buffer
-		cmd.Stdout = &log
-		cmd.Stderr = &log
-		cmd.Env = append(os.Environ(), "COMMANDER_EDGE_ID="+edge)
-		if err = cmd.Start(); err != nil {
-			t.Fatal(err)
+		p.Edges[i] = "https://" + addr
+		var stop func()
+		p.restartEdge[i] = func() {
+			if stop != nil {
+				stop()
+				stop = nil
+			}
+			stop = startRelayEdge(t, hc, bin, path, edge, p.Edges[i])
 		}
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
+		p.restartEdge[i]()
 		t.Cleanup(func() {
-			_ = cmd.Process.Signal(os.Interrupt)
-			select {
-			case <-done:
-			case <-time.After(6 * time.Second):
-				_ = cmd.Process.Kill()
-				<-done
+			if stop != nil {
+				stop()
 			}
 		})
-		t.Logf("waiting for %s", edge)
-		p.Edges[i] = "https://" + addr
-		ready := false
-		for !ready {
-			select {
-			case err := <-done:
-				done <- err
-				t.Fatalf("edge exited: %v %s", err, log.String())
-			case <-readyCtx.Done():
-				t.Fatal("edge readiness timeout")
-			default:
-			}
-			result, err := hc.Get(p.Edges[i] + "/ready")
-			if err == nil {
-				result.Body.Close()
-				ready = result.StatusCode == 204
-			}
-			if !ready {
-				time.Sleep(75 * time.Millisecond)
-			}
-		}
 	}
 	return p
+}
+
+func startRelayEdge(t *testing.T, hc *http.Client, bin, path, edge, origin string) func() {
+	t.Helper()
+	cmd := exec.Command(bin, "-config", path)
+	var log bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &log, &log
+	cmd.Env = append(os.Environ(), "COMMANDER_EDGE_ID="+edge)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	stop := func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-done:
+		case <-time.After(6 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		hc.CloseIdleConnections()
+	}
+	t.Logf("waiting for %s", edge)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("edge exited: %v %s", err, log.String())
+		case <-ctx.Done():
+			stop()
+			t.Fatal("edge readiness timeout")
+		default:
+		}
+		req, err := http.NewRequestWithContext(ctx, "GET", origin+"/ready", nil)
+		if err != nil {
+			stop()
+			t.Fatal(err)
+		}
+		result, err := hc.Do(req)
+		if err == nil {
+			_ = result.Body.Close()
+			if result.StatusCode == http.StatusNoContent {
+				return stop
+			}
+		}
+		time.Sleep(75 * time.Millisecond)
+	}
 }
 
 // StartIssuer starts only the fixture OIDC issuer (client "pilot-fixture"),

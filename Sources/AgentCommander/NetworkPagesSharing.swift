@@ -214,7 +214,8 @@ struct NetworkApprovalTable: View {
                    empty: "Nothing is waiting for you", emptyLamp: .on) { row in
             ShellTableRow(isSelected: row.id == selected,
                           spoken: "\(row.approval.headline), \(row.resourceName) on \(row.serverName)"
-                            + NetworkSpoken.suffix(row.answer?.title ?? NetworkSpoken.clock(waiting: row.waiting, expiresIn: row.expiresIn)),
+                            + NetworkSpoken.suffix(row.answer.map(row.approval.outcomeTitle)
+                                                   ?? NetworkSpoken.clock(waiting: row.waiting, expiresIn: row.expiresIn)),
                           hint: "Shows the request and the grant it runs under", select: { open(row) }, trailing: Self.verbs) {
                 ShellPersonCell(name: row.who, serverID: row.server, serverName: row.serverName).shellCell(Self.who)
                 ShellCellText(title: row.approval.headline,
@@ -225,11 +226,15 @@ struct NetworkApprovalTable: View {
                 NeedsYouClockLabel(waiting: row.waiting, expiresIn: row.expiresIn).shellCell(Self.clock)
             } verbs: {
                 // An answer is never refused for being second: it waits its turn (NetworkAnswerQueue).
-                NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer, verbs: [
-                    MultiplayerRowVerb(id: "deny", title: "Deny",
-                                       hint: "Deny \(row.who)’s request", action: { decide(row, false) }),
-                    MultiplayerRowVerb(id: "approve", title: "Approve", isPrimary: true,
-                                       hint: "Approve \(row.who)’s request", action: { decide(row, true) })
+                // A hand-off's verbs name its own summary, so same-headline rows stay distinct.
+                let approval = row.approval
+                let subject = approval.workspaceHandoff ? ": \(approval.spokenSubject)" : nil
+                NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer,
+                                answerTitle: row.answer.map(approval.outcomeTitle), verbs: [
+                    MultiplayerRowVerb(id: "deny", title: approval.denyTitle,
+                                       hint: approval.denyTitle + (subject ?? " \(row.who)’s request"), action: { decide(row, false) }),
+                    MultiplayerRowVerb(id: "approve", title: approval.approveTitle, isPrimary: true,
+                                       hint: approval.approveTitle + (subject ?? " \(row.who)’s request"), action: { decide(row, true) })
                 ])
             }
             .padding(.vertical, Space.xs)
@@ -384,7 +389,7 @@ struct NetworkApprovalsPage: View {
         } else if let row {
             let approval = row.approval
             let server = state.server(row.server)
-            NetworkInspector(title: approval.isSuggestion ? approval.headline : "Approve this action?", serverID: row.server,
+            NetworkInspector(title: approval.question, serverID: row.server,
                              serverName: row.serverName, close: actions.close) {
                 MultiplayerApprovalPage(approval: approval, serverName: row.serverName,
                                         color: MultiplayerTheme.swatch(for: row.server), resourceName: row.resourceName,
@@ -401,10 +406,10 @@ struct NetworkApprovalsPage: View {
                 }
                 .buttonStyle(MultiplayerTrayButtonStyle())
                 .help("See earlier uses of this resource")
-                Button("Deny") { actions.decide(approval, row.server, false) }
+                Button(approval.denyTitle) { actions.decide(approval, row.server, false) }
                     .buttonStyle(MultiplayerTrayButtonStyle())
                     .disabled(state.isBusy)
-                Button("Approve") { actions.decide(approval, row.server, true) }
+                Button(approval.approveTitle) { actions.decide(approval, row.server, true) }
                     .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                     .disabled(state.isBusy)
             }
