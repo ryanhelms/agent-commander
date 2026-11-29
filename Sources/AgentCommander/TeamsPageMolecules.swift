@@ -150,6 +150,8 @@ struct TeamsBoardCardView: View {
             .accessibilityLabel(spoken)
             .accessibilityHint("Opens the card")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
+            // The card's own button: it gets the keyboard back when the card's aside closes.
+            .pageAsideOpener(widthKey: TeamsBoardBand.asideKey, id: "teams-card-\(card.id)", isOpen: isSelected, open: open)
             if item.isRunning {
                 MultiplayerSpinner().accessibilityLabel("In progress")
             } else if state == .open {
@@ -171,7 +173,6 @@ struct TeamsBoardCardView: View {
         }
         .clipShape(shape)
         .overlay { shape.strokeBorder(.theme(\.color.hair), lineWidth: theme.line.hairline) }
-        .accessibilityIdentifier("teams-card-\(card.id)")
     }
 
     private var spoken: String {

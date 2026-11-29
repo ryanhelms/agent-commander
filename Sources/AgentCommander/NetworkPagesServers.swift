@@ -30,7 +30,8 @@ struct NetworkServerTable: View {
                    items: servers, empty: "No server yet.") { server in
             let summary = server.summary
             ShellTableRow(isSelected: server.id == openID, spoken: spoken(summary),
-                          hint: "Shows its certificate and settings", select: { open(server.id) }, trailing: Self.verbs) {
+                          hint: "Shows its certificate and settings", select: { open(server.id) }, trailing: Self.verbs,
+                          opener: (NetworkServersPage.serverAsideKey, "network-server-\(server.id)")) {
                 HStack(spacing: Space.s) {
                     MultiplayerSwatch(color: MultiplayerTheme.swatch(for: server.id))
                     ShellCellText(title: summary.displayName,
@@ -60,7 +61,6 @@ struct NetworkServerTable: View {
             .padding(.vertical, Space.xs)
             // The row has no line of its own for it: what to do while it waits for Keychain is its help.
             .help(summary.state == .keychainPending ? MultiplayerModel.problemLine(summary) ?? "" : "")
-            .accessibilityIdentifier("network-server-\(server.id)")
         }
     }
 
@@ -196,7 +196,7 @@ struct NetworkServersPage: View {
                 Button("Add server…", action: add).buttonStyle(ThemeButtonStyle())
                     .disabled(adding)
                     .help("Opens the Add server form beside the list")
-                    .accessibilityIdentifier("network-add-server")
+                    .pageAsideOpener(widthKey: Self.addAsideKey, id: "network-add-server", isOpen: adding, open: add)
             }
         } content: {
             VStack(alignment: .leading, spacing: Space.s) {

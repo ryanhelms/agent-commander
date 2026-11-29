@@ -195,17 +195,19 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
     /// Nil draws the cells as text.
     var select: (() -> Void)? = nil
     var trailing: CGFloat = 0
+    /// The aside the row opens, by width key, and the row button's stable identifier. A row with
+    /// one gets the keyboard back when its aside closes (`pageAsideOpener`).
+    var opener: (widthKey: String, id: String)? = nil
     @ViewBuilder var cells: Cells
     @ViewBuilder var verbs: Verbs
 
     var body: some View {
         HStack(spacing: Space.m) {
-            if let select {
-                Button(action: select) { row }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(spoken)
-                    .accessibilityHint(hint)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+            if let select, let opener {
+                selectButton(select)
+                    .pageAsideOpener(widthKey: opener.widthKey, id: opener.id, isOpen: isSelected, open: select)
+            } else if let select {
+                selectButton(select)
             } else {
                 row.accessibilityElement(children: .ignore).accessibilityAddTraits(.isStaticText).accessibilityLabel(spoken)
             }
@@ -220,6 +222,14 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
         .padding(.horizontal, Space.m)
         .frame(minHeight: theme.space.rowHeight)
         .modifier(ShellSelectable(isSelected: isSelected))
+    }
+
+    private func selectButton(_ select: @escaping () -> Void) -> some View {
+        Button(action: select) { row }
+            .buttonStyle(.plain)
+            .accessibilityLabel(spoken)
+            .accessibilityHint(hint)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var row: some View {

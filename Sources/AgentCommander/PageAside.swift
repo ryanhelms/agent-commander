@@ -15,6 +15,7 @@ import SwiftUI
 //   PageAsidePanel   the aside: its resize edge, then its content in its own scroll view (template)
 //   pageAside(...)   presents one aside over the page (modifier)
 //   pageAsideHost()  the place a page draws its asides: over its scroll view (modifier)
+//   pageAsideOpener  the button that opens an aside; it takes the keyboard back on close (modifier)
 //
 // A band inside a page's scroll view calls `pageAside` where it is. `WorkspacePage` is a host, so
 // the aside is drawn over the page's whole visible area, not inside the scrolled column. Outside a
@@ -224,11 +225,109 @@ struct PageAsidePanel<Content: View>: View {
     }
 }
 
+/// Which button opened each aside, and the one to hand the keyboard back to when an aside closes.
+/// A host owns one; its openers and its asides share it.
+@Observable @MainActor
+final class PageAsideReturns {
+    /// The opener of each aside, by width key: the last one whose aside was shown.
+    var openers: [String: String] = [:]
+    /// The opener that should take the keyboard now. The token tells one return from the next.
+    private(set) var pending: (id: String, token: Int, asked: Date)?
+    private var token = 0
+    /// How long a return waits for its opener. An opener that isn't drawn by then (the page moved
+    /// on, or the row left) never takes the keyboard later.
+    static let window: TimeInterval = 2
+    /// When the opener asks for the keyboard after its aside closes, and asks again.
+    static let delays: [Duration] = [.milliseconds(90), .milliseconds(240), .milliseconds(480), .milliseconds(960)]
+
+    /// The asides shown now, across every stack that shares this value. While one is shown, no
+    /// opener takes the keyboard: Server replaced by Add server keeps it in the new aside's place.
+    private(set) var shown: Set<String> = []
+
+    /// A stack's asides went from `old` to `new`. Each one that left records a return.
+    func changed(from old: [String], to new: [String]) {
+        shown.subtract(old)
+        shown.formUnion(new)
+        for key in old where !new.contains(key) { closed(key) }
+    }
+
+    /// A stack left the window with these asides: they're gone, and nothing returns.
+    func left(_ keys: [String]) { shown.subtract(keys) }
+
+    func closed(_ widthKey: String) {
+        guard let id = openers[widthKey] else { return }
+        token += 1
+        pending = (id, token, Date())
+    }
+
+    /// Whether `id` should still take the keyboard for the return `token`.
+    func wants(_ id: String, token: Int) -> Bool {
+        guard shown.isEmpty, let pending, pending.id == id, pending.token == token else { return false }
+        return Date().timeIntervalSince(pending.asked) < Self.window
+    }
+
+    func done(_ token: Int) { if pending?.token == token { pending = nil } }
+}
+
+private struct PageAsideReturnsKey: EnvironmentKey {
+    static let defaultValue: PageAsideReturns? = nil
+}
+
+extension EnvironmentValues {
+    var pageAsideReturns: PageAsideReturns? {
+        get { self[PageAsideReturnsKey.self] }
+        set { self[PageAsideReturnsKey.self] = newValue }
+    }
+}
+
+/// What makes a button the way into an aside: it takes keyboard focus whether or not the system's
+/// keyboard navigation is on, so a closed aside can hand the keyboard back to it; Space and Return
+/// open its aside again. Opening twice changes nothing, so the button's own key handling and this
+/// one can both run.
+private struct PageAsideOpener: ViewModifier {
+    @Environment(\.pageAsideReturns) private var returns
+    @FocusState private var focused: Bool
+    let widthKey: String
+    let id: String
+    let isOpen: Bool
+    let open: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .focusable(true, interactions: [.activate, .edit])
+            .focused($focused)
+            .onKeyPress(keys: [.space, .return]) { _ in
+                open()
+                return .handled
+            }
+            .accessibilityIdentifier(id)
+            .onChange(of: isOpen, initial: true) { _, open in
+                if open { returns?.openers[widthKey] = id }
+            }
+            .onChange(of: returns?.pending?.token) { _, token in
+                guard let token, let returns, returns.wants(id, token: token) else { return }
+                Task { @MainActor in
+                    // SwiftUI drops a request while the aside is still leaving, or while the button
+                    // is still turned off (Add server is, while its form is open). So the request is
+                    // made after the aside's update and asked again until the button holds it.
+                    for delay in PageAsideReturns.delays {
+                        try? await Task.sleep(for: delay)
+                        guard returns.wants(id, token: token) else { return }
+                        if focused { break }
+                        focused = true
+                    }
+                    returns.done(token)
+                }
+            }
+    }
+}
+
 /// The asides a host draws, over its trailing edge, sliding in from it.
 struct PageAsideStack: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let items: [PageAsideItem]
+    var returns: PageAsideReturns? = nil
 
     var body: some View {
         GeometryReader { geometry in
@@ -243,6 +342,12 @@ struct PageAsideStack: View {
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .trailing)
             .animation(reduceMotion ? nil : theme.motion.animation(theme.motion.standard), value: items.map(\.widthKey))
         }
+        // An aside that closed (Escape, its close button, or a cleared selection) hands the
+        // keyboard back to the button that opened it.
+        .onChange(of: items.map(\.widthKey), initial: true) { old, new in
+            returns?.changed(from: old, to: new)
+        }
+        .onDisappear { returns?.left(items.map(\.widthKey)) }
         // Every workspace page hosts asides; with none open the host takes no clicks and says nothing.
         .allowsHitTesting(!items.isEmpty)
         .accessibilityHidden(items.isEmpty)
@@ -250,11 +355,20 @@ struct PageAsideStack: View {
 }
 
 private struct PageAsideHost: ViewModifier {
+    /// The aside of a `pageAside` with no host above it, drawn with the ones presented inside.
+    var own: [PageAsideItem] = []
+    @State private var ownReturns = PageAsideReturns()
+    /// A host further out (Servers' asides lie around its scaffold's `WorkspacePage`). Nested hosts
+    /// share its returns, so an opener inside hears the close of an aside drawn outside.
+    @Environment(\.pageAsideReturns) private var inherited
+
     func body(content: Content) -> some View {
+        let returns = inherited ?? ownReturns
         content
             .environment(\.pageAsideHosted, true)
+            .environment(\.pageAsideReturns, returns)
             .overlayPreferenceValue(PageAsideKey.self, alignment: .trailing) { items in
-                PageAsideStack(items: items)
+                PageAsideStack(items: items + own, returns: returns)
             }
             // The asides are drawn here; a host further out draws none of them again.
             .transformPreference(PageAsideKey.self) { $0 = [] }
@@ -275,10 +389,7 @@ private struct PageAsideModifier<Aside: View>: ViewModifier {
             }
         } else {
             // No page host above: the aside lies over this view.
-            content.modifier(PageAsideHost())
-                .overlay(alignment: .trailing) {
-                    PageAsideStack(items: isPresented ? [PageAsideItem(widthKey: widthKey, label: label, content: AnyView(aside))] : [])
-                }
+            content.modifier(PageAsideHost(own: isPresented ? [PageAsideItem(widthKey: widthKey, label: label, content: AnyView(aside))] : []))
         }
     }
 }
@@ -291,6 +402,15 @@ extension View {
     func pageAside<Content: View>(widthKey: String, isPresented: Bool, label: String = "Details",
                                   @ViewBuilder content: () -> Content) -> some View {
         modifier(PageAsideModifier(widthKey: widthKey, label: label, isPresented: isPresented, aside: content()))
+    }
+
+    /// Marks the button that opens the aside under `widthKey`. `id` is its stable accessibility
+    /// identifier; `isOpen` is whether what it opens is shown. When the aside closes (Escape, its
+    /// close button, a cleared selection), the keyboard goes back to the last opener whose aside
+    /// was shown, and Space or Return opens it again. An opener not drawn within
+    /// `PageAsideReturns.window` (the page moved on, the row left) never takes the keyboard.
+    func pageAsideOpener(widthKey: String, id: String, isOpen: Bool, open: @escaping () -> Void) -> some View {
+        modifier(PageAsideOpener(widthKey: widthKey, id: id, isOpen: isOpen, open: open))
     }
 
     /// Draws the asides presented inside this view over its trailing edge. `WorkspacePage` is one.
