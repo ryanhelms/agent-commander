@@ -260,6 +260,9 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 			case obs.GetExtension() != nil:
 				if obs.GetExtension().GetType() == runtime.ACPReplaySource {
 					update, _ := acpprocessor.ExtensionUpdate(obs.GetExtension())
+					if update.Kind == "prompt_suggestions_update" {
+						continue
+					}
 					if typedRow && len(events) > 0 {
 						last := &events[len(events)-1]
 						replacement := previewConsoleEvent(acpObservationActivity(&update, obs, "provider"))
@@ -284,8 +287,13 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 			default:
 				continue
 			}
+			// Suggestions are ephemeral even if an adapter unexpectedly replays them.
+			if event.ACP != nil && event.ACP.Kind == "prompt_suggestions_update" {
+				typedTail = false
+				continue
+			}
 			if cursor := obs.GetSourceCursor(); cursor != "" {
-				if event.ACP != nil && (event.ACP.MessageOp != "" || event.ACP.PlanIdentity != "") {
+				if event.ACP != nil && (event.ACP.MessageOp != "" || event.ACP.PlanIdentity != "" || event.ACP.Child != nil) {
 					event.ACP.Cursor = cursor
 				} else if ext := paramsSource(obs); ext.GetType() == runtime.ACPUpdateParamsSource {
 					inner, err := acpprocessor.ScopedUpdate(ext.Data, obs.GetSession().GetSessionId())
@@ -298,6 +306,9 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 					event.ACP = acpprocessor.Reference("provider", cursor, "provider_record", "")
 				}
 				event.ACP.TurnID = obs.GetTurnId()
+				if event.ACP.Child != nil {
+					event.ACP.PageCursor = pageCursor
+				}
 			} else if event.ACP == nil && obs.GetExtension() != nil && obs.Cursor != "" {
 				// Some adapters retain the original as the extension itself. A
 				// bounded preview still opens that row's exact SDK observation.

@@ -51,10 +51,7 @@ func (p *acpV2Inputs) observe(ctx context.Context, source *acpSourcePublisher, s
 	if request.GetRequestId() == "" || len(request.GetChoices()) == 0 {
 		return errors.New("provider permission omitted its offered choices")
 	}
-	choices := make([]service.QuestionChoice, 0, len(request.Choices))
-	for _, option := range request.Choices {
-		choices = append(choices, service.QuestionChoice{ID: option.Id, Label: option.Label})
-	}
+	choices := acpPermissionChoices(event)
 	var question service.Question
 	if err := p.api.requestContext(ctx, "POST", p.path+"/questions", map[string]any{
 		"question": request.Prompt, "choices": choices, "provider_turn": service.ACPSessionPermissionScope,

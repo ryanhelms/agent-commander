@@ -13,6 +13,7 @@ import (
 	"agent-acp.local/sdks/go/runtime"
 	"agentcommander/internal/acpprocessor"
 	"agentcommander/internal/service"
+	acp "github.com/coder/acp-go-sdk"
 )
 
 func configureACPActivity(config *runtime.Config) {
@@ -60,7 +61,7 @@ func acpActivityEvent(update *acpprocessor.Update, source, cursor string) servic
 		if uri != "" && len(uri) <= 512 && !strings.HasPrefix(strings.ToLower(uri), "data:") {
 			value += " " + uri
 		}
-	case a.ItemCount != nil:
+	case a.ItemCount != nil && v.PromptSuggestionsUpdate == nil:
 		value += fmt.Sprintf(" %d items", *a.ItemCount)
 	case a.ModeID != "":
 		value += " " + a.ModeID
@@ -72,9 +73,6 @@ func acpActivityEvent(update *acpprocessor.Update, source, cursor string) servic
 		value += " " + v.Notice.Title
 	case v.SubagentUpdate != nil:
 		value = "Provider child session"
-		if title := v.SubagentUpdate.Title.Ptr(); title != nil {
-			value += " · " + previewPrefix(consoleText(*title), 256)
-		}
 	}
 	return service.ConsoleEvent{Kind: kind, Text: previewText(value), ACP: a}
 }
@@ -137,17 +135,29 @@ func acpExtensionEvent(obs *model.Observation, source string) service.ConsoleEve
 
 func acpObservationActivity(update *acpprocessor.Update, obs *model.Observation, source string) service.ConsoleEvent {
 	event := acpActivityEvent(update, source, obs.Cursor)
-	if update.Kind == "plan_update" || update.Kind == "plan_removed" {
-		bound, ok := boundPlanUpdate(update, obs)
+	switch update.Kind {
+	case "plan_update", "plan_removed":
+		bound, ok := boundActivityUpdate(update, obs)
 		if ok {
 			session := obs.GetSession()
 			event.ACP.PlanIdentity = planIdentity(&bound, session.GetHarnessInstance(), session.GetSessionId())
+		}
+	case "subagent_update":
+		bound, ok := boundActivityUpdate(update, obs)
+		if ok {
+			event.ACP.Child = announcedChild(obs.GetSession(), bound.Value.SubagentUpdate)
+		}
+	case "prompt_suggestions_update":
+		// Only the matching live original may supply fillable composer text.
+		// A decoded count is safe to show but cannot authorize a source claim.
+		if _, ok := boundActivityUpdate(update, obs); !ok && source == "live" {
+			event.ACP = nil
 		}
 	}
 	return event
 }
 
-func boundPlanUpdate(update *acpprocessor.Update, obs *model.Observation) (acpprocessor.Update, bool) {
+func boundActivityUpdate(update *acpprocessor.Update, obs *model.Observation) (acpprocessor.Update, bool) {
 	if ext := paramsSource(obs); ext != nil {
 		if ext.GetType() != runtime.ACPUpdateParamsSource {
 			return acpprocessor.Update{}, false
@@ -163,7 +173,7 @@ func boundPlanUpdate(update *acpprocessor.Update, obs *model.Observation) (acppr
 }
 
 func planIdentity(update *acpprocessor.Update, harness, session string) string {
-	if !validPlanKey(harness, 256) || !validPlanKey(session, 512) {
+	if !validActivityKey(harness, 256) || !validActivityKey(session, 512) {
 		return ""
 	}
 	var id string
@@ -179,14 +189,14 @@ func planIdentity(update *acpprocessor.Update, harness, session string) string {
 			id = string(plan.Markdown.PlanId)
 		}
 	}
-	if !validPlanKey(id, 256) {
+	if !validActivityKey(id, 256) {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(harness + "\x00" + session + "\x00" + id))
 	return hex.EncodeToString(sum[:])
 }
 
-func validPlanKey(key string, limit int) bool {
+func validActivityKey(key string, limit int) bool {
 	return len(key) <= limit && strings.TrimSpace(key) != "" && strings.IndexFunc(key, unicode.IsControl) == -1
 }
 
@@ -199,9 +209,16 @@ func acpScopedActivity(obs *model.Observation, source string) (service.ConsoleEv
 	case runtime.ACPChildUpdateSource:
 		event.Text = "Provider child session activity"
 		event.ACP = acpprocessor.Reference(source, obs.GetCursor(), "subagent_update", "")
+		if ext.GetMediaType() == "application/json" {
+			event.ACP.Child = scopedChildUpdate(obs.GetSession(), ext.GetData())
+		}
 	case runtime.ACPChildPermissionSource:
 		event.Text = "Provider child permission declined by Commander policy"
 		event.ACP = acpprocessor.Reference(source, obs.GetCursor(), "child_permission", "")
+		var permission struct{ SessionID string }
+		if ext.GetMediaType() == "application/json" && json.Unmarshal(ext.GetData(), &permission) == nil {
+			event.ACP.Child = childActivity(obs.GetSession(), permission.SessionID, "blocked")
+		}
 	case runtime.ACPCompactionStateSource:
 		var snapshot struct{ CompactionID, Status string }
 		if json.Unmarshal(ext.GetData(), &snapshot) != nil || snapshot.CompactionID == "" {
@@ -221,6 +238,82 @@ func acpScopedActivity(obs *model.Observation, source string) (service.ConsoleEv
 		return service.ConsoleEvent{}, false
 	}
 	return event, true
+}
+
+// The runtime wraps only addressed, verified child notifications. Ignore
+// ordinary child text and calls, which are not evidence of a state change.
+func scopedChildUpdate(root *model.SessionRef, data []byte) *acpprocessor.ChildActivity {
+	var notification struct {
+		SessionID string
+		Update    json.RawMessage
+	}
+	if json.Unmarshal(data, &notification) != nil {
+		return nil
+	}
+	var header struct{ SessionUpdate string }
+	if json.Unmarshal(notification.Update, &header) != nil {
+		return nil
+	}
+	switch header.SessionUpdate {
+	case "subagent_update":
+		update := acpprocessor.Decode(notification.Update)
+		child := update.Value.SubagentUpdate
+		if notification.SessionID != root.GetSessionId() && validActivityKey(notification.SessionID, 4096) &&
+			child != nil && string(child.SessionId) != notification.SessionID {
+			return announcedChild(root, child)
+		}
+	case "state_update":
+		var state acp.StateUpdate
+		if json.Unmarshal(notification.Update, &state) == nil {
+			return childActivity(root, notification.SessionID, childState(&state))
+		}
+	}
+	return nil
+}
+
+func announcedChild(root *model.SessionRef, update *acp.SessionSubagentUpdate) *acpprocessor.ChildActivity {
+	if update == nil {
+		return nil
+	}
+	state := ""
+	if !update.State.IsUnset() {
+		state = childState(update.State.Ptr())
+	}
+	return childActivity(root, string(update.SessionId), state)
+}
+
+func childActivity(root *model.SessionRef, child, state string) *acpprocessor.ChildActivity {
+	harness, session := root.GetHarnessInstance(), root.GetSessionId()
+	if child == session || !validActivityKey(harness, 256) ||
+		!validActivityKey(session, 4096) || !validActivityKey(child, 4096) {
+		return nil
+	}
+	sum := sha256.Sum256([]byte("child\x00" + harness + "\x00" + session + "\x00" + child))
+	return &acpprocessor.ChildActivity{ID: hex.EncodeToString(sum[:]), State: state}
+}
+
+func childState(state *acp.StateUpdate) string {
+	switch {
+	case state == nil:
+		return "unset"
+	case state.Running != nil:
+		return "running"
+	case state.RequiresAction != nil:
+		return "needs_action"
+	case state.Idle != nil:
+		idle := state.Idle
+		switch {
+		case idle.EndTurn != nil:
+			return "completed"
+		case idle.Cancelled != nil:
+			return "stopped"
+		case idle.MaxTokens != nil || idle.MaxTurnRequests != nil || idle.Refusal != nil || idle.Error != nil:
+			return "failed"
+		case idle.None != nil:
+			return "idle"
+		}
+	}
+	return "unknown"
 }
 
 func paramsSource(obs *model.Observation) *model.Extension {
@@ -267,7 +360,7 @@ func planDetail(obs *model.Observation, activity *acpprocessor.Activity) *servic
 		if !ok {
 			return nil
 		}
-		bound, ok := boundPlanUpdate(&update, obs)
+		bound, ok := boundActivityUpdate(&update, obs)
 		session := obs.GetSession()
 		if !ok || planIdentity(&bound, session.GetHarnessInstance(), session.GetSessionId()) != activity.PlanIdentity {
 			return nil

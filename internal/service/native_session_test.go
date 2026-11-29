@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -195,10 +196,14 @@ func TestNativePermissionChoiceBoundToQuestion(t *testing.T) {
 	f := newFixture(t)
 	coordinator := f.run()
 	w := f.delegate(coordinator, "child")
-	ask := map[string]any{"question": "Create fixture?", "choices": []QuestionChoice{{"once", "Allow once"}, {"deny", "Deny"}}}
+	wanted := []QuestionChoice{
+		{ID: "once", Label: "Allow once", Kind: "allow_once"},
+		{ID: "deny", Label: "Deny"},
+	}
+	ask := map[string]any{"question": "Create fixture?", "choices": wanted}
 	var q Question
 	raw := f.call("POST", "/v1/workers/"+w.ID+"/questions", w.Token, ask, 201, "native-input")
-	if err := json.Unmarshal(raw, &q); err != nil || !strings.Contains(q.Question, "Allow once [once]") || len(q.Choices) != 2 {
+	if err := json.Unmarshal(raw, &q); err != nil || !strings.Contains(q.Question, "Allow once [once]") || !slices.Equal(q.Choices, wanted) {
 		t.Fatal("choices missing from the interactive question")
 	}
 	path := "/v1/requests/" + q.ID + "/reply"

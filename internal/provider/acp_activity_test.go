@@ -356,3 +356,111 @@ func TestACPNoticePreviewKeepsItsTitleAndSeverity(t *testing.T) {
 		}
 	}
 }
+
+func TestACPChildActivityCorrelatesOnlyVerifiedScopedState(t *testing.T) {
+	root := &model.SessionRef{HarnessInstance: "fixture-harness", SessionId: "fixture-root"}
+	observe := func(sourceType, data string) *model.Observation {
+		return &model.Observation{
+			Session: root, Cursor: "activity", SourceCursor: proto.String("activity"),
+			Event: &model.Observation_Extension{Extension: &model.Extension{
+				Type: sourceType, MediaType: "application/json", Data: []byte(data),
+			}},
+		}
+	}
+	const announcement = `{"sessionUpdate":"subagent_update","sessionId":"private-child-id","title":"private title","description":"private detail","state":{"state":"running"}}`
+	announced := observe(runtime.ACPUpdateParamsSource, `{"sessionId":"fixture-root","update":`+announcement+`}`)
+	first := acpExtensionEvent(announced, "live")
+	if first.ACP == nil || first.ACP.Child == nil || first.ACP.Child.State != "running" || !first.ACP.Valid() {
+		t.Fatalf("missing typed child announcement: %+v", first.ACP)
+	}
+	for _, fixture := range []struct {
+		kind, data, state string
+	}{
+		{runtime.ACPChildUpdateSource, `{"sessionId":"private-child-id","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}`, "completed"},
+		{runtime.ACPChildUpdateSource, `{"sessionId":"private-child-id","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"error","error":{"message":"private error"}}}`, "failed"},
+		{runtime.ACPChildUpdateSource, `{"sessionId":"private-child-id","update":{"sessionUpdate":"state_update","state":"idle"}}`, "idle"},
+		{runtime.ACPChildPermissionSource, `{"sessionId":"private-child-id","toolCall":{"title":"private title"}}`, "blocked"},
+		{runtime.ACPUpdateParamsSource, `{"sessionId":"fixture-root","update":{"sessionUpdate":"subagent_update","sessionId":"private-child-id","state":null}}`, "unset"},
+		{runtime.ACPUpdateParamsSource, `{"sessionId":"fixture-root","update":{"sessionUpdate":"subagent_update","sessionId":"private-child-id","description":"private description"}}`, ""},
+	} {
+		for _, source := range []string{"live", "provider"} {
+			obs := observe(fixture.kind, fixture.data)
+			event := acpExtensionEvent(obs, source)
+			if event.ACP == nil || event.ACP.Child == nil || !event.ACP.Valid() ||
+				event.ACP.Child.ID != first.ACP.Child.ID || event.ACP.Child.State != fixture.state {
+				t.Fatalf("%s %s: wrong child activity: %+v", source, fixture.state, event.ACP)
+			}
+			raw, err := json.Marshal(event)
+			if err != nil || strings.Contains(string(raw), "private") {
+				t.Fatalf("child material reached workspace preview: %s, %v", raw, err)
+			}
+		}
+	}
+	other := proto.Clone(announced).(*model.Observation)
+	other.Session.HarnessInstance = "different-harness"
+	if child := acpExtensionEvent(other, "live").ACP.Child; child == nil || child.ID == first.ACP.Child.ID {
+		t.Fatal("child identity was reused across harnesses")
+	}
+	for _, obs := range []*model.Observation{
+		observe(runtime.ACPUpdateParamsSource, `{"sessionId":"wrong-root","update":`+announcement+`}`),
+		observe(runtime.ACPChildUpdateSource, `{"sessionId":"fixture-root","update":{"sessionUpdate":"state_update","state":"running"}}`),
+		observe(runtime.ACPChildUpdateSource, `{"sessionId":"private-child-id","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"running"}}}`),
+	} {
+		if got := acpExtensionEvent(obs, "live"); got.ACP.Child != nil {
+			t.Fatalf("unverified activity claimed a child: %+v", got.ACP.Child)
+		}
+	}
+	rows, err := projectConsoleHistory(func(string) (*model.ReadHistoryResponse, error) {
+		return &model.ReadHistoryResponse{Observations: []*model.Observation{announced}}, nil
+	})
+	if err != nil || len(rows) != 1 || rows[0].ACP == nil || rows[0].ACP.Child == nil || rows[0].ACP.Child.ID != first.ACP.Child.ID {
+		t.Fatalf("history dropped the child's activity claim: %+v, %v", rows, err)
+	}
+}
+
+func TestACPPromptSuggestionsKeepTextInLiveSourceOnly(t *testing.T) {
+	const inner = `{"sessionUpdate":"prompt_suggestions_update","suggestions":[{"prompt":[{"type":"text","text":"private suggestion"}]}]}`
+	const empty = `{"sessionUpdate":"prompt_suggestions_update","suggestions":[]}`
+	observe := func(sessionID, update string) *model.Observation {
+		return &model.Observation{
+			Session: &model.SessionRef{HarnessInstance: "test", SessionId: "root"},
+			Cursor:  "suggestion", TurnId: "turn", SourceCursor: proto.String("suggestion"),
+			Event: &model.Observation_Extension{Extension: &model.Extension{
+				Type: runtime.ACPUpdateParamsSource, MediaType: "application/json",
+				Data: []byte(`{"sessionId":"` + sessionID + `","update":` + update + `}`),
+			}},
+		}
+	}
+	p := newACPSourcePublisher()
+	for i, update := range []string{empty, inner} {
+		obs := observe("root", update)
+		event := acpExtensionEvent(obs, "live")
+		raw, err := json.Marshal(event)
+		if err != nil || strings.Contains(string(raw), "private suggestion") || event.ACP == nil ||
+			event.ACP.Kind != "prompt_suggestions_update" || event.ACP.ItemCount == nil || *event.ACP.ItemCount != i {
+			t.Fatalf("count or privacy boundary lost: %s, %v", raw, err)
+		}
+		idle := idleSourcedEvent(obs, p.captureObservation(t.Context(), obs))
+		if idle.ACP == nil || idle.ACP.TurnID != "turn" || idle.ACP.Cursor != "suggestion" {
+			t.Fatal("idle suggestion lost its original")
+		}
+		records := p.queue.get(nil)
+		var retained model.Observation
+		if len(records) != 1 || protojson.Unmarshal(records[0].Observation, &retained) != nil || !proto.Equal(obs, &retained) {
+			t.Fatal("owner-scoped original was changed or lost")
+		}
+	}
+	if event := acpExtensionEvent(observe("wrong-session", inner), "live"); event.ACP != nil {
+		t.Fatalf("suggestion from wrong session was actionable: %+v", event.ACP)
+	}
+	literal := &model.Observation{Event: &model.Observation_Text{Text: &model.TextUpdate{Text: "[ACP prompt_suggestions_update]"}}}
+	replay := observe("root", inner)
+	replay.GetExtension().Type = runtime.ACPReplaySource
+	replay.GetExtension().Data = []byte(inner)
+	history, err := projectConsoleHistory(func(string) (*model.ReadHistoryResponse, error) {
+		return &model.ReadHistoryResponse{Observations: []*model.Observation{literal, replay, observe("root", inner)}}, nil
+	})
+	if err != nil || len(history) != 1 || history[0].Text != literal.GetText().Text || history[0].ACP != nil {
+		t.Fatalf("history kept replayed suggestions or lost literal text: %+v, %v", history, err)
+	}
+}
