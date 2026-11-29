@@ -30,7 +30,8 @@ struct NetworkServerTable: View {
                    items: servers, empty: "No server yet.") { server in
             let summary = server.summary
             ShellTableRow(isSelected: server.id == openID, spoken: spoken(summary),
-                          hint: "Shows its certificate and settings", select: { open(server.id) }, trailing: Self.verbs) {
+                          hint: "Shows its certificate and settings", select: { open(server.id) }, trailing: Self.verbs,
+                          opener: (NetworkServersPage.serverAsideKey, "network-server-\(server.id)")) {
                 HStack(spacing: Space.s) {
                     MultiplayerSwatch(color: MultiplayerTheme.swatch(for: server.id))
                     ShellCellText(title: summary.displayName,
@@ -60,7 +61,6 @@ struct NetworkServerTable: View {
             .padding(.vertical, Space.xs)
             // The row has no line of its own for it: what to do while it waits for Keychain is its help.
             .help(summary.state == .keychainPending ? MultiplayerModel.problemLine(summary) ?? "" : "")
-            .accessibilityIdentifier("network-server-\(server.id)")
         }
     }
 
@@ -177,30 +177,58 @@ struct NetworkServerInspector: View {
     }
 }
 
-/// Network, Servers.
+/// Network, Servers. The table takes the page's full width. The chosen server, and the Add server
+/// form, each open in a trailing aside over the page with a width of its own. Nothing opens until
+/// a row is chosen or a route names a server.
 struct NetworkServersPage: View {
     let pages: NetworkPages
 
+    /// The width keys of the page's two asides.
+    static let serverAsideKey = "network.servers.server"
+    static let addAsideKey = "network.servers.add"
+
     var body: some View {
         let state = pages.content, actions = pages.actions
+        let adding = pages.selection.composer == .addServer
+        let open = adding ? nil : state.openServer
         NetworkPageScaffold(place: NetworkPlace.servers, pages: pages) {
             if let add = actions.addServer {
                 Button("Add server…", action: add).buttonStyle(ThemeButtonStyle())
-                    .help("Opens the network panel on its Add server form")
-                    .accessibilityIdentifier("network-add-server")
+                    .disabled(adding)
+                    .help("Opens the Add server form beside the list")
+                    .pageAsideOpener(widthKey: Self.addAsideKey, id: "network-add-server", isOpen: adding, open: add)
             }
         } content: {
-            NetworkSplit {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Servers", count: "\(state.servers.count)")
+                NetworkServerTable(servers: state.servers, openID: open?.id, now: state.now,
+                                   isBusy: state.isBusy, open: actions.openServer, signIn: actions.signIn)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        // On the page itself, not inside its bands, so Add server opens with no server listed.
+        .pageAside(widthKey: Self.serverAsideKey, isPresented: open != nil, label: open?.summary.displayName ?? "Server") {
+            if let open {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Servers", count: "\(state.servers.count)")
-                    NetworkServerTable(servers: state.servers, openID: state.openServer?.id, now: state.now,
-                                       isBusy: state.isBusy, open: actions.openServer, signIn: actions.signIn)
+                    // The page's alert band lies under the aside, so a refused Trust, Remove or
+                    // rename shows here too, with the same text and dismissal.
+                    if let failure = state.failure, state.working == nil {
+                        ShellAlertBand(kind: .failure, text: failure, dismiss: actions.dismissFailure)
+                            .accessibilityIdentifier("network-server-refusal")
+                    }
+                    NetworkServerInspector(server: open, pages: pages).id(open.id)
                 }
-            } inspector: {
-                if let server = state.openServer {
-                    NetworkServerInspector(server: server, pages: pages)
-                } else {
-                    NetworkInspectorNote(text: "Choose a server to see the key it is pinned to, its settings and who you are on it.")
+            }
+        }
+        .pageAside(widthKey: Self.addAsideKey, isPresented: adding, label: "Add server") {
+            if adding, let host = pages.composerHost {
+                NetworkInspector(title: NetworkComposer.addServer.title, close: actions.closeComposer) {
+                    host(.addServer)
+                }
+                .accessibilityIdentifier("network-composer")
+            } else if adding {
+                NetworkInspector(title: NetworkComposer.addServer.title, close: actions.closeComposer) {
+                    ShellNote(text: "Add a server in the network panel.", lamp: .off)
                 }
             }
         }

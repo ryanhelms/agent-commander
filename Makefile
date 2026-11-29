@@ -96,7 +96,7 @@ test-native test-native-ci:
 			-Xlinker -rpath -Xlinker "$$dev/Library/Developer/usr/lib"; \
 	fi; \
 	if [ "$@" = test-native-ci ]; then \
-		isolated_suites='AdapterUpdateFeedTests|MultiplayerLiveModelTests'; \
+		isolated_suites='AdapterUpdateFeedTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests'; \
 		swift test "$$@" --skip "$$isolated_suites"; \
 		exec swift test "$$@" --skip-build --no-parallel --filter "$$isolated_suites"; \
 	fi; \

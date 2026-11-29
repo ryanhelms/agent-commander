@@ -308,39 +308,50 @@ struct TeamsKnowledgePage: View {
                     .accessibilityIdentifier("teams-share-knowledge")
             }
         } content: {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Library", count: "\(state.knowledgeRows.count)")
-                    ShellTable(columns: [Self.item, Self.visible, Self.version, Self.updated], items: state.knowledgeRows,
-                               empty: "Nothing is shared yet. Share a prompt, a skill or an MCP configuration.") { row in
-                        let kind = MultiplayerKnowledgeKind.title(for: row.item.kind)
-                        ShellTableRow(isSelected: pages.selection.knowledge == row.id,
-                                      spoken: "\(row.item.name.multiplayerDisplay), \(kind), visible to \(row.visibility.lowercased()), version \(row.item.version)",
-                                      hint: "Shows its content and versions", select: { pages.send(.openKnowledge(row.id)) }) {
-                            HStack(spacing: Space.s) {
-                                MultiplayerMark(symbol: MultiplayerKnowledgeKind.symbol(for: row.item.kind), tone: row.isMine ? .focus : .neutral,
-                                                size: 22)
-                                ShellCellText(title: row.item.name.multiplayerDisplay,
-                                              detail: "\(kind), \(row.isMine ? "by you" : "by \(TeamsPagesContent.owner(of: row.item).multiplayerDisplay)") on \(row.serverName)",
-                                              detailWraps: true)
-                            }
-                            .shellCell(Self.item)
-                            ShellCellText(title: row.visibility).shellCell(Self.visible)
-                            ShellCellFigure(text: "v\(row.item.version)").shellCell(Self.version)
-                            ShellCellFigure(text: row.item.createdAt.map { MultiplayerTime.display($0, now: state.now) } ?? "–")
-                                .shellCell(Self.updated)
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Library", count: "\(state.knowledgeRows.count)")
+                ShellTable(columns: [Self.item, Self.visible, Self.version, Self.updated], items: state.knowledgeRows,
+                           empty: "Nothing is shared yet. Share a prompt, a skill or an MCP configuration.") { row in
+                    let kind = MultiplayerKnowledgeKind.title(for: row.item.kind)
+                    ShellTableRow(isSelected: pages.selection.knowledge == row.id,
+                                  spoken: "\(row.item.name.multiplayerDisplay), \(kind), visible to \(row.visibility.lowercased()), version \(row.item.version)",
+                                  hint: "Shows its content and versions", select: { pages.send(.openKnowledge(row.id)) }) {
+                        HStack(spacing: Space.s) {
+                            MultiplayerMark(symbol: MultiplayerKnowledgeKind.symbol(for: row.item.kind), tone: row.isMine ? .focus : .neutral,
+                                            size: 22)
+                            ShellCellText(title: row.item.name.multiplayerDisplay,
+                                          detail: "\(kind), \(row.isMine ? "by you" : "by \(TeamsPagesContent.owner(of: row.item).multiplayerDisplay)") on \(row.serverName)",
+                                          detailWraps: true)
                         }
-                        .padding(.vertical, Space.xs)
-                        .accessibilityIdentifier("teams-knowledge-\(row.item.id)")
+                        .shellCell(Self.item)
+                        ShellCellText(title: row.visibility).shellCell(Self.visible)
+                        ShellCellFigure(text: "v\(row.item.version)").shellCell(Self.version)
+                        ShellCellFigure(text: row.item.createdAt.map { MultiplayerTime.display($0, now: state.now) } ?? "–")
+                            .shellCell(Self.updated)
                     }
+                    .padding(.vertical, Space.xs)
+                    .accessibilityIdentifier("teams-knowledge-\(row.item.id)")
                 }
-            } inspector: {
-                inspector
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: sharing || pages.selection.knowledge != nil,
+                       label: sharing ? "Share knowledge" : "Knowledge item") {
+                aside
             }
         }
     }
 
-    @ViewBuilder private var inspector: some View {
+    /// The width key of the Knowledge aside: an item and the Share knowledge form share it.
+    static let asideKey = "teams.knowledge.item"
+
+    /// The Share knowledge form is open.
+    private var sharing: Bool {
+        if case .knowledge? = pages.selection.composer { return true }
+        return false
+    }
+
+    /// The Share knowledge form, otherwise the chosen item, in the page's aside.
+    @ViewBuilder private var aside: some View {
         let state = pages.content
         if case .knowledge(let server)? = pages.selection.composer, let found = state.server(server), let host = pages.host {
             // The form is the network model's own. The window adds what it knows of the server's
@@ -392,8 +403,16 @@ struct TeamsKnowledgePage: View {
                 .accessibilityIdentifier("teams-install")
             }
             .id(key)
+        } else if case .knowledge? = pages.selection.composer {
+            // The server the form was opened on is gone.
+            NetworkInspector(title: "Share knowledge", close: { pages.send(.closeComposer) }) {
+                ShellNote(text: "This server is no longer available.", lamp: .off)
+            }
         } else {
-            NetworkInspectorNote(text: "Choose an item to read it, see its versions and install it. Installing asks first and names where it writes.")
+            // The item left the library while it was open.
+            NetworkInspector(title: "Knowledge item", close: { pages.send(.openKnowledge(nil)) }) {
+                ShellNote(text: "This item is no longer shared with you.", lamp: .off)
+            }
         }
     }
 
