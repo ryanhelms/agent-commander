@@ -711,7 +711,7 @@ This section is the rule for the Pretty view's transcript. Its main view is buil
 | ACP tool kind: the verb of a tool Commander does not know, with the provider's title as its object | Built | `ProviderToolKind.swift` |
 | ACP form reply: the line "Answered a form", "Declined a form" or "Cancelled a form" | Built | `PrettyRecords.swift` (`PrettyFormOutcome`), `PrettyRecordViews.swift` |
 
-**Metrics.** `PrettyMetrics` holds every Pretty size: `body` 13 pt on the focused worker and coordinator, 12.5 pt on a wall tile, 11.5 pt in the PiP; the 9 pt list and field corner, the 5 pt tag and well corner, and the 13 pt corner of the prompt bubble, request form and message box. A Pretty view takes its sizes from there and its inks from `Palette` and `Term`.
+**Metrics.** `PrettyMetrics` holds every Pretty size: `body` 13 pt on the focused worker and coordinator, 12.5 pt on a wall tile, 11.5 pt in the PiP; the 9 pt list and field corner, the 5 pt tag and well corner, and the 13 pt corner of the prompt bubble, request form and message box. A Pretty view takes its sizes from there and its inks from `Palette` and `Term`. **Width.** The conversation column fills the console at every width, less its insets, on the focused worker, the coordinator, a wall tile and the PiP. Agent text, reports, cards, groups and dividers wrap or end at the column's edge; no narrower reading measure is applied. The developer's prompt bubble stays at the trailing edge, as wide as its own text.
 
 It allows four departures from the rules above, inside the Pretty transcript only:
 
@@ -936,7 +936,7 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 | Tabs | Text tabs on one hairline, 2 pt `focus` under the selected one | Counts, ⌘ numbers |
 | Data tables, board, claims | System face for names, mono for values, sentence-case headers, row rules at 8% | Columns, row height, selection, inline confirms |
 | Coordinator wall, worker tiles, group zoom | None (withdrawn 2026-11-28) | The whole production tile and frame: title bar, status, controls, type, provider colours, group nesting, the attention edge |
-| Focused worker | None (withdrawn 2026-11-28) | The whole production Pretty console, with its source inspector and record fields. It has no view switch |
+| Focused worker | None (withdrawn 2026-11-28) | The whole production Pretty console, with its source inspector and record fields. Its Pretty column fills the console less its existing insets, as in every theme (see Pretty transcript, Width). It has no view switch |
 | PiP | None (withdrawn 2026-11-28) | The whole production PiP: type, exact conversation height, arrival motion, attention edge |
 | Needs-you | The list and the Review detail round a request; queue order as a quiet count. A console shown in the review keeps its production look | Routing by exact request ID, keyboard next and previous |
 | Setup, Hosts, Harnesses | Forms as labelled lines without band boxes; one primary button per page; install and sign-in output in a terminal well, which is a plain log and never an agent's transcript | Field boxes, the secret field, state labels, confirm wells |
@@ -949,7 +949,7 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 
 **Console mode and Terminal mode are removed, not themed.** `quiet` has nothing to say about them: an agent's transcript is Pretty in every theme. History: the 2026-11-26 approval covered restyling the Terminal well and its frame; that was withdrawn on 2026-11-28 in favour of keeping both modes as built; the same day the user chose to remove both modes. The setup, install and sign-in well keeps its size, padding, ground, default ink and ANSI colours as built in every theme.
 
-**The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles, its `PrettyMetrics` sizes and "no new colours". `quiet` does not change the frame round it. The earlier open question, a 14 pt transcript on a lifted ground, is closed: it is not built.
+**The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles, its `PrettyMetrics` sizes and "no new colours". `quiet` does not change the frame round it. Its column fills the console less its existing insets on every surface, as in every theme (see Pretty transcript, Width). The earlier open question, a 14 pt transcript on a lifted ground, is closed: it is not built.
 
 **Rollout.** Each step compares captures with the demo images. Console and Black glass must come out unchanged, and so must every agent console with `quiet` chosen.
 

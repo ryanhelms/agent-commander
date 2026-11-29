@@ -546,8 +546,8 @@ struct PrettyConsoleView: View {
         let writing = writingReply(shown)
         GeometryReader { column in
         ScrollView(.vertical) {
-            // One conversation column. It fills a tile, and stops widening in a broad console so
-            // a prompt stays within reach of the answer beneath it. An eager stack: every row is
+            // One conversation column. It fills the console at every width, less the insets, so
+            // text wraps only at the console's edge. An eager stack: every row is
             // measured, so the content height is exact. A lazy stack re-estimated rows above the
             // reader and moved the offset under them while a reply grew. The live projection is
             // bounded and Markdown is cached, so measuring every row stays cheap.
@@ -570,7 +570,7 @@ struct PrettyConsoleView: View {
                         .padding(.top, shown.isEmpty ? 0 : metrics.blockSpacing * 1.4)
                 }
             }
-            .frame(maxWidth: metrics.columnWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, horizontalInset)
             .padding(.vertical, metrics.verticalInset)
             // The content is never shorter than the column, and a short conversation sits at its
@@ -728,7 +728,7 @@ struct PrettyConsoleView: View {
                     ActivityActionGroup(actions: primary, fontSize: metrics.toolSize, density: density) { perform($0) }
                 }
             }
-            .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -749,7 +749,7 @@ struct PrettyConsoleView: View {
             case .failed:
                 ActivityFailureLine(step: compaction.failureStep(record), isExpanded: false, metrics: metrics,
                                     opens: false, toggle: {}) { EmptyView() }
-                    .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .task(id: compaction.mark.cursor + " " + String(describing: compaction.mark.status)) {
@@ -930,7 +930,7 @@ struct PrettyConsoleView: View {
                                      embedded: true)
                     case .image(let images):
                         ResultImageRow(images: images, metrics: metrics, subject: "image in the reply")
-                            .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
@@ -938,7 +938,7 @@ struct PrettyConsoleView: View {
                 // A failed model request: the failure line with no tool, in the open where it
                 // arrived. It has nothing to open to; the record keeps the provider's text.
                 ActivityFailureLine(step: failure, isExpanded: false, metrics: metrics, opens: false, toggle: {}) { EmptyView() }
-                    .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
             } else if let event = ActivityEvent(entry: entry, hidesSecrets: details?.hidesSecrets ?? false) {
                 // A warning, harness stderr or a permission notice: one visible line in the
@@ -1005,10 +1005,6 @@ struct PrettyMetrics {
     /// Corner radius and padding of the developer's bubble. One line reads as a pill.
     let bubbleRadius: CGFloat
     let bubbleInset: CGSize
-    /// Widest line of agent text. Code, tables and tool results may use the whole column.
-    let readingWidth: CGFloat = 760
-    /// Widest the conversation column grows inside a broad console.
-    let columnWidth: CGFloat = 900
     let listIndent: CGFloat = 16
     let markerWidth: CGFloat = 16
 
@@ -1291,7 +1287,7 @@ struct PrettyAssistantTurn: View {
                 PrettyBlockView(block: block.id == last ? Self.faded(block, count: fades) : block, metrics: metrics)
             }
         }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// A text block with its newest characters fading toward the reveal's edge.

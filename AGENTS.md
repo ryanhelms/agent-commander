@@ -16,37 +16,26 @@ Use Claude Opus for every new Commander-managed Claude session and project Claud
 
 ## Shared rules
 
-Before any design or interface task, read and follow the [shared design rules](.codex/rules/DESIGN.md). This covers new views, restyles, components, tokens, motion, mockups, agent transcripts, setup logs, and UI defect fixes.
+Before any design, interface, or native UI verification task, read and follow the [shared design rules](.codex/rules/DESIGN.md). This covers new views, restyles, components, tokens, motion, mockups, agent transcripts, setup logs, and UI defect fixes.
 
 Before every code change, read and follow the [shared design pattern rules](.codex/rules/DESIGN-PATTERNS.md).
 
 Before adding, moving, renaming, or deleting a project rule, follow the [shared rule authoring requirements](.codex/rules/SHARED-RULES.md).
 
+Before coordinating parallel work, preparing a PR for merge, running native QA, reloading the live app, or addressing recurring workflow friction, read the [shared workflow rules](.codex/rules/WORKFLOW.md).
+
 @.codex/rules/DESIGN.md
 @.codex/rules/DESIGN-PATTERNS.md
 @.codex/rules/SHARED-RULES.md
+@.codex/rules/WORKFLOW.md
 
 ## Using this Mac
 
 Any session or agent may use this Mac whenever the work needs it, without asking first. This includes Computer Use, accessibility automation, AppleScript, keyboard and mouse input, screenshots, and launching and driving apps, the user's live Agent Commander among them. It also includes toggling system settings for a test.
 
 - Restore any system setting you change, and say in your report what you changed and restored.
-- Reload the user's live app with `make reload` when a change is ready to test, without asking. Coordinate any other quit or relaunch with them first, as described under Native UI.
+- Follow the [live app ownership and reload rules](.codex/rules/WORKFLOW.md#native-qa-and-live-reloads).
 - Report which windows you drove, so other sessions' demos are not confused by it.
-
-## Native UI
-
-Use the primary checkout’s `dist/Agent Commander.app` for the user-facing cockpit. Its name is **Agent Commander** and its bundle identifier is `local.agentcommander.cockpit`. Run `make run` in that checkout to build it on first use or reopen the existing bundle through Launch Services. Use the same app for interactive QA and session demos. When new or changed functionality is ready to test, run `make reload` in the checkout that holds the change, without asking first. It builds, quits the running app, and opens the new build; add `SERVICE=1` when it touches the Go service (`cmd/`, `internal/`, `harness/`, `go.mod`) and `RELAY=1` when it touches the relay (`multiplayer/`). From a cloud session, run it on the user's Mac through a Remote Control session. If it fails, report what failed: the script leaves the previous build running only when the compile fails, and says so. `make dev` keeps a watch loop running that does the same on every source change. From Remote Control, run `cd` into the worktree as its own command, then `make reload` (with any options) as the next one, so the `Bash(make reload:*)` allow rule matches. Coordinate any other quit and reopen, such as a change to launch arguments or environment, with the user first. Preserve the developer’s chosen `CODE_SIGN_IDENTITY` for subsequent builds. Use headless fixtures for independent verification while the user is working in Commander.
-
-### Restart when ready to test
-
-When new or changed functionality is ready for the user to test, rebuild and restart the app without asking. Do it on this Mac, through a Remote Control session when you work from the cloud.
-
-1. Build the branch under test: `make app` in its worktree, with the developer's `CODE_SIGN_IDENTITY`.
-2. Quit the running app: `osascript -e 'quit app id "local.agentcommander.cockpit"'`. Wait until it has exited.
-3. Open the new build: `open "dist/Agent Commander.app"` from that worktree.
-4. If the change touches the relay (`multiplayer/`, `commander-relay`) and the relay runs under launchd, restart it too: `launchctl kickstart -k gui/$(id -u)/local.agentcommander.relay`. Then check `commander-relay host status`.
-5. Tell the user what you restarted and from which branch. If a build, quit or restart fails, say which step failed and include its error output. Leave the previous app running when the build fails.
 
 ## Backend
 
@@ -62,7 +51,7 @@ Build the new multiplayer relay in Go. Follow the [relay architecture](design/MU
 2. In Claude Code, start the session from that worktree. In Codex, open it as the workspace. Work, test and commit only there. The pre-commit hook refuses commits in the primary checkout.
 3. Open one PR into `develop` with `agentflow pr`. Never push to `develop` or `main`; the pre-push hook blocks it.
 4. The coordinator verifies the PR and merges it with `gh pr merge --merge`.
-5. After the merge, run `agentflow finish` to remove the worktree and its branches. Run `agentflow sweep` at the start of a session to finish merged worktrees and list dirty or stale ones.
+5. After the merge, run `agentflow finish` to remove the worktree and its branches. Run `agentflow sweep` at the start of a session to finish merged worktrees and list dirty or stale ones. Follow the [live app cleanup rule](.codex/rules/WORKFLOW.md#native-qa-and-live-reloads) before removing a worktree that hosts the live app.
 
 Keep `Co-Authored-By` trailers (`commit.ai_trailer: true`). Ignore the instruction below to omit AI attribution trailers.
 

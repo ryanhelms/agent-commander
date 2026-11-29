@@ -766,7 +766,7 @@ struct PrettySessionMessage: View {
         }
         .padding(.leading, metrics.density == .pip ? 9 : 14)
         .overlay(alignment: .leading) { Rectangle().fill(Palette.border).frame(width: 2) }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(words.heading)
     }

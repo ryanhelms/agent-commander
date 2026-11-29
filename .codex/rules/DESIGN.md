@@ -12,6 +12,8 @@ Apply Brad Frost’s Atomic Design strictly to each implemented view. Start with
 
 When changing a screen, identify its actual Swift components and compare the rendered state with the matching [original screenshot](../../design/concepts/index.html). Record any visible differences that matter. Use the approved coordinator wall and PiP as the starting point for the local build.
 
+Use keyboard navigation, screenshots, and the macOS accessibility tree for accessibility testing and verification. Do not activate or use macOS VoiceOver.
+
 ## Agent transcripts and setup logs
 
 Render every agent transcript in Pretty. Follow the [Pretty transcript section](../../DESIGN.md#pretty-transcript) for its content and appearance. Keep the existing transcript and console styling across themes. Preserve the existing terminal well for setup, installation, and sign-in logs.

@@ -120,6 +120,10 @@ User plugins extend the scoped coordinator tools without installing code in the 
 
 Each bound handler is an [Adapter](../.context/design-patterns/adapter.md) from the registry handler to MCP `tools/call`. It passes the resolved project scope and grant settings in `_meta`. One supervisor per plugin acts as a [Service Activator](../.context/design-patterns/service-activator.md). It starts the process lazily from a stripped environment without Commander credentials, verifies the digest before each start, and replaces the process after an exit or a missed deadline. A refused plugin keeps its tools registered with a fixed unavailable outcome, so its grants do not stop the service. This follows the out-of-process rule for third-party extensions in the [relay architecture](MULTIPLAYER-RELAY.md). The process boundary isolates address space and credentials but not file access; sandboxing is a later increment. [User plugins](PLUGINS.md)
 
+### Plugin platform (proposed, not implemented)
+
+The [plugin platform plan](PLUGIN-PLATFORM.md) proposes that every feature registers through one contribution registry: system plugins compiled in, third-party plugins out of process behind the Adapter and Service Activator above. It affects navigation, pages, themes, service routes, events, tools, harnesses and the relay's named extension points. Status: proposed; no code or tests yet. The plan lists each proposed pattern beside its simpler alternative, and recommends starting with the direct form for Composite, State, Memento and Chain of Responsibility. Record each choice here with source and test evidence as its phase ships. [Issue #265](https://github.com/ryanhelms/agent-commander/issues/265)
+
 ## Incremental follow-ups
 
 A developer-held managed worker keeps its running assignment available between completed turns, including after the coordinator finishes and the service restarts. Releasing the final held worker re-evaluates ordinary run completion. An explicit stop or a coordinator failure still ends the run.

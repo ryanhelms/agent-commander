@@ -717,7 +717,7 @@ struct PrettyReportBlock<Detail: View>: View {
         }
         .padding(.leading, metrics.density == .pip ? 9 : 14)
         .overlay(alignment: .leading) { Rectangle().fill(Palette.border).frame(width: 2) }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Report")
     }
@@ -819,7 +819,7 @@ struct PrettyLiveLine: View {
                     .padding(.leading, 5)
             }
         }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The record says the turn runs, over a live connection: the one condition for the working
@@ -925,7 +925,7 @@ struct PrettyPlanCard: View {
             }
         }
         .padding(.horizontal, metrics.lineInset.width).padding(.vertical, metrics.density == .pip ? 4 : 8)
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { shape.strokeBorder(Palette.hairline, lineWidth: 1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Plan, \(items.count) items")
@@ -980,7 +980,7 @@ struct ActivityGroupView<Detail: View>: View {
                                     toggle: { toggle(failure.id) }) { detail(failure) }
             }
         }
-        .frame(maxWidth: metrics.readingWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
 
