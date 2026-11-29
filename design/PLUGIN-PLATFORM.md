@@ -129,7 +129,7 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 | `pages` | The if/else chain at `CockpitView.swift:925` | Native view (S), declarative page or web panel (T) | S+T |
 | `page.asides`, `page.inspectors` | Per-page aside code | Aside content for a page or selection | S+T |
 | `themes` | The closed `ThemeID` enum | A token file with the same roles as Black glass and Console | S+T |
-| `layouts` | Three navigation templates fixed in code | Navigation template and density choice. Third parties choose among host templates; only system plugins add one. | S+T |
+| `layouts` | Three navigation templates fixed in code | Navigation template and density choice. A system plugin adds a native template; a third party adds one as a declarative description the host draws. | S+T |
 | `commands`, `shortcuts`, `menus` | `CockpitCommand` and the shortcut tables | A named command, its default key and menu position | S+T |
 | `preferences.sections` | Three fixed sections in `SetupPages.swift` | A settings section, drawn from a JSON Schema for third parties | S+T |
 | `toolbar.readouts`, `status.items` | Fixed readouts such as server health | A figure, tone and target place | S+T |
@@ -166,7 +166,7 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 | `acp.updates` | A switch over 19 `sessionUpdate` kinds | A handler for a session update kind | S |
 | `routes` | Hand-written route table, implicit auth | A route under `/v1/plugins/{id}/…` with a declared auth class | S+T |
 | `events` | `signalConsole`, an empty signal with no topics | Publish and subscribe on named topics, filtered by capability | S+T |
-| `hooks` | None | Before and after hooks on run start, tool call, hand-off and commit. Observe by default; veto needs a capability. | S+T |
+| `hooks` | None | Before and after hooks on run start, tool call, hand-off and commit. Observe by default. With the veto capability, granted at install consent, a hook may block any hooked operation; the agent and Needs you show which plugin blocked it and why. | S+T |
 | `agent.packs` | Relay knowledge kinds only | Prompts, skills, instructions and run templates | S+T |
 | `integrations.tasks`, `integrations.vcs` | Linear compiled in; `worktrees.Git` concrete | An issue tracker or version control provider | S+T |
 | `hosts.types` | SSH only in `hostdeploy` | A host type: how to deploy, reach and supervise | S, T later |
@@ -193,7 +193,7 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 
 ## Themes and layouts
 
-A theme contribution is a token file validated against the role set in `design/system/tokens.json`, including the Increase Contrast and Reduce Transparency roles. The host refuses a theme that misses a role. A layout contribution picks the navigation template and density. Three templates exist as components (grouped sidebar, mode rail, Needs you first); the live window uses the mode rail and the other two show only in the design preview, so offering them as layouts needs design verification first. Black glass and Console become two contributions of a system Appearance plugin. `DESIGN.md` and the atomic component map change in the same commits, as the design rules require.
+A theme contribution is a token file validated against the role set in `design/system/tokens.json`, including the Increase Contrast and Reduce Transparency roles. The host refuses a theme that misses a role. A layout contribution picks or supplies the navigation template and sets density. A third-party template is declarative: it arranges the host's own navigation components (rail, place list, pinned inbox, profile row) and the host draws it. Three templates exist as components (grouped sidebar, mode rail, Needs you first); the live window uses the mode rail and the other two show only in the design preview, so offering them as layouts needs design verification first. Black glass and Console become two contributions of a system Appearance plugin. `DESIGN.md` and the atomic component map change in the same commits, as the design rules require.
 
 ## Plugin-defined extension points
 
@@ -214,7 +214,7 @@ agentctl plugin install acme/commander-jira@v1.2.0   # a named release
 agentctl plugin install ./my-plugin                  # local folder, as today
 ```
 
-1. Resolve the release and pick the asset for this platform.
+1. Resolve the release and pick the asset for this platform. The download runs through `gh`, so a private repository works with your own sign-in and Commander holds no GitHub token.
 2. Verify the checksum and the publisher signature. Pin the publisher key on first install; a changed key stops the update.
 3. Show the declared capabilities, the source repository and the publisher key for consent.
 4. Stage, probe, pin the digest and activate. Keep the previous version for rollback.
@@ -290,9 +290,9 @@ This plan supersedes increments 3 to 5 of [PLUGINS.md](PLUGINS.md): harness cont
 
 ## Open points for the implementation plan
 
+Decided on 2026-11-29: private repositories install through `gh`; a third-party hook with the veto capability may block any hooked operation; third parties may add declarative navigation templates.
+
 1. **Signing.** Reuse the catalog's ed25519 publisher proof, or accept GitHub artifact attestations as well.
-2. **Private plugin repositories.** Whether install may use your `gh` credentials to read a private release.
-3. **Hook veto.** Which operations a third-party hook may block, and what the person sees when it does.
-4. **Third-party layouts.** The plan lets third parties pick among host navigation templates but not add one. Confirm.
-5. **Web panel engine.** `WKWebView` content rules and the exact MCP Apps profile.
-6. **Console freeze.** Result renderers and tool kinds apply to Pretty only. A request to reach Console mode needs your approval first.
+2. **Hook failure.** What happens to an operation when a veto hook times out or its plugin has crashed.
+3. **Web panel engine.** `WKWebView` content rules and the exact MCP Apps profile.
+4. **Console freeze.** Result renderers and tool kinds apply to Pretty only. A request to reach Console mode needs your approval first.
