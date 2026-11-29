@@ -4,9 +4,12 @@ import Testing
 @testable import AgentCommander
 
 // Closing a page aside, by Escape or by its close button, hands the keyboard back to the button
-// that opened it, and Space opens that same aside again. These are members of the serialized
-// `NeedsYouReviewFocusTests`, so no other suite makes its own offscreen window key at the same
-// time. Nothing here touches the running app or the person's saved widths: the keys are the test's.
+// that opened it, and Space opens that same aside again. These are members of
+// `NeedsYouReviewFocusTests`, whose `.serialized` trait runs them one at a time within that suite
+// only. `make test-native-ci` runs the suite in its own pass without parallel suites, so the
+// opener's return isn't starved past `PageAsideReturns.window`. Under `make test-native` other
+// suites still share the main thread, which is why every wait has a deadline. Nothing here
+// touches the running app or the person's saved widths: the keys are the test's.
 
 @Observable @MainActor
 final class PageAsideFocusHarness {
