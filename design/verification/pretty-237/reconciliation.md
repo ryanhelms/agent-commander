@@ -164,13 +164,14 @@ Use a headless fixture service, not the user's live run. Drive a scripted ACP pe
 2. **Specification text.** `DESIGN.md`, "The frame", needs the block's rule: one disclosure; 10, 4 and 6 closed lines; opened text up to 280, 150 and 132 pt; choices up to 300, 160 and 150 pt; a choice wraps and is never cut. Its component list and [ATOMIC-DESIGN.md](../../system/ATOMIC-DESIGN.md) need `PrettyRequestLayout`, `PrettyBoundedScroll` and `PrettyRequestText`. The parts table also lists the session message as both built and not built; it is built.
 3. **Elicitation as a request block.** The card must move from its popover into the transcript. `PrettyACPConsole` needs the worker's `ElicitationAccess` from `Organisms.swift` or `CockpitView.swift`.
 4. **Permission option kinds.** Go: keep the option's kind on `service.QuestionChoice`. Swift: decode it in `ServiceClient.swift`. The block then orders by kind and adds the "always" line.
-5. **Service records** for the network submit line, the ACP sub-agent line, the API error line, hook messages, suggestion texts and the gap row.
+5. **Service records** for the network submit line, the ACP sub-agent line, the API error line, hook messages and suggestion texts.
 6. **Renderers in other files:** audio, blob and non-PNG images (`ResultImages.swift`, `ReplyAttachments.swift`). No real session has sent one. The roster drill-down is built.
+7. **Real sessions** for every "fixture missing" row, managed Codex first.
 8. **History gap reference.** Done for the replayed gap: `internal/provider/history.go` gives it a `provider` reference of kind `agentacp.gap` with no cursor, and `HistoryGapMark` accepts exactly `live` or `provider`. Still open: a Go test that asserts the live event of `showObservationGap`.
+9. **Native check of the roster drill-down.** Open a `commander_status` result in Pretty, open and close two rows that share a name, and check Tab, Space, Return and VoiceOver on the row.
 
 ## Roster drill-down and gap row: design-pattern precheck
 
-- **Behaviour affected:** what an opened run roster draws, and how a live gap line is drawn and grouped. No command, route, store or subscription.
+- **Behaviour affected:** what an opened run roster draws, which shortened values its notice still names, and how a live or replayed gap line is drawn and grouped. No command, route, store or subscription.
 - **Decision record read:** [Pretty conversation](../../PATTERN-DECISIONS.md#pretty-conversation) and [Tool details for the Pretty transcript](../../PATTERN-DECISIONS.md#tool-details-for-the-pretty-transcript).
 - **Result:** the drill-down is local view state over the opened record, keyed by the worker's exact ID. The gap is read from its reference alone, as `NoticeMark` reads a notice. Both reuse the existing decisions, so the record needs no edit.
-7. **Real sessions** for every "fixture missing" row, managed Codex first.

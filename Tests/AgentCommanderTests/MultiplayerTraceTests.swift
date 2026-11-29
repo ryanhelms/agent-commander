@@ -45,7 +45,8 @@ import Testing
             .frame(width: 900, height: 720).environment(\.theme, .console), width: 900)
         // A static text says itself in its value; a heading and a group in their label.
         let said = nodes.map { $0.label.isEmpty ? $0.value : $0.label }
-        #expect(said.contains("Output of d-mira, 6 lines"))
+        // Named as the header names the worker.
+        #expect(said.contains("Output of relay-builder, 6 lines"))
         // A message is the assistant's turn; a tool and a status are role notes, with no status word.
         #expect(said.contains("9 of 14 integration tests pass so far. The rest are still running."))
         #expect(said.contains("tool: edit retry/budget.go"))

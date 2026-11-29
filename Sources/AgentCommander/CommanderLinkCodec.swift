@@ -8,6 +8,8 @@ import Foundation
 //   agentcommander://<mode>/<place>?server=<id>&<item key>=<id>[&<declared key>=<value>]
 //   agentcommander://network/approvals?server=srv-studio&approval=ap-2
 //   agentcommander://network/shared?server=srv-studio&resource=res-1&mark=gr-4
+//   agentcommander://people/friends?server=srv-studio&person=mara
+//   agentcommander://teams/knowledge?server=srv-studio&item=k-1&version=2
 //
 // A link only navigates. No destination declares a key for a credential, a token, a permission, a
 // decision or an answer, so an address that carries one is rejected as an unknown key. The codec
@@ -108,10 +110,36 @@ enum CommanderLinkCodec {
         Destination(mode: "teams", segment: "hosts", place: TeamsPlace.hosts, key: "host",
                     item: { $0["host"].map { .host(resource: $0) } },
                     values: { if case .host(let id) = $0 { ["host": id] } else { nil } }),
+        // A knowledge item, on one named version when `version` is given. A link without it is an
+        // older item link and reads the latest, as it always has. No key asks for an install.
         Destination(mode: "teams", segment: "knowledge", place: TeamsPlace.knowledge, key: "item",
-                    item: { $0["item"].map { .knowledge($0) } },
-                    values: { if case .knowledge(let id) = $0 { ["item": id] } else { nil } })
+                    optional: ["version"],
+                    item: { values in
+                        guard let id = values["item"] else { return nil }
+                        guard let named = values["version"] else { return .knowledge(id) }
+                        guard let number = CommanderLinkCodec.version(named) else { return nil }
+                        return .knowledge(id, version: number)
+                    },
+                    values: {
+                        guard case .knowledge(let id, let version) = $0 else { return nil }
+                        var values = ["item": id]
+                        values["version"] = version.map(String.init)
+                        return values
+                    }),
+        // A friend on People, by their handle on the server: the only ID a person has there.
+        // People is its own mode in the navigation, so it is the address's host.
+        Destination(mode: "people", segment: "friends", place: NetworkPlace.people, key: "person",
+                    item: { $0["person"].map { .person(handle: $0) } },
+                    values: { if case .person(let handle) = $0 { ["person": handle] } else { nil } })
     ]
+
+    /// A knowledge version as a link writes it: a positive whole number in decimal, with no sign
+    /// and no leading zero, so one version has one address. Nil for anything else.
+    static func version(_ text: String) -> Int? {
+        guard text.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int(text), value > 0,
+              String(value) == text else { return nil }
+        return value
+    }
 
     // MARK: Reading
 

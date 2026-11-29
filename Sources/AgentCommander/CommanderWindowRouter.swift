@@ -30,7 +30,10 @@ struct CommanderOpenRequest: Equatable, Sendable {
         /// A workspace, on one of its bands, with a card open. Board when no band is named.
         case workspace(String, band: TeamsBand? = nil, card: String? = nil)
         case host(resource: String)
-        case knowledge(String)
+        /// A knowledge item, read on one version when it is named. The latest when nil.
+        case knowledge(String, version: Int? = nil)
+        /// A friend on People, by their handle on the server. Only shown: a link never shares.
+        case person(handle: String)
         case reputation(resource: String)
         /// A server's own settings on a page that has one per server: Admin's policy.
         case server
@@ -93,7 +96,8 @@ extension CommanderOpenRequest {
     /// cold start. Every other linked item is checked against the catalog, as a tray request is.
     static func pageAwaits(_ item: Item) -> Bool {
         switch item {
-        case .approval, .offer, .shared, .handoff, .thread, .fanout: return true
+        // People says "Looking", then "Not found", for a person no friend list holds.
+        case .approval, .offer, .shared, .handoff, .thread, .fanout, .person: return true
         case .audit(let resource): return !resource.isEmpty
         // A review lands on the wall, which can't look for one: it stays checked.
         default: return false
@@ -313,7 +317,9 @@ extension CommanderOpenCatalog {
             case .workspace(let id, _, _): return teams.workspace(id, on: server) != nil
             case .host(let resource):
                 return teams.myHosts(on: server).contains { $0.id == resource } || teams.friendHosts(on: server).contains { $0.id == resource }
-            case .knowledge(let id): return teams.item(id, on: server) != nil
+            // The item is checked; a named version is the inspector's to find among the versions.
+            case .knowledge(let id, _): return teams.item(id, on: server) != nil
+            case .person(let handle): return model.session(server)?.status?.friends.contains { $0.handle == handle } == true
             case .remoteWorker(let resource):
                 return CommanderOpenDestination.remoteWorker(resource, on: server, among: share.remoteWorkers) != nil
             case .review(let request): return share.live.review(request, on: server) != nil
@@ -369,7 +375,13 @@ extension CommanderOpenDestination {
             if let band { teams.selection.band[key] = band }
             if let card { teams.selection.card = TeamsKey.make(card, on: key) }
         case .host(let resource): teams.selection.host = TeamsKey.make(resource, on: server)
-        case .knowledge(let id): teams.selection.knowledge = TeamsKey.make(id, on: server)
+        case .knowledge(let id, let version):
+            teams.selection = teams.selection.opening(knowledge: TeamsKey.make(id, on: server), version: version)
+        case .person(let handle):
+            // A profile editor would outrank the person in the one inspector, so it gives way.
+            if case .profile = ui.networkPages.route { ui.networkPages.open(.home) }
+            ui.networkPages.selection = PeoplePage.selection(ui.networkPages.selection,
+                                                             choosing: PeopleSelection.key(handle: handle, on: server))
         case .reputation(let resource):
             teams.selection.searchServer = server
             teams.selection.hit = TeamsKey.make(resource, on: server)

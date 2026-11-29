@@ -420,7 +420,9 @@ struct MultiplayerAgentRoster: View {
                             MultiplayerRowVerb(id: "control", title: "Control", isEnabled: count > 0,
                                             hint: count > 0 ? "Hand over control of \(name)" : "Share \(name) before handing over control") { onControl(agent) },
                             MultiplayerRowVerb(id: "audit", title: "Audit", opensWindow: true,
-                                            hint: "Open the audit for \(name) in Agent Commander") { onAudit(agent) },
+                                            hint: MultiplayerWindowLink(page: .audit(resource: agent.item.id), server: agent.server)
+                                                .map { "Open the audit for \(name) in \($0.crumbs.joined(separator: " › ")), in Agent Commander" }
+                                                ?? "Open the audit for \(name) in Agent Commander") { onAudit(agent) },
                         ])
                 }
             }
@@ -1021,6 +1023,8 @@ struct MultiplayerConsultPage: View {
                     MultiplayerBandHeading(title: reply.succeeded ? "Answer" : "No answer yet") {
                         Button("Open thread") { onThread(reply) }
                             .buttonStyle(MultiplayerTrayButtonStyle())
+                            .accessibilityHint(MultiplayerWindowLink(page: .thread(request: reply.request, title: reply.title),
+                                                                     server: nil)?.opensHint ?? "")
                     }
                     if reply.succeeded {
                         MultiplayerWell {

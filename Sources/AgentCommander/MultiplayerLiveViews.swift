@@ -129,14 +129,22 @@ enum MultiplayerTrace {
 /// so nothing on this Mac is read or opened for a friend's worker.
 struct MultiplayerTraceConsole: View {
     let watch: MultiplayerWatchState
+    /// The worker's name as the view's header shows it, for the console's spoken label.
+    let name: String
     var density: PrettyDensity = .compact
     /// The console scrolls inside the page's own scroll view, so it is given a height.
     var height: CGFloat = 320
 
-    var body: some View {
+    /// The Pretty console this draws. Its links carry the remote authority: a web link opens in the
+    /// browser, and a file or custom-scheme link does nothing on this Mac.
+    var console: PrettyConsoleView {
         PrettyConsoleView(consoleID: MultiplayerTrace.consoleID(server: watch.server, resource: watch.resource),
                           entries: MultiplayerTrace.entries(watch.events), rawOutput: "", density: density,
-                          horizontalInset: 0)
+                          horizontalInset: 0, linkAuthority: .remote)
+    }
+
+    var body: some View {
+        console
             .environment(nil as ToolDetailStore?)
             .environment(nil as CompactionSummaryStore?)
             .environment(nil as ReplyAttachmentStore?)
@@ -144,7 +152,7 @@ struct MultiplayerTraceConsole: View {
             .environment(\.consoleRecordAccess, nil)
             .frame(height: height)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Output of \(watch.resource.multiplayerDisplay), \(watch.total) lines")
+            .accessibilityLabel("Output of \(name), \(watch.total) lines")
     }
 }
 
@@ -483,7 +491,8 @@ struct MultiplayerWatchView: View {
                 // Oldest first, as every Pretty transcript reads; it follows the end while the
                 // reader is there. No line yet draws no console.
                 if !watch.events.isEmpty {
-                    MultiplayerTraceConsole(watch: watch, density: traceDensity, height: traceHeight)
+                    MultiplayerTraceConsole(watch: watch, name: (entry?.name ?? watch.resource).multiplayerDisplay,
+                                            density: traceDensity, height: traceHeight)
                         .padding(.top, 6)
                 }
             }

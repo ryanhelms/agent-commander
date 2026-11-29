@@ -348,20 +348,50 @@ enum PrettyContent {
         }
     }
 
+    /// Whose text a console draws, which decides what its links may reach on this Mac.
+    enum LinkAuthority: Equatable {
+        /// A worker on this Mac: its file links point at this Mac's files.
+        case local
+        /// A friend's worker, watched over the network: its text never reaches this Mac's files
+        /// or deep-links Commander.
+        case remote
+    }
+
+    /// What a clicked link does.
+    enum LinkDecision: Equatable {
+        /// The system opens it: a web link, in the browser.
+        case browser
+        /// The file is selected in Finder when it exists on this Mac. It is never opened or run.
+        case revealInFinder
+        /// Nothing happens.
+        case ignore
+    }
+
     /// What a link in agent text may do when the developer clicks it. A web link opens in the
-    /// browser. A file link selects the file in Finder when it exists on this Mac, and is never
-    /// opened or run. Every other scheme is left alone. Nothing here opens without a click.
-    @MainActor static let linkPolicy = OpenURLAction { url in
+    /// browser. On a local console a file link selects the file in Finder; a remote console's file
+    /// links do nothing. Every other scheme, Commander's own among them, is left alone.
+    static func linkDecision(for url: URL, authority: LinkAuthority) -> LinkDecision {
         switch url.scheme?.lowercased() {
-        case "http", "https":
-            return .systemAction
-        case "file":
-            if FileManager.default.fileExists(atPath: url.path) {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+        case "http", "https": .browser
+        case "file": authority == .local ? .revealInFinder : .ignore
+        default: .ignore
+        }
+    }
+
+    /// The click handler for a console of the given authority. Nothing here opens without a click.
+    @MainActor static func linkPolicy(_ authority: LinkAuthority) -> OpenURLAction {
+        OpenURLAction { url in
+            switch linkDecision(for: url, authority: authority) {
+            case .browser:
+                return .systemAction
+            case .revealInFinder:
+                if FileManager.default.fileExists(atPath: url.path) {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+                return .handled
+            case .ignore:
+                return .discarded
             }
-            return .handled
-        default:
-            return .discarded
         }
     }
 
@@ -443,6 +473,8 @@ struct PrettyConsoleView: View {
     var reportsAsCoordinator = false
     /// The jobs this console's calls started, each read by exact ID (`BackgroundJobs`).
     var background: [BackgroundJob] = []
+    /// Whose text this is, for what its links may reach (`PrettyContent.linkDecision`).
+    var linkAuthority: PrettyContent.LinkAuthority = .local
 
     private struct Layout {
         var items: [PrettyItem]
@@ -588,7 +620,7 @@ struct PrettyConsoleView: View {
         .id(isUnformatted)
         .textSelection(.enabled)
         .tint(Palette.focus)
-        .environment(\.openURL, PrettyContent.linkPolicy)
+        .environment(\.openURL, PrettyContent.linkPolicy(linkAuthority))
         .task(id: DetailRevision(worker: consoleID, entries: entries)) {
             // The saved setting first, on any surface: until it is known, job text is drawn hidden.
             await details?.loadSettingsIfNeeded()

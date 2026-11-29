@@ -36,6 +36,10 @@ import Testing
          .init(place: TeamsPlace.hosts, server: server, item: .host(resource: "res-host"), isLink: true)),
         ("agentcommander://teams/knowledge?server=srv-studio&item=k-1",
          .init(place: TeamsPlace.knowledge, server: server, item: .knowledge("k-1"), isLink: true)),
+        ("agentcommander://teams/knowledge?server=srv-studio&item=k-1&version=2",
+         .init(place: TeamsPlace.knowledge, server: server, item: .knowledge("k-1", version: 2), isLink: true)),
+        ("agentcommander://people/friends?server=srv-studio&person=mara",
+         .init(place: NetworkPlace.people, server: server, item: .person(handle: "mara"), isLink: true)),
         // A thread's title is read when it opens, so its link carries none.
         ("agentcommander://network/threads?server=srv-studio&thread=rq-1",
          .init(place: NetworkPlace.threads, server: server, item: .thread(request: "rq-1", title: ""), isLink: true)),
@@ -201,9 +205,9 @@ import Testing
         let declared = Set(CommanderLinkCodec.destinations.flatMap(\.keys))
         #expect(declared.isDisjoint(with: Self.authority), "\(declared.intersection(Self.authority))")
         // What is declared: the server, each item's own ID, a workspace's band and card, and the
-        // grant row a Shared link marks.
+        // grant row a Shared link marks, a knowledge item's version and a person's handle.
         #expect(declared == ["server", "approval", "handoff", "fanout", "resource", "group", "workspace", "band", "card", "host", "item",
-                             "thread", "mark"])
+                             "thread", "mark", "version", "person"])
     }
 
     @Test(arguments: authority)
@@ -262,7 +266,7 @@ import Testing
 
     @Test func everyDestinationIsAPlaceTheNavigationListsUnderItsMode() {
         let places = LiveShell.places(network: CommanderWindowRouterTests.network)
-        let titles = ["network": "Network", "teams": "Teams"]
+        let titles = ["network": "Network", "teams": "Teams", "people": "People"]
         for (address, request) in Self.linked {
             let destination = request.destination(in: CommanderWindowRouterTests.catalog())
             // A known workspace is its own place; every other destination is the link's place.
@@ -293,10 +297,10 @@ import Testing
     @Test func everyItemItsPageLooksForIsKeptBeforeAnyListIsRead() throws {
         let nothing = CommanderWindowRouterTests.catalog { _, _ in false }
         let awaited = Self.linked.filter { $0.request.item.map(CommanderOpenRequest.pageAwaits) == true }
-        // Approvals, Hand-offs, Fan-out, Audit, Threads, Directory and Shared each look for their item.
+        // Approvals, Hand-offs, Fan-out, Audit, Threads, Directory, Shared and People each look for their item.
         #expect(Set(awaited.map(\.request.place)) == [NetworkPlace.approvals, NetworkPlace.handoffs, NetworkPlace.fanout,
                                                       NetworkPlace.audit, NetworkPlace.threads, NetworkPlace.directory,
-                                                      NetworkPlace.shared])
+                                                      NetworkPlace.shared, NetworkPlace.people])
         for (address, request) in awaited {
             let item = try #require(request.item)
             #expect(request.destination(in: nothing)

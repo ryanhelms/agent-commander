@@ -313,6 +313,24 @@ struct TeamsPagesContent {
         return versions[TeamsKey.make(item.id, on: server)]?.value?.first { $0.version == version } ?? item
     }
 
+    /// Whether the version named for an item can be read. A link can name a version before the
+    /// versions are read, or one the item no longer has. `reading` shows the latest then, so no
+    /// action may take its value: the page says what is missing and offers no Install.
+    enum NamedVersion: Equatable {
+        /// The latest, or a named version the versions read hold.
+        case shown
+        /// The versions are still being read, or failed to read, so the named one isn't known yet.
+        case looking(Int)
+        /// The versions were read and none is the named one.
+        case missing(Int)
+    }
+
+    func named(_ item: MultiplayerKnowledgeItem, version: Int?, on server: String) -> NamedVersion {
+        guard let version, version != item.version else { return .shown }
+        guard let all = versions[TeamsKey.make(item.id, on: server)]?.value else { return .looking(version) }
+        return all.contains { $0.version == version } ? .shown : .missing(version)
+    }
+
     /// Friends on the server who aren't in the group yet.
     func addable(to group: MultiplayerGroup, on server: String) -> [MultiplayerFriend] {
         (self.server(server)?.friends ?? []).filter { !group.members.contains($0.handle) }
@@ -782,6 +800,18 @@ struct TeamsPagesSelection: Equatable {
     var adminServer: String? = nil
 
     func band(of workspace: String) -> TeamsBand { band[workspace] ?? .board }
+
+    /// The selection once a knowledge item is opened from a link, on the version named or the
+    /// latest: as choosing its row and then the version does. A composer and any confirmation,
+    /// drawn for something else, are put away; nothing is installed or shared.
+    func opening(knowledge key: String, version: Int?) -> TeamsPagesSelection {
+        var next = self
+        next.knowledge = key
+        next.knowledgeVersion = version
+        next.composer = nil
+        next.confirming = nil
+        return next
+    }
 }
 
 struct TeamsPagesDrafts: Equatable {

@@ -77,6 +77,16 @@ The network's Hand-offs, Threads and Fan-out pages open one item on the same tem
 | Template | `NetworkWorkReviewPage`, on `ReviewDetailLayout` | `NetworkWorkReview.swift` |
 | Pages | `NetworkHandoffsPage`, `NetworkThreadsPage`, `NetworkAuditPage`, `NetworkFanoutPage` | `NetworkPagesWork.swift` |
 
+Directory and Shared open one resource on the same template, beside the table or full. The window's selection holds the open resource of each page (`NetworkPagesSelection.directoryReview`, `.sharedReview`) and the grant a link marked (`.sharedGrant`). A marked grant is only highlighted and brought into view; its Revoke… still asks under its row. Request access, Share…, Revoke, Take back, Audit, Watch and Request review stay the page's `NetworkPagesActions`, with their confirmations, and name the entry, resource or grant of the row they are on.
+
+| Level | Sharing-page components | File |
+| --- | --- | --- |
+| Values | `NetworkSharingTarget`, `NetworkSharingSubject`, `NetworkSharingReview`, `NetworkSharingChrome` | `NetworkSharingReview.swift` |
+| Molecules | `NetworkSharingRow`, `NetworkSharingUnlisted`, `NetworkSharingGrantNote`. Reused: `ObjectDetailBar`, `ReviewRowOpening`, `ReviewRowReturn`, `NeedsYouFactList`, `ShellSelectable` | `NetworkSharingReview.swift` |
+| Organisms | `NetworkSharingCompactList`, `NetworkSharingDetail`; `NetworkDirectoryTable` and `NetworkSharedTable`, whose cells are one button that takes the keyboard back; `NetworkSharedInspector`, the grants and holders in the detail. Reused in the detail as they are: `MultiplayerDirectoryPage`, `MultiplayerRequestAccessPage`, `MultiplayerHolderRow`, `MultiplayerInlineConfirm` | `NetworkSharingReview.swift`, `NetworkPagesSharing.swift` |
+| Template | `ReviewDetailLayout` | `ReviewDetail.swift` |
+| Pages | `NetworkDirectoryPage`, `NetworkSharedPage` | `NetworkPagesSharing.swift` |
+
 The coordinator split and the worker wall are laid out from plain values, so their rules are tested without a window:
 
 | Level | Component | Responsibility |

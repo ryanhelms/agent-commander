@@ -830,9 +830,7 @@ struct ResultRosterWorkers: View {
     var shortened = ShortenedPaths.none
     @State private var opened: String?
 
-    static func columns(_ workers: [OrderedJSON]) -> [String] {
-        ["name", "role", "state", "host", "result"].filter { key in key != "result" || workers.contains { $0[key] != nil } }
-    }
+    static func columns(_ workers: [OrderedJSON]) -> [String] { RosterDrillDown.columns(workers) }
 
     var body: some View {
         let ids = RosterDrillDown.rowIDs(workers)

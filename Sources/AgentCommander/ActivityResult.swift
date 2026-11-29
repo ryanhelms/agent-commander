@@ -704,6 +704,11 @@ enum ResultShape: Equatable {
             guard let key else { return ResultField.marksCell(rest, of: value.items ?? []) }
             if first == key { return ResultField.marksCell(rest.dropFirst(), of: value[key]?.items ?? []) }
             return selection.remaining.contains(first) && field()
+        case .runRoster where first == "workers":
+            // The worker table tags a shortened string in the columns it shows. Any other field
+            // is tagged only in a card the reader has to open, so the notice still says it.
+            let workers = value["workers"]?.items ?? []
+            return ResultField.marksCell(rest.dropFirst(), of: workers, columns: RosterDrillDown.columns(workers))
         default:
             // The renderer's own properties are drawn without marks; "More fields" has them.
             return selection.remaining.contains(first) && field()
@@ -1067,6 +1072,11 @@ enum RosterDrillDown {
     /// The card's labels: the Worker card's own, and the three the roster adds.
     static let labels = ResultShapeLabels.workerCard.merging(["parent": "Parent", "parent_id": "Parent ID",
                                                               "id": "Worker ID"]) { $1 }
+
+    /// The worker table's columns: the result column only when a worker has one.
+    static func columns(_ workers: [OrderedJSON]) -> [String] {
+        ["name", "role", "state", "host", "result"].filter { key in key != "result" || workers.contains { $0[key] != nil } }
+    }
 
     /// The exact worker ID of each row, in row order. Nil where the row opens nothing.
     static func rowIDs(_ workers: [OrderedJSON]) -> [String?] {

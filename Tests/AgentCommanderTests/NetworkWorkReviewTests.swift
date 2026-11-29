@@ -252,8 +252,9 @@ struct NetworkWorkHarnessPage: View {
         #expect(store.open(linked: .handoff(request: "ho-9"), on: Self.studio, grace: .milliseconds(40)))
         let target = NetworkWorkTarget(kind: .handoff, server: Self.studio, id: "ho-9")
         #expect(store.state.awaited(on: NetworkPlace.handoffs) == .init(target: target, isSettled: false))
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(store.state.awaited(on: NetworkPlace.handoffs)?.isSettled == true)
+        // Wait for the grace to run out rather than for a fixed time, which load can outlast.
+        let settled = await NetworkPagesTests.eventually { store.state.awaited(on: NetworkPlace.handoffs)?.isSettled == true }
+        #expect(settled)
     }
 
     // MARK: The pages, hosted

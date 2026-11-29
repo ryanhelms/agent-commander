@@ -367,6 +367,8 @@ struct TeamsKnowledgePage: View {
             let item = found.item
             // The version being read. Install names it and acts on it, never on another.
             let shown = state.reading(item, version: pages.selection.knowledgeVersion, on: found.server.id)
+            // A named version not read yet, or gone: `shown` is the latest then, so nothing acts on it.
+            let named = state.named(item, version: pages.selection.knowledgeVersion, on: found.server.id)
             let kind = MultiplayerKnowledgeKind(rawValue: item.kind)
             let installing: TeamsInstallDraft? = {
                 if case .install(let draft)? = pages.selection.confirming, draft.item == item.id, draft.server == found.server.id { return draft }
@@ -376,6 +378,12 @@ struct TeamsKnowledgePage: View {
             NetworkInspector(title: item.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
                              state: running ? (.waiting, "Installing", .neutral) : result.map { $0.isDone ? (.on, "Done", .working) : (.error, "Not installed", .failure) },
                              note: result?.rowText, close: { pages.send(.openKnowledge(nil)) }) {
+                if let text = Self.namedNote(named, versions: state.versions[key] ?? .loading, latest: item.version) {
+                    MultiplayerBand {
+                        ShellNote(text: text, lamp: Self.namedLamp(named, versions: state.versions[key] ?? .loading))
+                    }
+                    .accessibilityIdentifier("teams-knowledge-named-version")
+                }
                 if let installing {
                     MultiplayerBand {
                         TeamsConfirmWell(question: installing.question, target: installing.shownDestination,
@@ -396,16 +404,41 @@ struct TeamsKnowledgePage: View {
                         .accessibilityLabel("Reading version \(shown.version). The latest is version \(item.version).")
                 }
                 Button("\(kind?.installTitle ?? "Copy")\(kind == .mcp ? "" : "…")") {
+                    // Never the latest in place of a version that was named and can't be read.
+                    guard named == .shown else { return }
                     pages.send(.askInstall(shown, server: found.server.id))
                 }
                 .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                .disabled(running || installing != nil)
+                .disabled(running || installing != nil || named != .shown)
                 .accessibilityLabel("\(kind?.installTitle ?? "Copy"), version \(shown.version)")
                 .accessibilityIdentifier("teams-install")
             }
             .id(key)
         } else {
             NetworkInspectorNote(text: "Choose an item to read it, see its versions and install it. Installing asks first and names where it writes.")
+        }
+    }
+
+    /// What is said above the content while a named version can't be read. Nil when it can.
+    static func namedNote(_ named: TeamsPagesContent.NamedVersion, versions: MultiplayerLoad<[MultiplayerKnowledgeItem]>,
+                          latest: Int) -> String? {
+        switch named {
+        case .shown: return nil
+        case .looking(let version):
+            if versions.failure != nil {
+                return "Couldn’t read this item’s versions, so version \(version) can’t be shown. Read them again below. Version \(latest), the latest, is shown meanwhile and can’t be installed from here."
+            }
+            return "Looking for version \(version). Version \(latest), the latest, is shown until it arrives."
+        case .missing(let version):
+            return "This item has no version \(version). Version \(latest), the latest, is shown. Choose a version below to install it."
+        }
+    }
+
+    static func namedLamp(_ named: TeamsPagesContent.NamedVersion, versions: MultiplayerLoad<[MultiplayerKnowledgeItem]>) -> MultiplayerLamp.Kind {
+        switch named {
+        case .shown: .off
+        case .looking: versions.failure != nil ? .error : .waiting
+        case .missing: .off
         }
     }
 

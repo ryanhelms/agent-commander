@@ -11,6 +11,7 @@ import SwiftUI
 //   PeopleRequestTable     friend requests, with Accept and Decline (organism)
 //   PeopleGrid             friends grouped by server, several to a line (organism)
 //   PeoplePersonInspector  the chosen friend: who they are, what they did lately, Share (organism)
+//   PeopleUnlistedPerson   a person the selection names whom no list holds: Looking, then Not found (organism)
 //   PeopleInspector        you on each server and the activity feed, or the profile editor (organism)
 //   PeoplePage             (page)
 
@@ -22,6 +23,30 @@ enum PeopleSelection {
     /// The key a friend is selected by: the server and the handle, so someone on two servers is
     /// chosen on the one whose row was pressed.
     static func key(_ person: MultiplayerContactEntry) -> String { personPrefix + person.id }
+
+    /// The same key, from a server and a handle: what a link to a person selects
+    /// (`agentcommander://people/friends?server=<id>&person=<handle>`). A person has no ID but
+    /// their handle on a server, so a renamed handle no longer matches.
+    static func key(handle: String, on server: String) -> String {
+        personPrefix + MultiplayerAvatarKey.make(server: server, handle: handle)
+    }
+
+    /// True when the selection names a person rather than a friend request.
+    static func isPerson(_ selected: String?) -> Bool { selected?.hasPrefix(personPrefix) == true }
+
+    /// The server and handle a person's key names, read against the servers listed. Nil for a
+    /// friend request's ID, or when no listed server makes the key. Neither ID is split on a
+    /// character it might hold: the longest server ID that makes the key wins.
+    static func named(_ selected: String?, servers: [String]) -> (server: String, handle: String)? {
+        guard let selected, selected.hasPrefix(personPrefix) else { return nil }
+        let rest = selected.dropFirst(personPrefix.count)
+        let matches = servers.compactMap { server -> (server: String, handle: String)? in
+            let lead = MultiplayerAvatarKey.make(server: server, handle: "")
+            guard rest.hasPrefix(lead), rest.count > lead.count else { return nil }
+            return (server, String(rest.dropFirst(lead.count)))
+        }
+        return matches.max { $0.server.count < $1.server.count }
+    }
 
     /// The friend a selection names, with the server group it is in. Nil for a friend request's
     /// ID, and for someone who is no longer listed.
@@ -348,6 +373,39 @@ struct PeoplePersonInspector: View {
     }
 }
 
+/// A person the selection names whom no friend list holds: a link that arrived before the lists,
+/// or a friend who is gone. It looks while the lists have time to arrive, then says nothing lists
+/// them. Nothing here shares, asks or adds a friend: Add friend stays the page's own.
+struct PeopleUnlistedPerson: View {
+    let handle: String?
+    let serverID: String?
+    let serverName: String?
+    var grace: Duration = CockpitPresentationState.needsYouLinkGrace
+    let close: () -> Void
+    @State private var isSettled = false
+
+    var body: some View {
+        NetworkInspector(title: handle?.multiplayerDisplay ?? "Person", serverID: serverID, serverName: serverName,
+                         state: isSettled ? (.off, "Not found", .neutral) : (.waiting, "Looking", .neutral),
+                         close: close) {
+            NetworkInspectorNote(text: Self.text(handle: handle, serverName: serverName, isSettled: isSettled),
+                                 lamp: isSettled ? .off : .waiting)
+        }
+        .task { try? await Task.sleep(for: grace); isSettled = true }
+        .accessibilityIdentifier("people-person-unlisted")
+    }
+
+    /// What is said while looking, and once the lists have had time to arrive.
+    static func text(handle: String?, serverName: String?, isSettled: Bool) -> String {
+        let who = handle?.multiplayerDisplay ?? "this person"
+        guard let serverName else {
+            return "None of your servers is the one this link names. Add the server under Servers, then open the link again."
+        }
+        guard isSettled else { return "Looking for \(who) among your friends on \(serverName)…" }
+        return "\(serverName) doesn’t list \(who) as your friend. The server may be offline, or the handle may have changed."
+    }
+}
+
 /// Beside the friends: the profile editor while it is open, otherwise you on each server and the
 /// activity feed.
 struct PeopleInspector: View {
@@ -464,6 +522,13 @@ struct PeoplePage: View {
                         .id(found.person.id)
                         // In a narrow window the inspector is under the friends: choosing shows it.
                         .shellRevealed("people-person-\(found.person.id)")
+                } else if PeopleSelection.isPerson(pages.selection.friend) {
+                    // A link, or a friend who has gone: said, never swapped for "You and your network".
+                    let named = PeopleSelection.named(pages.selection.friend, servers: state.servers.map(\.id))
+                    PeopleUnlistedPerson(handle: named?.handle, serverID: named?.server,
+                                         serverName: named.flatMap { named in state.servers.first { $0.id == named.server }?.name },
+                                         close: { select(friend: nil) })
+                        .id(pages.selection.friend)
                 } else {
                     PeopleInspector(pages: pages)
                 }
