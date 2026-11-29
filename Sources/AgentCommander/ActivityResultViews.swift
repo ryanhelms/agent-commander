@@ -410,6 +410,8 @@ private struct ResultWellLineVoice: ViewModifier {
 struct ResultImageRow: View {
     let images: ResultImages
     let metrics: PrettyMetrics
+    /// What VoiceOver calls each thumbnail: the image a tool returned, or one sent in a reply.
+    var subject = "returned image"
 
     /// The approved thumbnail box (spec section H). A smaller image keeps its own size.
     static let box = CGSize(width: 176, height: 108)
@@ -417,7 +419,7 @@ struct ResultImageRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(images.images.enumerated()), id: \.offset) { _, image in
-                ResultImageThumbnail(image: image, metrics: metrics)
+                ResultImageThumbnail(image: image, metrics: metrics, subject: subject)
             }
             // One sentence per stated type, in the order first sent, with its count when several.
             ForEach(Self.unkeptGroups(images.unkept), id: \.format) { group in
@@ -444,6 +446,7 @@ struct ResultImageRow: View {
 private struct ResultImageThumbnail: View {
     let image: ResultImages.Image
     let metrics: PrettyMetrics
+    let subject: String
     @State private var still: NSImage?
     @State private var decoded = false
 
@@ -458,8 +461,8 @@ private struct ResultImageThumbnail: View {
                            maxHeight: min(still.size.height, ResultImageRow.box.height), alignment: .leading)
                     .clipShape(shape)
                     .overlay { shape.strokeBorder(Palette.border, lineWidth: 1) }
-                    .accessibilityLabel(image.format == .gif ? "Thumbnail of the returned image, first frame"
-                                        : "Thumbnail of the returned image")
+                    .accessibilityLabel(image.format == .gif ? "Thumbnail of the \(subject), first frame"
+                                        : "Thumbnail of the \(subject)")
                 Text(verbatim: image.mediaType)
                     .font(.system(size: metrics.detailSize - 1)).foregroundStyle(.inkSecondary)
             } else if decoded {

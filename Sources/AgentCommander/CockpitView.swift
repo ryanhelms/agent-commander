@@ -263,11 +263,14 @@ final class CockpitPresentationState {
         }
     }
 
-    /// Opens a worker's input-request panel on its console, once the menu that asked for it has
-    /// closed.
-    func presentElicitations(of workerID: String, after delay: Duration = .milliseconds(120)) {
+    /// Opens a worker's input requests in its focused console, once the menu that asked for it has
+    /// closed. With `whileFocused`, only if that worker is still the focused one by then, so a
+    /// reading never starts out of view.
+    func presentElicitations(of workerID: String, after delay: Duration = .milliseconds(120),
+                             whileFocused: Bool = false) {
         Task {
             try? await Task.sleep(for: delay)
+            if whileFocused, zoomedWorkerID != workerID { return }
             elicitationWorkerID = workerID
         }
     }
@@ -719,6 +722,11 @@ struct CockpitScreen: View {
                 if let key = LiveShell.projectKey(of: ui.shellPlace), !keys.contains(key) { ui.shellPlace = LiveShell.wall }
             }
             .modifier(FolderPathPrompt(ui: ui, open: { openTypedFolder() }))
+            // Input requests are drawn only in the focused worker, so leaving it closes them and
+            // their reading stops. The drafts go with the reading, as when the panel closed.
+            .onChange(of: ui.zoomedWorkerID) { _, focused in
+                ui.elicitationWorkerID = ElicitationAccess.keptOpen(ui.elicitationWorkerID, focused: focused)
+            }
     }
 
     private var reactions: some View {
@@ -1825,7 +1833,7 @@ struct CockpitScreen: View {
                           reply: variant == .focused ? replyContext : nil, actions: tileActions,
                           menuPresented: menuPresented, source: sourceAccess(worker),
                           providerSession: providerSessionAccess(worker),
-                          elicitations: elicitationAccess(worker))
+                          elicitations: elicitationAccess(worker, focused: variant == .focused))
             .focusable()
             .focusEffectDisabled()
             .focused($paneFocus, equals: worker.id)
@@ -1920,8 +1928,9 @@ struct CockpitScreen: View {
     /// Input-request access for a worker console: a wall tile or the focused worker. Nil for a
     /// worker without a bound session and where the service offers none. The reading is handed
     /// over only when it is this worker's, and every reply and open names this worker; the model
-    /// checks each against the worker's bound session.
-    private func elicitationAccess(_ worker: WorkerPresentation) -> ElicitationAccess? {
+    /// checks each against the worker's bound session. The focused worker draws the requests in
+    /// its request area; a wall tile's action opens that worker first, then the requests there.
+    private func elicitationAccess(_ worker: WorkerPresentation, focused: Bool) -> ElicitationAccess? {
         guard !worker.isCoordinator, let session = worker.session, let intents = actions.elicitations else { return nil }
         let id = worker.id
         let isPresented = Binding(
@@ -1938,8 +1947,21 @@ struct CockpitScreen: View {
             reply: { elicitationID, action in intents.reply(id, elicitationID, action) },
             open: { elicitationID in intents.open(id, elicitationID) },
             copy: { text in copy(text) })
-        return ElicitationAccess(workerID: id, workerName: worker.name, client: worker.client, session: session,
-                                 open: { ui.presentElicitations(of: id) }, panel: panel)
+        let open: () -> Void = focused ? { ui.presentElicitations(of: id) } : {
+            ui.zoomedRemoteWorkerID = nil
+            ui.zoomedWorkerID = id
+            ui.returnFocusWorkerID = id
+            refocus(id)
+            // After the focused console is in place, as the source inspector waits after a reveal,
+            // and only while this worker is still the focused one.
+            ui.presentElicitations(of: id, after: .milliseconds(240), whileFocused: true)
+        }
+        return ElicitationAccess(
+            workerID: id, workerName: worker.name, client: worker.client, session: session, open: open,
+            panel: focused ? panel : nil,
+            unavailable: ElicitationAccess.unavailableReason(
+                isOnline: isOnline, isDisconnected: worker.isDisconnected,
+                agentAllowsControl: ProviderAvailability.allowsControl(worker.providerAvailability)))
     }
 
     // MARK: Intents

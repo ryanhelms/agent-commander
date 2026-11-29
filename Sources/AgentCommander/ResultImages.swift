@@ -59,7 +59,11 @@ struct ResultImages: Equatable, Sendable {
         /// The format a stated media type names exactly, after trimming and case. A type with
         /// parameters, or any other type, is none.
         init?(stated value: OrderedJSON?) {
-            guard let text = value?.string?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+            self.init(statedText: value?.string)
+        }
+
+        init?(statedText text: String?) {
+            guard let text = text?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
             self.init(rawValue: text)
         }
     }

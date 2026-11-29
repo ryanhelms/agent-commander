@@ -4,7 +4,8 @@ import SwiftUI
 
 // ELICITATION
 // Structured requests an ACP agent puts to the owner of a worker: a form to fill in, or a web
-// address to open. The owner answers each one from the worker's action list.
+// address to open. The owner opens them from the worker's action list and answers each one in the
+// focused worker's request area, directly after the request block.
 //
 //   Values          Elicitation                  GET  /v1/workers/{worker}/elicitations
 //                   ElicitationSchema            the typed fields of a form request
@@ -19,8 +20,8 @@ import SwiftUI
 //                   ElicitationLinkView          the full address with its host marked
 //                   ElicitationDecisionBar       accept, decline and cancel for one request
 //   Organisms       ElicitationCard              one request
-//                   ElicitationPanel             every request in the worker's scope
-//                   ElicitationPresentation      presents the panel beside the worker's actions
+//                   ElicitationRequestArea       every request in the worker's scope, inline in
+//                                                the focused worker's request area
 //
 // The model checks scope: a request is shown and answered only when the service names the open
 // worker and that worker's own bound provider session. Every reply names the worker and a request
@@ -923,8 +924,8 @@ extension CockpitModel {
 
 // MARK: - Component values
 
-/// What one worker console needs to offer its requests: the action, and on a console that hosts
-/// the panel, the panel's values and intents.
+/// What one worker console needs to offer its requests: the action, and on the focused worker,
+/// which draws them inline, the panel's values and intents.
 struct ElicitationAccess {
     struct Panel {
         let isPresented: Binding<Bool>
@@ -943,6 +944,26 @@ struct ElicitationAccess {
     let session: NativeSession
     let open: () -> Void
     var panel: Panel? = nil
+    /// Why the owner cannot answer now. The requests stay readable, their drafts are kept, and
+    /// Submit, Accept, Decline and Cancel are disabled with this one line. Nil answers as usual.
+    var unavailable: String? = nil
+
+    /// Why a worker's requests cannot be answered now, in the order the cause is fixed: the
+    /// service, the worker's host, then its agent. Nil when nothing stands in the way. The service
+    /// still checks ownership and scope on every reply.
+    static func unavailableReason(isOnline: Bool, isDisconnected: Bool, agentAllowsControl: Bool) -> String? {
+        if !isOnline { return "Commander is not connected to the service. Answer when it reconnects." }
+        if isDisconnected { return "This worker's host is disconnected. Answer when it reconnects." }
+        if !agentAllowsControl { return "This worker's agent is not running. Answer when it is back." }
+        return nil
+    }
+
+    /// The worker whose requests stay open after the focused worker changes: the open one only
+    /// while it is still the focused worker. Otherwise nil, so its reading stops out of view.
+    static func keptOpen(_ open: String?, focused: String?) -> String? {
+        guard let open, open == focused else { return nil }
+        return open
+    }
 }
 
 // MARK: - Molecules
@@ -1193,10 +1214,13 @@ struct ElicitationDecisionBar: View {
     let mode: Elicitation.Mode
     let acceptUnavailable: String?
     let replying: ElicitationAction?
+    /// Why no decision can be sent now. Every decision is disabled; the area that holds the card
+    /// says why once.
+    var unavailable: String? = nil
     let decide: (ElicitationAction) -> Void
 
     var body: some View {
-        let busy = replying != nil
+        let busy = replying != nil || unavailable != nil
         let metrics = PrettyMetrics(.regular)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
@@ -1252,6 +1276,9 @@ struct ElicitationCard: View {
     let copy: (String) -> Void
     /// The worker whose agent asks. Nil names the request by its kind alone.
     var asker: String? = nil
+    /// Why the owner cannot answer now (`ElicitationAccess.unavailable`). The fields and the
+    /// decisions are disabled; the draft, the address and its copy stay.
+    var unavailable: String? = nil
 
     @State private var confirmingOpen = false
 
@@ -1291,7 +1318,7 @@ struct ElicitationCard: View {
             }
             if item.status == .pending {
                 ElicitationDecisionBar(mode: item.mode, acceptUnavailable: acceptUnavailable(schema),
-                                       replying: replying, decide: decide)
+                                       replying: replying, unavailable: unavailable, decide: decide)
             } else if let statement {
                 caption(statement, tone: item.status.tone)
             }
@@ -1382,7 +1409,8 @@ struct ElicitationCard: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(schema.fields) { field in
                         ElicitationFieldControl(field: field, value: draft.values[field.name],
-                                                problem: problems[field.name], isEnabled: replying == nil) { value in
+                                                problem: problems[field.name],
+                                                isEnabled: replying == nil && unavailable == nil) { value in
                             edit(field.name, value)
                         }
                     }
@@ -1398,22 +1426,41 @@ struct ElicitationCard: View {
     }
 }
 
-/// Every request the open worker's agent has put to its owner, in the service's order. Loading,
-/// none waiting, a failed read and a stale refresh are each stated in words.
-struct ElicitationPanel: View {
-    let workerName: String
-    let client: AgentClient
-    let session: NativeSession
+/// Every request the open worker's agent has put to its owner, in the service's order, inline in
+/// the focused worker's request area directly after the request block. It is drawn only while the
+/// owner has opened it from the worker's actions, which is also the only time the model reads.
+/// Loading, none waiting, a failed read and a stale refresh are each stated in words. It sits
+/// outside the transcript's scroll view and sets no keyboard focus, so the transcript keeps its
+/// line and its follow rule. A tall list scrolls inside the area.
+struct ElicitationRequestArea: View {
+    let access: ElicitationAccess
     let panel: ElicitationAccess.Panel
+    var inset: CGFloat = 21
 
     private var inspection: ElicitationInspection? { panel.inspection }
+    private var workerName: String { access.workerName }
+
+    /// Tallest the requests grow before they scroll inside the area: the request block's choice
+    /// limit at regular density, so a long form never takes the transcript's room.
+    static let maxHeight = PrettyRequestLayout(.regular).choicesHeight
+
+    /// The panel the focused worker draws inline: its own, while it is open. Nil otherwise, and
+    /// nil when the reading handed over is another worker's.
+    static func shown(_ access: ElicitationAccess?) -> ElicitationAccess.Panel? {
+        guard let access, let panel = access.panel, panel.isPresented.wrappedValue else { return nil }
+        if let inspection = panel.inspection, inspection.workerID != access.workerID { return nil }
+        return panel
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
             header
-            Hairline()
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 12) {
+            PrettyBoundedScroll(maxHeight: Self.maxHeight) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let unavailable = access.unavailable {
+                        Text(verbatim: unavailable).font(TypeRole.caption).foregroundStyle(Palette.attention)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let notes = inspection?.notes, !notes.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(notes) { note in
@@ -1424,51 +1471,46 @@ struct ElicitationPanel: View {
                     }
                     content
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // A fixed size, like the Source Inspector panel. A popover cannot read a scroll view's
-        // content height, so without one it collapses the scroll view to its minimum and clips
-        // the form. The cards scroll inside this frame. Loading, empty and URL states sit at the top.
-        .frame(width: 460, height: 520, alignment: .top)
+        .padding(.horizontal, inset).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Input requests, \(workerName)")
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                AgentAvatar(client: client, size: 18)
-                Text(workerName).font(TypeRole.sectionTitle).foregroundStyle(Palette.foreground)
-                    .lineLimit(1).truncationMode(.tail)
-                Kicker(text: "Input requests")
-                Spacer(minLength: 8)
-                if inspection?.isRefreshing == true || inspection?.phase == .loading {
-                    ProgressView().controlSize(.mini)
-                        .accessibilityLabel("Reading this worker's requests")
-                } else {
-                    SymbolButton(symbol: "arrow.clockwise", label: "Read the requests again", size: 10) {
-                        panel.refresh()
-                    }
-                    .foregroundStyle(.inkSecondary)
-                    .disabled(inspection?.scope == nil)
-                }
-                SymbolButton(symbol: "xmark", label: "Close input requests", size: 10) {
-                    panel.isPresented.wrappedValue = false
-                }
-                .foregroundStyle(.inkSecondary)
-                .keyboardShortcut(.cancelAction)
-            }
+        // The focused console already names the worker, so the area names only what it holds and
+        // the one session it reads.
+        let metrics = PrettyMetrics(.regular)
+        let session = access.session
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Input requests").font(.system(size: metrics.detailSize, weight: .semibold))
+                .foregroundStyle(Palette.foreground)
             Text(verbatim: ((session.harnessInstance.isEmpty ? [] : [session.harnessInstance])
                             + ["session " + session.sessionID]).joined(separator: " · "))
-                .font(TypeRole.monoID).foregroundStyle(.inkSecondary)
+                .font(TypeRole.monoMeta).foregroundStyle(.inkSecondary)
                 .lineLimit(1).truncationMode(.middle)
                 .textSelection(.enabled)
                 .help("Only requests from this worker's own session are shown")
+            Spacer(minLength: 8)
+            if inspection?.isRefreshing == true || inspection?.phase == .loading {
+                ProgressView().controlSize(.mini)
+                    .accessibilityLabel("Reading this worker's requests")
+            } else {
+                SymbolButton(symbol: "arrow.clockwise", label: "Read the requests again", size: 10) {
+                    panel.refresh()
+                }
+                .foregroundStyle(.inkSecondary)
+                .disabled(inspection?.scope == nil)
+            }
+            // No Escape shortcut: inline, Escape stays with the focused console.
+            SymbolButton(symbol: "xmark", label: "Close input requests", size: 10) {
+                panel.isPresented.wrappedValue = false
+            }
+            .foregroundStyle(.inkSecondary)
         }
-        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
     }
 
     @ViewBuilder private var content: some View {
@@ -1501,7 +1543,7 @@ struct ElicitationPanel: View {
         if inspection.items.isEmpty {
             Text("○ no requests from \(workerName.lowercased()) are waiting")
                 .font(Term.font(11.5)).foregroundStyle(.inkTermDim)
-                .padding(.vertical, 6)
+                .padding(.vertical, 2)
         } else {
             ForEach(inspection.items) { item in
                 ElicitationCard(item: item, draft: inspection.draft(for: item.id),
@@ -1512,7 +1554,10 @@ struct ElicitationPanel: View {
                                 decide: { action in panel.reply(item.id, action) },
                                 open: { panel.open(item.id) },
                                 copy: panel.copy,
-                                asker: workerName)
+                                asker: workerName,
+                                unavailable: access.unavailable)
+                    // Each card's own state (the open confirmation) is its request's.
+                    .id(item.id)
             }
         }
         if inspection.outOfScope > 0 {
@@ -1525,22 +1570,6 @@ struct ElicitationPanel: View {
             Text(verbatim: "The last refresh failed: \(error)")
                 .font(TypeRole.caption).foregroundStyle(Palette.attention)
                 .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-/// Presents the request panel beside the worker console's action button.
-struct ElicitationPresentation: ViewModifier {
-    let access: ElicitationAccess?
-
-    func body(content: Content) -> some View {
-        if let access, let panel = access.panel {
-            content.popover(isPresented: panel.isPresented, arrowEdge: .bottom) {
-                ElicitationPanel(workerName: access.workerName, client: access.client,
-                                 session: access.session, panel: panel)
-            }
-        } else {
-            content
         }
     }
 }

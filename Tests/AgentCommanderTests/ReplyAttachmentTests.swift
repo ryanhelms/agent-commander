@@ -81,7 +81,7 @@ private actor Reads {
 
     // MARK: The mark
 
-    @Test func onlyALiveReplyChunkOfTheTwoTypesWithACursorIsMarked() throws {
+    @Test func onlyALiveReplyChunkOfTheMarkedTypesWithACursorIsMarked() throws {
         func marked(_ message: AGUIMessage) -> ReplyAttachmentMark? {
             TranscriptEntry.entries(from: [message]).first?.replyAttachment
         }
@@ -158,9 +158,9 @@ private actor Reads {
         #expect(try find([observation(cursor: "c-3", content: resourceContent)]) == nil)
         #expect(try find([observation(cursor: "c-3", content: linkContent)], try mark("resource")) == nil)
         #expect(try find([observation(cursor: "c-3", content: linkContent, type: "acp.source_omitted")]) == nil)
-        // A link with no name, and a resource that is a blob or has no text.
+        // A link with no name, and a resource with neither text nor a blob.
         #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource_link","uri":"https://example.com/x"}"#)]) == nil)
-        #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource","resource":{"uri":"fixture://b","blob":"AAAA"}}"#)],
+        #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource","resource":{"uri":"fixture://b"}}"#)],
                          try mark("resource")) == nil)
         #expect(try find([], link) == nil)
     }

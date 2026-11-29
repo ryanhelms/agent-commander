@@ -63,3 +63,9 @@ The registered stock Claude ACP 0.109.1 profile entered plan mode and emitted `E
 The isolated Agent Commander Plan QA window showed the two remaining verbatim labels. I chose “No, keep planning.” The service recorded the addressed request as answered with the exact option ID `reject`, and the coordinator completed. On the tested build, the transcript showed the approval line and form but did not render the plan as a document. The service had used the display title in place of the provider's tool name. This exposed a remaining plan-rendering defect for the final pass.
 
 A fresh stock Claude run through the rebuilt Go service reported the pending plan as `ExitPlanMode` on the same tool ID as the permission request. The latest owner-only detail for that ID held the plan Markdown, and the request still carried the two typed once-only choices. This rechecks the live provider-to-service path for the correction. The revised document still needs a native visual pass.
+
+### Real stock Claude child activity
+
+With session activity enabled on an isolated stock Claude ACP 0.109.1 service, Claude used the native Agent tool for a disposable echo-only task. The provider sent `subagent_update` for running and then idle with `end_turn`, two informational notices and two incoming `session_message` records. The owner workspace projected one opaque child ID for the running and completed states. The child returned the expected test marker. A declined child permission remains fixture-only, and the native child line still needs its visual pass.
+
+An independent stock Claude probe entered native Plan mode, then searched for the native AskUserQuestion tool. The provider reported the tool unavailable even after entering that mode, and the scoped history had no such call or result. This leaves the shape of a provider-owned answered choice unverified.

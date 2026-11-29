@@ -275,6 +275,9 @@ struct PrettyACPConsole: View {
     var turnIsRunning = false
     /// Who the worker waits for when that is not the developer (`WorkerPresentation.waitsOnOwner`).
     var waitingOwner: WorkerInputOwner? = nil
+    /// The focused worker's input requests, drawn after the request block while the owner has
+    /// them open (`ElicitationRequestArea.shown`). Nil on every other surface.
+    var inputRequests: ElicitationAccess? = nil
 
     enum AwaitingApproval {
         /// From `entries` and `choiceRequestPending`, through `PrettyRunStatus.awaitingToolID`.
@@ -309,6 +312,11 @@ struct PrettyACPConsole: View {
                     .id(linkedRequest.id)
                     .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            // The worker's structured input requests, in the same request area and outside the
+            // transcript's scroll view. Their drafts stay in `ElicitationModel`, never in the stream.
+            if let inputRequests, let panel = ElicitationRequestArea.shown(inputRequests) {
+                ElicitationRequestArea(access: inputRequests, panel: panel, inset: metrics.inset)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: conversationHeight == nil ? .infinity : nil, alignment: .topLeading)
@@ -366,7 +374,8 @@ extension PrettyACPConsole {
     /// `linkedRequest` is the request the parent routes with `openLinkedRequest`, drawn read-only.
     init(worker: WorkerPresentation, session: NativeSession, reply: ReplyContext? = nil,
          linkedRequest: RequestPresentation? = nil, openLinkedRequest: (() -> Void)? = nil,
-         density: PrettyDensity = .regular, inset: CGFloat? = nil, stories: ActivityStoryContext? = nil) {
+         density: PrettyDensity = .regular, inset: CGFloat? = nil, stories: ActivityStoryContext? = nil,
+         inputRequests: ElicitationAccess? = nil) {
         self.init(consoleID: worker.id, name: worker.name, client: worker.client, state: worker.state,
                   entries: worker.transcript, session: session,
                   request: reply == nil ? nil : worker.request, reply: reply,
@@ -386,7 +395,7 @@ extension PrettyACPConsole {
                   exactApprovalToolID: worker.anchoringRequest?.exactApprovalToolID,
                   stories: stories ?? .form(for: worker.request, reply: reply),
                   background: worker.backgroundJobs, turnIsRunning: worker.turnIsRunning,
-                  waitingOwner: worker.waitsOnOwner)
+                  waitingOwner: worker.waitsOnOwner, inputRequests: inputRequests)
     }
 
     /// The asking worker's console in the PiP: its current turn, grouped as on the focused worker
