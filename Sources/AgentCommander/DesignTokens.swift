@@ -267,7 +267,6 @@ enum Metric {
     static let pipWidth: CGFloat = 350
     static let pipTrailing: CGFloat = 20
     static let pipBottom: CGFloat = 42
-    static let pipReservedWidth: CGFloat = 367             // concept: nested row is 100% - 367
     static let attentionDrawerWidth: CGFloat = 304
 
     static let sheetInset: CGFloat = 36

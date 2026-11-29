@@ -173,6 +173,10 @@ final class CockpitPresentationState {
     var floatingReplyFocus: String?
     /// Brings the floating window forward so it can take the keyboard. Set by its controller.
     var bringFloatingPanelForward: (() -> Void)?
+    /// Where the cockpit's workspace is on screen, for the floating window to sit over it. A
+    /// constant reference, so it is not observed: the probe and the floating window's controller
+    /// read and call it directly.
+    let workspace = WorkspaceAnchor()
 
     /// True when the PiP presentation is shown in the floating window.
     var usesFloatingPanel: Bool { floatsPiP && attentionPresentation == .pip }
@@ -723,6 +727,9 @@ struct CockpitScreen: View {
                 banners
             } canvas: {
                 canvas
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // The workspace the floating PiP sits over.
+                    .background { WorkspaceScreenProbe(anchor: ui.workspace) }
             })
         }
         return AnyView(shellFrame(shell, shellNavigation(shell)))
@@ -865,6 +872,8 @@ struct CockpitScreen: View {
             VStack(spacing: 0) {
                 banners
                 shellCanvas(shell, navigation).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // The workspace the floating PiP sits over, on every place the canvas shows.
+                    .background { WorkspaceScreenProbe(anchor: ui.workspace) }
                 AppVersionFooter()
             }
         }
@@ -1491,7 +1500,6 @@ struct CockpitScreen: View {
                   }
                 }
                 WorkerWall(layout: run.wall, collapsed: ui.collapsedGroups,
-                           reservedTrailing: showsStack ? Metric.pipReservedWidth : 0,
                            scrollOffset: $ui.wallScrollOffset, reveal: ui.wallReveal,
                            toggleGroup: { id in toggleGroup(id) },
                            openGroup: { id in openGroup(id) }) { worker in
@@ -1597,7 +1605,6 @@ struct CockpitScreen: View {
         let offset = Binding<CGFloat>(get: { ui.groupScrollOffsets[id] ?? 0 },
                                       set: { ui.groupScrollOffsets[id] = $0 })
         return WorkerWall(layout: group.inside.wall, collapsed: [],
-                          reservedTrailing: showsStack ? Metric.pipReservedWidth : 0,
                           scrollOffset: offset, reveal: ui.wallReveal,
                           toggleGroup: { _ in }) { worker in
             VStack(spacing: 0) {
@@ -2430,6 +2437,110 @@ struct WindowAttentionProbe: NSViewRepresentable {
     }
 
     func updateNSView(_ probe: Probe, context: Context) { probe.report = report }
+}
+
+/// Where the cockpit's workspace is on screen. The cockpit window's WorkspaceScreenProbe attaches
+/// itself; the floating PiP's controller reads `frame` when it places the panel and sets `moved`
+/// to follow the workspace. Neither is observed, so reading it never invalidates a view.
+@MainActor
+final class WorkspaceAnchor {
+    private weak var probe: WorkspaceScreenProbe.Probe?
+    private var isPending = false
+    /// Called once after the workspace moves or changes size, after the window's layout settles.
+    var moved: (() -> Void)?
+
+    /// The workspace in screen coordinates (y up) while its window is on screen; nil while it is
+    /// closed, minimized or hidden, or before a probe has attached.
+    var frame: NSRect? { probe?.screenFrame }
+
+    func attach(_ probe: WorkspaceScreenProbe.Probe) {
+        self.probe = probe
+        changed()
+    }
+
+    /// Only the probe that is attached detaches, so a replaced one leaves its successor in place.
+    func detach(_ probe: WorkspaceScreenProbe.Probe) {
+        guard self.probe === probe else { return }
+        self.probe = nil
+    }
+
+    /// Several reports in one pass (the window's move or resize and the view's own frame change)
+    /// become one call, made after the pass, when the view's frame is final.
+    func changed() {
+        guard !isPending else { return }
+        isPending = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            isPending = false
+            moved?()
+        }
+    }
+}
+
+/// Reports where the cockpit's workspace (the canvas beside the navigation) is on screen, so the
+/// floating PiP can sit over it. It attaches to the presentation state's WorkspaceAnchor when it
+/// joins a window, and reports when the window moves, resizes, comes on screen (its occlusion
+/// changes, which also covers the first show at launch) or is restored from the Dock, and when
+/// the workspace's own frame changes. Draws nothing and takes no clicks.
+struct WorkspaceScreenProbe: NSViewRepresentable {
+    let anchor: WorkspaceAnchor
+
+    final class Probe: NSView {
+        weak var anchor: WorkspaceAnchor?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        /// The probe's bounds in screen coordinates while its window is on screen.
+        var screenFrame: NSRect? {
+            guard let window, window.isVisible, !window.isMiniaturized, !NSApp.isHidden else { return nil }
+            return window.convertToScreen(convert(bounds, to: nil))
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else {
+                anchor?.detach(self)
+                return
+            }
+            for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification,
+                         NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification] {
+                center.addObserver(self, selector: #selector(windowChanged(_:)), name: name, object: window)
+            }
+            anchor?.attach(self)
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            if window != nil { anchor?.changed() }
+        }
+
+        override func setFrameOrigin(_ newOrigin: NSPoint) {
+            super.setFrameOrigin(newOrigin)
+            if window != nil { anchor?.changed() }
+        }
+
+        @objc private func windowChanged(_ notification: Notification) { anchor?.changed() }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.anchor = anchor
+        return probe
+    }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        guard probe.anchor !== anchor else { return }
+        probe.anchor?.detach(probe)
+        probe.anchor = anchor
+        if probe.window != nil { anchor.attach(probe) }
+    }
+
+    static func dismantleNSView(_ probe: Probe, coordinator: ()) {
+        NotificationCenter.default.removeObserver(probe)
+        probe.anchor?.detach(probe)
+    }
 }
 
 // MARK: - Live page

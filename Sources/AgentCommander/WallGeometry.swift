@@ -118,8 +118,6 @@ struct WallPlan: Equatable {
         var height: CGFloat
         var leaves: [String] = []
         var groups: [GroupInput] = []
-        /// Width kept clear at the trailing edge of the last row for the PiP.
-        var reservedTrailing: CGFloat = 0
         /// Height of what follows the local workers in the same scroll (the remote band).
         var footerHeight: CGFloat = 0
     }
@@ -143,8 +141,6 @@ struct WallPlan: Equatable {
     let columnWidth: CGFloat
     let leafFrames: [CGRect]
     let groups: [Group]
-    /// Width actually kept clear beside the last row. Zero when the row could not give it up.
-    let reserved: CGFloat
 
     /// Columns that fit a width at the least readable tile width, up to the wall's three.
     static func columns(fitting width: CGFloat) -> Int {
@@ -180,34 +176,13 @@ struct WallPlan: Equatable {
         let regular = max(0, (width - CGFloat(min(max(leafCount, 1), columns) - 1) * Metric.tileGap)
                             / CGFloat(min(max(leafCount, 1), columns)))
 
-        // The last row gives way to the PiP only where its tiles stay readable beside it.
-        var reserved: CGFloat = 0
-        var lastRowTile = regular
-        let lastRowCount = leafCount == 0 ? 0 : leafCount - (leafRows - 1) * columns
-        if input.reservedTrailing > 0, sections > 1 {
-            let room = width - input.reservedTrailing
-            if let last = input.groups.last {
-                if !last.collapsed, room - 2 * WallFrameLayout.groupInset >= Metric.minimumTileWidth {
-                    reserved = input.reservedTrailing
-                }
-            } else {
-                let gaps = CGFloat(lastRowCount - 1) * Metric.tileGap
-                let fitted = (room - gaps) / CGFloat(max(1, lastRowCount))
-                if fitted >= Metric.minimumTileWidth {
-                    reserved = input.reservedTrailing
-                    lastRowTile = min(regular, fitted)
-                }
-            }
-        }
-
         // Each group's columns come from the width inside its own edge.
         struct GroupShape { let width: CGFloat, inner: CGFloat, columns: Int, rows: Int }
-        let shapes: [GroupShape] = input.groups.enumerated().map { index, group in
-            let own = index == input.groups.count - 1 ? width - reserved : width
-            let inner = max(0, own - 2 * WallFrameLayout.groupInset)
+        let shapes: [GroupShape] = input.groups.map { group in
+            let inner = max(0, width - 2 * WallFrameLayout.groupInset)
             let fit = Self.columns(fitting: inner)
             let rows = group.collapsed ? 0 : max(1, (group.workers.count + fit - 1) / fit)
-            return GroupShape(width: own, inner: inner, columns: fit, rows: rows)
+            return GroupShape(width: width, inner: inner, columns: fit, rows: rows)
         }
 
         // Heights. A row of standalone workers weighs 1.1 against 1 for a group's tile row, as in
@@ -220,15 +195,8 @@ struct WallPlan: Equatable {
         let unit = weight > 0 ? max(0, input.height - input.footerHeight - fixed) / weight : 0
         let leafHeight = max(Metric.minimumWallRowHeight, 1.1 * unit)
 
-        var frames = Self.tileFrames(count: leafCount, columns: columns, width: width, rowHeight: leafHeight,
+        let frames = Self.tileFrames(count: leafCount, columns: columns, width: width, rowHeight: leafHeight,
                                      rowGap: Metric.wallRowGap)
-        if reserved > 0, input.groups.isEmpty, lastRowTile < regular {
-            for column in 0..<lastRowCount {
-                let index = leafCount - lastRowCount + column
-                frames[index].origin.x = CGFloat(column) * (lastRowTile + Metric.tileGap)
-                frames[index].size.width = lastRowTile
-            }
-        }
         var y = leafRows == 0 ? 0 : CGFloat(leafRows) * leafHeight + CGFloat(leafRows - 1) * Metric.wallRowGap
         var groups: [Group] = []
         for (group, shape) in zip(input.groups, shapes) {
@@ -255,7 +223,6 @@ struct WallPlan: Equatable {
         self.columnWidth = regular
         self.leafFrames = frames
         self.groups = groups
-        self.reserved = reserved
     }
 
     /// Height of the local workers' part of the scroll.
@@ -328,12 +295,12 @@ struct WallPlan: Equatable {
 extension WallPlan.Input {
     /// The plan's input for a wall's workers.
     init(width: CGFloat, height: CGFloat, layout: WallLayout, collapsed: Set<String>,
-         reservedTrailing: CGFloat = 0, footerHeight: CGFloat = 0) {
+         footerHeight: CGFloat = 0) {
         self.init(width: width, height: height, leaves: layout.leaves.map(\.id),
                   groups: layout.groups.map { group in
                       WallPlan.GroupInput(id: group.id, workers: group.all.map(\.id), collapsed: collapsed.contains(group.id))
                   },
-                  reservedTrailing: reservedTrailing, footerHeight: footerHeight)
+                  footerHeight: footerHeight)
     }
 }
 
