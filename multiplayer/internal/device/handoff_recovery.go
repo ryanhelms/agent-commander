@@ -157,9 +157,7 @@ func (a *Agent) reconcileHandoff(ctx context.Context, s identity.Session, path s
 		if err := save(path, record); err != nil {
 			return nil, err
 		}
-		if a.auditUser == s.User {
-			delete(a.unsettled, record.Wire.ID)
-		}
+		a.updateRequesterAudit(s.User, record.Wire.ID, false)
 		return handoffRecoveryView(record), nil
 	}
 	record.HandoffRecovery.Replays++

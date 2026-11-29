@@ -69,8 +69,10 @@ type Config struct {
 	GitHubToken func(context.Context, string, string) (string, error)
 	// ReadDesktopBuild adapts the local platform for application build evidence.
 	ReadDesktopBuild func(context.Context, string) (DesktopBuild, error)
-	testGitHub       string
-	testPushURL      string
+	// WorkspaceMilestone observes newly persisted recipient milestones.
+	WorkspaceMilestone func(child, stage string, deliveredAt, at time.Time)
+	testGitHub         string
+	testPushURL        string
 }
 
 var (

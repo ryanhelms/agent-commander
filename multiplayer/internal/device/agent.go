@@ -74,16 +74,18 @@ type Agent struct {
 	authMu      sync.Mutex
 	edit        sync.Mutex
 	grantReadMu sync.Mutex
-	sendMu      sync.Mutex
 	receiptMu   sync.Mutex
-	// sendMu guards the current account's outstanding requester audits.
-	auditUser    string
-	unsettled    map[string]bool
-	creds        credentials
-	policy       localPolicy
-	lease        control.Lease
-	loginPending bool
-	problem      string
+	// submissionMu protects the registry, never the work performed under a gate.
+	submissionMu    sync.Mutex
+	submissionGates map[string]*submissionGate
+	// auditMu guards the current account's outstanding requester audits.
+	auditMu        sync.Mutex
+	requesterAudit *requesterAuditState
+	creds          credentials
+	policy         localPolicy
+	lease          control.Lease
+	loginPending   bool
+	problem        string
 	// access is the membership-request state after a refused sign-in:
 	// "", requestable, pending, approved, denied or full.
 	access      string

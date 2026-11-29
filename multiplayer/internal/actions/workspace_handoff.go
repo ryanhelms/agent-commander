@@ -359,16 +359,27 @@ func processWorkspaceHandoff(ctx context.Context, cfg Config, client *http.Clien
 	if observation == nil {
 		return !record.ownerActionable(workspaceHandoffResource(cfg, record))
 	}
+	previous := record.Observation
 	record.Observation = *observation
-	if !terminal {
-		_ = save(path, record)
-		return true
+	destination := path
+	if terminal {
+		destination = filepath.Join(workspaceStore(cfg), id+".json")
 	}
-	finalPath := filepath.Join(workspaceStore(cfg), id+".json")
-	if save(finalPath, record) == nil {
+	if save(destination, record) != nil {
+		return !terminal
+	}
+	if terminal {
 		_ = os.Remove(path) // A replay after either write sees the same operation ID.
 	}
-	return false
+	if cfg.WorkspaceMilestone != nil {
+		if previous.AcceptedAt == nil && observation.AcceptedAt != nil {
+			cfg.WorkspaceMilestone(record.ID, "accepted", record.DeliveredAt, *observation.AcceptedAt)
+		}
+		if previous.VerifiedAt == nil && observation.VerifiedAt != nil {
+			cfg.WorkspaceMilestone(record.ID, "verified", record.DeliveredAt, *observation.VerifiedAt)
+		}
+	}
+	return !terminal
 }
 
 func terminalWorkspaceHandoff(state string) bool {
