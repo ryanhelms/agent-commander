@@ -1295,7 +1295,8 @@ enum ActivityConversation {
     /// inside one agent turn is one group. Agent prose, a prompt, a reported result, a pending
     /// request, a plan, a compaction, an attention-tone event, a notice with no stated level and
     /// the open call each end it. A failed call is drawn under the group it follows and ends it
-    /// too.
+    /// too. The one attention-tone event that folds is a known line of the Claude ACP adapter's
+    /// startup stderr (`RoutineStartupStderr`); every other stderr ends the group.
     static func items(_ source: [ConversationItem], awaitingToolID: String? = nil, facts: ActivityFacts = .none,
                       reportsAsCoordinator: Bool = false) -> [PrettyItem] {
         var out: [PrettyItem] = []
@@ -1303,6 +1304,8 @@ enum ActivityConversation {
         var planIndex: Int?
         /// The identified ACP plans of the current turn: where each one's card or removal line is.
         var identified: [String: Int] = [:]
+        /// The routine startup stderr line the entry before the current one was, when it folded.
+        var routineStderr: RoutineStartupStderr?
         // Messages from other sessions, each read from the source records of its own references.
         let references = source.flatMap { item -> [TranscriptEntry] in
             switch item {
@@ -1413,6 +1416,9 @@ enum ActivityConversation {
             }
         }
         func classify(_ entry: TranscriptEntry) {
+            // The routine startup line directly before this entry, for Node's hint alone.
+            let before = routineStderr
+            routineStderr = nil
             switch entry.kind {
             case .prose(_, let fromUser):
                 flush()
@@ -1461,6 +1467,12 @@ enum ActivityConversation {
                     plan(entry, items: facts.plan(for: entry)?.plan, count: entry.origin?.itemCount, replaces: true)
                 } else if let event = ActivityEvent(entry: entry, hidesSecrets: facts.hidesSecrets), event.folds {
                     add(ActivitySteps.step(quiet: entry, event: event))
+                } else if let routine = RoutineStartupStderr(entry: entry), routine.folds(after: before),
+                          let event = ActivityEvent(entry: entry, hidesSecrets: facts.hidesSecrets) {
+                    // A known line of the Claude ACP adapter's startup: folded as a session
+                    // update is, with its whole text as the line. Any other stderr stays below.
+                    routineStderr = routine
+                    add(ActivitySteps.step(quiet: entry, event: event))
                 } else {
                     // An attention event, a notice with no stated level, or a role note: in the
                     // open, where it arrived. It ends the group.
@@ -1477,6 +1489,7 @@ enum ActivityConversation {
             case .activity(let activity):
                 activity.entries.forEach(classify)
             case .commander(let flow):
+                routineStderr = nil
                 // A reported result is prose in the conversation, never a line in a group.
                 let report = flow.calls.last { $0.tool == .result && $0.toolStatus == .done }
                 let calls = flow.calls.filter { $0.entry.id != report?.entry.id }
