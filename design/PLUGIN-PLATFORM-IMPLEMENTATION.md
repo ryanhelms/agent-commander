@@ -175,11 +175,11 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 | --- | --- |
 | 4.4 | Releases are signed with the ed25519 publisher signature only, with the key pinned on first install. GitHub artifact attestations are a later addition. |
 | 6.6 | A veto hook that times out or has crashed blocks the operation (fail closed) and raises it in Needs you with "Allow once" and "Disable this hook". |
-| 3.10, 3.11, 3.12, 6.2 | Public repositories `agent-commander-sdk-go`, `agent-commander-sdk-node`, `agent-commander-plugin-template` and `agent-commander-plugin-index`, under this repository's owner. The user, as relayed by the coordinator: "You also have full authority to create the public github repos (making sure they are agent-commander prefixed )." Create each only when its content is ready and passes conformance. Before the first push, check every file for secrets, personal data, internal host names, local paths and private code beyond the contract and SDK, and confirm with the user. No LICENSE until the user picks one; each README says so. |
+| 3.10, 3.11, 3.12, 6.2 | The user authorized creating public repositories `agent-commander-sdk-go`, `agent-commander-sdk-node`, `agent-commander-plugin-template` and `agent-commander-plugin-index`, under this repository's owner. Create each only when its content is ready and passes conformance. Before the first push, check every file for secrets, personal data, internal host names, local paths and code beyond the contract and SDK, and confirm with the user. They use the MIT license, named in each README and in package metadata; that does not license this repository. |
 | 3.13, 3.14, 3.15 | Left undone: `adag.mqtt` lives in another repository, and delegating to it needs the user's word. |
 | 3.2, 3.6, 4.6, 6.3, 6.7, 6.8, 6.10, 7.4 | The mockup is committed and built on as provisional; each goes in the demo for the user's approval. |
 | L.1 to L.4 | Out of this build. |
-| 7.1, 7.7 | Verify across two machines. The user, as relayed by the coordinator: "we can use any of the machines on the headscale network that we have access to." Coordinator limits: prefer a lab or idle machine; install only under a user account in its own directory; do not stop or change services already running there; remove what was installed; name the host in the report. |
+| 7.1, 7.7 | Verify across two machines. The user authorized using a machine on their private network. Prefer a lab or idle one; install only under a user account in its own directory; do not stop or change services already running there; remove what was installed. This repository is public, so describe the machine generically, such as "a Linux lab host", never by name or address. |
 
 ## Order
 
