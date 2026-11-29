@@ -619,6 +619,9 @@ struct NetworkPageScaffold<Actions: View, Content: View>: View {
     @Environment(\.theme) private var theme
     let place: String
     let pages: NetworkPages
+    /// Whether the composer opens on the page above the bands. A page that shows it in its
+    /// `.pageAside` passes `false` and places `NetworkComposerPanel` there itself.
+    var showsComposerInline: Bool = true
     @ViewBuilder var actions: Actions
     @ViewBuilder var content: Content
 
@@ -633,6 +636,8 @@ struct NetworkPageScaffold<Actions: View, Content: View>: View {
                 if state.isUnavailable || state.servers.isEmpty {
                     ShellLoadNote(text: state.isUnavailable
                                   ? "Commander can’t reach the network helper, so there is nothing to show here."
+                                  : place == NetworkPlace.servers && pages.actions.addServer != nil
+                                  ? "No server yet. Add server opens the form beside this page."
                                   : "Add a server in the network panel. Its \(NetworkPlace.title(place).lowercased()) show here once you sign in.",
                                   lamp: state.isUnavailable ? .error : .off)
                     if let open = pages.actions.openPanel {
@@ -655,19 +660,12 @@ struct NetworkPageScaffold<Actions: View, Content: View>: View {
         .accessibilityIdentifier("network-page-\(place)")
     }
 
-    /// The composer open on the page, under the telemetry strip and above the bands: the network
-    /// model's own host in an inspector panel, at its full height because the page scrolls.
+    /// The composer open on the page, under the telemetry strip and above the bands, at its full
+    /// height because the page scrolls. A page that opens its composer in an aside opts out.
     @ViewBuilder private var composer: some View {
-        if let composer = pages.selection.composer, let host = pages.composerHost {
-            NetworkInspector(title: composer.title, serverID: composer.server,
-                             serverName: composer.server.map { pages.content.serverName($0) },
-                             close: pages.actions.closeComposer) {
-                host(composer)
-            }
-            .frame(maxWidth: NetworkLayout.inspectorWidth + 120, alignment: .leading)
-            // A composer keeps its own draft: another target is another composer.
-            .id(composer)
-            .accessibilityIdentifier("network-composer")
+        if showsComposerInline, NetworkComposerPanel.isShown(pages) {
+            NetworkComposerPanel(pages: pages)
+                .frame(maxWidth: NetworkLayout.inspectorWidth + 120, alignment: .leading)
         }
     }
 
@@ -698,7 +696,35 @@ struct ShellPageBands<Content: View>: View {
 }
 
 extension NetworkPageScaffold where Actions == EmptyView {
-    init(place: String, pages: NetworkPages, @ViewBuilder content: () -> Content) {
-        self.init(place: place, pages: pages, actions: { EmptyView() }, content: content)
+    init(place: String, pages: NetworkPages, showsComposerInline: Bool = true,
+         @ViewBuilder content: () -> Content) {
+        self.init(place: place, pages: pages, showsComposerInline: showsComposerInline,
+                  actions: { EmptyView() }, content: content)
+    }
+}
+
+/// The open composer: the network model's own host in an inspector panel with its title and
+/// close. It takes the width it is given; the inline scaffold and an aside each size it.
+/// Add server is not shown here: it opens in the Servers page's own aside (`NetworkServersPage`).
+struct NetworkComposerPanel: View {
+    let pages: NetworkPages
+
+    /// Whether a composer is open that this panel shows.
+    static func isShown(_ pages: NetworkPages) -> Bool {
+        guard let composer = pages.selection.composer else { return false }
+        return composer != .addServer && pages.composerHost != nil
+    }
+
+    var body: some View {
+        if let composer = pages.selection.composer, composer != .addServer, let host = pages.composerHost {
+            NetworkInspector(title: composer.title, serverID: composer.server,
+                             serverName: composer.server.map { pages.content.serverName($0) },
+                             close: pages.actions.closeComposer) {
+                host(composer)
+            }
+            // A composer keeps its own draft: another target is another composer.
+            .id(composer)
+            .accessibilityIdentifier("network-composer")
+        }
     }
 }

@@ -1,9 +1,11 @@
 import SwiftUI
 
 // ATOMIC LEVEL: Organisms and pages (Network: Directory, Approvals, Shared).
-// Three collections with an inspector. The tables are the main window's; what the inspector holds
-// is the tray's organism for that thing, used as it is: the directory card, the request-access
-// form, the approval page and the grant sheet.
+// Three collections at the page's full width. What a row opens lies in the page's trailing aside
+// (`pageAside`), over the collection without resizing it, each page with its own remembered width.
+// The tables are the main window's; the aside holds the tray's organism for that thing, used as it
+// is: the directory card, the request-access form, the approval page and the grant sheet. The
+// queues' rows carry Review alone; their answers are in the aside.
 //
 //   NetworkGrantInspector       the grant sheet, with Cancel and Share (organism)
 //   NetworkDirectoryTable       what friends offer (organism)
@@ -24,17 +26,15 @@ struct NetworkGrantInspector: View {
 
     var body: some View {
         let state = pages.content, actions = pages.actions
-        let found = state.server(server)
         if let host = pages.grantHost {
             // The network model's own sheet, with its footer: Share reports its result there, and a
             // refusal stays on the sheet.
+            // It opens in the page's aside, which is always in view, so it needs no reveal.
             NetworkInspector(title: "Share", serverID: server, serverName: state.serverName(server), close: actions.closeGrant) {
                 host(server)
             }
-            // A sheet opened by Review or Share may be under the table in a narrow window.
-            .shellRevealed("grant-sheet", anchor: .top)
         } else {
-            sample.shellRevealed("grant-sheet", anchor: .top)
+            sample
         }
     }
 
@@ -130,20 +130,46 @@ struct NetworkDirectoryPage: View {
     var body: some View {
         let state = pages.content, actions = pages.actions
         let rows = state.directoryRows
-        NetworkPageScaffold(place: NetworkPlace.directory, pages: pages) {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
-                    NetworkDirectoryTable(rows: rows, selected: selected(in: rows)?.id) { row in
-                        var next = pages.selection
-                        next.directory = row.id
-                        actions.select(next)
-                    }
+        let chosen = selected(in: rows)
+        let composer = NetworkComposerPanel.isShown(pages) ? resourceComposer : nil
+        // A resource's composer opens in the aside, not on the page.
+        NetworkPageScaffold(place: NetworkPlace.directory, pages: pages, showsComposerInline: false) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
+                NetworkDirectoryTable(rows: rows, selected: chosen?.id) { row in
+                    var next = pages.selection
+                    next.directory = row.id
+                    actions.select(next)
                 }
-            } inspector: {
-                inspector(selected(in: rows))
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: composer != nil || chosen != nil,
+                       label: composer?.title ?? chosen?.entry.name.multiplayerDisplay ?? "Resource") {
+                if composer != nil {
+                    NetworkComposerPanel(pages: pages)
+                } else {
+                    inspector(chosen)
+                }
             }
         }
+    }
+
+    /// The width key of the Directory aside: a resource, its access request and its composers share it.
+    static let asideKey = "network.directory.resource"
+
+    /// A composer opened from a resource here: Consult, Hand off, Request review or Watch. The page's
+    /// other composers are not this page's.
+    private var resourceComposer: NetworkComposer? {
+        switch pages.selection.composer {
+        case .consult?, .handoff?, .reviewRequest?, .watch?: pages.selection.composer
+        default: nil
+        }
+    }
+
+    private func select(directory id: String?) {
+        var next = pages.selection
+        next.directory = id
+        pages.actions.select(next)
     }
 
     /// The entry being asked for wins; otherwise the row the person chose.
@@ -171,7 +197,7 @@ struct NetworkDirectoryPage: View {
                 }
             } else {
                 NetworkInspector(title: row.entry.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
-                                 note: nil) {
+                                 note: nil, close: { select(directory: nil) }) {
                     MultiplayerDirectoryPage(entries: [row.entry], isBusy: state.isBusy || state.server(row.server)?.isOnline != true,
                                              isWaiting: { _ in row.isWaiting },
                                              onRequest: { actions.requestAccess($0, row.server) },
@@ -189,7 +215,10 @@ struct NetworkDirectoryPage: View {
                 }
             }
         } else {
-            NetworkInspectorNote(text: "Choose a resource to see what it offers and what you can do with it.")
+            // The resource left the directory while it was open.
+            NetworkInspector(title: "Resource", close: { select(directory: nil) }) {
+                ShellNote(text: "This resource is no longer offered.", lamp: .off)
+            }
         }
     }
 }
@@ -200,14 +229,13 @@ struct NetworkApprovalTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkApprovalRow]
     let selected: String?
-    let isBusy: Bool
+    /// Opens the request in the page's aside, where it is answered.
     let open: (NetworkApprovalRow) -> Void
-    let decide: (NetworkApprovalRow, Bool) -> Void
 
     private static let who = ShellColumn(title: "from", width: NetworkLayout.personColumn)
     private static let wants = ShellColumn(title: "wants to")
     private static let clock = ShellColumn(title: "time", width: NeedsYouLayout.clockWidth, alignment: .trailing)
-    private static let verbs: CGFloat = 150
+    private static let verbs: CGFloat = 96
 
     var body: some View {
         ShellTable(columns: [Self.who, Self.wants, Self.clock], trailing: Self.verbs, items: rows,
@@ -225,16 +253,14 @@ struct NetworkApprovalTable: View {
                     .shellCell(Self.wants)
                 NeedsYouClockLabel(waiting: row.waiting, expiresIn: row.expiresIn).shellCell(Self.clock)
             } verbs: {
-                // An answer is never refused for being second: it waits its turn (NetworkAnswerQueue).
-                // A hand-off's verbs name its own summary, so same-headline rows stay distinct.
+                // Review is the queue's one verb: the answers are in the aside, beside the full request.
+                // A hand-off's hint names its own summary, so same-headline rows stay distinct.
                 let approval = row.approval
-                let subject = approval.workspaceHandoff ? ": \(approval.spokenSubject)" : nil
+                let subject = approval.workspaceHandoff ? approval.spokenSubject : "\(row.who)’s request"
                 NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer,
                                 answerTitle: row.answer.map(approval.outcomeTitle), verbs: [
-                    MultiplayerRowVerb(id: "deny", title: approval.denyTitle,
-                                       hint: approval.denyTitle + (subject ?? " \(row.who)’s request"), action: { decide(row, false) }),
-                    MultiplayerRowVerb(id: "approve", title: approval.approveTitle, isPrimary: true,
-                                       hint: approval.approveTitle + (subject ?? " \(row.who)’s request"), action: { decide(row, true) })
+                    MultiplayerRowVerb(id: "review", title: "Review", isPrimary: true,
+                                       hint: "Review \(subject)", action: { open(row) })
                 ])
             }
             .padding(.vertical, Space.xs)
@@ -249,25 +275,21 @@ struct NetworkAccessTable: View {
     /// The row in the inspector.
     var selected: String? = nil
     let now: Date
-    let isBusy: Bool
-    /// Shows a request in the inspector. Nil leaves the rows as text.
-    var select: ((NetworkAccessRow) -> Void)? = nil
+    /// Opens the request in the page's aside, where it is shared, declined or withdrawn.
     let review: (NetworkAccessRow) -> Void
-    /// Declines a request sent to you, or withdraws one you sent.
-    let remove: (NetworkAccessRow) -> Void
 
     private static let who = ShellColumn(title: "who", width: NetworkLayout.personColumn)
     private static let what = ShellColumn(title: "asks for")
     private static let way = ShellColumn(title: "sent", width: 56)
     private static let sent = ShellColumn(title: "when", width: 72, alignment: .trailing)
-    private static let verbs: CGFloat = 150
+    private static let verbs: CGFloat = 96
 
     var body: some View {
         ShellTable(columns: [Self.who, Self.what, Self.way, Self.sent], trailing: Self.verbs, items: rows,
                    empty: "No access request is open. Ask for access from the Directory.") { row in
             let request = row.request
             ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows the request",
-                          select: select.map { select in { select(row) } }, trailing: Self.verbs) {
+                          select: { review(row) }, trailing: Self.verbs) {
                 ShellPersonCell(name: row.who, serverID: row.server, serverName: row.serverName).shellCell(Self.who)
                 ShellCellText(title: row.resourceName, detail: row.result?.rowText ?? MultiplayerAccessRequestsPage.detail(request),
                               detailTone: row.result?.rowTone ?? .neutral)
@@ -276,17 +298,13 @@ struct NetworkAccessTable: View {
                     .shellCell(Self.way)
                 ShellCellFigure(text: MultiplayerActivityRow.time(request.createdAt, now: now)).shellCell(Self.sent)
             } verbs: {
-                if row.isIncoming {
+                // Review is the queue's one verb; Share, Decline and Withdraw are in the aside.
+                if row.isIncoming || request.isPending {
                     NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer, verbs: [
-                        MultiplayerRowVerb(id: "decline", title: "Decline",
-                                           hint: "Decline \(row.who)’s request", action: { remove(row) }),
-                        MultiplayerRowVerb(id: "review", title: "Review", isPrimary: true, isEnabled: !isBusy,
-                                           hint: "Review \(row.who)’s request in the share sheet", action: { review(row) })
-                    ])
-                } else if request.isPending {
-                    NetworkRowVerbs(isRunning: row.isRunning, result: row.result, answer: row.answer, verbs: [
-                        MultiplayerRowVerb(id: "withdraw", title: "Withdraw",
-                                           hint: "Withdraw your request for \(row.resourceName)", action: { remove(row) })
+                        MultiplayerRowVerb(id: "review", title: "Review", isPrimary: row.isIncoming,
+                                           hint: row.isIncoming ? "Review \(row.who)’s request"
+                                                                : "Review your request for \(row.resourceName)",
+                                           action: { review(row) })
                     ])
                 } else {
                     MultiplayerStateLabel(lamp: request.status == "granted" ? .on : .off, text: request.statusTitle,
@@ -314,67 +332,129 @@ struct NetworkApprovalsPage: View {
     var body: some View {
         let state = pages.content, actions = pages.actions
         let approvals = state.approvalRows, access = state.accessRows
+        let opened = openApproval(in: approvals)
+        let request = opened == nil ? access.first(where: { $0.id == pages.selection.access }) : nil
         NetworkPageScaffold(place: NetworkPlace.approvals, pages: pages) {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.l) {
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        // An answered row still shows its outcome, but it no longer waits and isn't counted.
-                        ShellBandHeading(title: "Waiting on you", count: "\(approvals.filter { $0.answer == nil }.count)",
-                                         note: approvals.isEmpty ? nil : "A grant set to Ask each time stops here until you answer.")
-                        NetworkApprovalTable(rows: approvals, selected: openApproval(in: approvals)?.id, isBusy: state.isBusy,
-                                             open: {
-                                                 select(access: nil)
-                                                 actions.openApproval($0.approval.id, $0.server)
-                                             },
-                                             decide: { row, approve in actions.decide(row.approval, row.server, approve) })
-                    }
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "Access requests", count: "\(access.filter { $0.answer == nil }.count)",
-                                         note: "Review opens the share sheet. Granting it answers the request.")
-                        NetworkAccessTable(rows: access, selected: openApproval(in: approvals) == nil ? pages.selection.access : nil,
-                                           now: state.now, isBusy: state.isBusy,
-                                           select: { row in
-                                               // One thing in the inspector: the open approval gives way.
-                                               actions.close()
-                                               select(access: row.id)
-                                           },
-                                           review: { actions.reviewAccess($0.request, $0.server) },
-                                           remove: { actions.removeAccess($0.request, $0.server, $0.isIncoming) })
-                    }
+            VStack(alignment: .leading, spacing: Space.l) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    // An answered row still shows its outcome, but it no longer waits and isn't counted.
+                    ShellBandHeading(title: "Waiting on you", count: "\(approvals.filter { $0.answer == nil }.count)",
+                                     note: approvals.isEmpty ? nil : "A grant set to Ask each time stops here until you answer.")
+                    NetworkApprovalTable(rows: approvals, selected: opened?.id,
+                                         open: {
+                                             // One thing in the aside: an open grant sheet or access request gives way.
+                                             select(access: nil)
+                                             actions.openApproval($0.approval.id, $0.server)
+                                         })
                 }
-            } inspector: {
-                if let server = pages.selection.grant {
-                    NetworkGrantInspector(server: server, pages: pages)
-                } else if openApproval(in: approvals) == nil, let row = access.first(where: { $0.id == pages.selection.access }) {
-                    accessInspector(row)
-                } else {
-                    inspector(openApproval(in: approvals))
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellBandHeading(title: "Access requests", count: "\(access.filter { $0.answer == nil }.count)",
+                                     note: "Review shows the request. Sharing it answers the request.")
+                    NetworkAccessTable(rows: access, selected: request?.id, now: state.now,
+                                       review: { row in
+                                           // One thing in the aside: the open approval and grant sheet give way.
+                                           actions.close()
+                                           select(access: row.id)
+                                       })
                 }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: isAsidePresented(opened: opened, request: request),
+                       label: pages.selection.grant != nil ? "Share" : request != nil ? "Access request" : "Approval") {
+                aside(opened: opened, request: request)
             }
         }
     }
 
+    /// The width key of the Approvals aside: the approval, the access request and the grant sheet
+    /// it opens share it.
+    static let asideKey = "network.approvals.request"
+
+    /// Open while the grant sheet, an approval or an access request is chosen. An approval that was
+    /// answered or expired while open stays, to say so.
+    private func isAsidePresented(opened: NetworkApprovalRow?, request: NetworkAccessRow?) -> Bool {
+        if pages.selection.grant != nil || opened != nil || request != nil { return true }
+        if let page = pages.content.sharePage, case .approval = page.page { return true }
+        return false
+    }
+
+    /// The grant sheet wins: Share on an access request turns the aside into it, and Cancel returns
+    /// to the same request because its selection is kept.
+    @ViewBuilder private func aside(opened: NetworkApprovalRow?, request: NetworkAccessRow?) -> some View {
+        if let server = pages.selection.grant {
+            NetworkGrantInspector(server: server, pages: pages)
+        } else if let request {
+            accessInspector(request)
+        } else {
+            inspector(opened)
+        }
+    }
+
+    /// Chooses an access request, or none, and closes the grant sheet in one selection: `select`
+    /// replaces the whole selection, so two writes would undo each other.
     private func select(access id: String?) {
         var next = pages.selection
         next.access = id
+        next.grant = nil
         pages.actions.select(next)
     }
 
+    /// An access request, with the answers that were the row's: Share and Decline on one sent to
+    /// you, Withdraw on one you sent that still waits.
     private func accessInspector(_ row: NetworkAccessRow) -> some View {
-        let request = row.request, now = pages.content.now
+        let state = pages.content, actions = pages.actions
+        let request = row.request, now = state.now
         var lines: [(label: String, value: String)] = [
             (row.isIncoming ? "From" : "To", row.who),
             ("Resource", row.resourceName),
-            ("Asks to", MultiplayerAccessRequestsPage.detail(request))
+            ("Actions", request.actionsTitle)
         ]
         let when = MultiplayerActivityRow.time(request.createdAt, now: now)
         if !when.isEmpty { lines.append(("Sent", when)) }
         if !row.isIncoming { lines.append(("State", request.statusTitle)) }
-        return NetworkRequestInspector(title: "Access request", serverID: row.server, serverName: row.serverName, lines: lines,
-                                       note: row.isIncoming
-                                        ? "Review opens the share sheet with what they asked for. Sharing answers the request; Decline refuses it and they can ask again."
-                                        : "\(row.who) decides. Withdraw takes the request back.",
-                                       close: { select(access: nil) })
+        // The whole note, cleaned and redacted as the row's is, without the row's 140-character cut.
+        let note = MultiplayerText.clean(request.note, limit: max(request.note.count, 1), redact: true)
+        let settled = row.isRunning || row.answer != nil || row.result?.isDone == true
+        let explanation = row.isIncoming
+            ? "Share opens the share sheet with what they asked for. Sharing answers the request; Decline refuses it and they can ask again."
+            : "\(row.who) decides. Withdraw takes the request back."
+        return NetworkInspector(title: "Access request", serverID: row.server, serverName: row.serverName,
+                                state: row.isRunning ? (.waiting, "Sending", .neutral) : nil,
+                                note: row.result?.rowText, close: { select(access: nil) }) {
+            MultiplayerBand {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        MultiplayerSummaryLine(label: line.label, value: line.value)
+                    }
+                    if !note.isEmpty {
+                        Text("“\(note)”").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            .accessibilityLabel("Note: \(note)")
+                            .accessibilityIdentifier("network-access-note")
+                    }
+                    Text(explanation).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } footer: {
+            if row.isIncoming {
+                Button("Decline") { actions.removeAccess(request, row.server, true) }
+                    .buttonStyle(MultiplayerTrayButtonStyle())
+                    .disabled(settled)
+                    .accessibilityLabel("Decline \(row.who)’s request")
+                    .accessibilityIdentifier("network-access-decline")
+                Button("Share…") { actions.reviewAccess(request, row.server) }
+                    .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                    .disabled(state.isBusy || settled)
+                    .help("Open the share sheet with what \(row.who) asked for")
+                    .accessibilityIdentifier("network-access-share")
+            } else if request.isPending {
+                Button("Withdraw") { actions.removeAccess(request, row.server, false) }
+                    .buttonStyle(MultiplayerTrayButtonStyle())
+                    .disabled(settled)
+                    .accessibilityLabel("Withdraw your request for \(row.resourceName)")
+                    .accessibilityIdentifier("network-access-withdraw")
+            }
+        }
     }
 
     private func openApproval(in rows: [NetworkApprovalRow]) -> NetworkApprovalRow? {
@@ -384,13 +464,14 @@ struct NetworkApprovalsPage: View {
 
     @ViewBuilder private func inspector(_ row: NetworkApprovalRow?) -> some View {
         let state = pages.content, actions = pages.actions
-        if let server = pages.selection.grant {
-            NetworkGrantInspector(server: server, pages: pages)
-        } else if let row {
+        if let row {
             let approval = row.approval
             let server = state.server(row.server)
-            NetworkInspector(title: approval.question, serverID: row.server,
-                             serverName: row.serverName, close: actions.close) {
+            // An answer is never refused for being second: it waits its turn (NetworkAnswerQueue).
+            let settled = row.isRunning || row.answer != nil || row.result?.isDone == true
+            NetworkInspector(title: approval.question, serverID: row.server, serverName: row.serverName,
+                             state: row.isRunning ? (.waiting, "Answering", .neutral) : nil,
+                             note: row.result?.rowText ?? row.answer.map(approval.outcomeTitle), close: actions.close) {
                 MultiplayerApprovalPage(approval: approval, serverName: row.serverName,
                                         color: MultiplayerTheme.swatch(for: row.server), resourceName: row.resourceName,
                                         kind: server?.resources.first { $0.id == approval.resource }?.kind ?? "",
@@ -406,17 +487,23 @@ struct NetworkApprovalsPage: View {
                 }
                 .buttonStyle(MultiplayerTrayButtonStyle())
                 .help("See earlier uses of this resource")
+                // As the row's verbs were: an answer while another runs waits its turn, so only this
+                // request's own state disables them.
                 Button(approval.denyTitle) { actions.decide(approval, row.server, false) }
                     .buttonStyle(MultiplayerTrayButtonStyle())
-                    .disabled(state.isBusy)
+                    .disabled(settled)
+                    .accessibilityIdentifier("network-approval-deny")
                 Button(approval.approveTitle) { actions.decide(approval, row.server, true) }
                     .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                    .disabled(state.isBusy)
+                    .disabled(settled)
+                    .accessibilityIdentifier("network-approval-approve")
             }
-        } else if let page = state.sharePage, case .approval = page.page {
-            NetworkInspectorNote(text: "This request was answered or expired.")
+            .id(row.id)
         } else {
-            NetworkInspectorNote(text: "Choose a request to see what it runs and the grant it runs under.")
+            // Answered elsewhere or expired while open: say so until the person closes it.
+            NetworkInspector(title: "Request", close: actions.close) {
+                ShellNote(text: "This request was answered or expired.", lamp: .off)
+            }
         }
     }
 }
@@ -429,20 +516,19 @@ struct NetworkSharedTable: View {
     let selected: String?
     let now: Date
     let isBusy: Bool
+    /// Opens the resource in the page's aside, where it is shared and its grants revoked.
     let select: (NetworkSharedRow) -> Void
-    let share: (NetworkSharedRow) -> Void
 
     private static let name = ShellColumn(title: "resource")
     private static let people = ShellColumn(title: "shared with", width: 176)
     private static let grants = ShellColumn(title: "grants", width: 48, alignment: .trailing)
     private static let lapses = ShellColumn(title: "first lapses", width: 132, alignment: .trailing)
-    private static let verbs: CGFloat = 64
 
     var body: some View {
-        ShellTable(columns: [Self.name, Self.people, Self.grants, Self.lapses], trailing: Self.verbs, items: rows,
+        ShellTable(columns: [Self.name, Self.people, Self.grants, Self.lapses], items: rows,
                    empty: "You share nothing yet. Share a worker or a repository from its menu on the wall.") { row in
-            ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows its grants",
-                          select: { select(row) }, trailing: Self.verbs) {
+            ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows its grants and Share",
+                          select: { select(row) }) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: row.resource.kind),
                                     tone: row.grants.isEmpty ? .neutral : .working, size: 20)
@@ -462,11 +548,6 @@ struct NetworkSharedTable: View {
                 people(row).shellCell(Self.people)
                 ShellCellFigure(text: "\(row.grants.count)").shellCell(Self.grants)
                 ShellCellFigure(text: row.nextExpiry.map { MultiplayerTime.display($0, now: now) } ?? "–").shellCell(Self.lapses)
-            } verbs: {
-                MultiplayerVerbStrip(verbs: [
-                    MultiplayerRowVerb(id: "share", title: "Share…", isEnabled: !isBusy,
-                                       hint: "Share \(row.resource.name.multiplayerDisplay) with a friend", action: { share(row) })
-                ])
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("network-shared-\(row.id)")
@@ -501,7 +582,8 @@ struct NetworkSharedInspector: View {
     var body: some View {
         let state = pages.content, actions = pages.actions
         NetworkInspector(title: row.resource.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
-                         note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil) {
+                         note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil,
+                         close: close) {
             if !row.holders.isEmpty {
                 MultiplayerBand {
                     VStack(alignment: .leading, spacing: Space.s) {
@@ -545,7 +627,7 @@ struct NetworkSharedInspector: View {
                                     select(revoking: nil)
                                     revoke(grant, row.server)
                                 })
-                                .shellRevealed("revoke-\(key)")
+                            .shellRevealed("revoke-\(key)")
                         }
                     }
                 }
@@ -569,6 +651,14 @@ struct NetworkSharedInspector: View {
         pages.actions.select(next)
     }
 
+    /// Closes the aside, and with it any revoke that waits for its second press.
+    private func close() {
+        var next = pages.selection
+        next.shared = nil
+        next.revoking = nil
+        pages.actions.select(next)
+    }
+
     /// "Consult, up to 10 uses, until 14:30".
     static func caption(_ grant: MultiplayerGrant, now: Date) -> String {
         var parts = [MultiplayerCapability.title(grant.capability)]
@@ -587,26 +677,28 @@ struct NetworkSharedPage: View {
         let rows = state.sharedRows
         let selected = rows.first { $0.id == pages.selection.shared }
         NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "You share", count: "\(rows.count)")
-                    NetworkSharedTable(rows: rows, selected: selected?.id, now: state.now, isBusy: state.isBusy,
-                                       select: { row in
-                                           var next = pages.selection
-                                           next.shared = row.id
-                                           actions.select(next)
-                                       },
-                                       share: { actions.share($0.server, nil, $0.resource.id) })
-                }
-            } inspector: {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "You share", count: "\(rows.count)")
+                NetworkSharedTable(rows: rows, selected: selected?.id, now: state.now, isBusy: state.isBusy,
+                                   select: { row in
+                                       var next = pages.selection
+                                       next.shared = row.id
+                                       actions.select(next)
+                                   })
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: pages.selection.grant != nil || selected != nil,
+                       label: pages.selection.grant != nil ? "Share" : selected?.resource.name.multiplayerDisplay ?? "Resource") {
+                // Share… in the resource's footer turns the aside into the grant sheet; Cancel returns to it.
                 if let server = pages.selection.grant {
                     NetworkGrantInspector(server: server, pages: pages)
                 } else if let selected {
                     NetworkSharedInspector(row: selected, pages: pages)
-                } else {
-                    NetworkInspectorNote(text: "Choose a resource to see who can use it, for how long, and who holds control.")
                 }
             }
         }
     }
+
+    /// The width key of the Shared aside: a resource and the grant sheet it opens share it.
+    static let asideKey = "network.shared.resource"
 }

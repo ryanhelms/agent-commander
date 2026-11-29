@@ -29,44 +29,60 @@ struct TeamsWorkspaceContext {
 
 // MARK: - Board
 
+/// The board at the page's full width. A chosen card, or the New card form, opens in the page's
+/// trailing aside, over the board, without moving it.
 struct TeamsBoardBand: View {
     let context: TeamsWorkspaceContext
+
+    /// The width key of the board's aside: the card and the New card form share it.
+    static let asideKey = "teams.board.card"
 
     var body: some View {
         let pages = context.pages, state = pages.content, key = context.key
         let openID = pages.selection.card.flatMap { $0.hasPrefix(key + "/") ? String($0.dropFirst(key.count + 1)) : nil }
+        let composing = pages.selection.composer == .card(workspace: key)
         let total = state.cards[key]?.count ?? 0
-        NetworkSplit {
-            VStack(alignment: .leading, spacing: Space.s) {
-                ShellBandHeading(title: "Board", count: "\(total)", note: "Claim a card to work on it. Complete it with a result.") {
-                    Button("New card…") { pages.send(.newCard(workspace: key)) }.buttonStyle(ThemeButtonStyle(compact: true))
-                        .accessibilityIdentifier("teams-new-card")
-                }
-                if let problem = state.cardProblems[key] {
-                    ShellNote(text: problem, lamp: .error).themePanel()
-                } else if total == 0, state.readingCards.contains(key) {
-                    ShellNote(text: "Reading the board…", lamp: .waiting).themePanel()
-                } else {
-                    TeamsBoardColumns(columns: MultiplayerCard.State.allCases.map { ($0, state.boardCards($0, in: key)) },
-                                      selected: openID,
-                                      open: { pages.send(.openCard($0.id, workspace: key)) },
-                                      claim: { pages.send(.claimCard($0, workspace: key)) })
-                }
+        VStack(alignment: .leading, spacing: Space.s) {
+            ShellBandHeading(title: "Board", count: "\(total)", note: "Claim a card to work on it. Complete it with a result.") {
+                Button("New card…") { pages.send(.newCard(workspace: key)) }.buttonStyle(ThemeButtonStyle(compact: true))
+                    .accessibilityIdentifier("teams-new-card")
             }
-        } inspector: {
-            if pages.selection.composer == .card(workspace: key) {
-                cardForm
-            } else if let openID, let host = pages.host {
-                // The network model's own card host: it reads the card and changes it itself.
-                NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
-                                 close: { pages.send(.openCard(nil, workspace: key)) }) {
-                    host(.card(openID, workspace: key))
-                }
-                .id(openID)
-            } else if let openID, let card = state.card(openID, in: key) {
-                cardInspector(card)
+            if let problem = state.cardProblems[key] {
+                ShellNote(text: problem, lamp: .error).themePanel()
+            } else if total == 0, state.readingCards.contains(key) {
+                ShellNote(text: "Reading the board…", lamp: .waiting).themePanel()
             } else {
-                NetworkInspectorNote(text: "Choose a card to read it, claim it, or complete it with a result.")
+                TeamsBoardColumns(columns: MultiplayerCard.State.allCases.map { ($0, state.boardCards($0, in: key)) },
+                                  selected: openID,
+                                  open: { pages.send(.openCard($0.id, workspace: key)) },
+                                  claim: { pages.send(.claimCard($0, workspace: key)) })
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .pageAside(widthKey: Self.asideKey, isPresented: composing || openID != nil,
+                   label: composing ? "New card" : "Card") {
+            aside(openID: openID, composing: composing)
+        }
+    }
+
+    @ViewBuilder private func aside(openID: String?, composing: Bool) -> some View {
+        let pages = context.pages, state = pages.content, key = context.key
+        if composing {
+            cardForm
+        } else if let openID, let host = pages.host {
+            // The network model's own card host: it reads the card and changes it itself.
+            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
+                             close: { pages.send(.openCard(nil, workspace: key)) }) {
+                host(.card(openID, workspace: key))
+            }
+            .id(openID)
+        } else if let openID, let card = state.card(openID, in: key) {
+            cardInspector(card)
+        } else if openID != nil {
+            // The card left the board while it was open.
+            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
+                             close: { pages.send(.openCard(nil, workspace: key)) }) {
+                ShellNote(text: "This card is no longer on the board.", lamp: .off)
             }
         }
     }
@@ -231,6 +247,9 @@ struct TeamsIntegrationBand: View {
     @Environment(\.theme) private var theme
     let context: TeamsWorkspaceContext
 
+    /// The width key of the Add a branch aside.
+    static let asideKey = "teams.integration.branch"
+
     var body: some View {
         if context.workspace.usesQueue { queue } else { pullRequests }
     }
@@ -252,8 +271,7 @@ struct TeamsIntegrationBand: View {
         let confirming = pages.selection.confirming == .merge(workspace: key)
         // Only the owner's Mac runs the queue, so only the owner adds to it, removes from it and runs it.
         let owner = context.isOwner
-        return NetworkSplit {
-            VStack(alignment: .leading, spacing: Space.s) {
+        return VStack(alignment: .leading, spacing: Space.s) {
                 ShellBandHeading(title: "Merge queue", count: Self.queueCount(queued: waiting.count, of: entries.count),
                                  note: owner ? "The queue on this Mac. It tests each branch and merges them in order."
                                              : "The queue on the owner’s Mac. Only \(context.ownerName) adds branches and runs it.") {
@@ -299,13 +317,15 @@ struct TeamsIntegrationBand: View {
                     }
                 }
             }
-        } inspector: {
-            if pages.selection.composer == .queue(workspace: key), let host = pages.host {
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .pageAside(widthKey: Self.asideKey, isPresented: pages.selection.composer == .queue(workspace: key),
+                   label: "Add a branch") {
+            if let host = pages.host {
                 NetworkInspector(title: "Add a branch", serverID: context.server.id, serverName: context.name,
                                  close: { pages.send(.closeComposer) }) {
                     host(.queue(workspace: key))
                 }
-            } else if pages.selection.composer == .queue(workspace: key) {
+            } else {
                 NetworkInspector(title: "Add a branch", serverID: context.server.id, serverName: context.name,
                                  note: "It joins the end of the queue.", close: { pages.send(.closeComposer) }) {
                     TeamsFormBand(refusal: state.refusal) {
@@ -317,10 +337,6 @@ struct TeamsIntegrationBand: View {
                     Button("Add to queue") { pages.send(.sendQueue) }.buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                         .disabled(!pages.drafts.wrappedValue.queue.canSend || pages.isRunning("composer", key))
                 }
-            } else {
-                NetworkInspectorNote(text: owner
-                    ? "Add a branch a contributor pushed to this Mac. Run merge asks first, naming each branch’s test command and the order."
-                    : "Push your branch to the owner’s Mac and ask \(context.ownerName) to queue it. Only the owner adds branches and runs the merge.")
             }
         }
     }
@@ -372,11 +388,13 @@ struct TeamsClaimsBand: View {
     @Environment(\.theme) private var theme
     let context: TeamsWorkspaceContext
 
+    /// The width key of the Claim aside.
+    static let asideKey = "teams.claims.claim"
+
     var body: some View {
         let pages = context.pages, state = pages.content, key = context.key
         let claims = context.workspace.claims
-        NetworkSplit {
-            VStack(alignment: .leading, spacing: Space.s) {
+        VStack(alignment: .leading, spacing: Space.s) {
                 ShellBandHeading(title: "Claims", count: "\(claims.count)",
                                  note: "A claim lapses 10 minutes after its holder’s Mac goes away.") {
                     Button("Claim…") { pages.send(.startClaim(workspace: key)) }.buttonStyle(ThemeButtonStyle(compact: true))
@@ -400,14 +418,16 @@ struct TeamsClaimsBand: View {
                         }
                         .accessibilityIdentifier("teams-claim-\(claim.id)")
                 }
-            }
-        } inspector: {
-            if pages.selection.composer == .claim(workspace: key), let host = pages.host {
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .pageAside(widthKey: Self.asideKey, isPresented: pages.selection.composer == .claim(workspace: key),
+                   label: "Claim") {
+            if let host = pages.host {
                 NetworkInspector(title: "Claim", serverID: context.server.id, serverName: context.name,
                                  close: { pages.send(.closeComposer) }) {
                     host(.claim(workspace: key))
                 }
-            } else if pages.selection.composer == .claim(workspace: key) {
+            } else {
                 NetworkInspector(title: "Claim", serverID: context.server.id, serverName: context.name,
                                  note: "Others see it at once.", close: { pages.send(.closeComposer) }) {
                     TeamsFormBand(refusal: state.refusal) {
@@ -418,8 +438,6 @@ struct TeamsClaimsBand: View {
                     Button("Claim") { pages.send(.sendClaim) }.buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                         .disabled(!pages.drafts.wrappedValue.claim.canSend || pages.isRunning("composer", key))
                 }
-            } else {
-                NetworkInspectorNote(text: "Claim an issue or paths before an agent starts on them. An overlapping claim is refused and names who holds it.")
             }
         }
     }

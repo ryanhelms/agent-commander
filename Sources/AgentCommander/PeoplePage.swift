@@ -1,14 +1,17 @@
 import SwiftUI
 
 // ATOMIC LEVEL: Organisms and the page (People).
-// Who wants to be a friend, your friends on each server, and beside them who you are and what has
-// happened lately. The friend row, the identity band, the activity band and the profile editor are
-// the tray's, used as they are; the request table and the grid are the main window's.
+// Who wants to be a friend and your friends on each server, at the page's full width. A request,
+// your profile, the activity feed, the grant sheet and the page's composers open on demand in its
+// trailing aside (`pageAside`). The friend row, the identity band, the activity band and the profile
+// editor are the tray's, used as they are; the request table and the grid are the main window's.
 //
-//   PeopleRequestTable   friend requests, with Accept and Decline (organism)
-//   PeopleGrid           friends grouped by server, several to a line (organism)
-//   PeopleInspector      you on each server and the activity feed, or the profile editor (organism)
-//   PeoplePage           (page)
+//   PeopleRequestTable       friend requests, with Accept and Decline (organism)
+//   PeopleGrid               friends grouped by server, several to a line (organism)
+//   PeopleAside              what the aside shows, from the open thing that wins (value)
+//   PeopleInspector          you on each server, or the profile editor (organism)
+//   PeopleActivityInspector  the activity feed with its filters (organism)
+//   PeoplePage               (page)
 
 struct PeopleRequestTable: View {
     let rows: [NetworkFriendRow]
@@ -108,11 +111,43 @@ struct PeopleGrid: View {
     }
 }
 
-/// Beside the friends: the profile editor while it is open, otherwise you on each server and the
-/// activity feed.
+/// What the People aside shows, from the open thing that wins. The model's own (the grant sheet, a
+/// composer, the profile editor, a friend request) wins over the panel the page opened itself.
+enum PeopleAside: Equatable {
+    case grant(server: String)
+    case composer(NetworkComposer)
+    case profile
+    case friendRequest(String)
+    case you
+    case activity
+
+    /// A panel the page opens from its header, with no route in the network model.
+    enum Panel: Equatable { case you, activity }
+
+    static func resolve(grant: String?, composer: NetworkComposer?, editingProfile: Bool,
+                        friendRequest: String?, panel: Panel?) -> PeopleAside? {
+        if let grant { return .grant(server: grant) }
+        if let composer {
+            switch composer {
+            case .addFriend, .invite, .membership: return .composer(composer)
+            default: break
+            }
+        }
+        if editingProfile { return .profile }
+        if let friendRequest { return .friendRequest(friendRequest) }
+        switch panel {
+        case .you?: return .you
+        case .activity?: return .activity
+        case nil: return nil
+        }
+    }
+}
+
+/// The profile editor while it is open, otherwise you on each server, with Edit, Invite and Membership.
 struct PeopleInspector: View {
     @Environment(\.theme) private var theme
     let pages: NetworkPages
+    var close: (() -> Void)? = nil
 
     var body: some View {
         let state = pages.content, actions = pages.actions
@@ -131,7 +166,8 @@ struct PeopleInspector: View {
             }
         } else {
             let mine = state.online.filter { !$0.handle.isEmpty }
-            NetworkInspector(title: "You and your network") {
+            NetworkInspector(title: "You and your network", close: close) {
+                if mine.isEmpty { ShellNote(text: "Sign in to a server to see yourself here.", lamp: .off) }
                 ForEach(mine) { server in
                     HStack(spacing: Space.xs + 2) {
                         ShellServerTag(id: server.id, name: server.name)
@@ -148,24 +184,57 @@ struct PeopleInspector: View {
                                             onInvite: { actions.invite?(server.id) },
                                             onMembership: { actions.membership?(server.id) })
                 }
-                MultiplayerActivityBand(events: state.activity, hasAny: state.hasActivity, unseen: state.unseen,
-                                        servers: state.servers.map(\.summary), actors: state.activityActors,
-                                        server: pages.drafts.activityServer, friend: pages.drafts.activityFriend,
-                                        now: state.now, onMarkSeen: actions.markActivitySeen)
             }
         }
+    }
+}
+
+/// What has happened lately on your network: the tray's activity band, with its server and friend
+/// filters and who did each thing.
+struct PeopleActivityInspector: View {
+    let pages: NetworkPages
+    let close: () -> Void
+
+    var body: some View {
+        let state = pages.content
+        NetworkInspector(title: "Activity", close: close) {
+            MultiplayerActivityBand(events: state.activity, hasAny: state.hasActivity, unseen: state.unseen,
+                                    servers: state.servers.map(\.summary), actors: state.activityActors,
+                                    server: pages.drafts.activityServer, friend: pages.drafts.activityFriend,
+                                    now: state.now, onMarkSeen: pages.actions.markActivitySeen)
+        }
+        .accessibilityIdentifier("people-activity")
     }
 }
 
 /// People.
 struct PeoplePage: View {
     let pages: NetworkPages
+    /// The panel opened from the header: you on each server, or the activity feed.
+    @State private var panel: PeopleAside.Panel?
+
+    /// The width key of the People aside: friend requests, your profile, the grant sheet and the
+    /// page's composers share it.
+    static let asideKey = "network.people.detail"
+    /// The width key of the activity feed's aside.
+    static let activityAsideKey = "network.people.activity"
 
     var body: some View {
         let state = pages.content, actions = pages.actions
         let requests = state.friendRequests
         let addable = state.online.filter { $0.summary.state != .certChanged }
-        NetworkPageScaffold(place: NetworkPlace.people, pages: pages) {
+        let friendRequest = requests.first(where: { $0.id == pages.selection.friend })?.id
+        let aside = PeopleAside.resolve(grant: pages.selection.grant,
+                                        composer: NetworkComposerPanel.isShown(pages) ? pages.selection.composer : nil,
+                                        editingProfile: state.profileServer != nil, friendRequest: friendRequest, panel: panel)
+        // Add friend, Invite and Membership open in the aside, not on the page.
+        NetworkPageScaffold(place: NetworkPlace.people, pages: pages, showsComposerInline: false) {
+            Button("Profile") { open(.you) }.buttonStyle(ThemeButtonStyle())
+                .help("Your profile on each server, with Invite and Membership")
+                .accessibilityIdentifier("people-you")
+            Button("Activity") { open(.activity) }.buttonStyle(ThemeButtonStyle())
+                .help("What has happened lately on your network")
+                .accessibilityIdentifier("people-activity-open")
             if let add = actions.addFriend {
                 if addable.count == 1, let only = addable.first {
                     Button("Add friend…") { add(only.id) }.buttonStyle(ThemeButtonStyle()).disabled(state.isBusy)
@@ -182,47 +251,83 @@ struct PeoplePage: View {
                 }
             }
         } content: {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.l) {
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "Friend requests", count: "\(requests.count)")
-                        PeopleRequestTable(rows: requests, selected: pages.selection.friend, isBusy: state.isBusy,
-                                           select: { select(friend: $0.id) },
-                                           accept: { actions.acceptFriend($0.request, $0.server) },
-                                           decline: actions.declineFriend.map { decline in { decline($0.request, $0.server) } })
-                    }
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        let available = state.friendsAvailable ?? state.people.reduce(0) { $0 + $1.onlineCount }
-                        ShellBandHeading(title: "Friends", count: "\(available) online",
-                                         note: "Someone on two servers counts once.")
-                        PeopleGrid(groups: state.people, isBusy: state.isBusy, avatar: state.avatar,
-                                   share: { handle, server in actions.share(server, handle, nil) },
-                                   loadAvatar: actions.loadAvatar)
-                    }
+            VStack(alignment: .leading, spacing: Space.l) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellBandHeading(title: "Friend requests", count: "\(requests.count)")
+                    PeopleRequestTable(rows: requests, selected: pages.selection.friend, isBusy: state.isBusy,
+                                       select: { select(friend: $0.id) },
+                                       accept: { actions.acceptFriend($0.request, $0.server) },
+                                       decline: actions.declineFriend.map { decline in { decline($0.request, $0.server) } })
                 }
-            } inspector: {
-                if let server = pages.selection.grant {
-                    NetworkGrantInspector(server: server, pages: pages)
-                } else if let row = requests.first(where: { $0.id == pages.selection.friend }) {
-                    NetworkRequestInspector(
-                        title: "Friend request", serverID: row.server, serverName: row.serverName,
-                        lines: [("From", row.who), ("Server", row.serverName)]
-                            + (row.waiting.map { [(label: "Waiting", value: NetworkSpoken.duration($0))] } ?? []),
-                        note: "Friends see each other’s presence and can ask for access. Declining refuses this request; \(row.who) can ask again.",
-                        close: { select(friend: nil) })
-                } else {
-                    PeopleInspector(pages: pages)
+                VStack(alignment: .leading, spacing: Space.s) {
+                    let available = state.friendsAvailable ?? state.people.reduce(0) { $0 + $1.onlineCount }
+                    ShellBandHeading(title: "Friends", count: "\(available) online",
+                                     note: "Someone on two servers counts once.")
+                    PeopleGrid(groups: state.people, isBusy: state.isBusy, avatar: state.avatar,
+                               share: { handle, server in actions.share(server, handle, nil) },
+                               loadAvatar: actions.loadAvatar)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            // One aside at a time; the activity feed keeps its own width.
+            .pageAside(widthKey: Self.asideKey, isPresented: aside.map { $0 != .activity } ?? false,
+                       label: label(aside)) {
+                if let aside, aside != .activity { content(aside, requests: requests) }
+            }
+            .pageAside(widthKey: Self.activityAsideKey, isPresented: aside == .activity, label: "Activity") {
+                PeopleActivityInspector(pages: pages, close: { panel = nil })
+            }
+        }
+    }
+
+    @ViewBuilder private func content(_ aside: PeopleAside, requests: [NetworkFriendRow]) -> some View {
+        switch aside {
+        case .grant(let server):
+            NetworkGrantInspector(server: server, pages: pages)
+        case .composer:
+            NetworkComposerPanel(pages: pages)
+        case .profile, .you:
+            PeopleInspector(pages: pages, close: { panel = nil })
+        case .friendRequest(let id):
+            if let row = requests.first(where: { $0.id == id }) {
+                NetworkRequestInspector(
+                    title: "Friend request", serverID: row.server, serverName: row.serverName,
+                    lines: [("From", row.who), ("Server", row.serverName)]
+                        + (row.waiting.map { [(label: "Waiting", value: NetworkSpoken.duration($0))] } ?? []),
+                    note: "Friends see each other’s presence and can ask for access. Declining refuses this request; \(row.who) can ask again.",
+                    close: { select(friend: nil) })
+            }
+        case .activity:
+            EmptyView()
+        }
+    }
+
+    private func label(_ aside: PeopleAside?) -> String {
+        switch aside {
+        case .grant?: "Share"
+        case .composer(let composer)?: composer.title
+        case .profile?: "Your profile"
+        case .friendRequest?: "Friend request"
+        case .you?: "You and your network"
+        case .activity?: "Activity"
+        case nil: "Details"
         }
     }
 }
 
 private extension PeoplePage {
     func select(friend id: String?) {
+        // A request opened from the table takes the page's own panel's place.
+        if id != nil { panel = nil }
         var next = pages.selection
         next.friend = id
         pages.actions.select(next)
+    }
+
+    /// Opens a header panel. A friend request open in the aside gives way to it.
+    func open(_ next: PeopleAside.Panel) {
+        if pages.selection.friend != nil { select(friend: nil) }
+        panel = next
     }
 }
 
