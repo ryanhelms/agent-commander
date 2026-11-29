@@ -33,3 +33,25 @@ The Integration QA window showed Pretty on the coordinator and worker wall. The 
 The Handoff QA window opened a synthetic queued workspace hand-off by its exact Network approval link. The review offered Start and Decline. Start changed that approval to Start requested and left the other two approvals waiting. This exercised the integrated native review against fixture data.
 
 Both QA windows used separate bundle identities. The primary app and system settings were left alone.
+
+## Provider checks on November 29, 2026
+
+The disposable Provider QA cockpit used the native app build stamped `f5ec39d-dirty` and a separate local Commander service. A managed Codex ACP run opened an exact request in Pretty. I entered a distinct QA reply in the native field and observed the same text in the provider's completed reply. The service recorded the request as answered. The complete typed history contained 54 records, including prompt completion, session metadata, usage updates and tool calls.
+
+A separate real Claude ACP run read a disposable marker, delegated two read-only Commander workers and completed. Its typed history contained 123 records, including read and search tools, command discovery, usage updates and prompt completion. This managed coordinator offered no write tool, so the run could not exercise an ACP write-permission request. It produced no observed compaction, elicitation or provider child-session update. The two Commander workers do not establish provider child-session support.
+
+Both runs used isolated state. This evidence covers these workflows on the recorded build. The final-head native and provider checks remain open.
+
+### Managed provider policy probes
+
+On November 29, the isolated Provider QA window displayed a live request from a real Claude coordinator over ACP. Opening the request focused its Pretty reply field. Submitting `cedar` returned keyboard focus to the working coordinator and the service then reported the run complete with that exact answer. This was a Commander free-form request.
+
+The same managed Claude profile exposed Read, Grep and Glob. It withheld the native Agent/Task and AskUserQuestion tools, which the live child and choice probes confirmed. The attempted edit produced only reads and the Commander result, left its disposable file unchanged, and emitted no ACP permission request. The permission-kind tests use fixture observations and do not replace that live check.
+
+In an isolated Codex ACP 2.9.0 managed run, the provider reported `request_user_input` was unavailable in Default mode. It reported native child tools were listed and their use was prohibited in this managed session. The typed history confirmed no native question or child request was emitted. This is limited to that managed path.
+
+The pinned Go SDK (v0.1.20) can advertise child sessions, notices and compaction in ACP v1. Its initialize configuration has no prompt-suggestions capability. Claude ACP 0.109.1 documents that it sends suggestions only when the client advertises `session.promptSuggestions`. The private-source and display checks exercise fixture input for that capability.
+
+The isolated Provider QA window was the only cockpit used for the live reply in this pass. No system settings changed.
+
+The registered stock Claude ACP path supplied a real `image/gif` block from reading a disposable one-pixel GIF. The typed live history records the media type and original bytes. Its transcript also included hook notices as assistant text. That text alone does not establish a typed ACP hook event. Stock Bash and Edit completed without a permission prompt on the disposable workspace.

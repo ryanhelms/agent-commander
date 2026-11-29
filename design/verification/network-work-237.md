@@ -33,3 +33,5 @@ The People Teams QA cockpit opened the named person on a cold launch, matching t
 These runs used the native app with synthetic relay responses. The final layout, focus, accessibility, and unavailable-target matrix remains the merge gate.
 
 The later Knowledge Cold QA build also opened version 1 directly from a cold launch. A link to an item missing from the library showed Looking, then Not found, without an Install action.
+
+On November 29, 2026 the separate Review QA window used the `f5ec39d-dirty` app and the synthetic relay-error fixture. A cold link opened approval `ap-3` beside the queue. Approve reported “The relay could not record this decision. Try again.” The same approval stayed selected and all three approvals remained waiting. This records the relay-error workflow on that build. It remains to be checked on the final integrated build.
