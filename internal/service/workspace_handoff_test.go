@@ -74,6 +74,62 @@ func TestWorkspaceHandoffAutoStartAndReplay(t *testing.T) {
 	}
 }
 
+func TestWorkspaceHandoffAutoStartRegistersOriginalClaudeSession(t *testing.T) {
+	f := newFixture(t)
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = f.dir
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	git("init")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "expected")
+	head := git("rev-parse", "HEAD")
+
+	f.call("POST", "/v1/runs", "", map[string]string{"path": f.dir, "client": "claude", "task": "Anchor the handoff"}, 201, "")
+	anchor := f.launched()
+	anchorPath := "/v1/workers/" + anchor.ID
+	anchorSession := NativeSession{HarnessInstance: LocalClaudeHarness, SessionID: "anchor-session"}
+	f.call("POST", anchorPath+"/native-session", "", anchorSession, 200, "")
+	f.call("POST", anchorPath+"/state", anchor.Token, map[string]string{"state": "working"}, 200, "")
+	f.call("POST", anchorPath+"/control/ready", anchor.Token, map[string]any{"provider_session": anchorSession}, 409, "")
+	f.call("POST", anchorPath+"/state", anchor.Token, map[string]string{"state": "completed"}, 200, "")
+
+	route := "/v1/network/workspace-handoffs/claude-child"
+	in := workspaceHandoffInput{Workspace: "workspace", Anchor: anchor.RunID, Title: "Read revision", Text: "Read the checkout revision.",
+		ExpectedHead: head, AutoStart: true, ExpiresAt: time.Now().Add(time.Hour)}
+	f.call("POST", route, "", in, 202, "")
+	worker := f.launched()
+	path := "/v1/workers/" + worker.ID
+	session := NativeSession{HarnessInstance: LocalClaudeHarness, SessionID: "handoff-session"}
+	ready := map[string]any{"provider_session": session}
+	f.call("POST", path+"/state", worker.Token, map[string]string{"state": "working"}, 200, "")
+	f.call("POST", path+"/control/ready", worker.Token, ready, 409, "") // The local owner has not bound a session.
+	f.call("POST", path+"/native-session", "", session, 200, "")
+	f.call("POST", path+"/control/ready", anchor.Token, ready, 403, "")
+	f.call("POST", path+"/control/ready", worker.Token, map[string]any{"provider_session": anchorSession}, 409, "")
+	f.call("POST", path+"/control/ready", worker.Token, map[string]any{"provider_session": session, "idle": true}, 409, "")
+	var control WorkerControl
+	if err := json.Unmarshal(f.call("POST", path+"/control/ready", worker.Token, ready, 200, ""), &control); err != nil ||
+		control.Generation != 1 || control.ActiveTurnID != "initial-"+worker.ID {
+		t.Fatalf("first Claude control registration did not bind the initial turn: %+v, %v", control, err)
+	}
+
+	accepted := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, ""))
+	if accepted.State != "accepted" || accepted.AcceptedAt == "" || accepted.VerifiedAt != "" {
+		t.Fatalf("missing accepted milestone: %+v", accepted)
+	}
+	f.call("POST", path+"/control/finish", worker.Token, map[string]string{"state": "completed", "stop_reason": "end_turn"}, 200, "")
+	verified := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, ""))
+	if verified.State != "verified" || verified.Head != head || verified.VerifiedAt == "" || verified.AcceptedAt != accepted.AcceptedAt {
+		t.Fatalf("missing verification from the managed Claude turn: %+v", verified)
+	}
+}
+
 func TestWorkspaceHandoffPreservesDeveloperControlAndVerifiesExactTurn(t *testing.T) {
 	f := newFixture(t)
 	anchor := f.run()

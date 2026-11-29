@@ -60,7 +60,9 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 	if !idPattern.MatchString(in.ID) || len(in.Targets) < 1 || len(in.Targets) > 32 {
 		return nil, errors.New("supply a stable id and 1–32 targets")
 	}
+	lockStarted := time.Now()
 	a.sendMu.Lock()
+	lockAcquired := time.Now()
 	defer a.sendMu.Unlock()
 	dir := filepath.Join(a.cfg.Dir, key(s.User), "submissions")
 	if e := privateDir(dir); e != nil {
@@ -83,7 +85,9 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 			return nil, errors.New("submission id already binds a different intent")
 		}
 	case errors.Is(e, os.ErrNotExist):
+		discoverStarted := time.Now()
 		resources, e := a.resources(ctx, s)
+		discovered := time.Now()
 		if e != nil {
 			return nil, e
 		}
@@ -98,11 +102,16 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 				return nil, errors.New("requested shared resource or capability unavailable")
 			}
 			r := resources[i]
+			id := newID()
+			pinStarted := time.Now()
 			p, e := a.pin(ctx, s, r.Owner, r.Device)
+			if t.Action == "agent.handoff" {
+				a.traceHandoff("sender", "discover", id, in.ID, discoverStarted, discovered, true)
+				a.traceHandoff("sender", "pin", id, in.ID, pinStarted, time.Now(), e == nil)
+			}
 			if e != nil {
 				return nil, e
 			}
-			id := newID()
 			if t.Action == "app.build" {
 				challenge, err := actions.ParseDesktopBuildChallenge(t.Payload)
 				if err != nil {
@@ -126,7 +135,10 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 			record.Audit = append(record.Audit, AuditEntry{Request: id, Peer: r.Owner, Resource: r.ID, Action: t.Action, Started: started, Outcome: "pending"})
 			record.Wire.Children = append(record.Wire.Children, control.Addressed{ID: id, Device: r.Device, Resource: r.ID, Action: t.Action, ExpiresAt: expiry, Envelope: env})
 		}
-		if e = save(path, record); e != nil {
+		saveStarted := time.Now()
+		e = save(path, record)
+		traceSubmission(a, "journal", record.Wire, saveStarted, time.Now(), e == nil)
+		if e != nil {
 			return nil, e
 		}
 	default:
@@ -137,7 +149,11 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		a.unsettled[in.ID] = true
 	}
 	var res control.Submission
-	if e = a.remote(ctx, s, "POST", "/v1/submissions", record.Wire, &res); e != nil {
+	traceSubmission(a, "submit_lock", record.Wire, lockStarted, lockAcquired, true)
+	submitStarted := time.Now()
+	e = a.remote(ctx, s, "POST", "/v1/submissions", record.Wire, &res)
+	traceSubmission(a, "submit_roundtrip", record.Wire, submitStarted, time.Now(), e == nil)
+	if e != nil {
 		var rejected statusError
 		if errors.As(e, &rejected) && rejected.code >= 400 && rejected.code < 500 {
 			for i := range record.Audit {
@@ -257,7 +273,9 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 	return map[string]any{"id": sub.ID, "children": out}, nil
 }
 func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any, error) {
+	started := time.Now()
 	a.sendMu.Lock()
+	acquired := time.Now()
 	defer a.sendMu.Unlock()
 	path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(id)+".json")
 	data, e := os.ReadFile(path)
@@ -271,6 +289,7 @@ func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any
 	if e = json.Unmarshal(data, &record); e != nil {
 		return nil, e
 	}
+	traceSubmission(a, "receipt_lock", record.Wire, started, acquired, true)
 	return a.refreshSubmission(ctx, s, path, &record)
 }
 
@@ -281,7 +300,10 @@ func (a *Agent) refreshSubmission(ctx context.Context, s identity.Session, path 
 		return nil, e
 	}
 	var res control.Submission
-	if e = a.remote(ctx, s, "GET", "/v1/submissions/"+part, nil, &res); e != nil {
+	started := time.Now()
+	e = a.remote(ctx, s, "GET", "/v1/submissions/"+part, nil, &res)
+	traceSubmission(a, "receipt_fetch", record.Wire, started, time.Now(), e == nil)
+	if e != nil {
 		return nil, e
 	}
 	return a.projectSubmission(s, path, record, res)
@@ -424,7 +446,12 @@ func (a *Agent) connected(parent context.Context, who identity.Session, l contro
 		if e = a.remote(ctx, s, "GET", poll, nil, &inbox); e != nil {
 			return e
 		}
+		polled := time.Now()
 		for _, c := range inbox.Children {
+			if c.Action == "agent.handoff" {
+				// The inbox request can start before this handoff was submitted.
+				a.traceHandoff("recipient", "inbox_received", c.ID, c.Parent, polled, polled, true)
+			}
 			if e = a.deliver(ctx, s, l, c); e != nil {
 				return e
 			}
@@ -434,9 +461,10 @@ func (a *Agent) connected(parent context.Context, who identity.Session, l contro
 }
 
 type ack struct {
-	ID     string
-	Status string
-	Result json.RawMessage
+	ID      string
+	Status  string
+	Result  json.RawMessage
+	Handoff bool `json:"handoff,omitempty"`
 }
 
 func (a *Agent) ackDir(user string) string {
@@ -473,7 +501,12 @@ func (a *Agent) flushReceipts(ctx context.Context, s identity.Session, l control
 		msg := proof(l)
 		msg["status"] = r.Status
 		msg["result"] = r.Result
-		if e = a.remote(ctx, s, "PUT", "/v1/children/"+id+"/receipt", msg, nil); e != nil {
+		started := time.Now()
+		e = a.remote(ctx, s, "PUT", "/v1/children/"+id+"/receipt", msg, nil)
+		if r.Handoff {
+			a.traceHandoff("recipient", "receipt_roundtrip", r.ID, "", started, time.Now(), e == nil)
+		}
+		if e != nil {
 			return e
 		}
 		if e = os.Remove(path); e != nil {
@@ -487,7 +520,11 @@ func (a *Agent) deliver(ctx context.Context, s identity.Session, l control.Lease
 	if e != nil || c.Owner != s.User || c.Device != s.Device {
 		return errors.New("inbox operation addressed to different device")
 	}
+	pinStarted := time.Now()
 	peer, e := a.pin(ctx, s, c.Sender, c.SenderDevice)
+	if c.Action == "agent.handoff" {
+		a.traceHandoff("recipient", "pin", c.ID, c.Parent, pinStarted, time.Now(), e == nil)
+	}
 	if e != nil {
 		var failure identity.HTTPError
 		if errors.As(e, &failure) && failure.Status == http.StatusNotFound {
@@ -502,7 +539,12 @@ func (a *Agent) deliver(ctx context.Context, s identity.Session, l control.Lease
 		Claimed bool
 		Child   struct{ GrantGroup string }
 	}
-	if e = a.remote(ctx, s, "POST", "/v1/children/"+id+"/claim", proof(l), &claim); e != nil {
+	claimStarted := time.Now()
+	e = a.remote(ctx, s, "POST", "/v1/children/"+id+"/claim", proof(l), &claim)
+	if c.Action == "agent.handoff" {
+		a.traceHandoff("recipient", "claim_roundtrip", c.ID, c.Parent, claimStarted, time.Now(), e == nil && claim.Claimed)
+	}
+	if e != nil {
 		return e
 	}
 	if !claim.Claimed {
@@ -547,7 +589,11 @@ func (a *Agent) finish(ctx context.Context, s identity.Session, l control.Lease,
 			deadline = p.buildExpires
 		}
 		task, cancel := context.WithDeadline(ctx, deadline)
+		started := time.Now()
 		result, actionErr = actions.Execute(task, a.localConfig(s), actions.Request{ID: c.ID, Peer: c.Sender, Group: c.GrantGroup, Resource: c.Resource, Action: c.Action, Payload: p.payload, Deadline: c.ExpiresAt})
+		if c.Action == "agent.handoff" {
+			a.traceHandoff("recipient", "local_delivery", c.ID, c.Parent, started, time.Now(), actionErr == nil)
+		}
 		cancel()
 	}
 	status := "completed"
@@ -587,7 +633,12 @@ func (a *Agent) finish(ctx context.Context, s identity.Session, l control.Lease,
 	if e = privateDir(dir); e != nil {
 		return e
 	}
-	if e = save(filepath.Join(dir, key(c.ID)+".json"), ack{c.ID, status, sealed}); e != nil {
+	started := time.Now()
+	e = save(filepath.Join(dir, key(c.ID)+".json"), ack{ID: c.ID, Status: status, Result: sealed, Handoff: c.Action == "agent.handoff"})
+	if c.Action == "agent.handoff" {
+		a.traceHandoff("recipient", "receipt_journal", c.ID, c.Parent, started, time.Now(), e == nil)
+	}
+	if e != nil {
 		return e
 	}
 	return a.flushReceipts(ctx, s, l)
@@ -599,9 +650,17 @@ func (a *Agent) syncWorkspaceHandoffs(ctx context.Context, who identity.Session,
 		if err != nil || session.User != who.User || session.Device != who.Device {
 			return
 		}
-		actions.ProcessWorkspaceHandoffs(ctx, a.localConfig(session), func(ctx context.Context, id string) (bool, error) {
+		cfg := a.localConfig(session)
+		if a.handoffTraceEnabled() {
+			cfg.WorkspaceMilestone = func(child, stage string, deliveredAt, at time.Time) {
+				a.traceHandoff("recipient", stage, child, "", deliveredAt, at, true)
+			}
+		}
+		actions.ProcessWorkspaceHandoffs(ctx, cfg, func(ctx context.Context, id string) (bool, error) {
 			var admission struct{ Ready, Allowed bool }
+			started := time.Now()
 			err := a.remote(ctx, session, "POST", "/v1/children/"+url.PathEscape(id)+"/workspace-admission", proof(lease), &admission)
+			a.traceHandoff("recipient", "admission_roundtrip", id, "", started, time.Now(), err == nil && admission.Ready && admission.Allowed)
 			if err == nil && !admission.Ready {
 				err = errors.New("workspace delivery receipt is not ready")
 			}

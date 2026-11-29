@@ -325,6 +325,8 @@ The app writes its immutable startup build into its existing owner-only launch l
 
 The Go device daemon stores a per-operation handoff record before emitting the signed delivery receipt and independently schedules after the relay rechecks admission. The join between relay child, durable inbox, local coordinator operation and signed updates is the Correlation Identifier. The file-backed Message Store and idempotent local reservation cover helper loss between delivery, claim and response. Direct local state transitions bind the exact managed turn and separate checkout revision evidence from provider completion. Legacy resources use the existing executor and result projection.
 
+The relay and device use the same correlation identifier in opt-in diagnostic timings. Each process measures the duration of its own work, and tracing leaves message contents and identities out of the logs. The existing signed receipt remains the source of delivery evidence.
+
 See [relay architecture](MULTIPLAYER-RELAY.md#online-workspace-handoffs), [device action store](../multiplayer/internal/actions/workspace_handoff.go), [owner service](../internal/service/workspace_handoff.go) and [live pilot and restart regression](../multiplayer/internal/device/workspace_handoffs_test.go).
 
 ### Reattaching an existing provider session

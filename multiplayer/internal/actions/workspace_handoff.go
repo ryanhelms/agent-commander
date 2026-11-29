@@ -289,15 +289,26 @@ func ProcessWorkspaceHandoffs(ctx context.Context, cfg Config, authorize Workspa
 			busy[record.Workspace] = true
 			continue
 		}
+		previous := record.Observation
 		record.Observation = *observation
+		saved := false
 		if terminal {
 			finalPath := filepath.Join(workspaceStore(cfg), record.ID+".json")
 			if save(finalPath, record) == nil {
+				saved = true
 				_ = os.Remove(path) // A replay after either write sees the same operation ID.
 			}
 		} else {
 			busy[record.Workspace] = true
-			_ = save(path, record)
+			saved = save(path, record) == nil
+		}
+		if saved && cfg.WorkspaceMilestone != nil {
+			if previous.AcceptedAt == nil && observation.AcceptedAt != nil {
+				cfg.WorkspaceMilestone(record.ID, "accepted", record.DeliveredAt, *observation.AcceptedAt)
+			}
+			if previous.VerifiedAt == nil && observation.VerifiedAt != nil {
+				cfg.WorkspaceMilestone(record.ID, "verified", record.DeliveredAt, *observation.VerifiedAt)
+			}
 		}
 	}
 }
