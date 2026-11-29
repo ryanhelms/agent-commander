@@ -344,8 +344,8 @@ struct ProjectPage: View {
     var linkCheckout: (() -> Void)? = nil
     /// A headless host's service is in use: a run's directory is shown as that host names it.
     var showsHostPaths = false
-    /// Which run's detail is open and how it is shown, where the window keeps it. Nil keeps it in
-    /// the page, for as long as the page is shown.
+    /// Which run's detail is open and how each run is shown, where the window keeps it (the live
+    /// window keeps one per project). Nil keeps it in the page, for as long as the page is shown.
     var review: Binding<NeedsYouReviewState>? = nil
     /// Puts a run's link on the pasteboard.
     var copy: (String) -> Void = RunDetail.copy
@@ -404,6 +404,12 @@ struct ProjectPage: View {
         // A run that is no longer listed has no detail: the page shows, and focus goes to a row.
         .onChange(of: open == nil) { _, isGone in
             if isGone, state.isOpen { update { $0.close(rows: listed.map(\.id)) } }
+        }
+        // A run that left while the page was away (the window keeps the detail) is closed
+        // quietly when the page shows again: nothing was in front of the developer, so no row is
+        // named and the keyboard stays where it is.
+        .onAppear {
+            if open == nil, reviewState.isOpen { update { $0.close(rows: []) } }
         }
     }
 

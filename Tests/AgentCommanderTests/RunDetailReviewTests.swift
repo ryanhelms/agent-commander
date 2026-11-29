@@ -11,6 +11,8 @@ import Testing
 //   2. The detail's facts are the run's own record, coordinator and ownership.
 //   3. Details opens the run on the page; the row still opens the coordinator.
 //   4. Closing returns the keyboard to that run's Details button, and Space opens it again.
+//   5. The window keeps each project's open run and each run's "Beside" or "Full", so the
+//      detail is as it was after the run's wall; a run that left meanwhile closes quietly.
 
 /// Stands in for the window: the review state it would keep, and what the page asked for.
 @Observable @MainActor
@@ -170,10 +172,198 @@ struct ProjectHarnessPage: View {
                                                              width: 1_280)
         defer { window.close() }
         try await NeedsYouReviewFocusTests.settle(window)
-        // A run the project does not list has no detail: the page shows as it is.
+        // A run the project does not list has no detail: the page shows as it is, the run that
+        // left is no longer open, and no row is named, so the keyboard stays where it was.
         #expect(harness.openedRuns.isEmpty)
+        #expect(!harness.review.isOpen && harness.review.returnTo == nil)
+        #expect(window.firstResponder === window)
         harness.review.open(Self.runID)
         try await NeedsYouReviewFocusTests.settle(window)
         #expect(harness.review.selectedID == Self.runID)
+    }
+
+    // MARK: The window keeps it
+
+    /// The live window's page: the project's run detail is read from the window's state by key.
+    struct WindowProjectPage: View {
+        let ui: CockpitPresentationState
+        let key: String
+        let runs: [RunContent]
+        let history: [RunContent]
+
+        var body: some View {
+            ProjectPage(name: "Relay", path: "/code/relay", runs: runs, history: history,
+                        openRun: { _ in }, openWorker: { _, _ in }, startCoordinator: {},
+                        review: ui.projectReview(key), copy: { _ in })
+        }
+    }
+
+    @Test func eachProjectKeepsItsOwnDetail() {
+        let ui = CockpitPresentationState()
+        let relay = ui.projectReview("relay"), beacon = ui.projectReview("beacon")
+        #expect(!relay.wrappedValue.isOpen && !beacon.wrappedValue.isOpen)
+
+        relay.wrappedValue.open(Self.runID)
+        relay.wrappedValue.setMode(.full)
+        // Another project's page has nothing open, and its runs are shown beside the list.
+        #expect(!beacon.wrappedValue.isOpen && beacon.wrappedValue.mode(for: Self.runID) == .aside)
+
+        // A page drawn again reads the same state: the run is open, and full.
+        let again = ui.projectReview("relay").wrappedValue
+        #expect(again.selectedID == Self.runID && again.mode == .full)
+
+        // Closing leaves the run's choice kept for the next time it opens.
+        relay.wrappedValue.close(rows: [Self.runID])
+        relay.wrappedValue.open(Self.runID)
+        #expect(ui.projectReview("relay").wrappedValue.mode == .full)
+        #expect(ui.projectReviews.count == 1)
+    }
+
+    /// The same open, close and return as the harness test, through the window's own binding.
+    @Test func theWindowsDetailGivesTheKeyboardBackToTheRunsDetailsButton() async throws {
+        let ui = CockpitPresentationState()
+        let review = ui.projectReview("relay")
+        let runs = [try Self.run()], history = [try Self.run(Self.earlierID, status: "completed", title: "Earlier work")]
+        let window = try await NeedsYouReviewFocusTests.host(WindowProjectPage(ui: ui, key: "relay", runs: runs, history: history),
+                                                             width: 1_280)
+        defer { window.close() }
+        review.wrappedValue.open(Self.earlierID)
+        try await NeedsYouReviewFocusTests.settle(window)
+        #expect(window.firstResponder === window)
+
+        review.wrappedValue.close(rows: [Self.runID, Self.earlierID])
+        let returned = try await NeedsYouReviewFocusTests.wait(in: window) { window.firstResponder !== window }
+        #expect(returned, "the keyboard is on a control again, not on the window")
+        try NeedsYouReviewFocusTests.pressSpace(in: window)
+        _ = try await NeedsYouReviewFocusTests.wait(in: window, upTo: .seconds(10)) { ui.projectReview("relay").wrappedValue.isOpen }
+        #expect(ui.projectReview("relay").wrappedValue.selectedID == Self.earlierID)
+    }
+
+    @Test func aProjectLinkShowsTheOverviewWithNoRunOpen() {
+        let ui = CockpitPresentationState()
+        ui.projectReview("relay").wrappedValue.open(Self.runID)
+        ui.projectReview("relay").wrappedValue.setMode(.full)
+        ui.shellPlace = LiveShell.needsYou
+
+        ui.showProject(linked: "relay")
+        let state = ui.projectReview("relay").wrappedValue
+        #expect(ui.shellPlace == LiveShell.project("relay"))
+        #expect(!state.isOpen && state.returnTo == nil && state.mode(for: Self.runID) == .full)
+        // A project with nothing kept gets no entry.
+        ui.showProject(linked: "beacon")
+        #expect(ui.projectReviews["beacon"] == nil)
+
+        // The project's own row and Back keep the detail.
+        ui.projectReview("relay").wrappedValue.open(Self.runID)
+        ui.showProject("relay")
+        #expect(ui.projectReview("relay").wrappedValue.selectedID == Self.runID)
+    }
+
+    // MARK: The run chooser's Details
+
+    static func summary(_ id: String, path: String, projectID: String? = nil) -> RunSummary {
+        RunSummary(id: id, project: "Relay", path: path, title: "Run \(id.suffix(4))", status: .running, projectID: projectID)
+    }
+
+    @Test func detailsFindTheRunsProjectAsTheNavigationDoes() {
+        let recorded = Self.summary(Self.runID, path: "/code/relay", projectID: "p-relay")
+        // A run that names no project, on a service without a catalog: its row is its directory.
+        let loose = Self.summary(Self.earlierID, path: "/code/beacon")
+        let runs = [recorded, loose]
+        let projects = ProjectEntry.list(catalog: [Project(id: "p-relay", path: "/code/relay", name: "Relay")], runs: runs)
+
+        #expect(CockpitScreen.detailsProject(of: Self.runID, runs: runs, projects: projects)?.key == "p-relay")
+        #expect(CockpitScreen.detailsProject(of: Self.earlierID, runs: runs, projects: projects)?.key == "/code/beacon")
+        // Each is the row the navigation selects for that run.
+        for run in runs {
+            #expect(CockpitScreen.detailsProject(of: run.id, runs: runs, projects: projects) == ProjectEntry.entry(for: run, in: projects))
+        }
+        // A run that isn't listed, or a window with no Projects group, offers no Details.
+        #expect(CockpitScreen.detailsProject(of: "r-gone", runs: runs, projects: projects) == nil)
+        #expect(CockpitScreen.detailsProject(of: Self.runID, runs: runs, projects: []) == nil)
+    }
+
+    @Test func detailsOpenTheRunOnItsProjectsPageAndNotItsWall() {
+        let ui = CockpitPresentationState()
+        ui.showingRunChooser = true
+        ui.projectReview("p-relay").wrappedValue.open(Self.runID)
+        ui.projectReview("p-relay").wrappedValue.setMode(.full)
+        ui.projectReview("p-relay").wrappedValue.close(rows: [Self.runID])
+
+        ui.showRunDetails(Self.runID, inProject: "p-relay")
+        let state = ui.projectReview("p-relay").wrappedValue
+        #expect(ui.shellPlace == LiveShell.project("p-relay") && !ui.showingRunChooser && !ui.composingRun)
+        // The run opens as it was last shown.
+        #expect(state.selectedID == Self.runID && state.mode == .full)
+
+        // A run never opened shows beside the list.
+        ui.showRunDetails(Self.earlierID, inProject: "p-relay")
+        #expect(ui.projectReview("p-relay").wrappedValue.mode == .aside)
+    }
+
+    /// What the chooser asked for: which rows it asked about Details, a run chosen by its row, and
+    /// a run's Details pressed.
+    @MainActor final class ChooserRecorder {
+        var asked = Set<String>()
+        var chosen: [String] = []
+        var shown: [String] = []
+    }
+
+    @Test func theChooserAsksEachRowForDetailsAndDrawingChoosesNothing() async throws {
+        let recorder = ChooserRecorder()
+        let runs = [Self.summary(Self.runID, path: "/code/relay"), Self.summary(Self.earlierID, path: "/code/relay")]
+        let chooser = RunChooser(runs: runs, selected: Self.runID, choose: { recorder.chosen.append($0) },
+                                 details: { id in
+                                     recorder.asked.insert(id)
+                                     return id == Self.runID ? { recorder.shown.append(id) } : nil
+                                 })
+        let window = try await NeedsYouReviewFocusTests.host(chooser, width: 400)
+        defer { window.close() }
+        // Each row asks whether the window can show its run's detail; a nil answer draws no Details.
+        let askedAll = try await NeedsYouReviewFocusTests.wait(in: window, upTo: .seconds(10)) {
+            recorder.asked == [Self.runID, Self.earlierID]
+        }
+        #expect(askedAll)
+        // Drawing the chooser opens no wall and shows no detail: both wait for a press.
+        #expect(recorder.chosen.isEmpty && recorder.shown.isEmpty)
+    }
+
+    @Test func theDetailIsAsItWasWhenThePageShowsAgain() async throws {
+        let ui = CockpitPresentationState()
+        let runs = [try Self.run()], history = [try Self.run(Self.earlierID, status: "completed", title: "Earlier work")]
+        ui.projectReview("relay").wrappedValue.open(Self.earlierID)
+        ui.projectReview("relay").wrappedValue.setMode(.full)
+
+        // The page is shown, then left for the run's wall: its view goes away.
+        let first = try await NeedsYouReviewFocusTests.host(WindowProjectPage(ui: ui, key: "relay", runs: runs, history: history),
+                                                            width: 1_280)
+        try await NeedsYouReviewFocusTests.settle(first)
+        first.close()
+
+        // Back on the project the same run is open, full, and the keyboard was not moved.
+        let second = try await NeedsYouReviewFocusTests.host(WindowProjectPage(ui: ui, key: "relay", runs: runs, history: history),
+                                                             width: 1_280)
+        defer { second.close() }
+        try await NeedsYouReviewFocusTests.settle(second)
+        let kept = ui.projectReview("relay").wrappedValue
+        #expect(kept.selectedID == Self.earlierID && kept.mode == .full && kept.returnTo == nil)
+        #expect(second.firstResponder === second)
+    }
+
+    @Test func aRunThatLeftWhileThePageWasAwayIsClosedQuietly() async throws {
+        let ui = CockpitPresentationState()
+        ui.projectReview("relay").wrappedValue.open(Self.earlierID)
+        ui.projectReview("relay").wrappedValue.setMode(.full)
+
+        // The earlier run is no longer listed when the page shows again.
+        let window = try await NeedsYouReviewFocusTests.host(WindowProjectPage(ui: ui, key: "relay", runs: [try Self.run()], history: []),
+                                                             width: 1_280)
+        defer { window.close() }
+        try await NeedsYouReviewFocusTests.settle(window)
+        let state = ui.projectReview("relay").wrappedValue
+        #expect(!state.isOpen && state.returnTo == nil)
+        #expect(window.firstResponder === window)
+        // Its choice stays, should the run be listed again.
+        #expect(state.mode(for: Self.earlierID) == .full)
     }
 }

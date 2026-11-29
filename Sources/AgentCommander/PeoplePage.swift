@@ -1,15 +1,24 @@
 import SwiftUI
 
-// ATOMIC LEVEL: Organisms and the page (People).
+// ATOMIC LEVEL: Values, organisms and the page (People).
 // Who wants to be a friend, your friends on each server, and beside them who you are and what has
 // happened lately. The friend row, the identity band, the activity band and the profile editor are
 // the tray's, used as they are; the request table and the grid are the main window's.
 //
+// A chosen friend opens where they are listed, on the template Needs you, Directory and Shared use
+// (`ReviewDetailLayout`, `ReviewRowOpening`, `ReviewRowReturn`, `ObjectDetailBar`): beside a
+// compact list of friends, or as a full view, chosen per person. The window's selection
+// (`NetworkPagesSelection.friend`) stays the one selection, so a link and the router open the same
+// person. `PeopleReviewStore` holds only how each person is shown and the row focus returns to.
+//
 //   PeopleSelection        the one row the inspector shows: a friend request or a person
+//   PeopleReviewStore      each person's mode and the row focus returns to, for this launch
+//   PeopleReview           the open person of the page, and the person's link
 //   PeopleActivityLine     what one person did, in words, without their name or an ID
-//   PeoplePersonCell       one friend in the grid, chosen into the inspector (molecule)
+//   PeoplePersonCell       one friend in the grid, opened into the detail (molecule)
 //   PeopleRequestTable     friend requests, with Accept and Decline (organism)
-//   PeopleGrid             friends grouped by server, several to a line (organism)
+//   PeopleGrid             friends grouped by server, several to a line, or one in the compact list (organism)
+//   PeopleDetail           the open person's frame: bar, name and server, body, actions (organism)
 //   PeoplePersonInspector  the chosen friend: who they are, what they did lately, Share (organism)
 //   PeopleUnlistedPerson   a person the selection names whom no list holds: Looking, then Not found (organism)
 //   PeopleInspector        you on each server and the activity feed, or the profile editor (organism)
@@ -58,6 +67,89 @@ enum PeopleSelection {
         }
         return nil
     }
+}
+
+/// How each person was last shown and the row focus returns to, for this launch, as
+/// `NetworkWorkReviewStore` keeps the work pages': never written to disk and never sent. Which
+/// person is open is the window's selection, never this store. Keys are `PeopleSelection.key`, so
+/// someone on two servers has a choice on each.
+@Observable @MainActor
+final class PeopleReviewStore {
+    /// The state of this launch's window.
+    static let launch = PeopleReviewStore()
+
+    /// Needs you's own review state, for its modes and its return. Its open item is only ever the
+    /// person being set or closed: the page reads the open person from the selection.
+    private(set) var review = NeedsYouReviewState()
+
+    init() {}
+
+    /// How a person is shown: as last chosen for them, otherwise beside the list.
+    func mode(for key: String) -> NeedsYouReviewMode { review.mode(for: key) }
+
+    /// The row keyboard focus goes back to once the detail closes. Its token changes with each close.
+    var returnTo: NeedsYouReviewState.Return? { review.returnTo }
+
+    /// Sets how one person is shown. No one else's choice changes.
+    func setMode(_ mode: NeedsYouReviewMode, for key: String) {
+        var next = review
+        next.open(key)
+        next.setMode(mode)
+        review = next
+    }
+
+    /// Names the row focus returns to after a person closes: their own row when it is still
+    /// listed, otherwise the first person, otherwise none.
+    ///   rows   the person keys in the order shown
+    func close(_ key: String, rows: [String]) {
+        var next = review
+        next.open(key)
+        next.close(rows: rows)
+        review = next
+    }
+}
+
+/// The open person of the page, as it is drawn.
+enum PeopleReviewSubject: Equatable {
+    /// A friend the lists hold, by `PeopleSelection.key`.
+    case listed(String)
+    /// A person the selection names whom no list holds: a link that arrived first, or someone gone.
+    case unlisted(String)
+
+    var key: String {
+        switch self {
+        case .listed(let key), .unlisted(let key): key
+        }
+    }
+}
+
+enum PeopleReview {
+    /// The person open in the detail, or nil while none is. The selection names a person, and no
+    /// form outranks them: the grant sheet and the profile editor are the page's inspector, so
+    /// while either is open the page shows, and closing it shows the same person again.
+    static func subject(_ selection: NetworkPagesSelection, people: [MultiplayerFriendGroup],
+                        hasProfile: Bool) -> PeopleReviewSubject? {
+        guard let key = selection.friend, PeopleSelection.isPerson(key), selection.grant == nil, !hasProfile else { return nil }
+        return PeopleSelection.person(key, in: people) == nil ? .unlisted(key) : .listed(key)
+    }
+
+    /// The person keys in the order the grid shows them: the rows focus can return to.
+    static func rows(_ people: [MultiplayerFriendGroup]) -> [String] {
+        people.flatMap(\.people).map(PeopleSelection.key)
+    }
+
+    /// The request that opens a person: the Command the router and the codec share.
+    static func request(handle: String, on server: String) -> CommanderOpenRequest {
+        CommanderOpenRequest(place: NetworkPlace.people, server: server, item: .person(handle: handle))
+    }
+
+    /// A person's link, exactly as the codec writes it. Nil when a value can't be linked: no link
+    /// is then offered.
+    static func link(handle: String, on server: String) -> String? {
+        CommanderLinkCodec.url(for: request(handle: handle, on: server))?.absoluteString
+    }
+
+    static func copy(_ text: String) { NetworkSharingReview.copy(text) }
 }
 
 /// One person's part of the activity feed, said for the inspector that already names them and
@@ -112,14 +204,20 @@ enum PeopleActivityLine {
 }
 
 /// One friend in the grid: presence, picture, name and status as the tray's friend row draws
-/// them, with the row itself a button that shows the person in the inspector, and Share beside it.
+/// them, with the row itself a button that opens the person, and Share beside it. The row button
+/// takes the keyboard back when the detail closes, Space and Return open it, and its menu copies
+/// the person's link. Share stays its own button.
 struct PeoplePersonCell: View {
     let person: MultiplayerContactEntry
     let avatar: Data?
     let canShare: Bool
     let isBusy: Bool
     var isSelected = false
-    /// Shows the person in the inspector. Nil draws the row as text.
+    /// The grid's row focus. Nil leaves the row out of focus return.
+    var focus: NeedsYouRowFocus? = nil
+    /// Copies the link that opens the person. Nil offers no link.
+    var copyLink: (() -> Void)? = nil
+    /// Opens the person. Nil draws the row as text.
     var select: (() -> Void)? = nil
     let share: () -> Void
 
@@ -128,9 +226,12 @@ struct PeoplePersonCell: View {
             if let select {
                 Button(action: select) { who }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(spoken)
-                    .accessibilityHint("Shows who they are and what they did lately")
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    // Only the row button: Share stays its own VoiceOver element and Tab stop.
+                    .modifier(ReviewRowOpening(id: PeopleSelection.key(person), spoken: spoken,
+                                               identifier: "people-person-open-\(person.id)", isSelected: isSelected,
+                                               help: "Show who they are and what they did lately",
+                                               copyTitle: "Copy Link to Person", focus: focus, open: select, copyLink: copyLink))
+                    .accessibilityHint(isSelected ? "Shown in the details" : "Shows who they are and what they did lately")
             } else {
                 who.accessibilityElement(children: .ignore).accessibilityLabel(spoken)
             }
@@ -227,7 +328,9 @@ struct PeopleRequestTable: View {
     }
 }
 
-/// Friends by server. Each server is a heading line, then its friends in as many columns as fit.
+/// Friends by server. Each server is a heading line, then its friends in as many columns as fit:
+/// one, in the compact list beside an open person. The grid owns its rows' focus and returns it to
+/// a person's row when their detail closes.
 struct PeopleGrid: View {
     @Environment(\.theme) private var theme
     let groups: [MultiplayerFriendGroup]
@@ -235,12 +338,42 @@ struct PeopleGrid: View {
     var selected: String? = nil
     let isBusy: Bool
     let avatar: (_ handle: String, _ server: String) -> Data?
+    /// One friend to a line, for the column beside the open person.
+    var compact = false
+    /// The row keyboard focus goes back to when the detail closes, by person key.
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// The selected row is kept in view: the list beside an open person.
+    var revealsSelected = false
+    /// Copies the link that opens a person. Nil offers no link.
+    var copyLink: ((MultiplayerContactEntry) -> Void)? = nil
     /// Shows a person in the inspector. Nil leaves the rows as text.
     var select: ((MultiplayerContactEntry) -> Void)? = nil
     let share: (_ handle: String, _ server: String) -> Void
     let loadAvatar: (_ handle: String, _ server: String) -> Void
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
+
+    private var columns: [GridItem] {
+        compact ? [GridItem(.flexible(), alignment: .leading)]
+            : [GridItem(.adaptive(minimum: NetworkLayout.personCell), spacing: Space.l, alignment: .leading)]
+    }
 
     var body: some View {
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        grid(focus)
+            .modifier(ReviewRowReturn(returnTo: returnTo, rows: PeopleReview.rows(groups),
+                                      selectedID: PeopleSelection.isPerson(selected) ? selected : nil, focus: focus))
+    }
+
+    /// The open row, and the row a closed detail returns to, are brought into view.
+    private func reveal(_ person: MultiplayerContactEntry) -> String? {
+        let key = PeopleSelection.key(person)
+        if revealsSelected && key == selected { return "people-person-open-\(person.id)" }
+        if let returnTo, returnTo.id == key { return "people-person-return-\(person.id)-\(returnTo.token)" }
+        return nil
+    }
+
+    private func grid(_ focus: NeedsYouRowFocus) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                 if index > 0 { ThemeRule() }
@@ -257,16 +390,17 @@ struct PeopleGrid: View {
                 .accessibilityAddTraits(.isHeader)
                 if !group.people.isEmpty {
                     ThemeRule()
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: NetworkLayout.personCell), spacing: Space.l, alignment: .leading)],
-                              alignment: .leading, spacing: 0) {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 0) {
                         ForEach(group.people) { person in
                             PeoplePersonCell(person: person, avatar: avatar(person.handle, person.server),
                                              canShare: group.canShare, isBusy: isBusy,
                                              isSelected: PeopleSelection.key(person) == selected,
+                                             focus: focus, copyLink: copyLink.map { copy in { copy(person) } },
                                              select: select.map { select in { select(person) } }) {
                                 share(person.handle, group.server.id)
                             }
                             .accessibilityIdentifier("people-person-\(person.id)")
+                            .modifier(NeedsYouRowReveal(id: reveal(person)))
                             .task(id: person.id) { if person.hasAvatar { loadAvatar(person.handle, person.server) } }
                         }
                     }
@@ -280,6 +414,109 @@ struct PeopleGrid: View {
     }
 }
 
+/// The open person's frame. Its first row is the way back, how the person is shown, their link and
+/// close; then what the network is doing, the person's name over their server with their state,
+/// the body, and the actions at the foot. Beside the list or as a full view it is the same
+/// organism; only its measure changes.
+struct PeopleDetail<Content: View, Footer: View>: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let serverID: String?
+    let serverName: String?
+    var state: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone)? = nil
+    /// One line of context at the foot, beside the actions.
+    var note: String? = nil
+    /// The person's link. Nil offers none.
+    let link: String?
+    let chrome: NetworkSharingChrome
+    /// The network's own alert is drawn here too: the page is under the open person.
+    var pages: NetworkPages? = nil
+    @ViewBuilder var content: Content
+    @ViewBuilder var footer: Footer
+    @AccessibilityFocusState private var titleFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ObjectDetailBar(noun: "person", heading: "Details", shown: chrome.shown, mode: chrome.mode,
+                            offersAside: chrome.offersAside, link: link, backTitle: NetworkPlace.title(NetworkPlace.people),
+                            close: chrome.close, setMode: chrome.setMode, copy: chrome.copy)
+            ThemeRule()
+            if let pages, let band = alert(pages) {
+                band.padding(.horizontal, theme.space.sectionInset).padding(.vertical, Space.s)
+                ThemeRule()
+            }
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    head
+                    ThemeRule()
+                    content
+                }
+                .frame(maxWidth: chrome.shown == .full ? NeedsYouReviewLayout.measure : .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            if Footer.self != EmptyView.self || note != nil {
+                ThemeRule()
+                HStack(spacing: Space.s) {
+                    if let note {
+                        Text(note).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    footer
+                }
+                .padding(.horizontal, theme.space.sectionInset)
+                .padding(.vertical, Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.surface.footerFill.color)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.surface.panelFill.style)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Details of \(title)")
+        // VoiceOver lands on the person's name. The keyboard stays where it was.
+        .onAppear { titleFocused = true }
+    }
+
+    /// The person's name and the server their row is on, as the inspector's header drew them.
+    private var head: some View {
+        HStack(alignment: .center, spacing: Space.s) {
+            if let serverID { MultiplayerSwatch(color: MultiplayerTheme.swatch(for: serverID)) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))
+                    .lineLimit(1).truncationMode(.middle)
+                    .accessibilityAddTraits(.isHeader).accessibilityFocused($titleFocused)
+                if let serverName, !serverName.isEmpty {
+                    Text(serverName).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: Space.s)
+            if let state { MultiplayerStateLabel(lamp: state.lamp, text: state.text, tone: state.tone) }
+        }
+        .padding(.horizontal, theme.space.sectionInset)
+        .frame(minHeight: theme.space.tabHeight + Space.s)
+    }
+
+    /// What the network is doing now, why its last action failed, or what it last confirmed.
+    private func alert(_ pages: NetworkPages) -> ShellAlertBand? {
+        let state = pages.content
+        if let working = state.working { return ShellAlertBand(kind: .progress, text: working) }
+        if let failure = state.failure { return ShellAlertBand(kind: .failure, text: failure, dismiss: pages.actions.dismissFailure) }
+        if let notice = state.notice { return ShellAlertBand(kind: .success, text: notice, dismiss: pages.actions.dismissNotice) }
+        return nil
+    }
+}
+
+extension PeopleDetail where Footer == EmptyView {
+    init(title: String, serverID: String?, serverName: String?,
+         state: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone)? = nil, note: String? = nil,
+         link: String?, chrome: NetworkSharingChrome, pages: NetworkPages? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title: title, serverID: serverID, serverName: serverName, state: state, note: note, link: link,
+                  chrome: chrome, pages: pages, content: content) { EmptyView() }
+    }
+}
+
 /// The chosen friend: the name over the server with their presence, then their handle, status and
 /// other servers, what they did lately, and Share as the one action.
 struct PeoplePersonInspector: View {
@@ -287,8 +524,8 @@ struct PeoplePersonInspector: View {
     let person: MultiplayerContactEntry
     let group: MultiplayerFriendGroup
     let pages: NetworkPages
+    let chrome: NetworkSharingChrome
     let share: () -> Void
-    let close: () -> Void
 
     /// The lines shown before "Show all".
     static let preview = 6
@@ -297,10 +534,10 @@ struct PeoplePersonInspector: View {
     var body: some View {
         let state = pages.content
         let events = PeopleActivityLine.events(for: person, in: state.activity)
-        NetworkInspector(title: person.title, serverID: person.server, serverName: group.server.displayName,
-                         state: (person.presence.lamp, person.presence.title, .neutral),
-                         note: group.canShare ? nil : "Add a resource on this server before you share.",
-                         close: close) {
+        PeopleDetail(title: person.title, serverID: person.server, serverName: group.server.displayName,
+                     state: (person.presence.lamp, person.presence.title, .neutral),
+                     note: group.canShare ? nil : "Add a resource on this server before you share.",
+                     link: PeopleReview.link(handle: person.handle, on: person.server), chrome: chrome, pages: pages) {
             MultiplayerBand {
                 HStack(alignment: .top, spacing: Space.m) {
                     MultiplayerAvatar(image: state.avatar(person.handle, on: person.server), name: person.title, size: 40)
@@ -381,13 +618,14 @@ struct PeopleUnlistedPerson: View {
     let serverID: String?
     let serverName: String?
     var grace: Duration = CockpitPresentationState.needsYouLinkGrace
-    let close: () -> Void
+    let chrome: NetworkSharingChrome
     @State private var isSettled = false
 
     var body: some View {
-        NetworkInspector(title: handle?.multiplayerDisplay ?? "Person", serverID: serverID, serverName: serverName,
-                         state: isSettled ? (.off, "Not found", .neutral) : (.waiting, "Looking", .neutral),
-                         close: close) {
+        PeopleDetail(title: handle?.multiplayerDisplay ?? "Person", serverID: serverID, serverName: serverName,
+                     state: isSettled ? (.off, "Not found", .neutral) : (.waiting, "Looking", .neutral),
+                     link: handle.flatMap { handle in serverID.flatMap { PeopleReview.link(handle: handle, on: $0) } },
+                     chrome: chrome) {
             NetworkInspectorNote(text: Self.text(handle: handle, serverName: serverName, isSettled: isSettled),
                                  lamp: isSettled ? .off : .waiting)
         }
@@ -456,14 +694,68 @@ struct PeopleInspector: View {
 }
 
 /// People.
+///
+/// A friend's row opens them here: beside a compact list of friends when both fit, otherwise as a
+/// full view, chosen per person (`ReviewDetailLayout`). Back, the close button and Escape close the
+/// person and return the keyboard to their row, where Space opens them again. A friend request,
+/// the grant sheet and the profile editor stay the page's one inspector.
 struct PeoplePage: View {
     let pages: NetworkPages
+    /// How each person is shown and the row focus returns to.
+    var store: PeopleReviewStore = .launch
+    /// Puts a link on the pasteboard.
+    var copy: (String) -> Void = PeopleReview.copy
 
     var body: some View {
+        let state = pages.content
+        let subject = PeopleReview.subject(pages.selection, people: state.people, hasProfile: state.profileServer != nil)
+        ReviewDetailLayout(mode: subject.map { store.mode(for: $0.key) }) {
+            page
+        } list: {
+            NetworkSharingCompactList(place: NetworkPlace.people, heading: "Friends", count: "\(available) online") {
+                PeopleGrid(groups: state.people, selected: pages.selection.friend, isBusy: state.isBusy, avatar: state.avatar,
+                           compact: true, revealsSelected: true, copyLink: copyLink,
+                           select: { select(friend: PeopleSelection.key($0)) },
+                           share: { handle, server in share(with: handle, on: server) },
+                           loadAvatar: pages.actions.loadAvatar)
+            }
+        } detail: { shown, offersAside in
+            if let subject {
+                detail(subject, chrome: NetworkSharingChrome(shown: shown, mode: store.mode(for: subject.key), offersAside: offersAside,
+                                                             close: { close(subject.key) },
+                                                             setMode: { store.setMode($0, for: subject.key) }, copy: copy))
+            }
+        }
+    }
+
+    /// The friends online, counted once across servers.
+    private var available: Int {
+        let state = pages.content
+        return state.friendsAvailable ?? state.people.reduce(0) { $0 + $1.onlineCount }
+    }
+
+    @ViewBuilder private func detail(_ subject: PeopleReviewSubject, chrome: NetworkSharingChrome) -> some View {
+        let state = pages.content
+        if case .listed(let key) = subject, let found = PeopleSelection.person(key, in: state.people) {
+            PeoplePersonInspector(person: found.person, group: found.group, pages: pages, chrome: chrome,
+                                  share: { share(with: found.person.handle, on: found.group.server.id) })
+                // Another person is another inspector: "Show all" does not carry over.
+                .id(found.person.id)
+        } else {
+            // A link, or a friend who has gone: said, never swapped for "You and your network".
+            let named = PeopleSelection.named(subject.key, servers: state.servers.map(\.id))
+            PeopleUnlistedPerson(handle: named?.handle, serverID: named?.server,
+                                 serverName: named.flatMap { named in state.servers.first { $0.id == named.server }?.name },
+                                 chrome: chrome)
+                .id(subject.key)
+        }
+    }
+
+    private var page: some View {
         let state = pages.content, actions = pages.actions
         let requests = state.friendRequests
         let addable = state.online.filter { $0.summary.state != .certChanged }
-        NetworkPageScaffold(place: NetworkPlace.people, pages: pages) {
+        return NetworkPageScaffold(place: NetworkPlace.people, pages: pages) {
             if let add = actions.addFriend {
                 if addable.count == 1, let only = addable.first {
                     Button("Add friend…") { add(only.id) }.buttonStyle(ThemeButtonStyle()).disabled(state.isBusy)
@@ -490,11 +782,10 @@ struct PeoplePage: View {
                                            decline: actions.declineFriend.map { decline in { decline($0.request, $0.server) } })
                     }
                     VStack(alignment: .leading, spacing: Space.s) {
-                        let available = state.friendsAvailable ?? state.people.reduce(0) { $0 + $1.onlineCount }
                         ShellBandHeading(title: "Friends", count: "\(available) online",
                                          note: "Someone on two servers counts once.")
                         PeopleGrid(groups: state.people, selected: pages.selection.friend, isBusy: state.isBusy,
-                                   avatar: state.avatar,
+                                   avatar: state.avatar, returnTo: store.returnTo, copyLink: copyLink,
                                    select: { select(friend: PeopleSelection.key($0)) },
                                    share: { handle, server in share(with: handle, on: server) },
                                    loadAvatar: actions.loadAvatar)
@@ -502,7 +793,8 @@ struct PeoplePage: View {
                 }
             } inspector: {
                 // One inspector. A form outranks the row it was opened from: the grant sheet belongs
-                // to the chosen friend, and the profile editor is opened with no row chosen.
+                // to the chosen friend, and the profile editor is opened with no row chosen. A chosen
+                // person is drawn over the page (`detail`), so here they leave the default.
                 if let server = pages.selection.grant {
                     NetworkGrantInspector(server: server, pages: pages)
                 } else if state.profileServer != nil {
@@ -514,21 +806,6 @@ struct PeoplePage: View {
                             + (row.waiting.map { [(label: "Waiting", value: NetworkSpoken.duration($0))] } ?? []),
                         note: "Friends see each other’s presence and can ask for access. Declining refuses this request; \(row.who) can ask again.",
                         close: { select(friend: nil) })
-                } else if let found = PeopleSelection.person(pages.selection.friend, in: state.people) {
-                    PeoplePersonInspector(person: found.person, group: found.group, pages: pages,
-                                          share: { share(with: found.person.handle, on: found.group.server.id) },
-                                          close: { select(friend: nil) })
-                        // Another person is another inspector: "Show all" does not carry over.
-                        .id(found.person.id)
-                        // In a narrow window the inspector is under the friends: choosing shows it.
-                        .shellRevealed("people-person-\(found.person.id)")
-                } else if PeopleSelection.isPerson(pages.selection.friend) {
-                    // A link, or a friend who has gone: said, never swapped for "You and your network".
-                    let named = PeopleSelection.named(pages.selection.friend, servers: state.servers.map(\.id))
-                    PeopleUnlistedPerson(handle: named?.handle, serverID: named?.server,
-                                         serverName: named.flatMap { named in state.servers.first { $0.id == named.server }?.name },
-                                         close: { select(friend: nil) })
-                        .id(pages.selection.friend)
                 } else {
                     PeopleInspector(pages: pages)
                 }
@@ -538,6 +815,17 @@ struct PeoplePage: View {
 }
 
 private extension PeoplePage {
+    /// Closes the open person and names their row for focus to return to: theirs when still
+    /// listed, otherwise the first friend. Nothing is sent.
+    func close(_ key: String) {
+        select(friend: nil)
+        store.close(key, rows: PeopleReview.rows(pages.content.people))
+    }
+
+    func copyLink(_ person: MultiplayerContactEntry) {
+        if let link = PeopleReview.link(handle: person.handle, on: person.server) { copy(link) }
+    }
+
     /// Chooses a row, or none. Choosing replaces what the inspector shows: a grant sheet or a
     /// profile editor opened before it is put away, so no form outlives the row it was for.
     func select(friend id: String?) {

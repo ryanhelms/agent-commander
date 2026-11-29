@@ -1460,11 +1460,16 @@ struct NavigationRail: View {
 
 // MARK: - RunChooser
 
-/// Projects and their runs, newest first, for switching the selected run.
+/// Projects and their runs, newest first, for switching the selected run. A row opens the run's
+/// wall. Where the window can show a run's detail, the row also has Details: its own button
+/// beside the row, never inside it, as on a project's coordinator rows.
 struct RunChooser: View {
     let runs: [RunSummary]
     let selected: String?
     let choose: (String) -> Void
+    /// Shows one run's detail, by the run's ID. Nil for a run the window can't show the detail
+    /// of, and that row has no Details.
+    var details: (String) -> (() -> Void)? = { _ in nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1483,19 +1488,28 @@ struct RunChooser: View {
                                 Text(PathDisplay.abbreviated(path)).font(.caption).foregroundStyle(.inkSecondary)
                                     .lineLimit(1).truncationMode(.middle)
                                 ForEach(projectRuns.reversed()) { run in
-                                    Button { choose(run.id) } label: {
-                                        HStack {
-                                            Image(systemName: run.id == selected ? "checkmark.circle.fill" : "circle")
-                                                .foregroundStyle(run.id == selected ? Palette.working : Palette.secondary)
-                                            Text(run.title).lineLimit(1)
-                                            Spacer()
-                                            StatusLabel(run.status, size: 11)
+                                    HStack(spacing: 8) {
+                                        Button { choose(run.id) } label: {
+                                            HStack {
+                                                Image(systemName: run.id == selected ? "checkmark.circle.fill" : "circle")
+                                                    .foregroundStyle(run.id == selected ? Palette.working : Palette.secondary)
+                                                Text(run.title).lineLimit(1)
+                                                Spacer()
+                                                StatusLabel(run.status, size: 11)
+                                            }
+                                            .padding(.vertical, 4).contentShape(Rectangle())
                                         }
-                                        .padding(.vertical, 4).contentShape(Rectangle())
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("\(run.title), \(run.status.label)")
+                                        .accessibilityAddTraits(run.id == selected ? .isSelected : [])
+                                        if let showDetails = details(run.id) {
+                                            Button("Details", action: showDetails)
+                                                .buttonStyle(ThemeButtonStyle(compact: true))
+                                                .help("Show this run’s record, coordinator and workers on its project’s page")
+                                                .accessibilityLabel("Details of \(run.title)")
+                                                .accessibilityIdentifier("run-chooser-details-\(run.id)")
+                                        }
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("\(run.title), \(run.status.label)")
-                                    .accessibilityAddTraits(run.id == selected ? .isSelected : [])
                                 }
                             }
                             .padding(.vertical, 4)

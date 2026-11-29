@@ -152,6 +152,31 @@ final class CockpitPresentationState {
         }
     }
 
+    /// The run open on each project's page and how each run there is shown, by the project's key.
+    /// The window keeps it for the launch, so a run's detail is open as it was after its wall.
+    private(set) var projectReviews: [String: NeedsYouReviewState] = [:]
+
+    /// One project's run detail, as its page reads and changes it. A project never shown has
+    /// nothing open, and a change on one project's page leaves every other project's as it was.
+    func projectReview(_ key: String) -> Binding<NeedsYouReviewState> {
+        Binding(get: { self.projectReviews[key] ?? NeedsYouReviewState() },
+                set: { self.projectReviews[key] = $0 })
+    }
+
+    /// Shows a project's overview from a link. A link names the project, not one of its runs, so
+    /// the overview shows with no run's detail open; each run keeps its "Beside" or "Full".
+    func showProject(linked key: String) {
+        if projectReviews[key]?.isOpen == true { projectReviews[key]?.close(rows: []) }
+        showProject(key)
+    }
+
+    /// Shows one run's detail on its project's page, from the run chooser's Details. The run
+    /// opens as it was last shown, "Beside" or "Full". The run's wall is not opened.
+    func showRunDetails(_ runID: String, inProject key: String) {
+        projectReviews[key, default: NeedsYouReviewState()].open(runID)
+        showProject(key)
+    }
+
     /// Shows a project's overview, by its row's key.
     func showProject(_ key: String) {
         composingRun = false
@@ -827,6 +852,23 @@ struct CockpitScreen: View {
         return { ui.showProject(key) }
     }
 
+    /// A run's Details in the run chooser: its project's page, with the run's detail open. Nil for
+    /// a run no row of the Projects group holds, which is offered no Details.
+    private func chooserDetails(_ runID: String) -> (() -> Void)? {
+        guard shell != nil,
+              let project = Self.detailsProject(of: runID, runs: content.runs, projects: content.projects) else { return nil }
+        let key = project.key
+        return { ui.showRunDetails(runID, inProject: key) }
+    }
+
+    /// The Projects row whose page shows a run's detail: the row that holds the run, as the
+    /// navigation finds it (`ProjectEntry.entry(for:in:)`). Nil for a run that is not listed, or
+    /// where the window has no Projects group (a fixture).
+    static func detailsProject(of runID: String, runs: [RunSummary], projects: [ProjectEntry]) -> ProjectEntry? {
+        guard let run = runs.first(where: { $0.id == runID }) else { return nil }
+        return ProjectEntry.entry(for: run, in: projects)
+    }
+
     /// The project whose overview is showing. Nil on the wall and in the new-run form.
     private var shownProject: ProjectEntry? {
         guard shell != nil else { return nil }
@@ -861,12 +903,14 @@ struct CockpitScreen: View {
                 act(action, in: navigation, shell)
             }
             .popover(isPresented: $ui.showingRunChooser, arrowEdge: .trailing) {
-                RunChooser(runs: content.runs, selected: run?.id) { id in
-                    ui.showingRunChooser = false
-                    ui.composingRun = false
-                    ui.shellPlace = LiveShell.wall
-                    actions.selectRun(id)
-                }
+                RunChooser(runs: content.runs, selected: run?.id,
+                           choose: { id in
+                               ui.showingRunChooser = false
+                               ui.composingRun = false
+                               ui.shellPlace = LiveShell.wall
+                               actions.selectRun(id)
+                           },
+                           details: { id in chooserDetails(id) })
             }
         } toolbarLeading: {
             ShellToolbarTitle(crumbs: shellCrumbs(navigation))
@@ -949,7 +993,9 @@ struct CockpitScreen: View {
     }
 
     /// A project's overview, from the service's catalog and runs: its folder, the coordinators
-    /// running in it and the runs that ended. A run opens by its exact ID.
+    /// running in it and the runs that ended. A run opens by its exact ID. A run's detail, and
+    /// "Beside" or "Full" for each run, are the window's: they are as they were on return from a
+    /// run's wall or from another place.
     private func projectPage(_ project: ProjectEntry, _ shell: ShellContext) -> some View {
         let runs = content.runs(in: project)
         // A headless host's path is shown as it is: this Mac's home folder says nothing about it.
@@ -958,7 +1004,9 @@ struct CockpitScreen: View {
                            openRun: { run in openRun(run.id) },
                            openWorker: { run, worker in openRun(run.id, worker: worker.id) },
                            startCoordinator: { startComposing(in: project) },
-                           canStart: isOnline)
+                           canStart: isOnline,
+                           showsHostPaths: shell.hosts?.serviceName != nil,
+                           review: ui.projectReview(project.key))
             .id(project.key)
     }
 
@@ -2607,7 +2655,7 @@ struct CockpitView: View {
             case .run(let id):
                 ui.showRun(id, current: model.selectedID, selectRun: { model.select($0) })
             case .project(let id):
-                ui.showProject(id)
+                ui.showProject(linked: id)
             }
         }
     }

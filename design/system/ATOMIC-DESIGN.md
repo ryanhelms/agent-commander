@@ -87,6 +87,14 @@ Directory and Shared open one resource on the same template, beside the table or
 | Template | `ReviewDetailLayout` | `ReviewDetail.swift` |
 | Pages | `NetworkDirectoryPage`, `NetworkSharedPage` | `NetworkPagesSharing.swift` |
 
+| Level | People, Teams and project review components | File |
+| --- | --- | --- |
+| Values | `PeopleReviewSubject`, `PeopleReview`, `PeopleReviewStore`; `TeamsDetailTarget`, `TeamsDetailReviewState`, `TeamsDetailReviewStore`, `TeamsDetailReview`, `TeamsDetailChrome`; `RunDetailReview` | `PeoplePage.swift`, `TeamsPagesTools.swift`, `WorkspacePages.swift` |
+| Molecules | `PeoplePersonCell`, `TeamsDetailRow`, `TeamsDetailUnlisted`, `RunDetailsButton`, `RunCompactRow`. The rows reuse `ReviewRowOpening` and `ReviewRowReturn`. | `PeoplePage.swift`, `TeamsPagesTools.swift`, `WorkspacePages.swift` |
+| Organisms | `PeopleGrid`, `PeopleDetail`, `TeamsGroupTable`, `TeamsKnowledgeTable`, `TeamsDetailCompactList`, `TeamsDetail`, `RunCompactList`, `RunDetail`. Details reuse `ObjectDetailBar` and `ReviewDetailLayout`. | `PeoplePage.swift`, `TeamsPagesTools.swift`, `WorkspacePages.swift` |
+| Pages | `PeoplePage`, `TeamsGroupsPage`, `TeamsKnowledgePage`, `ProjectPage` | `PeoplePage.swift`, `TeamsPagesTools.swift`, `WorkspacePages.swift` |
+| Organism | `RunChooser` shows a separate Details button for a run with a project row. The action opens the project page's existing detail. | `Organisms.swift`, `CockpitView.swift` |
+
 The coordinator split and the worker wall are laid out from plain values, so their rules are tested without a window:
 
 | Level | Component | Responsibility |

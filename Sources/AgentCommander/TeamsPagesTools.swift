@@ -1,12 +1,28 @@
+import AppKit
 import SwiftUI
 
-// ATOMIC LEVEL: Organisms and pages (Teams, the team tools).
+// ATOMIC LEVEL: Values, molecules, organisms, pages (Teams, the team tools).
 // Groups, Hosts, Knowledge, Directory and Admin. Each is a collection beside an inspector, like
 // the network pages. The group page, the run-on-host page, the knowledge form and item page and
-// the reputation page are the tray's, used as they are inside the inspector. The policy form is
-// drawn again at page scale from the tray's own fields, because the tray's form carries its
-// moderation fields with it.
+// the reputation page are the tray's, used as they are. The policy form is drawn again at page
+// scale from the tray's own fields, because the tray's form carries its moderation fields with it.
 //
+// A group and a knowledge item open where they are listed, beside the table or as a full view,
+// on the template the Needs you review and the network pages use (`ReviewDetailLayout`,
+// `ReviewRowOpening`, `ReviewRowReturn`, `ObjectDetailBar`). Which one is open, and which version
+// of an item is read, stay the window's selection; what is kept here is only how each is shown
+// and the row the keyboard returns to. Every action keeps its intent and its confirmation.
+//
+//   TeamsDetailTarget       one group or knowledge item, by server and ID (values)
+//   TeamsDetailReviewState  each object's mode and each page's return row (values)
+//   TeamsDetailReviewStore  that state for this launch
+//   TeamsDetailReview       the open object of a page, a row's press, and the pasteboard (values)
+//   TeamsDetailChrome       how the open object is shown and what its bar asks for (values)
+//   TeamsDetailRow          a row whose cells are the one way into its object (molecule)
+//   TeamsDetailUnlisted     an object nothing lists, with what was asked for (molecule)
+//   TeamsGroupTable, TeamsKnowledgeTable   the page's rows, full or compact (organisms)
+//   TeamsDetailCompactList  the rows in the column beside the open object (organism)
+//   TeamsDetail             the open object: bar, title, the tray's organism, actions (organism)
 //   TeamsGroupsPage, TeamsHostsPage, TeamsKnowledgePage, TeamsDirectoryPage, TeamsAdminPage   pages
 //   TeamsUnlistedKnowledge  an item the selection names that no library lists: Looking, then Not found (organism)
 //   TeamsPolicyForm     the relay policy at page scale (organism)
@@ -15,8 +31,22 @@ import SwiftUI
 
 // MARK: - Groups
 
-struct TeamsGroupsPage: View {
-    let pages: TeamsPages
+/// The groups you are in. A row is one button that opens its group: it takes the keyboard back
+/// when the group closes, Space and Return open it, and its menu copies the group's link.
+/// `compact` keeps the group and your role for the column beside the open group.
+struct TeamsGroupTable: View {
+    let rows: [TeamsGroupRow]
+    let selected: String?
+    var compact = false
+    /// Copies the link that opens a row. Nil offers no link.
+    var copyLink: ((TeamsGroupRow) -> Void)? = nil
+    /// The row keyboard focus goes back to when the group closes, by row ID.
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// The selected row is kept in view: the list beside an open group.
+    var revealsSelected = false
+    let open: (TeamsGroupRow) -> Void
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let name = ShellColumn(title: "group")
     private static let role = ShellColumn(title: "you are", width: 76)
@@ -24,38 +54,96 @@ struct TeamsGroupsPage: View {
     private static let server = ShellColumn(title: "server", width: NetworkLayout.serverColumn)
 
     var body: some View {
-        let state = pages.content
-        TeamsPageScaffold(place: TeamsPlace.groups, pages: pages) {
-            if let server = state.servers.first {
-                Button("New group…") { pages.send(.newGroup(server: server.id)) }.buttonStyle(ThemeButtonStyle())
-                    .accessibilityIdentifier("teams-new-group")
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        ShellTable(columns: compact ? [Self.name, Self.role] : [Self.name, Self.role, Self.members, Self.server], items: rows,
+                   empty: "You are in no group yet. Create one to grant things to several friends at once.") { row in
+            let isSelected = row.id == selected
+            TeamsDetailRow(id: row.id, spoken: Self.spoken(row), identifier: "teams-group-\(row.group.id)", isSelected: isSelected,
+                           help: "Show who is in this group", copyTitle: TeamsDetailTarget.Kind.group.copyTitle, focus: focus,
+                           open: { open(row) }, copyLink: copyLink.map { copy in { copy(row) } }) {
+                ShellCellText(title: row.group.name.multiplayerDisplay,
+                              detail: compact ? "\(row.group.memberTitle), \(row.serverName)"
+                                  : row.isOwner ? "You decide who is in it" : "Owned by \(row.group.owner.multiplayerDisplay)")
+                    .shellCell(Self.name)
+                MultiplayerBadge(text: row.isOwner ? "Owner" : "Member", tone: row.isOwner ? .focus : .neutral)
+                    .shellCell(Self.role)
+                if !compact {
+                    HStack(spacing: Space.xs) {
+                        ForEach(row.group.members.prefix(4), id: \.self) { member in
+                            MultiplayerAvatar(image: nil, name: member.multiplayerDisplay, size: 20)
+                        }
+                        ShellCellFigure(text: "\(row.group.members.count)")
+                    }
+                    .shellCell(Self.members)
+                    ShellServerTag(id: row.server, name: row.serverName).shellCell(Self.server)
+                }
             }
+            .padding(.vertical, Space.xs)
+            // The open row, and the row a closed group returns to, are brought into view.
+            .modifier(NeedsYouRowReveal(id: TeamsDetailReview.reveal("teams-group", row: row.id, isSelected: isSelected,
+                                                                     revealsSelected: revealsSelected, returnTo: returnTo)))
+        }
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: rows.map(\.id), selectedID: selected, focus: focus))
+    }
+
+    static func spoken(_ row: TeamsGroupRow) -> String {
+        "\(row.group.name.multiplayerDisplay), \(row.group.memberTitle), \(row.isOwner ? "you own it" : "member"), on \(row.serverName)"
+    }
+}
+
+/// Teams, Groups.
+///
+/// A row's one action opens its group here: beside the table when both fit, otherwise as a full
+/// view, chosen per group (`ReviewDetailLayout`). The group shows the tray's group page, with its
+/// add, remove and delete, each naming the group it was pressed on. Closing returns the keyboard
+/// to the group's row. New group stays a form in the page's inspector.
+struct TeamsGroupsPage: View {
+    let pages: TeamsPages
+    /// How each group is shown and where focus returns: the window's, for this launch.
+    var store: TeamsDetailReviewStore = .launch
+    /// Puts a link on the pasteboard.
+    var copy: (String) -> Void = TeamsDetailReview.copy
+
+    var body: some View {
+        let rows = pages.content.groupRows
+        let open = TeamsDetailReview.subject(selected: pages.selection.group, composer: pages.selection.composer,
+                                             on: TeamsPlace.groups)
+        let target = open.flatMap { TeamsDetailTarget(kind: .group, key: $0) }
+        ReviewDetailLayout(mode: target.map { store.state.mode(for: $0) }) {
+            page(rows, open: open)
+        } list: {
+            TeamsDetailCompactList(place: TeamsPlace.groups, pages: pages, heading: "Groups", count: "\(rows.count)") {
+                newGroup
+            } table: {
+                TeamsGroupTable(rows: rows, selected: open, compact: true, copyLink: copyLink, revealsSelected: true,
+                                open: { press($0, open: open) })
+            }
+        } detail: { shown, offersAside in
+            if let target {
+                detail(target, chrome: TeamsDetailChrome(shown: shown, mode: store.state.mode(for: target), offersAside: offersAside,
+                                                         close: { close(target, rows: rows) },
+                                                         setMode: { store.state.setMode($0, for: target) }, copy: copy))
+                    .id(target.key)
+            }
+        }
+    }
+
+    @ViewBuilder private var newGroup: some View {
+        if let server = pages.content.servers.first {
+            Button("New group…") { pages.send(.newGroup(server: server.id)) }.buttonStyle(ThemeButtonStyle())
+                .accessibilityIdentifier("teams-new-group")
+        }
+    }
+
+    private func page(_ rows: [TeamsGroupRow], open: String?) -> some View {
+        TeamsPageScaffold(place: TeamsPlace.groups, pages: pages) {
+            newGroup
         } content: {
             NetworkSplit {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Groups", count: "\(state.groupRows.count)")
-                    ShellTable(columns: [Self.name, Self.role, Self.members, Self.server], items: state.groupRows,
-                               empty: "You are in no group yet. Create one to grant things to several friends at once.") { row in
-                        ShellTableRow(isSelected: pages.selection.group == row.id,
-                                      spoken: "\(row.group.name.multiplayerDisplay), \(row.group.memberTitle), \(row.isOwner ? "you own it" : "member"), on \(row.serverName)",
-                                      hint: "Shows its members", select: { pages.send(.openGroup(row.id)) }) {
-                            ShellCellText(title: row.group.name.multiplayerDisplay,
-                                          detail: row.isOwner ? "You decide who is in it" : "Owned by \(row.group.owner.multiplayerDisplay)")
-                                .shellCell(Self.name)
-                            MultiplayerBadge(text: row.isOwner ? "Owner" : "Member", tone: row.isOwner ? .focus : .neutral)
-                                .shellCell(Self.role)
-                            HStack(spacing: Space.xs) {
-                                ForEach(row.group.members.prefix(4), id: \.self) { member in
-                                    MultiplayerAvatar(image: nil, name: member.multiplayerDisplay, size: 20)
-                                }
-                                ShellCellFigure(text: "\(row.group.members.count)")
-                            }
-                            .shellCell(Self.members)
-                            ShellServerTag(id: row.server, name: row.serverName).shellCell(Self.server)
-                        }
-                        .padding(.vertical, Space.xs)
-                        .accessibilityIdentifier("teams-group-\(row.group.id)")
-                    }
+                    ShellBandHeading(title: "Groups", count: "\(rows.count)")
+                    TeamsGroupTable(rows: rows, selected: open, copyLink: copyLink,
+                                    returnTo: store.state.returnTo(on: TeamsPlace.groups), open: { press($0, open: open) })
                 }
             } inspector: {
                 inspector
@@ -63,6 +151,68 @@ struct TeamsGroupsPage: View {
         }
     }
 
+    /// A row was pressed. The open group's own row changes nothing.
+    private func press(_ row: TeamsGroupRow, open: String?) {
+        guard TeamsDetailReview.opens(row.id, shown: open) else { return }
+        pages.send(.openGroup(row.id))
+    }
+
+    private func copyLink(_ row: TeamsGroupRow) {
+        if let link = TeamsDetailTarget(kind: .group, server: row.server, id: row.group.id).link() { copy(link) }
+    }
+
+    /// Back, the close mark and Escape: the group's row takes the keyboard, or the first row when
+    /// the group has left. Closing puts any confirmation away with it.
+    private func close(_ target: TeamsDetailTarget, rows: [TeamsGroupRow]) {
+        store.state.close(row: target.key, on: TeamsPlace.groups, rows: rows.map(\.id))
+        pages.send(.openGroup(nil))
+    }
+
+    /// The open group: the tray's group page and its delete, or what is said once nothing lists it.
+    @ViewBuilder private func detail(_ target: TeamsDetailTarget, chrome: TeamsDetailChrome) -> some View {
+        let state = pages.content, key = target.key
+        if let found = state.group(key) {
+            let owner = found.group.isOwned(by: found.server.handle)
+            let busy = pages.isRunning("group", key)
+            let removing: String? = { if case .removeMember(let handle, key)? = pages.selection.confirming { return handle } else { return nil } }()
+            TeamsDetail(target: target, title: found.group.name.multiplayerDisplay, serverID: found.server.id,
+                        serverName: found.server.name, chrome: chrome,
+                        state: owner ? (.on, "Owner", .focus) : (.off, "Member", .neutral),
+                        link: target.link(), pages: pages) {
+                if pages.selection.confirming == .deleteGroup(key) {
+                    // The window's own second press: the tray's reads "Its 1 member lose".
+                    MultiplayerBand {
+                        MultiplayerInlineConfirm(message: Self.deleteQuestion(found.group),
+                                                 keepTitle: "Keep group", confirmTitle: "Delete group", isBusy: busy,
+                                                 onCancel: { pages.send(.cancelConfirmation) }, onConfirm: { pages.send(.confirm) })
+                    }
+                }
+                MultiplayerGroupPage(group: found.group, handle: found.server.handle,
+                                     addable: state.addable(to: found.group, on: found.server.id), isBusy: busy,
+                                     confirmingDelete: false, confirmingRemoval: removing,
+                                     onAdd: { pages.send(.addMember($0, group: key)) },
+                                     onRemove: { pages.send(.askRemoveMember($0, group: key)) },
+                                     onConfirmRemove: { _ in pages.send(.confirm) },
+                                     onCancelDelete: { pages.send(.cancelConfirmation) },
+                                     onConfirmDelete: { pages.send(.confirm) })
+            } footer: {
+                if owner {
+                    Button("Delete group…") { pages.send(.askDeleteGroup(key)) }
+                        .buttonStyle(MultiplayerTrayButtonStyle(role: .danger))
+                        .disabled(busy || pages.selection.confirming == .deleteGroup(key))
+                }
+            }
+        } else {
+            // Deleted, or you left it, while it was open: said until it is closed.
+            let server = state.server(target.server)
+            TeamsDetail(target: target, title: "Group", serverID: server?.id, serverName: server?.name ?? "", chrome: chrome,
+                        state: (.off, "No longer listed", .neutral), link: nil, pages: pages) {
+                TeamsDetailUnlisted(text: Self.goneText(serverName: server?.name), facts: target.facts)
+            }
+        }
+    }
+
+    /// What the page's inspector holds: the New group form, or what choosing a row does.
     @ViewBuilder private var inspector: some View {
         let state = pages.content
         if case .group(let server)? = pages.selection.composer {
@@ -91,36 +241,8 @@ struct TeamsGroupsPage: View {
                     .disabled(pages.drafts.wrappedValue.groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || pages.isRunning("composer", server))
             }
-        } else if let key = pages.selection.group, let found = state.group(key) {
-            let owner = found.group.isOwned(by: found.server.handle)
-            let busy = pages.isRunning("group", key)
-            let removing: String? = { if case .removeMember(let handle, key)? = pages.selection.confirming { return handle } else { return nil } }()
-            NetworkInspector(title: found.group.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
-                             close: { pages.send(.openGroup(nil)) }) {
-                if pages.selection.confirming == .deleteGroup(key) {
-                    // The window's own second press: the tray's reads "Its 1 member lose".
-                    MultiplayerBand {
-                        MultiplayerInlineConfirm(message: Self.deleteQuestion(found.group),
-                                                 keepTitle: "Keep group", confirmTitle: "Delete group", isBusy: busy,
-                                                 onCancel: { pages.send(.cancelConfirmation) }, onConfirm: { pages.send(.confirm) })
-                    }
-                }
-                MultiplayerGroupPage(group: found.group, handle: found.server.handle,
-                                     addable: state.addable(to: found.group, on: found.server.id), isBusy: busy,
-                                     confirmingDelete: false, confirmingRemoval: removing,
-                                     onAdd: { pages.send(.addMember($0, group: key)) },
-                                     onRemove: { pages.send(.askRemoveMember($0, group: key)) },
-                                     onConfirmRemove: { _ in pages.send(.confirm) },
-                                     onCancelDelete: { pages.send(.cancelConfirmation) },
-                                     onConfirmDelete: { pages.send(.confirm) })
-            } footer: {
-                if owner {
-                    Button("Delete group…") { pages.send(.askDeleteGroup(key)) }
-                        .buttonStyle(MultiplayerTrayButtonStyle(role: .danger))
-                        .disabled(busy || pages.selection.confirming == .deleteGroup(key))
-                }
-            }
         } else {
+            // The open group is drawn once, in the detail over the page, never here as well.
             NetworkInspectorNote(text: "Choose a group to see who is in it. You can add friends to a group you own.")
         }
     }
@@ -130,6 +252,14 @@ extension TeamsGroupsPage {
     /// "Its 1 member loses every grant", "Its 3 members lose every grant".
     static func deleteQuestion(_ group: MultiplayerGroup) -> String {
         "Delete \(group.name.multiplayerDisplay)? Its \(group.memberTitle) \(group.members.count == 1 ? "loses" : "lose") every grant made to the group."
+    }
+
+    /// What the open group says once no list holds it. The same words whatever the reason.
+    static func goneText(serverName: String?) -> String {
+        guard let serverName else {
+            return "None of your servers is the one this group was on. Add the server under Servers to see its groups again."
+        }
+        return "\(serverName) no longer lists this group for you. It may have been deleted, or you are no longer in it."
     }
 }
 
@@ -293,8 +423,19 @@ struct TeamsHostsPage: View {
 
 // MARK: - Knowledge
 
-struct TeamsKnowledgePage: View {
-    let pages: TeamsPages
+/// The library. A row is one button that opens its item, as on Groups. `compact` keeps the item
+/// and its version for the column beside the open item.
+struct TeamsKnowledgeTable: View {
+    let rows: [TeamsKnowledgeRow]
+    let selected: String?
+    let now: Date
+    var compact = false
+    var copyLink: ((TeamsKnowledgeRow) -> Void)? = nil
+    var returnTo: NeedsYouReviewState.Return? = nil
+    var revealsSelected = false
+    let open: (TeamsKnowledgeRow) -> Void
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let item = ShellColumn(title: "item")
     private static let visible = ShellColumn(title: "visible to")
@@ -302,38 +443,90 @@ struct TeamsKnowledgePage: View {
     private static let updated = ShellColumn(title: "shared", width: 124, alignment: .trailing)
 
     var body: some View {
-        let state = pages.content
-        TeamsPageScaffold(place: TeamsPlace.knowledge, pages: pages) {
-            if let server = state.servers.first {
-                Button("Share…") { pages.send(.startShare(server: server.id)) }.buttonStyle(ThemeButtonStyle())
-                    .accessibilityIdentifier("teams-share-knowledge")
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        ShellTable(columns: compact ? [Self.item, Self.version] : [Self.item, Self.visible, Self.version, Self.updated], items: rows,
+                   empty: "Nothing is shared yet. Share a prompt, a skill or an MCP configuration.") { row in
+            let kind = MultiplayerKnowledgeKind.title(for: row.item.kind)
+            let isSelected = row.id == selected
+            TeamsDetailRow(id: row.id, spoken: Self.spoken(row), identifier: "teams-knowledge-\(row.item.id)", isSelected: isSelected,
+                           help: "Show its content and versions", copyTitle: TeamsDetailTarget.Kind.knowledge.copyTitle, focus: focus,
+                           open: { open(row) }, copyLink: copyLink.map { copy in { copy(row) } }) {
+                HStack(spacing: Space.s) {
+                    MultiplayerMark(symbol: MultiplayerKnowledgeKind.symbol(for: row.item.kind), tone: row.isMine ? .focus : .neutral,
+                                    size: 22)
+                    ShellCellText(title: row.item.name.multiplayerDisplay,
+                                  detail: "\(kind), \(row.isMine ? "by you" : "by \(TeamsPagesContent.owner(of: row.item).multiplayerDisplay)") on \(row.serverName)",
+                                  detailWraps: !compact)
+                }
+                .shellCell(Self.item)
+                if !compact { ShellCellText(title: row.visibility).shellCell(Self.visible) }
+                ShellCellFigure(text: "v\(row.item.version)").shellCell(Self.version)
+                if !compact {
+                    ShellCellFigure(text: row.item.createdAt.map { MultiplayerTime.display($0, now: now) } ?? "–")
+                        .shellCell(Self.updated)
+                }
             }
+            .padding(.vertical, Space.xs)
+            .modifier(NeedsYouRowReveal(id: TeamsDetailReview.reveal("teams-knowledge", row: row.id, isSelected: isSelected,
+                                                                     revealsSelected: revealsSelected, returnTo: returnTo)))
+        }
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: rows.map(\.id), selectedID: selected, focus: focus))
+    }
+
+    static func spoken(_ row: TeamsKnowledgeRow) -> String {
+        "\(row.item.name.multiplayerDisplay), \(MultiplayerKnowledgeKind.title(for: row.item.kind)), visible to \(row.visibility.lowercased()), version \(row.item.version)"
+    }
+}
+
+/// Teams, Knowledge.
+///
+/// A row's one action opens its item here: beside the table when both fit, otherwise as a full
+/// view, chosen per item. The item keeps the version being read while it is shown either way, and
+/// Install names and acts on that version only. Share… stays a form in the page's inspector.
+struct TeamsKnowledgePage: View {
+    let pages: TeamsPages
+    var store: TeamsDetailReviewStore = .launch
+    var copy: (String) -> Void = TeamsDetailReview.copy
+
+    var body: some View {
+        let state = pages.content, rows = state.knowledgeRows
+        let open = TeamsDetailReview.subject(selected: pages.selection.knowledge, composer: pages.selection.composer,
+                                             on: TeamsPlace.knowledge)
+        let target = open.flatMap { TeamsDetailTarget(kind: .knowledge, key: $0) }
+        ReviewDetailLayout(mode: target.map { store.state.mode(for: $0) }) {
+            page(rows, open: open)
+        } list: {
+            TeamsDetailCompactList(place: TeamsPlace.knowledge, pages: pages, heading: "Library", count: "\(rows.count)") {
+                share
+            } table: {
+                TeamsKnowledgeTable(rows: rows, selected: open, now: state.now, compact: true, copyLink: copyLink,
+                                    revealsSelected: true, open: { press($0, open: open) })
+            }
+        } detail: { shown, offersAside in
+            if let target {
+                detail(target, chrome: TeamsDetailChrome(shown: shown, mode: store.state.mode(for: target), offersAside: offersAside,
+                                                         close: { close(target, rows: rows) },
+                                                         setMode: { store.state.setMode($0, for: target) }, copy: copy))
+            }
+        }
+    }
+
+    @ViewBuilder private var share: some View {
+        if let server = pages.content.servers.first {
+            Button("Share…") { pages.send(.startShare(server: server.id)) }.buttonStyle(ThemeButtonStyle())
+                .accessibilityIdentifier("teams-share-knowledge")
+        }
+    }
+
+    private func page(_ rows: [TeamsKnowledgeRow], open: String?) -> some View {
+        TeamsPageScaffold(place: TeamsPlace.knowledge, pages: pages) {
+            share
         } content: {
             NetworkSplit {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Library", count: "\(state.knowledgeRows.count)")
-                    ShellTable(columns: [Self.item, Self.visible, Self.version, Self.updated], items: state.knowledgeRows,
-                               empty: "Nothing is shared yet. Share a prompt, a skill or an MCP configuration.") { row in
-                        let kind = MultiplayerKnowledgeKind.title(for: row.item.kind)
-                        ShellTableRow(isSelected: pages.selection.knowledge == row.id,
-                                      spoken: "\(row.item.name.multiplayerDisplay), \(kind), visible to \(row.visibility.lowercased()), version \(row.item.version)",
-                                      hint: "Shows its content and versions", select: { pages.send(.openKnowledge(row.id)) }) {
-                            HStack(spacing: Space.s) {
-                                MultiplayerMark(symbol: MultiplayerKnowledgeKind.symbol(for: row.item.kind), tone: row.isMine ? .focus : .neutral,
-                                                size: 22)
-                                ShellCellText(title: row.item.name.multiplayerDisplay,
-                                              detail: "\(kind), \(row.isMine ? "by you" : "by \(TeamsPagesContent.owner(of: row.item).multiplayerDisplay)") on \(row.serverName)",
-                                              detailWraps: true)
-                            }
-                            .shellCell(Self.item)
-                            ShellCellText(title: row.visibility).shellCell(Self.visible)
-                            ShellCellFigure(text: "v\(row.item.version)").shellCell(Self.version)
-                            ShellCellFigure(text: row.item.createdAt.map { MultiplayerTime.display($0, now: state.now) } ?? "–")
-                                .shellCell(Self.updated)
-                        }
-                        .padding(.vertical, Space.xs)
-                        .accessibilityIdentifier("teams-knowledge-\(row.item.id)")
-                    }
+                    ShellBandHeading(title: "Library", count: "\(rows.count)")
+                    TeamsKnowledgeTable(rows: rows, selected: open, now: pages.content.now, copyLink: copyLink,
+                                        returnTo: store.state.returnTo(on: TeamsPlace.knowledge), open: { press($0, open: open) })
                 }
             } inspector: {
                 inspector
@@ -341,30 +534,28 @@ struct TeamsKnowledgePage: View {
         }
     }
 
-    @ViewBuilder private var inspector: some View {
-        let state = pages.content
-        if case .knowledge(let server)? = pages.selection.composer, let found = state.server(server), let host = pages.host {
-            // The form is the network model's own. The window adds what it knows of the server's
-            // limit, so a share the relay only calls "Forbidden." can be read against it.
-            NetworkInspector(title: "Share knowledge", serverID: server, serverName: found.name,
-                             note: state.reachNote(on: server), close: { pages.send(.closeComposer) }) {
-                host(.knowledge(server: server))
-            }
-        } else if case .knowledge(let server)? = pages.selection.composer, let found = state.server(server) {
-            NetworkInspector(title: "Share knowledge", serverID: server, serverName: found.name,
-                             note: state.reachNote(on: server) ?? "\(found.name) lets knowledge reach everyone on it.",
-                             close: { pages.send(.closeComposer) }) {
-                // A secret refusal has its own well in the form; any other refusal shows above it.
-                TeamsFormBand(refusal: state.refusal.flatMap { MultiplayerSecretCheck.isRefusal($0) ? nil : $0 }) {
-                    MultiplayerKnowledgeForm(draft: pages.drafts.knowledge, friends: found.friends, groups: found.groups,
-                                             refusal: state.refusal.flatMap { MultiplayerSecretCheck.isRefusal($0) ? $0 : nil })
-                }
-            } footer: {
-                Button("Cancel") { pages.send(.closeComposer) }.buttonStyle(MultiplayerTrayButtonStyle())
-                Button("Share") { pages.send(.sendShare) }.buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                    .disabled(!pages.drafts.wrappedValue.knowledge.canSend || pages.isRunning("composer", server))
-            }
-        } else if let key = pages.selection.knowledge, let found = state.item(key) {
+    /// A row was pressed. The open item's own row changes nothing: opening it again would read
+    /// the latest in place of the version being read.
+    private func press(_ row: TeamsKnowledgeRow, open: String?) {
+        guard TeamsDetailReview.opens(row.id, shown: open) else { return }
+        pages.send(.openKnowledge(row.id))
+    }
+
+    /// A row's link names the version the row shows.
+    private func copyLink(_ row: TeamsKnowledgeRow) {
+        let target = TeamsDetailTarget(kind: .knowledge, server: row.server, id: row.item.id)
+        if let link = target.link(version: row.item.version) { copy(link) }
+    }
+
+    private func close(_ target: TeamsDetailTarget, rows: [TeamsKnowledgeRow]) {
+        store.state.close(row: target.key, on: TeamsPlace.knowledge, rows: rows.map(\.id))
+        pages.send(.openKnowledge(nil))
+    }
+
+    /// The open item on the version being read, or what is said while no library lists it.
+    @ViewBuilder private func detail(_ target: TeamsDetailTarget, chrome: TeamsDetailChrome) -> some View {
+        let state = pages.content, key = target.key
+        if let found = state.item(key) {
             let item = found.item
             // The version being read. Install names it and acts on it, never on another.
             let shown = state.reading(item, version: pages.selection.knowledgeVersion, on: found.server.id)
@@ -376,9 +567,14 @@ struct TeamsKnowledgePage: View {
                 return nil
             }()
             let result = pages.result("install", key), running = pages.isRunning("install", key)
-            NetworkInspector(title: item.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
-                             state: running ? (.waiting, "Installing", .neutral) : result.map { $0.isDone ? (.on, "Done", .working) : (.error, "Not installed", .failure) },
-                             note: result?.rowText, close: { pages.send(.openKnowledge(nil)) }) {
+            TeamsDetail(target: target, title: item.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
+                        chrome: chrome,
+                        state: running ? (.waiting, "Installing", .neutral) : result.map { $0.isDone ? (.on, "Done", .working) : (.error, "Not installed", .failure) },
+                        note: result?.rowText,
+                        // The link names the version asked for, or the one on screen: never "the latest".
+                        link: target.link(version: Self.linkedVersion(selected: pages.selection.knowledgeVersion, shown: shown.version)),
+                        // The confirmation's Keep takes Escape while it waits.
+                        holdsBar: installing != nil, pages: pages) {
                 if let text = Self.namedNote(named, versions: state.versions[key] ?? .loading, latest: item.version) {
                     MultiplayerBand {
                         ShellNote(text: text, lamp: Self.namedLamp(named, versions: state.versions[key] ?? .loading))
@@ -415,14 +611,45 @@ struct TeamsKnowledgePage: View {
                 .accessibilityIdentifier("teams-install")
             }
             .id(key)
-        } else if let key = pages.selection.knowledge {
+        } else {
             // A link that arrived before the library, or an item that has gone: said, never
             // swapped for another server's item or the latest of something else.
-            let server = TeamsKey.split(key).flatMap { state.server($0.server) }
-            TeamsUnlistedKnowledge(version: pages.selection.knowledgeVersion, serverID: server?.id, serverName: server?.name,
-                                   close: { pages.send(.openKnowledge(nil)) })
+            let server = state.server(target.server)
+            TeamsUnlistedKnowledge(target: target, version: pages.selection.knowledgeVersion, serverID: server?.id,
+                                   serverName: server?.name, chrome: chrome, pages: pages)
                 .id("\(key)#\(pages.selection.knowledgeVersion.map(String.init) ?? "")")
+        }
+    }
+
+    /// The version an item's link names: the one the selection asked for, otherwise the one shown.
+    static func linkedVersion(selected: Int?, shown: Int) -> Int { selected ?? shown }
+
+    /// What the page's inspector holds: the Share form, or what choosing a row does.
+    @ViewBuilder private var inspector: some View {
+        let state = pages.content
+        if case .knowledge(let server)? = pages.selection.composer, let found = state.server(server), let host = pages.host {
+            // The form is the network model's own. The window adds what it knows of the server's
+            // limit, so a share the relay only calls "Forbidden." can be read against it.
+            NetworkInspector(title: "Share knowledge", serverID: server, serverName: found.name,
+                             note: state.reachNote(on: server), close: { pages.send(.closeComposer) }) {
+                host(.knowledge(server: server))
+            }
+        } else if case .knowledge(let server)? = pages.selection.composer, let found = state.server(server) {
+            NetworkInspector(title: "Share knowledge", serverID: server, serverName: found.name,
+                             note: state.reachNote(on: server) ?? "\(found.name) lets knowledge reach everyone on it.",
+                             close: { pages.send(.closeComposer) }) {
+                // A secret refusal has its own well in the form; any other refusal shows above it.
+                TeamsFormBand(refusal: state.refusal.flatMap { MultiplayerSecretCheck.isRefusal($0) ? nil : $0 }) {
+                    MultiplayerKnowledgeForm(draft: pages.drafts.knowledge, friends: found.friends, groups: found.groups,
+                                             refusal: state.refusal.flatMap { MultiplayerSecretCheck.isRefusal($0) ? $0 : nil })
+                }
+            } footer: {
+                Button("Cancel") { pages.send(.closeComposer) }.buttonStyle(MultiplayerTrayButtonStyle())
+                Button("Share") { pages.send(.sendShare) }.buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                    .disabled(!pages.drafts.wrappedValue.knowledge.canSend || pages.isRunning("composer", server))
+            }
         } else {
+            // The open item is drawn once, in the detail over the page, never here as well.
             NetworkInspectorNote(text: "Choose an item to read it, see its versions and install it. Installing asks first and names where it writes.")
         }
     }
@@ -463,22 +690,23 @@ struct TeamsKnowledgePage: View {
 
 /// A knowledge item the selection names that no library lists: a link that arrived before the
 /// library, or an item that has gone. It looks while the library has time to arrive, then says
-/// nothing lists it, as People does for a person. It has no Install and reads no versions; when the
-/// item is listed, the item's own inspector takes its place.
+/// nothing lists it, as People does for a person. It has no Install, offers no link and reads no
+/// versions; when the item is listed, the item's own detail takes its place.
 struct TeamsUnlistedKnowledge: View {
+    let target: TeamsDetailTarget
     let version: Int?
     let serverID: String?
     let serverName: String?
     var grace: Duration = CockpitPresentationState.needsYouLinkGrace
-    let close: () -> Void
+    let chrome: TeamsDetailChrome
+    var pages: TeamsPages? = nil
     @State private var isSettled = false
 
     var body: some View {
-        NetworkInspector(title: "Knowledge item", serverID: serverID, serverName: serverName,
-                         state: isSettled ? (.off, "Not found", .neutral) : (.waiting, "Looking", .neutral),
-                         close: close) {
-            NetworkInspectorNote(text: Self.text(version: version, serverName: serverName, isSettled: isSettled),
-                                 lamp: isSettled ? .off : .waiting)
+        TeamsDetail(target: target, title: "Knowledge item", serverID: serverID, serverName: serverName ?? "", chrome: chrome,
+                    state: isSettled ? (.off, "Not found", .neutral) : (.waiting, "Looking", .neutral), link: nil, pages: pages) {
+            TeamsDetailUnlisted(text: Self.text(version: version, serverName: serverName, isSettled: isSettled),
+                                lamp: isSettled ? .off : .waiting)
         }
         .task { try? await Task.sleep(for: grace); isSettled = true }
         .accessibilityIdentifier("teams-knowledge-unlisted")
@@ -1023,6 +1251,332 @@ extension TeamsAdminPage {
             parts.append("never connected")
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+// MARK: - One group or item read in place
+
+/// One group or knowledge item, by the server's own IDs. Its key is the selection's
+/// (`TeamsKey`): the same object whichever row, link or version names it.
+struct TeamsDetailTarget: Hashable, Sendable {
+    enum Kind: String, Sendable {
+        case group, knowledge
+
+        /// What a row's menu calls its link.
+        var copyTitle: String { self == .group ? "Copy Link to Group" : "Copy Link to Item" }
+    }
+
+    let kind: Kind
+    let server: String
+    let id: String
+
+    init(kind: Kind, server: String, id: String) {
+        self.kind = kind
+        self.server = server
+        self.id = id
+    }
+
+    /// The target a selection key names. Nil for a key with no server or no ID.
+    init?(kind: Kind, key: String) {
+        guard let parts = TeamsKey.split(key) else { return nil }
+        self.init(kind: kind, server: parts.server, id: parts.id)
+    }
+
+    /// The selection's key, and the key its mode is kept under. A version is not part of it:
+    /// reading another version keeps how the item is shown.
+    var key: String { TeamsKey.make(id, on: server) }
+
+    var place: String { kind == .group ? TeamsPlace.groups : TeamsPlace.knowledge }
+
+    /// The object in a sentence: "this group".
+    var noun: String { kind == .group ? "group" : "knowledge item" }
+
+    /// The request that opens it, through the window's own router. A knowledge item's names a
+    /// version when one is given.
+    func request(version: Int? = nil) -> CommanderOpenRequest {
+        switch kind {
+        case .group: CommanderOpenRequest(place: TeamsPlace.groups, server: server, item: .group(id))
+        case .knowledge: CommanderOpenRequest(place: TeamsPlace.knowledge, server: server, item: .knowledge(id, version: version))
+        }
+    }
+
+    /// Its link, exactly as the codec writes it. Nil when an ID can't be linked.
+    func link(version: Int? = nil) -> String? { CommanderLinkCodec.url(for: request(version: version))?.absoluteString }
+
+    /// What the detail says it was asked for while nothing lists it: the IDs and nothing else.
+    var facts: [NeedsYouFact] {
+        [NeedsYouFact(label: kind == .group ? "Group" : "Item", value: id, isData: true),
+         NeedsYouFact(label: "Server", value: server, isData: true)]
+    }
+}
+
+/// How Groups and Knowledge show their open object. It says nothing about which one is open:
+/// that is the window's selection (`TeamsPagesSelection.group`, `.knowledge`, `.knowledgeVersion`).
+struct TeamsDetailReviewState: Equatable, Sendable {
+    /// The mode each object was last shown in, by kind and key.
+    private(set) var modes: [String: NeedsYouReviewMode] = [:]
+    /// The row the keyboard goes back to, by place.
+    private(set) var returns: [String: NeedsYouReviewState.Return] = [:]
+
+    private static func slot(_ target: TeamsDetailTarget) -> String { "\(target.kind.rawValue):\(target.key)" }
+
+    /// An object never opened is shown beside the list, as on Needs you.
+    func mode(for target: TeamsDetailTarget) -> NeedsYouReviewMode { modes[Self.slot(target)] ?? .aside }
+
+    /// Sets the mode of one object only.
+    mutating func setMode(_ mode: NeedsYouReviewMode, for target: TeamsDetailTarget) { modes[Self.slot(target)] = mode }
+
+    func returnTo(on place: String) -> NeedsYouReviewState.Return? { returns[place] }
+
+    /// Closes the open object of a place and names the row focus returns to: its own row when it
+    /// is still listed, otherwise the first row, otherwise none.
+    mutating func close(row: String?, on place: String, rows: [String]) {
+        let target = row.flatMap { rows.contains($0) ? $0 : nil } ?? rows.first
+        returns[place] = target.map { NeedsYouReviewState.Return(id: $0, token: (returns[place]?.token ?? 0) + 1) }
+    }
+}
+
+/// That state for this launch, as `NetworkWorkReviewStore` keeps the network's: never written
+/// to disk and never sent.
+@Observable @MainActor
+final class TeamsDetailReviewStore {
+    static let launch = TeamsDetailReviewStore()
+
+    var state = TeamsDetailReviewState()
+
+    init() {}
+}
+
+enum TeamsDetailReview {
+    static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// The object a page shows open: the selection's, unless a form the page draws is open. Nil
+    /// while none is.
+    static func subject(selected: String?, composer: TeamsComposer?, on place: String) -> String? {
+        switch composer {
+        // The scaffold draws New workspace on every page; each page draws its own form.
+        case .workspace?: return nil
+        case .group?: return place == TeamsPlace.groups ? nil : selected
+        case .knowledge?: return place == TeamsPlace.knowledge ? nil : selected
+        default: return selected
+        }
+    }
+
+    /// Whether pressing a row opens it. The open object's own row opens nothing: opening a
+    /// knowledge item again would read its latest in place of the version shown.
+    static func opens(_ row: String, shown: String?) -> Bool { row != shown }
+
+    /// The name a row is brought into view by: the open row in the list beside it, and the row a
+    /// closed object returns to.
+    static func reveal(_ prefix: String, row: String, isSelected: Bool, revealsSelected: Bool,
+                       returnTo: NeedsYouReviewState.Return?) -> String? {
+        if revealsSelected && isSelected { return "\(prefix)-open-\(row)" }
+        if let returnTo, returnTo.id == row { return "\(prefix)-return-\(row)-\(returnTo.token)" }
+        return nil
+    }
+}
+
+/// How the open object is shown, and what its bar asks for.
+struct TeamsDetailChrome {
+    let shown: NeedsYouReviewMode
+    let mode: NeedsYouReviewMode
+    /// False when the window is too narrow to show the object beside the list.
+    let offersAside: Bool
+    let close: () -> Void
+    let setMode: (NeedsYouReviewMode) -> Void
+    let copy: (String) -> Void
+}
+
+/// A table row whose cells are the one way into its object, laid out as `ShellTableRow` lays out
+/// its cells, so it lines up with the header. It takes the keyboard back when the detail closes,
+/// Space and Return open it, and its menu copies the object's link.
+struct TeamsDetailRow<Cells: View>: View {
+    @Environment(\.theme) private var theme
+    /// The row's ID: the selection's key.
+    let id: String
+    let spoken: String
+    let identifier: String
+    var isSelected = false
+    let help: String
+    let copyTitle: String
+    let focus: NeedsYouRowFocus
+    let open: () -> Void
+    var copyLink: (() -> Void)? = nil
+    @ViewBuilder var cells: Cells
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Space.m) { cells }
+                .frame(maxWidth: .infinity, minHeight: theme.space.rowHeight, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modifier(ReviewRowOpening(id: id, spoken: spoken, identifier: identifier, isSelected: isSelected, help: help,
+                                   copyTitle: copyTitle, focus: focus, open: open, copyLink: copyLink))
+        .accessibilityHint(isSelected ? "Shown in the details" : "Shows its details")
+        .padding(.horizontal, Space.m)
+        .frame(minHeight: theme.space.rowHeight)
+        .modifier(ShellSelectable(isSelected: isSelected))
+    }
+}
+
+/// An object nothing lists, as the body of the detail: one sentence and what was asked for.
+struct TeamsDetailUnlisted: View {
+    @Environment(\.theme) private var theme
+    let text: String
+    var lamp: MultiplayerLamp.Kind = .off
+    var facts: [NeedsYouFact] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            ShellNote(text: text, lamp: lamp).themePanel()
+            if !facts.isEmpty { NeedsYouFactList(facts: facts) }
+        }
+        .padding(.horizontal, theme.space.sectionInset)
+        .padding(.vertical, Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("teams-detail-unlisted")
+    }
+}
+
+/// The page's rows in the column beside the open object: the page's title with its one action,
+/// the band's heading and the page's own narrow table.
+struct TeamsDetailCompactList<Action: View, Table: View>: View {
+    let place: String
+    let pages: TeamsPages
+    let heading: String
+    let count: String
+    /// The page's one way to start something, kept in reach while an object is open.
+    @ViewBuilder var action: Action
+    @ViewBuilder var table: Table
+
+    var body: some View {
+        WorkspacePage {
+            PageHeader(kicker: pages.content.kicker(for: place), title: pages.content.title(for: place)) { action }
+        } content: {
+            VStack(alignment: .leading, spacing: Space.s + 2) {
+                ShellBandHeading(title: heading, count: count)
+                table
+            }
+        }
+        .accessibilityIdentifier("teams-detail-compact")
+    }
+}
+
+/// The open group or item. Its first row is the way back, how it is shown, its link and close;
+/// then what Teams is doing, the object's name and server, the tray's organism for it, and its
+/// actions at the foot. Beside the list or as a full view it is the same organism; only its
+/// measure changes.
+struct TeamsDetail<Content: View, Footer: View>: View {
+    @Environment(\.theme) private var theme
+    let target: TeamsDetailTarget
+    let title: String
+    /// The server's ID for its swatch. Nil for a server that isn't saved.
+    let serverID: String?
+    let serverName: String
+    let chrome: TeamsDetailChrome
+    var state: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone)? = nil
+    /// One line of context at the foot, beside the actions.
+    var note: String? = nil
+    /// The link the bar copies. Nil offers none.
+    let link: String?
+    /// A confirmation in the body waits for its answer. Its Keep takes Escape, so the bar's Back,
+    /// close and mode wait with it; Keep, then Escape again, goes back.
+    var holdsBar = false
+    /// Teams' own alert is drawn here too: the page is under the open object.
+    var pages: TeamsPages? = nil
+    @ViewBuilder var content: Content
+    @ViewBuilder var footer: Footer
+    @AccessibilityFocusState private var titleFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ObjectDetailBar(noun: target.noun, heading: "Details", shown: chrome.shown, mode: chrome.mode,
+                            offersAside: chrome.offersAside, link: link, backTitle: TeamsPlace.title(target.place),
+                            close: chrome.close, setMode: chrome.setMode, copy: chrome.copy)
+                .disabled(holdsBar)
+            ThemeRule()
+            if let pages, pages.content.working != nil || pages.content.failure != nil || pages.content.notice != nil {
+                alert(pages).padding(.horizontal, theme.space.sectionInset).padding(.vertical, Space.s)
+                ThemeRule()
+            }
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    head
+                    ThemeRule()
+                    content
+                }
+                .frame(maxWidth: chrome.shown == .full ? NeedsYouReviewLayout.measure : .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            if Footer.self != EmptyView.self || note != nil {
+                ThemeRule()
+                HStack(spacing: Space.s) {
+                    if let note {
+                        Text(note).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    footer
+                }
+                .padding(.horizontal, theme.space.sectionInset)
+                .padding(.vertical, Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.surface.footerFill.color)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.surface.panelFill.style)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Details of \(title)")
+        .accessibilityIdentifier("teams-detail")
+        // VoiceOver lands on the object's name. The keyboard stays where it was.
+        .onAppear { titleFocused = true }
+        .onChange(of: target) { titleFocused = true }
+    }
+
+    /// The object's name and the server it is on, as the inspector's header drew them.
+    private var head: some View {
+        HStack(alignment: .center, spacing: Space.s) {
+            if let serverID { MultiplayerSwatch(color: MultiplayerTheme.swatch(for: serverID)) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))
+                    .lineLimit(1).truncationMode(.middle)
+                    .accessibilityAddTraits(.isHeader).accessibilityFocused($titleFocused)
+                if !serverName.isEmpty {
+                    Text(serverName).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: Space.s)
+            if let state { MultiplayerStateLabel(lamp: state.lamp, text: state.text, tone: state.tone) }
+        }
+        .padding(.horizontal, theme.space.sectionInset)
+        .frame(minHeight: theme.space.tabHeight + Space.s)
+    }
+
+    /// What Teams is doing now, why its last action failed, or what it last confirmed.
+    @ViewBuilder private func alert(_ pages: TeamsPages) -> some View {
+        let state = pages.content
+        if let working = state.working {
+            ShellAlertBand(kind: .progress, text: working)
+        } else if let failure = state.failure {
+            ShellAlertBand(kind: .failure, text: failure, dismiss: { pages.send(.dismissFailure) })
+        } else if let notice = state.notice {
+            ShellAlertBand(kind: .success, text: notice, dismiss: { pages.send(.dismissNotice) })
+        }
+    }
+}
+
+extension TeamsDetail where Footer == EmptyView {
+    init(target: TeamsDetailTarget, title: String, serverID: String?, serverName: String, chrome: TeamsDetailChrome,
+         state: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone)? = nil, note: String? = nil, link: String?,
+         holdsBar: Bool = false, pages: TeamsPages? = nil, @ViewBuilder content: () -> Content) {
+        self.init(target: target, title: title, serverID: serverID, serverName: serverName, chrome: chrome, state: state,
+                  note: note, link: link, holdsBar: holdsBar, pages: pages, content: content) { EmptyView() }
     }
 }
 
