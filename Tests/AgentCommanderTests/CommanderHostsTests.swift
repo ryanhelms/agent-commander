@@ -272,14 +272,14 @@ private final class RecordingSocket: @unchecked Sendable {
         // agentctl reads only the full name, and the host's socket replaces any local setting.
         #expect(endpoint.agentctlEnvironment(from: ["AC_SOCKET": "/tmp/alias.sock", "AGENT_COMMANDER_SOCKET": "/tmp/local.sock"])
                 == ["AGENT_COMMANDER_SOCKET": "/tmp/hosts/x.sock"])
-        // The native terminal's agentctl attaches to the selected host's worker.
-        let terminal = NativeTerminalLaunch.environment(from: ["AGENT_COMMANDER_SOCKET": "/tmp/local.sock"], endpoint: endpoint)
+        // A harness terminal's command reaches the selected host's service.
+        let terminal = HarnessTerminalLaunch.environment(from: ["AGENT_COMMANDER_SOCKET": "/tmp/local.sock"], endpoint: endpoint)
         #expect(terminal.contains("AGENT_COMMANDER_SOCKET=/tmp/hosts/x.sock"))
         #expect(!terminal.contains("AGENT_COMMANDER_SOCKET=/tmp/local.sock"))
 
         let back = endpoint.select(nil)
         #expect(back)
-        #expect(NativeTerminalLaunch.environment(from: ["AGENT_COMMANDER_SOCKET": "/tmp/local.sock"], endpoint: endpoint)
+        #expect(HarnessTerminalLaunch.environment(from: ["AGENT_COMMANDER_SOCKET": "/tmp/local.sock"], endpoint: endpoint)
             .contains("AGENT_COMMANDER_SOCKET=/tmp/local.sock"))
     }
 

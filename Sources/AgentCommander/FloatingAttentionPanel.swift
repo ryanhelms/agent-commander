@@ -122,8 +122,6 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
 
     private let model: CockpitModel
     private let consoleModes: ConsoleModeStore
-    /// Inline terminal status, shared with the main window so the PiP agrees with the wall.
-    private let nativeTerminals: NativeTerminalLedger?
     private let ui: CockpitPresentationState
     private let actions: CockpitActions
     private var panel: AttentionPanel?
@@ -134,10 +132,8 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     /// The frame and screen area a resize drag started from; nil when no resize is under way.
     private var resizeStart: (frame: NSRect, visible: NSRect)?
 
-    init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions, consoleModes: ConsoleModeStore,
-         nativeTerminals: NativeTerminalLedger? = nil) {
+    init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions, consoleModes: ConsoleModeStore) {
         self.consoleModes = consoleModes
-        self.nativeTerminals = nativeTerminals
         self.model = model
         self.ui = ui
         self.actions = actions
@@ -236,7 +232,6 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
             .environment(model.compactions)
             .environment(model.replyAttachments)
             .environment(model.sessionMessages)
-            .environment(nativeTerminals)
             .preferredColorScheme(.dark)
         let host = NSHostingController(rootView: AnyView(root))
         // Only the controller sizes the panel; the hosting view never resizes the window or

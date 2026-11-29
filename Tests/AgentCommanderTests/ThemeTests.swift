@@ -459,7 +459,7 @@ import Testing
 
     /// The console, terminal and pretty view, their shell and their controls.
     static func isExempt(_ file: String) -> Bool {
-        let prefixes = ["NativeTerminal", "Console", "Conversation", "ActivityStory", "CommanderActivity", "FollowUp"]
+        let prefixes = ["Console", "Conversation", "ActivityStory", "CommanderActivity", "FollowUp"]
         let names = ["FocusedPrettyConsole.swift", "HarnessAccent.swift", "RecordFieldRows.swift",
                      "InterruptReceipt.swift", "ClaudeProgress.swift"]
         return prefixes.contains { file.hasPrefix($0) } || names.contains(file)
@@ -470,8 +470,7 @@ import Testing
         let files = try FileManager.default.contentsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") }
         let exempt = files.filter(Self.isExempt)
         #expect(exempt.count >= 15, "the exempt file list no longer matches the source tree")
-        for required in ["NativeTerminalViewer.swift", "NativeTerminalWell.swift",
-                         "ConsoleDisplay.swift", "ConsoleSource.swift", "ConsoleRecordDetail.swift",
+        for required in ["ConsoleDisplay.swift", "ConsoleSource.swift", "ConsoleRecordDetail.swift",
                          "ConsolePromptAttachments.swift", "FocusedPrettyConsole.swift", "HarnessAccent.swift",
                          "ConversationChunks.swift"] {
             #expect(exempt.contains(required), "\(required) is missing")

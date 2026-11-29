@@ -58,6 +58,13 @@ let harnessRenderDirectory = ProcessInfo.processInfo.environment["HARNESS_RENDER
         #expect(throws: (any Error).self) { try HarnessSnapshot.decodeAttachment(Data("{}".utf8)) }
     }
 
+    /// The tmux client gets the app's socket under its full name and never a parent tmux.
+    @Test func theTerminalEnvironmentCarriesTheSocketAlias() {
+        let env = HarnessTerminalLaunch.environment(from: ["AC_SOCKET": "/tmp/s.sock", "TMUX": "x"])
+        #expect(env.contains("AGENT_COMMANDER_SOCKET=/tmp/s.sock"))
+        #expect(!env.contains { $0.hasPrefix("TMUX=") })
+    }
+
     @Test func theStreamReaderSkipsHeartbeatsAndSays404() throws {
         var reader = HarnessStream.Reader()
         var outputs: [HarnessStream.Reader.Output] = []

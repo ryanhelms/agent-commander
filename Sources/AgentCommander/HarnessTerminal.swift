@@ -6,16 +6,17 @@ import SwiftUI
 //
 // The service starts the harness's own command in a dedicated tmux session and returns its
 // socket and session (design/HARNESSES.md). This well attaches one tmux client to that session.
-// Unlike the worker viewer (NativeTerminalWell.swift), which only watches, this terminal takes the
-// keyboard: a sign-in asks for a choice, a pasted code or Return. What is typed goes to tmux and
+// This terminal takes the keyboard: a sign-in asks for a choice, a pasted code or Return. What is typed goes to tmux and
 // from there to the harness; Agent Commander reads none of it and stores nothing.
 //
 //   Values     HarnessTerminalLaunch   tmux and its literal arguments for one attachment
+//              HarnessTerminalProcess  the one process a well starts, with its environment
+//              HarnessTerminalFeed     what a well draws: the process's output, or fixture bytes
 //   AppKit     HarnessTerminalView     SwiftTerm's LocalProcessTerminalView in the console's colours
 //   Leaf       HarnessTerminalWell     one attachment; reports when the client exits
 //   Organism   HarnessSessionSheet     title, command, the well, and Close
 //
-// The worker viewer, the console and the pretty view are not changed by anything here.
+// It is a plain log for install and sign-in, never an agent's transcript: transcripts are Pretty only.
 
 enum HarnessTerminalLaunch {
     /// Where tmux is usually installed, then the folders on PATH.
@@ -32,18 +33,53 @@ enum HarnessTerminalLaunch {
         ["-S", attachment.socketPath, "attach-session", "-t", attachment.sessionID]
     }
 
+    /// The app's environment for the service socket settings, without a parent tmux, with a
+    /// terminal type SwiftTerm renders and a UTF-8 locale so tmux draws box characters.
+    /// With a headless host selected, the socket is that host's forwarded one.
+    static func environment(from base: [String: String] = ProcessInfo.processInfo.environment,
+                            endpoint: ServiceEndpoint = .live) -> [String] {
+        var values = endpoint.agentctlEnvironment(from: base)
+        // The app accepts AC_SOCKET as an alias (ServiceClient); agentctl reads only the full name.
+        // Hand the harness's command the socket the app itself uses.
+        if values["AGENT_COMMANDER_SOCKET"] == nil, let alias = values["AC_SOCKET"] {
+            values["AGENT_COMMANDER_SOCKET"] = alias
+        }
+        values.removeValue(forKey: "TMUX")
+        values.removeValue(forKey: "TMUX_PANE")
+        values["TERM"] = "xterm-256color"
+        values["COLORTERM"] = "truecolor"
+        if values["LC_ALL"] == nil, values["LC_CTYPE"] == nil, values["LANG"] == nil {
+            values["LANG"] = "en_US.UTF-8"
+        }
+        return values.map { "\($0.key)=\($0.value)" }.sorted()
+    }
+
     /// The feed for one attachment. Nil when this Mac has no tmux the app can find.
-    static func feed(for session: HarnessSession) -> NativeTerminalFeed? {
+    static func feed(for session: HarnessSession) -> HarnessTerminalFeed? {
         if let fixture = session.fixture { return .fixture(fixture) }
         guard let tmux = tmux() else { return nil }
-        return .process(NativeTerminalLaunch(executable: tmux, arguments: arguments(for: session.attachment),
-                                             environment: NativeTerminalLaunch.environment()))
+        return .process(HarnessTerminalProcess(executable: tmux, arguments: arguments(for: session.attachment),
+                                               environment: environment()))
     }
 
     /// The same attachment as a command for Terminal, when the app can't run it itself.
     static func command(for attachment: HarnessAttachment) -> String {
         "tmux -S '\(attachment.socketPath)' attach-session -t '\(attachment.sessionID)'"
     }
+}
+
+/// The one process a well starts, with literal arguments and a fixed environment.
+struct HarnessTerminalProcess: Equatable, Sendable {
+    let executable: URL
+    let arguments: [String]
+    let environment: [String]
+}
+
+/// What a well draws. A fixture feed starts no process and exists only for design previews.
+enum HarnessTerminalFeed: Equatable, Sendable {
+    case process(HarnessTerminalProcess)
+    /// FIXTURE ONLY. Bytes written into the well once, as if a terminal had printed them.
+    case fixture(String)
 }
 
 /// An interactive terminal for one tmux client. Stopping it ends the client only: the session and
@@ -72,7 +108,7 @@ final class HarnessTerminalView: LocalProcessTerminalView {
         font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     }
 
-    func begin(_ source: NativeTerminalFeed) {
+    func begin(_ source: HarnessTerminalFeed) {
         guard !hasStarted else { return }
         hasStarted = true
         switch source {
@@ -113,7 +149,7 @@ final class HarnessTerminalView: LocalProcessTerminalView {
 
 /// SwiftUI leaf. One instance is one tmux client. It takes the keyboard when it appears.
 struct HarnessTerminalWell: NSViewRepresentable {
-    let feed: NativeTerminalFeed
+    let feed: HarnessTerminalFeed
     let label: String
     let onExit: (_ exitCode: Int32?, _ lastLine: String?) -> Void
 

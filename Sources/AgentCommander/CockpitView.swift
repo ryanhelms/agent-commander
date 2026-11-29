@@ -2449,7 +2449,6 @@ struct WindowAttentionProbe: NSViewRepresentable {
 /// routes each intent back to the model by run or request ID.
 struct CockpitView: View {
     @Environment(ConsoleModeStore.self) private var consoleModes
-    @Environment(NativeTerminalLedger.self) private var nativeTerminals: NativeTerminalLedger?
     let model: CockpitModel
     /// The network tray's model. The main window reads it and calls its intents; it owns nothing
     /// of the network's.
@@ -2569,8 +2568,7 @@ struct CockpitView: View {
             }
             .onAppear {
                 guard floatingPanel == nil else { return }
-                let controller = FloatingAttentionController(model: model, ui: ui, actions: actions, consoleModes: consoleModes,
-                                                             nativeTerminals: nativeTerminals)
+                let controller = FloatingAttentionController(model: model, ui: ui, actions: actions, consoleModes: consoleModes)
                 controller.start()
                 floatingPanel = controller
             }

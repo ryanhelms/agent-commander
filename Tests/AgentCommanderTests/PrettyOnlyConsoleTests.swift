@@ -99,14 +99,16 @@ import Testing
 
     // MARK: Nothing else is reachable
 
-    /// The selectors, the terminal window and its detach and reconnect actions are gone from
-    /// every source file, not only hidden.
+    /// The selectors, the terminal window, its viewer model and well, and its detach and reconnect
+    /// actions are gone from every source file, not only hidden.
     @Test func noSourceOffersADisplayChoiceOrATerminalWindow() throws {
         let files = try FileManager.default.contentsOfDirectory(atPath: Self.sources.path).filter { $0.hasSuffix(".swift") }
-        #expect(!files.contains("NativeTerminalComponents.swift"))
+        for removed in ["NativeTerminalComponents.swift", "NativeTerminalViewer.swift", "NativeTerminalWell.swift"] {
+            #expect(!files.contains(removed), "\(removed) is back")
+        }
+        // Every worker-terminal type is gone; the harness well has its own launch and feed values.
         let retired = ["ConsoleModeTitlebarControl", "ConsoleModeGlobalMenu", "ConsoleModeMenuItems",
-                       "NativeTerminalScene", "NativeTerminalSlot", "NativeTerminalRegion", "NativeTerminalMenuItems",
-                       "NativeTerminalChromeStatus", "NativeTerminalWindowPage",
+                       "NativeTerminal",
                        "Watch Terminal in Window", "Detach Terminal", "Reconnect Terminal",
                        "Display — This Console", "for All\"", "applyGlobal(", "globalMode"]
         for file in files {

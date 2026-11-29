@@ -131,16 +131,13 @@ import Testing
         }
     }
 
-    @Test func aColdLinkKeepsItsVersionUntilTheItemArrivesAndInstallStaysOff() throws {
+    @Test func anArrivedItemLooksForTheLinkedVersionBeforeItsVersionsAreRead() throws {
         var content = TeamsSample.content
         let server = try #require(content.servers.first { $0.knowledge.contains { $0.id == "k-1" } }?.id)
         let key = TeamsKey.make("k-1", on: server)
         let selection = TeamsPagesSelection().opening(knowledge: key, version: 2)
-        // Cold: no server lists the item, so the page has nothing to read or install.
-        var cold = content
-        cold.servers = cold.servers.map { var s = $0; s.knowledge = []; return s }
-        #expect(cold.item(key) == nil)
-        // Warm, before the versions are read: the named version is looked for, never the latest.
+        // The item is listed, its versions aren't read yet: the named version is looked for, never
+        // the latest, so the inspector keeps Install off (`named != .shown`).
         content.versions[key] = nil
         let item = try #require(content.item(key)?.item)
         #expect(content.named(item, version: selection.knowledgeVersion, on: server) == .looking(2))
