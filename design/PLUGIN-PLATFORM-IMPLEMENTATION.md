@@ -181,7 +181,7 @@ Not scheduled. Each needs its own decision before it starts.
 - Phase 1: the service items (1.1 to 1.5) and app items (1.6 to 1.8) run in parallel.
 - Item 4.1, the hardest, starts as soon as phase 1 is done; it does not wait for phases 2 and 3.
 - Phases 2 and 3 follow phase 1. Items that depend on other repositories (3.10 to 3.15) do not hold up phase 4.
-- Phase 5 follows phase 4; 5.1 (state sections) goes first.
+- Phase 5 follows phase 4; 5.1 (state sections) and 5.17 (kernel check) go first; the other items are measured against them.
 - Phases 6 and 7 are independent of each other.
 
 The `After` column is the authority for each item.
