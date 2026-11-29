@@ -507,6 +507,120 @@ private let denial = "Permission to use mcp__commander__commander_network_online
         #expect(stderr.id == "e1")
     }
 
+    // The Claude ACP adapter's startup stderr, as observed, with a made-up session, timings and PID.
+    private static let startupSession = "3f2a9c1e-7b4d-4e8a-9c55-0d1e2f3a4b5c"
+    private static let startupPhases = ["validate-cwd", "settings", "prepare-query", "sdk-initialize", "models", "modes",
+                                        "agents", "ultracode", "register"]
+    private static let shadowAdvisory = "[Provider stderr] (node:48213) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: "
+        + "canUseTool will not be invoked for: Read, Grep, Glob, mcp__commander__commander_status. "
+        + "Bare allowedTools entries auto-approve the whole tool before the callback is consulted. "
+        + "To gate every tool call, use a PreToolUse hook; or remove the bare names from allowedTools so they fall "
+        + "through to canUseTool. Allow rules from settings files can also shadow the callback but are not visible here."
+    private static let traceHint = "[Provider stderr] (Use `node --trace-warnings ...` to show where the warning was created)"
+
+    private static func startupLines() -> [String] {
+        startupPhases.enumerated().map { index, phase in
+            "[Provider stderr] [session/create] sessionId=\(startupSession) phase=\(phase) durationMs=\(index * 7) totalMs=\(index * 31)"
+        } + [
+            "[Provider stderr] [session/query] sessionId=\(startupSession) resume=none apiType=native baseUrl=native",
+            shadowAdvisory, traceHint,
+        ]
+    }
+
+    private func stderr(_ wire: inout Wire, _ text: String, id: String) {
+        wire.messages.append(AGUIMessage(id: id, role: "system", content: text))
+    }
+
+    @Test func routineStartupStderrFoldsIntoOneGroupBeforeTheReplyAndTheWait() {
+        var wire = Wire()
+        wire.user("Review the release checklist.")
+        let lines = Self.startupLines()
+        for (index, line) in lines.enumerated() { stderr(&wire, line, id: "s\(index)") }
+        wire.say("The checklist is ready.")
+        wire.call("commander_wait")
+        let items = prettyItems(wire)
+
+        // The prompt, one closed group, the reply as one row, and the wait as the live line.
+        #expect(items.count == 4)
+        guard items.count == 4, case .entry(let prompt) = items[0], case .group(let group) = items[1],
+              case .entry(let reply) = items[2], case .live(let wait) = items[3] else {
+            Issue.record("startup stderr was not folded into one group"); return
+        }
+        #expect(prompt.isFromUser)
+        #expect(reply.kind == .prose("The checklist is ready.", fromUser: false))
+        #expect(wait.sentence.plain == "Waiting for a reply")
+
+        // The existing quiet group: twelve lines, no failure line, the existing summary wording.
+        #expect(group.lines.count == 12 && group.failures.isEmpty && !group.isSingle)
+        #expect(group.lines.allSatisfy { $0.kind == .quiet && !$0.opens })
+        #expect(group.summary.text == "12 session updates")
+        #expect(group.summary.accessibilityLabel == "Activity, 12 steps. 12 session updates")
+        // Each line is its original entry, in order, and reads its whole text after the marker.
+        #expect(group.lines.map { $0.entries.map(\.id) } == lines.indices.map { ["s\($0)"] })
+        #expect(group.lines.flatMap(\.entries).map(\.kind) == lines.map { .other(role: "system", text: $0) })
+        #expect(group.lines.map(\.sentence.plain) == lines.map { "stderr " + $0.dropFirst("[Provider stderr] ".count) })
+        #expect(group.lines.map(\.accessibilityLabel) == group.lines.map(\.sentence.plain))
+        // Nothing is dropped, and Console keeps every line as its own entry.
+        #expect(items.flatMap(\.entries).map(\.id) == wire.entries.map(\.id))
+        let console = TranscriptEntry.displayed(wire.entries, mode: .console)
+        #expect(console.filter { ConversationActivity.isRoutine($0) }.map(\.kind) == lines.map { .other(role: "system", text: $0) })
+        // The line is still harness stderr wherever it is read on its own.
+        #expect(group.lines.compactMap { ActivityEvent(entry: $0.entries[0]) }.allSatisfy { $0.tone == .attention && !$0.folds })
+    }
+
+    @Test func anyOtherStderrStaysInTheOpen() {
+        let session = Self.startupSession
+        let create = "[Provider stderr] [session/create] sessionId=\(session) phase=settings durationMs=4 totalMs=9"
+        let open = [
+            "[Provider stderr] warning: slow disk",
+            // The adapter's prefix on a failure, a changed line, or a line that only starts like one.
+            "[Provider stderr] [session/create] sessionId=\(session) phase=sdk-initialize error=spawn ENOENT",
+            "[Provider stderr] [session/create] failed: permission denied",
+            "[Provider stderr] [session/create] sessionId=\(session) phase=teardown durationMs=4 totalMs=9",
+            create + " error=timeout",
+            create.replacingOccurrences(of: "durationMs=4", with: "durationMs=-4"),
+            create.replacingOccurrences(of: session, with: "not-a-session"),
+            create + "\nError: the session could not start",
+            "[Provider stderr] [session/query] sessionId=\(session) resume=none apiType=native baseUrl=https://example.test",
+            "[Provider stderr] [session/query] error: unauthorized",
+            // Another Node warning, and the hint after it or alone.
+            "[Provider stderr] (node:48213) [DEP0040] DeprecationWarning: The `punycode` module is deprecated.",
+            Self.traceHint,
+            "[Provider stderr] (node:48213) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning: canUseTool failed",
+            // The known advisory with anything after its last sentence.
+            Self.shadowAdvisory + " error=timeout",
+        ]
+        var wire = Wire()
+        wire.user("Go")
+        for (index, line) in open.enumerated() { stderr(&wire, line, id: "e\(index)") }
+        let items = prettyItems(wire)
+        #expect(groups(items).isEmpty)
+        #expect(items.dropFirst().map(\.id) == open.indices.map { "e\($0)" })
+
+        // A known line from another role, or with an ACP kind, is not relayed harness stderr.
+        #expect(RoutineStartupStderr(entry: TranscriptEntry(id: "t", kind: .other(role: "tool", text: create))) == nil)
+        #expect(RoutineStartupStderr(entry: TranscriptEntry(id: "s", kind: .other(role: "system", text: create))) == .session)
+    }
+
+    @Test func nodesHintFoldsOnlyDirectlyAfterTheKnownAdvisory() {
+        func shown(_ lines: [String]) -> [String] {
+            var wire = Wire()
+            for (index, line) in lines.enumerated() { stderr(&wire, line, id: "n\(index)") }
+            return prettyItems(wire).compactMap { if case .entry(let entry) = $0 { entry.id } else { nil } }
+        }
+        let other = "[Provider stderr] (node:48213) [DEP0040] DeprecationWarning: The `punycode` module is deprecated."
+        let query = "[Provider stderr] [session/query] sessionId=\(Self.startupSession) resume=none apiType=native baseUrl=native"
+        #expect(shown([Self.shadowAdvisory, Self.traceHint]).isEmpty)
+        // Alone, after another warning, after a routine line that is not the advisory, and with
+        // anything between it and the advisory: the hint stays in the open.
+        #expect(shown([Self.traceHint]) == ["n0"])
+        #expect(shown([other, Self.traceHint]) == ["n0", "n1"])
+        #expect(shown([query, Self.traceHint]) == ["n1"])
+        #expect(shown([Self.shadowAdvisory, other, Self.traceHint]) == ["n1", "n2"])
+        #expect(shown([Self.shadowAdvisory, query, Self.traceHint]) == ["n2"])
+        #expect(shown([Self.shadowAdvisory, Self.traceHint, Self.traceHint]) == ["n2"])
+    }
+
     @Test func aGroupOfOnlySessionRowsCountsThem() {
         let quiet = { (id: String) in
             ActivityStep(id: id, kind: .quiet, entries: [], state: .done, sentence: ActivitySentence("Mode default"))
