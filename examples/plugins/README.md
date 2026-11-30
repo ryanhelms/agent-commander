@@ -1,6 +1,6 @@
 # Writing an Agent Commander plugin
 
-A plugin gives Commander's coordinators new read tools. It is a folder with a `plugin.json` manifest and a program that serves [MCP](https://modelcontextprotocol.io) over stdio. Write the program in any language. [hello](hello) is a complete example in plain Node with no dependencies. [Design and security model](../../design/PLUGINS.md)
+A plugin gives Commander's coordinators new read tools. It is a folder with a `plugin.json` manifest and a program that serves [MCP](https://modelcontextprotocol.io) over stdio. Write the program in any language. [hello](hello) is a complete example in plain Node with no dependencies. A plugin can also add only themes and layouts, with no program; [harbor](harbor) is that example. [Design and security model](../../design/PLUGINS.md)
 
 ## Try the example
 
@@ -12,7 +12,30 @@ agentctl plugin grant example.hello.project_files@1 --project /absolute/path/to/
 
 A running service applies each change at once; no restart is needed. Start a new coordinator in that checkout and ask it to list its project extensions. It finds both tools through `commander_list_tools` and calls them with `commander_call_tool`. A coordinator that was already running keeps the tools it started with.
 
-## Write your own
+## Try the appearance example
+
+[harbor](harbor) adds a theme and a layout and has no program. Its manifest uses schema 2 and leaves out `runtime`, so install copies the folder and checks the theme, and starts nothing.
+
+```sh
+agentctl plugin install examples/plugins/harbor
+agentctl plugin list
+```
+
+Install refuses a theme that misses a token role, and names each missing role. Nothing needs a grant: a running service publishes the theme and layout at once, and `GET /v1/plugins/contributions` lists them. To uninstall:
+
+```sh
+agentctl plugin remove example.harbor
+```
+
+The service withdraws both contributions.
+
+To make your own appearance plugin, start from a copy of the folder:
+
+- **Manifest.** `plugin.json` has `"schema": 2` and `"api": "1"`, and no `runtime`. Each theme and layout ID starts with the plugin ID.
+- **Theme.** `contributes.themes` lists each theme's `id`, `title` and `file`. The file holds every role in [theme-tokens.schema.json](../../plugin-api/theme-tokens.schema.json), up to 32 KiB. A color is `#RRGGBB`, a color role of the same theme, or either with `@opacity`. Keep each ink at 4.5:1 or more on every fill it is drawn on.
+- **Layout.** `contributes.layouts` names a host `template` (`grouped-sidebar`, `mode-rail` or `needs-you-first`) and a `density` (`comfortable` or `compact`). Declarative templates (`template_file`) are not supported yet.
+
+## Write your own tools
 
 1. Write an MCP server that lists your tools with JSON Schema inputs (`"type": "object"`, no remote `$ref`) and answers `tools/call`. An official SDK handles the protocol, or copy the hand-written loop in [hello/server.mjs](hello/server.mjs).
 2. Read the project scope from the call's `_meta`:
