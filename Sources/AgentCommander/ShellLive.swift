@@ -8,7 +8,8 @@ import SwiftUI
 //
 //   ShellNetwork          the network model's state the shell shows, as values
 //   ShellNetworkActions   the network model's intents the shell can ask for
-//   ShellContext          both, plus how the toolbar is drawn and the wall's live work (WallLiveWork);
+//   ShellContext          both, plus how the toolbar is drawn, the wall's live work (WallLiveWork) and
+//                         the contribution registry in force;
 //                         given to CockpitScreen by the live page
 //   LiveShell             place IDs, navigation(…) assembled from the contribution registry, places(…)
 //                         and inbox(…) built from live state
@@ -161,6 +162,9 @@ struct ShellContext {
     var plugins: PluginsContext? = nil
     /// The MQTT Bridge plugin's panel. Nil leaves its place without a page.
     var mqtt: MQTTContext? = nil
+    /// The contributions in force: the system plugins, and the third-party half as the service's
+    /// registry last sent it (ContributionMirror.swift). The navigation and the pages come from it.
+    var registry: ContributionRegistry = .system
 }
 
 enum LiveShell {

@@ -809,7 +809,8 @@ struct CockpitScreen: View {
                                     plugins: shell.plugins?.tally ?? PluginTally(),
                                     // Without a project list (a fixture) the group is the runs' directories.
                                     projects: content.projects.isEmpty ? nil : content.projects,
-                                    openRunID: run?.id, canOpenFolder: actions.openProject != nil)
+                                    openRunID: run?.id, canOpenFolder: actions.openProject != nil,
+                                    registry: shell.registry)
     }
 
     /// Back from a run's wall to its project. Nil where the window lists no projects (a fixture
@@ -896,7 +897,7 @@ struct CockpitScreen: View {
     /// The page for the selected place. The registry resolves the place to the page its system
     /// plugin registered (ShellPages.swift); a place without a page shows the placeholder.
     private func shellCanvas(_ shell: ShellContext, _ navigation: CommanderNavigation) -> AnyView {
-        ContributionRegistry.system.page(for: pageContext(shell, navigation)).view
+        shell.registry.page(for: pageContext(shell, navigation)).view
     }
 
     /// What the page builders read. The pages drawn from the cockpit's own state are handed over
@@ -2623,7 +2624,8 @@ struct CockpitView: View {
                                           mqtt: MQTTContext(feed: model.mqtt,
                                                             openWebUI: { [address = model.mqtt.address] in
                                                                 _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))
-                                                            })))
+                                                            }),
+                                          registry: model.contributions.registry))
             // Both subscriptions start again when the service changes, on the new socket.
             .task(id: model.serviceGeneration) { await model.follow() }
             // The window is one more viewer of the network model: it polls while the window shows.
@@ -2650,6 +2652,12 @@ struct CockpitView: View {
             // The harness list, on its own subscription for the same reason. The service probes a
             // harness again when the app comes forward (design/HARNESSES.md).
             .task(id: model.serviceGeneration) { await model.harnesses.follow() }
+            // The service's contribution registry, mirrored on its own subscription. Its last
+            // third-party snapshot is already applied from the cache, so the shell draws without it.
+            .task(id: model.serviceGeneration) { await model.contributions.follow() }
+            .onChange(of: ContributionMirror.names(of: model.plugins.plugins), initial: true) { _, names in
+                model.contributions.use(names: names)
+            }
             // The plugin list has no stream: it is read when the window opens and when the app
             // comes forward, because `agentctl plugin` changes it from outside.
             .task(id: model.serviceGeneration) { await model.plugins.follow() }

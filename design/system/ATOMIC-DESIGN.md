@@ -56,13 +56,14 @@ The redesigned main-window shell (increment 2, design previews only) follows the
 
 The three sidebars take one `CommanderNavigation` and emit `CommanderNavigationAction`s, so a page never depends on which sidebar is showing.
 
-The live window's `CommanderNavigation`, its page for each place, and its commands and keys come from contributions ([plugin platform](../PLUGIN-PLATFORM.md), items 1.6 to 1.8). These are values only; no component changed.
+The live window's `CommanderNavigation`, its page for each place, and its commands and keys come from contributions ([plugin platform](../PLUGIN-PLATFORM.md), items 1.6 to 1.9). These are values only; no component changed. An offline third-party place uses the place row's existing figure.
 
 | Level | Contribution values | File |
 | --- | --- | --- |
 | Values | `NavigationContribution` (one plugin's modes, groups and places), `PluginContributions`, `ShellNavigationState` (the live state system plugins read), the `CommanderSystemPlugin` protocol, `ContributionRegistry`, and the merge `CommanderNavigation.init(contributions:selection:)` with its ordering rule | `ShellContributions.swift` |
 | Values | `SystemPlugins.all`: Agents, Needs you, Hosts, Network, People, Teams, Harnesses, Plugins and Settings, each giving its own modes, groups and places | `ShellSystemPlugins.swift` |
 | Values | `PageContribution` (a page's ID, the places it draws and its builder), `ShellPageContext` (what a builder reads), `CockpitPages` (the pages the cockpit still draws from its own state), `ContributionRegistry.pages(for:)` and `page(for:)` with the resolution rule, and each system plugin's `pages` | `ShellPages.swift` |
+| Values and feature model | `ContributionMirror` (the registry in force: the system plugins, and the third-party half as the service's registry last sent it, with reconnect and the offline mark), `ContributionStream` (one connection to the registry's event stream), `ContributionCache` (the last third-party snapshot, in an owner-only file) and `PluginContributions.thirdParty(in:names:)` | `ContributionMirror.swift` |
 | Values | `CockpitCommand` and `CockpitShortcut` (a named command and its default key), each system plugin's `commands`, `ContributionRegistry.commands` and `commandCollisions`, and the `CockpitShortcuts` table read from them | `CockpitShortcuts.swift` |
 
 System modes carry an explicit order, so their ⌘-numbers never move. A third-party place lands in the Plugins mode, in a section named after its plugin.

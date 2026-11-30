@@ -17,7 +17,8 @@ import SwiftUI
 //   2. A page ID is taken once, and it starts with its plugin's ID.
 //   3. A builder that returns nil has nothing to draw now (the Hosts page without a host list,
 //      the MQTT panel without its bridge), and the next page that draws the place is asked.
-//   4. A place no page draws shows the placeholder.
+//   4. A place no page draws shows the placeholder. For a third-party place it names the plugin,
+//      and says the service is offline while it is.
 //
 // View identity. Each builder returns a different view type, and SwiftUI keeps a page's state
 // while the type inside `AnyView` stays the same. So state is kept and dropped exactly where the
@@ -97,11 +98,27 @@ extension ContributionRegistry {
         for page in pages(for: context.place) {
             if let view = page.build(context) { return (page.id, view) }
         }
+        // A third-party place: its page is drawn by the kernel's renderer once that exists
+        // (plan items 3.2 and 3.3). Until then it says whose it is, and that it is offline.
+        if let note = thirdPartyNote(for: context.place) {
+            return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title, note: note)))
+        }
         let shell = context.shell
         return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title,
                                                   note: LiveShell.note(for: context.place, network: shell.network),
                                                   actionTitle: shell.actions.openNetworkPanel == nil ? nil : "Open network panel",
                                                   action: { shell.actions.openNetworkPanel?() })))
+    }
+}
+
+extension ContributionRegistry {
+    /// What the placeholder says for a third-party place. Nil for any other place.
+    func thirdPartyNote(for place: String) -> String? {
+        guard let plugin = thirdPartyOwner(of: place) else { return nil }
+        if thirdPartyIsOffline {
+            return "The Agent Commander service isn’t running, so \(plugin.name) can’t show this page. It comes back when the service does."
+        }
+        return "\(plugin.name) contributes this place. Plugin pages can’t be shown in this version of Agent Commander yet."
     }
 }
 

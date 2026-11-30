@@ -13,7 +13,8 @@ import Foundation
 //   CommanderSystemPlugin    a compiled-in plugin: its ID, its name, its navigation, its pages
 //                            and its commands
 //   ShellNavigationState     the live state system plugins read, as values
-//   ContributionRegistry     the system plugins and the third-party contributions in force
+//   ContributionRegistry     the system plugins and the third-party contributions in force. The
+//                            third-party half mirrors the service's registry (ContributionMirror.swift)
 //   CommanderNavigation.init(contributions:selection:)   the merge and its ordering rule
 //
 // The ordering rule:
@@ -25,6 +26,8 @@ import Foundation
 //      mode's own sections, in a section named after its plugin. Plugins run by name, then by ID.
 //   4. An ID is taken once. System plugins claim theirs first; a later duplicate is left out, and
 //      so is a third-party place whose ID doesn't start with its plugin's ID.
+//   5. While the service can't be reached, a third-party place stays where it is and its figure
+//      reads "Offline". System places are compiled in and never carry it.
 
 /// One plugin's `nav.modes`, `nav.groups` and `nav.places`.
 struct NavigationContribution: Equatable, Sendable {
@@ -114,6 +117,11 @@ struct PluginContributions: Identifiable, Equatable, Sendable {
     var name: String
     var source: Source
     var navigation = NavigationContribution()
+    /// The plugin's version, as the service's registry names it. Empty for a system plugin.
+    var version = ""
+    /// What the plugin contributes to the points the app doesn't apply yet (themes, pages,
+    /// commands and the rest), by point, in the order the service sent them.
+    var points: [String: [ContractJSON]] = [:]
 }
 
 extension PluginContributions {
@@ -175,6 +183,12 @@ struct ContributionRegistry: Sendable {
     private(set) var thirdParty: [PluginContributions] = []
     /// Goes up by one each time a contribution is added or removed.
     private(set) var revision = 0
+    /// The service that hosts the third-party plugins can't be reached. Their places stay, each
+    /// with an offline figure, and their pages say so.
+    var thirdPartyIsOffline = false
+
+    /// What an offline third-party place shows in place of a count.
+    static let offlineFigure = "Offline"
 
     init(system plugins: [any CommanderSystemPlugin] = []) {
         for plugin in plugins { register(plugin) }
@@ -210,9 +224,33 @@ struct ContributionRegistry: Sendable {
         revision += 1
     }
 
+    /// Makes the third-party half exactly `contributions`: plugins that are gone are withdrawn,
+    /// the rest installed or replaced. The service sends its whole registry on every change, so
+    /// this is how each snapshot is applied. An unchanged set changes nothing.
+    mutating func replaceThirdParty(_ contributions: [PluginContributions]) {
+        let kept = Set(contributions.map(\.id))
+        for plugin in thirdParty where !kept.contains(plugin.id) { remove(plugin.id) }
+        for plugin in contributions { install(plugin) }
+    }
+
+    /// The third-party plugin that contributes a place, by rule 4 of the ordering rule.
+    func thirdPartyOwner(of place: String) -> PluginContributions? {
+        thirdParty.first { plugin in
+            place.hasPrefix(plugin.id + ".") && plugin.navigation.places.contains { $0.place.id == place }
+        }
+    }
+
     /// Every plugin's contributions now: system plugins in registration order, then third parties.
     func contributions(_ state: ShellNavigationState) -> [PluginContributions] {
-        systemPlugins.map { $0.contributions(state) } + thirdParty
+        systemPlugins.map { $0.contributions(state) } + thirdParty.map { plugin in
+            guard thirdPartyIsOffline else { return plugin }
+            var plugin = plugin
+            for index in plugin.navigation.places.indices {
+                plugin.navigation.places[index].place.figure = Self.offlineFigure
+                plugin.navigation.places[index].place.isHot = false
+            }
+            return plugin
+        }
     }
 
     /// The navigation assembled from every contribution.

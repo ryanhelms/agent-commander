@@ -753,6 +753,12 @@ actor ServiceClient {
         AdapterUpdateStream.connect(socket: socket)
     }
 
+    /// One connection to the service's contribution registry: the whole registry on connection
+    /// and after each change. It runs beside every other feed and request.
+    nonisolated func watchContributions() -> AsyncThrowingStream<ContractContributionSnapshot, Error> {
+        ContributionStream.connect(socket: socket)
+    }
+
     func create(path: String, task: String, title: String? = nil, operationID: String) throws -> Run {
         var fields = ["project": URL(filePath: path).lastPathComponent, "path": path, "task": task, "client": "claude"]
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { fields["title"] = title }
