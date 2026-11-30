@@ -24,8 +24,9 @@ func (l *Local) ResolveTerminal(ctx context.Context, workerID string) (service.T
 	}
 	// Inspect the selected pane and its enclosing session in one server command.
 	// -N prevents lookup from creating a new server when the original exits.
+	// -u preserves tabs and Unicode in the socket path and launch command under a C locale.
 	const format = "#{session_name}\t#{session_id}\t#{socket_path}\t#{session_windows}\t#{window_panes}\t#{window_linked}\t#{pane_start_command}"
-	raw, err := exec.CommandContext(ctx, tmux, "-N", "-L", l.label, "display-message", "-p", "-t", "="+workerID+":", format).Output()
+	raw, err := exec.CommandContext(ctx, tmux, "-u", "-N", "-L", l.label, "display-message", "-p", "-t", "="+workerID+":", format).Output()
 	if err != nil {
 		return target, err
 	}

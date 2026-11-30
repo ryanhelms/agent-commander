@@ -8,15 +8,13 @@ import (
 )
 
 func TestTerminalAttachmentIsolatedTmux(t *testing.T) {
-	if os.Getenv("AGENT_COMMANDER_TEST_TMUX") != "1" {
-		t.Skip("set AGENT_COMMANDER_TEST_TMUX=1 for the real tmux identity test")
-	}
-	tmux, err := executablePath("tmux", "AGENT_COMMANDER_TMUX")
+	tmux, err := TmuxExecutable()
 	if err != nil {
-		t.Fatal(err)
+		t.Skipf("tmux unavailable: %v", err)
 	}
+	t.Setenv("LC_ALL", "C")
 	// Keep UNIX socket paths short on macOS.
-	dir, err := os.MkdirTemp("/tmp", "ac-view-")
+	dir, err := os.MkdirTemp("/tmp", "ac-vué-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +29,7 @@ func TestTerminalAttachmentIsolatedTmux(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = exec.Command(tmux, "-N", "-L", local.label, "kill-server").Run() })
 	run := func(args ...string) {
 		t.Helper()
 		args = append([]string{"-L", local.label, "-f", "/dev/null"}, args...)
@@ -40,11 +39,10 @@ func TestTerminalAttachmentIsolatedTmux(t *testing.T) {
 	}
 	for _, id := range []string{"w-first", "w-first-extra"} {
 		run("new-session", "-d", "-s", id, "--", script, "runner", filepath.Join(stateDir, "jobs", id, "launch.json"))
-		t.Cleanup(func() { _ = exec.Command(tmux, "-N", "-L", local.label, "kill-session", "-t", "="+id).Run() })
 	}
 	a, err := local.ResolveTerminal(t.Context(), "w-first")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("ResolveTerminal with LC_ALL=C: %v", err)
 	}
 	b, err := local.ResolveTerminal(t.Context(), "w-first-extra")
 	if err != nil || a.WorkerID != "w-first" || b.WorkerID != "w-first-extra" ||
