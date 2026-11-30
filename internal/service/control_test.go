@@ -2,9 +2,117 @@ package service
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestManagedCodexCoordinatorKeepsRelayInboxAfterTurn(t *testing.T) {
+	f := newFixture(t)
+	coordinator := f.run()
+	path := "/v1/workers/" + coordinator.ID
+	runPath := "/v1/runs/" + coordinator.RunID
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = coordinator.Path
+		data, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, data)
+		}
+		return strings.TrimSpace(string(data))
+	}
+	git("init")
+	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "expected")
+	head := git("rev-parse", "HEAD")
+	assertRelayProof := func(want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/v1/network/coordinator", nil)
+		req.Header.Set("Authorization", "Bearer "+coordinator.Token)
+		req.Header.Set("X-Commander-Run", coordinator.RunID)
+		req.Header.Set("X-Commander-Worker", coordinator.ID)
+		res := httptest.NewRecorder()
+		f.api.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("coordinator proof status = %d, want %d: %s", res.Code, want, res.Body.String())
+		}
+	}
+	assertIdle := func(result string) {
+		t.Helper()
+		var run Run
+		if err := json.Unmarshal(f.call("GET", runPath, "", nil, 200, ""), &run); err != nil {
+			t.Fatal(err)
+		}
+		worker := run.Workers[0]
+		if run.Status != "running" || worker.State != "idle" || worker.Result != result ||
+			worker.Control == nil || worker.Control.ActiveTurnID != "" {
+			t.Fatalf("run %s, coordinator not idle after completed turn: %+v", run.Status, worker)
+		}
+	}
+
+	f.call("POST", path+"/state", coordinator.Token, map[string]string{"state": "working"}, 200, "")
+	f.call("POST", path+"/control/ready", coordinator.Token, struct{}{}, 409, "")
+	f.call("POST", path+"/native-session", "", NativeSession{
+		HarnessInstance: "local-managed-codex-0123456789abcdef",
+		SessionID:       "phase-coordinator",
+	}, 200, "")
+	f.call("POST", path+"/control/ready", coordinator.Token, struct{}{}, 200, "")
+	f.call("POST", path+"/result", coordinator.Token, map[string]string{"result": "Ready for handoffs"}, 200, "")
+	initial := map[string]any{"state": "completed", "stop_reason": "end_turn", "observed_turn_end": true}
+	f.call("POST", path+"/control/finish", coordinator.Token, initial, 200, "")
+	f.call("POST", path+"/control/finish", coordinator.Token, initial, 200, "")
+	assertIdle("Ready for handoffs")
+	assertRelayProof(200)
+
+	// A shared workspace can queue the next turn on this same coordinator.
+	workspace := "/v1/network/workspace-handoffs/smoke"
+	queued := workspaceHandoffOutput(t, f.call("POST", workspace, "", workspaceHandoffInput{
+		Workspace: "phase-workspace", Anchor: coordinator.RunID, Title: "Read revision", Text: "Check the checkout.",
+		ExpectedHead: head, ExpiresAt: time.Now().Add(time.Hour),
+	}, 202, ""))
+	if queued.Run != coordinator.RunID || queued.Worker != coordinator.ID || queued.Operation == "" {
+		t.Fatalf("workspace handoff did not target the original Codex coordinator: %+v", queued)
+	}
+	f.call("POST", path+"/messages/"+queued.Operation+"/claim", coordinator.Token, struct{}{}, 200, "")
+	f.call("POST", path+"/result", coordinator.Token, map[string]string{"result": "Checked the checkout"}, 200, "")
+	followUp := map[string]any{
+		"state": "completed", "stop_reason": "end_turn", "observed_turn_end": true, "message_id": queued.Operation,
+	}
+	f.call("POST", path+"/control/finish", coordinator.Token, followUp, 200, "")
+	f.call("POST", path+"/control/finish", coordinator.Token, followUp, 200, "")
+	verified := workspaceHandoffOutput(t, f.call("GET", workspace, "", nil, 200, ""))
+	if verified.State != "verified" || verified.Head != head || verified.AcceptedAt == "" || verified.VerifiedAt == "" {
+		t.Fatalf("workspace turn did not finish with exact checkout evidence: %+v", verified)
+	}
+	assertIdle("Checked the checkout")
+	assertRelayProof(200)
+
+	f.call("POST", runPath+"/stop", "", nil, 200, "")
+	assertRelayProof(403)
+	select {
+	case stopped := <-f.p.stops:
+		if stopped != coordinator.ID {
+			t.Fatalf("stopped %s instead of %s", stopped, coordinator.ID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("explicit run stop was not dispatched")
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
+		var run Run
+		if err := json.Unmarshal(f.call("GET", runPath, "", nil, 200, ""), &run); err != nil {
+			t.Fatal(err)
+		}
+		if run.Status == "stopped" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("explicit run stop did not settle")
+		}
+	}
+}
 
 func TestHeldWorkersStayAddressableAfterCoordinatorFinishes(t *testing.T) {
 	f := newFixture(t)

@@ -57,7 +57,7 @@ func configuredManagedCodex() (managedCodex, error) {
 	if err != nil {
 		return managedCodex{}, err
 	}
-	binary, err := executablePath("codex", "AGENT_COMMANDER_CODEX")
+	binary, err := localAdapter("codex", "AGENT_COMMANDER_CODEX")
 	if err != nil {
 		return managedCodex{}, err
 	}

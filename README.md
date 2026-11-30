@@ -100,16 +100,16 @@ A service reads these settings at startup. Keep the same `AGENT_COMMANDER_HOME` 
 
 ### Opt in to managed Codex
 
-Use the pinned `codex-acp` from the same installation and the Codex CLI. Create a private, separate native Codex profile, then sign it in through Codex itself.
+Use the pinned `codex-acp` and its matching Codex CLI from the configured SDK harness directory. Create a private, separate native Codex profile and sign it in with that CLI.
 
 ```sh
 export AGENT_COMMANDER_CODEX_PROFILE="$HOME/.agent-commander-codex"
 mkdir -m 700 "$AGENT_COMMANDER_CODEX_PROFILE"
-CODEX_HOME="$AGENT_COMMANDER_CODEX_PROFILE" codex login
+CODEX_HOME="$AGENT_COMMANDER_CODEX_PROFILE" "$AGENT_ACP_HARNESS_DIR/node_modules/.bin/codex" login
 export AGENT_COMMANDER_CODEX_ACP="$AGENT_ACP_HARNESS_DIR/node_modules/.bin/codex-acp"
 ```
 
-Set the profile before starting the Commander service. Ask a Claude coordinator to delegate a worker with `client: "codex"`. The bridge uses a read-only planning profile and accepts the Commander MCP tools allowed for that worker. The dedicated Codex profile keeps the native transcript. [Real mixed cockpit verification](design/verification/incremental-native/README.md)
+Set the profile and harness directory before starting the Commander service. `AGENT_COMMANDER_CODEX` can override the matching CLI with an absolute executable path. Ask a Claude coordinator to delegate a worker with `client: "codex"`. The bridge uses a read-only planning profile and accepts the Commander MCP tools allowed for that worker. The dedicated Codex profile keeps the native transcript. [Real mixed cockpit verification](design/verification/incremental-native/README.md)
 
 ## Run a worker over SSH
 

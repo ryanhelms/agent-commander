@@ -79,6 +79,44 @@ func TestManagedCodexPolicyReplacesAdapterToolAndTurnOverrides(t *testing.T) {
 	}
 }
 
+func TestManagedCodexUsesCodexFromConfiguredHarness(t *testing.T) {
+	profile := t.TempDir()
+	if err := os.Chmod(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	harness := t.TempDir()
+	bin := filepath.Join(harness, "node_modules", ".bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pathBin := t.TempDir()
+	alternate := filepath.Join(pathBin, "codex")
+	if err := os.WriteFile(alternate, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENT_COMMANDER_CODEX_PROFILE", profile)
+	t.Setenv("AGENT_COMMANDER_CODEX", "")
+	t.Setenv("AGENT_ACP_HARNESS_DIR", harness)
+	t.Setenv("PATH", pathBin)
+
+	if _, err := configuredManagedCodex(); err == nil {
+		t.Fatal("a missing harness executable must not select another Codex from PATH")
+	}
+	pinned := filepath.Join(bin, "codex")
+	if err := os.WriteFile(pinned, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := configuredManagedCodex()
+	if err != nil || selected.Executable != pinned {
+		t.Fatalf("configured harness selected %q, %v; want %q", selected.Executable, err, pinned)
+	}
+	t.Setenv("AGENT_COMMANDER_CODEX", alternate)
+	selected, err = configuredManagedCodex()
+	if err != nil || selected.Executable != alternate {
+		t.Fatalf("explicit override selected %q, %v; want %q", selected.Executable, err, alternate)
+	}
+}
+
 func TestManagedCodexAvailabilityUsesDedicatedProfileLogin(t *testing.T) {
 	profile := t.TempDir()
 	if err := os.Chmod(profile, 0700); err != nil {

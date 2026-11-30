@@ -124,6 +124,13 @@ reload() {
             export AGENT_COMMANDER_SOCKET="$service_socket"
             launch_app+=(--env "AGENT_COMMANDER_SOCKET=$service_socket")
         fi
+        # Keep the opt-in Codex configuration when starting a replacement service.
+        local variable
+        for variable in AGENT_ACP_HARNESS_DIR AGENT_COMMANDER_CODEX_PROFILE AGENT_COMMANDER_CODEX_ACP AGENT_COMMANDER_CODEX; do
+            if [ -n "${!variable:-}" ]; then
+                launch_app+=(--env "$variable=${!variable}")
+            fi
+        done
         if ! "$NETWORK_RELOAD" service-stop 2>&1 | tee -a "$LOG"; then
             say "The old Commander service could not be stopped safely. Details: $LOG"
             notify "Service stop failed" "The app will reopen. Inspect the service socket before retrying."

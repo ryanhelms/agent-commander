@@ -168,6 +168,8 @@ The native provider regression runs with `AGENT_COMMANDER_TEST_CODEX_POLICY=1 go
 
 The managed Codex bridge gives already-forwarded skill queries up to 400 ms to reply when the adapter closes stdin. Codex ACP can start a command refresh just before returning the completed turn. Waiting for these replies keeps ordinary teardown from reporting that it interrupted the refresh. Failed transports and canceled contexts still close immediately. [Bridge regression](../internal/provider/codex_bridge_test.go)
 
+Managed Codex coordinators use the existing managed-turn state transition. A successful turn leaves the original coordinator idle and its relay inbox available. Reporting findings stores the result, and a later owner follow-up or an accepted workspace handoff starts the next turn. An inbox note is stored for the coordinator to read and does not start a turn. An explicit stop or provider failure still ends the run and retires its live inbox. [ACP turn loop](../internal/provider/acp.go) · [Service regression](../internal/service/control_test.go)
+
 Native readers supply a passive history Adapter for each harness. The service queries it outside the command lock and reconstructs a bounded in-memory view. An arriving live update takes precedence over a stale read. A historical permission is display-only. Commander keeps its own assignments, operation receipts, reported results and pending inputs.
 
 The history endpoint pages the selected worker's bound native session using the SDK Iterator. Access requires the local owner socket or the app's worker-scoped history grant. Pages carry the SDK observation schema and source extensions outside the workspace feed. The provider performs the read outside the command lock.
@@ -286,6 +288,8 @@ Commander keeps the runner’s 128-record admission queue separate from the work
 The [two-person multiplayer pilot](MULTIPLAYER-PILOT.md) keeps device identity, friendship and resource grants in the control plane. Addressed sealed work items use a transactional outbox, a shared JetStream pull consumer and fenced recipient claims. Local versioned capability handlers own execution. Each execution retains a receipt and relies on an owner-local grant and credential.
 
 Coordinator inbox availability uses the existing resource directory as a projection of owner-device run state. The device publishes observed end and reopen transitions independently of grants. Discovery separates ended inboxes from available targets. The receiving device still validates the addressed run under the original grant and retains the existing receipt for a previously delivered message.
+
+Managed Codex startup selects the native CLI from the configured ACP harness with the existing executable selector. This pairs the adapter with its pinned native build and code-mode host even when a different Codex is on PATH. An absolute owner override still takes precedence. Development service reloads pass the owner’s opt-in Codex settings to the replacement service. [Provider selection](../internal/provider/codex_managed.go) · [Selection regression](../internal/provider/codex_policy_test.go) · [Development reload](../packaging/dev-reload.sh)
 
 The OIDC identity adapter validates the signed token before handling Google's documented claim forms. Enrollment uses the provider and subject as the account key. Both Google issuer spellings select the same account, and existing device ownership survives enrollment through either form.
 
