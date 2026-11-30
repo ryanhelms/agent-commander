@@ -1,5 +1,7 @@
 # First native terminal
 
+> **Superseded by issue #371.** The Console and Terminal views and the standalone terminal window are removed; Pretty is the only console view. This entry is kept as the record of what was verified at the time.
+
 ## Inline rollout
 
 Computer Use verified the installed app on the isolated RetryLab run. The coordinator and both worker tiles opened in Terminal mode, and focusing Backoff budget kept the coordinator and selected worker live. A pending Transport review request showed that worker’s terminal and its addressed reply field in the floating PiP. Commander recorded the submitted choice on Transport review’s request. Detach exposed Backoff budget’s transcript, and reconnect reopened its original pane. Returning to the wall left exactly three read-only viewers and their three size helpers on the original sessions.

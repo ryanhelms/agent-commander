@@ -1,6 +1,6 @@
 # Agent Commander
 
-Agent Commander is a native macOS cockpit for supervising coordinators and agents. Follow a worker's live terminal or switch to a formatted conversation with tool results and attachments. Answer worker questions, send follow-ups, and manage local or SSH-backed sessions from the cockpit or `agentctl`.
+Agent Commander is a native macOS cockpit for supervising coordinators and agents. Follow each worker as a formatted conversation with tool results and attachments. Answer worker questions, send follow-ups, and manage local or SSH-backed sessions from the cockpit or `agentctl`.
 
 The multiplayer pilot adds a menu bar panel for sign-in, friend requests, and sharing workers or GitHub operations through a configurable relay. Grants apply to a specific friend and action, and the owner can revoke them. [Multiplayer architecture](design/MULTIPLAYER-RELAY.md) · [Two-Mac pilot](design/MULTIPLAYER-PILOT.md)
 
@@ -175,9 +175,9 @@ On a managed local Claude worker, open its action menu and choose **Send follow-
 
 **Needs Attention** uses the right sidebar by default. Choose **Picture-in-picture** from the worker area's attention menu to use a floating, draggable panel that remembers its location. A waiting console adds an amber line inside its harness border. **View request** opens its reply on demand.
 
-Use the display icon in a console’s title bar to choose **Console** or **Pretty** for that worker. Pretty formats conversation text as chat, with Markdown and expandable tool results. The worker keeps its choice on the wall, in zoom and in picture-in-picture. The window toolbar’s **Display** menu applies either mode to every console across runs, including new workers. Each app launch starts in Console mode.
+Every console shows the Pretty view: conversation text as chat, with Markdown and expandable tool results, on the wall, in zoom and in picture-in-picture. A worker with no structured transcript shows its output as it was written. Open rows stay open across those surfaces.
 
-The console header and border identify its harness. Claude Code starts orange, Codex blue, and generic MCP violet. Named custom harnesses receive distinct accents. Open the console’s display menu and choose **Accent for** the harness to pick a color. The choice applies to every console using that harness and is saved on this Mac. Choose **Default** in the same menu to restore its original color.
+The console header and border identify its harness. Claude Code starts orange, Codex blue, and generic MCP violet. Named custom harnesses receive distinct accents. Open the menu in the console’s title bar and choose **Accent for** the harness to pick a color. The choice applies to every console using that harness and is saved on this Mac. Choose **Default** in the same menu to restore its original color.
 
 ## Open Devflow from a coordinator
 
@@ -306,9 +306,9 @@ To read the local HTTP API directly, run `./dist/agentctl api GET /v1/runs`. For
 
 The run response lists each live managed worker’s control generation. Taking control and handing it back advance that generation. Coordinators can call `commander_send`, `commander_interrupt`, and `commander_stop_worker` on workers they direct.
 
-Pretty and Console subscribe to `GET /v1/ag-ui/events?projection=incremental` on the private Unix socket. The initial `STATE_SNAPSHOT` contains the workers, their messages and terminal chunks. Subsequent `STATE_DELTA` frames update those values. Reconnecting or falling behind the retained window starts from a fresh snapshot. Open a tool row for its result, **View attachment** on a user message for that prompt’s media, or **Show all fields** for the underlying record. The worker’s **Inspect Source** action also opens live ACP, provider history and the local journal. Replies use the existing request-ID endpoint. [CopilotKit reference console](poc/agui-console/README.md)
+The console view subscribes to `GET /v1/ag-ui/events?projection=incremental` on the private Unix socket. The initial `STATE_SNAPSHOT` contains the workers, their messages and terminal chunks. Subsequent `STATE_DELTA` frames update those values. Reconnecting or falling behind the retained window starts from a fresh snapshot. Open a tool row for its result, **View attachment** on a user message for that prompt’s media, or **Show all fields** for the underlying record. The worker’s **Inspect Source** action also opens live ACP, provider history and the local journal. Replies use the existing request-ID endpoint. [CopilotKit reference console](poc/agui-console/README.md)
 
-**Terminal** shows the managed runner’s live tmux screen in SwiftTerm. The display menu also offers **Console**, **Pretty**, and **Watch Terminal in Window…**. Terminal is read-only and supports selecting and copying text. Detaching and reconnecting leave the worker running, and its transcript is available while detached or when the live terminal is unavailable. Replies, approvals and interrupts use the worker’s Commander controls. The owner CLI can open a viewer with `agentctl terminal observe WORKER`. [SwiftTerm for macOS](https://github.com/migueldeicaza/SwiftTerm/tree/v1.20.0#macos-nsview)
+The app has no terminal view of a worker. To watch a managed runner’s live tmux screen read-only, run `agentctl terminal observe WORKER` in a terminal; detaching leaves the worker running. While the service checks a worker’s session after a restart, the worker’s status strip offers **Copy terminal command** with that command filled in. Replies, approvals and interrupts use the worker’s Commander controls. The harness sign-in and install sheet still runs its command in an embedded terminal. [SwiftTerm for macOS](https://github.com/migueldeicaza/SwiftTerm/tree/v1.20.0#macos-nsview)
 
 ## Local data and troubleshooting
 

@@ -26,7 +26,7 @@ import Testing
         var facts = ActivityFacts(summaries: store.summaries(worker: "w"))
         facts.summary = { store.summary(worker: "w", key: $0) }
         facts.record = { store.record(worker: "w", key: $0) }
-        let entries = PrettyRecordPlacement.withThoughts(TranscriptEntry.displayed(wire.entries, mode: .pretty), summaries: records,
+        let entries = PrettyRecordPlacement.withThoughts(TranscriptEntry.displayed(wire.entries), summaries: records,
                                                          worker: "w", summary: facts.summary, record: facts.record)
         let built = ActivityConversation.items(ConversationActivity.items(entries), facts: facts)
         return PrettyRecordPlacement.withTurnEnds(built, summaries: records, worker: "w", summary: facts.summary)
@@ -49,13 +49,13 @@ import Testing
         let presented = try #require(content.coordinator)
         #expect(!presented.backgroundJobs.isEmpty)
         // Coordinator, wall tile and focused worker draw a worker through this initialiser.
-        let console = ConsoleScrollback(worker: presented, density: .regular) { EmptyView() }
-        #expect(console.pretty.background == presented.backgroundJobs)
-        #expect(console.pretty.consoleID == presented.id)
+        let console = ConsoleHost(worker: presented, density: .regular)
+        #expect(console.input.background == presented.backgroundJobs)
+        #expect(console.input.consoleID == presented.id)
         // The PiP draws the asking worker's recent window with that worker's jobs.
         let request = try #require(content.awaiting.first)
         #expect(!request.workerBackgroundJobs.isEmpty)
-        #expect(ConsoleScrollback(request: request, density: .pip) { EmptyView() }.pretty.background == request.workerBackgroundJobs)
+        #expect(ConsoleHost(request: request, density: .pip).input.background == request.workerBackgroundJobs)
     }
 
     // MARK: A worker that waits for a reply inside its turn
@@ -552,8 +552,8 @@ import Testing
         #expect(step.failure?.reason == "Timed out." && step.failure?.exact == "Exit code 143")
         #expect(step.failure?.rest == "Command timed out after 0s")
         #expect(step.accessibilityLabel.hasSuffix("Failed, Timed out."))
-        // The entry Console and Terminal read still holds the provider's text as it arrived.
-        let kept = TranscriptEntry.displayed(wire.entries, mode: .console).contains { entry in
+        // The displayed entry still holds the provider's text as it arrived.
+        let kept = TranscriptEntry.displayed(wire.entries).contains { entry in
             switch entry.kind {
             case .tool(_, _, let result?), .output(let result): result.output == Self.shellTimeout
             default: false
@@ -582,8 +582,8 @@ import Testing
         // the result as it arrived, fences included.
         let source = ActivityResultSource(entry: try #require(step.entries.first), step: step, record: nil)
         #expect(source.failure == step.failure && source.statusWord == "failed" && source.resultText == Self.missingFile)
-        // So does the entry Console and Terminal read.
-        let kept = TranscriptEntry.displayed(wire.entries, mode: .console).contains { entry in
+        // So does the displayed entry.
+        let kept = TranscriptEntry.displayed(wire.entries).contains { entry in
             if case .tool(_, _, let result?) = entry.kind { result.output == Self.missingFile && result.error == "Tool failed." } else { false }
         }
         #expect(kept)
@@ -700,7 +700,7 @@ import Testing
             var facts = ActivityFacts(summaries: store.summaries(worker: worker), worker: worker)
             facts.summary = { store.summary(worker: worker, key: $0) }
             facts.record = { store.record(worker: worker, key: $0) }
-            let shown = TranscriptEntry.displayed(entries ?? wire.entries, mode: .pretty)
+            let shown = TranscriptEntry.displayed(entries ?? wire.entries)
             return ActivityConversation.items(ConversationActivity.items(shown, awaitingToolID: awaiting),
                                               awaitingToolID: awaiting, facts: facts)
         }
@@ -805,13 +805,13 @@ import Testing
             ToolDetailRecord(key: ask, kind: "tool", input: #"{"questions":[{"question":"Which store should the lease use?","multiSelect":false,"options":[{"label":"Postgres","description":"Already deployed for the relay"},{"label":"SQLite","description":"One file beside the service"}]}]}"#),
         ]
         func console(_ density: PrettyDensity, connected: Bool = true, size: CGSize) -> some View {
-            // What `ConsoleScrollback` draws for the older runner: no ACP session.
+            // What `ConsoleHost` draws for the older runner: no ACP session.
             PrettyConsoleView(consoleID: "w", entries: wire.entries, rawOutput: "", density: density,
                               live: PrettyLive(state: connected ? .working : .disconnected, workerName: "Coordinator"),
                               reportsAsCoordinator: true)
                 .frame(width: size.width, height: size.height)
                 .background(Palette.panel)
-                .environment(ConsoleModeStore()).environment(Self.store(records, full: full))
+                .environment(ConsoleDisclosureStore()).environment(Self.store(records, full: full))
                 .environment(\.backgroundWork, BackgroundWorkAccess(isConnected: connected))
         }
         func write(_ view: some View, _ name: String, _ size: CGSize) async throws {
@@ -847,13 +847,13 @@ import Testing
                              result: "Upload refused for Bearer \(Self.bearer) with API_TOKEN=abc123. Retry later."),
         ]
         func console(hidesSecrets: Bool, size: CGSize) -> some View {
-            let modes = ConsoleModeStore()
-            modes.toggleTool(console: "w", entry: "command:" + deploy)
+            let disclosures = ConsoleDisclosureStore()
+            disclosures.toggleTool(console: "w", entry: "command:" + deploy)
             return PrettyConsoleView(consoleID: "w", entries: wire.entries, rawOutput: "", density: .regular,
                                      live: PrettyLive(state: .working, workerName: "Coordinator"), reportsAsCoordinator: true)
                 .frame(width: size.width, height: size.height)
                 .background(Palette.panel)
-                .environment(modes)
+                .environment(disclosures)
                 .environment(ToolDetailStore(summaries: ["w": records], records: ["w": full],
                                              settings: TranscriptSettings(hideSecrets: hidesSecrets)))
                 .environment(\.backgroundWork, BackgroundWorkAccess(isConnected: true))

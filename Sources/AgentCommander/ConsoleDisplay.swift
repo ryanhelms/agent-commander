@@ -2,78 +2,20 @@ import AppKit
 import SwiftUI
 import Foundation
 
-// MARK: - Mode + shared presentation state
+// PRETTY — the console view (registered in ConsoleViews.swift), and the state its rows share.
 
-enum ConsoleDisplayMode: String, CaseIterable, Identifiable, Sendable {
-    /// The live native terminal (NativeTerminalSlot), read-only. A console without one shows its
-    /// Console transcript.
-    case terminal
-    case console
-    case pretty
+// MARK: - Shared presentation state
 
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .terminal: "Terminal"
-        case .console: "Console"
-        case .pretty: "Pretty"
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .terminal: "apple.terminal"
-        case .console: "terminal"
-        case .pretty: "text.bubble"
-        }
-    }
-}
-
-/// Launch-scoped presentation state. One instance, owned by the App, shared by every projection
-/// (wall tile, focused tile, coordinator, inspector, PiP). Never persisted, never touches services.
+/// Launch-scoped presentation state: which tool rows and which record fields are open. One
+/// instance, owned by the App, shared by every projection (wall tile, focused tile, coordinator,
+/// inspector, PiP), so a row opened on one surface is open on the others. Never persisted, never
+/// touches services.
 @MainActor
 @Observable
-final class ConsoleModeStore {
-    /// Pretty by default on every fresh launch: an ACP-bound console shows `PrettyACPConsole`, and
-    /// any other console its Pretty transcript, or Console when Pretty has nothing to show.
-    /// Terminal stays one choice away in the display menus, per console or for all, and the
-    /// standalone terminal window does not read this value.
-    private(set) var globalMode: ConsoleDisplayMode = .pretty
-    /// Keyed by stable worker/coordinator ID. Only holds values that differ from `globalMode`.
-    private(set) var overrides: [String: ConsoleDisplayMode] = [:]
+final class ConsoleDisclosureStore {
     private(set) var expandedTools: Set<String> = []
 
     init() {}
-
-    var isMixed: Bool { !overrides.isEmpty }
-    var overrideCount: Int { overrides.count }
-
-    func mode(for consoleID: String) -> ConsoleDisplayMode {
-        overrides[consoleID] ?? globalMode
-    }
-
-    func hasOverride(for consoleID: String) -> Bool {
-        overrides[consoleID] != nil
-    }
-
-    /// Per-console choice. Choosing the global value returns the console to following global.
-    func setMode(_ mode: ConsoleDisplayMode, for consoleID: String) {
-        if mode == globalMode {
-            overrides[consoleID] = nil
-        } else {
-            overrides[consoleID] = mode
-        }
-    }
-
-    func clearOverride(for consoleID: String) {
-        overrides[consoleID] = nil
-    }
-
-    /// Global choice for current and future IDs. Always clears overrides, including when
-    /// re-applying the value that is already global.
-    func applyGlobal(_ mode: ConsoleDisplayMode) {
-        globalMode = mode
-        overrides.removeAll()
-    }
 
     func isToolExpanded(console consoleID: String, entry entryID: String) -> Bool {
         expandedTools.contains(Self.toolKey(consoleID, entryID))
@@ -92,8 +34,7 @@ final class ConsoleModeStore {
         consoleID + "\u{1F}" + entryID
     }
 
-    /// Entries whose fields are open beneath them, by console and entry. Shared by Console and
-    /// Pretty, so changing the display mode keeps an open record open.
+    /// Entries whose fields are open beneath them, by console and entry.
     private(set) var expandedDetails: Set<String> = []
 
     func isDetailExpanded(console consoleID: String, entry entryID: String) -> Bool {
@@ -106,7 +47,7 @@ final class ConsoleModeStore {
     }
 }
 
-// MARK: - Mode switch (wraps the existing Console branch untouched)
+// MARK: - Density and the assignment rule
 
 enum PrettyDensity: Sendable {
     case regular   // coordinator, focused worker
@@ -114,124 +55,18 @@ enum PrettyDensity: Sendable {
     case pip       // floating attention stack
 }
 
-/// Wrap the existing scrollback `if/else` chain in this. In Console mode, or when Pretty has
-/// nothing to show, the closure is rendered as-is, so existing task/wait affordances remain.
-struct ConsoleScrollback<ConsoleContent: View>: View {
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
-
-    private let consoleID: String
-    private let entries: [TranscriptEntry]
-    private let rawOutput: String
-    private let density: PrettyDensity
-    private let horizontalInset: CGFloat
-    /// The worker whose live terminal Terminal mode shows. Nil where a console has none (the
-    /// queue inspector); Terminal mode then shows the Console transcript.
-    private let terminal: NativeTerminalTarget?
-    /// What the surface knows about the turn in progress, for Pretty's live line.
-    private let live: PrettyLive?
-    private let reportsAsCoordinator: Bool
-    /// The jobs this console's calls started, for Pretty's background stack.
-    private let background: [BackgroundJob]
-    /// On a bounded surface (the PiP), the turn Pretty reads in place of `entries`, shown as
-    /// `ActivityConversation.recent`. Nil everywhere else. Console and Terminal never read it.
-    private let recentTurn: [TranscriptEntry]?
-    private let console: () -> ConsoleContent
-
-    init(
-        consoleID: String,
-        entries: [TranscriptEntry],
-        rawOutput: String = "",
-        density: PrettyDensity,
-        horizontalInset: CGFloat = 12,
-        terminal: NativeTerminalTarget? = nil,
-        live: PrettyLive? = nil,
-        reportsAsCoordinator: Bool = false,
-        background: [BackgroundJob] = [],
-        recentTurn: [TranscriptEntry]? = nil,
-        @ViewBuilder console: @escaping () -> ConsoleContent
-    ) {
-        self.recentTurn = recentTurn
-        self.background = background
-        self.live = live
-        self.reportsAsCoordinator = reportsAsCoordinator
-        self.consoleID = consoleID
-        self.entries = entries
-        self.rawOutput = rawOutput
-        self.density = density
-        self.horizontalInset = horizontalInset
-        self.terminal = terminal
-        self.console = console
-    }
-
-    var body: some View {
-        let mode = modes?.mode(for: consoleID) ?? .console
-        if mode == .terminal {
-            NativeTerminalSlot(target: terminal, density: density, horizontalInset: horizontalInset, fallback: console)
-        } else if mode == .pretty,
-           PrettyContent.isPresentable(entries: recentTurn ?? entries, rawOutput: rawOutput) {
-            pretty
-        } else {
-            console()
-        }
-    }
-
-    /// The Pretty console this scrollback draws, with everything the surface gave it.
-    var pretty: PrettyConsoleView {
-        PrettyConsoleView(
-            consoleID: consoleID,
-            entries: recentTurn ?? entries,
-            rawOutput: rawOutput,
-            density: density,
-            horizontalInset: horizontalInset,
-            showsRecent: recentTurn != nil,
-            live: live,
-            reportsAsCoordinator: reportsAsCoordinator,
-            background: background
-        )
-    }
-}
-
-extension ConsoleScrollback {
-    /// A worker's or coordinator's console: its transcript, its live terminal and the jobs its
-    /// calls started. Every surface that draws a worker goes through here, so none leaves the
-    /// background stack out.
-    init(worker: WorkerPresentation, density: PrettyDensity, horizontalInset: CGFloat = 12,
-         terminal: NativeTerminalTarget? = nil, live: PrettyLive? = nil, reportsAsCoordinator: Bool = false,
-         @ViewBuilder console: @escaping () -> ConsoleContent) {
-        self.init(consoleID: worker.id, entries: worker.transcript, rawOutput: worker.output, density: density,
-                  horizontalInset: horizontalInset, terminal: terminal, live: live,
-                  reportsAsCoordinator: reportsAsCoordinator, background: worker.backgroundJobs, console: console)
-    }
-
-    /// The asking worker's console in the PiP: its recent window for Console and Terminal, its
-    /// current turn for Pretty, and that worker's jobs.
-    init(request: RequestPresentation, density: PrettyDensity, horizontalInset: CGFloat = 12,
-         terminal: NativeTerminalTarget? = nil, live: PrettyLive? = nil,
-         @ViewBuilder console: @escaping () -> ConsoleContent) {
-        self.init(consoleID: request.workerID, entries: request.contextEntries,
-                  rawOutput: request.contextTail.joined(separator: "\n"), density: density,
-                  horizontalInset: horizontalInset, terminal: terminal, live: live,
-                  background: request.workerBackgroundJobs,
-                  recentTurn: request.contextEntries.isEmpty ? nil : request.prettyEntries, console: console)
-    }
-}
-
-/// The fixed assignment above a console's scrollback. Pretty leaves it out when the conversation
+/// The fixed assignment above a console's conversation. It is left out when the conversation
 /// below already shows the same instruction as one of the developer's prompts, so it is not read
-/// twice. Console, and Pretty's fallback to Console, always show it.
+/// twice. A console with nothing to show yet always shows it.
 struct ConsoleAssignment<Content: View>: View {
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
-
-    let consoleID: String
     let assignment: String
     let entries: [TranscriptEntry]
     var rawOutput: String = ""
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        let pretty = (modes?.mode(for: consoleID) ?? .console) == .pretty
-            && PrettyContent.isPresentable(entries: entries, rawOutput: rawOutput)
-        if !(pretty && PrettyContent.repeatsAssignment(assignment, in: entries)) {
+        let shown = PrettyContent.isPresentable(entries: entries, rawOutput: rawOutput)
+        if !(shown && PrettyContent.repeatsAssignment(assignment, in: entries)) {
             content()
         }
     }
@@ -240,7 +75,14 @@ struct ConsoleAssignment<Content: View>: View {
 enum PrettyContent {
     static func isPresentable(entries: [TranscriptEntry], rawOutput: String) -> Bool {
         if entries.isEmpty { return !isBlank(rawOutput) }
-        return entries.contains(where: isSubstantive)
+        return entries.contains { entry in
+            if case .other(_, let text) = entry.kind {
+                // A typed event can have a readable summary even without message text.
+                let kind = entry.origin?.kind ?? ""
+                return !isBlank(text) || (!kind.isEmpty && entry.origin?.chunk == nil)
+            }
+            return isSubstantive(entry)
+        }
     }
 
     /// True when one of the developer's prompts in `entries` is exactly `assignment`. The whole
@@ -303,10 +145,39 @@ enum PrettyContent {
     }
 }
 
+// MARK: - Pretty console (the registered view)
+
+/// Pretty for one console: the conversation when there is something to read, and a quiet
+/// statement when there is not. A worker with no structured transcript shows its output verbatim.
+struct PrettyConsole: View {
+    @Environment(ToolDetailStore.self) private var details: ToolDetailStore?
+
+    let input: ConsoleViewInput
+
+    var body: some View {
+        // A form reply from before the worker's first event is a line of its own. A bounded
+        // surface's window is not the worker's whole transcript, so it draws none from an empty one.
+        let repliedBeforeFirstEvent = input.entries.isEmpty && !input.showsRecent
+            && PrettyFormOutcome.hasReplyBeforeFirstEvent(Array((details?.summaries(worker: input.consoleID) ?? [:]).values))
+        if let statement = ConsoleEmptyStatement.resolve(for: input, repliedBeforeFirstEvent: repliedBeforeFirstEvent) {
+            PrettyEmptyConversation(statement: statement, density: input.density, inset: input.horizontalInset)
+                // The conversation view reads the stored details; with none drawn, read them here.
+                .task(id: input.consoleID) { await details?.refresh(worker: input.consoleID) }
+        } else {
+            PrettyConsoleView(consoleID: input.consoleID, entries: input.entries, rawOutput: input.rawOutput,
+                              density: input.density, horizontalInset: input.horizontalInset,
+                              awaitingToolID: input.awaitingToolID, approvalOwner: input.approvalOwner,
+                              exactApprovalToolID: input.exactApprovalToolID, stories: input.stories,
+                              anchor: input.anchor, showsRecent: input.showsRecent, live: input.live,
+                              reportsAsCoordinator: input.reportsAsCoordinator, background: input.background)
+        }
+    }
+}
+
 // MARK: - Pretty renderer
 
 struct PrettyConsoleView: View {
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
+    @Environment(ConsoleDisclosureStore.self) private var disclosures: ConsoleDisclosureStore?
     @Environment(ToolDetailStore.self) private var details: ToolDetailStore?
     @Environment(CompactionSummaryStore.self) private var compactions: CompactionSummaryStore?
     @Environment(ReplyAttachmentStore.self) private var replyAttachments: ReplyAttachmentStore?
@@ -360,7 +231,7 @@ struct PrettyConsoleView: View {
         var thinkingStarted: Date?
     }
 
-    /// A streamed reply is one turn, as it is in Console. Commander's calls are linked only by
+    /// A streamed reply is one turn. Commander's calls are linked only by
     /// exact IDs; then finished calls and quiet rows fold into groups, and failures, reports,
     /// pending requests, plans and attention events stay in the open (`ActivityConversation`).
     private func layout() -> Layout {
@@ -382,7 +253,7 @@ struct PrettyConsoleView: View {
         let lookup: (String) -> ToolDetailSummary? = { key in store?.summary(worker: worker, key: key) }
         let records = Array(summaries.values)
         let displayed = PrettyRecordPlacement.withThoughts(
-            TranscriptEntry.displayed(entries, mode: .pretty), summaries: records, worker: worker,
+            TranscriptEntry.displayed(entries), summaries: records, worker: worker,
             summary: lookup, record: { key in store?.record(worker: worker, key: key) })
         let conversation = ConversationActivity.items(displayed, awaitingToolID: awaitingToolID, anchor: anchor)
         let built = ActivityConversation.items(conversation, awaitingToolID: awaitingToolID, facts: facts,
@@ -861,13 +732,13 @@ struct PrettyConsoleView: View {
     /// Open state is kept per console by the line's first call ID, so a line stays open as later
     /// calls and facts arrive.
     private func isExpanded(_ entryID: String) -> Bool {
-        if let modes { return modes.isToolExpanded(console: consoleID, entry: entryID) }
+        if let disclosures { return disclosures.isToolExpanded(console: consoleID, entry: entryID) }
         return localExpanded.contains(entryID)
     }
 
     private func toggle(_ entryID: String) {
-        if let modes {
-            modes.toggleTool(console: consoleID, entry: entryID)
+        if let disclosures {
+            disclosures.toggleTool(console: consoleID, entry: entryID)
         } else if localExpanded.contains(entryID) {
             localExpanded.remove(entryID)
         } else {
@@ -1632,155 +1503,49 @@ struct PrettyRawBlock: View {
     }
 }
 
-// MARK: - Per-console titlebar control
+// MARK: - Console title-bar menu
 
-/// Compact titlebar menu. Outline icon = following global; filled, tinted icon = overridden.
-struct ConsoleModeTitlebarControl: View {
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
-
-    let consoleID: String
+/// The compact menu in a console's title bar: this console's read-only source inspector, the
+/// coordinator's provider-session panel, and the harness accent. It is also where a choice of
+/// view belongs once more than one is registered (`ConsoleViews`); with one view it offers none.
+struct ConsoleTitlebarMenu: View {
     let consoleName: String
     let client: AgentClient
-    var showsTitle = false
     /// Present when this console's worker has a provider source. The menu then offers the source
-    /// inspector, in either display mode, and a console that hosts the inspector presents it here.
+    /// inspector, and a console that hosts the inspector presents it here.
     var source: ConsoleSourceAccess? = nil
     /// Present on the coordinator, which has no action list. The menu then offers the same
     /// provider-session panel a worker's action list does, and presents it here.
     var providerSession: ProviderSessionAccess? = nil
-    /// Present on the wall tile, focused worker, coordinator and PiP. The bar then shows the inline
-    /// terminal's status in Terminal mode, and the menu offers detach or reconnect and the
-    /// standalone read-only viewer.
-    var terminal: NativeTerminalTarget? = nil
 
     var body: some View {
-        let mode = modes?.mode(for: consoleID) ?? .console
-        let overridden = modes?.hasOverride(for: consoleID) ?? false
-        let scope = overridden ? "this console only" : "following all consoles"
-        // Title-bar control ink at rest; the focus colour while this console overrides the mode.
-        let ink = ConsoleHeaderControlInk(active: overridden ? Palette.focus : nil)
-        // Semibold, the weight of the action glyph beside it: the regular symbol was too thin to find.
-        let glyph = Image(systemName: mode.symbol).fontWeight(.semibold)
-
-        HStack(spacing: 6) {
-        // The inline terminal's status, in the bar the console already has.
-        if let terminal { NativeTerminalChromeStatus(consoleID: consoleID, target: terminal) }
         Menu {
-            ConsoleModeMenuItems(modes: modes, consoleID: consoleID)
             if source != nil || providerSession != nil {
-                Divider()
                 if let source { ConsoleSourceMenuItems(source: source) }
                 if let providerSession { ProviderSessionMenuItems(access: providerSession) }
-            }
-            if let terminal {
                 Divider()
-                NativeTerminalMenuItems(target: terminal, consoleID: consoleID)
             }
-            Divider()
             HarnessAccentMenu(client: client)
         } label: {
             // Colour is set inside the label: a menu's button style on macOS replaces a foreground
-            // style applied from outside with its own control tint.
-            Group {
-                if showsTitle {
-                    Label { Text(mode.title) } icon: { glyph }
-                        .labelStyle(.titleAndIcon)
-                } else {
-                    glyph
-                }
-            }
-            .symbolVariant(overridden ? .fill : .none)
-            .foregroundStyle(ink)
-            // The plain style would shrink the target to the glyph; keep the 23pt square the
-            // action menu uses. A titled label is wider and only gains the height.
-            .frame(minWidth: 23, minHeight: 23).contentShape(Rectangle())
+            // style applied from outside with its own control tint. Semibold, the weight of the
+            // action glyph beside it.
+            Image(systemName: ConsoleViews.current.symbol).fontWeight(.semibold)
+                .foregroundStyle(.consoleHeaderControlInk())
+                // The plain style would shrink the target to the glyph; keep the 23pt square the
+                // action menu uses.
+                .frame(minWidth: 23, minHeight: 23).contentShape(Rectangle())
         }
-        .symbolVariant(overridden ? .fill : .none)
-        .foregroundStyle(ink)
+        .foregroundStyle(.consoleHeaderControlInk())
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(modes == nil)
-        .help("Display: \(mode.title) — \(scope). Change the display mode or \(client.displayName) accent"
-              + (source == nil ? "." : ", or inspect this console's source."))
-        .accessibilityLabel("Display mode, \(consoleName)")
-        .accessibilityValue("\(mode.title), \(scope)")
+        .help(source == nil ? "Change the \(client.displayName) accent."
+                            : "Inspect this console's source, or change the \(client.displayName) accent.")
+        .accessibilityLabel("Console options, \(consoleName)")
         .modifier(ConsoleSourcePresentation(source: source))
         // Its own anchor on the same control, so the two panels never share a presenter.
         .background { Color.clear.modifier(ProviderSessionPresentation(access: providerSession)) }
-        }
-    }
-}
-
-/// The same items, for embedding in an existing action menu.
-struct ConsoleModeMenuItems: View {
-    let modes: ConsoleModeStore?
-    let consoleID: String
-
-    var body: some View {
-        if let modes {
-            Section("Display — This Console") {
-                ForEach(ConsoleDisplayMode.allCases) { mode in
-                    Toggle(isOn: Binding(
-                        get: { modes.mode(for: consoleID) == mode },
-                        set: { _ in modes.setMode(mode, for: consoleID) }
-                    )) {
-                        Label(mode.title, systemImage: mode.symbol)
-                    }
-                }
-            }
-            Button("Follow All Consoles (\(modes.globalMode.title))") {
-                modes.clearOverride(for: consoleID)
-            }
-            .disabled(!modes.hasOverride(for: consoleID))
-        }
-    }
-}
-
-// MARK: - Global toolbar control
-
-struct ConsoleModeToolbarItem: ToolbarContent {
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .automatic) {
-            ConsoleModeGlobalMenu()
-        }
-    }
-}
-
-struct ConsoleModeGlobalMenu: View {
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
-
-    var body: some View {
-        let mixed = modes?.isMixed ?? false
-        let global = modes?.globalMode ?? .console
-        let stateTitle = mixed ? "Mixed" : global.title
-
-        Menu {
-            if let modes {
-                Section(mixed
-                        ? "All Consoles — Mixed (\(modes.overrideCount) overridden)"
-                        : "All Consoles") {
-                    ForEach(ConsoleDisplayMode.allCases) { mode in
-                        // Fires on every click, so re-applying the current choice clears overrides.
-                        Toggle(isOn: Binding(
-                            get: { !modes.isMixed && modes.globalMode == mode },
-                            set: { _ in modes.applyGlobal(mode) }
-                        )) {
-                            Label("\(mode.title) for All", systemImage: mode.symbol)
-                        }
-                    }
-                }
-            }
-        } label: {
-            Label("Display: \(stateTitle)", systemImage: mixed ? "rectangle.split.2x1" : global.symbol)
-                .labelStyle(.titleAndIcon)
-        }
-        .disabled(modes == nil)
-        .help(mixed
-              ? "Console display is mixed. Choose a mode to apply it to all consoles and clear overrides."
-              : "Display mode for all consoles: \(global.title)")
-        .accessibilityLabel("Display mode, all consoles")
-        .accessibilityValue(stateTitle)
     }
 }

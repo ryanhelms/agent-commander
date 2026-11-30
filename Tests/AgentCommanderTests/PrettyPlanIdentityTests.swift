@@ -65,7 +65,7 @@ private func record(_ sequence: Int, _ items: [(String, String)], for identity: 
 private func pretty(_ messages: [AGUIMessage], _ records: [ToolDetailSummary], worker: String? = "w") -> [PrettyItem] {
     let entries = TranscriptEntry.entries(from: messages)
     let facts = ActivityFacts(summaries: Dictionary(uniqueKeysWithValues: records.map { ($0.key, $0) }), worker: worker)
-    return ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty)), facts: facts)
+    return ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries)), facts: facts)
 }
 
 private func plans(_ items: [PrettyItem]) -> [ActivityPlan] {
@@ -317,7 +317,7 @@ private let exactRecords = [record(3, [("ALPHA_INITIAL_QA", "pending")], for: al
         // A TodoWrite list is untouched by the setting; an identified plan is masked.
         var wire = Wire()
         wire.call("TodoWrite", detail: #"{"todos":[{"content":"Use \#(syntheticKey)","status":"pending"}]}"#, result: "ok")
-        let todo = plans(ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(wire.entries, mode: .pretty))))
+        let todo = plans(ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(wire.entries))))
         #expect(SecretValues.valueLooksSecret(syntheticKey))
         #expect(todo[0].shown(hidesSecrets: true)?.map(\.content) == ["Use " + syntheticKey])
     }
@@ -348,10 +348,10 @@ private let exactRecords = [record(3, [("ALPHA_INITIAL_QA", "pending")], for: al
         }
     }
 
-    @Test func consoleKeepsTheRawRows() throws {
+    @Test func recordsKeepTheRawRows() throws {
         let events = try interleaved() + [try removal(6, alpha)]
-        let console = TranscriptEntry.displayed(TranscriptEntry.entries(from: events), mode: .console)
-        let texts = console.compactMap { entry -> String? in
+        let records = TranscriptEntry.entries(from: events)
+        let texts = records.compactMap { entry -> String? in
             if case .other(_, let text) = entry.kind { return text }
             return nil
         }

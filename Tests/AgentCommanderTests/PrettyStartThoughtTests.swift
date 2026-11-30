@@ -34,7 +34,7 @@ import Testing
                        worker: String = "w") -> [TranscriptEntry] {
         let store = PrettyRecordsTests.store(records, full: full)
         return PrettyRecordPlacement.withThoughts(
-            TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .pretty), summaries: records, worker: worker,
+            TranscriptEntry.displayed(TranscriptEntry.entries(from: messages)), summaries: records, worker: worker,
             summary: { store.summary(worker: worker, key: $0) }, record: { store.record(worker: worker, key: $0) })
     }
 
@@ -205,7 +205,7 @@ import Testing
         {"id":"w:1","role":"system","content":"Check the timeouts.","metadata":{"acp":{"source":"live","kind":"agent_thought_chunk","messageId":"m1","turnId":"t1"}}}
         """#.utf8))
         let messages = [thought, AGUIMessage(id: "w:2", role: "assistant", content: "Done.")]
-        let displayed = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .pretty)
+        let displayed = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages))
         #expect(displayed.map(\.isThought).contains(true))
         // The ACP thought's own record, bound to its console event, and a record in the older
         // runner's form: neither adds an entry.

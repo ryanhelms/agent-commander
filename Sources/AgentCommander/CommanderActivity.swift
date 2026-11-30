@@ -750,7 +750,7 @@ enum CommanderActivity {
     /// call names the request (an ACP permission request, for one).
     static func workflow(request id: String, in entries: [TranscriptEntry],
                          awaitingToolID: String? = nil) -> CommanderWorkflow? {
-        for item in items(TranscriptEntry.displayed(entries, mode: .pretty), awaitingToolID: awaitingToolID) {
+        for item in items(TranscriptEntry.displayed(entries), awaitingToolID: awaitingToolID) {
             if case .workflow(let flow) = item, flow.link == .request(id) { return flow }
         }
         return nil

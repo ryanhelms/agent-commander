@@ -2,7 +2,7 @@ import SwiftUI
 
 // CLAUDE PROGRESS
 // What a quiet local Claude ACP worker last reported about its own turn, for the worker's console
-// footer on the wall tile and the focused worker, in every display mode. It reads only the
+// footer on the wall tile and the focused worker. It reads only the
 // service's `claude_progress` member of the worker (`{"updated_at": RFC 3339, "phase": enum}`):
 // transcript entries, usage readings and other bookkeeping are never taken as evidence of work.
 //

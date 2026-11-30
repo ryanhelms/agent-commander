@@ -55,7 +55,7 @@ private func mark(_ type: String, cursor: String = "c-3", turn: String? = "op-7"
 }
 
 private func pretty(_ messages: [AGUIMessage], read: [ReplyAttachmentMark: ReplyAttachment] = [:]) -> [PrettyItem] {
-    let entries = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .pretty)
+    let entries = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages))
     var facts = ActivityFacts.none
     facts.replyAttachment = { read[$0] }
     return ActivityConversation.items(ConversationActivity.items(entries), facts: facts)
@@ -234,7 +234,7 @@ private actor Reads {
                                                                                          result: "ok", content: content)])
         // A reader that would answer for any mark is never asked about a tool's result.
         facts.replyAttachment = { _ in .link(ReplyAttachment.Link(name: "wrong", uri: "fixture://wrong")) }
-        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty)), facts: facts)
+        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries)), facts: facts)
         #expect(items.map(\.id) == ["w:1", "w:fetch-1#group", "w:5"])
         guard case .group(let group) = items[1], let entry = group.lines.first?.entries.first else {
             Issue.record("expected the call's line"); return
@@ -243,8 +243,8 @@ private actor Reads {
         #expect(source.resultText == "ok")
     }
 
-    @Test func consoleKeepsTheServicesText() throws {
-        let entries = TranscriptEntry.displayed(TranscriptEntry.entries(from: try run()), mode: .console)
+    @Test func recordsKeepTheServicesText() throws {
+        let entries = TranscriptEntry.entries(from: try run())
         #expect(entries.map(\.id) == ["w:1", "w:2", "w:3", "w:4", "w:5", "w:6"])
         #expect(entries[2].kind == .other(role: "system", text: "[ACP resource_link] text/plain fixture://plan"))
     }

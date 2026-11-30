@@ -50,7 +50,7 @@ private func refusal(_ message: String) -> MultiplayerHelperOutput {
 
 private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
     let entries = CommanderActivity.annotate(wire.entries, live: CommanderLiveState())
-    let items = ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty), awaitingToolID: nil)
+    let items = ConversationActivity.items(TranscriptEntry.displayed(entries), awaitingToolID: nil)
     return ActivityConversation.items(items, awaitingToolID: nil, facts: .none, reportsAsCoordinator: false)
         .compactMap { if case .group(let group) = $0 { group } else { nil } }
 }

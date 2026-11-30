@@ -32,7 +32,7 @@ private func usage(_ sequence: Int) throws -> AGUIMessage {
 }
 
 private func entries(_ messages: [AGUIMessage]) -> [TranscriptEntry] {
-    TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .pretty)
+    TranscriptEntry.displayed(TranscriptEntry.entries(from: messages))
 }
 
 private func pretty(_ messages: [AGUIMessage]) -> [PrettyItem] {
@@ -179,18 +179,14 @@ private func run() throws -> [AGUIMessage] {
         #expect(empty.accessibilityLabel == "Warning: no text, content in its fields")
     }
 
-    @Test func consoleAndTerminalKeepTheServicesRows() throws {
+    @Test func noticeRecordsKeepTheServicesRows() throws {
         let messages = try run()
         let built = TranscriptEntry.entries(from: messages)
-        for mode in [ConsoleDisplayMode.console, .terminal] {
-            let shown = TranscriptEntry.displayed(built, mode: mode)
-            #expect(shown == built)
-            #expect(shown.map(\.id) == (1...7).map { "w:\($0)" })
-            #expect(shown[2].kind == .other(role: "system", text: "[ACP notice] QUIET_TITLE_QA"))
-            #expect(shown[3].kind == .other(role: "system", text: "[ACP notice] WARNING_TITLE_QA"))
-            #expect(shown[4].kind == .other(role: "system", text: "[ACP notice] ERROR_TITLE_QA"))
-        }
-        // Pretty changes no text either: the entries are the ones Console shows.
+        #expect(built.map(\.id) == (1...7).map { "w:\($0)" })
+        #expect(built[2].kind == .other(role: "system", text: "[ACP notice] QUIET_TITLE_QA"))
+        #expect(built[3].kind == .other(role: "system", text: "[ACP notice] WARNING_TITLE_QA"))
+        #expect(built[4].kind == .other(role: "system", text: "[ACP notice] ERROR_TITLE_QA"))
+        // Pretty keeps the same notice text.
         #expect(entries(messages).map(\.kind) == built.map(\.kind))
     }
 
@@ -316,15 +312,11 @@ private func run() throws -> [AGUIMessage] {
             #expect(unmasked.detail.contains(placeholder))
         }
 
-        // The record is untouched: the entries the items hold, Console and Terminal keep the
+        // The record is untouched: the entries the items hold keep the
         // service's text, and each notice still reaches its own message.
         #expect(hidden.flatMap(\.entries).map(\.kind) == built.map(\.kind))
         #expect(built[3].kind == .other(role: "system", text: "[ACP notice] " + keyed))
-        for mode in [ConsoleDisplayMode.console, .terminal] {
-            let shown = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: mode)
-            #expect(shown[2].kind == .other(role: "system", text: "[ACP notice] " + bearer))
-            #expect(shown[3].kind == .other(role: "system", text: "[ACP notice] " + keyed))
-        }
+        #expect(built[2].kind == .other(role: "system", text: "[ACP notice] " + bearer))
         #expect(ConsoleRecordDetail.messageIDs(entryID: "w:4", in: messages) == ["w:4"])
         // The PiP keeps the same rows: what stays is chosen by level, not by the title.
         #expect(ActivityConversation.recent(hidden).map(\.id) == ActivityConversation.recent(open).map(\.id))

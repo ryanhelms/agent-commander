@@ -135,20 +135,6 @@ struct ProviderTelemetry: Equatable, Sendable {
     }
 }
 
-extension CockpitModel {
-    /// A worker's reported usage from the runs this model already holds, for a surface outside
-    /// the cockpit such as the standalone terminal window. No new subscription. Nil when the
-    /// worker is unknown or has no provider session.
-    func providerTelemetry(workerID: String) -> ProviderTelemetry? {
-        for run in runs {
-            guard let worker = run.workers?.first(where: { $0.id == workerID }) else { continue }
-            guard worker.boundSession != nil else { return nil }
-            return ProviderTelemetry.reported(fields: worker.allFields, messages: worker.messages ?? [])
-        }
-        return nil
-    }
-}
-
 // MARK: - Molecule
 
 /// The footer cue for a provider session's reported consumption. It takes the widest face that

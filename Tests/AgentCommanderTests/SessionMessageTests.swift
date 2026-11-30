@@ -75,7 +75,7 @@ private func read(_ messages: [AGUIMessage], _ records: [String]) throws -> [Ses
 }
 
 private func pretty(_ messages: [AGUIMessage], _ details: [SessionMessageMark: SessionMessageDetail] = [:]) -> [PrettyItem] {
-    let entries = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .pretty)
+    let entries = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages))
     var facts = ActivityFacts.none
     facts.sessionMessage = { details[$0] }
     return ActivityConversation.items(ConversationActivity.items(entries), facts: facts)
@@ -487,7 +487,7 @@ private actor Reads {
             #expect(foldedWords(items) == ["Session message", "Session message", "Session message"])
         }
         // The line and what VoiceOver says for it hold no text of the update and no sender.
-        for entry in TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .pretty)
+        for entry in TranscriptEntry.displayed(TranscriptEntry.entries(from: messages))
         where !entry.sessionMessages.isEmpty {
             let event = try #require(ActivityEvent(entry: entry, hidesSecrets: false))
             #expect(event.label == "Session message" && event.detail.isEmpty && event.folds)
@@ -496,9 +496,9 @@ private actor Reads {
         // The first two expired and the last one read: its text is not shown without them.
         let partial = pretty(messages, [found[0]: .missing, found[1]: .missing, found[2]: all[found[2]] ?? .missing])
         #expect(drawn(partial).isEmpty && !foldedWords(partial).joined().contains("170"))
-        // Console keeps the service's text for each update.
-        let console = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .console)
-        #expect(console.map(\.plainText)[2] == "[ACP session_message_chunk] up-example-")
+        // The entry keeps the service's text for each update.
+        let records = TranscriptEntry.entries(from: messages)
+        #expect(records.map(\.plainText)[2] == "[ACP session_message_chunk] up-example-")
     }
 
     /// The captured expiry: the first message's records left the source window, the later
@@ -651,11 +651,11 @@ private actor Reads {
 
     // MARK: Console
 
-    @Test func consoleKeepsTheServicesText() throws {
+    @Test func recordsKeepTheServicesText() throws {
         let messages = [try prose(2, "Before."), try event(3, "m"), try event(4, "m", chunk: "FIRST"), try prose(5, "After.")]
-        let console = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .console)
-        #expect(console.map(\.id) == ["w:2", "w:3", "w:4", "w:5"])
-        #expect(console.map(\.plainText) == ["Before.", "[ACP session_message]", "[ACP session_message_chunk] FIRST", "After."])
+        let records = TranscriptEntry.entries(from: messages)
+        #expect(records.map(\.id) == ["w:2", "w:3", "w:4", "w:5"])
+        #expect(records.map(\.plainText) == ["Before.", "[ACP session_message]", "[ACP session_message_chunk] FIRST", "After."])
     }
 
     // MARK: The store

@@ -1,8 +1,8 @@
 import SwiftUI
 
 // ATOMIC LEVEL: Organism.
-// The Pretty console for a worker bound to a provider (ACP) session, on every surface that shows
-// one: the focused worker, a wall tile, the coordinator and the PiP. It reads only the structured
+// The console of a worker bound to a provider (ACP) session, on every surface that shows one:
+// the focused worker, a wall tile, the coordinator and the PiP. It reads only the structured
 // transcript the workspace projection already holds for that worker: there is no new storage, no
 // service call and no fallback to the worker's PTY output. CopilotKit has no SwiftUI SDK, so the
 // CopilotKit reference console (poc/agui-console) guides the parts and native SwiftUI controls
@@ -13,11 +13,11 @@ import SwiftUI
 //              PrettyRunStatus              what the run is doing, from the worker state and transcript
 //              PrettyACPMetrics             inset, type and status height for a density
 //   Molecules  PrettyRunStatusBar           harness chip, lamp and word, counts as a sentence, session
-//              PrettyEmptyConversation      no ACP events yet, said plainly
+//              PrettyEmptyConversation      a console with nothing to show yet, said plainly
 //              PrettyRequestForm            the pending request answered by ID, as a bordered block
 //              PrettyFormButtonStyle        the form's and the message box's buttons
-//   Organism   PrettyACPConsole             = PrettyRunStatusBar + PrettyConsoleView (with its
-//                                             inline PrettyLiveLine) + PrettyRequestForm
+//   Organism   PrettyACPConsole             = PrettyRunStatusBar + ConsoleHost (the registered view,
+//                                             with its inline live line) + PrettyRequestForm
 //
 // Densities: `.regular` for the focused worker and coordinator, `.compact` for a wall tile,
 // `.pip` for the attention stack. Only a surface that owns a request's reply passes `reply`, so a
@@ -25,13 +25,13 @@ import SwiftUI
 // Activity lines take their actions from the same parent (`ActivityStoryContext`): Reply or
 // Review approval focuses this surface's one form; Open request uses the tile's or coordinator's
 // existing route. The PiP anchors its request's story from the whole transcript.
-// A console without a session, and Terminal and Console modes, keep `ConsoleScrollback`.
+// A console without a session places `ConsoleHost` itself, with the worker's unstructured output.
 
 enum PrettyACPScope {
-    /// True for a console in Pretty mode whose worker the service has bound to a provider
-    /// session. Every other console keeps `ConsoleScrollback`.
-    static func applies(mode: ConsoleDisplayMode, session: NativeSession?) -> Bool {
-        guard mode == .pretty, let session else { return false }
+    /// True for a console whose worker the service has bound to a provider session. Every other
+    /// console places `ConsoleHost` itself.
+    static func applies(session: NativeSession?) -> Bool {
+        guard let session else { return false }
         return !session.sessionID.isEmpty
     }
 }
@@ -216,7 +216,6 @@ struct PrettyACPMetrics {
 }
 
 struct PrettyACPConsole: View {
-    @Environment(ToolDetailStore.self) private var details: ToolDetailStore?
     let consoleID: String
     let name: String
     let client: AgentClient
@@ -294,27 +293,18 @@ struct PrettyACPConsole: View {
     private func conversation(status: PrettyRunStatus, metrics: PrettyACPMetrics) -> some View {
         // Structured ACP entries only. `rawOutput` is empty on purpose: PTY text is never
         // shown here as if it were the conversation.
-        // A form reply from before the worker's first event is a line of its own. The PiP's
-        // window is not the worker's whole transcript, so it draws none from an empty one.
-        let repliedBeforeFirstEvent = entries.isEmpty && !showsRecent
-            && PrettyFormOutcome.hasReplyBeforeFirstEvent(Array((details?.summaries(worker: consoleID) ?? [:]).values))
-        if repliedBeforeFirstEvent || PrettyContent.isPresentable(entries: entries, rawOutput: "") {
-            PrettyConsoleView(consoleID: consoleID, entries: entries, rawOutput: "",
-                              density: density, horizontalInset: metrics.inset,
-                              // The held call by its exact ID, and who approves it when that is
-                              // not the developer. The PiP also cuts its current turn to the recent view.
-                              awaitingToolID: awaitingToolID(status), approvalOwner: waitingOwner,
-                              exactApprovalToolID: exactApprovalToolID,
-                              stories: stories, anchor: anchor, showsRecent: showsRecent,
-                              live: PrettyLive(state: state, workerName: name, reportsProgress: reportsProgress,
-                                               reportedPhase: reportedPhase, turnIsRunning: turnIsRunning),
-                              reportsAsCoordinator: isCoordinator, background: background)
-        } else {
-            PrettyEmptyConversation(status: status, workerName: name, hasEntries: !entries.isEmpty,
-                                    density: density, inset: metrics.inset)
-                // The conversation view reads the stored details; with none drawn, read them here.
-                .task(id: consoleID) { await details?.refresh(worker: consoleID) }
-        }
+        ConsoleHost(ConsoleViewInput(
+            consoleID: consoleID, name: name, entries: entries, density: density, horizontalInset: metrics.inset,
+            // The held call by its exact ID, and who approves it when that is not the developer.
+            // The PiP also cuts its current turn to the recent view.
+            awaitingToolID: awaitingToolID(status), approvalOwner: waitingOwner,
+            exactApprovalToolID: exactApprovalToolID, stories: stories, anchor: anchor, showsRecent: showsRecent,
+            live: PrettyLive(state: state, workerName: name, reportsProgress: reportsProgress,
+                             reportedPhase: reportedPhase, turnIsRunning: turnIsRunning),
+            reportsAsCoordinator: isCoordinator, background: background,
+            waiting: ConsoleEmptyStatement(
+                title: "No ACP events yet",
+                detail: "\(name)'s session has not sent a message or tool call. Status: \(status.word.lowercased()).")))
     }
 
     private func awaitingToolID(_ status: PrettyRunStatus) -> String? {
@@ -434,40 +424,42 @@ struct PrettyRunStatusBar: View {
     }
 }
 
+/// A console with nothing to show: one quiet statement, and on a wall tile the worker's task
+/// beneath it. Nothing here can be acted on, so it is not a button and takes no focus.
 struct PrettyEmptyConversation: View {
-    let status: PrettyRunStatus
-    let workerName: String
-    /// The session sent entries, and none of them has readable content.
-    let hasEntries: Bool
+    let statement: ConsoleEmptyStatement
     var density: PrettyDensity = .regular
     var inset: CGFloat = 21
-
-    private var title: String { hasEntries ? "Nothing readable yet" : "No ACP events yet" }
-    private var detail: String {
-        hasEntries
-            ? "\(workerName)'s session has sent only empty records. Inspect the source to see them."
-            : "\(workerName)'s session has not sent a message or tool call. Status: \(status.word.lowercased())."
-    }
 
     var body: some View {
         if density == .regular {
             ContentUnavailableView {
-                Label(title, systemImage: "text.bubble")
+                Label(statement.title, systemImage: "text.bubble")
             } description: {
-                Text(detail)
+                Text(statement.detail)
             }
             .foregroundStyle(.inkSecondary)
         } else {
             // A tile or the PiP has room for one quiet line; the full statement is its help tag.
-            Label(title, systemImage: "text.bubble")
-                .font(.system(size: density == .pip ? 10.5 : 11.5))
-                .foregroundStyle(.inkSecondary)
-                .lineLimit(1)
-                .padding(.horizontal, inset).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .help(detail)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(title). \(detail)")
+            VStack(alignment: .leading, spacing: 5) {
+                Label(statement.title, systemImage: "text.bubble")
+                    .font(.system(size: density == .pip ? 10.5 : 11.5))
+                    .foregroundStyle(.inkSecondary)
+                    .lineLimit(1)
+                if let task = statement.task {
+                    Text(verbatim: task)
+                        .font(.system(size: density == .pip ? 10.5 : 11.5))
+                        .foregroundStyle(.inkTermDim)
+                        .lineSpacing(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, inset).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .help(statement.detail)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(statement.title). \(statement.detail)"
+                                + (statement.task.map { " Task: \($0)" } ?? ""))
         }
     }
 }

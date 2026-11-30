@@ -20,11 +20,9 @@
 # an item can move its system plugin's struct out of ShellSystemPlugins.swift
 # into a feature file.
 
-[5.2] Agents and Projects, app half: 151 entries in 13 files
+[5.2] Agents and Projects, app half: 140 entries in 13 files
 Sources/AgentCommander/AgentCommander.swift
-    ConsoleModeStore
-    NativeTerminalLedger
-    NativeTerminalScene
+    ConsoleDisclosureStore
 Sources/AgentCommander/CockpitModel.swift
     AGUIStreamError
     CommanderLink
@@ -59,8 +57,7 @@ Sources/AgentCommander/CockpitView.swift
     CockpitModel.providerSessionIntents
     CockpitModel.toolLocationIntents
     CommanderLink
-    ConsoleModeStore
-    ConsoleModeToolbarItem
+    ConsoleDisclosureStore
     ConsoleSourceAccess
     ConsoleSourceIntents
     FollowUpContextAccess
@@ -70,7 +67,6 @@ Sources/AgentCommander/CockpitView.swift
     GroupZoomFrame
     GroupZoomLevel
     GroupZoomPlan
-    NativeTerminalLedger
     NewRunDraft
     NewRunProject
     NewRunView
@@ -137,26 +133,19 @@ Sources/AgentCommander/Molecules.swift
     FollowUpContextItem
     FollowUpContextKind
     FollowUpContextMenu
-    PrettyDensity
-    TranscriptEntry.displayed
 Sources/AgentCommander/Organisms.swift
     ActivityStoryContext
     ClaudeProgressDisplay
     ClaudeProgressStatus
     ConsoleAssignment
-    ConsoleModeStore
-    ConsoleModeTitlebarControl
-    ConsoleScrollback
+    ConsoleHost
     ConsoleSourceAccess
+    ConsoleTitlebarMenu
     CoordinatorAssignmentButton
     FollowUpContextAccess
     FollowUpReceiptStatus
     InterruptReceiptStatement
     InterruptReceiptStatus
-    NativeTerminalRegion
-    NativeTerminalScene
-    NativeTerminalTarget
-    NativeTerminalTranscriptOnly
     PrettyACPConsole
     PrettyACPScope
     PrettyComposer

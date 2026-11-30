@@ -29,7 +29,7 @@ private func items(_ entries: [TranscriptEntry], _ records: [ToolDetailSummary])
     var facts = ActivityFacts(summaries: store.summaries(worker: "w"))
     facts.summary = { store.summary(worker: "w", key: $0) }
     facts.record = { store.record(worker: "w", key: $0) }
-    let built = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty)), facts: facts)
+    let built = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries)), facts: facts)
     let ended = PrettyRecordPlacement.withTurnEnds(built, summaries: records, worker: "w", summary: facts.summary)
     return PrettyRecordPlacement.withFormOutcomes(ended, summaries: records, worker: "w", summary: facts.summary)
 }
