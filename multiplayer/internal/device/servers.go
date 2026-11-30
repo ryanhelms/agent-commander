@@ -828,6 +828,14 @@ func (m *Manager) Handler() http.Handler {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		a.Handler().ServeHTTP(w, r)
 	})
+	mux.HandleFunc("POST /chat/{verb}", func(w http.ResponseWriter, r *http.Request) {
+		a, err := m.coordinatorAgent(r.Header.Get("X-Commander-Server"), r.PathValue("verb") != "wait")
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
+		a.Handler().ServeHTTP(w, r)
+	})
 	mux.HandleFunc("POST /coordinator/{verb}", func(w http.ResponseWriter, r *http.Request) {
 		a, e := m.coordinatorAgent(r.Header.Get("X-Commander-Server"), r.PathValue("verb") != "inbox")
 		if e != nil {

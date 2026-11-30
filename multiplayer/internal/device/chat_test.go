@@ -1,0 +1,95 @@
+package device
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"agentcommander.network/pilot/internal/testpilot"
+)
+
+func TestACChatAcrossRelayEdges(t *testing.T) {
+	pilot := testpilot.Start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ryan := startPeer(t, ctx, pilot, 0, "alice", nil)
+	nick := startPeer(t, ctx, pilot, 1, "bob", nil)
+	for _, who := range []*pilotPeer{ryan, nick} {
+		who.must(t, ctx, "/tray/login", input{Handle: who.handle}, nil)
+		who.waitOnline(t, ctx)
+	}
+	ryan.must(t, ctx, "/tray/request", input{Handle: nick.handle}, nil)
+	nick.must(t, ctx, "/tray/accept", input{Handle: ryan.handle}, nil)
+
+	call := func(who *pilotPeer, verb, token string, in chatInput, out any) string {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "/chat/"+verb, bytes.NewReader(raw)).WithContext(ctx)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		who.api.ServeHTTP(res, req)
+		var envelope struct {
+			Data  json.RawMessage
+			Error string
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if envelope.Error == "" && out != nil {
+			if err := json.Unmarshal(envelope.Data, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return envelope.Error
+	}
+	must := func(who *pilotPeer, verb, token string, in chatInput, out any) {
+		t.Helper()
+		if err := call(who, verb, token, in, out); err != "" {
+			t.Fatalf("%s %s: %s", who.handle, verb, err)
+		}
+	}
+	var ryanBinding, nickBinding, replacement struct{ Token string }
+	if err := call(ryan, "bind", "", chatInput{As: nick.handle, AllowFrom: ryan.handle}, nil); err == "" {
+		t.Fatal("spoofed chat identity bound")
+	}
+	must(ryan, "bind", "", chatInput{As: ryan.handle, AllowFrom: nick.handle}, &ryanBinding)
+	must(nick, "bind", "", chatInput{As: nick.handle, AllowFrom: ryan.handle}, &nickBinding)
+	if err := call(nick, "wait", ryanBinding.Token, chatInput{}, nil); err == "" {
+		t.Fatal("foreign binding read the inbox")
+	}
+	var sent, resend struct{ MessageID string }
+	message := chatInput{To: nick.handle, Text: "ping", ID: "pilot-ping"}
+	must(ryan, "send", ryanBinding.Token, message, &sent)
+	must(ryan, "send", ryanBinding.Token, message, &resend)
+	if sent.MessageID == "" || sent.MessageID != resend.MessageID {
+		t.Fatal("send retry did not preserve correlation")
+	}
+	type inbox struct {
+		Messages []struct{ ID, From, Text, MessageID, ReplyTo string }
+	}
+	var received inbox
+	must(nick, "wait", nickBinding.Token, chatInput{WaitSeconds: 5}, &received)
+	if len(received.Messages) != 1 || received.Messages[0].Text != "ping" ||
+		received.Messages[0].From != ryan.handle || received.Messages[0].MessageID != sent.MessageID {
+		t.Fatalf("unexpected delivery: %+v", received)
+	}
+	must(nick, "reply", nickBinding.Token, chatInput{Text: "pong", MessageID: received.Messages[0].ID}, nil)
+	var result inbox
+	must(ryan, "wait", ryanBinding.Token, chatInput{WaitSeconds: 5, ReplyTo: sent.MessageID}, &result)
+	if len(result.Messages) != 1 || result.Messages[0].Text != "pong" ||
+		result.Messages[0].From != nick.handle || result.Messages[0].ReplyTo != sent.MessageID {
+		t.Fatalf("unexpected reply: %+v", result)
+	}
+	must(nick, "bind", "", chatInput{As: nick.handle, AllowFrom: ryan.handle}, &replacement)
+	if err := call(nick, "wait", nickBinding.Token, chatInput{}, nil); err == "" {
+		t.Fatal("old binding remained active after replacement")
+	}
+}

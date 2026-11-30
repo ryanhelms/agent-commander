@@ -21,6 +21,8 @@ type coordinatorNote struct {
 	Resource   string    `json:"resource"`
 	ReceivedAt time.Time `json:"receivedAt"`
 	Text       string    `json:"text"`
+	MessageID  string    `json:"messageId,omitempty"`
+	ReplyTo    string    `json:"replyTo,omitempty"`
 }
 
 type coordinatorMailbox struct {
@@ -258,7 +260,19 @@ func coordinatorMessage(ctx context.Context, cfg Config, r Resource, req Request
 	if !validCoordinatorInbox(r) {
 		return nil, ErrDenied
 	}
-	path := mailboxPath(cfg, r)
+	return appendMailboxNote(ctx, mailboxPath(cfg, r), coordinatorNote{ID: id, Peer: req.Peer, Resource: r.ID, Text: in.Text}, recoverOnly, func() error {
+		ended, err := CoordinatorInboxEnded(ctx, cfg.CommanderSocket, r)
+		if err != nil {
+			return err
+		}
+		if ended {
+			return ErrCoordinatorInboxEnded
+		}
+		return nil
+	})
+}
+
+func appendMailboxNote(ctx context.Context, path string, note coordinatorNote, recoverOnly bool, check func() error) (json.RawMessage, error) {
 	dir := filepath.Dir(path)
 	if e := privateDir(dir); e != nil {
 		return nil, ErrUnavailable
@@ -278,29 +292,28 @@ func coordinatorMessage(ctx context.Context, cfg Config, r Resource, req Request
 	if e != nil {
 		return nil, e
 	}
-	for _, note := range box.Messages {
-		if note.ID == id {
-			return answer(map[string]string{"status": "completed", "messageId": id})
+	for _, existing := range box.Messages {
+		if existing.ID == note.ID {
+			return answer(map[string]string{"status": "completed", "messageId": note.ID})
 		}
 	}
 	if recoverOnly {
 		return nil, ErrUncertain
 	}
-	ended, e := CoordinatorInboxEnded(ctx, cfg.CommanderSocket, r)
-	if e != nil {
-		return nil, e
-	}
-	if ended {
-		return nil, ErrCoordinatorInboxEnded
+	if check != nil {
+		if err := check(); err != nil {
+			return nil, err
+		}
 	}
 	if len(box.Messages) == 32 {
 		box.Messages = box.Messages[1:]
 		box.Truncated = true
 	}
-	box.Messages = append(box.Messages, coordinatorNote{ID: id, Peer: req.Peer, Resource: r.ID, ReceivedAt: time.Now().UTC(), Text: in.Text})
+	note.ReceivedAt = time.Now().UTC()
+	box.Messages = append(box.Messages, note)
 	if e = save(path, box); e != nil {
 		return nil, ErrUncertain
 	}
 	coordinatorInboxWakes.publish(path)
-	return answer(map[string]string{"status": "completed", "messageId": id})
+	return answer(map[string]string{"status": "completed", "messageId": note.ID})
 }

@@ -73,6 +73,8 @@ type Agent struct {
 	mu          sync.Mutex
 	authMu      sync.Mutex
 	edit        sync.Mutex
+	chatMu      sync.Mutex
+	chat        chatBinding
 	grantReadMu sync.Mutex
 	receiptMu   sync.Mutex
 	// submissionMu protects the registry, never the work performed under a gate.

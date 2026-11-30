@@ -107,7 +107,7 @@ func (u *turnTokens) count() *int {
 // Workers accept supervised turns, coordinators receive addressed inbox messages.
 func PrepareLocalResource(ctx context.Context, socket string, resource Resource) (Resource, error) {
 	r, e := PrepareResource(ctx, resource)
-	if e != nil || r.Kind != "agent" {
+	if e != nil || r.Kind != "agent" || r.Chat {
 		return r, e
 	}
 	client, e := commanderClient(socket)
