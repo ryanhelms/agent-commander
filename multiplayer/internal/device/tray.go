@@ -617,9 +617,17 @@ func (a *Agent) publishResource(ctx context.Context, s identity.Session, in inpu
 			return nil, errors.New("unknown local resource")
 		}
 		r = resources[i]
-		if in.Target != "" && in.Target != r.Target || in.Kind != "" && in.Kind != r.Kind ||
-			in.Workspace != "" && in.Workspace != r.Workspace {
+		if in.Kind != "" && in.Kind != r.Kind || in.Workspace != "" && in.Workspace != r.Workspace {
 			return nil, errors.New("resource id is already mapped to a different target")
+		}
+		if in.Target != "" && in.Target != r.Target {
+			if r.Workspace == "" {
+				return nil, errors.New("resource id is already mapped to a different target")
+			}
+			var err error
+			if r, err = actions.ReanchorWorkspaceResource(ctx, a.cfg.CommanderSocket, r, in.Target); err != nil {
+				return nil, err
+			}
 		}
 		if in.Name != "" {
 			r.Name = in.Name

@@ -782,7 +782,7 @@ func Runner(jobPath string) error {
 			return err
 		}
 		s.close()
-		if ctx.Err() == nil && j.Worker.Role != "worker" && j.Worker.Reattach == nil {
+		if ctx.Err() == nil && !managesACPTurns(j) {
 			return state("completed", "")
 		}
 		return nil

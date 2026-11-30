@@ -315,7 +315,9 @@ func (s *service) workerControlReady(req *http.Request, actor string) (outcome, 
 	if err != nil {
 		return outcome{}, err
 	}
-	if r.Status != "running" || (w.Role != "worker" && (w.ID != r.CoordinatorID || (w.Control == nil && r.WorkspaceHandoffDestination == ""))) {
+	coordinatorCanRegister := w.ID == r.CoordinatorID &&
+		(w.Control != nil || r.WorkspaceHandoffDestination != "" || isManagedCodexCoordinator(r, w))
+	if r.Status != "running" || (w.Role != "worker" && !coordinatorCanRegister) {
 		return outcome{}, conflict("worker control cannot be registered")
 	}
 	var input struct {
@@ -473,6 +475,10 @@ func (s *service) finishWorkerTurn(req *http.Request, actor string) (outcome, er
 		}
 	} else if w.State == in.State {
 		return read(w), nil
+	} else if isManagedCodexCoordinator(r, w) && w.State == "idle" && in.State == "completed" &&
+		w.Control.ActiveTurnID == "" && w.Control.LastStopReason == in.StopReason {
+		// An acknowledged Codex turn remains idle so its coordinator can receive more work.
+		return read(w), nil
 	} else if h := s.state.WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; h != nil && h.Worker == w.ID &&
 		h.State != "accepted" && h.State != "queued" && w.State == "idle" && in.State == "completed" {
 		// A successful workspace turn stays idle so it can accept the next handoff.
@@ -509,7 +515,8 @@ func (s *service) finishWorkerTurn(req *http.Request, actor string) (outcome, er
 	w.Control.InterruptRequested = false
 	w.Control.InterruptClaimed = false
 	w.State, w.Error = in.State, in.Error
-	if w.ID == r.CoordinatorID && r.WorkspaceHandoffDestination != "" && in.State == "completed" {
+	if in.State == "completed" && w.ID == r.CoordinatorID &&
+		(r.WorkspaceHandoffDestination != "" || isManagedCodexCoordinator(r, w)) {
 		w.State = "idle"
 	}
 	if message != nil && message.WorkspaceHandoffID != "" {
@@ -526,6 +533,11 @@ func (s *service) finishWorkerTurn(req *http.Request, actor string) (outcome, er
 	}
 	r.refreshOutcome()
 	return changed(w), nil
+}
+
+func isManagedCodexCoordinator(r *Run, w *Worker) bool {
+	return w.ID == r.CoordinatorID && w.Role == "coordinator" && w.Host == "localhost" &&
+		w.NativeSession != nil && strings.EqualFold(w.Client, "codex")
 }
 
 func (s *service) disconnectSSHWorker(r *Run, w *Worker, messageID string) (outcome, error) {
