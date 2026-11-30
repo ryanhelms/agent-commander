@@ -37,7 +37,9 @@ type Host struct {
 	// Problems lists the plugins the first read refused, such as one whose
 	// files changed since install. Their tools stay registered so existing
 	// grants still load, and every call reports them unavailable.
-	Problems  []error
+	Problems []error
+	// retiring counts the processes Retain is still stopping.
+	retiring  sync.WaitGroup
 	closeOnce sync.Once
 }
 
@@ -151,10 +153,14 @@ func (h *Host) Retain(sets ...*Set) {
 			delete(h.supervisors, key)
 		}
 	}
+	h.retiring.Add(len(stop))
 	h.mu.Unlock()
-	// Stopping waits for each process to exit; callers do not.
+	// Stopping waits for each process to exit; callers do not, Close does.
 	for _, sup := range stop {
-		go sup.close()
+		go func() {
+			defer h.retiring.Done()
+			sup.close()
+		}()
 	}
 }
 
@@ -208,6 +214,7 @@ func (h *Host) Close() {
 		for _, s := range stop {
 			s.close()
 		}
+		h.retiring.Wait()
 	})
 }
 
