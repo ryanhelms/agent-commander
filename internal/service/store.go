@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"agentcommander/internal/acpprocessor"
+	"agentcommander/internal/events"
 	"agentcommander/internal/worktrees"
 )
 
@@ -147,7 +148,7 @@ type service struct {
 	state               database
 	launcher            Launcher
 	tools               *toolBinding
-	consoleObservers    map[chan struct{}]struct{} // guarded by mu
+	events              *events.Bus // created on first use under mu
 	operationObservers  map[chan struct{}]string
 	workspace           *workspaceProjection // owner-only workspace cache, guarded by mu
 	consoleInstance     string
@@ -248,7 +249,7 @@ func (s *service) notifyConsole() {
 		s.workspace.rebuild(s.state.Runs)
 	}
 	s.notifyOperations("")
-	s.signalConsole()
+	s.publish(topicWorkspaceChanged)
 }
 
 func (s *service) notifyConsoleOutput(worker *Worker, appendedText string, appendedEvents []ConsoleEvent) {
@@ -256,15 +257,28 @@ func (s *service) notifyConsoleOutput(worker *Worker, appendedText string, appen
 		s.workspace.updateWorker(worker, appendedText, appendedEvents)
 	}
 	s.notifyOperations(worker.ID)
-	s.signalConsole()
+	s.publish(topicWorkspaceOutput)
 }
 
-func (s *service) signalConsole() {
-	for observer := range s.consoleObservers {
-		select {
-		case observer <- struct{}{}:
-		default: // An outstanding notification already covers this commit.
-		}
+// Workspace topics carry no payload: a console subscriber treats each event
+// as a wake and reads the projection's next frame.
+const (
+	topicWorkspaceChanged = "workspace.changed" // a durable commit
+	topicWorkspaceOutput  = "workspace.output"  // one worker's live output
+)
+
+// eventBus returns the service's event bus. The caller holds s.mu, and
+// always takes it before the bus's own lock.
+func (s *service) eventBus() *events.Bus {
+	if s.events == nil {
+		s.events = events.New()
+	}
+	return s.events
+}
+
+func (s *service) publish(topic string) {
+	if err := s.eventBus().Publish(events.Event{Topic: topic}); err != nil {
+		log.Printf("cannot publish %s: %v", topic, err)
 	}
 }
 

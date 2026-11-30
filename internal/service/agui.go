@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentcommander/internal/acpprocessor"
+	"agentcommander/internal/events"
 )
 
 // Commander multiplexes a workspace through AG-UI state events. Each worker
@@ -239,12 +240,14 @@ func appendToolText(out *strings.Builder, text string) {
 
 func (s *service) streamConsole(w http.ResponseWriter, r *http.Request) {
 	incremental := r.URL.Query().Get("projection") == "incremental"
-	notify := make(chan struct{}, 1)
 	s.mu.Lock()
-	if s.consoleObservers == nil {
-		s.consoleObservers = make(map[chan struct{}]struct{})
+	// One slot: wakes coalesce, and each wake drains the feed to its latest frame.
+	notify, unsubscribe, err := s.eventBus().Subscribe(events.Subscription{Pattern: "workspace.*"})
+	if err != nil {
+		s.mu.Unlock()
+		respondError(w, err)
+		return
 	}
-	s.consoleObservers[notify] = struct{}{}
 	if s.workspace == nil {
 		s.workspace = &workspaceProjection{}
 		s.workspace.rebuild(s.state.Runs)
@@ -258,8 +261,8 @@ func (s *service) streamConsole(w http.ResponseWriter, r *http.Request) {
 	initial, err := feed.snapshot(incremental, false)
 	s.mu.Unlock()
 	defer func() {
+		unsubscribe()
 		s.mu.Lock()
-		delete(s.consoleObservers, notify)
 		feed.readers--
 		if incremental {
 			feed.incrementalReaders--
