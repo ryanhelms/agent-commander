@@ -152,6 +152,23 @@ func TestSchemaOneInstalledFileMigrates(t *testing.T) {
 	if _, err := Install(context.Background(), state, packageWith(t, themeOnly, "themes/paper.json"), InstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// The older file is kept for a return to an older build.
+	backup := path + ".schema1.bak"
+	if kept, err := os.ReadFile(backup); err != nil || string(kept) != old {
+		t.Fatalf("backup = %s, %v", kept, err)
+	}
+	if info, err := os.Stat(backup); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("backup is not private: %v", err)
+	}
+	if _, err := Remove(state, "acme.paper"); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := os.ReadFile(backup); err != nil || string(kept) != old {
+		t.Fatalf("a later write changed the backup: %s, %v", kept, err)
+	}
+	if _, err := Install(context.Background(), state, packageWith(t, themeOnly, "themes/paper.json"), InstallOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	var written installedFile
 	raw, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(raw, &written) != nil || written.Schema != 2 || len(written.Plugins) != 2 {

@@ -132,7 +132,36 @@ func saveInstalled(stateDir string, records []Record) error {
 	if err != nil {
 		return err
 	}
-	return writePrivate(filepath.Join(Root(stateDir), installedName), append(raw, '\n'))
+	path := filepath.Join(Root(stateDir), installedName)
+	if err := backUpOlderInstalled(path); err != nil {
+		return fmt.Errorf("back up %s before upgrading its format: %w", installedName, err)
+	}
+	return writePrivate(path, append(raw, '\n'))
+}
+
+// backUpOlderInstalled keeps a copy of a file written in an older format, such
+// as installed.json.schema1.bak, before this build replaces it. A build that
+// reads only that format can then be restored. An existing copy is never
+// overwritten.
+func backUpOlderInstalled(path string) error {
+	raw, err := readLimited(path, maxInstalledSize)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var header struct {
+		Schema int `json:"schema"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil || header.Schema < 1 || header.Schema >= installedSchema {
+		return nil
+	}
+	backup := fmt.Sprintf("%s.schema%d.bak", path, header.Schema)
+	if _, err := os.Lstat(backup); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writePrivate(backup, raw)
 }
 
 // Contributions returns what the record contributes, by extension point: the

@@ -185,6 +185,18 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 | L.1 to L.4 | Out of this build. |
 | 7.1, 7.7 | Verify across two machines. The user authorized using a machine on their private network. Prefer a lab or idle one; install only under a user account in its own directory; do not stop or change services already running there; remove what was installed. This repository is public, so describe the machine generically, such as "a Linux lab host", never by name or address. |
 
+## Returning to an older build
+
+Only `plugins/installed.json` in the data folder changes to a format an older build refuses. This build writes it as schema 2 at the first install, removal, enable or disable. Before that write it keeps the old file as `plugins/installed.json.schema1.bak`, and never overwrites that copy.
+
+To return to a build that reads only schema 1:
+
+1. Quit the app and stop the service.
+2. In the data folder, copy `plugins/installed.json.schema1.bak` over `plugins/installed.json`. With no backup there was no older file: delete `plugins/installed.json`.
+3. Reinstall any plugin installed, upgraded or removed since the backup. The restored list does not know about newer installs, and an entry whose files are gone is refused.
+
+Other state: `tool-grants.json` keeps its format, and an older build skips a grant for a tool it does not have. The service's run state keeps its format. `app/plugin-contributions.json` is a new cache that an older build ignores.
+
 ## Order
 
 - Phase 0 first. Items 4.4 and 4.5 need only phase 0 and can start early.
