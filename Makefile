@@ -89,7 +89,7 @@ test:
 test-multiplayer-docker:
 	python3 multiplayer/deploy/rehearsal/acceptance.py
 
-# Hosted CI keeps the deadline-sensitive suites off the bulk test executor.
+# Hosted CI runs deadline-sensitive and WebKit integration suites in a separate process.
 test-native test-native-ci:
 	@set -eu; \
 	dev="$${DEVELOPER_DIR:-$$(xcode-select -p)}"; \
@@ -102,7 +102,7 @@ test-native test-native-ci:
 			-Xlinker -rpath -Xlinker "$$dev/Library/Developer/usr/lib"; \
 	fi; \
 	if [ "$@" = test-native-ci ]; then \
-		isolated_suites='AdapterUpdateFeedTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests'; \
+		isolated_suites='AdapterUpdateFeedTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests|WebPanelHostTests'; \
 		swift test "$$@" --skip "$$isolated_suites"; \
 		exec swift test "$$@" --skip-build --no-parallel --filter "$$isolated_suites"; \
 	fi; \
