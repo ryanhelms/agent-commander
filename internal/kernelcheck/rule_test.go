@@ -206,3 +206,75 @@ func TestItemsFollowFeatureSideAndClient(t *testing.T) {
 		}
 	}
 }
+
+func TestSwiftRuleCountsMembersFeatureFilesAddWithExtension(t *testing.T) {
+	sources := map[string][]byte{
+		"Sources/App/Teams.swift": []byte(`import Foundation
+
+extension ServiceClient {
+    func teamsBoard() async throws -> Data { Data() }
+    static let teamsLimit = 3
+    private func teamsSecret() {}
+    func reload() {}
+    struct TeamsRow {}
+    func roster() {}
+    func roster(id: String) {}
+}
+
+@MainActor extension CockpitModel {
+    var teamsOpen: Bool { true }
+    func shared() {}
+}
+
+private extension ServiceClient {
+    func teamsHidden() {}
+}
+
+extension ServiceClient { func teamsInline() {} }
+`),
+		"Sources/App/Client.swift": []byte(`import Foundation
+
+final class ServiceClient {
+    func reload() {}                          // a kernel member of the same name: the word is ambiguous
+    func board() async throws {
+        _ = try await teamsBoard()            // implicit self inside the extended type counts
+    }
+}
+`),
+		"Sources/App/Kernel.swift": []byte(`import Foundation
+
+// teamsInline in a comment does not count.
+func open(model: CockpitModel, client: ServiceClient) async throws {
+    _ = "\(client.teamsLimit)"               // strings and their interpolation are blanked
+    _ = model.teamsOpen                        // after a dot counts
+    _ = ServiceClient.teamsLimit               // a static member counts
+    _ = client.teamsHidden                     // a private extension's member does not count
+    _ = client.teamsSecret                     // a private member does not count
+    client.reload()                            // declared in a kernel file too, so not counted
+    _ = ServiceClient.TeamsRow()               // a nested type counts as a member
+    model.shared()                             // declared again below, so not counted
+    client.roster(id: "x")                     // overloads of one member count when called
+    _ = Holder().roster                        // without a call it may be Holder's property
+    if let r = holder.roster { _ = r }         // a brace is not a call
+}
+
+func send(teamsInline: Int) {}               // a bare word outside the type, and a label, do not count
+
+struct Holder { func shared() {}; var roster: Int? = nil }
+`),
+	}
+	owner := ownersFor(map[string]string{
+		"Sources/App/Teams.swift": "teams", "Sources/App/Client.swift": ownerKernel,
+		"Sources/App/Kernel.swift": ownerKernel,
+	})
+	want := []string{
+		"Sources/App/Client.swift ServiceClient.teamsBoard teams",
+		"Sources/App/Kernel.swift CockpitModel.teamsOpen teams",
+		"Sources/App/Kernel.swift ServiceClient.TeamsRow teams",
+		"Sources/App/Kernel.swift ServiceClient.roster teams",
+		"Sources/App/Kernel.swift ServiceClient.teamsLimit teams",
+	}
+	if got := refSet(scanSwift(sources, owner)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("refs\n got %q\nwant %q", got, want)
+	}
+}

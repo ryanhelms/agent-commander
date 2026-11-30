@@ -69,3 +69,13 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
         WHERE w.id=workspace AND NOT EXISTS (SELECT FROM mp_workspace_departures d
             WHERE d.workspace_id=w.id AND d.user_id IN (owner_user,sender_user)))
 $$;
+
+-- A workspace's plugin recommendations, in the owner's order. A row is data
+-- only: it never installs, grants or consents to anything. Only the workspace
+-- owner replaces the list; its participants read it.
+CREATE TABLE IF NOT EXISTS mp_workspace_plugins (
+    workspace_id text NOT NULL REFERENCES mp_workspaces ON DELETE CASCADE,
+    position int NOT NULL, plugin_id text NOT NULL, repository text NOT NULL,
+    name text NOT NULL, description text NOT NULL DEFAULT '', key_fingerprint text NOT NULL DEFAULT '',
+    PRIMARY KEY (workspace_id,position), UNIQUE (workspace_id,plugin_id)
+);

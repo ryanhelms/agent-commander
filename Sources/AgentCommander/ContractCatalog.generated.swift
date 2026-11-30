@@ -144,6 +144,14 @@ enum MultiplayerVerb: String, Sendable, CaseIterable {
     case adminMembers = "admin-members"
     /// A workspace's members and their workers. Read-only.
     case workspaceCombined = "workspace-combined"
+    /// A workspace's recommended plugins (item 7.3), for any participant. The row's value is
+    /// `{"workspace": id, "plugins": [{id, repository, name, description?,
+    /// publisher_key_fingerprint?}]}`, in the owner's order. Data only: it installs and consents to
+    /// nothing. A relay without recommendations answers an error.
+    case workspacePlugins = "workspace-plugins"
+    /// Replace a workspace's recommended plugins with `plugins`, the whole list (at most 32; empty
+    /// clears it). Only the workspace's owner may. The row's value is the new list.
+    case workspacePluginsSet = "workspace-plugins-set"
     case workspaceEdit = "workspace-edit"
     case workspaceLeave = "workspace-leave"
     /// Remote (increment 6): the web view this Mac serves on the tailnet. The `remote-` verbs name no

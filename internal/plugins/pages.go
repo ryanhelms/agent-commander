@@ -67,6 +67,7 @@ var (
 	ErrPageCapability = errors.New(`the plugin does not declare capabilities.ui "page"`)
 	ErrUnknownCommand = errors.New("the rendered page names no such command")
 	ErrPageNotBound   = errors.New("the plugin's process is not bound")
+	ErrCommandArgs    = errors.New("command args must be a JSON object of at most 16 KiB")
 )
 
 // PageError is a failure the plugin caused, such as a render that does not
@@ -114,10 +115,11 @@ func (r Record) principal() Principal {
 func (p Principal) Holds(ui string) bool { return slices.Contains(p.UI, ui) }
 
 // needsProcess reports whether the host keeps a supervisor for the record:
-// it contributes tools, renders a page, serves routes, receives events,
-// answers methods, owns extension points or calls other plugins.
+// it contributes tools, renders a page, answers a web panel's commands,
+// serves routes, receives events, answers methods, owns extension points or
+// calls other plugins.
 func (r Record) needsProcess() bool {
-	return len(r.Tools) > 0 || r.servesPages() || len(r.Subscriptions()) > 0 || len(r.Hooks()) > 0 ||
+	return len(r.Tools) > 0 || r.servesPages() || r.answersPanels() || len(r.Subscriptions()) > 0 || len(r.Hooks()) > 0 ||
 		(len(r.Command) > 0 && (len(r.routes()) > 0 || len(r.Methods) > 0 || len(r.ExtensionPoints) > 0 || len(r.requires()) > 0))
 }
 
@@ -615,17 +617,23 @@ func (h *Host) PageCommand(ctx context.Context, record Record, id, command strin
 	if !slices.Contains(commands(view.Tree.Nodes), command) {
 		return nil, ErrUnknownCommand
 	}
+	return h.press(ctx, record, page, command, args)
+}
+
+// press sends one checked command for a page or panel to the plugin's
+// process and checks the result's size and shape.
+func (h *Host) press(ctx context.Context, record Record, page pluginapi.Page, command string, args json.RawMessage) (json.RawMessage, error) {
 	sup := h.pages(record)
 	if sup == nil || len(record.Command) == 0 {
 		return nil, ErrPageNotBound
 	}
 	if len(args) > h.limits.MessageBytes {
-		return nil, fmt.Errorf("command args exceed %d bytes", h.limits.MessageBytes)
+		return nil, ErrCommandArgs
 	}
 	params := pluginapi.PageCommand{Page: page.ID, Command: command}
 	if len(bytes.TrimSpace(args)) != 0 && string(bytes.TrimSpace(args)) != "null" {
 		if args = bytes.TrimSpace(args); args[0] != '{' || !json.Valid(args) {
-			return nil, errors.New("command args must be a JSON object")
+			return nil, ErrCommandArgs
 		}
 		params.Args = args
 	}

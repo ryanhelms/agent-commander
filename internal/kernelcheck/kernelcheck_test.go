@@ -16,10 +16,12 @@
 //     declared in a feature file. Locals, parameters, struct fields and
 //     composite-literal keys resolve to other objects and never count. A
 //     method is named Type.method.
+//
 //   - Go, another package: a selector pkg.Name in a kernel file counts when
 //     the module package's file that declares Name belongs to a feature. A
 //     blank import of a package with feature files counts as `import _ "path"`.
 //     Imports from outside the module are not type-checked and never count.
+//
 //   - Swift: one module, so a top-level type name is unique. Feature symbols
 //     are the top-level struct, class, enum, protocol, actor and typealias
 //     names of feature files, except private and fileprivate ones. Comments
@@ -28,11 +30,23 @@
 //     equals a feature symbol, unless a dot comes before it (a member or a
 //     nested type) or the kernel file declares that name itself at any level.
 //
+//   - Swift extensions: a member that a feature file adds with a top-level,
+//     non-private extension (a function, a property or a nested type, of a
+//     kernel type, a feature type or a framework type) is a feature symbol
+//     named Type.member, when its name is declared nowhere else in the module.
+//     A kernel file counts it after a dot, and as a bare word when the kernel
+//     file declares or extends that type (implicit self), unless the bare word
+//     is an argument label. So a client route cannot leave the allow-list by
+//     moving into extension ServiceClient in a plugin's file while a kernel
+//     file still calls it.
+//
 // Known gaps, chosen to keep false positives out: code inside a Swift string
-// interpolation \(...) is blanked with its string; members that a feature file
-// adds to a kernel type with `extension` are not feature symbols; top-level
-// Swift functions and constants are not feature symbols; a Go struct field
-// declared in a feature file is not counted on its own.
+// interpolation \(...) is blanked with its string; an extension member whose
+// name is declared more than once in the module (an overload, or the same name
+// on another type) is not counted, and neither is one in frameworkMembers,
+// whose name a framework type also declares; top-level Swift functions and
+// constants are not feature symbols; a Go struct field declared in a feature
+// file is not counted on its own.
 package kernelcheck
 
 import (
@@ -629,7 +643,197 @@ func scanSwift(sources map[string][]byte, owner func(string) string) []ref {
 			refs = append(refs, ref{p, word, feat})
 		}
 	}
+	return append(refs, scanSwiftExtensionMembers(paths, blanked, owner)...)
+}
+
+var (
+	swiftExtension  = regexp.MustCompile(`(?m)^((?:@\w+(?:\([^)\n]*\))?\s+)*)((?:(?:public|internal|private|fileprivate|package|nonisolated)\s+)*)extension\s+([A-Za-z_][\w.]*)`)
+	swiftMemberDecl = regexp.MustCompile(`\A[ \t]*((?:@\w+(?:\([^)\n]*\))?\s+)*)((?:(?:public|internal|open|final|private|fileprivate|package|nonisolated|static|class|override|mutating|nonmutating|lazy|dynamic|convenience|required|indirect)\s+)*)(func|var|let|struct|class|enum|protocol|actor|typealias)\s+([A-Za-z_]\w*)`)
+	swiftDeclName   = regexp.MustCompile(`\b(func|var|let|case|struct|class|enum|protocol|actor|typealias|associatedtype)\s+([A-Za-z_]\w*)`)
+)
+
+// frameworkMembers are extension member names that a framework type also
+// declares, so a kernel file's word may mean the framework's member:
+// JSONEncoder and JSONSerialization's sortedKeys, and CGRect's isNull.
+var frameworkMembers = map[string]bool{"sortedKeys": true, "isNull": true}
+
+// extensionMember is a member a feature file adds with a top-level extension.
+type extensionMember struct{ typ, feature, kind string }
+
+// declKind sorts a declaration keyword into what a use can tell apart: a
+// call can mean a function, a type's initializer or an enum case with a
+// payload, but not a stored value.
+func declKind(keyword string) string {
+	switch keyword {
+	case "func":
+		return "func"
+	case "var", "let":
+		return "value"
+	case "case":
+		return "case"
+	}
+	return "type"
+}
+
+// swiftExtensionMembers lists the members a file's top-level, non-private
+// extensions declare directly in their body: functions, properties and
+// nested types, not initializers, subscripts or operators. The source must
+// be blanked.
+func swiftExtensionMembers(src []byte) map[string][][2]string {
+	out := map[string][][2]string{} // member name to the extended type and kind
+	for _, m := range swiftExtension.FindAllSubmatchIndex(src, -1) {
+		if strings.Contains(string(src[m[4]:m[5]]), "private") {
+			continue
+		}
+		typ := string(src[m[6]:m[7]])
+		open := strings.IndexByte(string(src[m[1]:]), '{')
+		if open < 0 {
+			continue
+		}
+		depth := 0
+		lineStart := true
+		for i := m[1] + open; i < len(src); i++ {
+			switch c := src[i]; c {
+			case '{':
+				depth++
+				lineStart = depth == 1
+				continue
+			case '}':
+				depth--
+				if depth == 0 {
+					i = len(src)
+				}
+				continue
+			case '\n', ';':
+				lineStart = depth == 1
+				continue
+			}
+			if !lineStart {
+				continue
+			}
+			// The first byte of a statement directly in the body.
+			lineStart = false
+			d := swiftMemberDecl.FindSubmatchIndex(src[i:])
+			if d == nil || strings.Contains(string(src[i+d[4]:i+d[5]]), "private") {
+				continue
+			}
+			name := string(src[i+d[8] : i+d[9]])
+			out[name] = append(out[name], [2]string{typ, declKind(string(src[i+d[6] : i+d[7]]))})
+		}
+	}
+	return out
+}
+
+// scanSwiftExtensionMembers finds kernel files that use a member a feature
+// file adds to a type with extension, such as a service client route moved
+// into extension ServiceClient in a plugin's file. A use counts only when
+// every declaration its word can mean is a member that one type gains in one
+// feature: a word followed by a call's ( can mean a function, a type or
+// an enum case, and any other word can mean any declaration of that name.
+// So overloads of one member count, and a function that shares its name with
+// a property elsewhere counts where it is called. A kernel file counts a use
+// after a dot (a call on a value, a static member or an implicit member
+// expression), and also as a bare word, which an implicit self can reach,
+// when the kernel file declares or extends the extended type; a bare word
+// followed by a colon is an argument label and does not count. The symbol is
+// Type.member.
+func scanSwiftExtensionMembers(paths []string, blanked map[string][]byte, owner func(string) string) []ref {
+	declared := map[string]map[string]int{} // name to kind to declarations
+	members := map[string][]extensionMember{}
+	for _, p := range paths {
+		for _, m := range swiftDeclName.FindAllSubmatch(blanked[p], -1) {
+			name := string(m[2])
+			if declared[name] == nil {
+				declared[name] = map[string]int{}
+			}
+			declared[name][declKind(string(m[1]))]++
+		}
+		feat := owner(p)
+		if !features[feat] {
+			continue
+		}
+		for name, found := range swiftExtensionMembers(blanked[p]) {
+			for _, f := range found {
+				members[name] = append(members[name], extensionMember{f[0], feat, f[1]})
+			}
+		}
+	}
+	// resolve returns the one member a use of name can mean, if there is one.
+	resolve := func(name string, call bool) (extensionMember, bool) {
+		if frameworkMembers[name] || len(members[name]) == 0 {
+			return extensionMember{}, false
+		}
+		total := 0
+		for kind, n := range declared[name] {
+			if !call || kind != "value" {
+				total += n
+			}
+		}
+		var found []extensionMember
+		for _, m := range members[name] {
+			if !call || m.kind != "value" {
+				found = append(found, m)
+			}
+		}
+		if len(found) == 0 || len(found) != total {
+			return extensionMember{}, false
+		}
+		for _, m := range found[1:] {
+			if m.typ != found[0].typ || m.feature != found[0].feature {
+				return extensionMember{}, false
+			}
+		}
+		return found[0], true
+	}
+	var refs []ref
+	for _, p := range paths {
+		if owner(p) != ownerKernel {
+			continue
+		}
+		src := blanked[p]
+		hosts := map[string]bool{}
+		for _, m := range swiftExtension.FindAllSubmatch(src, -1) {
+			hosts[string(m[3])] = true
+		}
+		for _, m := range swiftAnyType.FindAllSubmatch(src, -1) {
+			hosts[string(m[1])] = true
+		}
+		seen := map[string]bool{}
+		for _, loc := range swiftWord.FindAllIndex(src, -1) {
+			word := strings.Trim(string(src[loc[0]:loc[1]]), "`")
+			if len(members[word]) == 0 {
+				continue
+			}
+			member, ok := resolve(word, beforeCall(src, loc[1]))
+			symbol := member.typ + "." + word
+			if !ok || seen[symbol] {
+				continue
+			}
+			if !afterDot(src, loc[0]) && (!hosts[member.typ] || beforeColon(src, loc[1])) {
+				continue
+			}
+			seen[symbol] = true
+			refs = append(refs, ref{p, symbol, member.feature})
+		}
+	}
 	return refs
+}
+
+// beforeCall reports whether ( follows the word ending at i, ignoring
+// spaces: a call or an initializer. A brace is not read as a trailing
+// closure, since it also opens an if or guard body after a value.
+func beforeCall(src []byte, i int) bool {
+	for ; i < len(src) && (src[i] == ' ' || src[i] == '\t'); i++ {
+	}
+	return i < len(src) && src[i] == '('
+}
+
+// beforeColon reports whether a single colon follows the word ending at i,
+// ignoring spaces: an argument label or a declaration's type.
+func beforeColon(src []byte, i int) bool {
+	for ; i < len(src) && (src[i] == ' ' || src[i] == '\t'); i++ {
+	}
+	return i < len(src) && src[i] == ':' && (i+1 >= len(src) || src[i+1] != ':')
 }
 
 // afterDot reports whether the word at i follows a dot, ignoring white space.
@@ -666,9 +870,9 @@ const allowHeader = `# Kernel check allow-list (plugin platform, item 5.17).
 #
 # which rewrites this file without the stale entries and never adds one.
 #
-# When an item moves its system plugin's struct out of ShellSystemPlugins.swift,
-# move SystemPlugins.all into a file of its own, marked root in owners.txt, in
-# the same change. Otherwise the list names a feature and the check fails.
+# SystemPlugins.all is in SystemPluginList.swift, marked root in owners.txt, so
+# an item can move its system plugin's struct out of ShellSystemPlugins.swift
+# into a feature file.
 `
 
 type allowEntry struct {

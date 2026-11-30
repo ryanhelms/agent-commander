@@ -93,7 +93,7 @@ The messages share the plugin's stdio connection with MCP. The host advertises `
 | `agentcommander/page/changed` | plugin to host | notification | `page-request` | — |
 
 - **Principal.** The pipe is the plugin's identity; it holds no credential. A call from the plugin acts as the plugin, limited to what its manifest declared. A method that does not exist is refused with `-32601`, a notification sent as a request with `-32600`, and a method whose capability the plugin lacks with `-32003`. Each refusal is logged.
-- **Commands.** The host sends only a command the rendered tree names: an action's, a control's, a submit's or a node's `command`. Args are at most 16 KiB.
+- **Commands.** The host sends only a command the rendered tree names: an action's, a control's, a submit's or a node's `command`. Args are at most 16 KiB. A web panel has no tree: it may send only a `contributes.commands` entry of its own plugin that has no `opens`, as `agentcommander/page/command` with the panel's ID as `page`.
 - **Data.** A `page/data` value replaces the source's value. The host keeps the last value of each source for the app.
 - **Budget.** An update is dropped when its params exceed 64 KiB, when its source has no token left (10 a second, bursts of 20, per source), when no page declares the source, or when the value is not valid `page-data`. Each drop is counted in the source's `dropped` and written to the service log, at most one line per source a second, with a count of the lines held back.
 - **Limits.** A render result or static tree is at most 256 KiB and 256 nodes; an aside holds no aside. Render and command each have five seconds. A process restart clears the data and raises the page's `revision`.

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"agentcommander/internal/plugins"
@@ -18,6 +20,49 @@ func (p *pluginRoutes) registerPages(mux *routeMux) {
 	mux.handle("GET /v1/plugins/{id}/pages/{page}", ownerOnly, p.reportErrors(p.page))
 	mux.handle("GET /v1/plugins/{id}/pages/{page}/events", ownerOnly, p.reportErrors(p.streamPage))
 	mux.handle("POST /v1/plugins/{id}/pages/{page}/commands", ownerOnly, p.reportErrors(p.pageCommand))
+	mux.handle("GET /v1/plugins/{id}/pages/{page}/files/{path...}", ownerOnly, p.reportErrors(p.panelFile))
+}
+
+// maxPanelFilePath bounds the escaped path after .../files/.
+const maxPanelFilePath = 1 << 10
+
+// panelFile serves one file of a web panel's package as raw bytes. Every
+// failure to find a servable file is 404.
+func (p *pluginRoutes) panelFile(w http.ResponseWriter, r *http.Request) error {
+	record, host, err := p.boundPage(r)
+	if err != nil {
+		return err
+	}
+	// A path that does not split cleanly reaches PanelFile empty, which
+	// refuses it after the plugin and panel checks.
+	data, err := host.PanelFile(record, r.PathValue("page"), panelFileSegments(r))
+	if err != nil {
+		return pageError(err)
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+	return nil
+}
+
+// panelFileSegments splits the escaped path after
+// /v1/plugins/{id}/pages/{page}/files/ into unescaped segments, read from
+// the escaped path so an escaped slash or dot segment is seen as sent.
+func panelFileSegments(r *http.Request) []string {
+	parts := strings.SplitN(r.URL.EscapedPath(), "/", 8)
+	if len(parts) != 8 || parts[6] != "files" || parts[7] == "" || len(parts[7]) > maxPanelFilePath {
+		return nil
+	}
+	segments := strings.Split(parts[7], "/")
+	for i, escaped := range segments {
+		segment, err := url.PathUnescape(escaped)
+		if err != nil || segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, "/\\\x00") {
+			return nil
+		}
+		segments[i] = segment
+	}
+	return segments
 }
 
 // boundPage finds the enabled plugin the service bound, and refuses one
@@ -46,11 +91,13 @@ func (p *pluginRoutes) boundPage(r *http.Request) (plugins.Record, *plugins.Host
 func pageError(err error) error {
 	var plugin plugins.PageError
 	switch {
-	case errors.Is(err, plugins.ErrNoPage):
+	case errors.Is(err, plugins.ErrNoPage), errors.Is(err, plugins.ErrNoPanel):
 		return missing("page")
-	case errors.Is(err, plugins.ErrPageCapability), errors.Is(err, plugins.ErrPageNotBound):
+	case errors.Is(err, plugins.ErrNoPanelFile):
+		return missing("file")
+	case errors.Is(err, plugins.ErrPageCapability), errors.Is(err, plugins.ErrPanelCapability), errors.Is(err, plugins.ErrPageNotBound):
 		return conflict(err.Error())
-	case errors.Is(err, plugins.ErrUnknownCommand):
+	case errors.Is(err, plugins.ErrUnknownCommand), errors.Is(err, plugins.ErrPanelCommand), errors.Is(err, plugins.ErrCommandArgs):
 		return bad(err.Error())
 	case errors.As(err, &plugin):
 		return &apiError{http.StatusBadGateway, plugin.Error()}
@@ -88,7 +135,13 @@ func (p *pluginRoutes) pageCommand(w http.ResponseWriter, r *http.Request) error
 	if body.Command == "" {
 		return bad(`a command needs {"command": string, "args"?: object}`)
 	}
-	result, err := host.PageCommand(r.Context(), record, r.PathValue("page"), body.Command, body.Args)
+	press := host.PageCommand
+	if record.IsPanel(r.PathValue("page")) {
+		// A web panel has no tree; it may send only the commands its own
+		// plugin declares to be sent to it.
+		press = host.PanelCommand
+	}
+	result, err := press(r.Context(), record, r.PathValue("page"), body.Command, body.Args)
 	if err != nil {
 		return pageError(err)
 	}

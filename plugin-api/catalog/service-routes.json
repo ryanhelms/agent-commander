@@ -2130,8 +2130,27 @@
           "required": [
             "result"
           ],
-          "description": "result is the plugin's answer to agentcommander/page/command. 400 when the rendered tree names no such command or args is not an object; otherwise the page statuses."
+          "description": "result is the plugin's answer to agentcommander/page/command. 400 when the command is not one the page may send or args is not an object; otherwise the page statuses. A declarative page may send a command its rendered tree names. A web panel (kind panel) has no tree: it may send only a contributes.commands entry of its own plugin that has no opens, and its plugin must hold the person's consent to capabilities.ui \"panel\". The device routes never send a panel's command."
         }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/pages/{page}/files/{path...}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "opaque": "One file of a web panel's package, as raw bytes (application/octet-stream). page is a pages entry of kind panel, and the plugin holds the person's consent to capabilities.ui \"panel\". path is package-relative, read segment by segment from the escaped path: an empty, dot or dot-dot segment, or one with an escaped slash, is refused. Only a regular file of at most 4 MiB inside the installed version's directory is served; a link out of it is not followed. 404 for anything else; a refused or unbound plugin has the page statuses."
       }
     },
     {

@@ -434,6 +434,20 @@
       "read_only": true
     },
     {
+      "verb": "workspace-plugins",
+      "case": "workspacePlugins",
+      "doc": "A workspace's recommended plugins (item 7.3), for any participant. The row's value is `{\"workspace\": id, \"plugins\": [{id, repository, name, description?, publisher_key_fingerprint?}]}`, in the owner's order. Data only: it installs and consents to nothing. A relay without recommendations answers an error.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "workspace-plugins-set",
+      "case": "workspacePluginsSet",
+      "doc": "Replace a workspace's recommended plugins with `plugins`, the whole list (at most 32; empty clears it). Only the workspace's owner may. The row's value is the new list.",
+      "app": true,
+      "read_only": false
+    },
+    {
       "verb": "workspace-edit",
       "case": "workspaceEdit",
       "app": true,

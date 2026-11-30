@@ -20,7 +20,7 @@
 # an item can move its system plugin's struct out of ShellSystemPlugins.swift
 # into a feature file.
 
-[5.2] Agents and Projects, app half: 129 entries in 13 files
+[5.2] Agents and Projects, app half: 151 entries in 13 files
 Sources/AgentCommander/AgentCommander.swift
     ConsoleModeStore
     NativeTerminalLedger
@@ -38,14 +38,26 @@ Sources/AgentCommander/CockpitModel.swift
     PromptAttachmentModel
     ProviderSessionModel
     ReplyAttachmentStore
+    Run.inputOwner
+    Run.inputRoute
+    ServiceClient.projects
+    ServiceClient.setTranscriptSettings
+    ServiceClient.toolDetail
+    ServiceClient.toolDetails
+    ServiceClient.transcriptSettings
+    ServiceClient.watchRuns
     SessionMessageStore
     ToolDetailSource
     ToolDetailStore
+    WorkerControl.interruptPendsOnActiveTurn
     WorkerInputOwner
     WorkerInterruptTarget
     WorkerPromptCapabilities
 Sources/AgentCommander/CockpitView.swift
     BackgroundWorkAccess
+    CockpitModel.promptAttachmentIntents
+    CockpitModel.providerSessionIntents
+    CockpitModel.toolLocationIntents
     CommanderLink
     ConsoleModeStore
     ConsoleModeToolbarItem
@@ -67,12 +79,14 @@ Sources/AgentCommander/CockpitView.swift
     ProjectPage
     ProviderSessionAccess
     RunSetupCapabilities
+    View.consoleRecordAccess
     WallBranchDock
     WallControlDock
     WallCount
     WallCrumb
     WallFocus
     WallHeading
+    WallLayout.inside
     WallLiveWork
     WallRemoteBand
     WallReveal
@@ -107,8 +121,11 @@ Sources/AgentCommander/Components.swift
     ProviderSessionIntents
     ProviderTelemetry
     QueuedFollowUp
+    Run.inputOwner
+    Run.inputRoute
     SourceInspection
     ToolLocationIntents
+    TranscriptEntry.currentTurn
     TranscriptOrigin
     WorkerInputOwner
     WorkerPromptCapabilities
@@ -121,6 +138,7 @@ Sources/AgentCommander/Molecules.swift
     FollowUpContextKind
     FollowUpContextMenu
     PrettyDensity
+    TranscriptEntry.displayed
 Sources/AgentCommander/Organisms.swift
     ActivityStoryContext
     ClaudeProgressDisplay
@@ -146,6 +164,7 @@ Sources/AgentCommander/Organisms.swift
     ProviderSessionAccess
     ProviderSessionPresentation
     ProviderUsageStatus
+    View.wallGroupFrame
     WallFrameLayout
     WallFrames
     WallPlan
@@ -153,8 +172,11 @@ Sources/AgentCommander/Organisms.swift
 Sources/AgentCommander/PluginPage.swift
     AGUIEventStreamParser
     AGUIValue
+    AGUIValue.compactText
 Sources/AgentCommander/PluginPageViews.swift
     AGUIValue
+    AGUIValue.compactText
+    AGUIValue.prettyText
 Sources/AgentCommander/ShellContributions.swift
     ProjectEntry
 Sources/AgentCommander/ShellLive.swift
@@ -195,11 +217,12 @@ internal/service/workspace_projection.go
     aguiPatch
     aguiStateEvent
 
-[5.4] Needs you, app half: 21 entries in 7 files
+[5.4] Needs you, app half: 23 entries in 7 files
 Sources/AgentCommander/CockpitModel.swift
     ElicitationModel
     ElicitationScope
 Sources/AgentCommander/CockpitView.swift
+    CockpitModel.elicitationIntents
     ElicitationAccess
     FloatingAttentionController
     NeedsYouDecision
@@ -222,6 +245,7 @@ Sources/AgentCommander/ShellLive.swift
     NeedsYouItem
     NeedsYouPage
     NeedsYouReviewContext
+    QuestionToolCall.waitingLine
 Sources/AgentCommander/SingleInstanceLaunch.swift
     CommanderExternalLink
 
@@ -229,16 +253,20 @@ Sources/AgentCommander/SingleInstanceLaunch.swift
 internal/service/store.go
     activeElicitation
 
-[5.6] Network and the tray, app half: 65 entries in 12 files
+[5.6] Network and the tray, app half: 72 entries in 12 files
 Sources/AgentCommander/AgentCommander.swift
     MultiplayerLaunch
     MultiplayerMenuBarLabel
     MultiplayerModel
     MultiplayerPanel
     MultiplayerPanelStage
+    View.multiplayerMenuBarPanel
 Sources/AgentCommander/CockpitView.swift
+    EnvironmentValues.multiplayerFixedNow
     LiveNetworkPage
     MultiplayerModel
+    MultiplayerModel.acceptFriend
+    MultiplayerModel.addHostedServer
     MultiplayerReadOnlyBadge
     MultiplayerRemoteWork
     MultiplayerRemoteWorkerBand
@@ -284,16 +312,19 @@ Sources/AgentCommander/ShellLive.swift
     MultiplayerAccessRequest
     MultiplayerAnswer
     MultiplayerApproval
+    MultiplayerApproval.isSuggestion
     MultiplayerCapability
     MultiplayerHostSummary
     MultiplayerIncoming
     MultiplayerModel
+    MultiplayerModel.hostedServer
     MultiplayerPending
     MultiplayerServerSummary
     MultiplayerText
     NetworkDeepLink
     NetworkPageActions
     NetworkSentTally
+    String.multiplayerDisplay
 Sources/AgentCommander/ShellMolecules.swift
     MultiplayerAvatar
     MultiplayerHostSummary
@@ -310,10 +341,13 @@ Sources/AgentCommander/ThemeAtoms.swift
 
 [5.7] Network, service half: 0 entries in 0 files
 
-[5.8] People: 7 entries in 5 files
+[5.8] People: 11 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
     MultiplayerLinkWindow
 Sources/AgentCommander/ShellLive.swift
+    MultiplayerModel.effectivePresenceChoice
+    MultiplayerModel.isAdmin
+    MultiplayerModel.shownPresence
     MultiplayerPersonPresence
     MultiplayerPresenceChoice
 Sources/AgentCommander/ShellMolecules.swift
@@ -323,8 +357,9 @@ Sources/AgentCommander/ShellNavigation.swift
     MultiplayerPresenceChoice
 Sources/AgentCommander/SingleInstanceLaunch.swift
     MultiplayerLinkWindow
+    MultiplayerModel.startActivityWatch
 
-[5.9] Teams, app half: 7 entries in 4 files
+[5.9] Teams, app half: 8 entries in 4 files
 Sources/AgentCommander/CockpitView.swift
     LiveTeamsPage
     TeamsPagesLiveState
@@ -335,6 +370,7 @@ Sources/AgentCommander/CommanderWindowRouter.swift
 Sources/AgentCommander/PluginPageViews.swift
     MultiplayerOutputWell
 Sources/AgentCommander/ShellLive.swift
+    LiveShell.isTeamsPlace
     MultiplayerWorkspace
 
 [5.10] Teams, service half: 1 entries in 1 files
@@ -351,7 +387,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.12] Hosts, service half: 0 entries in 0 files
 
-[5.13] Plugins, Settings and Appearance: 24 entries in 8 files
+[5.13] Plugins, Settings and Appearance: 38 entries in 8 files
 Sources/AgentCommander/AgentCommander.swift
     SingleInstanceSettingsPage
 Sources/AgentCommander/CockpitModel.swift
@@ -359,11 +395,25 @@ Sources/AgentCommander/CockpitModel.swift
     PluginFeed
     PluginReleaseAPI
     PluginReleaseFeed
+    ServiceClient.checkPluginUpdates
+    ServiceClient.consentPluginRelease
+    ServiceClient.discardPluginRelease
+    ServiceClient.grantPluginTool
+    ServiceClient.pluginLog
+    ServiceClient.pluginUpdateChecks
+    ServiceClient.revokePluginTool
+    ServiceClient.rollbackPlugin
+    ServiceClient.setPluginEnabled
+    ServiceClient.setPluginSharing
+    ServiceClient.stagePluginRelease
+    ServiceClient.stagedPluginReleases
+    ServiceClient.watchPluginNotices
 Sources/AgentCommander/CockpitView.swift
     PluginActions
     PluginConsentSheet
     PluginGrantSheet
     PluginPlace
+    PluginPlace.afterWithdrawal
     PluginProject
     PluginReleasesContext
     PluginTally
@@ -394,27 +444,41 @@ cmd/agentctl/main.go
     prepareHosted
     provider.NewWithToolRegistry
 
-[5.16] One generated service client and one stream client: 9 entries in 1 files
+[5.16] One generated service client and one stream client: 16 entries in 1 files
 Sources/AgentCommander/ServiceClient.swift
     AGUIMessage
     AGUINode
     AGUIRunNode
     AGUIStamp
     AGUIValue
+    AGUIValue.arrayValue
+    AGUIValue.compactText
+    AGUIValue.prettyText
     AGUIValueError
     AGUIWorkerNode
+    Dictionary.optionalBool
+    Dictionary.optionalInt
+    Dictionary.optionalList
+    Dictionary.optionalString
     WorkerInterruptReceipt
     WorkerPromptCapabilities
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 39 entries in 19 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 50 entries in 19 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
+    View.registersHarness
 Sources/AgentCommander/CockpitModel.swift
     AdapterUpdateFeed
     HarnessAPI
     HarnessFeed
+    HarnessFeed.notifyOutsideWindow
     ProviderAvailability
+    ServiceClient.checkHarness
+    ServiceClient.saveHarnessSettings
+    ServiceClient.startHarnessSession
+    ServiceClient.watchAdapterUpdates
+    ServiceClient.watchHarnesses
 Sources/AgentCommander/CockpitView.swift
     AdapterUpdateFeed
     AdapterUpdateToolbarItem
@@ -431,11 +495,15 @@ Sources/AgentCommander/Components.swift
 Sources/AgentCommander/ContributionMirror.swift
     AdapterUpdateFeed
 Sources/AgentCommander/Molecules.swift
+    HarnessAccent.headerRule
     HarnessAccentStore
+    View.harnessHeaderFill
 Sources/AgentCommander/Organisms.swift
     ProviderAvailability
     ProviderAvailabilityNotice
     ReservedInputCue
+    ShapeStyle.consoleHeaderControlInk
+    View.harnessConsoleSurface
 Sources/AgentCommander/PluginPage.swift
     AdapterUpdateFeed
 Sources/AgentCommander/ShellContributions.swift

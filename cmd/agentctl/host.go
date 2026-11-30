@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +19,7 @@ import (
 	"agentcommander/internal/headless"
 	"agentcommander/internal/hostdeploy"
 	"agentcommander/internal/localapi"
+	"agentcommander/internal/plugins"
 )
 
 const hostUsage = `usage:
@@ -25,6 +28,7 @@ const hostUsage = `usage:
     agentctl host doctor
     agentctl host status | rollback | remove
     agentctl host version
+    agentctl host plugin-install --statement STATEMENT < PACKAGE.tar.gz
   From the Mac:
     agentctl host releases [--repo OWNER/NAME]
     agentctl host deploy DESTINATION [--version V] [--force] [--sudo-linger] [--install-prerequisites]
@@ -33,6 +37,10 @@ const hostUsage = `usage:
     agentctl host list                     Headless hosts this Mac deployed to
     agentctl host forget DESTINATION
     agentctl host connect DESTINATION      Forward the host's service socket; one JSON event per line
+    agentctl host plugin-deploy DESTINATION --plugin ID
+                                           Send a plugin installed and consented to on this Mac to the
+                                           host; it installs only that version with that consent. A
+                                           headless host runs plugins with no UI only
   DESTINATION is an OpenSSH destination such as ops@server or a host alias.
   SSH options: --ssh-port N, -i KEY, -F CONFIG, -o NAME=VALUE.`
 
@@ -85,10 +93,50 @@ func hostCommand(ctx context.Context, args []string) error {
 		report = layout.Rollback(ctx, 30*time.Second)
 	case "remove":
 		report = layout.Remove()
+	case "plugin-install":
+		return hostPluginInstall(ctx, layout, rest)
 	default:
 		return errors.New(hostUsage)
 	}
 	return printReport(report)
+}
+
+func printStep(s headless.Step) {
+	mark := "ok"
+	if !s.OK {
+		mark = "--"
+		if s.Required {
+			mark = "!!"
+		}
+	}
+	fmt.Fprintf(os.Stderr, "%s %-14s %s\n", mark, s.Step, s.Detail)
+}
+
+// hostPluginInstall installs a plugin package a Mac sent on stdin, bound to
+// the statement of the consent the owner gave there. The running service
+// binds it without a restart.
+func hostPluginInstall(ctx context.Context, layout headless.Layout, args []string) error {
+	fs := flag.NewFlagSet("host plugin-install", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	encoded := fs.String("statement", "", "the base64 JSON statement the Mac sent")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *encoded == "" {
+		return errors.New(hostUsage)
+	}
+	raw, err := base64.StdEncoding.DecodeString(*encoded)
+	if err != nil {
+		return fmt.Errorf("read the plugin statement: %w", err)
+	}
+	var statement plugins.HostStatement
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&statement); err != nil {
+		return fmt.Errorf("read the plugin statement: %w", err)
+	}
+	record, err := plugins.InstallForHost(ctx, layout.Paths.State, os.Stdin, statement, plugins.InstallOptions{Reserved: compiledToolIDs()})
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(record)
 }
 
 func printReport(report headless.Report) error {
@@ -142,16 +190,7 @@ func remoteHostCommand(ctx context.Context, verb string, args []string) (bool, e
 		}
 		result := hostdeploy.Deploy(ctx, hostdeploy.Options{Target: target, Source: *src, Version: *version,
 			Archive: *archive, Sums: *sums, Force: *force, SudoLinger: *sudoLinger, InstallPrerequisites: *prereq,
-			Progress: func(s headless.Step) {
-				mark := "ok"
-				if !s.OK {
-					mark = "--"
-					if s.Required {
-						mark = "!!"
-					}
-				}
-				fmt.Fprintf(os.Stderr, "%s %-14s %s\n", mark, s.Step, s.Detail)
-			}})
+			Progress: printStep})
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(result); err != nil {
@@ -203,6 +242,32 @@ func remoteHostCommand(ctx context.Context, verb string, args []string) (bool, e
 			return true, err
 		}
 		return true, hostdeploy.Connect(ctx, paths.State, target, os.Stdout)
+	case "plugin-deploy":
+		fs := flag.NewFlagSet("host plugin-deploy", flag.ContinueOnError)
+		id := fs.String("plugin", "", "the installed plugin's ID")
+		target, err := parseTarget(fs, args)
+		if err != nil {
+			return true, err
+		}
+		if *id == "" {
+			return true, errors.New(hostUsage)
+		}
+		paths, err := localapi.Config()
+		if err != nil {
+			return true, err
+		}
+		target = savedTarget(target)
+		result := hostdeploy.DeployPlugin(ctx, hostdeploy.PluginOptions{Target: target, Destination: target.Destination,
+			StateDir: paths.State, ID: *id, Progress: printStep})
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(result); err != nil {
+			return true, err
+		}
+		if !result.OK {
+			return true, fmt.Errorf("deploying %s to %s failed", *id, target.Destination)
+		}
+		return true, nil
 	case "status", "rollback", "remove":
 		if len(args) == 0 {
 			return false, nil
