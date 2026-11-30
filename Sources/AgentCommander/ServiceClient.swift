@@ -1122,15 +1122,50 @@ actor ServiceClient {
         try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/\(enabled ? "enable" : "disable")", timeout: 10))
     }
 
+    // MARK: Plugin pages (plugin-api/README.md "Declarative pages")
+
+    /// A plugin's declarative page: the tree it rendered and each source's current value. The
+    /// plugin has five seconds to render, so the call waits a little longer. A refusal carries
+    /// its HTTP status (`ServiceStatusError`).
+    nonisolated func pluginPage(_ plugin: String, page: String) async throws -> ContractPageView {
+        let data = try await pluginCall("GET", "/\(Self.percentEncoded(plugin))/pages/\(Self.percentEncoded(page))",
+                                        timeout: 8, reportsStatus: true)
+        return try JSONDecoder().decode(ContractPageView.self, from: data)
+    }
+
+    /// One press on a plugin page, sent to the plugin. The answer is the plugin's own JSON object.
+    nonisolated func pluginPageCommand(_ plugin: String, page: String, command: String, args: ContractJSON?) async throws -> ContractJSON {
+        var body: [String: ContractJSON] = ["command": .string(command)]
+        if let args { body["args"] = args }
+        let data = try await pluginCall("POST", "/\(Self.percentEncoded(plugin))/pages/\(Self.percentEncoded(page))/commands",
+                                        body: try JSONEncoder().encode(body), timeout: 8, reportsStatus: true)
+        return (try? JSONDecoder().decode([String: ContractJSON].self, from: data))?["result"] ?? .null
+    }
+
+    /// One connection to a plugin page's events: its tree revision and each source, whole. It
+    /// runs beside every other feed and request.
+    nonisolated func watchPluginPage(_ plugin: String, page: String) -> AsyncThrowingStream<PluginPageStream.Snapshot, Error> {
+        PluginPageStream.connect(socket: socket, plugin: plugin, page: page)
+    }
+
+    /// The three page routes, bound to one plugin's page, as `PluginPageFeed` calls them.
+    nonisolated func pluginPageAPI(plugin: String, page: String) -> PluginPageAPI {
+        PluginPageAPI(read: { [self] in try await pluginPage(plugin, page: page) },
+                      events: { [self] in watchPluginPage(plugin, page: page) },
+                      command: { [self] command, args in try await pluginPageCommand(plugin, page: page, command: command, args: args) })
+    }
+
     /// One plugin request, off the request queue and cancellable. No bearer credential is sent:
     /// the routes are the owner's and refuse an Authorization header.
-    private nonisolated func pluginCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int) async throws -> Data {
+    private nonisolated func pluginCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int,
+                                        reportsStatus: Bool = false) async throws -> Data {
         let socket = socket
         let transfer = Transfer()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
                 let data = try Self.send(socket: socket, path: "/v1/plugins\(rest)", body: body,
-                                         operationID: nil, timeout: timeout, transfer: transfer, method: method)
+                                         operationID: nil, timeout: timeout, transfer: transfer,
+                                         reportsStatus: reportsStatus, method: method)
                 try Task.checkCancellation()
                 return data
             }.value

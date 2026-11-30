@@ -264,6 +264,10 @@ final class ShellPreviewState {
     var plugins = PluginFixture.feed()
     var pluginShown: String?
     var mqtt = MQTTFixture.feed()
+    /// The sample declarative page, and whether the navigation lists its place. Only the
+    /// declarative-page scenarios list it: no plugin is installed for it.
+    var pluginPage = PluginPageFixture.feed()
+    var listsPluginPage = false
     /// What the sample network adds to the wall. Take back removes the hold.
     var wall = WallSample.work()
 
@@ -291,6 +295,10 @@ final class ShellPreviewState {
             pluginShown = "acme.jira"
             plugins.draft = PluginFixture.invalidDraft
         case .pluginsMQTTOffline: mqtt = MQTTFixture.offline()
+        case .pluginsPage: listsPluginPage = true
+        case .pluginsPageStale:
+            listsPluginPage = true
+            pluginPage = PluginPageFixture.stale()
         default: break
         }
     }
@@ -329,12 +337,22 @@ final class ShellPreviewState {
     }
 
     func navigation(attention: Int, answered: Set<String>) -> CommanderNavigation {
-        ShellSample.navigation(inbox: inbox(answered: answered), attention: attention, selection: selection,
-                               collapsed: collapsed, profile: profile, servers: network.health,
-                               approvals: network.approvalCount, friendRequests: network.friendRequestCount,
-                               sent: network.sentCount, workspaces: teams.workspacePlaces,
-                               isAdmin: teams.content.isAdmin, membershipRequests: teams.content.requestsWaiting,
-                               harnesses: harnesses.tally, plugins: plugins.tally)
+        var navigation = ShellSample.navigation(
+            inbox: inbox(answered: answered), attention: attention, selection: selection,
+            collapsed: collapsed, profile: profile, servers: network.health,
+            approvals: network.approvalCount, friendRequests: network.friendRequestCount,
+            sent: network.sentCount, workspaces: teams.workspacePlaces,
+            isAdmin: teams.content.isAdmin, membershipRequests: teams.content.requestsWaiting,
+            harnesses: harnesses.tally, plugins: plugins.tally)
+        // The sample plugin's page gets a place of its own under the plugin's name, as a
+        // third-party place will (plan item 3.3).
+        if listsPluginPage, let mode = navigation.modes.firstIndex(where: { $0.id == PluginPlace.mode }) {
+            navigation.places.append(CommanderPlace(id: PluginPageFixture.place, title: "Line 1", mark: .symbol("waveform.path.ecg"), isDetail: true))
+            navigation.modes[mode].sections.append(CommanderPlaceGroup(id: "plugins.page.\(PluginPageFixture.plugin)",
+                                                                       title: PluginPageFixture.pluginName,
+                                                                       placeIDs: [PluginPageFixture.place]))
+        }
+        return navigation
     }
 
     func apply(_ action: CommanderNavigationAction, to navigation: CommanderNavigation) {
@@ -534,6 +552,8 @@ struct ShellPreviewCanvas: View {
                 }
         case PluginPlace.mqtt:
             MQTTPanelPage(crumbs: navigation.crumbs, context: MQTTContext(feed: state.mqtt))
+        case PluginPageFixture.place:
+            DeclarativePage(crumbs: navigation.crumbs, context: PluginPageContext(feed: state.pluginPage))
         case let place where PluginPlace.hasPage(place):
             let plugins = PluginsContext(feed: state.plugins, projects: PluginFixture.projects)
             PluginsPage(place: place, crumbs: navigation.crumbs, context: plugins,

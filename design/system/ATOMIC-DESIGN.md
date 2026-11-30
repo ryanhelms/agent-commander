@@ -133,6 +133,13 @@ The atoms in `Atoms.swift` stay on the black-glass tokens because the console su
 | Molecules (MQTT panel) | `MQTTTopicTreeRow` (on `ShellSelectable`), `MQTTMessageRow` (on `ShellTableRow`) | `MQTTPanel.swift` |
 | Organisms (MQTT panel) | `MQTTTopicBrowser`, `MQTTMessageList` (on `ShellTableHeader`), `MQTTPayloadInspector` (on `NetworkInspector`, with `MultiplayerSegments` and `MultiplayerOutputWell`) | `MQTTPanel.swift` |
 | Pages (MQTT panel) | `MQTTPanelPage`, on `WorkspacePage` with `ShellReadoutStrip` and `NetworkSplit` | `MQTTPanel.swift` |
+| Feature model (plugin pages) | `PluginPageFeed`: one plugin page's tree and source values, the one connection to `/v1/plugins/{id}/pages/{page}/events` with reconnect backoff, and every press. `PluginPageContext` hands its state to the renderer as values with `PluginPageActions`. | `PluginPage.swift` |
+| Values (plugin pages) | `PluginPageLayout` (where each node goes: header, lead, column, inspector column), `PluginPageTreeRows` (a tree's open nodes as rows), `PluginPageLimits` (the most of each thing drawn), `PluginPagePress` (the node, command and args of one press), `PluginPageStream` (frames of the events route) | `PluginPage.swift`, `PluginPageViews.swift` |
+| Layout (plugin pages) | `PluginPageColumns`: a table's columns share the width by weight. `PluginPageFrame`: a panel in the column, a band in an aside. | `PluginPageViews.swift` |
+| Molecules (plugin pages) | `PluginPageTreeRow` (on `ShellSelectable`), `PluginPageLiveRow` (on `ShellTableRow`) | `PluginPageViews.swift` |
+| Organisms (plugin pages) | New: `PluginPageTree`, `PluginPageLiveList`, `PluginPageInspector` (on `MultiplayerSummaryLine` and `MultiplayerOutputWell`). On existing components: `PluginPageFacts` (`ShellReadoutStrip`), `PluginPageTable` (`ShellTableRow`), `PluginPageSettings` (`SettingRow`), `PluginPageChips` (`FilterChip`), `PluginPageForm` (`PluginSettingField`), `PluginPageLog` (`MultiplayerOutputWell`), `PluginPageAside` (`NetworkInspector`). `PluginPageNode` draws one node with the component for its kind and turns its action into a press. | `PluginPageViews.swift` |
+| Pages (plugin pages) | `DeclarativePage`, on `WorkspacePage` with `PageHeader`, `Callout` and `NetworkSplit` | `PluginPageViews.swift` |
+| Preview only (plugin pages) | `PluginPageFixture`: one page with a node of every kind, behind the `plugins-page` scenarios | `PluginPageFixture.swift` |
 
 ## Native composition and ownership
 

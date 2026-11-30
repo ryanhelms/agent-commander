@@ -117,6 +117,10 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     case pluginsGrant = "plugins-grant"
     case pluginsMQTT = "plugins-mqtt"
     case pluginsMQTTOffline = "plugins-mqtt-offline"
+    // A third-party plugin's declarative page (PluginPageViews.swift), from PluginPageFixture: one
+    // node of every kind of the page vocabulary.
+    case pluginsPage = "plugins-page"
+    case pluginsPageStale = "plugins-page-stale"
 
     /// The Plugins place a scenario opens on.
     var pluginPlace: String? {
@@ -124,6 +128,7 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .plugins, .pluginsGrant: PluginPlace.installed
         case .pluginsProblem: PluginPlace.problems
         case .pluginsMQTT, .pluginsMQTTOffline: PluginPlace.mqtt
+        case .pluginsPage, .pluginsPageStale: PluginPageFixture.place
         default: nil
         }
     }
@@ -345,6 +350,12 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .pluginsMQTTOffline:
             Info(title: "Plugins · MQTT offline", group: "Main window redesign", crumbs: ["Plugins", "Panels", "MQTT"], active: "MQTT",
                  summary: "The MQTT Bridge panel while the bridge doesn’t answer.")
+        case .pluginsPage:
+            Info(title: "Plugins · Declarative page", group: "Main window redesign", crumbs: ["Plugins", "Plant Monitor", "Line 1"], active: "Line 1",
+                 summary: "A third-party plugin’s page drawn by the host: every kind of the page vocabulary.")
+        case .pluginsPageStale:
+            Info(title: "Plugins · Declarative page, stale", group: "Main window redesign", crumbs: ["Plugins", "Plant Monitor", "Line 1"], active: "Line 1",
+                 summary: "The same page after the service stopped answering and a press was refused.")
         }
     }
 
@@ -899,7 +910,7 @@ struct PreviewCanvas: View {
              .networkThreads, .networkAudit, .networkFanout, .networkShared, .people,
              .teamsWorkspace, .teamsBoard, .teamsGroups, .teamsHosts, .teamsKnowledge, .teamsDirectory, .teamsAdmin,
              .harnesses, .harnessesAvailable,
-             .plugins, .pluginsProblem, .pluginsGrant, .pluginsMQTT, .pluginsMQTTOffline:
+             .plugins, .pluginsProblem, .pluginsGrant, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale:
             // Drawn by CockpitScreen or ShellPreviewPage in DesignPreviewPage.
             EmptyView()
         }
