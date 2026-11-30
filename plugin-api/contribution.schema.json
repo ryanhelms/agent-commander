@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/contribution.schema.json",
+  "title": "Registered contribution",
+  "description": "One entry of the service's contribution registry, as GET /v1/plugins/contributions and its event stream send it.",
+  "type": "object",
+  "required": [
+    "point",
+    "owner",
+    "owner_version",
+    "system",
+    "value"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "point": {
+      "description": "The extension point: a kernel key of a manifest's contributes, such as themes or nav.places, or a plugin-defined point ID.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+    },
+    "owner": {
+      "description": "The ID of the plugin that contributes the entry.",
+      "$ref": "common.schema.json#/$defs/dottedId"
+    },
+    "owner_version": {
+      "description": "The owner's version when it registered the entry.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "system": {
+      "description": "True for a system plugin compiled into Commander, false for a third-party plugin.",
+      "type": "boolean"
+    },
+    "value": {
+      "description": "The contribution as its point's schema defines it, such as one themes or nav.places entry.",
+      "type": "object"
+    }
+  }
+}

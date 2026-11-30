@@ -19,6 +19,7 @@ func TestGeneratedTypesRoundTripExamples(t *testing.T) {
 		"layout": func() any { return new(pluginapi.Layout) }, "command": func() any { return new(pluginapi.Command) },
 		"route": func() any { return new(pluginapi.Route) }, "event": func() any { return new(pluginapi.Event) },
 		"tool": func() any { return new(pluginapi.Tool) }, "state-section": func() any { return new(pluginapi.StateSection) },
+		"contribution": func() any { return new(pluginapi.Contribution) }, "contribution-snapshot": func() any { return new(pluginapi.ContributionSnapshot) },
 	}
 	for name, target := range targets {
 		for _, file := range exampleFiles(t, name, "valid") {

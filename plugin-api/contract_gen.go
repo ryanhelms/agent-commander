@@ -522,3 +522,18 @@ const (
 	StateSectionScopeDevice  StateSectionScope = "device"
 	StateSectionScopeProject StateSectionScope = "project"
 )
+
+// Contribution: One entry of the service's contribution registry, as GET /v1/plugins/contributions and its event stream send it.
+type Contribution struct {
+	Owner        string          `json:"owner"`
+	OwnerVersion string          `json:"owner_version"`
+	Point        string          `json:"point"`
+	System       bool            `json:"system"`
+	Value        json.RawMessage `json:"value"`
+}
+
+// ContributionSnapshot: Every registered contribution at one revision. GET /v1/plugins/contributions returns one, and each frame of GET /v1/plugins/contributions/events is one.
+type ContributionSnapshot struct {
+	Contributions []Contribution `json:"contributions"`
+	Revision      int            `json:"revision"`
+}

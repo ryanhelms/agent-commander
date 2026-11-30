@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"agentcommander/internal/contributions"
 	"agentcommander/internal/hosted"
 	"agentcommander/internal/plugins"
 )
@@ -30,14 +31,20 @@ type pluginRoutes struct {
 	loadedPlugins map[string]string
 	loadedGrants  map[string]string
 	snapshotErr   error
+	// contributions holds what the installed plugins contribute.
+	contributions *contributions.Registry
 }
 
 func newPluginRoutes(stateDir string) *pluginRoutes {
-	p := &pluginRoutes{stateDir: stateDir, loadedPlugins: map[string]string{}, loadedGrants: map[string]string{}}
+	p := &pluginRoutes{
+		stateDir: stateDir, loadedPlugins: map[string]string{}, loadedGrants: map[string]string{},
+		contributions: contributions.New(),
+	}
 	records, err := plugins.List(stateDir)
 	if err == nil {
 		for _, r := range records {
 			p.loadedPlugins[r.ID] = r.Version + "\x00" + r.Digest
+			registerContributions(p.contributions, stateDir, r)
 		}
 		var grants []plugins.ProjectGrant
 		if grants, err = plugins.Grants(stateDir); err == nil {
@@ -70,6 +77,8 @@ func (p *pluginRoutes) register(mux *routeMux) {
 	mux.HandleFunc("POST /v1/plugins/grants", p.owner(p.grant))
 	mux.HandleFunc("POST /v1/plugins/grants/revoke", p.owner(p.revoke))
 	mux.HandleFunc("GET /v1/plugins/{id}/log", p.owner(p.log))
+	mux.HandleFunc("GET /v1/plugins/contributions", p.owner(p.listContributions))
+	mux.HandleFunc("GET /v1/plugins/contributions/events", p.owner(p.streamContributions))
 }
 
 func (p *pluginRoutes) owner(next func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {

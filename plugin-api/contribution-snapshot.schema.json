@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/contribution-snapshot.schema.json",
+  "title": "Contribution registry snapshot",
+  "description": "Every registered contribution at one revision. GET /v1/plugins/contributions returns one, and each frame of GET /v1/plugins/contributions/events is one.",
+  "type": "object",
+  "required": [
+    "revision",
+    "contributions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "revision": {
+      "description": "Rises by one with each change while the service runs, and starts again at 0 when it restarts. Compare it only within one connection.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "contributions": {
+      "description": "Sorted by point, then owner, then the order the owner gave.",
+      "type": "array",
+      "items": {
+        "$ref": "contribution.schema.json"
+      }
+    }
+  }
+}

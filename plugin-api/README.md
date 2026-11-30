@@ -42,6 +42,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `nav-mode`, `nav-group`, `nav-place` | One entry of `nav.modes`, `nav.groups`, `nav.places` |
 | `page`, `theme`, `layout`, `command`, `route`, `event`, `tool`, `state-section` | One entry of `pages`, `themes`, `layouts`, `commands`, `routes`, `events`, `tools`, `state.sections` |
 | `theme-tokens.schema.json` | The token file a theme points at |
+| `contribution.schema.json`, `contribution-snapshot.schema.json` | One registry entry, and the snapshot `GET /v1/plugins/contributions` and its event stream carry |
 | `mcp-tools.schema.json`, `catalog/mcp-tools.json` | The `mcpbridge` tools and the roles that get each. `make generate` rewrites the catalog |
 | `tray-verbs.schema.json`, `catalog/tray-verbs.json` | The verbs `commander-network tray` serves; `app` marks those the app sends |
 | `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth class it should have, and what its handler accepts today (`gap`) |

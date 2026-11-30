@@ -45,6 +45,8 @@ var roots = []struct{ file, name string }{
 	{"event", "Event"},
 	{"tool", "Tool"},
 	{"state-section", "StateSection"},
+	{"contribution", "Contribution"},
+	{"contribution-snapshot", "ContributionSnapshot"},
 }
 
 type node = map[string]any

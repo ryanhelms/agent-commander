@@ -1,0 +1,11 @@
+{
+  "point": "themes",
+  "owner": "acme.dusk",
+  "owner_version": "1.0.0",
+  "system": false,
+  "value": {
+    "id": "acme.dusk.theme",
+    "title": "Dusk",
+    "file": "themes/dusk.json"
+  }
+}

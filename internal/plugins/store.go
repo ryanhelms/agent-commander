@@ -131,6 +131,23 @@ func saveInstalled(stateDir string, records []Record) error {
 	return writePrivate(filepath.Join(Root(stateDir), installedName), append(raw, '\n'))
 }
 
+// Contributions returns what the record contributes, by extension point: the
+// kernel points and any plugin-defined ones, each entry as consented at install.
+func (r Record) Contributions() (map[string][]json.RawMessage, error) {
+	if r.Contributes == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(r.Contributes)
+	if err != nil {
+		return nil, err
+	}
+	var byPoint map[string][]json.RawMessage
+	if err := json.Unmarshal(raw, &byPoint); err != nil {
+		return nil, fmt.Errorf("plugin %s contributions: %w", r.ID, err)
+	}
+	return byPoint, nil
+}
+
 // migrate fills a schema 1 record's schema 2 fields from what it froze.
 func (r *Record) migrate() {
 	tools := make([]pluginapi.Tool, 0, len(r.Tools))

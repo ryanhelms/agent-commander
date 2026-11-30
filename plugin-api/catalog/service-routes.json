@@ -303,6 +303,50 @@
         "restart_required"
       ]
     },
+    "ContributionSnapshot": {
+      "type": "object",
+      "description": "Contract type ContributionSnapshot (plugin-api/contribution-snapshot.schema.json): every contribution in the service registry at one revision.",
+      "properties": {
+        "revision": {
+          "type": "integer"
+        },
+        "contributions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "Contract type Contribution (plugin-api/contribution.schema.json).",
+            "properties": {
+              "point": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              },
+              "owner_version": {
+                "type": "string"
+              },
+              "system": {
+                "type": "boolean"
+              },
+              "value": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "point",
+              "owner",
+              "owner_version",
+              "system",
+              "value"
+            ]
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "contributions"
+      ]
+    },
     "HarnessStatus": {
       "type": "object",
       "description": "Go type harness.Status (internal/harness/probe.go). Only the fields a client keys on are listed.",
@@ -1169,6 +1213,47 @@
           ],
           "description": "Go type service.PluginLog; the last 16 KiB of plugin.log."
         }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/contributions",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/ContributionSnapshot"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/contributions/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "Each data frame is a ContributionSnapshot: one on connection, then one after each registry change. A reconnect receives the current snapshot."
       }
     },
     {

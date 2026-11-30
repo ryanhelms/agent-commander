@@ -841,3 +841,31 @@ enum ContractStateSectionScope: String, Codable, Equatable, Sendable, CaseIterab
     case device
     case project
 }
+
+/// One entry of the service's contribution registry, as GET /v1/plugins/contributions and its event stream send it.
+struct ContractContribution: Codable, Equatable, Sendable {
+    var owner: String
+    var ownerVersion: String
+    var point: String
+    var system: Bool
+    var value: ContractJSON
+
+    enum CodingKeys: String, CodingKey {
+        case owner
+        case ownerVersion = "owner_version"
+        case point
+        case system
+        case value
+    }
+}
+
+/// Every registered contribution at one revision. GET /v1/plugins/contributions returns one, and each frame of GET /v1/plugins/contributions/events is one.
+struct ContractContributionSnapshot: Codable, Equatable, Sendable {
+    var contributions: [ContractContribution]
+    var revision: Int
+
+    enum CodingKeys: String, CodingKey {
+        case contributions
+        case revision
+    }
+}
