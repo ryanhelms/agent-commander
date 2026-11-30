@@ -25,37 +25,17 @@ var acpHistoryReaders = map[string]func(directory, cwd string) historyReader{
 
 func (l *Local) openNativeHistory(native service.NativeSession, cwd string) (*runtime.Runtime, *model.ReadHistoryRequest, error) {
 	config := runtime.Config{HarnessInstance: native.HarnessInstance, WorkingDirectory: cwd}
-	name, local := strings.CutPrefix(native.HarnessInstance, "local-")
-	if native.HarnessInstance == service.LegacyClaudeHarness {
-		name = "claude"
-	}
-	reader := nativehistory.ForHarness(name, cwd)
-	if strings.HasPrefix(native.HarnessInstance, "local-builtin:") {
-		adapter, err := boundBuiltin(native.HarnessInstance)
-		if err != nil {
+	var reader historyReader
+	if h := readingHarness(native.HarnessInstance); h != nil {
+		var err error
+		if reader, err = h.history(native, cwd); err != nil {
 			return nil, nil, err
 		}
-		reader = builtinHistory(adapter, cwd)
-	} else if profileName, external := strings.CutPrefix(name, "profile-"); local && external {
-		id, _, _ := strings.Cut(profileName, ":history-")
-		profile := l.acpProfiles[id]
-		if profile.History != nil && profile.instance(id) == native.HarnessInstance {
-			if open := acpHistoryReaders[profile.History.Format]; open != nil {
-				reader = open(profile.History.Directory, cwd)
-			}
+	} else {
+		var err error
+		if reader, err = l.fallbackHistory(native, cwd); err != nil {
+			return nil, nil, err
 		}
-	} else if strings.HasPrefix(native.HarnessInstance, "local-managed-codex-") {
-		p, err := configuredManagedCodex()
-		if err != nil || native.HarnessInstance != p.instance() {
-			return nil, nil, errors.New("native history is unavailable for this managed Codex profile")
-		}
-		reader = p.readHistory(cwd)
-	} else if !local {
-		p, err := configuredSSHProfile()
-		if err != nil || native.HarnessInstance != p.harnessInstance() || cwd != p.Checkout {
-			return nil, nil, errors.New("native history is unavailable for this SSH binding")
-		}
-		reader = p.readHistory(cwd)
 	}
 	if reader == nil {
 		return nil, nil, errors.New("native history is unavailable for this harness")
@@ -66,6 +46,35 @@ func (l *Local) openNativeHistory(native service.NativeSession, cwd string) (*ru
 		return nil, nil, err
 	}
 	return rt, &model.ReadHistoryRequest{Session: &model.SessionRef{HarnessInstance: native.HarnessInstance, SessionId: native.SessionID}}, nil
+}
+
+// fallbackHistory is the old history chain for instances no harness
+// contribution reads: built-in adapters and registered ACP profiles. Every
+// SSH instance Commander writes belongs to Claude, so no other instance
+// outside local- has a reader.
+func (l *Local) fallbackHistory(native service.NativeSession, cwd string) (historyReader, error) {
+	name, local := strings.CutPrefix(native.HarnessInstance, "local-")
+	if !local {
+		return nil, errSSHHistoryUnavailable
+	}
+	if strings.HasPrefix(native.HarnessInstance, "local-builtin:") {
+		adapter, err := boundBuiltin(native.HarnessInstance)
+		if err != nil {
+			return nil, err
+		}
+		return builtinHistory(adapter, cwd), nil
+	}
+	if profileName, external := strings.CutPrefix(name, "profile-"); external {
+		id, _, _ := strings.Cut(profileName, ":history-")
+		profile := l.acpProfiles[id]
+		if profile.History != nil && profile.instance(id) == native.HarnessInstance {
+			if open := acpHistoryReaders[profile.History.Format]; open != nil {
+				return open(profile.History.Directory, cwd), nil
+			}
+		}
+		return nil, nil
+	}
+	return nativehistory.ForHarness(name, cwd), nil
 }
 
 // ReadNativeHistoryPage exposes the SDK observation schema, including provider

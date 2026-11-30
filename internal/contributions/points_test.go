@@ -162,6 +162,8 @@ func TestDeclareRefusesAMalformedPointWhole(t *testing.T) {
 		"bad owner":        {Owner{ID: "acme", Version: "1", System: true}, nil, "not a plugin ID"},
 		"malformed name":   {inbox, []Point{{ID: "Wall Tiles", Version: 1, Schema: object}}, "lowercase"},
 		"kernel namespace": {Owner{ID: "nav.extra", Version: "1", System: true}, []Point{{ID: "nav.extra.rows", Version: 1, Schema: object}}, "kernel"},
+		"kernel name":      {inbox, []Point{{ID: "themes", Version: 1, Schema: object}}, "kernel"},
+		"single word":      {inbox, []Point{{ID: "harnesses", Version: 1, Schema: object}}, "dotted"},
 		"no version":       {inbox, []Point{{ID: kindsID, Schema: object}}, "version"},
 		"too big":          {inbox, []Point{{ID: kindsID, Version: 1, Schema: big}}, "exceeds"},
 		"not JSON":         {inbox, []Point{{ID: kindsID, Version: 1, Schema: json.RawMessage(`{`)}}, "not JSON"},

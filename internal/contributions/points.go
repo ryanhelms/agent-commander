@@ -140,9 +140,13 @@ func compilePoint(ownerID string, p Point) (declared, error) {
 	// System plugins use the design's catalog names, such as wall.tiles.
 	// Third-party points (item 6.12) must also start with their plugin's ID.
 	case !pointPattern.MatchString(p.ID) || len(p.ID) > 64:
-		return declared{}, errors.New("the ID must be a lowercase name, dotted or not, of at most 64 characters")
+		return declared{}, errors.New("the ID must be a lowercase name of at most 64 characters")
 	case kernelSchemas[p.ID] != "" || strings.HasPrefix(p.ID, "nav.") || strings.HasPrefix(p.ID, "state."):
 		return declared{}, errors.New("the kernel owns this name")
+	// A manifest's contributes keys outside the kernel's are dotted, so an
+	// undotted point could never receive a third-party entry.
+	case !strings.Contains(p.ID, "."):
+		return declared{}, errors.New("the ID must be dotted, such as harnesses.entries; single-word names belong to the kernel")
 	case p.Version < 1:
 		return declared{}, errors.New("the version must be 1 or more")
 	case len(p.Schema) > maxSchemaBytes:

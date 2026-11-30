@@ -7,11 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"strings"
 
 	model "agent-acp.local/sdks/go/model"
 	"agent-acp.local/sdks/go/nativehistory"
@@ -79,14 +77,10 @@ func RunSSHHistory(ctx context.Context, input io.Reader, output io.Writer) error
 	if err := json.Unmarshal(raw, &q); err != nil {
 		return err
 	}
-	provider := "claude"
-	alias, ok := strings.CutPrefix(q.HarnessInstance, "ssh-")
-	alias, suffix := strings.CutSuffix(alias, "-claude")
-	validInstance := ok && suffix && sshAlias.MatchString(alias)
-	if strings.HasPrefix(q.HarnessInstance, "local-managed-codex-") {
-		profile, err := configuredManagedCodex()
-		validInstance = err == nil && profile.instance() == q.HarnessInstance && os.Getenv("CODEX_HOME") == profile.Profile
-		provider = "codex"
+	var provider string
+	var validInstance bool
+	if h := readingHarness(q.HarnessInstance); h != nil && h.hostHistory != nil {
+		provider, validInstance = h.hostHistory(q.HarnessInstance)
 	}
 	if !validInstance || !filepath.IsAbs(q.Checkout) || q.SessionID == "" ||
 		len(q.SessionID) > 512 || len(q.Cursor) > 8192 || q.Limit > 128 {

@@ -169,10 +169,10 @@ func (l *Local) ProviderHistoryAvailability(ref service.NativeSession) string {
 		return "after_stop"
 	}
 	harness := ref.HarnessInstance
-	switch {
-	case harness == service.LocalClaudeHarness, harness == service.LegacyClaudeHarness, harness == "local-codex",
-		strings.HasPrefix(harness, "local-managed-codex-"), strings.HasPrefix(harness, "ssh-") && strings.HasSuffix(harness, "-claude"):
+	if readingHarness(harness) != nil {
 		return "available"
+	}
+	switch {
 	case strings.HasPrefix(harness, "local-builtin:"):
 		if adapter, err := boundBuiltin(harness); err == nil && adapter.ReadHistory != nil {
 			return "available"

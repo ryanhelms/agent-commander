@@ -62,7 +62,7 @@ Each row becomes one system plugin with a Swift half and a Go half. The places c
 | **Network** | Network mode: Servers, Directory, Approvals, Hand-offs, Threads, Audit, Fan-out, Shared | Network coordinator routes, the 7 network tools, the tray | `tray.routes`, the `relay.*` points on the device side |
 | **People** | People mode: People | Friends, presence, the profile row | — |
 | **Teams** | Teams mode: Workspaces (one place per workspace); Team tools: Groups, Hosts, Knowledge, Directory, Admin | Workspace hand-offs, claims, board | `teams.workspace_tools`, `agent.packs` (knowledge) |
-| **Harnesses** | Harnesses mode: Sign in, Installed, Available | Harness routes and events, the ACP catalog, provider launch | `harnesses`, `providers`, `history.readers`, `acp.updates` |
+| **Harnesses** | Harnesses mode: Sign in, Installed, Available | Harness routes and events, the ACP catalog, provider launch | `harnesses.entries`, `harnesses.providers`, `history.readers`, `acp.updates` |
 | **Plugins** | Plugins mode: Problems, Installed, and later Browse and Updates | Plugin routes, grants, logs | — (it is the registry's own page) |
 | **Appearance** | — | Black glass and Console themes, the navigation templates | — |
 | **Settings** | Settings mode, pinned to the foot | Preferences sections, transcript settings | `preferences.sections` |
@@ -161,7 +161,7 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 | `tools` (read and write) | `toolregistry`, read only for plugins | A versioned tool. Write tools require `needs_you` approval. | S+T |
 | `companions` | `RegisterCompanion`, first-party | A session companion with a probe | S+T |
 | `mcp.servers` | 13 core tools registered in `mcpbridge/server.go` | An MCP server or tool set offered to agents by role | S+T |
-| `harnesses`, `providers` | `harnesses.json`, the launch chain in `provider/local.go` | A harness entry with probe, install, sign-in and an ACP adapter | S+T |
+| `harnesses.entries`, `harnesses.providers` | `harnesses.json`, the launch chain in `provider/local.go` | A harness entry with probe, install, sign-in and an ACP adapter | S+T |
 | `history.readers` | Switches on `HarnessInstance` prefixes | A history and journal reader per harness | S, T with a harness |
 | `acp.updates` | A switch over 19 `sessionUpdate` kinds | A handler for a session update kind | S |
 | `routes` | Hand-written route table, implicit auth | A route under `/v1/plugins/{id}/…` with a declared auth class | S+T |
@@ -193,7 +193,7 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 
 ## Themes and layouts
 
-A theme contribution is a token file validated against the role set in `design/system/tokens.json`, including the Increase Contrast and Reduce Transparency roles. The host refuses a theme that misses a role. A layout contribution picks or supplies the navigation template and sets density. A third-party template is declarative: it arranges the host's own navigation components (rail, place list, pinned inbox, profile row) and the host draws it. Three templates exist as components (grouped sidebar, mode rail, Needs you first); the live window uses the mode rail and the other two show only in the design preview, so offering them as layouts needs design verification first. Black glass and Console become two contributions of a system Appearance plugin. `DESIGN.md` and the atomic component map change in the same commits, as the design rules require.
+A theme contribution is a token file validated against the role set in `design/system/tokens.json`, including the Increase Contrast and Reduce Transparency roles. The host refuses a theme that misses a role. A layout contribution picks or supplies the navigation template and sets density. A third-party template is declarative: it arranges the host's own navigation components (rail, place list, pinned inbox, profile row) and the host draws it. Three templates exist as components (grouped sidebar, mode rail, Needs you first). The live window draws whichever the chosen layout names, the mode rail by default; the grouped sidebar and Needs you first draw the live navigation since item 2.4 and are verified in the running app by item 2.6. Black glass and Console become two contributions of a system Appearance plugin. `DESIGN.md` and the atomic component map change in the same commits, as the design rules require.
 
 ## Plugin-defined extension points
 
@@ -205,6 +205,8 @@ A plugin declares `extension_points`, each with an ID under its own namespace, a
 - Removing an owner disables its contributors' entries for that point and says so on the Plugins page.
 
 System plugins use the same mechanism. Teams publishes `teams.workspace_tools`; Needs you publishes `needs_you.request_kinds`.
+
+Every plugin-defined point has a dotted ID. Single-word names belong to the kernel's generic points (`pages`, `themes`, `tools` and the rest), because a manifest's `contributes` accepts no other undotted key. A system plugin uses the catalog name and needs no plugin-ID prefix: the Harnesses plugin owns `harnesses.entries`. Catalog rows still written as one word (`shortcuts`, `menus`, `notices`, `companions`, `hooks`) take a dotted name when their item builds them.
 
 ## Trust and install
 
