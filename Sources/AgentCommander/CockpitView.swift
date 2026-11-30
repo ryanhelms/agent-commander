@@ -2660,7 +2660,8 @@ struct CockpitView: View {
                                                             }),
                                           registry: model.contributions.registry,
                                           pluginPages: PluginPagesContext(feeds: model.pluginPages,
-                                                                          generation: model.serviceGeneration)))
+                                                                          generation: model.serviceGeneration,
+                                                                          panels: model.pluginPanels)))
             // Both subscriptions start again when the service changes, on the new socket.
             .task(id: model.serviceGeneration) { await model.follow() }
             // The window is one more viewer of the network model: it polls while the window shows.
@@ -2684,6 +2685,9 @@ struct CockpitView: View {
             }
             // Its own task: a missing or old catalog endpoint never holds up the workspace feed.
             .task(id: model.serviceGeneration) { await model.adapterUpdates.follow() }
+            // The notices about plugin releases, on their own subscription. Following reads the
+            // service's own state: an update check runs only on the person's press.
+            .task(id: model.serviceGeneration) { await model.pluginReleases.updates.follow() }
             // The harness list, on its own subscription for the same reason. The service probes a
             // harness again when the app comes forward (design/HARNESSES.md).
             .task(id: model.serviceGeneration) { await model.harnesses.follow() }

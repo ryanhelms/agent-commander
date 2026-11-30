@@ -132,10 +132,15 @@ let pluginPlaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_PLA
         #expect(drawn("acme.jira.board") == "acme.jira.board")
         #expect(registry.thirdPartyPage(for: "acme.jira.board")?.title == "Board")
         #expect(drawn("zeta.board.cards") == "zeta.board.page")
-        // A web panel is listed and keeps the placeholder until the panel host is built.
+        // A web panel is the panel host's to draw. A shell with nothing to read panel files with
+        // keeps the placeholder.
         #expect(registry.thirdPartyPage(for: "acme.jira.web")?.kind == .panel)
-        #expect(drawn("acme.jira.web") == nil && registry.pages(for: "acme.jira.web").isEmpty)
-        #expect(registry.thirdPartyNote(for: "acme.jira.web") == "Jira contributes this place as a web panel. Web panels can’t be shown in this version of Agent Commander yet.")
+        #expect(registry.pages(for: "acme.jira.web").map(\.id) == ["acme.jira.web"])
+        #expect(drawn("acme.jira.web") == nil)
+        #expect(registry.thirdPartyNote(for: "acme.jira.web") == "Jira contributes this place as a web panel. This window has nothing to read the panel’s files with.")
+        var withPanels = shell
+        withPanels.pluginPages?.panels = WebPanelService(files: { _, _ in WebPanelFixture.source() }, command: { _, _ in WebPanelFixture.command })
+        #expect(registry.page(for: ShellPagesTests.context("acme.jira.web", shell: withPanels)).id == "acme.jira.web")
         // No such page, a page outside the namespace, and another plugin's page.
         for place in ["acme.jira.none", "acme.jira.theirs", "acme.jira.stolen"] {
             #expect(registry.thirdPartyPage(for: place) == nil && drawn(place) == nil, "\(place)")

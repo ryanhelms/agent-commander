@@ -3,7 +3,8 @@ import Foundation
 // One connection to a `text/event-stream` route.
 //
 // The one transport every feed uses: the workspace (AGUIStream.swift), the harness list
-// (Harnesses.swift), the catalog notices (AdapterUpdates.swift), the contribution registry
+// (Harnesses.swift), the catalog notices (AdapterUpdates.swift), the notice bus
+// (PluginUpdates.swift), the contribution registry
 // (ContributionMirror.swift), a plugin page's data (PluginPage.swift) and the MQTT bridge
 // (MQTTBridge.swift). Each feed keeps its own reader, which turns the bytes into its values, and
 // its own reconnect rule.

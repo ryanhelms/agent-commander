@@ -13,7 +13,8 @@ import SwiftUI
 //   Organisms  PluginList          one place's plugins on a panel; choosing a row shows it
 //              PluginDetail        the inspector: problem, plugin, tools and grants, log
 //              PluginGrantSheet    a grant: the checkout and the settings form or JSON editor
-//   Page       PluginsPage         WorkspacePage: header, the service's notes, NetworkSplit(list | detail)
+//   Page       PluginsPage         WorkspacePage: header, the service's notes, NetworkSplit(list | detail).
+//                                  It hands Browse and Updates to their own pages (PluginBrowseViews.swift)
 //
 // The page takes a `PluginsContext` (values and intents) and the place it filters by. The feed
 // (Plugins.swift) owns every call. The window presents the grant sheet.
@@ -697,7 +698,17 @@ struct PluginsPage: View {
         return context.link == .stale ? "\(tally). The service didn’t answer; this is the last list it sent." : "\(tally)."
     }
 
-    var body: some View {
+    /// Browse and Updates are pages of their own (PluginBrowseViews.swift); every other place
+    /// lists plugins.
+    @ViewBuilder var body: some View {
+        switch place {
+        case PluginPlace.browse: PluginBrowsePage(crumbs: crumbs, context: context)
+        case PluginPlace.updates: PluginUpdatesPage(crumbs: crumbs, context: context)
+        default: list
+        }
+    }
+
+    private var list: some View {
         WorkspacePage {
             PageHeader(kicker: crumbs.map { $0.uppercased() }.joined(separator: " / "), title: "Plugins", subtitle: summary) {
                 Button { Task { await context.actions.refresh(plugin?.id) } } label: {

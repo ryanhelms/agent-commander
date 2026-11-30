@@ -58,6 +58,8 @@ final class CockpitModel {
     let contributions: ContributionMirror
     /// The feed of the one third-party plugin page that shows (PluginPlacePage.swift).
     let pluginPages: PluginPageFeeds
+    /// What a third-party web panel reads its files and sends its commands with (WebPanelHost.swift).
+    let pluginPanels: WebPanelService
     /// What the MQTT Bridge daemon carries, followed only while its panel shows (MQTTBridge.swift).
     let mqtt = MQTTBridgeFeed()
     /// The provider session of the one worker whose panel is open, and the developer's reattach.
@@ -107,9 +109,17 @@ final class CockpitModel {
             stage: { try await reader.stagePluginRelease($0) },
             consent: { try await reader.consentPluginRelease($0) },
             discard: { try await reader.discardPluginRelease($0) },
-            rollback: { try await reader.rollbackPlugin($0) }), adopt: { [plugins] list in plugins.apply(list) })
+            rollback: { try await reader.rollbackPlugin($0) },
+            updates: .init(notices: { reader.watchPluginNotices() },
+                           checks: { try await reader.pluginUpdateChecks() },
+                           check: { try await reader.checkPluginUpdates() })),
+            browse: .live(), adopt: { [plugins] list in plugins.apply(list) })
         contributions = ContributionMirror(cache: .live(), connect: { reader.watchContributions() })
         pluginPages = PluginPageFeeds(api: { reader.pluginPageAPI(plugin: $0, page: $1) })
+        // A panel reaches only the hosts its plugin declared and the person consented to.
+        pluginPanels = reader.webPanelService { [plugins] id in
+            plugins.plugin(id)?.consented.filter { $0.kind == "network" }.map(\.value) ?? []
+        }
         // A harness that was signed in and no longer is: tell the person outside the window too.
         harnesses.notifyOutsideWindow()
         source = ConsoleSourceModel { workerID, kind, cursor in

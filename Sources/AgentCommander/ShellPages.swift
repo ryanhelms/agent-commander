@@ -18,12 +18,12 @@ import SwiftUI
 //   3. A builder that returns nil has nothing to draw now (the Hosts page without a host list,
 //      the MQTT panel without its bridge), and the next page that draws the place is asked.
 //   4. A third-party place is drawn by the page its `nav.places` entry names, when that page is
-//      one of the same plugin's `pages` entries and is declarative: the kernel's renderer
-//      (PluginPlacePage.swift). It is asked only when no system page draws the place, so a
-//      plugin never draws a system place.
+//      one of the same plugin's `pages` entries: a declarative page by the kernel's renderer
+//      (PluginPlacePage.swift), a web panel by the kernel's sandboxed host (WebPanelHost.swift).
+//      It is asked only when no system page draws the place, so a plugin never draws a system
+//      place.
 //   5. A place no page draws shows the placeholder. For a third-party place it names the plugin
-//      and says why: the service is offline, the page is a web panel, or the manifest names no
-//      such page.
+//      and says why: the service is offline, or the manifest names no such page.
 //
 // View identity. Each builder returns a different view type, and SwiftUI keeps a page's state
 // while the type inside `AnyView` stays the same. So state is kept and dropped exactly where the
@@ -31,8 +31,7 @@ import SwiftUI
 // (Servers and People are both the network page), dropped when another page takes over.
 //
 // A third-party declarative page joins in `pages(for:)`: the kernel's renderer is its builder,
-// and `PageContribution` needs no change for it. A web panel is not built yet (plan item 6.8)
-// and keeps the placeholder.
+// and `PageContribution` needs no change for it. A web panel joins the same way.
 
 /// One page of the main window.
 struct PageContribution: Identifiable, Sendable {
@@ -97,8 +96,19 @@ extension ContributionRegistry {
     /// The pages that draw a place, in the order to try them.
     func pages(for place: String) -> [PageContribution] {
         let system = pages.filter { $0.draws(place) }
-        guard system.isEmpty, let target = thirdPartyPage(for: place), target.kind == .declarative else { return system }
+        guard system.isEmpty, let target = thirdPartyPage(for: place) else { return system }
         let isOffline = thirdPartyIsOffline
+        // A web panel is drawn by the kernel's sandboxed host (WebPanelHost.swift). Its files
+        // come from the service, so an offline service keeps the placeholder and its note.
+        if target.kind == .panel {
+            guard !isOffline else { return system }
+            return [PageContribution(target.page, places: [place]) { context in
+                guard let pages = context.shell.pluginPages, let panels = pages.panels else { return nil }
+                return AnyView(WebPanelPlacePage(target: target, crumbs: context.crumbs, generation: pages.generation, service: panels)
+                    .id(target.identity))
+            }]
+        }
+        guard target.kind == .declarative else { return system }
         return [PageContribution(target.page, places: [place]) { context in
             context.shell.pluginPages.map { pages in
                 AnyView(PluginPlacePage(target: target, crumbs: context.crumbs, isOffline: isOffline,
@@ -140,7 +150,7 @@ extension ContributionRegistry {
         case .declarative?:
             return "\(plugin.name) contributes this place. Its page can’t be shown in this window."
         case .panel?:
-            return "\(plugin.name) contributes this place as a web panel. Web panels can’t be shown in this version of Agent Commander yet."
+            return "\(plugin.name) contributes this place as a web panel. This window has nothing to read the panel’s files with."
         case .native?:
             return "\(plugin.name) contributes this place as a native page, which only a built-in plugin can draw."
         }

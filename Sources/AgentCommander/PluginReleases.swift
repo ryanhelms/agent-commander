@@ -15,6 +15,9 @@ import SwiftUI
 //   Feature model  PluginReleaseFeed      every call to the release routes, and the open consent sheet
 //   For the page   PluginReleasesContext  the feed's state as values, and its intents (PluginReleaseActions)
 //
+// The feed also owns the two models that stage through it: the notices and update checks
+// (PluginUpdates.swift) and the plugin index (PluginIndex.swift).
+//
 // Staging runs nothing from the plugin. Only consent installs it, and consent is only ever sent
 // by the person's own press in the sheet, with the fingerprint and digest that sheet showed.
 // The views are in PluginInstallViews.swift.
@@ -48,9 +51,9 @@ struct PluginConsentItem: Identifiable, Hashable, Sendable {
         switch kind {
         case "process": "It runs as you, with your access to files and the network. Agent Commander starts and stops it."
         case "env": "The variable’s value is passed to the plugin’s program. Its other variables are a short fixed list."
-        case "network": "The plugin declares this host. Agent Commander does not block other hosts yet."
+        case "network": "The plugin declares this host. Its web panel reaches no other host; for the plugin’s own program, Agent Commander does not block other hosts yet."
         case "events": "The plugin is told when these happen. It gets no Agent Commander token or socket."
-        case "ui": value == "panel" ? "A web panel. This version of Agent Commander can’t show web panels yet."
+        case "ui": value == "panel" ? "The plugin’s own web page, in a sandbox. The page reaches only the network hosts listed here, and no files."
                                     : "Agent Commander draws it from the plugin’s description, with the theme’s own colours and type."
         default: "This version of Agent Commander doesn’t know this kind. Ask the publisher what it means before you consent."
         }
@@ -417,6 +420,8 @@ struct PluginReleaseAPI: Sendable {
     var consent: @Sendable (_ consent: PluginConsent) async throws -> PluginInventory
     var discard: @Sendable (_ pluginID: String) async throws -> [PluginStagedRelease]
     var rollback: @Sendable (_ pluginID: String) async throws -> PluginInventory
+    /// The notice bus and the update checks (PluginUpdates.swift). Nil where nothing reports them.
+    var updates: PluginUpdateAPI? = nil
 }
 
 /// Installing from a GitHub release: what is staged, the consent sheet, and rollback. The
@@ -457,15 +462,23 @@ final class PluginReleaseFeed {
     @ObservationIgnored private let adopt: @MainActor (PluginInventory) -> Void
     /// A fixture's own way to turn a staged release into an installed plugin.
     @ObservationIgnored private var fixtureInstall: (@MainActor (PluginStagedRelease) -> Void)?
+    /// The notices about plugin releases and the update checks (PluginUpdates.swift).
+    @ObservationIgnored let updates: PluginUpdateFeed
+    /// The plugin index the Browse page reads (PluginIndex.swift).
+    @ObservationIgnored let browse: PluginBrowseFeed
 
-    init(api: PluginReleaseAPI, adopt: @escaping @MainActor (PluginInventory) -> Void) {
+    init(api: PluginReleaseAPI, browse: PluginBrowseFeed? = nil, adopt: @escaping @MainActor (PluginInventory) -> Void) {
         self.api = api
         self.adopt = adopt
+        updates = api.updates.map { PluginUpdateFeed(api: $0) } ?? PluginUpdateFeed(fixture: [], link: .unsupported)
+        self.browse = browse ?? PluginBrowseFeed()
+        connect()
     }
 
     /// A fixed list for previews and fixtures. It never calls a service; consent and discard
     /// change its own list.
     init(fixture staged: [PluginStagedRelease], support: Support = .available, reviewing: String? = nil, source: String = "",
+         updates: PluginUpdateFeed? = nil, browse: PluginBrowseFeed? = nil,
          install: (@MainActor (PluginStagedRelease) -> Void)? = nil) {
         api = nil
         adopt = { _ in }
@@ -474,6 +487,26 @@ final class PluginReleaseFeed {
         self.reviewing = reviewing
         self.source = source
         fixtureInstall = install
+        self.updates = updates ?? PluginUpdateFeed(fixture: [], link: .unsupported)
+        self.browse = browse ?? PluginBrowseFeed()
+        connect()
+    }
+
+    /// A notice's verb and a Browse install both stage through this feed, so every release
+    /// reaches the one consent sheet.
+    private func connect() {
+        let stage: PluginUpdateFeed.Stage = { [weak self] ref, accept in
+            guard let self else { return "This window can’t stage a release." }
+            return await self.stage(ref, accept: accept)
+        }
+        updates.stage = stage
+        browse.stage = stage
+        updates.review = { [weak self] id in
+            guard let self else { return false }
+            await self.read()
+            self.open(id)
+            return self.reviewing == id
+        }
     }
 
     /// The staged release the sheet shows.
@@ -538,6 +571,48 @@ final class PluginReleaseFeed {
         } catch {
             sourceProblem = HarnessFeed.sentence("The release wasn’t staged.", error)
         }
+    }
+
+    /// Stages a release for a caller that checks it before anyone is asked: a notice's verb or a
+    /// Browse install. When `accept` gives a reason, the staged files are discarded and the sheet
+    /// stays shut. It returns why the sheet didn't open, or nil when it did.
+    func stage(_ ref: PluginReleaseRef, accept: (PluginStagedRelease) -> String?) async -> String? {
+        guard let api else {
+            // A fixture stages nothing. It opens what it already holds for that repository.
+            guard let held = staged.first(where: { $0.source.repository.lowercased() == ref.repository.lowercased() }) else {
+                return "The sample service holds no release for \(ref.repository)."
+            }
+            if let refusal = accept(held) { return refusal }
+            open(held.id)
+            return nil
+        }
+        guard !isStaging else { return "Another release is being staged. Try again when it is done." }
+        isStaging = true
+        defer { isStaging = false }
+        let release: PluginStagedRelease
+        do {
+            release = try await api.stage(ref)
+        } catch {
+            return HarnessFeed.sentence("The release wasn’t staged.", error)
+        }
+        if let refusal = accept(release) {
+            // Not the release that was asked for: it must not wait for a consent.
+            do {
+                place(try await api.discard(release.id))
+            } catch let error as ServiceStatusError where error.status == 404 {
+                place(staged.filter { $0.id != release.id })
+            } catch {
+                place(staged.filter { $0.id != release.id } + [release])
+                return "\(refusal) The staged files couldn’t be deleted: discard \(release.shownName) on Installed."
+            }
+            return refusal
+        }
+        place(staged.filter { $0.id != release.id } + [release])
+        staged.sort { $0.shownName.localizedCaseInsensitiveCompare($1.shownName) == .orderedAscending }
+        consentFailure = nil
+        notice = nil
+        reviewing = release.id
+        return nil
     }
 
     // MARK: Consent
@@ -667,6 +742,10 @@ struct PluginReleasesContext {
     var failures: [String: String] = [:]
     var rollingBack = Set<String>()
     var notice: String? = nil
+    /// The notices about plugin releases and the update checks: the Updates page.
+    var updates = PluginUpdatesContext()
+    /// The plugin index: the Browse page.
+    var browse = PluginBrowseContext()
     var actions = PluginReleaseActions()
 
     init() {}
@@ -684,6 +763,8 @@ struct PluginReleasesContext {
         failures = feed.failures
         rollingBack = feed.rollingBack
         notice = feed.notice
+        updates = PluginUpdatesContext(feed: feed.updates)
+        browse = PluginBrowseContext(feed: feed.browse)
         actions = PluginReleaseActions(
             editSource: { feed.editSource($0) },
             stage: { Task { await feed.stage() } },
@@ -769,6 +850,12 @@ enum PluginReleaseFixture {
 
     @MainActor static func feed(reviewing: String? = nil) -> PluginReleaseFeed {
         PluginReleaseFeed(fixture: staged, reviewing: reviewing)
+    }
+
+    /// The sample notices, update checks and index, with the one release the notices say is
+    /// staged: the Browse and Updates pages.
+    @MainActor static func catalogFeed() -> PluginReleaseFeed {
+        PluginReleaseFeed(fixture: [plantFirstInstall], updates: PluginUpdateFixture.feed(), browse: PluginIndexFixture.feed())
     }
 }
 

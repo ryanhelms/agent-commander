@@ -121,6 +121,9 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     // install field with two staged releases, and the consent sheet over it. Provisional.
     case pluginsInstall = "plugins-install"
     case pluginsConsent = "plugins-consent"
+    // The plugin index and the update notices (item 6.3). Provisional.
+    case pluginsBrowse = "plugins-browse"
+    case pluginsUpdates = "plugins-updates"
     case pluginsMQTT = "plugins-mqtt"
     case pluginsMQTTOffline = "plugins-mqtt-offline"
     // A third-party plugin's declarative page (PluginPageViews.swift), from PluginPageFixture: one
@@ -135,6 +138,8 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         switch self {
         case .plugins, .pluginsGrant, .pluginsInstall, .pluginsConsent: PluginPlace.installed
         case .pluginsProblem: PluginPlace.problems
+        case .pluginsBrowse: PluginPlace.browse
+        case .pluginsUpdates: PluginPlace.updates
         case .pluginsMQTT, .pluginsMQTTOffline: PluginPlace.mqtt
         case .pluginsPage, .pluginsPageStale, .pluginsPageOffline: PluginPageFixture.place
         default: nil
@@ -349,6 +354,12 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .pluginsInstall:
             Info(title: "Plugins · Install from GitHub", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
                  summary: "The install field, two releases waiting for consent, and a plugin’s source with the way back. Provisional.")
+        case .pluginsBrowse:
+            Info(title: "Plugins · Browse", group: "Main window redesign", crumbs: ["Plugins", "Browse"], active: "Browse",
+                 summary: "The plugin index the person pointed at, read on a press. Each entry stages a release for the consent sheet. Provisional.")
+        case .pluginsUpdates:
+            Info(title: "Plugins · Updates", group: "Main window redesign", crumbs: ["Plugins", "Updates"], active: "Updates",
+                 summary: "The update notices that wait, what the last check found, and the way back to a previous version. Provisional.")
         case .pluginsConsent:
             Info(title: "Plugins · Consent", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
                  summary: "The consent sheet: source, publisher key and every capability an update asks for. Provisional.")
@@ -930,7 +941,7 @@ struct PreviewCanvas: View {
              .networkThreads, .networkAudit, .networkFanout, .networkShared, .people,
              .teamsWorkspace, .teamsBoard, .teamsGroups, .teamsHosts, .teamsKnowledge, .teamsDirectory, .teamsAdmin,
              .harnesses, .harnessesAvailable, .harnessesPlugin,
-             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline:
+             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsBrowse, .pluginsUpdates, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline:
             // Drawn by CockpitScreen or ShellPreviewPage in DesignPreviewPage.
             EmptyView()
         }

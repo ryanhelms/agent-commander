@@ -304,6 +304,10 @@ final class ShellPreviewState {
             plugins = PluginFeed(fixture: PluginFixture.releasePlugins,
                                  logs: [MQTTBridge.pluginID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
             pluginReleases = PluginReleaseFixture.feed(reviewing: scenario == .pluginsConsent ? "acme.jira" : nil)
+        case .pluginsBrowse, .pluginsUpdates:
+            plugins = PluginFeed(fixture: PluginUpdateFixture.plugins,
+                                 logs: [MQTTBridge.pluginID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
+            pluginReleases = PluginReleaseFixture.catalogFeed()
         case .harnessesPlugin:
             harnesses = HarnessFixture.feedWithPlugin()
             harnessShown = "acme.plant.agent"
@@ -362,7 +366,7 @@ final class ShellPreviewState {
             approvals: network.approvalCount, friendRequests: network.friendRequestCount,
             sent: network.sentCount, workspaces: teams.workspacePlaces,
             isAdmin: teams.content.isAdmin, membershipRequests: teams.content.requestsWaiting,
-            harnesses: harnesses.tally, plugins: plugins.tally)
+            harnesses: harnesses.tally, plugins: PluginsContext(feed: plugins, releases: pluginReleases).tally)
         // The sample plugin's page gets a place of its own under the plugin's name, where the
         // registry puts a third-party place: after the mode's own sections. The sample list
         // sidebars leave out detail places, so only the mode rail lists it here.

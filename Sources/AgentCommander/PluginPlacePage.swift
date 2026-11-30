@@ -10,7 +10,8 @@ import SwiftUI
 // ATOMIC LEVEL: Values, a feature model and one page. No new component: the page is
 // `DeclarativePage` (PluginPageViews.swift) bound to the feed of the place that shows.
 //
-//   PluginPlaceTarget    what a third-party place opens: the plugin, its page and the page's kind
+//   PluginPlaceTarget    what a third-party place opens: the plugin, its page, the page's kind
+//                        and, for a web panel, its entry file
 //   ContributionRegistry.thirdPartyPage(for:)   a place resolved to its target
 //   PluginPageFeeds      feature model: the feed of the one plugin page that shows
 //   PluginPagesContext   what the page router reads: the feed for a target
@@ -41,6 +42,8 @@ struct PluginPlaceTarget: Equatable, Hashable, Sendable {
     /// The page's title, from its `pages` entry.
     let title: String
     let kind: ContractPageKind
+    /// A web panel's entry file, as a path inside the package. Nil for any other kind.
+    var entry: String? = nil
 
     /// Which page this is, whatever its plugin is called now.
     var identity: String { "\(plugin)\n\(page)" }
@@ -70,7 +73,7 @@ extension ContributionRegistry {
               let id = plugin.navigation.places.first(where: { $0.place.id == place })?.page,
               let page = plugin.page(id) else { return nil }
         return PluginPlaceTarget(place: place, plugin: plugin.id, pluginName: plugin.name, page: page.id,
-                                 title: page.title, kind: page.kind)
+                                 title: page.title, kind: page.kind, entry: page.kind == .panel ? page.entry : nil)
     }
 }
 
@@ -108,14 +111,18 @@ extension ContributionRegistry {
     /// Goes up when the service changes or answers again: the page reads again at once.
     var generation = 0
     var feed: (PluginPlaceTarget) -> PluginPageFeed
+    /// What draws a web panel (WebPanelHost.swift). Nil where nothing serves panel files: the
+    /// place then keeps the placeholder.
+    var panels: WebPanelService? = nil
 
-    init(generation: Int = 0, feed: @escaping (PluginPlaceTarget) -> PluginPageFeed) {
+    init(generation: Int = 0, panels: WebPanelService? = nil, feed: @escaping (PluginPlaceTarget) -> PluginPageFeed) {
         self.generation = generation
+        self.panels = panels
         self.feed = feed
     }
 
-    init(feeds: PluginPageFeeds, generation: Int = 0) {
-        self.init(generation: generation) { feeds.feed(for: $0) }
+    init(feeds: PluginPageFeeds, generation: Int = 0, panels: WebPanelService? = nil) {
+        self.init(generation: generation, panels: panels) { feeds.feed(for: $0) }
     }
 }
 

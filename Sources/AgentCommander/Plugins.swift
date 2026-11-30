@@ -13,7 +13,8 @@ import SwiftUI
 //                  PluginApplies        when a change to a plugin's grants reaches agents
 //                  PluginGrantStanding  whether the service uses a grant as it is written
 //                  PluginTally          the counts the navigation shows
-//                  PluginPlace          the mode's places and how the plugins fall into them
+//                  PluginPlace          the mode's places and how the plugins fall into them. Browse and
+//                                       Updates are places of the release feed (PluginBrowseViews.swift)
 //   Reading        PluginSnapshot       reads `{"restart_required":…,"load_error":…,"plugins":[…]}` and a log
 //   Feature model  PluginFeed           every call to /v1/plugins, the open grant and the logs
 //   For the page   PluginsContext       the feed's state as values, and its intents (PluginActions)
@@ -364,6 +365,12 @@ struct PluginTally: Equatable, Sendable {
     var grants = 0
     /// The MQTT Bridge plugin is installed, so its panel has a place.
     var hasMQTT = false
+    /// The service installs from GitHub releases, so Browse has a place.
+    var hasReleases = false
+    /// The service has a notice bus, so Updates has a place.
+    var hasUpdates = false
+    /// The notices about plugin releases that wait for the person's press.
+    var updates = 0
 
     init() {}
 
@@ -392,13 +399,20 @@ enum PluginPlace {
     /// The MQTT Bridge plugin's own panel (MQTTPanel.swift).
     static let mqtt = "plugins.mqtt"
 
-    static func hasPage(_ id: String) -> Bool { id == problems || id == installed || id == mqtt }
+    /// The plugin index, and installing from it (PluginBrowseViews.swift).
+    static let browse = "plugins.browse"
+    /// The notices about plugin releases, the update checks and rollback (PluginBrowseViews.swift).
+    static let updates = "plugins.updates"
+
+    static func hasPage(_ id: String) -> Bool { id == problems || id == installed || id == mqtt || id == browse || id == updates }
     static func isPanel(_ id: String) -> Bool { id == mqtt }
 
     static func title(_ id: String) -> String {
         switch id {
         case problems: "Problems"
         case mqtt: "MQTT"
+        case browse: "Browse"
+        case updates: "Updates"
         default: "Installed"
         }
     }
@@ -413,6 +427,14 @@ enum PluginPlace {
         }
         places.append(CommanderPlace(id: installed, title: title(installed), mark: .symbol("puzzlepiece.extension"),
                                      count: tally.installed, isDetail: true, countNoun: "installed"))
+        // Updates is hot while a notice waits for the person. Browse needs the release routes.
+        if tally.hasUpdates {
+            places.append(CommanderPlace(id: updates, title: title(updates), mark: .symbol("arrow.triangle.2.circlepath"),
+                                         count: tally.updates, isHot: tally.updates > 0, isDetail: true, countNoun: "waiting"))
+        }
+        if tally.hasReleases {
+            places.append(CommanderPlace(id: browse, title: title(browse), mark: .symbol("square.grid.2x2"), isDetail: true))
+        }
         if tally.hasMQTT {
             places.append(CommanderPlace(id: mqtt, title: title(mqtt), mark: .symbol("dot.radiowaves.left.and.right"), isDetail: true))
         }
@@ -878,7 +900,15 @@ struct PluginsContext {
             setEnabled: { enabled, plugin in Task { await feed.setEnabled(enabled, pluginID: plugin) } })
     }
 
-    var tally: PluginTally { PluginTally(plugins) }
+    /// The counts the navigation shows, with what the release feed adds: the Browse and Updates
+    /// places and the notices that wait.
+    var tally: PluginTally {
+        var tally = PluginTally(plugins)
+        tally.hasReleases = releases.isAvailable
+        tally.hasUpdates = releases.isAvailable && releases.updates.isAvailable
+        tally.updates = tally.hasUpdates ? releases.updates.waiting : 0
+        return tally
+    }
 
     /// Nothing was ever read and the service doesn't answer.
     var isUnavailable: Bool { link == .unavailable && plugins.isEmpty }

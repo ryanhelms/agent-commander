@@ -120,6 +120,16 @@ enum MultiplayerVerb: String, Sendable, CaseIterable {
     case handback
     case handovers
     case fanout
+    /// A friend's declarative plugin pages (item 7.5), under the Watch grant on `resource`. The row's
+    /// value is `{"pages": [{plugin, plugin_name, plugin_version, page, title}]}`.
+    case pluginPages = "plugin-pages"
+    /// One of a friend's declarative plugin pages (`plugin`, `page`) under the Watch grant on
+    /// `resource`. The row's value is a PageView; read it again to follow it.
+    case pluginPage = "plugin-page"
+    /// A press on a friend's plugin page (`plugin`, `page`, `command`, args in `payload`). Needs the
+    /// Watch grant and a current Control hand-over of `resource`. The row's value is `{"result":
+    /// object}`.
+    case pluginCommand = "plugin-command"
     case reviewPost = "review-post"
     /// Teams (increment 5), through `workspace-leave`. The `queue` verbs act on the device itself.
     case queue
