@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"agentcommander/internal/contributions"
+	pluginapi "agentcommander/plugin-api"
 )
 
 // harborExample is the appearance example as shipped in the repository.
@@ -55,14 +56,14 @@ func TestHarborExampleInstallsWithoutAProcess(t *testing.T) {
 	if problems := registry.Problems(record.ID); len(problems) != 0 {
 		t.Fatalf("problems = %+v", problems)
 	}
-	published := map[string]json.RawMessage{}
+	published := map[string][]json.RawMessage{}
 	for _, c := range registry.Snapshot().Contributions {
 		if c.Owner != record.ID || c.OwnerVersion != "1.0.0" || c.System {
 			t.Fatalf("contribution = %+v", c)
 		}
-		published[c.Point] = c.Value
+		published[c.Point] = append(published[c.Point], c.Value)
 	}
-	if len(published) != 2 {
+	if len(published) != 2 || len(published["themes"]) != 1 || len(published["layouts"]) != 2 {
 		t.Fatalf("published points = %v", published)
 	}
 	var theme struct {
@@ -74,14 +75,23 @@ func TestHarborExampleInstallsWithoutAProcess(t *testing.T) {
 			Color    map[string]string `json:"color"`
 		} `json:"tokens"`
 	}
-	if err := json.Unmarshal(published["themes"], &theme); err != nil || theme.ID != "example.harbor" || theme.Title != "Harbor" ||
+	if err := json.Unmarshal(published["themes"][0], &theme); err != nil || theme.ID != "example.harbor" || theme.Title != "Harbor" ||
 		theme.Tokens.Name != "Harbor" || theme.Tokens.Material["window"] != "opaque" || theme.Tokens.Color["focus"] == "" {
-		t.Fatalf("themes entry = %s, %v", published["themes"], err)
+		t.Fatalf("themes entry = %s, %v", published["themes"][0], err)
 	}
 	var layout map[string]string
-	if err := json.Unmarshal(published["layouts"], &layout); err != nil || layout["id"] != "example.harbor.compact" ||
+	if err := json.Unmarshal(published["layouts"][0], &layout); err != nil || layout["id"] != "example.harbor.compact" ||
 		layout["template"] != "mode-rail" || layout["density"] != "compact" {
-		t.Fatalf("layouts entry = %s, %v", published["layouts"], err)
+		t.Fatalf("layouts entry = %s, %v", published["layouts"][0], err)
+	}
+	// The declarative layout is published with its template file's contents.
+	var deck pluginapi.Layout
+	if err := json.Unmarshal(published["layouts"][1], &deck); err != nil || deck.ID != "example.harbor.deck" || deck.Template != "" ||
+		deck.TemplateFile != "layouts/deck.json" || deck.Arrangement == nil || len(deck.Arrangement.Columns) != 2 {
+		t.Fatalf("layouts entry = %s, %v", published["layouts"][1], err)
+	}
+	if err := checkArrangement(*deck.Arrangement); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := Remove(state, record.ID); err != nil {

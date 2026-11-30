@@ -316,7 +316,7 @@ Copy [harbor](../examples/plugins/harbor): it has a theme and a layout, and no r
 
 - **A theme file holds every role in [`theme-tokens.schema.json`](theme-tokens.schema.json),** at most 32 KiB. Install names each missing role. A manifest has at most 16 themes.
 - **A color is `#RRGGBB`,** or a color role of the same theme, either with an optional `@opacity`. Keep each ink at 4.5:1 or more on every fill it is drawn on.
-- **A layout names a host `template`:** `grouped-sidebar`, `mode-rail` or `needs-you-first`. Its `density` is `comfortable` or `compact`. `template_file` waits for plan item 3.6.
+- **A layout names a host `template`:** `grouped-sidebar`, `mode-rail` or `needs-you-first`. Its `density` is `comfortable` or `compact`. In place of `template`, `template_file` names a declarative template: a JSON file of at most 4 KiB that arranges the host's navigation parts (`layout-arrangement.schema.json`, provisional). See [the example](../examples/plugins/harbor/layouts/deck.json) and the rules in [README.md](README.md).
 - **Themes and layouts need no grant.** They appear as soon as the plugin installs.
 
 ## 5. Harnesses
@@ -482,6 +482,7 @@ These are the commands users run. Downloads go through the GitHub CLI (`gh`) wit
 | `agentctl plugin consent ID --key FINGERPRINT [--digest DIGEST]` | Trusts the key and capabilities shown, pins the key, and installs. With `--digest`, it installs only the package that was shown. |
 | `agentctl plugin discard ID` | Deletes a staged release. |
 | `agentctl plugin update ID [TAG]` | Stages the latest or named release of a plugin installed from GitHub. |
+| `agentctl plugin updates [--check] [ID]` | Shows the last update check. With `--check`, it reads the newest release of each plugin installed from GitHub and verifies its signed statement. It downloads no archive and installs nothing. |
 | `agentctl plugin rollback ID` | Returns to the previous installed version. |
 | `agentctl plugin install ./folder` | Installs a local folder, for development. |
 | `agentctl plugin list`, `remove ID` | Lists installed plugins; uninstalls one and withdraws its grants. |
@@ -498,6 +499,8 @@ An update installs at once when the pinned key signed it and it asks for nothing
 - It is older than the installed version.
 
 An update signed by another key stops, and nothing is staged. To trust a new key, the user removes the plugin and installs it again.
+
+Commander checks for updates only when the user asks: `agentctl plugin updates --check`, or the Updates page. Nothing checks on a timer. A newer release signed by the pinned key raises a notice; one signed by another key raises a notice that the update is stopped.
 
 ### Roll back
 

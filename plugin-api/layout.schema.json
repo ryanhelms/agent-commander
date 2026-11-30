@@ -27,7 +27,11 @@
     },
     "template_file": {
       "$ref": "common.schema.json#/$defs/packagePath",
-      "description": "A declarative template. Its format is defined by plan item 3.6."
+      "description": "A declarative template matching layout-arrangement.schema.json, at most 4 KiB."
+    },
+    "arrangement": {
+      "$ref": "layout-arrangement.schema.json",
+      "description": "The template file's contents. Commander fills it in the contribution snapshot after checking the file at install. A manifest leaves it out."
     },
     "density": {
       "enum": [

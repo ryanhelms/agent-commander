@@ -691,6 +691,109 @@
       "required": [
         "staged"
       ]
+    },
+    "NoticeSet": {
+      "type": "object",
+      "description": "Go type notices.Set (internal/notices/notices.go): the whole current notice set. Each entry follows plugin-api/notice.schema.json. problems names a source that could not be read; its notices are missing and the others still appear.",
+      "properties": {
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "plugin-api/notice.schema.json"
+          }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "text"
+            ]
+          }
+        }
+      },
+      "required": [
+        "notices"
+      ]
+    },
+    "UpdateCheck": {
+      "type": "object",
+      "description": "Go type plugins.UpdateCheck (internal/plugins/updates.go): the last check of one plugin installed from a release, made against the installed version and digest it names.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "installed_version": {
+          "type": "string"
+        },
+        "installed_tag": {
+          "type": "string"
+        },
+        "installed_digest": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "available",
+            "current",
+            "key_changed",
+            "failed"
+          ]
+        },
+        "latest_tag": {
+          "type": "string"
+        },
+        "latest_version": {
+          "type": "string"
+        },
+        "key_fingerprint": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "checked_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "repository",
+        "installed_version",
+        "installed_tag",
+        "installed_digest",
+        "status",
+        "checked_at"
+      ]
+    },
+    "UpdateList": {
+      "type": "object",
+      "description": "Go type service.UpdateList.",
+      "properties": {
+        "updates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UpdateCheck"
+          }
+        }
+      },
+      "required": [
+        "updates"
+      ]
     }
   },
   "routes": [
@@ -1026,7 +1129,49 @@
       },
       "response": {
         "stream": "text/event-stream",
-        "description": "ACP catalog pin notices read from the state directory's catalog/pins."
+        "description": "ACP catalog pin notices read from the state directory's catalog/pins, as {\"updates\": [...]}. Kept unchanged for the app's adapter update item; GET /v1/notices/events carries the same notices as kind adapter.update_staged."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notices",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/NoticeSet"
+        },
+        "description": "The notice bus's current set, read from local state: ACP catalog pins, staged plugin releases and saved plugin update checks. It never runs gh."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notices/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "data: frames, each a NoticeSet, sent on connection and whenever the set changes: after an in-process change, when a watched file changes (checked every second) and on the ten second heartbeat. It never runs gh."
       }
     },
     {
@@ -1637,6 +1782,59 @@
           "$ref": "#/$defs/PluginList"
         },
         "description": "Makes the kept previous version current and keeps the replaced one as previous, so a second rollback undoes the first. Refused with 400 when the previous files no longer match their digest or cannot serve a grant; 409 when no previous version is kept; 404 when the plugin is not installed."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/updates",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/UpdateList"
+        },
+        "description": "The last update check of each installed plugin that still applies to its installed version. It reads local files only and never runs gh."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/updates/check",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "One plugin ID; an empty body checks every plugin installed from a release."
+            }
+          }
+        },
+        "description": "The body may be empty."
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/UpdateList"
+        },
+        "description": "Runs gh release view on each pinned repository and, when the newest tag is not the installed one, downloads only plugin-release.json, its signature and publisher.pem to verify them. It stages and installs nothing. At most 64 plugins are read per run, each past the cap reported as failed and not read; 30 seconds per gh call and two minutes per run. 404 for an ID that is not installed; 400 for a plugin installed from a folder or a malformed body."
       }
     },
     {

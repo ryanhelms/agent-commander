@@ -1,0 +1,22 @@
+{
+  "id": "acme.deck",
+  "title": "Deck",
+  "density": "compact",
+  "template_file": "layouts/deck.json",
+  "arrangement": {
+    "format": 1,
+    "columns": [
+      {
+        "parts": [
+          "mode-rail"
+        ]
+      },
+      {
+        "parts": [
+          "mode-title",
+          "mode-places"
+        ]
+      }
+    ]
+  }
+}

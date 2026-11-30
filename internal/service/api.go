@@ -141,6 +141,7 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	bus := s.eventBus()
 	s.mu.Unlock()
 	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools, bus)
+	(&noticeRoutes{stateDir: stateDir, bus: bus}).register(mux)
 	(&harnessRoutes{stateDir: stateDir, launcher: launcher, contributions: pluginRoutes.contributions}).register(mux)
 	pluginRoutes.register(mux)
 	mux.handle("GET /v1/network/coordinator", workerOnly(WorkerCoordinator), s.handleJSON(s.networkCoordinator))

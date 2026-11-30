@@ -124,6 +124,39 @@ let shellRenderDirectory = ProcessInfo.processInfo.environment["SHELL_RENDER_DIR
             atPath: folder.appendingPathComponent(Self.fileName("layout-needs-you-first-needs-you", .console)).path))
     }
 
+    /// The live window in a declarative navigation template (plugin platform, item 3.6): the
+    /// example plugin's Harbor deck in both themes on Needs you, a network place and Settings,
+    /// where Preferences offers it; then two more arrangements at the compact density. The same
+    /// fixture as `drawsTheLiveShellInEachLayout`, so the pictures compare with the host templates'.
+    @Test(.enabled(if: shellRenderDirectory != nil)) func drawsTheLiveShellInADeclarativeLayout() async throws {
+        let folder = URL(fileURLWithPath: try #require(shellRenderDirectory), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let layouts = try LayoutArrangementTests.harborMirror().layouts
+        let deck = layouts.layout(for: LayoutArrangementTests.deck)
+        #expect(deck.arrangement != nil)
+        func draw(_ layout: NavigationLayout, place: String, _ name: String, theme: Theme) async throws {
+            let view = Self.live(place: place)
+                .environment(\.navigationLayout, layout)
+                .environment(\.layoutOffer, LayoutOffer(options: layouts.options, choice: LayoutArrangementTests.deck))
+            try await Self.write(view, "layout-declarative-\(name)", theme: theme, to: folder)
+        }
+        for id in ThemeID.builtIn {
+            let theme = Theme.named(id)
+            try await draw(deck, place: LiveShell.needsYou, "harbor-deck-needs-you", theme: theme)
+            try await draw(deck, place: LiveShell.servers, "harbor-deck-servers", theme: theme)
+            try await draw(deck, place: LiveShell.settings, "harbor-deck-settings", theme: theme)
+        }
+        let railAndList = try #require(NavigationArrangement(columns: [[.brand, .inbox, .allPlaces, .profile], [.modeRail]], foldsGroups: true))
+        try await draw(NavigationLayout(density: .compact, arrangement: railAndList), place: LiveShell.servers,
+                       "list-and-trailing-rail-compact-servers", theme: .console)
+        let bare = try #require(NavigationArrangement(columns: [[.modeRail], [.modePlaces]]))
+        try await draw(NavigationLayout(density: .compact, arrangement: bare), place: LiveShell.servers,
+                       "bare-rail-compact-servers", theme: .console)
+        #expect(FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent(Self.fileName("layout-declarative-harbor-deck-needs-you", .console)).path))
+    }
+
     /// The coordinator wall inside the shell lays out without a window. Kept out of the demo set.
     @Test(.enabled(if: shellRenderDirectory != nil && ProcessInfo.processInfo.environment["SHELL_RENDER_WALL"] != nil))
     func drawsTheWallInsideTheShell() async throws {

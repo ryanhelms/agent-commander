@@ -128,6 +128,8 @@ func releaseCommand(ctx context.Context, stateDir string, args []string, out *js
 			return installRelease(ctx, stateDir, ref, out)
 		}
 		return fmt.Errorf("%w: %s", plugins.ErrNotInstalled, args[1])
+	case "updates":
+		return updatesCommand(ctx, stateDir, args[1:], out)
 	case "staged":
 		if len(args) != 1 {
 			return errors.New("usage: agentctl plugin staged")
@@ -196,4 +198,53 @@ func releaseCommand(ctx context.Context, stateDir string, args []string, out *js
 		return out.Encode(record)
 	}
 	return errors.New(pluginUsage)
+}
+
+// updatesCommand prints the last update check, or with --check reads the
+// newest release of each plugin installed from GitHub first. Only --check
+// runs gh, and it stages and installs nothing.
+func updatesCommand(ctx context.Context, stateDir string, args []string, out *json.Encoder) error {
+	check, id := false, ""
+	for _, arg := range args {
+		switch {
+		case arg == "--check" && !check:
+			check = true
+		case !strings.HasPrefix(arg, "-") && id == "":
+			id = arg
+		default:
+			return errors.New("usage: agentctl plugin updates [--check] [ID]")
+		}
+	}
+	var updates []plugins.UpdateCheck
+	var err error
+	if check {
+		updates, err = plugins.CheckUpdates(ctx, stateDir, id, plugins.GitHub{})
+	} else {
+		updates, err = plugins.Updates(stateDir)
+	}
+	if err != nil {
+		return err
+	}
+	shown := updates[:0:0]
+	for _, u := range updates {
+		if id != "" && u.ID != id {
+			continue
+		}
+		shown = append(shown, u)
+		switch u.Status {
+		case plugins.UpdateAvailable:
+			fmt.Fprintf(os.Stderr, "%s %s is available (%s is installed). To take it: agentctl plugin update %s %s; it waits for consent if it asks for anything new\n",
+				u.ID, u.LatestVersion, u.InstalledVersion, u.ID, u.LatestTag)
+		case plugins.UpdateCurrent:
+			fmt.Fprintf(os.Stderr, "%s %s is up to date.\n", u.ID, u.InstalledVersion)
+		case plugins.UpdateKeyChanged:
+			fmt.Fprintf(os.Stderr, "%s: %s. The update is stopped.\n", u.ID, u.Error)
+		default:
+			fmt.Fprintf(os.Stderr, "%s: the check failed: %s\n", u.ID, u.Error)
+		}
+	}
+	if len(shown) == 0 && !check {
+		fmt.Fprintln(os.Stderr, "No update check is recorded. Run agentctl plugin updates --check to read the newest releases through gh.")
+	}
+	return out.Encode(shown)
 }

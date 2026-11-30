@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "acme.jira",
+      "repository": "acme/commander-jira",
+      "name": "Jira",
+      "description": "Read Jira issues from a coordinator.",
+      "publisher_key_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "tags": ["tasks", "atlassian"]
+    },
+    {
+      "id": "acme.dusk",
+      "repository": "acme/commander-dusk-theme",
+      "name": "Dusk theme"
+    }
+  ]
+}

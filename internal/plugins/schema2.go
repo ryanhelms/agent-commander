@@ -181,6 +181,9 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 		ids["themes"] = append(ids["themes"], v.ID)
 	}
 	for _, v := range c.Layouts {
+		if v.Arrangement != nil {
+			return fmt.Errorf("layout %q: leave arrangement out; Commander reads it from the layout's template_file", v.ID)
+		}
 		ids["layouts"] = append(ids["layouts"], v.ID)
 	}
 	for _, v := range c.Commands {

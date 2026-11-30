@@ -4,13 +4,14 @@
   "version": "1.0.0",
   "api": "1",
   "name": "Harbor appearance",
-  "description": "An example appearance plugin with no runtime: the Harbor theme and a compact mode rail layout.",
+  "description": "An example appearance plugin with no runtime: the Harbor theme, a compact mode rail layout and a declarative navigation template.",
   "contributes": {
     "themes": [
       { "id": "example.harbor", "title": "Harbor", "file": "themes/harbor.json" }
     ],
     "layouts": [
-      { "id": "example.harbor.compact", "title": "Harbor compact", "template": "mode-rail", "density": "compact" }
+      { "id": "example.harbor.compact", "title": "Harbor compact", "template": "mode-rail", "density": "compact" },
+      { "id": "example.harbor.deck", "title": "Harbor deck", "template_file": "layouts/deck.json", "density": "comfortable" }
     ]
   }
 }

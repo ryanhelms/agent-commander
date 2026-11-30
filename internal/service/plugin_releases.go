@@ -25,6 +25,7 @@ func (p *pluginRoutes) registerReleases(mux *routeMux) {
 	mux.handle("POST /v1/plugins/staged/{id}/consent", ownerOnly, p.reportErrors(p.consentStaged))
 	mux.handle("POST /v1/plugins/staged/{id}/discard", ownerOnly, p.reportErrors(p.discardStaged))
 	mux.handle("POST /v1/plugins/{id}/rollback", ownerOnly, p.reportErrors(p.rollback))
+	p.registerUpdates(mux)
 }
 
 // StagedList is the body of GET /v1/plugins/staged.
@@ -51,6 +52,7 @@ func (p *pluginRoutes) stageRelease(w http.ResponseWriter, r *http.Request) erro
 	// Staging writes only the staging area, so it does not hold the lock
 	// that grant changes wait on while gh downloads.
 	view, err := plugins.StageRelease(r.Context(), p.stateDir, ref, plugins.ReleaseOptions{GitHub: p.github})
+	p.noticesChanged()
 	if err != nil {
 		return bad(err.Error())
 	}
@@ -78,6 +80,7 @@ func (p *pluginRoutes) consentStaged(w http.ResponseWriter, r *http.Request) err
 	p.mu.Lock()
 	_, err := plugins.ConsentRelease(r.Context(), p.stateDir, r.PathValue("id"), body, releaseInstallOptions())
 	p.mu.Unlock()
+	p.noticesChanged()
 	if errors.Is(err, plugins.ErrNotStaged) {
 		return missing("staged release")
 	}
@@ -92,6 +95,7 @@ func (p *pluginRoutes) discardStaged(w http.ResponseWriter, r *http.Request) err
 	p.mu.Lock()
 	err := plugins.DiscardStaged(p.stateDir, r.PathValue("id"))
 	p.mu.Unlock()
+	p.noticesChanged()
 	if errors.Is(err, plugins.ErrNotStaged) {
 		return missing("staged release")
 	}
@@ -105,6 +109,7 @@ func (p *pluginRoutes) rollback(w http.ResponseWriter, r *http.Request) error {
 	p.mu.Lock()
 	_, err := plugins.Rollback(p.stateDir, r.PathValue("id"))
 	p.mu.Unlock()
+	p.noticesChanged()
 	switch {
 	case errors.Is(err, plugins.ErrNotInstalled):
 		return missing("plugin")

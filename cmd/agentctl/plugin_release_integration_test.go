@@ -19,7 +19,8 @@ import (
 // fake gh on PATH and fixture releases signed with throwaway keys: a first
 // install that waits for consent, an update with the pinned key, an update
 // with a new capability that stays staged, a changed key that stops an
-// update, and rollback.
+// update, and rollback. An update check reports the pinned-key update
+// before it is taken, and installs nothing.
 func TestPluginReleaseInstallThroughAgentctl(t *testing.T) {
 	if os.Getenv("AGENT_COMMANDER_TEST_INTEGRATION") != "1" {
 		t.Skip("builds agentctl and runs it as a subprocess")
@@ -90,6 +91,15 @@ func TestPluginReleaseInstallThroughAgentctl(t *testing.T) {
 	}
 
 	publish("1.1.0", key, "api.example.com")
+	if _, stderr := agentctl(false, "updates"); !strings.Contains(stderr, "No update check is recorded") {
+		t.Fatalf("updates without --check must not run gh: %s", stderr)
+	}
+	if _, stderr := agentctl(false, "updates", "--check"); !strings.Contains(stderr, "acme.demo 1.1.0 is available (1.0.0 is installed)") || version() != "1.0.0" {
+		t.Fatalf("an update check must report 1.1.0 and install nothing: %s, version %s", stderr, version())
+	}
+	if stdout, _ := agentctl(false, "updates"); !strings.Contains(stdout, `"status": "available"`) {
+		t.Fatalf("the saved check: %s", stdout)
+	}
 	if _, stderr := agentctl(false, "update", "acme.demo"); !strings.Contains(stderr, "asks for nothing new") || version() != "1.1.0" {
 		t.Fatalf("update with the pinned key: %s, version %s", stderr, version())
 	}

@@ -675,6 +675,7 @@ struct ContractThemeTokensWall: Codable, Equatable, Sendable {
 
 /// One entry of contributes["layouts"].
 struct ContractLayout: Codable, Equatable, Sendable {
+    var arrangement: ContractLayoutArrangement?
     var density: ContractLayoutDensity
     var id: String
     var template: ContractLayoutTemplate?
@@ -682,6 +683,7 @@ struct ContractLayout: Codable, Equatable, Sendable {
     var title: String
 
     enum CodingKeys: String, CodingKey {
+        case arrangement
         case density
         case id
         case template
@@ -699,6 +701,37 @@ enum ContractLayoutTemplate: String, Codable, Equatable, Sendable, CaseIterable 
     case groupedSidebar = "grouped-sidebar"
     case modeRail = "mode-rail"
     case needsYouFirst = "needs-you-first"
+}
+
+/// A declarative navigation template: the file a layouts entry names in template_file. It arranges the host's navigation parts in one or two columns. The host draws every part, and it draws Settings, every mode and Needs you whatever the file says. Provisional (plan item 3.6).
+struct ContractLayoutArrangement: Codable, Equatable, Sendable {
+    var columns: [ContractLayoutArrangementColumns]
+    var foldsGroups: Bool?
+    var format: Int
+
+    enum CodingKeys: String, CodingKey {
+        case columns
+        case foldsGroups = "folds_groups"
+        case format
+    }
+}
+
+struct ContractLayoutArrangementColumns: Codable, Equatable, Sendable {
+    var parts: [ContractLayoutArrangementColumnsParts]
+
+    enum CodingKeys: String, CodingKey {
+        case parts
+    }
+}
+
+enum ContractLayoutArrangementColumnsParts: String, Codable, Equatable, Sendable, CaseIterable {
+    case modeRail = "mode-rail"
+    case brand
+    case modeTitle = "mode-title"
+    case inbox
+    case modePlaces = "mode-places"
+    case allPlaces = "all-places"
+    case profile
 }
 
 /// One entry of contributes["commands"]. Shortcuts and menu positions are fields of the command.
@@ -1279,5 +1312,103 @@ struct ContractEventMessage: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case topic
+    }
+}
+
+/// index.json in the public plugin index repository: the list the Browse page reads. The index is untrusted data. An entry suggests a repository; it never grants trust. Install still stages the release, verifies its publisher signature, pins the key on first install and asks for consent. Versions are not listed: the release is the source of truth.
+struct ContractPluginIndex: Codable, Equatable, Sendable {
+    var plugins: [ContractPluginIndexPlugins]
+    var schema: Int
+
+    enum CodingKeys: String, CodingKey {
+        case plugins
+        case schema
+    }
+}
+
+struct ContractPluginIndexPlugins: Codable, Equatable, Sendable {
+    var description: String?
+    var id: String
+    var name: String
+    var publisherKeyFingerprint: String?
+    var repository: String
+    var tags: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case id
+        case name
+        case publisherKeyFingerprint = "publisher_key_fingerprint"
+        case repository
+        case tags
+    }
+}
+
+/// One entry of the notice bus, as GET /v1/notices and GET /v1/notices/events send it. The service sends the whole current set each time, so a notice that is gone has ended. The action is a closed set of kinds the app maps to its own calls; a notice never carries a path or URL to open.
+struct ContractNotice: Codable, Equatable, Sendable {
+    var action: ContractNoticeAction?
+    var id: String
+    var kind: ContractNoticeKind
+    var source: String
+    var subject: ContractNoticeSubject?
+    var text: String
+    var title: String
+    var tone: ContractTone
+
+    enum CodingKeys: String, CodingKey {
+        case action
+        case id
+        case kind
+        case source
+        case subject
+        case text
+        case title
+        case tone
+    }
+}
+
+/// What the notice offers. stage_release: POST /v1/plugins/releases with the subject's repository and tag, then show the consent sheet for the staged release. review_staged: show the consent sheet for the subject's plugin from GET /v1/plugins/staged. Neither installs anything by itself.
+struct ContractNoticeAction: Codable, Equatable, Sendable {
+    var kind: ContractNoticeActionKind
+    var label: String
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case label
+    }
+}
+
+enum ContractNoticeActionKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case stageRelease = "stage_release"
+    case reviewStaged = "review_staged"
+}
+
+enum ContractNoticeKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case adapterUpdateStaged = "adapter.update_staged"
+    case pluginUpdateAvailable = "plugin.update_available"
+    case pluginUpdateRefused = "plugin.update_refused"
+    case pluginReleaseStaged = "plugin.release_staged"
+}
+
+/// What the notice is about. Each kind fills the fields it needs.
+struct ContractNoticeSubject: Codable, Equatable, Sendable {
+    var adapter: String?
+    var availableVersion: String?
+    var digest: String?
+    var installedVersion: String?
+    var keyFingerprint: String?
+    var plugin: String?
+    var repository: String?
+    var tag: String?
+
+    enum CodingKeys: String, CodingKey {
+        case adapter
+        case availableVersion = "available_version"
+        case digest
+        case installedVersion = "installed_version"
+        case keyFingerprint = "key_fingerprint"
+        case plugin
+        case repository
+        case tag
     }
 }

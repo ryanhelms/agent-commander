@@ -21,6 +21,8 @@ const pluginUsage = `usage:
                                           it installs once consented
   agentctl plugin update ID [TAG]         Stage the latest or named release of a plugin
                                           installed from GitHub
+  agentctl plugin updates [--check] [ID]  Show the last update check; --check reads the
+                                          newest releases through gh and installs nothing
   agentctl plugin staged                  List staged releases and what they ask for
   agentctl plugin consent ID --key FINGERPRINT [--digest DIGEST]
                                           Trust the staged release's key and capabilities,
@@ -66,7 +68,7 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "Installed %s %s.%s\n", record.ID, record.Version, grantHint(record))
 		return out.Encode(record)
-	case "update", "staged", "consent", "discard", "rollback":
+	case "update", "updates", "staged", "consent", "discard", "rollback":
 		return releaseCommand(ctx, stateDir, args, out)
 	case "list":
 		if len(args) != 1 {

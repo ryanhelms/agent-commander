@@ -6,7 +6,9 @@ import SwiftUI
 //
 //   NavigationTemplate            one of the host's three navigation templates
 //   LayoutDensity                 how closely the navigation's rows sit
-//   NavigationLayout              a template at a density: the value the window draws
+//   NavigationLayout              a template at a density: the value the window draws. A
+//                                 third party's own template is its `arrangement`
+//                                 (LayoutArrangement.swift)
 //   LayoutContribution            one layout on offer: its ID, title and a line that describes it
 //   LayoutCatalog                 the layouts registered now, in the order Preferences lists
 //                                 them, and the layout in force for a stored choice
@@ -22,8 +24,9 @@ import SwiftUI
 //      the service sent them. They come from the mirror, so the cached ones draw offline.
 //   3. An ID is taken once. System layouts claim theirs first; a later duplicate is left out, and
 //      so is a third-party layout whose ID is neither its plugin's ID nor starts with it and a dot.
-//   4. A third-party layout names one of the host's templates. One with a template file of its
-//      own is left out until declarative templates arrive (item 3.6).
+//   4. A third-party layout names one of the host's templates, or brings a template file whose
+//      contents the service sends as the entry's arrangement (item 3.6). An entry with both, with
+//      a file and no contents, or with contents that break an arrangement rule is left out.
 //   5. A stored choice that names no registered layout draws the mode rail. The stored choice is
 //      left as it is, so the layout is back when its plugin is.
 
@@ -52,8 +55,11 @@ enum LayoutDensity: String, CaseIterable, Sendable {
 
 /// A template at a density.
 struct NavigationLayout: Equatable, Sendable {
+    /// The host template drawn while `arrangement` is nil.
     var template = NavigationTemplate.modeRail
     var density = LayoutDensity.comfortable
+    /// A third party's own template. When set, the window draws it in place of `template`.
+    var arrangement: NavigationArrangement? = nil
 }
 
 /// A layout's ID: a system layout's under `commander.`, a third party's under its plugin's ID.
@@ -117,17 +123,34 @@ extension ContributionRegistry {
         }
         for plugin in plugins {
             for value in plugin.points[Self.layoutsPoint] ?? [] {
-                guard let entry = Self.layoutEntry(value), Self.owns(plugin.id, entry.id), entry.templateFile == nil,
-                      let template = entry.template.flatMap({ NavigationTemplate(rawValue: $0.rawValue) }),
+                guard let entry = Self.layoutEntry(value), Self.owns(plugin.id, entry.id),
                       let density = LayoutDensity(rawValue: entry.density.rawValue),
+                      let (layout, look) = Self.layout(entry, density),
                       taken.insert(LayoutID(rawValue: entry.id)).inserted else { continue }
-                let look = density == .compact ? "\(template.title), compact." : "\(template.title)."
-                result.append(LayoutContribution(id: LayoutID(rawValue: entry.id), title: entry.title,
-                                                 layout: NavigationLayout(template: template, density: density),
+                result.append(LayoutContribution(id: LayoutID(rawValue: entry.id), title: entry.title, layout: layout,
                                                  detail: "\(look) From the \(plugin.name) plugin."))
             }
         }
         return result
+    }
+
+    /// The layout an entry asks for and the sentence that describes it. Nil when the entry names
+    /// no host template and brings no arrangement the host can draw, or has both.
+    private static func layout(_ entry: ContractLayout, _ density: LayoutDensity) -> (NavigationLayout, String)? {
+        let compact = density == .compact
+        switch (entry.template, entry.templateFile, entry.arrangement) {
+        case (let template?, nil, nil):
+            guard let template = NavigationTemplate(rawValue: template.rawValue) else { return nil }
+            return (NavigationLayout(template: template, density: density), compact ? "\(template.title), compact." : "\(template.title).")
+        case (nil, _?, let contract?):
+            guard let arrangement = NavigationArrangement(contract) else { return nil }
+            // The nearest host template, for anything that asks which one: it is never drawn.
+            let nearest: NavigationTemplate = arrangement.has(.modeRail) ? .modeRail : (arrangement.has(.inbox) ? .needsYouFirst : .groupedSidebar)
+            return (NavigationLayout(template: nearest, density: density, arrangement: arrangement),
+                    compact ? "\(arrangement.summary). Compact." : "\(arrangement.summary).")
+        default:
+            return nil
+        }
     }
 
     private static func layoutEntry(_ value: ContractJSON) -> ContractLayout? {

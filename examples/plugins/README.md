@@ -14,26 +14,26 @@ A running service applies each change at once; no restart is needed. Start a new
 
 ## Try the appearance example
 
-[harbor](harbor) adds a theme and a layout and has no program. Its manifest uses schema 2 and leaves out `runtime`, so install copies the folder and checks the theme, and starts nothing.
+[harbor](harbor) adds a theme and two layouts and has no program: a compact mode rail, and Harbor deck, a declarative template that pins the inbox over the mode rail's list. Its manifest uses schema 2 and leaves out `runtime`, so install copies the folder, checks the theme and the template, and starts nothing.
 
 ```sh
 agentctl plugin install examples/plugins/harbor
 agentctl plugin list
 ```
 
-Install refuses a theme that misses a token role, and names each missing role. Nothing needs a grant: a running service publishes the theme and layout at once, and `GET /v1/plugins/contributions` lists them. To uninstall:
+Install refuses a theme that misses a token role, and names each missing role. Nothing needs a grant: a running service publishes the theme and layouts at once, and `GET /v1/plugins/contributions` lists them. To uninstall:
 
 ```sh
 agentctl plugin remove example.harbor
 ```
 
-The service withdraws both contributions.
+The service withdraws its contributions.
 
 To make your own appearance plugin, start from a copy of the folder:
 
 - **Manifest.** `plugin.json` has `"schema": 2` and `"api": "1"`, and no `runtime`. Each theme and layout ID starts with the plugin ID.
 - **Theme.** `contributes.themes` lists each theme's `id`, `title` and `file`. The file holds every role in [theme-tokens.schema.json](../../plugin-api/theme-tokens.schema.json), up to 32 KiB. A color is `#RRGGBB`, a color role of the same theme, or either with `@opacity`. Keep each ink at 4.5:1 or more on every fill it is drawn on.
-- **Layout.** `contributes.layouts` names a host `template` (`grouped-sidebar`, `mode-rail` or `needs-you-first`) and a `density` (`comfortable` or `compact`). Declarative templates (`template_file`) are not supported yet.
+- **Layout.** `contributes.layouts` names a host `template` (`grouped-sidebar`, `mode-rail` or `needs-you-first`) and a `density` (`comfortable` or `compact`). In place of `template`, `template_file` names a declarative template such as [layouts/deck.json](harbor/layouts/deck.json): one or two columns of the host's parts (`mode-rail`, `brand`, `mode-title`, `inbox`, `mode-places`, `all-places`, `profile`), matching [layout-arrangement.schema.json](../../plugin-api/layout-arrangement.schema.json). The format is provisional. Commander draws every part, and always shows every mode, Needs you and Settings.
 
 ## Try the page example
 

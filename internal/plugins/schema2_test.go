@@ -214,7 +214,7 @@ func TestAppearanceRefusals(t *testing.T) {
 	}
 	for want, m := range map[string]string{
 		"leave tokens out": manifest(map[string]any{"themes": []any{map[string]any{"id": "acme.paper", "title": "P", "file": "themes/paper.json", "tokens": tokens}}}),
-		"template_file":    manifest(map[string]any{"layouts": []any{map[string]any{"id": "acme.paper", "title": "P", "template_file": "themes/t.json", "density": "compact"}}}),
+		"(themes/t.json)":  manifest(map[string]any{"layouts": []any{map[string]any{"id": "acme.paper", "title": "P", "template_file": "themes/t.json", "density": "compact"}}}),
 	} {
 		_, err := Install(context.Background(), t.TempDir(), packageWith(t, m, "themes/paper.json", "themes/t.json"), InstallOptions{})
 		if err == nil || !strings.Contains(err.Error(), want) {

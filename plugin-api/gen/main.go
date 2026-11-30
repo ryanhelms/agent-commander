@@ -40,6 +40,7 @@ var roots = []struct{ file, name string }{
 	{"theme", "Theme"},
 	{"theme-tokens", "ThemeTokens"},
 	{"layout", "Layout"},
+	{"layout-arrangement", "LayoutArrangement"},
 	{"command", "Command"},
 	{"route", "Route"},
 	{"event", "Event"},
@@ -61,6 +62,8 @@ var roots = []struct{ file, name string }{
 	{"harness-entry", "HarnessEntry"},
 	{"route-request", "RouteRequest"},
 	{"event-message", "EventMessage"},
+	{"plugin-index", "PluginIndex"},
+	{"notice", "Notice"},
 }
 
 type node = map[string]any

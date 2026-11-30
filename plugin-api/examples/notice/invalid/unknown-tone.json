@@ -1,0 +1,8 @@
+{
+  "id": "plugins.update:acme.demo",
+  "source": "plugins",
+  "kind": "plugin.update_available",
+  "tone": "urgent",
+  "title": "Demo 1.1.0 is available",
+  "text": "Demo 1.0.0 is installed."
+}

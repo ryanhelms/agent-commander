@@ -43,6 +43,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `common.schema.json` | Shared definitions |
 | `nav-mode`, `nav-group`, `nav-place` | One entry of `nav.modes`, `nav.groups`, `nav.places` |
 | `page`, `theme`, `layout`, `command`, `route`, `event`, `tool`, `state-section` | One entry of `pages`, `themes`, `layouts`, `commands`, `routes`, `events`, `tools`, `state.sections` |
+| `layout-arrangement.schema.json` | A declarative navigation template: the file a layouts entry names in `template_file` (provisional) |
 | `theme-tokens.schema.json` | The token file a theme points at |
 | `contribution.schema.json`, `contribution-snapshot.schema.json` | One registry entry, and the snapshot `GET /v1/plugins/contributions` and its event stream carry |
 | `mcp-tools.schema.json`, `catalog/mcp-tools.json` | The `mcpbridge` tools and the roles that get each. `make generate` rewrites the catalog |
@@ -70,7 +71,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 - `write` tools are refused until plan item 6.4.
 - A theme's token file matches `theme-tokens.schema.json`. Install refuses a file that misses a role and names each missing role, such as `color.live`. A token file is at most 32 KiB, and a manifest has at most 16 themes. A manifest leaves a theme's `tokens` out; the contribution snapshot fills it with the file's contents.
 - A declarative page declares `capabilities.ui` `page` and a panel `panel`; a declarative page without a `source` file has a `runtime`; a static tree file matches `page-tree.schema.json` at install. Every node's `source` is one its page declares.
-- A layout names a host `template`. A `template_file` is refused until plan item 3.6 defines its format.
+- A layout names a host `template` or a `template_file`. The file matches `layout-arrangement.schema.json` (provisional) and is at most 4 KiB; a manifest has at most 16 layouts with a file. Install also refuses a file that names a part twice, puts `mode-rail` in a column with other parts, has no list column or two, has no place list or both, uses `mode-places` or `mode-title` without `mode-rail`, or sets `folds_groups` without `all-places`. A manifest leaves a layout's `arrangement` out; the contribution snapshot fills it with the file's contents.
 
 ## Declarative pages
 
@@ -120,7 +121,7 @@ Data `title`, `detail` and `tone` update a header or callout while it is shown.
 A plugin with a `runtime` contributes routes under `/v1/plugins/{id}/` and subscribes to event topics.
 
 - **Who calls a route.** `auth` is `plugin`: the local owner calls the route, and the host forwards it to the plugin over its pipe. A plugin holds no credential and never calls the service over HTTP. A bearer or relayed request gets 403 before any lookup. Install refuses `owner`, `worker` and `device` on a contributed route for now.
-- **Paths.** A route may not start with a segment the kernel uses under `/v1/plugins/{id}/`: `log`, `enable`, `disable`, `rollback`, `pages`, `contributions`, `grants`, `releases` or `staged`. Two routes with the same method may not match the same request, as `/items/new` and `/items/{item}` would, and a parameter appears once per path.
+- **Paths.** A route may not start with a segment the kernel uses under `/v1/plugins/{id}/`: `log`, `enable`, `disable`, `rollback`, `pages`, `contributions`, `grants`, `releases`, `staged` or `updates`. Two routes with the same method may not match the same request, as `/items/new` and `/items/{item}` would, and a parameter appears once per path.
 - **Request.** `agentcommander/route/request`, host to plugin, with `route-request` params: the method, the path as declared, each `{name}` value, the query, and the body. The body is a JSON object of at most 256 KiB and must match the route's `request_schema`. No header is forwarded.
 - **Response.** The result is a JSON object of at most 256 KiB that matches `response_schema`. The caller receives it with status 200. A JSON-RPC error or an invalid result is 502, and no answer within five seconds is 504. The plugin sets no headers.
 - **Subscriptions.** A `subscribe` entry needs a `capabilities.events` pattern that covers it, and the person's consent to that pattern. The host sends `agentcommander/event` notifications with `event-message` params, the topic only; every payload is removed. A delivery starts the plugin's process if it is not running. A plugin that reads slowly misses events.
@@ -158,5 +159,4 @@ The suite copies the folder as install does and runs the copy, with a scratch da
 | --- | --- |
 | Worker- and device-class contributed routes; plugin event publishing; topics with payloads | not planned yet |
 | Pages over the relay (device auth class) | 7.5 |
-| Declarative layout template format | 3.6 |
 | Veto and plugin-to-plugin call capabilities | 6.6, 6.12 |

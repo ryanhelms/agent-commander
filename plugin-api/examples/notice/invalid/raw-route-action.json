@@ -1,0 +1,13 @@
+{
+  "id": "plugins.update:acme.demo",
+  "source": "plugins",
+  "kind": "plugin.update_available",
+  "tone": "focus",
+  "title": "Demo 1.1.0 is available",
+  "text": "Demo 1.0.0 is installed.",
+  "action": {
+    "kind": "stage_release",
+    "label": "Review update",
+    "path": "/v1/plugins/staged/acme.demo/consent"
+  }
+}

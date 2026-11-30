@@ -397,11 +397,12 @@ type ThemeTokensWall struct {
 
 // Layout: One entry of contributes["layouts"].
 type Layout struct {
-	Density      LayoutDensity  `json:"density"`
-	ID           string         `json:"id"`
-	Template     LayoutTemplate `json:"template,omitempty"`
-	TemplateFile string         `json:"template_file,omitempty"`
-	Title        string         `json:"title"`
+	Arrangement  *LayoutArrangement `json:"arrangement,omitempty"`
+	Density      LayoutDensity      `json:"density"`
+	ID           string             `json:"id"`
+	Template     LayoutTemplate     `json:"template,omitempty"`
+	TemplateFile string             `json:"template_file,omitempty"`
+	Title        string             `json:"title"`
 }
 
 type LayoutDensity string
@@ -417,6 +418,29 @@ const (
 	LayoutTemplateGroupedSidebar LayoutTemplate = "grouped-sidebar"
 	LayoutTemplateModeRail       LayoutTemplate = "mode-rail"
 	LayoutTemplateNeedsYouFirst  LayoutTemplate = "needs-you-first"
+)
+
+// LayoutArrangement: A declarative navigation template: the file a layouts entry names in template_file. It arranges the host's navigation parts in one or two columns. The host draws every part, and it draws Settings, every mode and Needs you whatever the file says. Provisional (plan item 3.6).
+type LayoutArrangement struct {
+	Columns     []LayoutArrangementColumns `json:"columns"`
+	FoldsGroups bool                       `json:"folds_groups,omitempty"`
+	Format      int                        `json:"format"`
+}
+
+type LayoutArrangementColumns struct {
+	Parts []LayoutArrangementColumnsParts `json:"parts"`
+}
+
+type LayoutArrangementColumnsParts string
+
+const (
+	LayoutArrangementColumnsPartsModeRail   LayoutArrangementColumnsParts = "mode-rail"
+	LayoutArrangementColumnsPartsBrand      LayoutArrangementColumnsParts = "brand"
+	LayoutArrangementColumnsPartsModeTitle  LayoutArrangementColumnsParts = "mode-title"
+	LayoutArrangementColumnsPartsInbox      LayoutArrangementColumnsParts = "inbox"
+	LayoutArrangementColumnsPartsModePlaces LayoutArrangementColumnsParts = "mode-places"
+	LayoutArrangementColumnsPartsAllPlaces  LayoutArrangementColumnsParts = "all-places"
+	LayoutArrangementColumnsPartsProfile    LayoutArrangementColumnsParts = "profile"
 )
 
 // Command: One entry of contributes["commands"]. Shortcuts and menu positions are fields of the command.
@@ -790,4 +814,65 @@ const (
 // EventMessage: One event on a topic the plugin subscribes to, sent host to plugin as a notification. It carries the topic only: the host removes every payload before delivery.
 type EventMessage struct {
 	Topic string `json:"topic"`
+}
+
+// PluginIndex: index.json in the public plugin index repository: the list the Browse page reads. The index is untrusted data. An entry suggests a repository; it never grants trust. Install still stages the release, verifies its publisher signature, pins the key on first install and asks for consent. Versions are not listed: the release is the source of truth.
+type PluginIndex struct {
+	Plugins []PluginIndexPlugins `json:"plugins"`
+	Schema  int                  `json:"schema"`
+}
+
+type PluginIndexPlugins struct {
+	Description             string   `json:"description,omitempty"`
+	ID                      string   `json:"id"`
+	Name                    string   `json:"name"`
+	PublisherKeyFingerprint string   `json:"publisher_key_fingerprint,omitempty"`
+	Repository              string   `json:"repository"`
+	Tags                    []string `json:"tags,omitempty"`
+}
+
+// Notice: One entry of the notice bus, as GET /v1/notices and GET /v1/notices/events send it. The service sends the whole current set each time, so a notice that is gone has ended. The action is a closed set of kinds the app maps to its own calls; a notice never carries a path or URL to open.
+type Notice struct {
+	Action  *NoticeAction  `json:"action,omitempty"`
+	ID      string         `json:"id"`
+	Kind    NoticeKind     `json:"kind"`
+	Source  string         `json:"source"`
+	Subject *NoticeSubject `json:"subject,omitempty"`
+	Text    string         `json:"text"`
+	Title   string         `json:"title"`
+	Tone    Tone           `json:"tone"`
+}
+
+// NoticeAction: What the notice offers. stage_release: POST /v1/plugins/releases with the subject's repository and tag, then show the consent sheet for the staged release. review_staged: show the consent sheet for the subject's plugin from GET /v1/plugins/staged. Neither installs anything by itself.
+type NoticeAction struct {
+	Kind  NoticeActionKind `json:"kind"`
+	Label string           `json:"label"`
+}
+
+type NoticeActionKind string
+
+const (
+	NoticeActionKindStageRelease NoticeActionKind = "stage_release"
+	NoticeActionKindReviewStaged NoticeActionKind = "review_staged"
+)
+
+type NoticeKind string
+
+const (
+	NoticeKindAdapterUpdateStaged   NoticeKind = "adapter.update_staged"
+	NoticeKindPluginUpdateAvailable NoticeKind = "plugin.update_available"
+	NoticeKindPluginUpdateRefused   NoticeKind = "plugin.update_refused"
+	NoticeKindPluginReleaseStaged   NoticeKind = "plugin.release_staged"
+)
+
+// NoticeSubject: What the notice is about. Each kind fills the fields it needs.
+type NoticeSubject struct {
+	Adapter          string `json:"adapter,omitempty"`
+	AvailableVersion string `json:"available_version,omitempty"`
+	Digest           string `json:"digest,omitempty"`
+	InstalledVersion string `json:"installed_version,omitempty"`
+	KeyFingerprint   string `json:"key_fingerprint,omitempty"`
+	Plugin           string `json:"plugin,omitempty"`
+	Repository       string `json:"repository,omitempty"`
+	Tag              string `json:"tag,omitempty"`
 }

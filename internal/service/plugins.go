@@ -38,6 +38,8 @@ type pluginRoutes struct {
 	github plugins.GitHub
 	// events delivers the bus's topics to the plugins that subscribe.
 	events *pluginEvents
+	// bus wakes the notice stream after a release or update change.
+	bus *events.Bus
 }
 
 // newPluginRoutes binds the current plugins and every later load. bus is the
@@ -46,7 +48,7 @@ func newPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *ev
 	p := &pluginRoutes{
 		stateDir: stateDir, binding: binding, sync: sync,
 		contributions: contributions.New(), contributed: map[string]bool{},
-		events: newPluginEvents(bus, binding.host),
+		events: newPluginEvents(bus, binding.host), bus: bus,
 	}
 	if err := registerHarnessesPlugin(p.contributions); err != nil {
 		log.Printf("the Harnesses system plugin did not register: %v", err)

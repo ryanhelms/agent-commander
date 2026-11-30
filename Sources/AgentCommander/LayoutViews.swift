@@ -7,11 +7,12 @@ import SwiftUI
 //   LayoutChoiceCard       LayoutThumbnail + title + the contribution's describing line, as one
 //                          selectable card (molecule)
 //   ShellLayoutNavigation  the navigation organism for the layout in force: one of the three
-//                          templates, from the same CommanderNavigation (organism)
+//                          templates, or a third party's arrangement (ShellArrangedNavigation),
+//                          from the same CommanderNavigation (organism)
 //
 // The thumbnail is a diagram, not a miniature: bars stand for rows. It shows what tells the
 // templates apart (a rail with a list, one list, a pinned inbox and a person at the foot) and how
-// closely the rows sit.
+// closely the rows sit. A third party's arrangement is drawn part by part in the same marks.
 
 /// A small window with one navigation template at one density.
 struct LayoutThumbnail: View {
@@ -36,6 +37,67 @@ struct LayoutThumbnail: View {
     }
 
     @ViewBuilder private var navigation: some View {
+        if let arrangement = layout.arrangement {
+            arranged(arrangement)
+        } else {
+            hostTemplate
+        }
+    }
+
+    /// A declarative template: its columns in order, each part in the mark the host templates
+    /// use for it.
+    private func arranged(_ arrangement: NavigationArrangement) -> some View {
+        let listsEveryPlace = arrangement.places == .allPlaces
+        return HStack(spacing: 0) {
+            if arrangement.rail == .leading {
+                railCells
+                Rectangle().fill(theme.color.hair.color).frame(width: 1)
+            }
+            VStack(alignment: .leading, spacing: rowGap) {
+                ForEach(arrangement.head, id: \.self) { part($0) }
+                if listsEveryPlace { bar(12, theme.color.secondary, opacity: 0.55) }
+                ForEach(0..<rows - (arrangement.head.count > 1 ? 1 : 0), id: \.self) { index in row(isSelected: index == 1) }
+                Spacer(minLength: 0)
+                if listsEveryPlace { row(isSelected: false) }
+                ForEach(arrangement.foot, id: \.self) { part($0) }
+            }
+            .padding(.horizontal, arrangement.rail == .none ? 6 : 5).padding(.vertical, 7)
+            .frame(width: arrangement.rail == .none ? 55 : 41, alignment: .leading)
+            if arrangement.rail == .trailing {
+                Rectangle().fill(theme.color.hair.color).frame(width: 1)
+                railCells
+            }
+        }
+        .background(theme.color.well.color)
+    }
+
+    @ViewBuilder private func part(_ part: NavigationPart) -> some View {
+        switch part {
+        case .brand, .modeTitle: bar(18, theme.color.foreground)
+        case .inbox: inbox
+        case .profile: person
+        case .modeRail, .modePlaces, .allPlaces: EmptyView()
+        }
+    }
+
+    private var railCells: some View {
+        VStack(spacing: rowGap) {
+            ForEach(0..<rows + 1, id: \.self) { index in cell(isSelected: index == 0) }
+            Spacer(minLength: 0)
+            cell(isSelected: false)
+        }
+        .padding(.vertical, 7)
+        .frame(width: 14)
+    }
+
+    private var person: some View {
+        HStack(spacing: 3) {
+            Circle().fill(theme.color.secondary.color).frame(width: 6, height: 6)
+            bar(16, theme.color.foreground)
+        }
+    }
+
+    @ViewBuilder private var hostTemplate: some View {
         switch layout.template {
         case .modeRail:
             HStack(spacing: 0) {
@@ -166,7 +228,8 @@ struct LayoutChoiceCard: View {
     }
 }
 
-/// The navigation for the layout in force (`\.navigationLayout`). Every template reads the same
+/// The navigation for the layout in force (`\.navigationLayout`): a host template, or a third
+/// party's arrangement of the host's parts. Every template reads the same
 /// navigation and emits the same actions, so the page beside it never knows which one is showing.
 struct ShellLayoutNavigation: View {
     @Environment(\.navigationLayout) private var layout
@@ -181,10 +244,20 @@ struct ShellLayoutNavigation: View {
 
     /// The sidebar's footer holds the person and their presence, so the toolbar leaves them out.
     static func holdsProfile(_ layout: NavigationLayout, _ navigation: CommanderNavigation, showsList: Bool = true) -> Bool {
-        layout.template == .needsYouFirst && showsList && ShellNeedsYouSidebar.profile(in: navigation) != nil
+        let placesProfile = layout.arrangement.map { $0.has(.profile) } ?? (layout.template == .needsYouFirst)
+        return placesProfile && showsList && ShellNeedsYouSidebar.profile(in: navigation) != nil
     }
 
     var body: some View {
+        if let arrangement = layout.arrangement {
+            ShellArrangedNavigation(arrangement: arrangement, navigation: navigation, keys: keys, showsList: showsList,
+                                    brand: brand, act: act)
+        } else {
+            hostTemplate
+        }
+    }
+
+    @ViewBuilder private var hostTemplate: some View {
         switch layout.template {
         case .modeRail:
             ShellModeRail(navigation: navigation, modeModifiers: keys.modifiers, showsContext: showsList,

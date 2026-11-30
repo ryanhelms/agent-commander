@@ -18,10 +18,10 @@ const MethodRouteRequest = "agentcommander/route/request"
 
 // ReservedRouteSegments are the first path segments under /v1/plugins/{id}
 // that the kernel owns. A contributed route may not start with one, so it
-// never shadows or collides with a kernel route. The last four are kernel
+// never shadows or collides with a kernel route. The last five are kernel
 // paths beside /v1/plugins/{id}; a dotted plugin ID never equals them, and
 // they are reserved here too so the list names every kernel word.
-var ReservedRouteSegments = []string{"log", "enable", "disable", "rollback", "pages", "contributions", "grants", "releases", "staged"}
+var ReservedRouteSegments = []string{"log", "enable", "disable", "rollback", "pages", "contributions", "grants", "releases", "staged", "updates"}
 
 // Errors a contributed route returns, for the service to map to a status.
 var (
