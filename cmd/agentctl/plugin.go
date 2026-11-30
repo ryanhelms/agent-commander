@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"agentcommander/internal/linear"
 	"agentcommander/internal/plugins"
 )
 
@@ -42,7 +41,6 @@ sees it, and a running coordinator keeps the tools it started with.`
 
 // compiledToolIDs are the scoped tool IDs agentctl registers itself; plugins
 // cannot reuse them.
-func compiledToolIDs() []string { return []string{linear.IssueReadID} }
 
 func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 	if len(args) == 0 {

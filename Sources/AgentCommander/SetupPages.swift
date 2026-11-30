@@ -9,7 +9,8 @@ import SwiftUI
 //   AdoptionPage         WorkspacePage: CollectionInspector(discovered panes | preservation checks)
 //   RecoveryPage         TaskSheet: connection timeline + affected workers | uncertain delivery
 //   OperationDetailPage  WorkspacePage: operation facts | operation history
-//   PreferencesPage      WorkspacePage: PresentationChoiceCard set + recording settings
+//   PreferencesPage      WorkspacePage: the preference sections the system plugins contribute.
+//                        Attention (PresentationChoiceCard set) and Recording are declared here
 //
 // Pages take values and keep presentation state only. Selecting, checking, verifying and adopting
 // change that local state, so each view can be exercised before it is connected to the service.
@@ -1349,34 +1350,19 @@ struct OperationDetailPage: View {
 
 // MARK: - Preferences
 
+/// The Preferences page: a header, then the sections the system plugins contribute, in the
+/// registry's order (ShellPreferences.swift). The page names no section.
 struct PreferencesPage: View {
-    let projectName: String
-    let retentionOptions: [String]
-    /// Shown when the page is drawn with the system's reduced-transparency and contrast settings.
-    let showsSystemAppearance: Bool
-    let presentation: AttentionPresentation
-    let choosePresentation: (AttentionPresentation) -> Void
-    /// The themes on offer. Nil lists whatever is registered (`\.themeOffer`). The current one
-    /// comes from the environment.
-    let themes: [ThemeContribution]?
-    let chooseTheme: (ThemeID) -> Void
-    /// Chooses a navigation layout. Nil leaves the Layout section out: a page drawn where no
-    /// window follows the choice.
-    let chooseLayout: ((LayoutID) -> Void)?
-    /// The presentations on offer. The live window offers the ones the cockpit can show.
-    var presentations = AttentionPresentation.allCases
-    /// Recording and retention are shown only where they can be set.
-    var showsRecording = true
-    /// Opens the app's own Settings window (launch settings), where there is one.
-    var openAppSettings: (() -> Void)? = nil
+    let context: PreferencesContext
+    /// The sections drawn, in order. Nil draws whatever the system plugins register.
+    var sections: [PreferenceSectionContribution]? = nil
 
     @Environment(\.theme) private var theme
-    @Environment(\.themeOffer) private var themeOffer
-    @Environment(\.layoutOffer) private var layoutOffer
-    @Environment(\.usesOpaqueSurfaces) private var opaqueSurfaces
-    @Environment(\.usesStrongContrast) private var strongContrast
-    @State private var recording = true
-    @State private var retention: String
+
+    init(context: PreferencesContext, sections: [PreferenceSectionContribution]? = nil) {
+        self.context = context
+        self.sections = sections
+    }
 
     init(projectName: String, retention: String, retentionOptions: [String], showsSystemAppearance: Bool,
          presentation: AttentionPresentation, choosePresentation: @escaping (AttentionPresentation) -> Void,
@@ -1384,129 +1370,55 @@ struct PreferencesPage: View {
          chooseLayout: ((LayoutID) -> Void)? = nil,
          presentations: [AttentionPresentation] = AttentionPresentation.allCases, showsRecording: Bool = true,
          openAppSettings: (() -> Void)? = nil) {
-        self.presentations = presentations
-        self.showsRecording = showsRecording
-        self.openAppSettings = openAppSettings
-        self.projectName = projectName
-        self.retentionOptions = retentionOptions
-        self.showsSystemAppearance = showsSystemAppearance
-        self.presentation = presentation
-        self.choosePresentation = choosePresentation
-        self.themes = themes
-        self.chooseTheme = chooseTheme
-        self.chooseLayout = chooseLayout
-        _retention = State(initialValue: retention)
+        self.init(context: PreferencesContext(
+            projectName: projectName, retention: retention, retentionOptions: retentionOptions,
+            showsSystemAppearance: showsSystemAppearance, presentation: presentation, choosePresentation: choosePresentation,
+            themes: themes, chooseTheme: chooseTheme, chooseLayout: chooseLayout, presentations: presentations,
+            showsRecording: showsRecording, openAppSettings: openAppSettings))
+    }
+
+    /// The sections that have something to draw now, each with its view.
+    private var drawn: [(id: String, view: AnyView)] {
+        (sections ?? ContributionRegistry.system.preferenceSections).compactMap { section in
+            section.build(context).map { (section.id, $0) }
+        }
     }
 
     var body: some View {
         WorkspacePage {
             PageHeader(kicker: "WORKSPACE / SETTINGS", title: "Preferences",
-                       subtitle: showsRecording
+                       subtitle: context.showsRecording
                            ? "Set how Commander looks, presents pending decisions and records project activity."
                            : "Set how Commander looks and how it presents pending decisions.") {
-                if let openAppSettings {
+                if let openAppSettings = context.openAppSettings {
                     Button("Launch settings…", action: openAppSettings).buttonStyle(ThemeButtonStyle())
                         .help("Open Agent Commander’s Settings window (⌘,)")
                 }
             }
         } content: {
-            if showsSystemAppearance { systemAppearance }
-            heading("Appearance", "Theme", note: "This Mac", symbol: "desktopcomputer")
-            themeChoices
-            if themes == nil, themeOffer.choiceIsMissing, !ThemeChoice.isFixedByLaunchArgument {
-                Label("The theme you chose isn’t installed now, so Commander shows \(theme.name). Your choice returns when its plugin does.",
-                      systemImage: "paintbrush")
-                    .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
-                    .accessibilityIdentifier("theme-missing-note")
-            }
-            Label("Consoles, terminals and the pretty view look the same in every theme.", systemImage: "terminal")
-                .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-            if ThemeChoice.isFixedByLaunchArgument {
-                Label("This run was launched with a theme argument, so the theme stays as it is until the app is opened without it.",
-                      systemImage: "lock")
-                    .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
-                    .accessibilityIdentifier("theme-fixed-note")
-            }
-            if let chooseLayout {
-                heading("Navigation", "Layout", note: "This Mac", symbol: "desktopcomputer")
-                layoutChoices(chooseLayout)
-                if layoutOffer.choiceIsMissing {
-                    Label("The layout you chose isn’t installed now, so Commander shows the mode rail. Your choice returns when its plugin does.",
-                          systemImage: "sidebar.left")
-                        .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
-                        .accessibilityIdentifier("layout-missing-note")
-                }
-                Label("Every layout lists the same places. ⌥⌘1 to ⌥⌘7 open the same modes in each.", systemImage: "keyboard")
-                    .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-            }
-            heading("Attention", "When a worker needs you", note: "Workspace preference", symbol: "desktopcomputer")
-            HStack(alignment: .top, spacing: 14) {
-                ForEach(presentations) { mode in
-                    PresentationChoiceCard(mode: mode, isSelected: mode == presentation) { choosePresentation(mode) }
-                }
-            }
-            if showsRecording { recordingSection }
+            ForEach(drawn, id: \.id) { $0.view }
         }
         .animation(theme.motion.animation(theme.motion.standard), value: theme.id)
     }
+}
 
-    /// One card per registered theme, two to a row. A last card on its own keeps a column's width.
-    private var themeChoices: some View {
-        let options = themes ?? themeOffer.options
-        let rows = stride(from: 0, to: options.count, by: 2).map { Array(options[$0..<min($0 + 2, options.count)]) }
-        return VStack(spacing: 14) {
-            ForEach(rows, id: \.first?.id) { row in
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(row) { option in
-                        ThemeChoiceCard(option: option, isSelected: option.id == theme.id) { chooseTheme(option.id) }
-                    }
-                    if row.count == 1, options.count > 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
-                }
-            }
-        }
+/// The heading of a Preferences section: its kicker and title, and where the setting applies.
+struct PreferenceSectionHeading: View {
+    let kicker: String
+    let title: String
+    let note: String
+    let symbol: String
+
+    @Environment(\.theme) private var theme
+
+    init(_ kicker: String, _ title: String, note: String, symbol: String) {
+        self.kicker = kicker
+        self.title = title
+        self.note = note
+        self.symbol = symbol
     }
 
-    /// One card per registered layout, two to a row, as the themes are.
-    private func layoutChoices(_ choose: @escaping (LayoutID) -> Void) -> some View {
-        let options = layoutOffer.options
-        let rows = stride(from: 0, to: options.count, by: 2).map { Array(options[$0..<min($0 + 2, options.count)]) }
-        return VStack(spacing: 14) {
-            ForEach(rows, id: \.first?.id) { row in
-                HStack(alignment: .top, spacing: 14) {
-                    ForEach(row) { option in
-                        LayoutChoiceCard(option: option, isSelected: option.id == layoutOffer.current) { choose(option.id) }
-                    }
-                    if row.count == 1, options.count > 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var recordingSection: some View {
-            heading("Transcripts", "Recording & retention", note: "\(projectName) project", symbol: "folder")
-            VStack(spacing: 0) {
-                SettingRow(title: "Record terminal output",
-                           detail: "Make timestamped worker output searchable for \(projectName).") {
-                    HStack(spacing: 9) {
-                        Text(recording ? "On" : "Off").themeType(theme.type.sub).foregroundStyle(.theme(\.surface.softInk))
-                        Toggle("Record terminal output", isOn: $recording).labelsHidden().themeSwitch()
-                    }
-                }
-                ThemeRule()
-                SettingRow(title: "Keep recordings for",
-                           detail: "Expired output and its search index entries are removed together.") {
-                    MenuField(name: "Keep recordings for", options: retentionOptions, selection: $retention)
-                        .frame(width: 132)
-                        .disabled(!recording)
-                }
-            }
-            .themePanel()
-            Label("Transcripts are private to your local user. Recording captures terminal output and excludes raw input keystrokes.",
-                  systemImage: "lock")
-                .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-    }
-
-    private func heading(_ kicker: String, _ title: String, note: String, symbol: String) -> some View {
+    var body: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: Space.m - 1) {
                 ThemeHeading(text: kicker)
@@ -1518,30 +1430,56 @@ struct PreferencesPage: View {
         }
         .padding(.top, 6)
     }
+}
 
-    private var systemAppearance: some View {
-        HStack(spacing: Space.l) {
-            IconTile(symbol: "desktopcomputer", size: 44)
-            VStack(alignment: .leading, spacing: Space.xs) {
-                Text("System appearance").themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
-                Text("Follows macOS display settings").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+/// Attention: how a pending decision is presented.
+struct PreferenceAttentionSection: View {
+    let context: PreferencesContext
+
+    var body: some View {
+        PreferenceSectionHeading("Attention", "When a worker needs you", note: "Workspace preference", symbol: "desktopcomputer")
+        HStack(alignment: .top, spacing: 14) {
+            ForEach(context.presentations) { mode in
+                PresentationChoiceCard(mode: mode, isSelected: mode == context.presentation) { context.choosePresentation(mode) }
             }
-            Spacer(minLength: Space.m)
-            systemState("Reduce Transparency", isOn: opaqueSurfaces)
-            systemState("Increase Contrast", isOn: strongContrast)
         }
-        .padding(.horizontal, theme.space.sectionInset).padding(.vertical, theme.space.bandTop - 4)
-        .themePanel()
+    }
+}
+
+/// Transcripts: whether terminal output is recorded, and for how long it is kept.
+struct PreferenceRecordingSection: View {
+    let context: PreferencesContext
+
+    @Environment(\.theme) private var theme
+    @State private var recording = true
+    @State private var retention: String
+
+    init(context: PreferencesContext) {
+        self.context = context
+        _retention = State(initialValue: context.retention)
     }
 
-    private func systemState(_ name: String, isOn: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(name).themeType(theme.pageType.meta).foregroundStyle(.theme(\.color.secondary))
-            Label(isOn ? "On" : "Off", systemImage: isOn ? "checkmark" : "minus")
-                .themeType(theme.type.state).foregroundStyle(.theme(\.color.foreground))
+    var body: some View {
+        PreferenceSectionHeading("Transcripts", "Recording & retention", note: "\(context.projectName) project", symbol: "folder")
+        VStack(spacing: 0) {
+            SettingRow(title: "Record terminal output",
+                       detail: "Make timestamped worker output searchable for \(context.projectName).") {
+                HStack(spacing: 9) {
+                    Text(recording ? "On" : "Off").themeType(theme.type.sub).foregroundStyle(.theme(\.surface.softInk))
+                    Toggle("Record terminal output", isOn: $recording).labelsHidden().themeSwitch()
+                }
+            }
+            ThemeRule()
+            SettingRow(title: "Keep recordings for",
+                       detail: "Expired output and its search index entries are removed together.") {
+                MenuField(name: "Keep recordings for", options: context.retentionOptions, selection: $retention)
+                    .frame(width: 132)
+                    .disabled(!recording)
+            }
         }
-        .padding(.horizontal, 18)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name) is \(isOn ? "on" : "off")")
+        .themePanel()
+        Label("Transcripts are private to your local user. Recording captures terminal output and excludes raw input keystrokes.",
+              systemImage: "lock")
+            .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
     }
 }

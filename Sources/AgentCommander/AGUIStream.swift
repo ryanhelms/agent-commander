@@ -293,6 +293,12 @@ enum AGUIStream {
     /// reported. A delta that applies resets the count.
     static let resyncLimit = 3
 
+    /// The workspace route, asked for its incremental projection.
+    static let path = "/v1/ag-ui/events?projection=incremental"
+    /// The service heartbeats this feed more often than the others, so it is treated as gone
+    /// after this many silent seconds.
+    static let silence = 15
+
     /// Follows the workspace. Each element is the complete current state.
     ///
     /// The service is asked for its incremental projection, where each change is a small JSON
@@ -329,56 +335,30 @@ enum AGUIStream {
 
     /// One connection, from its snapshot until it ends. It throws `AGUIValueError` when a frame
     /// cannot be applied, and otherwise ends with `disconnected` or `unsupported`.
+    /// The transport is the one every feed shares (ServiceEventStream.swift).
     private static func connect(socket: String, yield: (_ runs: [Run], _ fromDelta: Bool) -> Void) async throws {
-        let client = Process()
-        let pipe = Pipe()
-        client.executableURL = URL(filePath: "/usr/bin/curl")
-        client.arguments = [
-            "--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*",
-            "--connect-timeout", "3", "--speed-limit", "1", "--speed-time", "15",
-            "--unix-socket", socket, "--header", "Accept: text/event-stream",
-            "--write-out", "\ncommander-http-status: %{http_code}\n",
-            "http://localhost/v1/ag-ui/events?projection=incremental"
-        ]
-        client.standardOutput = pipe
-        client.standardError = FileHandle.nullDevice
-        try client.run()
-        let transfer = Transfer(client)
-        defer { transfer.end() }
-        _ = try? pipe.fileHandleForWriting.close()
-        try await withTaskCancellationHandler {
-            var parser = AGUIEventStreamParser()
-            var reducer = AGUIWorkspaceReducer()
-            // Its own reader, so a quiet feed never holds up another (`FileHandle.ownChunks`).
-            for await chunk in pipe.fileHandleForReading.ownChunks {
-                for byte in chunk {
-                    guard let output = try parser.consume(byte) else { continue }
-                    try Task.checkCancellation()
-                    switch output {
-                    case .status(404): throw AGUIStreamError.unsupported
-                    case .status: break
-                    case .event(let frame):
-                        if let change = try reducer.apply(frame: frame) {
-                            yield(reducer.runs, change == .delta)
-                        }
-                    }
+        var parser = AGUIEventStreamParser()
+        var reducer = AGUIWorkspaceReducer()
+        try await ServiceEventStream.read(socket: socket, path: path, silence: silence) { byte in
+            guard let output = try parser.consume(byte) else { return }
+            try Task.checkCancellation()
+            switch output {
+            case .status(404): throw AGUIStreamError.unsupported
+            case .status: break
+            case .event(let frame):
+                if let change = try reducer.apply(frame: frame) {
+                    yield(reducer.runs, change == .delta)
                 }
             }
-            try Task.checkCancellation()
-            throw AGUIStreamError.disconnected
-        } onCancel: {
-            transfer.end()
         }
+        throw AGUIStreamError.disconnected
     }
+}
 
-    /// The transport process of one connection. Ending it closes the feed, which ends the read.
-    private final class Transfer: @unchecked Sendable {
-        private let process: Process
+// MARK: - The workspace feed, as the service client offers it
 
-        init(_ process: Process) { self.process = process }
-
-        func end() {
-            if process.isRunning { process.terminate() }
-        }
+extension ServiceClient {
+    func watchRuns() -> AsyncThrowingStream<[Run], Error> {
+        AGUIStream.follow(socket: socket)
     }
 }

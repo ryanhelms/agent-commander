@@ -34,9 +34,11 @@ import Testing
 
     static func context(_ place: String, shell: ShellContext, showsProject: Bool = false) -> ShellPageContext {
         let page = { AnyView(EmptyView()) }
+        let preferences = PreferencesContext(projectName: "", retention: "", retentionOptions: [], showsSystemAppearance: false,
+                                             presentation: .drawer, choosePresentation: { _ in })
         return ShellPageContext(place: place, crumbs: [], title: place, shell: shell, show: { _ in },
                                 cockpit: CockpitPages(wall: page, project: { showsProject ? page() : nil }, needsYou: page,
-                                                      preferences: page, harnessShown: .constant(nil), plugins: page))
+                                                      preferences: preferences, harnessShown: .constant(nil), plugins: page))
     }
 
     /// Every place the live window can list: the sign-in and problem places, the MQTT panel,

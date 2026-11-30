@@ -4,14 +4,13 @@ import (
 	"errors"
 	"net/http"
 
-	"agentcommander/internal/linear"
 	"agentcommander/internal/plugins"
 )
 
 // releaseInstallOptions keeps a release from claiming a compiled tool's ID,
 // as agentctl plugin install does.
 func releaseInstallOptions() plugins.InstallOptions {
-	return plugins.InstallOptions{Reserved: []string{linear.IssueReadID}}
+	return plugins.InstallOptions{Reserved: compiledToolIDs()}
 }
 
 // registerReleases adds the owner routes the install consent sheet uses:

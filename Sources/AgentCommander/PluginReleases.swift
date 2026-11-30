@@ -771,3 +771,37 @@ enum PluginReleaseFixture {
         PluginReleaseFeed(fixture: staged, reviewing: reviewing)
     }
 }
+
+// MARK: - The plugin release routes of the service client. Owner socket only.
+
+extension ServiceClient {
+    /// The releases staged for consent. A service without the route refuses with its HTTP status
+    /// (`ServiceStatusError`), which the release feed reads as "no such feature".
+    nonisolated func stagedPluginReleases() async throws -> [PluginStagedRelease] {
+        try PluginReleaseSnapshot.decodeList(try await pluginCall("GET", "/staged", timeout: 10, reportsStatus: true))
+    }
+
+    /// Downloads, verifies and stages a GitHub release through the service's gh. Nothing from the
+    /// plugin runs. The download can take a while, so the call waits up to five minutes.
+    nonisolated func stagePluginRelease(_ ref: PluginReleaseRef) async throws -> PluginStagedRelease {
+        try PluginReleaseSnapshot.decodeStaged(try await pluginCall("POST", "/releases", body: PluginReleaseSnapshot.stageBody(ref), timeout: 300))
+    }
+
+    /// Records the person's consent and installs the staged release. The body carries the key
+    /// fingerprint and digest the sheet showed. The install starts the plugin once to read its
+    /// tools, so the call waits a little longer.
+    nonisolated func consentPluginRelease(_ consent: PluginConsent) async throws -> PluginInventory {
+        try PluginSnapshot.decode(try await pluginCall("POST", "/staged/\(Self.percentEncoded(consent.pluginID))/consent",
+                                                       body: PluginReleaseSnapshot.consentBody(consent), timeout: 60))
+    }
+
+    nonisolated func discardPluginRelease(_ id: String) async throws -> [PluginStagedRelease] {
+        try PluginReleaseSnapshot.decodeList(try await pluginCall("POST", "/staged/\(Self.percentEncoded(id))/discard", timeout: 10,
+                                                                  reportsStatus: true))
+    }
+
+    /// Returns a plugin to its kept previous version. 409 says none is kept.
+    nonisolated func rollbackPlugin(_ id: String) async throws -> PluginInventory {
+        try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/rollback", timeout: 30, reportsStatus: true))
+    }
+}

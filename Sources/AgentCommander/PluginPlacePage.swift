@@ -16,6 +16,7 @@ import SwiftUI
 //   PluginPagesContext   what the page router reads: the feed for a target
 //   PluginPlacePage      the page: follows the feed while it shows, and says when the service is down
 //   PluginPlace.afterWithdrawal(of:from:to:)   where the window goes when its place is withdrawn
+//                                              (PluginsSystemPlugin.swift)
 //
 // The rules:
 //   1. A place opens a page of its own plugin only: the page's ID starts with the plugin's ID and
@@ -70,14 +71,6 @@ extension ContributionRegistry {
               let page = plugin.page(id) else { return nil }
         return PluginPlaceTarget(place: place, plugin: plugin.id, pluginName: plugin.name, page: page.id,
                                  title: page.title, kind: page.kind)
-    }
-}
-
-extension PluginPlace {
-    /// Where the window goes when third-party places change from `old` to `new`: Installed when
-    /// the place it shows was withdrawn, nil when it stays where it is.
-    static func afterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
-        old.contains(selection) && !new.contains(selection) ? installed : nil
     }
 }
 

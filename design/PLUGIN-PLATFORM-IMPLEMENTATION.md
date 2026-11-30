@@ -197,29 +197,39 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 
 ## Phase 5 stopped at the cockpit screen: re-planning needed (plan only)
 
-Remaining kernel check entries: 420. Item 5.17 ([#330](https://github.com/ryanhelms/agent-commander/issues/330)) stays open. The MQTT entries are a named exception until 3.13 to 3.15 happen; the Harnesses entries are assigned to 5.2 and 5.3.
+Remaining kernel check entries: 340. Item 5.17 ([#330](https://github.com/ryanhelms/agent-commander/issues/330)) stays open. The MQTT entries are a named exception until 3.13 to 3.15 happen; the Harnesses entries are assigned to 5.2 and 5.3.
 
 | Allow-list section | Entries left |
 | --- | --- |
 | 5.2 | 129 |
-| 5.3 | 29 |
+| 5.3 | 26 |
 | 5.4 | 21 |
-| 5.5 | 10 |
+| 5.5 | 1 |
 | 5.6 | 65 |
-| 5.7 | 1 |
-| 5.8 | 8 |
-| 5.9 | 9 |
-| 5.10 | 3 |
-| 5.11 | 4 |
-| 5.12 | 1 |
-| 5.13 | 28 |
-| 5.14 | 6 |
-| 5.15 | 27 |
-| 5.16 | 33 |
-| Harnesses (assigned to 5.2 and 5.3) | 40 |
-| MQTT (3.14, on hold) | 6 |
+| 5.7 | 0 |
+| 5.8 | 7 |
+| 5.9 | 7 |
+| 5.10 | 1 |
+| 5.11 | 3 |
+| 5.12 | 0 |
+| 5.13 | 24 |
+| 5.14 | 1 |
+| 5.15 | 2 |
+| 5.16 | 9 |
+| Harnesses (assigned to 5.2 and 5.3) | 39 |
+| MQTT (3.14, on hold) | 5 |
 
 Item 5.2 could not move as a plain refactor. `CockpitScreen` (about 1,900 lines) shares focus, the request drawer and stack, key handling and its change reactions between the shell and the wall. Every run component is used by that screen, so moving one would make the screen name a feature. Items 5.4, 5.6 and 5.13 edit the same files. None of the work below has started; the user decides whether it should.
+
+The app halves of 5.8, 5.9, 5.11, 5.13 and 5.16 moved what a plain refactor can. The six plugin values, their pages and commands are in their features' files. Preference sections are a point, so 5.13's own criterion is met. Every event stream uses one transport, so 5.16's criterion is met, and each feature's routes left the service client. What is left needs the steps below or a decision:
+
+| Item | Entries left | What they need |
+| --- | --- | --- |
+| 5.8 | 7 | Step 2 for the presence types in the shell's profile row (5 entries). Step 3 and the URL handler point of 6.13 for the link window, which the cockpit and the launch delegate open (2) |
+| 5.9 | 7 | Step 2 for the Teams page state and the workspace list (3). A destination point for the window router, which names Teams places and keys (3). A decision on `MultiplayerOutputWell`, a Teams molecule the page renderer draws: whether it joins the shared vocabulary (1) |
+| 5.11 | 3 | Step 2. The window model owns the hosts model, because that model chooses the service every request goes to |
+| 5.13 | 24 | Step 2 for the plugin feeds, tallies and contexts (14). Step 4 for the consent and grant sheets and the Plugins page's selection (3). Step 3 for the Settings scene and the launch preference (2). A decision on the settings form types the page renderer draws, and on the plugin names the registry mirror reads (5) |
+| 5.16 | 9 | The run and worker types the client declares name the AG-UI value types, the interrupt receipt and the prompt capabilities: the decision on kernel types below, and the service-side question about `Worker` and `Run`. The client is not generated from the route table yet |
 
 Add the extension points in this order. Each step is useful by itself and keeps the app working.
 
@@ -234,6 +244,15 @@ Add the extension points in this order. Each step is useful by itself and keeps 
 Two smaller questions need a decision first: whether the JSON value and stream parser types the page renderer uses (`AGUIValue`, `AGUIEventStreamParser`, `AGUIStreamError`) become kernel types, and the same for `AdapterUpdateFeed.sleep`.
 
 On the service side, `Worker`, `Run`, `Question`, `LaunchSpec` and `database` stay in `store.go`, and the workspace feed builds its `runs` member itself. Moving them touches the state file's types and the rollback path, so it needs its own design. The kernel check does not see types declared inside kernel files.
+
+The service halves of 5.5, 5.7, 5.10 and 5.12 and the agentctl items 5.14 and 5.15 moved the same way: each plugin's routes or subcommands sit in its own files, and a root file lists them. 5.7 and 5.12 are done. What remains needs the same kind of rewrite:
+
+| Item | Entries left | Why it stays |
+| --- | --- | --- |
+| 5.5 | 1 | `activeElicitation` types a field of the `service` struct in `store.go` |
+| 5.10 | 1 | `workspaceHandoff` is a state file type: `database.WorkspaceHandoffs` in `store.go` |
+| 5.14 | 1 | `toolregistry.Registry` keeps its companions in a field typed `[]Companion`. Both composition roots still list tools and companions by name; reading the registry is open |
+| 5.15 | 2 | `serve` builds the launcher (`provider.NewWithToolRegistry`) and the hosted access (`prepareHosted`) and serves with them. Moving them needs a start-up contribution point |
 
 ## Returning to an older build
 

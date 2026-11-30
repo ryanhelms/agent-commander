@@ -946,15 +946,13 @@ struct CockpitScreen: View {
                                          },
                                          review: needsYouReview(shell)))
             },
-            preferences: {
-                AnyView(PreferencesPage(projectName: run?.project ?? "", retention: "", retentionOptions: [],
-                                        showsSystemAppearance: false, presentation: ui.attentionPresentation,
-                                        choosePresentation: { mode in presentationChoice.wrappedValue = mode },
-                                        chooseTheme: { id in ThemeChoice.select(id) },
-                                        chooseLayout: { id in LayoutChoice.select(id) },
-                                        presentations: AttentionPresentationMenu.options, showsRecording: false,
-                                        openAppSettings: { openSettings() }))
-            },
+            preferences: PreferencesContext(projectName: run?.project ?? "", retention: "", retentionOptions: [],
+                                            showsSystemAppearance: false, presentation: ui.attentionPresentation,
+                                            choosePresentation: { mode in presentationChoice.wrappedValue = mode },
+                                            chooseTheme: { id in ThemeChoice.select(id) },
+                                            chooseLayout: { id in LayoutChoice.select(id) },
+                                            presentations: AttentionPresentationMenu.options, showsRecording: false,
+                                            openAppSettings: { openSettings() }),
             harnessShown: $ui.harnessShown,
             plugins: {
                 AnyView(PluginsPage(place: selection, crumbs: navigation.crumbs,

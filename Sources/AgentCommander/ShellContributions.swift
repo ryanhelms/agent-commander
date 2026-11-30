@@ -4,14 +4,14 @@ import Foundation
 // The navigation is assembled from what plugins contribute. A system plugin is compiled in and
 // contributes from the live state; a third-party plugin's contribution is a value read from its
 // manifest. One function merges them into the `CommanderNavigation` the templates draw.
-// A system plugin also registers its pages (ShellPages.swift) and its commands with their
-// default keys (CockpitShortcuts.swift).
+// A system plugin also registers its pages (ShellPages.swift), its commands with their default
+// keys (CockpitShortcuts.swift) and its preference sections (ShellPreferences.swift).
 //
 //   NavigationContribution   one plugin's nav.modes, nav.groups and nav.places, plus the pinned
 //                            inbox and the profile a system plugin may supply
 //   PluginContributions      everything one plugin contributes, by plugin ID
 //   CommanderSystemPlugin    a compiled-in plugin: its ID, its name, its navigation, its pages,
-//                            its commands, its themes and its layouts
+//                            its commands, its themes, its layouts and its preference sections
 //   ShellNavigationState     the live state system plugins read, as values
 //   ContributionRegistry     the system plugins and the third-party contributions in force. The
 //                            third-party half mirrors the service's registry (ContributionMirror.swift)
@@ -179,6 +179,8 @@ protocol CommanderSystemPlugin: Sendable {
     var themes: [ThemeContribution] { get }
     /// The navigation layouts the plugin offers, in the same order (LayoutContributions.swift).
     var layouts: [LayoutContribution] { get }
+    /// The sections the plugin adds to the Preferences page (ShellPreferences.swift).
+    var preferenceSections: [PreferenceSectionContribution] { get }
 }
 
 extension CommanderSystemPlugin {
@@ -194,6 +196,8 @@ extension CommanderSystemPlugin {
     var themes: [ThemeContribution] { [] }
     /// A plugin without a layout offers none.
     var layouts: [LayoutContribution] { [] }
+    /// A plugin without a preference section adds none.
+    var preferenceSections: [PreferenceSectionContribution] { [] }
 
     func contributions(_ state: ShellNavigationState) -> PluginContributions {
         PluginContributions(id: id, name: name, source: .system, navigation: navigation(state))

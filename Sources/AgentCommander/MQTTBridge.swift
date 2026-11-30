@@ -483,6 +483,9 @@ enum MQTTStream {
         case disconnected
     }
 
+    /// The seconds of silence after which the stream is treated as gone.
+    static let silence = 20
+
     /// A filter as a query value: everything outside the unreserved set is escaped, so `#`, `+`
     /// and `/` reach the bridge as written.
     static func query(_ items: [(String, String?)]) -> String {
@@ -526,48 +529,20 @@ enum MQTTStream {
         }
     }
 
+    /// The transport is the one every feed shares (ServiceEventStream.swift). The bridge sends
+    /// its status every two seconds, so a stream silent for twenty is gone.
     private static func read(path: String, address: String, yield: (Event) -> Void) async throws {
-        let client = Process()
-        let pipe = Pipe()
-        client.executableURL = URL(filePath: "/usr/bin/curl")
-        // The bridge sends its status every two seconds, so a stream silent for twenty is gone.
-        client.arguments = ["--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*", "--connect-timeout", "2",
-                            "--speed-limit", "1", "--speed-time", "20", "--header", "Accept: text/event-stream",
-                            "http://\(address)\(path)"]
-        client.standardOutput = pipe
-        client.standardError = FileHandle.nullDevice
-        try client.run()
-        let transfer = Transfer(client)
-        defer { transfer.end() }
-        _ = try? pipe.fileHandleForWriting.close()
-        try await withTaskCancellationHandler {
-            var parser = AGUIEventStreamParser(lineLimit: 4 << 20, eventLimit: 4 << 20)
-            var received = false
-            for await chunk in pipe.fileHandleForReading.ownChunks {
-                for byte in chunk {
-                    guard case .event(let frame)? = try parser.consume(byte) else { continue }
-                    try Task.checkCancellation()
-                    if let event = MQTTSnapshot.event(Data(frame)) {
-                        received = true
-                        yield(event)
-                    }
-                }
-            }
+        var parser = AGUIEventStreamParser(lineLimit: 4 << 20, eventLimit: 4 << 20)
+        var received = false
+        try await ServiceEventStream.read(address: address, path: path, silence: silence) { byte in
+            guard case .event(let frame)? = try parser.consume(byte) else { return }
             try Task.checkCancellation()
-            throw received ? Failure.disconnected : Failure.offline
-        } onCancel: {
-            transfer.end()
+            if let event = MQTTSnapshot.event(Data(frame)) {
+                received = true
+                yield(event)
+            }
         }
-    }
-
-    private final class Transfer: @unchecked Sendable {
-        private let process: Process
-
-        init(_ process: Process) { self.process = process }
-
-        func end() {
-            if process.isRunning { process.terminate() }
-        }
+        throw received ? Failure.disconnected : Failure.offline
     }
 }
 

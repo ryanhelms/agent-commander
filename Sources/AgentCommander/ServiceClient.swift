@@ -722,12 +722,18 @@ struct LineBuffer {
 // All GUI operations use the service's HTTP API over the selected endpoint's socket. The
 // serialized client keeps short requests off the UI thread and sends project paths and prompt
 // text as JSON data.
+//
+// This file holds the client's core: the endpoint, one request, one cancellable read, and the
+// run and worker calls the window's model makes. A feature's routes are an extension in that
+// feature's file (Harnesses.swift, Plugins.swift, PluginReleases.swift, Projects.swift,
+// ToolDetails.swift, ProviderSession.swift, Elicitation.swift, InterruptReceipt.swift,
+// AdapterUpdates.swift, AGUIStream.swift), built on `request`, `read`, `pluginCall` and `send`.
 actor ServiceClient {
     private let endpoint: ServiceEndpoint
     private let command: URL?
 
     /// The selected service's socket, read for each request.
-    private nonisolated var socket: String { endpoint.socket }
+    nonisolated var socket: String { endpoint.socket }
 
     /// `endpoint` is the shared selection. Without one the client keeps to the local service the
     /// environment names.
@@ -741,16 +747,6 @@ actor ServiceClient {
 
     func runs() throws -> [Run] {
         try Run.list(json: request("/v1/runs"))
-    }
-
-    func watchRuns() -> AsyncThrowingStream<[Run], Error> {
-        AGUIStream.follow(socket: socket)
-    }
-
-    /// One connection to the catalog notices: staged adapter updates. It runs beside the
-    /// workspace feed and every request, so it never delays a conversation.
-    nonisolated func watchAdapterUpdates() -> AsyncThrowingStream<[AdapterUpdate], Error> {
-        AdapterUpdateStream.connect(socket: socket)
     }
 
     /// One connection to the service's contribution registry: the whole registry on connection
@@ -786,21 +782,6 @@ actor ServiceClient {
         var fields = ["project_id": projectID, "task": task, "client": client]
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { fields["title"] = title }
         return fields
-    }
-
-    // MARK: Projects. Owner socket only.
-
-    /// The recorded projects. A service without the route refuses with its HTTP status, which the
-    /// caller reads as "no catalog". Read beside the client's other requests.
-    nonisolated func projects() async throws -> [Project] {
-        try Project.list(json: await read("/v1/projects", timeout: 6, reportsStatus: true))
-    }
-
-    /// Records a folder as a project, or returns the project already recorded for it.
-    func openProject(path: String) throws -> Project {
-        let body = try JSONEncoder().encode(["path": path])
-        let data = try Self.send(socket: socket, path: "/v1/projects", body: body, operationID: nil, reportsStatus: true)
-        return try JSONDecoder().decode(Project.self, from: data)
     }
 
     /// `generation` is the worker-control generation the developer answers a delegated worker's
@@ -846,101 +827,8 @@ actor ServiceClient {
                         fields: [String: String]())
     }
 
-    // MARK: Tool details (internal/service/tool_details.go). Owner socket only.
-
-    /// The worker's tool-detail summaries changed after `revision`. Not queued behind this
-    /// client's other requests, and cancellable.
-    nonisolated func toolDetails(_ workerID: String, after revision: UInt64) async throws -> ToolDetailPage {
-        try JSONDecoder().decode(ToolDetailPage.self, from: await read(Self.toolDetailsPath(workerID, after: revision), timeout: 6))
-    }
-
-    /// One full record, read when its line is opened.
-    nonisolated func toolDetail(_ workerID: String, key: String) async throws -> ToolDetailRecord {
-        try JSONDecoder().decode(ToolDetailRecord.self, from: await read(Self.toolDetailPath(workerID, key: key), timeout: 10))
-    }
-
-    nonisolated func transcriptSettings() async throws -> TranscriptSettings {
-        try JSONDecoder().decode(TranscriptSettings.self, from: await read("/v1/settings/transcript", timeout: 6))
-    }
-
-    /// Applies to records stored from now on. Returns what the service kept.
-    func setTranscriptSettings(_ settings: TranscriptSettings) throws -> TranscriptSettings {
-        try JSONDecoder().decode(TranscriptSettings.self, from: try request("/v1/settings/transcript", fields: settings))
-    }
-
-    nonisolated static func toolDetailsPath(_ workerID: String, after revision: UInt64) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/tool-details?after=\(revision)"
-    }
-
-    nonisolated static func toolDetailPath(_ workerID: String, key: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/tool-details?key=\(percentEncoded(key))"
-    }
-
-    // MARK: Provider session
-
-    /// What the service knows about the worker's provider session. Not queued behind this
-    /// client's other requests, and cancellable.
-    nonisolated func providerSessionStatus(_ workerID: String) async throws -> ProviderSessionStatus {
-        try ProviderSessionStatus(json: await read(Self.providerSessionPath(workerID), timeout: 6))
-    }
-
-    /// One page of the sessions the worker's provider lists in its scope. `cursor` is the
-    /// `next_cursor` of an earlier page of the same worker. The service gives a provider up to 20
-    /// seconds to answer.
-    nonisolated func providerSessions(_ workerID: String, cursor: String? = nil,
-                                      limit: Int = ProviderSessionPage.limit) async throws -> ProviderSessionPage {
-        try ProviderSessionPage(json: await read(Self.providerSessionsPath(workerID, cursor: cursor, limit: limit),
-                                                 timeout: 25))
-    }
-
-    /// Reattaches the worker to its own bound provider session under `request.generation`. The
-    /// same `operationID` is sent for a retry of the same request, so the service applies it once.
-    func reattachWorker(_ workerID: String, request body: ProviderReattachRequest, operationID: String) throws {
-        _ = try request("/v1/workers/\(Self.percentEncoded(workerID))/reattach", fields: body,
-                        operationID: operationID)
-    }
-
-    nonisolated static func providerSessionPath(_ workerID: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/session"
-    }
-
-    /// The path and query of one page of provider sessions. Every value is percent-encoded.
-    nonisolated static func providerSessionsPath(_ workerID: String, cursor: String? = nil,
-                                                 limit: Int = ProviderSessionPage.limit) -> String {
-        var query = "limit=\(min(max(limit, 1), 128))"
-        if let cursor, !cursor.isEmpty { query += "&cursor=\(percentEncoded(cursor))" }
-        return "/v1/workers/\(percentEncoded(workerID))/provider-sessions?\(query)"
-    }
-
-    // MARK: Elicitation
-
-    /// The structured requests the worker's agent has put to its owner. Not queued behind this
-    /// client's other requests, and cancellable.
-    nonisolated func elicitations(_ workerID: String) async throws -> [Elicitation] {
-        try Elicitation.list(json: await read(Self.elicitationsPath(workerID), timeout: 6))
-    }
-
-    /// Sends the owner's decision on one request. `body` is the whole JSON request from
-    /// `ElicitationReply.body`. A refusal carries its status, so a 404 or 409 reads as withdrawn.
-    /// Off the request queue and off the main actor; it is not cancelled with the panel.
-    nonisolated func replyToElicitation(_ workerID: String, id: String, body: Data) async throws {
-        let socket = socket
-        let path = Self.elicitationReplyPath(workerID, id: id)
-        _ = try await Task.detached(priority: .userInitiated) {
-            try Self.send(socket: socket, path: path, body: body, operationID: nil, reportsStatus: true)
-        }.value
-    }
-
-    nonisolated static func elicitationsPath(_ workerID: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/elicitations"
-    }
-
-    nonisolated static func elicitationReplyPath(_ workerID: String, id: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/elicitations/\(percentEncoded(id))/reply"
-    }
-
     /// Reads one GET answer at `path`, off the request queue and cancellable.
-    private nonisolated func read(_ path: String, timeout: Int, reportsStatus: Bool = false) async throws -> Data {
+    nonisolated func read(_ path: String, timeout: Int, reportsStatus: Bool = false) async throws -> Data {
         let socket = socket
         let transfer = Transfer()
         return try await withTaskCancellationHandler {
@@ -953,19 +841,6 @@ actor ServiceClient {
         } onCancel: {
             transfer.cancel()
         }
-    }
-
-    /// Interrupts the worker's current turn. With a `target`, the request names the observed turn
-    /// and control generation, so a retry returns the same receipt and a stale one is rejected.
-    /// Without one the body is the original empty object.
-    func interruptWorker(_ workerID: String, target: WorkerInterruptTarget? = nil) throws {
-        _ = try request("/v1/workers/\(workerID)/interrupt", fields: Self.interruptFields(target))
-    }
-
-    /// The interrupt request's JSON body.
-    nonisolated static func interruptFields(_ target: WorkerInterruptTarget?) -> any Encodable {
-        if let target { return target }
-        return [String: String]()
     }
 
     func stopWorker(_ workerID: String) throws {
@@ -1033,7 +908,7 @@ actor ServiceClient {
     }
 
     /// The process of one cancellable request. Cancelling before it starts stops it at launch.
-    private final class Transfer: @unchecked Sendable {
+    final class Transfer: @unchecked Sendable {
         private let lock = NSLock()
         private var process: Process?
         private var cancelled = false
@@ -1055,111 +930,10 @@ actor ServiceClient {
 
     /// Percent-encodes everything outside the RFC 3986 unreserved set, for one path segment or
     /// query value.
-    private static func percentEncoded(_ value: String) -> String {
+    static func percentEncoded(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-    }
-
-    // MARK: Harnesses (design/HARNESSES.md)
-
-    /// One connection to the harness list. It runs beside the workspace feed and every request.
-    nonisolated func watchHarnesses() -> AsyncThrowingStream<[Harness], Error> {
-        HarnessStream.connect(socket: socket)
-    }
-
-    /// Probes one harness again and returns it.
-    nonisolated func checkHarness(_ id: String) async throws -> Harness {
-        try HarnessSnapshot.decodeOne(try await harnessCall("POST", "\(Self.percentEncoded(id))/check", timeout: 30))
-    }
-
-    /// Starts the harness's own sign-in or install command in its tmux session.
-    nonisolated func startHarnessSession(_ id: String, purpose: HarnessSession.Purpose) async throws -> HarnessAttachment {
-        try HarnessSnapshot.decodeAttachment(try await harnessCall("POST", "\(Self.percentEncoded(id))/\(purpose.rawValue)", timeout: 20))
-    }
-
-    nonisolated func saveHarnessSettings(_ id: String, _ settings: Harness.Settings) async throws -> Harness {
-        struct Body: Encodable { let enabled: Bool; let default_model: String }
-        let body = try JSONEncoder().encode(Body(enabled: settings.enabled, default_model: settings.defaultModel))
-        return try HarnessSnapshot.decodeOne(try await harnessCall("PUT", "\(Self.percentEncoded(id))/settings", body: body, timeout: 10))
-    }
-
-    /// One harness request, off the request queue and cancellable. No bearer credential is sent:
-    /// the routes refuse an Authorization header.
-    private nonisolated func harnessCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int) async throws -> Data {
-        let socket = socket
-        let transfer = Transfer()
-        return try await withTaskCancellationHandler {
-            try await Task.detached(priority: .userInitiated) {
-                let data = try Self.send(socket: socket, path: "/v1/harnesses/\(rest)", body: body ?? Data("{}".utf8),
-                                         operationID: nil, timeout: timeout, transfer: transfer, method: method)
-                try Task.checkCancellation()
-                return data
-            }.value
-        } onCancel: {
-            transfer.cancel()
-        }
-    }
-
-    // MARK: Plugins (design/PLUGINS.md)
-
-    /// The installed plugins, their tools and each tool's grants.
-    nonisolated func plugins() async throws -> PluginInventory {
-        try PluginSnapshot.decode(try await pluginCall("GET", "", timeout: 10))
-    }
-
-    /// Grants a tool to a checkout, or replaces that grant's settings. A refusal carries the
-    /// service's own sentence.
-    nonisolated func grantPluginTool(_ tool: String, version: Int, project: String, settings: AGUIValue?) async throws -> PluginInventory {
-        let body = PluginSnapshot.grantBody(tool: tool, version: version, project: project, settings: settings)
-        return try PluginSnapshot.decode(try await pluginCall("POST", "/grants", body: body, timeout: 10))
-    }
-
-    nonisolated func revokePluginTool(_ tool: String, project: String) async throws -> PluginInventory {
-        let body = PluginSnapshot.revokeBody(tool: tool, project: project)
-        return try PluginSnapshot.decode(try await pluginCall("POST", "/grants/revoke", body: body, timeout: 10))
-    }
-
-    /// The end of a plugin's log.
-    nonisolated func pluginLog(_ id: String) async throws -> PluginLog {
-        try PluginSnapshot.decodeLog(try await pluginCall("GET", "/\(Self.percentEncoded(id))/log", timeout: 10))
-    }
-
-    /// Enables or disables a plugin. The body is empty; the answer is the whole list.
-    nonisolated func setPluginEnabled(_ id: String, _ enabled: Bool) async throws -> PluginInventory {
-        try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/\(enabled ? "enable" : "disable")", timeout: 10))
-    }
-
-    // MARK: Plugin releases. Owner socket only.
-
-    /// The releases staged for consent. A service without the route refuses with its HTTP status
-    /// (`ServiceStatusError`), which the release feed reads as "no such feature".
-    nonisolated func stagedPluginReleases() async throws -> [PluginStagedRelease] {
-        try PluginReleaseSnapshot.decodeList(try await pluginCall("GET", "/staged", timeout: 10, reportsStatus: true))
-    }
-
-    /// Downloads, verifies and stages a GitHub release through the service's gh. Nothing from the
-    /// plugin runs. The download can take a while, so the call waits up to five minutes.
-    nonisolated func stagePluginRelease(_ ref: PluginReleaseRef) async throws -> PluginStagedRelease {
-        try PluginReleaseSnapshot.decodeStaged(try await pluginCall("POST", "/releases", body: PluginReleaseSnapshot.stageBody(ref), timeout: 300))
-    }
-
-    /// Records the person's consent and installs the staged release. The body carries the key
-    /// fingerprint and digest the sheet showed. The install starts the plugin once to read its
-    /// tools, so the call waits a little longer.
-    nonisolated func consentPluginRelease(_ consent: PluginConsent) async throws -> PluginInventory {
-        try PluginSnapshot.decode(try await pluginCall("POST", "/staged/\(Self.percentEncoded(consent.pluginID))/consent",
-                                                       body: PluginReleaseSnapshot.consentBody(consent), timeout: 60))
-    }
-
-    nonisolated func discardPluginRelease(_ id: String) async throws -> [PluginStagedRelease] {
-        try PluginReleaseSnapshot.decodeList(try await pluginCall("POST", "/staged/\(Self.percentEncoded(id))/discard", timeout: 10,
-                                                                  reportsStatus: true))
-    }
-
-    /// Returns a plugin to its kept previous version. 409 says none is kept.
-    nonisolated func rollbackPlugin(_ id: String) async throws -> PluginInventory {
-        try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/rollback", timeout: 30, reportsStatus: true))
     }
 
     // MARK: Plugin pages (plugin-api/README.md "Declarative pages")
@@ -1197,7 +971,7 @@ actor ServiceClient {
 
     /// One plugin request, off the request queue and cancellable. No bearer credential is sent:
     /// the routes are the owner's and refuse an Authorization header.
-    private nonisolated func pluginCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int,
+    nonisolated func pluginCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int,
                                         reportsStatus: Bool = false) async throws -> Data {
         let socket = socket
         let transfer = Transfer()
@@ -1236,16 +1010,16 @@ actor ServiceClient {
         }
     }
 
-    private func request(_ path: String, fields: (any Encodable)? = nil, operationID: String? = nil) throws -> Data {
+    func request(_ path: String, fields: (any Encodable)? = nil, operationID: String? = nil) throws -> Data {
         let body = try fields.map { try JSONEncoder().encode($0) }
         return try Self.send(socket: socket, path: path, body: body, operationID: operationID)
     }
 
     /// One request over the owner socket. `transfer`, when given, lets the caller end it early.
     /// With `reportsStatus`, a refusal is a `ServiceStatusError` carrying its HTTP status.
-    private static func send(socket: String, path: String, body: Data?, operationID: String?,
-                             timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false,
-                             method: String? = nil) throws -> Data {
+    static func send(socket: String, path: String, body: Data?, operationID: String?,
+                      timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false,
+                      method: String? = nil) throws -> Data {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/curl")
         var args = ["--disable", "--silent", "--show-error", "--max-time", String(timeout), "--noproxy", "*",

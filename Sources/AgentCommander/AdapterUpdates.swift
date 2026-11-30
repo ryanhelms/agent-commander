@@ -388,3 +388,13 @@ struct AdapterUpdateToolbarItem: ToolbarContent {
         }
     }
 }
+
+// MARK: - The catalog notices, as the service client offers them
+
+extension ServiceClient {
+    /// One connection to the catalog notices: staged adapter updates. It runs beside the
+    /// workspace feed and every request, so it never delays a conversation.
+    nonisolated func watchAdapterUpdates() -> AsyncThrowingStream<[AdapterUpdate], Error> {
+        AdapterUpdateStream.connect(socket: socket)
+    }
+}

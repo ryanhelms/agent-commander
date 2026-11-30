@@ -469,6 +469,8 @@ enum HarnessStream {
     static let path = "/v1/harnesses/events"
     static let lineLimit = 1 << 20
     static let eventLimit = 1 << 20
+    /// The seconds of silence after which the feed is treated as gone.
+    static let silence = 60
 
     enum Failure: Error, Equatable {
         /// The service has no harness routes (404).
@@ -512,54 +514,21 @@ enum HarnessStream {
         }
     }
 
+    /// The transport is the one every feed shares (ServiceEventStream.swift). No bearer
+    /// credential: the owner socket is the boundary, and the routes refuse an Authorization
+    /// header. The service heartbeats every 10 s; a feed silent for a minute is treated as gone
+    /// and reopened.
     private static func read(socket: String, yield: ([Harness]) -> Void) async throws {
-        let client = Process()
-        let pipe = Pipe()
-        client.executableURL = URL(filePath: "/usr/bin/curl")
-        // No bearer credential: the owner socket is the boundary, and the routes refuse an
-        // Authorization header. The service heartbeats every 10 s; a feed silent for a minute is
-        // treated as gone and reopened.
-        client.arguments = [
-            "--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*",
-            "--connect-timeout", "3", "--speed-limit", "1", "--speed-time", "60",
-            "--unix-socket", socket, "--header", "Accept: text/event-stream",
-            "--write-out", "\ncommander-http-status: %{http_code}\n",
-            "http://localhost\(path)"
-        ]
-        client.standardOutput = pipe
-        client.standardError = FileHandle.nullDevice
-        try client.run()
-        let transfer = Transfer(client)
-        defer { transfer.end() }
-        _ = try? pipe.fileHandleForWriting.close()
-        try await withTaskCancellationHandler {
-            var reader = Reader()
-            // Its own reader, so a quiet feed never holds up another (`FileHandle.ownChunks`).
-            for await chunk in pipe.fileHandleForReading.ownChunks {
-                for byte in chunk {
-                    guard let output = try reader.consume(byte) else { continue }
-                    try Task.checkCancellation()
-                    switch output {
-                    case .unsupported: throw Failure.unsupported
-                    case .harnesses(let harnesses): yield(harnesses)
-                    }
-                }
-            }
+        var reader = Reader()
+        try await ServiceEventStream.read(socket: socket, path: path, silence: silence) { byte in
+            guard let output = try reader.consume(byte) else { return }
             try Task.checkCancellation()
-            throw Failure.disconnected
-        } onCancel: {
-            transfer.end()
+            switch output {
+            case .unsupported: throw Failure.unsupported
+            case .harnesses(let harnesses): yield(harnesses)
+            }
         }
-    }
-
-    private final class Transfer: @unchecked Sendable {
-        private let process: Process
-
-        init(_ process: Process) { self.process = process }
-
-        func end() {
-            if process.isRunning { process.terminate() }
-        }
+        throw Failure.disconnected
     }
 }
 
@@ -1034,5 +1003,61 @@ enum HarnessFixture {
             ? "Opening your browser to sign in…\r\n\r\nIf it didn't open, visit:\r\n  https://example.com/device\r\n\r\nPaste the code here: "
             : "Installing \(harness.name)…\r\n"
         return "$ \(command)\r\n\r\n\(body)"
+    }
+}
+
+extension HarnessFeed {
+    /// Posts each alert as a macOS notification as well. A bare `swift run` binary has no
+    /// notification centre, so there the alerts stay in the window.
+    func notifyOutsideWindow() {
+        guard let notifier = MultiplayerUserNotifier.forThisProcess() else { return }
+        notify = { alert in
+            Task {
+                await notifier.post(id: "harness-\(alert.harnessID)", title: alert.title,
+                                    body: "Sign in again in Agent Commander to keep using \(alert.name).")
+            }
+        }
+    }
+}
+
+// MARK: - The harness routes of the service client (design/HARNESSES.md)
+
+extension ServiceClient {
+    /// One connection to the harness list. It runs beside the workspace feed and every request.
+    nonisolated func watchHarnesses() -> AsyncThrowingStream<[Harness], Error> {
+        HarnessStream.connect(socket: socket)
+    }
+
+    /// Probes one harness again and returns it.
+    nonisolated func checkHarness(_ id: String) async throws -> Harness {
+        try HarnessSnapshot.decodeOne(try await harnessCall("POST", "\(Self.percentEncoded(id))/check", timeout: 30))
+    }
+
+    /// Starts the harness's own sign-in or install command in its tmux session.
+    nonisolated func startHarnessSession(_ id: String, purpose: HarnessSession.Purpose) async throws -> HarnessAttachment {
+        try HarnessSnapshot.decodeAttachment(try await harnessCall("POST", "\(Self.percentEncoded(id))/\(purpose.rawValue)", timeout: 20))
+    }
+
+    nonisolated func saveHarnessSettings(_ id: String, _ settings: Harness.Settings) async throws -> Harness {
+        struct Body: Encodable { let enabled: Bool; let default_model: String }
+        let body = try JSONEncoder().encode(Body(enabled: settings.enabled, default_model: settings.defaultModel))
+        return try HarnessSnapshot.decodeOne(try await harnessCall("PUT", "\(Self.percentEncoded(id))/settings", body: body, timeout: 10))
+    }
+
+    /// One harness request, off the request queue and cancellable. No bearer credential is sent:
+    /// the routes refuse an Authorization header.
+    private nonisolated func harnessCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int) async throws -> Data {
+        let socket = socket
+        let transfer = Transfer()
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                let data = try Self.send(socket: socket, path: "/v1/harnesses/\(rest)", body: body ?? Data("{}".utf8),
+                                         operationID: nil, timeout: timeout, transfer: transfer, method: method)
+                try Task.checkCancellation()
+                return data
+            }.value
+        } onCancel: {
+            transfer.cancel()
+        }
     }
 }

@@ -78,7 +78,8 @@ struct PageContribution: Identifiable, Sendable {
     /// The overview of the project the window shows. Nil on the wall of one of its runs.
     var project: () -> AnyView?
     var needsYou: () -> AnyView
-    var preferences: () -> AnyView
+    /// What the Preferences page reads: the window's choices, and the way to change them.
+    var preferences: PreferencesContext
     /// The harness the Harnesses page inspects: the window's selection, which the inbox also sets.
     var harnessShown: Binding<String?>
     var plugins: () -> AnyView
@@ -154,52 +155,11 @@ extension NeedsYouSystemPlugin {
     }
 }
 
-extension HostsSystemPlugin {
-    var pages: [PageContribution] {
-        [PageContribution("\(id).hosts", places: [LiveShell.hosts]) { context in
-            context.shell.hosts.map { AnyView(CommanderHostsPage(hosts: $0)) }
-        }]
-    }
-}
-
 extension NetworkSystemPlugin {
     /// Every network place but People. Without a network page the places keep the placeholder.
     var pages: [PageContribution] {
         [PageContribution("\(id).pages", draws: { NetworkPlace.hasPage($0) && $0 != NetworkPlace.people }) { context in
             context.shell.networkPage.map { $0(context.place, context.show) }
         }]
-    }
-}
-
-extension PeopleSystemPlugin {
-    /// People is drawn by the network page, so its state stays when the window comes from Network.
-    var pages: [PageContribution] {
-        [PageContribution("\(id).people", places: [NetworkPlace.people]) { context in
-            context.shell.networkPage.map { $0(context.place, context.show) }
-        }]
-    }
-}
-
-extension TeamsSystemPlugin {
-    var pages: [PageContribution] {
-        [PageContribution("\(id).pages", draws: { TeamsPlace.hasPage($0) }) { context in
-            context.shell.teamsPage.map { $0(context.place, context.show) }
-        }]
-    }
-}
-
-extension PluginsSystemPlugin {
-    /// The MQTT Bridge's panel is asked first. Without its bridge the place shows the Plugins page.
-    var pages: [PageContribution] {
-        [PageContribution("\(id).mqtt", places: [PluginPlace.mqtt]) { context in
-            context.shell.mqtt.map { AnyView(MQTTPanelPage(crumbs: context.crumbs, context: $0)) }
-        },
-         PageContribution("\(id).plugins", draws: { PluginPlace.hasPage($0) }) { $0.cockpit.plugins() }]
-    }
-}
-
-extension SettingsSystemPlugin {
-    var pages: [PageContribution] {
-        [PageContribution("\(id).preferences", places: [LiveShell.settings]) { $0.cockpit.preferences() }]
     }
 }

@@ -268,25 +268,6 @@ enum LiveShell {
         Set(navigation(runs: [], openRunPath: nil, composing: false, place: wall, needsYou: 0, network: network).places.map(\.id))
     }
 
-    /// A place of the Teams mode: a workspace, the row shown while there is none, or a team tool.
-    static func isTeamsPlace(_ id: String) -> Bool { TeamsPlace.hasPage(id) }
-
-    /// The team tools as places. Admin is listed only for an admin, and counts the membership
-    /// requests waiting on them.
-    static func teamTools(isAdmin: Bool, requests: Int = 0) -> [CommanderPlace] {
-        TeamsPlace.tools.filter { isAdmin || $0 != TeamsPlace.admin }.map {
-            let waiting = $0 == TeamsPlace.admin ? requests : 0
-            return CommanderPlace(id: $0, title: TeamsPlace.title($0), mark: .symbol(TeamsPlace.symbol($0)), count: waiting,
-                                  isHot: waiting > 0, isDetail: true, countNoun: waiting == 1 ? "request waiting" : "requests waiting")
-        }
-    }
-
-    /// The Teams mode's context list: the workspaces, then the team tools.
-    static func teamsSections(workspaces: [String], isAdmin: Bool) -> [CommanderPlaceGroup] {
-        [CommanderPlaceGroup(id: "teams", title: "Workspaces", placeIDs: workspaces),
-         CommanderPlaceGroup(id: "team-tools", title: "Team tools", placeIDs: teamTools(isAdmin: isAdmin).map(\.id))]
-    }
-
     /// True while the selected row means the cockpit's own canvas: the coordinator wall, the
     /// new-run form, the empty state, or a project, whose row is selected both on its overview
     /// and on the wall of one of its runs.

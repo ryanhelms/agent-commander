@@ -29,13 +29,15 @@
 # into a feature file here; it moves the feature code out instead. Changing a
 # kernel line in this file is a design decision for the PR description.
 #
-# ShellSystemPlugins.swift declares the system plugins that have not moved yet.
-# SystemPluginList.swift lists every one in SystemPlugins.all and is root, so an
-# item can move its plugin's struct into a feature file (Agents and Harnesses
-# have) without the shell naming a feature. The Go side's composition root is
+# ShellSystemPlugins.swift declares the system plugins that have not moved yet
+# (Needs you and Network). SystemPluginList.swift lists every one in
+# SystemPlugins.all and is root, so an item can move its plugin's struct into a
+# feature file (the other eight have) without the shell naming a feature. The Go side's composition root is
 # internal/service/system_plugins.go, root for the same reason: it calls each
-# system plugin's Go half, and nothing else in the kernel names one. Item 5.14
-# makes it read the registry instead of calling by name.
+# system plugin's Go half, and nothing else in the kernel names one.
+# cmd/agentctl/system_plugins.go is agentctl's, root for the same reason: it
+# lists each system plugin's subcommands and the compiled-in tools and
+# companions. Both still list by name; reading the registry instead is open.
 #
 # Patterns are slash-separated paths from the repository root, matched with
 # Go's path.Match, so * stays inside one folder.
@@ -101,9 +103,14 @@ internal/service/catalog_notices.go         harnesses
 internal/service/provider_availability.go   harnesses
 internal/service/elicitation.go             needs-you
 internal/service/control_watch.go           needs-you   # ACP permission requests
+internal/service/needs_you_plugin.go        needs-you   # the Needs you plugin's routes
+internal/service/questions.go               needs-you   # question endpoints: ask, read, withdraw, reply
 internal/service/network_coordinator.go     network
+internal/service/network_plugin.go          network     # the Network plugin's route
 internal/service/workspace_handoff.go       teams
+internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
 internal/service/ssh_link.go                hosts
+internal/service/hosts_plugin.go            hosts       # the Hosts plugin's route
 # Runs, workers, AG-UI, consoles and prompts. No catch-all: a new file in this
 # kernel package must get its own line.
 internal/service/agents_plugin.go           agents      # the Agents plugin's restart recovery and routes
@@ -134,7 +141,13 @@ cmd/agentctl/host.go                        hosts
 cmd/agentctl/hosted.go                      hosts
 cmd/agentctl/projects.go                    agents
 cmd/agentctl/terminal.go                    agents
-cmd/agentctl/*.go                           kernel      # main.go, and the plugin and conformance commands
+cmd/agentctl/system_plugins.go              root        # agentctl's composition root: lists each system plugin's commands, tools and companions
+cmd/agentctl/agents_commands.go             agents      # run, project, worker and launcher subcommands
+cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
+cmd/agentctl/needs_you_commands.go          needs-you   # reply
+cmd/agentctl/hosts_commands.go              hosts       # host and relay
+cmd/agentctl/core_tools_commands.go         core-tools  # mcp
+cmd/agentctl/*.go                           kernel      # main.go, the command type, and the plugin and conformance commands
 
 # --- Swift ---
 Sources/AgentCommander/*.generated.swift    exempt      # generated from plugin-api/
@@ -177,6 +190,8 @@ Sources/AgentCommander/ServiceEventStream.swift     kernel   # the stream client
 Sources/AgentCommander/MQTT*.swift                  mqtt
 Sources/AgentCommander/SetupPages.swift             settings
 Sources/AgentCommander/SingleInstanceSettings.swift settings
+Sources/AgentCommander/SettingsSystemPlugin.swift   settings # the Settings plugin: its navigation, page, command and preference sections (item 5.13)
+Sources/AgentCommander/Appearance*.swift            appearance # the Appearance plugin: its themes, layouts and preference sections (item 5.13)
 Sources/AgentCommander/Plugin*.swift                plugins
 Sources/AgentCommander/NeedsYou*.swift              needs-you
 Sources/AgentCommander/FloatingAttentionPanel.swift needs-you
@@ -186,6 +201,7 @@ Sources/AgentCommander/Harness*.swift               harnesses
 Sources/AgentCommander/AdapterUpdates.swift         harnesses
 Sources/AgentCommander/ProviderAvailability.swift   harnesses
 Sources/AgentCommander/PeoplePage.swift             people
+Sources/AgentCommander/PeopleSystemPlugin.swift     people   # the People plugin: its navigation, page and command (item 5.8)
 Sources/AgentCommander/MultiplayerSocial*.swift     people
 Sources/AgentCommander/Teams*.swift                 teams
 Sources/AgentCommander/MultiplayerTeams*.swift      teams

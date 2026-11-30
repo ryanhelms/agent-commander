@@ -34,9 +34,11 @@ func TestProjectCLI(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			args, open := cockpitLaunchArgs(tc.args)
-			method, path, input, err := operation(args)
-			if err != nil || method != tc.method || path != tc.path || open != tc.open {
+			_, open := cockpitLaunchArgs(tc.args)
+			cmd, _ := findCommand(tc.args[0])
+			call, err := cmd.call(tc.args)
+			method, path, input := call.method, call.path, call.input
+			if err != nil || method != tc.method || path != tc.path || open != tc.open || (call.open != nil) != (tc.open != "") {
 				t.Fatalf("got %q %q open=%q err=%v", method, path, open, err)
 			}
 			if input == nil && tc.want == nil {

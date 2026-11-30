@@ -111,14 +111,7 @@ final class CockpitModel {
         contributions = ContributionMirror(cache: .live(), connect: { reader.watchContributions() })
         pluginPages = PluginPageFeeds(api: { reader.pluginPageAPI(plugin: $0, page: $1) })
         // A harness that was signed in and no longer is: tell the person outside the window too.
-        if let notifier = MultiplayerUserNotifier.forThisProcess() {
-            harnesses.notify = { alert in
-                Task {
-                    await notifier.post(id: "harness-\(alert.harnessID)", title: alert.title,
-                                        body: "Sign in again in Agent Commander to keep using \(alert.name).")
-                }
-            }
-        }
+        harnesses.notifyOutsideWindow()
         source = ConsoleSourceModel { workerID, kind, cursor in
             try await reader.workerHistory(workerID, source: kind, cursor: cursor)
         }

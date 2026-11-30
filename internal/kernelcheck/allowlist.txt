@@ -164,13 +164,10 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
-[5.3] Agents and Projects, service half: 29 entries in 3 files
+[5.3] Agents and Projects, service half: 26 entries in 3 files
 internal/service/api.go
-    QuestionChoice
-    formatQuestion
     launchCheck
     launchCheckKey
-    validateChoices
 internal/service/store.go
     ClaudeProgress
     CodingHandoff
@@ -228,17 +225,7 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/SingleInstanceLaunch.swift
     CommanderExternalLink
 
-[5.5] Needs you, service half: 10 entries in 2 files
-internal/service/api.go
-    ACPSessionPermissionScope
-    activeProviderTurn
-    elicitationPayloadLimit
-    service.answerElicitation
-    service.awaitElicitation
-    service.completeElicitation
-    service.dismissProviderPermission
-    service.listElicitations
-    service.waitWorkerControl
+[5.5] Needs you, service half: 1 entries in 1 files
 internal/service/store.go
     activeElicitation
 
@@ -321,13 +308,9 @@ Sources/AgentCommander/ThemeAtoms.swift
     MultiplayerLamp
     MultiplayerSwitchStyle
 
-[5.7] Network, service half: 1 entries in 1 files
-internal/service/api.go
-    service.networkCoordinator
+[5.7] Network, service half: 0 entries in 0 files
 
-[5.8] People: 8 entries in 6 files
-Sources/AgentCommander/CockpitModel.swift
-    MultiplayerUserNotifier
+[5.8] People: 7 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
     MultiplayerLinkWindow
 Sources/AgentCommander/ShellLive.swift
@@ -341,7 +324,7 @@ Sources/AgentCommander/ShellNavigation.swift
 Sources/AgentCommander/SingleInstanceLaunch.swift
     MultiplayerLinkWindow
 
-[5.9] Teams, app half: 9 entries in 5 files
+[5.9] Teams, app half: 7 entries in 4 files
 Sources/AgentCommander/CockpitView.swift
     LiveTeamsPage
     TeamsPagesLiveState
@@ -353,32 +336,22 @@ Sources/AgentCommander/PluginPageViews.swift
     MultiplayerOutputWell
 Sources/AgentCommander/ShellLive.swift
     MultiplayerWorkspace
-    TeamsPlace
-Sources/AgentCommander/ShellPages.swift
-    TeamsPlace
 
-[5.10] Teams, service half: 3 entries in 2 files
-internal/service/api.go
-    service.getWorkspaceHandoff
-    service.postWorkspaceHandoff
+[5.10] Teams, service half: 1 entries in 1 files
 internal/service/store.go
     workspaceHandoff
 
-[5.11] Hosts, app half: 4 entries in 4 files
+[5.11] Hosts, app half: 3 entries in 3 files
 Sources/AgentCommander/CockpitModel.swift
     CommanderHostsModel
 Sources/AgentCommander/CockpitView.swift
     CommanderHostsContext
 Sources/AgentCommander/ShellLive.swift
     CommanderHostsContext
-Sources/AgentCommander/ShellPages.swift
-    CommanderHostsPage
 
-[5.12] Hosts, service half: 1 entries in 1 files
-internal/service/api.go
-    service.workerSSHLink
+[5.12] Hosts, service half: 0 entries in 0 files
 
-[5.13] Plugins, Settings and Appearance: 28 entries in 11 files
+[5.13] Plugins, Settings and Appearance: 24 entries in 8 files
 Sources/AgentCommander/AgentCommander.swift
     SingleInstanceSettingsPage
 Sources/AgentCommander/CockpitModel.swift
@@ -396,7 +369,6 @@ Sources/AgentCommander/CockpitView.swift
     PluginTally
     PluginsContext
     PluginsPage
-    PreferencesPage
 Sources/AgentCommander/ContributionMirror.swift
     Plugin
 Sources/AgentCommander/PluginPageViews.swift
@@ -404,100 +376,37 @@ Sources/AgentCommander/PluginPageViews.swift
     PluginSettingsInput
     PluginSettingsProblems
     PluginSettingsSchema
-Sources/AgentCommander/PluginPlacePage.swift
-    PluginPlace
 Sources/AgentCommander/ShellContributions.swift
     PluginTally
 Sources/AgentCommander/ShellLive.swift
     PluginPlace
     PluginTally
     PluginsContext
-Sources/AgentCommander/ShellPages.swift
-    PluginPlace
-Sources/AgentCommander/ShellSystemPlugins.swift
-    PluginPlace
 Sources/AgentCommander/SingleInstanceLaunch.swift
     SingleInstancePreference
 
-[5.14] Linear, companions and core tools as contributions: 6 entries in 4 files
-cmd/agentctl/main.go
-    linear.IssueRead
-    mcpbridge.Run
-    provider.DevflowCompanion
-cmd/agentctl/plugin.go
-    linear.IssueReadID
-internal/service/plugin_releases.go
-    linear.IssueReadID
+[5.14] Linear, companions and core tools as contributions: 1 entries in 1 files
 internal/toolregistry/registry.go
     Companion
 
-[5.15] agentctl subcommands as contributions: 27 entries in 1 files
+[5.15] agentctl subcommands as contributions: 2 entries in 1 files
 cmd/agentctl/main.go
-    catalog.Activate
-    catalog.BinaryProof
-    catalog.DefaultURL
-    catalog.Read
-    catalog.Refresh
-    catalog.Rollback
-    catalog.SetUpdateSource
-    catalog.Snapshot
-    catalog.StageBinary
-    catalog.StagePackage
-    catalog.StagedBinary
-    catalog.Updates
-    cockpitLaunchArgs
-    hostCommand
-    observeTerminal
-    openCockpitResult
     prepareHosted
-    prepareRelay
-    projectOperation
     provider.NewWithToolRegistry
-    provider.RunACPBrokerProxy
-    provider.RunCodexBridge
-    provider.RunPersistentACP
-    provider.RunPluginACP
-    provider.RunSSHHistory
-    provider.Runner
-    serveRelay
 
-[5.16] One generated service client and one stream client: 33 entries in 1 files
+[5.16] One generated service client and one stream client: 9 entries in 1 files
 Sources/AgentCommander/ServiceClient.swift
     AGUIMessage
     AGUINode
     AGUIRunNode
     AGUIStamp
-    AGUIStream
     AGUIValue
     AGUIValueError
     AGUIWorkerNode
-    AdapterUpdate
-    AdapterUpdateStream
-    Elicitation
-    Harness
-    HarnessAttachment
-    HarnessSession
-    HarnessSnapshot
-    HarnessStream
-    PluginConsent
-    PluginInventory
-    PluginLog
-    PluginReleaseRef
-    PluginReleaseSnapshot
-    PluginSnapshot
-    PluginStagedRelease
-    Project
-    ProviderReattachRequest
-    ProviderSessionPage
-    ProviderSessionStatus
-    ToolDetailPage
-    ToolDetailRecord
-    TranscriptSettings
     WorkerInterruptReceipt
-    WorkerInterruptTarget
     WorkerPromptCapabilities
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 40 entries in 20 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 39 entries in 19 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -542,8 +451,6 @@ internal/plugins/consent.go
 internal/plugins/schema2.go
     CheckHarnessID
     HarnessPoint
-internal/service/api.go
-    Worker.providerBlocksControl
 internal/service/contributions.go
     writeHarnessJSON
 internal/service/notices.go
@@ -559,7 +466,7 @@ internal/service/plugins.go
 internal/service/store.go
     acpprocessor.Activity
 
-[3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 6 entries in 4 files
+[3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 5 entries in 3 files
 Sources/AgentCommander/CockpitModel.swift
     MQTTBridgeFeed
 Sources/AgentCommander/CockpitView.swift
@@ -568,5 +475,3 @@ Sources/AgentCommander/CockpitView.swift
     MQTTFollow
 Sources/AgentCommander/ShellLive.swift
     MQTTContext
-Sources/AgentCommander/ShellPages.swift
-    MQTTPanelPage

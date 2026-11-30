@@ -140,7 +140,7 @@ extension ContributionRegistry {
 
 // MARK: The system plugins' commands
 // A mode's key names its slot on the rail, which the mode's `order` fixes (ShellSystemPlugins.swift).
-// The Agents and Harnesses plugins hold their commands in their own files.
+// A plugin that has moved to its own file holds its commands there.
 
 extension NeedsYouSystemPlugin {
     static let nextRequest = CockpitShortcut(.nextRequest, "Next request", "a", [.command, .shift])
@@ -150,22 +150,6 @@ extension NeedsYouSystemPlugin {
 
 extension NetworkSystemPlugin {
     var commands: [CockpitShortcut] { [.mode(1, name)] }
-}
-
-extension PeopleSystemPlugin {
-    var commands: [CockpitShortcut] { [.mode(2, name)] }
-}
-
-extension TeamsSystemPlugin {
-    var commands: [CockpitShortcut] { [.mode(3, name)] }
-}
-
-extension PluginsSystemPlugin {
-    var commands: [CockpitShortcut] { [.mode(5, name)] }
-}
-
-extension SettingsSystemPlugin {
-    var commands: [CockpitShortcut] { [.mode(6, name)] }
 }
 
 /// Hears the mode keys for the window it sits in, before the window looks for a key equivalent.
