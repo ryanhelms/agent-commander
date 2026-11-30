@@ -98,6 +98,8 @@ Keep edge, dispatcher and control-plane roles independently scalable. Start with
 
 A new capability-matching feature illustrates the boundary. Register a named strategy at startup, pass it only the eligible agent advertisements and return a set of proposed claim slots. Reuse the existing grant, budget and delivery paths. Startup rejects duplicate names and incompatible major versions. Unknown required features yield a typed rejection that the sender can display. Pin the selected version on an accepted operation so retries preserve its meaning.
 
+The built-in implementations already register this way. The relay checks `relay.selection`, `relay.transport`, `relay.delivery` and `relay.identity` at startup, and the device checks `relay.actions` and `relay.discovery`. Each point is at contract version 1 and has one default, except discovery and actions, which use every entry: discovery runs its three sources in order, and each action request looks up its action by name. Pinning the selected version on an accepted operation needs stored state, so it waits for third-party extensions. See [relay named registries](PATTERN-DECISIONS.md).
+
 For example, these proposed interfaces give selection and transport different authority. The dispatcher constructs a `SealedChild` only after validation. An implementation must distinguish failure before forwarding from delivery with an unknown outcome.
 
 ```go

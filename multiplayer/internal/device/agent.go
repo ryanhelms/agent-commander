@@ -172,6 +172,9 @@ func prepareAgent(ctx context.Context, c Config) (*Agent, error) {
 	if e = privateDir(c.Dir); e != nil {
 		return nil, e
 	}
+	if e = actions.CheckRegistry(); e != nil {
+		return nil, e
+	}
 	a := &Agent{cfg: c}
 	if e = a.loadStartupCredentials(ctx); e != nil {
 		return nil, e

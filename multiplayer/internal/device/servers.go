@@ -23,7 +23,9 @@ import (
 	"sync"
 	"time"
 
+	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/devicekeys"
+	"agentcommander.network/pilot/internal/registry"
 )
 
 // ErrPinMismatch reports a relay key that differs from the pinned one.
@@ -97,6 +99,8 @@ type ManagerConfig struct {
 	// file the diagnostics verb reads.
 	Log     *slog.Logger
 	LogPath string
+	// discovery replaces the compiled-in discovery sources in tests.
+	discovery []registry.Entry[discoverySource]
 }
 
 // Manager runs one Agent per enabled server and serves the tray.
@@ -114,6 +118,7 @@ type Manager struct {
 	rs          *remoteServer
 	tailnet     tailnetState
 	disc        discoveryState
+	discovery   *registry.Point[discoverySource]
 }
 
 func (m *Manager) listPath() string { return filepath.Join(m.cfg.Dir, "servers.json") }
@@ -129,8 +134,19 @@ func NewManager(ctx context.Context, c ManagerConfig) (*Manager, error) {
 	if c.Dial == nil {
 		c.Dial = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
 	}
+	if e := actions.CheckRegistry(); e != nil {
+		return nil, e
+	}
+	sources := c.discovery
+	if sources == nil {
+		sources = builtinDiscovery()
+	}
+	discovery, e := newDiscovery(sources)
+	if e != nil {
+		return nil, fmt.Errorf("relay discovery registry: %w", e)
+	}
 	m := &Manager{cfg: c, ctx: ctx, agents: map[string]*Agent{}, activations: map[string]*serverActivation{},
-		problems: map[string]error{}, certChanged: map[string]bool{}}
+		problems: map[string]error{}, certChanged: map[string]bool{}, discovery: discovery}
 	b, e := os.ReadFile(m.listPath())
 	switch {
 	case e == nil:

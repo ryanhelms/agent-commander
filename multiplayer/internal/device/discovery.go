@@ -178,14 +178,13 @@ func (m *Manager) Discover(ctx context.Context, refresh bool) (Discovery, error)
 
 	var cands []relayCandidate
 	var sources []DiscoverySource
-	tc, ts := m.tailnetCandidates(ctx)
-	bc, bs := m.bonjourCandidates(ctx)
-	cands = append(append(cands, tc...), bc...)
-	sources = append(sources, ts, bs)
-	if m.cfg.DirectoryURL != "" {
-		dc, ds := m.directoryCandidates(ctx)
-		cands = append(cands, dc...)
-		sources = append(sources, ds)
+	for _, source := range m.discovery.Entries() {
+		if source.Impl.enabled != nil && !source.Impl.enabled(m) {
+			continue
+		}
+		found, status := source.Impl.find(m, ctx)
+		cands = append(cands, found...)
+		sources = append(sources, status)
 	}
 
 	type probed struct {
