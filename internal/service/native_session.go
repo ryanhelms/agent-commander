@@ -49,10 +49,6 @@ func (s *service) requiresStoppedHistory(ref NativeSession) bool {
 }
 
 func (s *service) serveNativeHistoryPage(w http.ResponseWriter, req *http.Request) {
-	if _, supplied := req.Header["Authorization"]; supplied {
-		respondError(w, denied())
-		return
-	}
 	query := req.URL.Query()
 	source := query.Get("source")
 	if source == "provider" {
@@ -229,11 +225,8 @@ func formatQuestion(prompt string, choices []QuestionChoice) string {
 }
 
 func (s *service) bindNativeSession(req *http.Request, actor string) (outcome, error) {
-	// Only the local owner/runner can bind history. Agent tokens can never
-	// point a worker at another transcript on the developer's machine.
-	if actor != "" {
-		return outcome{}, denied()
-	}
+	// The route is owner only: agent tokens can never point a worker at
+	// another transcript on the developer's machine.
 	r, w := s.worker(req.PathValue("worker"))
 	if w == nil {
 		return outcome{}, missing("worker")

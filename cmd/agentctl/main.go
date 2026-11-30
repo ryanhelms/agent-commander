@@ -229,7 +229,7 @@ func run(args []string) error {
 		}
 		return serveRelay(ctx, args[1])
 	case "start":
-		return start(ctx, paths, api)
+		return start(ctx, paths)
 	case "mcp":
 		return mcpbridge.Run(ctx, api)
 	}
@@ -501,7 +501,10 @@ type serviceGrantError struct{ error }
 
 func (e serviceGrantError) Unwrap() error { return e.error }
 
-func start(ctx context.Context, p localapi.Paths, api *localapi.Client) error {
+func start(ctx context.Context, p localapi.Paths) error {
+	// Health is an owner route, so the probe sends no token, even from a worker
+	// shell that has one in its environment.
+	api := localapi.New(p.Socket, "")
 	if _, err := api.Do(ctx, "GET", "/v1/health", nil); err == nil {
 		return nil
 	}

@@ -45,7 +45,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `contribution.schema.json`, `contribution-snapshot.schema.json` | One registry entry, and the snapshot `GET /v1/plugins/contributions` and its event stream carry |
 | `mcp-tools.schema.json`, `catalog/mcp-tools.json` | The `mcpbridge` tools and the roles that get each. `make generate` rewrites the catalog |
 | `tray-verbs.schema.json`, `catalog/tray-verbs.json` | The verbs `commander-network tray` serves; `app` marks those the app sends |
-| `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth class it should have, and what its handler accepts today (`gap`) |
+| `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth classes the service enforces at registration, what its handler checks after that (`today`), and where that is still looser than the class (`gap`) |
 
 ## Changing the contract
 

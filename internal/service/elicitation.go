@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"agent-acp.local/sdks/go/runtime"
-	"agentcommander/internal/hosted"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -119,10 +118,6 @@ func elicitationChoices(items map[string]any) bool {
 }
 
 func (s *service) awaitElicitation(w http.ResponseWriter, req *http.Request) {
-	if hosted.From(req.Context()) != nil {
-		respondError(w, denied())
-		return
-	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, req.Body, elicitationPayloadLimit))
 	if err != nil {
 		respondError(w, bad("elicitation request exceeds its size limit"))
@@ -245,9 +240,6 @@ func (s *service) expireElicitations() {
 }
 
 func (s *service) listElicitations(req *http.Request, actor string) (outcome, error) {
-	if actor != "" || hosted.From(req.Context()) != nil {
-		return outcome{}, denied()
-	}
 	_, worker := s.worker(req.PathValue("worker"))
 	if worker == nil {
 		return outcome{}, missing("worker")
@@ -264,9 +256,6 @@ func (s *service) listElicitations(req *http.Request, actor string) (outcome, er
 }
 
 func (s *service) answerElicitation(req *http.Request, actor string) (outcome, error) {
-	if actor != "" || hosted.From(req.Context()) != nil {
-		return outcome{}, denied()
-	}
 	var answer runtime.ElicitationResponse
 	if err := decode(req, &answer); err != nil {
 		return outcome{}, err
@@ -317,9 +306,6 @@ func (s *service) answerElicitation(req *http.Request, actor string) (outcome, e
 }
 
 func (s *service) completeElicitation(req *http.Request, actor string) (outcome, error) {
-	if hosted.From(req.Context()) != nil {
-		return outcome{}, denied()
-	}
 	_, worker, err := s.own(req, actor)
 	if err != nil {
 		return outcome{}, err

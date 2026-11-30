@@ -287,9 +287,6 @@ func (s *service) cancelFrontendCall(req *http.Request, actor string) (outcome, 
 }
 
 func (s *service) resolveFrontendCall(req *http.Request, actor string) (outcome, error) {
-	if actor != "" {
-		return outcome{}, denied()
-	}
 	_, worker := s.worker(req.PathValue("worker"))
 	if worker == nil {
 		return outcome{}, missing("worker")

@@ -81,9 +81,6 @@ func (s *service) workspaceHandoffView(record *workspaceHandoff) workspaceHandof
 }
 
 func (s *service) getWorkspaceHandoff(req *http.Request, actor string) (outcome, error) {
-	if !localOwner(req, actor) {
-		return outcome{}, denied()
-	}
 	record := s.state.WorkspaceHandoffs[req.PathValue("handoff")]
 	if record == nil {
 		return outcome{}, missing("workspace handoff")
@@ -92,9 +89,6 @@ func (s *service) getWorkspaceHandoff(req *http.Request, actor string) (outcome,
 }
 
 func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome, error) {
-	if !localOwner(req, actor) {
-		return outcome{}, denied()
-	}
 	id := req.PathValue("handoff")
 	var in workspaceHandoffInput
 	if err := decode(req, &in); err != nil {

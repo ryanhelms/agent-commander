@@ -238,10 +238,6 @@ func appendToolText(out *strings.Builder, text string) {
 }
 
 func (s *service) streamConsole(w http.ResponseWriter, r *http.Request) {
-	if _, supplied := r.Header["Authorization"]; supplied {
-		respondError(w, denied())
-		return
-	}
 	incremental := r.URL.Query().Get("projection") == "incremental"
 	notify := make(chan struct{}, 1)
 	s.mu.Lock()

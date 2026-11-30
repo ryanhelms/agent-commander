@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"agentcommander/internal/hosted"
 	"agentcommander/internal/toolregistry"
 )
 
@@ -20,9 +19,6 @@ const (
 )
 
 func (s *service) scopedToolScope(r *http.Request) (toolregistry.Scope, error) {
-	if hosted.From(r.Context()) != nil {
-		return toolregistry.Scope{}, denied()
-	}
 	headers := r.Header.Values("Authorization")
 	if len(headers) != 1 {
 		return toolregistry.Scope{}, &apiError{http.StatusUnauthorized, "scoped tools require a worker credential"}

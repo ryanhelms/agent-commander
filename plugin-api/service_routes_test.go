@@ -14,6 +14,8 @@ import (
 type serviceRoute struct {
 	Method       string                     `json:"method"`
 	Path         string                     `json:"path"`
+	Classes      []string                   `json:"classes"`
+	Worker       string                     `json:"worker"`
 	HostedScopes []string                   `json:"hosted_scopes"`
 	Request      map[string]json.RawMessage `json:"request"`
 	Response     map[string]json.RawMessage `json:"response"`
@@ -21,7 +23,8 @@ type serviceRoute struct {
 
 func (r serviceRoute) pattern() string { return r.Method + " " + r.Path }
 
-// The table lists exactly the routes a running service registers, and the
+// The table lists exactly the routes a running service registers, each with
+// the auth classes and worker relation the service declares for it, and the
 // hosted gateway's scopes match the table's.
 func TestServiceRouteTableMatchesService(t *testing.T) {
 	const file = "catalog/service-routes.json"
@@ -41,10 +44,28 @@ func TestServiceRouteTableMatchesService(t *testing.T) {
 	if len(registered) == 0 {
 		t.Fatal("service.Routes found no routes")
 	}
+	declared := map[string]service.Route{}
+	var registeredPatterns []string
+	for _, route := range registered {
+		declared[route.Pattern] = route
+		registeredPatterns = append(registeredPatterns, route.Pattern)
+	}
 	var listed []string
 	hostedScopes := map[string][]string{}
 	for _, route := range table.Routes {
 		listed = append(listed, route.pattern())
+		if code, ok := declared[route.pattern()]; ok {
+			var classes []string
+			for _, class := range code.Classes {
+				classes = append(classes, string(class))
+			}
+			if !slices.Equal(slices.Sorted(slices.Values(classes)), slices.Sorted(slices.Values(route.Classes))) || string(code.Worker) != route.Worker {
+				t.Errorf("%s: the service declares %v (worker %q), the table lists %v (worker %q)", route.pattern(), classes, code.Worker, route.Classes, route.Worker)
+			}
+			if code.Hosted != (route.HostedScopes != nil) {
+				t.Errorf("%s: the service admits hosted clients %v, the table lists hosted scopes %v", route.pattern(), code.Hosted, route.HostedScopes)
+			}
+		}
 		if route.HostedScopes != nil {
 			hostedScopes[route.pattern()] = route.HostedScopes
 		}
@@ -54,7 +75,7 @@ func TestServiceRouteTableMatchesService(t *testing.T) {
 			}
 		}
 	}
-	same(t, "service routes", listed, registered)
+	same(t, "service routes", listed, registeredPatterns)
 
 	var forwarded []string
 	for _, route := range hosted.Routes() {

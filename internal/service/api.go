@@ -134,84 +134,93 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 		go s.stopOne(id)
 	}
 	mux := newRouteMux()
-	mux.HandleFunc("GET /v1/catalog/notices/events", s.streamCatalogNotices)
+	mux.handle("GET /v1/catalog/notices/events", ownerOnly, s.streamCatalogNotices)
 	(&harnessRoutes{stateDir: stateDir, launcher: launcher}).register(mux)
 	newPluginRoutes(stateDir, binding, s.syncTools).register(mux)
-	mux.HandleFunc("GET /v1/network/coordinator", s.handleJSON(s.networkCoordinator))
-	mux.HandleFunc("GET /v1/network/workspace-handoffs/{handoff}", s.handle(s.getWorkspaceHandoff))
-	mux.HandleFunc("POST /v1/network/workspace-handoffs/{handoff}", s.bindingTools(s.handle(s.postWorkspaceHandoff)))
-	mux.HandleFunc("GET /v1/runs/{run}/workers/{worker}/tools", s.listScopedTools)
-	mux.HandleFunc("POST /v1/runs/{run}/workers/{worker}/tools/calls", s.callScopedTool)
-	mux.HandleFunc("GET /v1/ag-ui/events", s.streamConsole)
-	mux.HandleFunc("POST /v1/ag-ui/workers/{worker}/run", s.streamWorkerRun)
-	mux.HandleFunc("GET /v1/ag-ui/workers/{worker}/operations/{operation}", s.observeWorkerRun)
-	mux.HandleFunc("GET /v1/ag-ui/workers/{worker}/operations", s.handle(s.workerRunReceipt))
-	mux.HandleFunc("GET /v1/ag-ui/workers/{worker}", s.handle(s.workerRunInfo))
-	mux.HandleFunc("GET /v1/workers/{worker}/history", s.serveNativeHistoryPage)
-	mux.HandleFunc("GET /v1/workers/{worker}/provider-sessions", s.listProviderSessions)
-	mux.HandleFunc("GET /v1/workers/{worker}/terminal", s.serveTerminalAttachment)
-	mux.HandleFunc("POST /v1/workers/{worker}/output", s.handleJSONLimit(s.output, 16<<20))
-	mux.HandleFunc("GET /v1/workers/{worker}/output", s.handleJSON(s.outputStream))
-	mux.HandleFunc("GET /v1/workers/{worker}/live-source/events", s.streamLiveSource)
-	mux.HandleFunc("POST /v1/workers/{worker}/live-source", s.handleJSONLimit(s.recordLiveSource, 2<<20))
-	mux.HandleFunc("POST /v1/workers/{worker}/live-source/batch", s.handleJSONLimit(s.recordLiveSourceBatch, 2<<20))
-	mux.HandleFunc("POST /v1/requests/{qid}/reconcile", s.reconcileSSHReply)
-	mux.HandleFunc("POST /v1/workers/{worker}/ssh-link", s.handle(s.workerSSHLink))
-	mux.HandleFunc("POST /v1/runs/{run}/integrations", s.handle(s.beginIntegration))
-	mux.HandleFunc("POST /v1/workers/{worker}/coding/commit", s.handle(s.codingCommit))
-	mux.HandleFunc("GET /v1/workers/{worker}/control", s.waitWorkerControl)
-	mux.HandleFunc("POST /v1/workers/{worker}/messages", s.handlePreparedJSON(func(req *http.Request, actor string) (outcome, error) {
+	mux.handle("GET /v1/network/coordinator", workerOnly(WorkerCoordinator), s.handleJSON(s.networkCoordinator))
+	mux.handle("GET /v1/network/workspace-handoffs/{handoff}", ownerOnly, s.handle(s.getWorkspaceHandoff))
+	mux.handle("POST /v1/network/workspace-handoffs/{handoff}", ownerOnly, s.bindingTools(s.handle(s.postWorkspaceHandoff)))
+	mux.handle("GET /v1/runs/{run}/workers/{worker}/tools", workerOnly(WorkerCoordinator), s.listScopedTools)
+	mux.handle("POST /v1/runs/{run}/workers/{worker}/tools/calls", workerOnly(WorkerCoordinator), s.callScopedTool)
+	mux.handle("GET /v1/ag-ui/events", ownerOnly, s.streamConsole)
+	mux.handle("POST /v1/ag-ui/workers/{worker}/run", ownerOnly, s.streamWorkerRun)
+	mux.handle("GET /v1/ag-ui/workers/{worker}/operations/{operation}", ownerOnly, s.observeWorkerRun)
+	mux.handle("GET /v1/ag-ui/workers/{worker}/operations", ownerOnly, s.handle(s.workerRunReceipt))
+	mux.handle("GET /v1/ag-ui/workers/{worker}", ownerOnly, s.handle(s.workerRunInfo))
+	mux.handle("GET /v1/workers/{worker}/history", ownerOnly, s.serveNativeHistoryPage)
+	mux.handle("GET /v1/workers/{worker}/provider-sessions", ownerOnly, s.listProviderSessions)
+	mux.handle("GET /v1/workers/{worker}/terminal", ownerOnly, s.serveTerminalAttachment)
+	mux.handle("POST /v1/workers/{worker}/output", workerOnly(WorkerSelf), s.handleJSONLimit(s.output, 16<<20))
+	mux.handle("GET /v1/workers/{worker}/output", workerOnly(WorkerSelf), s.handleJSON(s.outputStream))
+	mux.handle("GET /v1/workers/{worker}/live-source/events", ownerOnly, s.streamLiveSource)
+	mux.handle("POST /v1/workers/{worker}/live-source", workerOnly(WorkerSelf), s.handleJSONLimit(s.recordLiveSource, 2<<20))
+	mux.handle("POST /v1/workers/{worker}/live-source/batch", workerOnly(WorkerSelf), s.handleJSONLimit(s.recordLiveSourceBatch, 2<<20))
+	mux.handle("POST /v1/requests/{qid}/reconcile", ownerOrWorker(WorkerSupervisor), s.reconcileSSHReply)
+	mux.handle("POST /v1/workers/{worker}/ssh-link", ownerOnly, s.handle(s.workerSSHLink))
+	mux.handle("POST /v1/runs/{run}/integrations", ownerOrWorker(WorkerCoordinator), s.handle(s.beginIntegration))
+	mux.handle("POST /v1/workers/{worker}/coding/commit", workerOnly(WorkerSelf), s.handle(s.codingCommit))
+	mux.handle("GET /v1/workers/{worker}/control", workerOnly(WorkerSelf), s.waitWorkerControl)
+	mux.handle("POST /v1/workers/{worker}/messages", ownerOrWorker(WorkerSupervisor), s.handlePreparedJSON(func(req *http.Request, actor string) (outcome, error) {
 		return s.applyEndpoint(req, actor, s.sendWorkerMessage)
 	}, 1<<20, s.prepareWorkerPrompt))
-	mux.HandleFunc("POST /v1/workers/{worker}/elicitations/await", s.awaitElicitation)
-	mux.HandleFunc("GET /v1/workers/{worker}/elicitations", s.handleJSON(s.listElicitations))
-	mux.HandleFunc("POST /v1/workers/{worker}/elicitations/{elicitation}/reply", s.handleJSONLimit(s.answerElicitation, elicitationPayloadLimit))
-	mux.HandleFunc("POST /v1/workers/{worker}/elicitations/complete", s.handleJSONLimit(s.completeElicitation, 1024))
-	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, r *http.Request) {
+	mux.handle("POST /v1/workers/{worker}/elicitations/await", workerOnly(WorkerSelf), s.awaitElicitation)
+	mux.handle("GET /v1/workers/{worker}/elicitations", ownerOnly, s.handleJSON(s.listElicitations))
+	mux.handle("POST /v1/workers/{worker}/elicitations/{elicitation}/reply", ownerOnly, s.handleJSONLimit(s.answerElicitation, elicitationPayloadLimit))
+	mux.handle("POST /v1/workers/{worker}/elicitations/complete", workerOnly(WorkerSelf), s.handleJSONLimit(s.completeElicitation, 1024))
+	mux.handle("GET /v1/health", ownerOnly, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "api": buildinfo.APIVersion, "version": buildinfo.Current()})
 	})
-	for pattern, op := range map[string]endpoint{
-		"GET /v1/projects": s.listProjects, "POST /v1/projects": s.openProject,
-		"GET /v1/runs": s.listRuns, "POST /v1/runs": s.createRun,
-		"GET /v1/runs/{run}": s.getRun, "POST /v1/runs/{run}/workers": s.delegate,
-		"POST /v1/runs/{run}/stop":            s.stopRun,
-		"POST /v1/workers/{worker}/questions": s.ask, "GET /v1/workers/{worker}/questions/{qid}": s.getQuestion,
-		"POST /v1/workers/{worker}/questions/{qid}/withdraw":   s.withdrawQuestion,
-		"POST /v1/workers/{worker}/questions/dismiss-provider": s.dismissProviderPermission,
-		"POST /v1/requests/{qid}/reply":                        s.reply, "POST /v1/workers/{worker}/state": s.workerState,
-		"POST /v1/ag-ui/workers/{worker}/requests/{qid}/reply":                       s.replyToWorkerRun,
-		"POST /v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result": s.resolveFrontendCall,
-		"POST /v1/workers/{worker}/frontend-tools/ready":                             s.frontendToolReady,
-		"GET /v1/workers/{worker}/frontend-tools":                                    s.listFrontendTools,
-		"POST /v1/workers/{worker}/frontend-tools/calls":                             s.startFrontendCall,
-		"GET /v1/workers/{worker}/frontend-tools/calls/{call}":                       s.readFrontendCall,
-		"POST /v1/workers/{worker}/frontend-tools/calls/{call}/cancel":               s.cancelFrontendCall,
-		"POST /v1/workers/{worker}/result":                                           s.workerResult,
-		"POST /v1/workers/{worker}/native-session":                                   s.bindNativeSession,
-		"POST /v1/workers/{worker}/control":                                          s.setWorkerControl,
-		"POST /v1/workers/{worker}/control/ready":                                    s.workerControlReady,
-		"POST /v1/workers/{worker}/control/finish":                                   s.finishWorkerTurn,
-		"POST /v1/workers/{worker}/control/provider-exit":                            s.reportWorkerProviderExit,
-		"GET /v1/workers/{worker}/session":                                           s.getProviderSessionStatus,
-		"POST /v1/workers/{worker}/reattach":                                         s.reattachWorker,
-		"POST /v1/workers/{worker}/control/reattached":                               s.readyReattachedWorker,
-		"POST /v1/workers/{worker}/control/reconcile":                                s.reconcileWorkerProvider,
-		"POST /v1/workers/{worker}/control/interrupt/claim":                          s.claimWorkerInterrupt,
-		"POST /v1/workers/{worker}/control/interrupt/report":                         s.reportWorkerInterrupt,
-		"POST /v1/workers/{worker}/messages/{message}/claim":                         s.claimWorkerMessage,
-		"POST /v1/workers/{worker}/interrupt":                                        s.interruptWorker,
-		"POST /v1/workers/{worker}/messages/{message}/cancel":                        s.cancelWorkerMessage,
-		"GET /v1/workers/{worker}/tool-details":                                      s.readToolDetails,
-		"GET /v1/settings/transcript":                                                s.readTranscriptSettings,
-		"POST /v1/settings/transcript":                                               s.setTranscriptSettings,
-		"POST /v1/workers/{worker}/stop":                                             s.stopWorker,
+	type route struct {
+		auth routeAuth
+		op   endpoint
+	}
+	for pattern, r := range map[string]route{
+		"GET /v1/projects":                                     {ownerOnly, s.listProjects},
+		"POST /v1/projects":                                    {ownerOnly, s.openProject},
+		"GET /v1/runs":                                         {ownerOrWorker(WorkerProject), s.listRuns},
+		"POST /v1/runs":                                        {ownerOnly, s.createRun},
+		"GET /v1/runs/{run}":                                   {ownerOrWorker(WorkerProject), s.getRun},
+		"POST /v1/runs/{run}/workers":                          {ownerOrWorker(WorkerSelf), s.delegate},
+		"POST /v1/runs/{run}/stop":                             {ownerOnly, s.stopRun},
+		"POST /v1/workers/{worker}/questions":                  {workerOnly(WorkerSelf), s.ask},
+		"GET /v1/workers/{worker}/questions/{qid}":             {ownerOrWorker(WorkerSelf), s.getQuestion},
+		"POST /v1/workers/{worker}/questions/{qid}/withdraw":   {workerOnly(WorkerSelf), s.withdrawQuestion},
+		"POST /v1/workers/{worker}/questions/dismiss-provider": {workerOnly(WorkerSelf), s.dismissProviderPermission},
+		"POST /v1/requests/{qid}/reply":                        {ownerOrWorker(WorkerSupervisor), s.reply},
+		"POST /v1/workers/{worker}/state":                      {workerOnly(WorkerSelf), s.workerState},
+		"POST /v1/ag-ui/workers/{worker}/requests/{qid}/reply": {ownerOnly, s.replyToWorkerRun},
+		"POST /v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result": {ownerOnly, s.resolveFrontendCall},
+		"POST /v1/workers/{worker}/frontend-tools/ready":                             {workerOnly(WorkerSelf), s.frontendToolReady},
+		"GET /v1/workers/{worker}/frontend-tools":                                    {workerOnly(WorkerSelf), s.listFrontendTools},
+		"POST /v1/workers/{worker}/frontend-tools/calls":                             {workerOnly(WorkerSelf), s.startFrontendCall},
+		"GET /v1/workers/{worker}/frontend-tools/calls/{call}":                       {workerOnly(WorkerSelf), s.readFrontendCall},
+		"POST /v1/workers/{worker}/frontend-tools/calls/{call}/cancel":               {workerOnly(WorkerSelf), s.cancelFrontendCall},
+		"POST /v1/workers/{worker}/result":                                           {workerOnly(WorkerSelf), s.workerResult},
+		"POST /v1/workers/{worker}/native-session":                                   {ownerOnly, s.bindNativeSession},
+		"POST /v1/workers/{worker}/control":                                          {ownerOnly, s.setWorkerControl},
+		"POST /v1/workers/{worker}/control/ready":                                    {workerOnly(WorkerSelf), s.workerControlReady},
+		"POST /v1/workers/{worker}/control/finish":                                   {workerOnly(WorkerSelf), s.finishWorkerTurn},
+		"POST /v1/workers/{worker}/control/provider-exit":                            {workerOnly(WorkerSelf), s.reportWorkerProviderExit},
+		"GET /v1/workers/{worker}/session":                                           {ownerOnly, s.getProviderSessionStatus},
+		"POST /v1/workers/{worker}/reattach":                                         {ownerOnly, s.reattachWorker},
+		"POST /v1/workers/{worker}/control/reattached":                               {workerOnly(WorkerSelf), s.readyReattachedWorker},
+		"POST /v1/workers/{worker}/control/reconcile":                                {workerOnly(WorkerSelf), s.reconcileWorkerProvider},
+		"POST /v1/workers/{worker}/control/interrupt/claim":                          {workerOnly(WorkerSelf), s.claimWorkerInterrupt},
+		"POST /v1/workers/{worker}/control/interrupt/report":                         {workerOnly(WorkerSelf), s.reportWorkerInterrupt},
+		"POST /v1/workers/{worker}/messages/{message}/claim":                         {workerOnly(WorkerSelf), s.claimWorkerMessage},
+		"POST /v1/workers/{worker}/interrupt":                                        {ownerOrWorker(WorkerSupervisor), s.interruptWorker},
+		"POST /v1/workers/{worker}/messages/{message}/cancel":                        {ownerOnly, s.cancelWorkerMessage},
+		"GET /v1/workers/{worker}/tool-details":                                      {ownerOnly, s.readToolDetails},
+		"GET /v1/settings/transcript":                                                {ownerOnly, s.readTranscriptSettings},
+		"POST /v1/settings/transcript":                                               {ownerOnly, s.setTranscriptSettings},
+		"POST /v1/workers/{worker}/stop":                                             {ownerOrWorker(WorkerSupervisor), s.stopWorker},
 	} {
-		handler := s.handle(op)
+		handler := s.handle(r.op)
 		if pattern == "POST /v1/runs" {
 			handler = s.bindingTools(handler)
 		}
-		mux.HandleFunc(pattern, handler)
+		mux.handle(pattern, r.auth, handler)
 	}
 	if source.Plugins != nil {
 		go s.watchTools(source.Plugins.Done())
@@ -445,9 +454,6 @@ func (s *service) remember(key, intent, target string) {
 	}
 }
 func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
-	if actor != "" {
-		return outcome{}, denied()
-	}
 	var in struct {
 		Project, Path, Task, Client string
 		ProjectID                   string   `json:"project_id,omitempty"`
@@ -935,9 +941,6 @@ func (s *service) stopRun(req *http.Request, actor string) (outcome, error) {
 	r := s.run(req.PathValue("run"))
 	if r == nil {
 		return outcome{}, missing("run")
-	}
-	if actor != "" {
-		return outcome{}, denied()
 	}
 	if r.Status == "stopped" || r.Status == "completed" {
 		return read(r), nil

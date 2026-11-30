@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-
-	"agentcommander/internal/hosted"
 )
 
 // Project represents one directory on the service's host. Runs retain their
@@ -70,16 +68,10 @@ func (s *service) recoverProjects() bool {
 }
 
 func (s *service) listProjects(req *http.Request, actor string) (outcome, error) {
-	if actor != "" || hosted.From(req.Context()) != nil {
-		return outcome{}, denied()
-	}
 	return read(map[string][]*Project{"projects": append([]*Project{}, s.state.Projects...)}), nil
 }
 
 func (s *service) openProject(req *http.Request, actor string) (outcome, error) {
-	if actor != "" || hosted.From(req.Context()) != nil {
-		return outcome{}, denied()
-	}
 	var input struct {
 		Path string `json:"path"`
 	}

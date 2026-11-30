@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"agentcommander/internal/contributions"
-	"agentcommander/internal/hosted"
 	"agentcommander/internal/plugins"
 )
 
@@ -62,20 +61,16 @@ func grantValue(g plugins.ProjectGrant) string {
 }
 
 func (p *pluginRoutes) register(mux *routeMux) {
-	mux.HandleFunc("GET /v1/plugins", p.owner(p.list))
-	mux.HandleFunc("POST /v1/plugins/grants", p.owner(p.grant))
-	mux.HandleFunc("POST /v1/plugins/grants/revoke", p.owner(p.revoke))
-	mux.HandleFunc("GET /v1/plugins/{id}/log", p.owner(p.log))
-	mux.HandleFunc("GET /v1/plugins/contributions", p.owner(p.listContributions))
-	mux.HandleFunc("GET /v1/plugins/contributions/events", p.owner(p.streamContributions))
+	mux.handle("GET /v1/plugins", ownerOnly, p.reportErrors(p.list))
+	mux.handle("POST /v1/plugins/grants", ownerOnly, p.reportErrors(p.grant))
+	mux.handle("POST /v1/plugins/grants/revoke", ownerOnly, p.reportErrors(p.revoke))
+	mux.handle("GET /v1/plugins/{id}/log", ownerOnly, p.reportErrors(p.log))
+	mux.handle("GET /v1/plugins/contributions", ownerOnly, p.reportErrors(p.listContributions))
+	mux.handle("GET /v1/plugins/contributions/events", ownerOnly, p.reportErrors(p.streamContributions))
 }
 
-func (p *pluginRoutes) owner(next func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+func (p *pluginRoutes) reportErrors(next func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, supplied := r.Header["Authorization"]; supplied || hosted.From(r.Context()) != nil {
-			respondError(w, denied())
-			return
-		}
 		if err := next(w, r); err != nil {
 			respondError(w, err)
 		}
@@ -167,6 +162,17 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 		}
 		if err := r.Verify(p.stateDir); err != nil {
 			view.Problem = "plugin " + r.ID + " " + r.Version + " refused: " + err.Error()
+		}
+		if view.Problem == "" {
+			var refused []string
+			for _, problem := range p.contributions.Problems(r.ID) {
+				if !problem.Waiting {
+					refused = append(refused, problem.String())
+				}
+			}
+			if len(refused) > 0 {
+				view.Problem = "plugin " + r.ID + " " + r.Version + " contributions refused: " + strings.Join(refused, "; ")
+			}
 		}
 		pluginsDiffer = pluginsDiffer || !view.Loaded
 		for _, t := range r.Tools {

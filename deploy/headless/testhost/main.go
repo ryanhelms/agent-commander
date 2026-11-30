@@ -347,12 +347,12 @@ func main() {
 		}
 	}
 	socket := waitReady()
-	out, err = cmd(root, []string{"AGENT_COMMANDER_SOCKET=" + socket}, agentctl, "api", "GET", "/v1/health")
+	out, err = cmd(root, []string{"AGENT_COMMANDER_SOCKET=" + socket, "AGENT_COMMANDER_TOKEN="}, agentctl, "api", "GET", "/v1/health")
 	must(err)
 	expect(strings.Contains(out, tagGood2), "the forwarded service reports %s", out)
 	_, _ = cmd(root, nil, "docker", "exec", container, "pkill", "-f", "sshd: ops")
 	socket = waitReady()
-	out, err = cmd(root, []string{"AGENT_COMMANDER_SOCKET=" + socket}, agentctl, "api", "GET", "/v1/health")
+	out, err = cmd(root, []string{"AGENT_COMMANDER_SOCKET=" + socket, "AGENT_COMMANDER_TOKEN="}, agentctl, "api", "GET", "/v1/health")
 	must(err)
 	expect(strings.Contains(out, tagGood2), "after reconnecting the service reports %s", out)
 	fmt.Println("reached the service through", socket, "before and after the drop")

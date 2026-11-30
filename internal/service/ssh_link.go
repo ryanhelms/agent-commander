@@ -3,9 +3,6 @@ package service
 import "net/http"
 
 func (s *service) workerSSHLink(req *http.Request, actor string) (outcome, error) {
-	if actor != "" {
-		return outcome{}, denied()
-	}
 	_, worker := s.worker(req.PathValue("worker"))
 	if worker == nil {
 		return outcome{}, missing("worker")

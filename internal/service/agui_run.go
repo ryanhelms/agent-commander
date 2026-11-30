@@ -39,9 +39,6 @@ type aguiRunState struct {
 }
 
 func (s *service) replyToWorkerRun(r *http.Request, actor string) (outcome, error) {
-	if actor != "" {
-		return outcome{}, denied()
-	}
 	_, question := s.question(r.PathValue("qid"))
 	if question == nil || question.WorkerID != r.PathValue("worker") {
 		return outcome{}, missing("worker request")
@@ -61,9 +58,6 @@ func (s *service) replyToWorkerRun(r *http.Request, actor string) (outcome, erro
 }
 
 func (s *service) workerRunInfo(r *http.Request, actor string) (outcome, error) {
-	if actor != "" {
-		return outcome{}, denied()
-	}
 	run, worker := s.worker(r.PathValue("worker"))
 	if worker == nil {
 		return outcome{}, missing("worker")
@@ -90,10 +84,6 @@ func (s *service) workerRunInfo(r *http.Request, actor string) (outcome, error) 
 
 func (s *service) streamWorkerRun(w http.ResponseWriter, r *http.Request) {
 	// Hosted requests arrive through the authorized gateway context.
-	if _, supplied := r.Header["Authorization"]; supplied {
-		respondError(w, denied())
-		return
-	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	var input aguiRunInput
 	if err != nil || json.Unmarshal(raw, &input) != nil || input.RunID == "" || len(input.RunID) > 128 ||
@@ -167,9 +157,6 @@ type aguiRunReceipt struct {
 }
 
 func (s *service) workerRunReceipt(r *http.Request, actor string) (outcome, error) {
-	if actor != "" {
-		return outcome{}, denied()
-	}
 	receipt, err := s.lookupWorkerRun(r)
 	return read(receipt), err
 }
@@ -190,10 +177,6 @@ func (s *service) lookupWorkerRun(r *http.Request) (aguiRunReceipt, error) {
 }
 
 func (s *service) observeWorkerRun(w http.ResponseWriter, r *http.Request) {
-	if _, supplied := r.Header["Authorization"]; supplied {
-		respondError(w, denied())
-		return
-	}
 	s.mu.Lock()
 	receipt, err := s.lookupWorkerRun(r)
 	if err == nil {

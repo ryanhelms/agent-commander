@@ -173,9 +173,6 @@ func (s *service) sessionStatus(r *Run, w *Worker) providerSessionStatus {
 }
 
 func (s *service) getProviderSessionStatus(req *http.Request, _ string) (outcome, error) {
-	if !localSessionOwner(req) {
-		return outcome{}, denied()
-	}
 	r, w := s.worker(req.PathValue("worker"))
 	if w == nil {
 		return outcome{}, missing("worker")
@@ -188,10 +185,6 @@ func (s *service) getProviderSessionStatus(req *http.Request, _ string) (outcome
 }
 
 func (s *service) listProviderSessions(w http.ResponseWriter, req *http.Request) {
-	if !localSessionOwner(req) {
-		respondError(w, denied())
-		return
-	}
 	cursor := req.URL.Query().Get("cursor")
 	if len(cursor) > acpprocessor.ProviderCursorLimit || strings.IndexFunc(cursor, unicode.IsControl) >= 0 {
 		respondError(w, bad("invalid provider session cursor"))
@@ -234,9 +227,6 @@ func (s *service) listProviderSessions(w http.ResponseWriter, req *http.Request)
 }
 
 func (s *service) reattachWorker(req *http.Request, actor string) (outcome, error) {
-	if !localSessionOwner(req) {
-		return outcome{}, denied()
-	}
 	r, w := s.worker(req.PathValue("worker"))
 	if w == nil {
 		return outcome{}, missing("worker")

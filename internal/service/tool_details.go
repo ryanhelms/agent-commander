@@ -23,8 +23,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"agentcommander/internal/hosted"
 )
 
 const (
@@ -633,18 +631,8 @@ func shortFields(input string) json.RawMessage {
 	return out.Bytes()
 }
 
-// localOwner reports a request from this machine's owner, never a hosted client
-// or a worker credential.
-func localOwner(req *http.Request, actor string) bool {
-	_, supplied := req.Header["Authorization"]
-	return actor == "" && !supplied && hosted.From(req.Context()) == nil
-}
-
 // readToolDetails lists summaries changed after a revision, or one full record.
 func (s *service) readToolDetails(req *http.Request, actor string) (outcome, error) {
-	if !localOwner(req, actor) {
-		return outcome{}, denied()
-	}
 	_, w := s.worker(req.PathValue("worker"))
 	if w == nil {
 		return outcome{}, missing("worker")
@@ -682,17 +670,11 @@ func (s *service) readToolDetails(req *http.Request, actor string) (outcome, err
 }
 
 func (s *service) readTranscriptSettings(req *http.Request, actor string) (outcome, error) {
-	if !localOwner(req, actor) {
-		return outcome{}, denied()
-	}
 	return read(s.details.settings), nil
 }
 
 // setTranscriptSettings applies to records stored from now on.
 func (s *service) setTranscriptSettings(req *http.Request, actor string) (outcome, error) {
-	if !localOwner(req, actor) {
-		return outcome{}, denied()
-	}
 	var input TranscriptSettings
 	if err := decode(req, &input); err != nil {
 		return outcome{}, err

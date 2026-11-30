@@ -460,9 +460,8 @@
         "accepts": [
           "owner"
         ],
-        "check": "streamConsole refuses any Authorization header"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
-      "gap": "Does not refuse a hosted context; the gateway does not forward this route.",
       "query": {
         "projection": "incremental for delta frames"
       },
@@ -488,9 +487,9 @@
           "owner",
           "hosted"
         ],
-        "check": "workerRunInfo refuses a worker actor; requestActor refuses an expired hosted grant"
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; requestActor refuses an expired hosted grant"
       },
-      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
       "request": {
         "none": true
       },
@@ -557,9 +556,9 @@
           "owner",
           "hosted"
         ],
-        "check": "workerRunReceipt refuses a worker actor; requestActor refuses an expired hosted grant"
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; requestActor refuses an expired hosted grant; the runId receipt is keyed to the principal"
       },
-      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
       "query": {
         "runId": "the AG-UI runId to look up"
       },
@@ -598,9 +597,9 @@
           "owner",
           "hosted"
         ],
-        "check": "observeWorkerRun refuses any Authorization header; the runId receipt must name this operation for the same principal"
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; the runId receipt must name this operation for the same principal"
       },
-      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
       "query": {
         "runId": "the AG-UI runId that started the operation",
         "frontendTools": "observe to receive tool calls as data only"
@@ -627,9 +626,9 @@
           "owner",
           "hosted"
         ],
-        "check": "resolveFrontendCall refuses a worker actor; the frontend round must belong to the same principal"
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; the frontend round must belong to the same principal"
       },
-      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
       "request": {
         "json": {
           "type": "object",
@@ -657,9 +656,9 @@
           "owner",
           "hosted"
         ],
-        "check": "replyToWorkerRun refuses a worker actor; a hosted caller must hold the worker's input generation; then reply()"
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; a hosted caller must hold the worker's input generation; then reply()"
       },
-      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
       "request": {
         "json": {
           "type": "object",
@@ -697,9 +696,9 @@
           "owner",
           "hosted"
         ],
-        "check": "streamWorkerRun refuses any Authorization header, then runs sendWorkerMessage as the owner"
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; then streamWorkerRun runs sendWorkerMessage, whose controlTarget refuses a hosted caller on a coordinator"
       },
-      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
       "request": {
         "json": {
           "type": "object",
@@ -776,7 +775,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "streamCatalogNotices refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -796,7 +795,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -828,7 +827,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -848,7 +847,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -869,7 +868,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -890,7 +889,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -911,7 +910,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "harnessRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "json": {
@@ -944,11 +943,10 @@
       ],
       "today": {
         "accepts": [
-          "any"
+          "owner"
         ],
-        "check": "None: the handler reads no credential"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
-      "gap": "Answers any caller on the socket, including one with an invalid bearer. If workers probe it too, it needs a class for unauthenticated liveness, which the design does not have.",
       "request": {
         "none": true
       },
@@ -985,9 +983,8 @@
         "accepts": [
           "worker-coordinator"
         ],
-        "check": "networkCoordinator: exactly one Authorization header whose actor is the running coordinator named by X-Commander-Run and X-Commander-Worker"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; networkCoordinator: exactly one Authorization header whose actor is the running coordinator named by X-Commander-Run and X-Commander-Worker"
       },
-      "gap": "The worker token must also match the X-Commander-Run and X-Commander-Worker headers and a live coordinator state. 1.2 must keep these checks inside the handler.",
       "request": {
         "none": true
       },
@@ -1019,7 +1016,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -1040,7 +1037,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "json": {
@@ -1097,7 +1094,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -1118,7 +1115,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "json": {
@@ -1157,7 +1154,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "json": {
@@ -1192,7 +1189,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -1225,7 +1222,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -1246,7 +1243,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -1266,7 +1263,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "listProjects refuses a worker actor or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -1298,7 +1295,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "openProject refuses a worker actor or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "json": {
@@ -1332,9 +1329,9 @@
           "owner",
           "worker-supervisor"
         ],
-        "check": "sshReconciliationTarget parses its own bearer: no token is the owner; a token must be the asker's parent or the run's coordinator, never the asker"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; sshReconciliationTarget parses its own bearer: a token must be the asker's parent or the run's coordinator, never the asker"
       },
-      "gap": "Parses the bearer itself instead of requestActor and does not look at hosted context.",
+      "gap": "Parses the bearer itself instead of requestActor, so an invalid token gets 403, not 401.",
       "request": {
         "none": true
       },
@@ -1373,9 +1370,8 @@
           "owner",
           "worker-supervisor"
         ],
-        "check": "reply: no actor answers any question; a token must be the asker's parent or the run's coordinator, never the asker"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; reply: the owner answers any question; a token must be the asker's parent or the run's coordinator, never the asker"
       },
-      "gap": "Does not refuse a hosted context; the hosted reply route goes through replyToWorkerRun instead.",
       "request": {
         "json": {
           "type": "object",
@@ -1411,9 +1407,9 @@
           "owner",
           "worker-project"
         ],
-        "check": "canRead: no actor reads every run; a worker reads runs whose path equals its own run's path"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead: the owner reads every run; a worker reads runs whose path equals its own run's path"
       },
-      "gap": "A worker can read every run on the same project path, including other runs' workers and requests. Does not refuse a hosted context.",
+      "gap": "A worker can read every run on the same project path, including other runs' workers and requests.",
       "request": {
         "none": true
       },
@@ -1444,9 +1440,8 @@
         "accepts": [
           "owner"
         ],
-        "check": "createRun refuses a worker actor"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
-      "gap": "The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
       "request": {
         "json": {
           "type": "object",
@@ -1508,9 +1503,9 @@
           "owner",
           "worker-project"
         ],
-        "check": "canRead, as GET /v1/runs"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead, as GET /v1/runs"
       },
-      "gap": "A worker can read any run on the same project path. Does not refuse a hosted context.",
+      "gap": "A worker can read any run on the same project path.",
       "query": {
         "view": "ag-ui for the AG-UI projection"
       },
@@ -1537,9 +1532,8 @@
           "owner",
           "worker-coordinator"
         ],
-        "check": "beginIntegration: no actor, or the actor is the run's coordinator"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; beginIntegration: a token must be the run's coordinator"
       },
-      "gap": "Does not refuse a hosted context.",
       "request": {
         "json": {
           "type": "object",
@@ -1575,9 +1569,8 @@
         "accepts": [
           "owner"
         ],
-        "check": "stopRun refuses a worker actor"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
-      "gap": "The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
       "request": {
         "none": true
       },
@@ -1600,9 +1593,8 @@
           "owner",
           "worker-self"
         ],
-        "check": "delegate: no actor assigns under parent_id or the coordinator; a token must be the parent it names (default itself)"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; delegate: the owner assigns under parent_id or the coordinator; a token must be the parent it names (default itself)"
       },
-      "gap": "Does not refuse a hosted context.",
       "request": {
         "json": {
           "type": "object",
@@ -1656,7 +1648,7 @@
         "accepts": [
           "worker-coordinator"
         ],
-        "check": "scopedToolScope: refuses hosted; parses its own bearer; the actor must be the running, localhost coordinator of the run in the path and the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; scopedToolScope parses its own bearer; the actor must be the running, localhost coordinator of the run in the path and the worker in the path"
       },
       "gap": "Parses the bearer itself instead of requestActor, and requires a localhost coordinator.",
       "request": {
@@ -1691,7 +1683,7 @@
         "accepts": [
           "worker-coordinator"
         ],
-        "check": "scopedToolScope: refuses hosted; parses its own bearer; the actor must be the running, localhost coordinator of the run in the path and the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; scopedToolScope parses its own bearer; the actor must be the running, localhost coordinator of the run in the path and the worker in the path"
       },
       "gap": "Parses the bearer itself instead of requestActor, and requires a localhost coordinator.",
       "request": {
@@ -1729,7 +1721,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -1750,7 +1742,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "json": {
@@ -1774,7 +1766,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -1817,7 +1809,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "workerControlSnapshot: the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; workerControlSnapshot: the request actor must be the worker in the path"
       },
       "query": {
         "after": "the last revision seen",
@@ -1842,9 +1834,8 @@
         "accepts": [
           "owner"
         ],
-        "check": "setWorkerControl refuses a worker actor, then controlTarget"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context; then controlTarget"
       },
-      "gap": "The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
       "request": {
         "json": {
           "type": "object",
@@ -1878,7 +1869,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -1916,7 +1907,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -1954,7 +1945,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -1998,7 +1989,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2040,7 +2031,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2075,7 +2066,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2100,7 +2091,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2139,7 +2130,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "listElicitations refuses a worker actor or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -2172,7 +2163,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "awaitElicitation refuses hosted; bindElicitation calls own()"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; bindElicitation calls own()"
       },
       "request": {
         "json": {
@@ -2196,7 +2187,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "completeElicitation refuses hosted, then own()"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; then own()"
       },
       "request": {
         "json": {
@@ -2231,7 +2222,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "answerElicitation refuses a worker actor or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "json": {
@@ -2269,7 +2260,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "none": true
@@ -2305,7 +2296,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2354,7 +2345,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "none": true
@@ -2396,7 +2387,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "none": true
@@ -2433,7 +2424,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "none": true
@@ -2466,9 +2457,9 @@
           "owner",
           "hosted"
         ],
-        "check": "serveNativeHistoryPage refuses any Authorization header; a hosted grant is rechecked before writing"
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; a hosted grant is rechecked before writing"
       },
-      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
       "query": {
         "source": "provider, journal or live",
         "view": "acp",
@@ -2495,9 +2486,8 @@
           "owner",
           "worker-supervisor"
         ],
-        "check": "controlTarget, as POST /v1/workers/{worker}/messages"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; controlTarget, as POST /v1/workers/{worker}/messages"
       },
-      "gap": "Does not refuse a hosted context.",
       "request": {
         "json": {
           "type": "object",
@@ -2531,7 +2521,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2556,7 +2546,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2582,12 +2572,10 @@
       ],
       "today": {
         "accepts": [
-          "owner",
-          "hosted"
+          "owner"
         ],
-        "check": "streamLiveSource refuses any Authorization header; refuses an expired hosted grant"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
-      "gap": "Accepts a hosted context although the gateway does not forward this route.",
       "query": {
         "after": "cursor; Last-Event-ID takes precedence"
       },
@@ -2612,9 +2600,9 @@
           "owner",
           "worker-supervisor"
         ],
-        "check": "controlTarget: the owner may address any worker-role target, and the run's coordinator when it has control; a token must be the target's parent or the run's coordinator. prepareWorkerPrompt refuses a token when the body uses ordered content"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; controlTarget: the owner may address any worker-role target, and the run's coordinator when it has control; a token must be the target's parent or the run's coordinator. prepareWorkerPrompt refuses a token when the body uses ordered content"
       },
-      "gap": "A worker token is refused only for ordered content, not for text. controlTarget does not refuse a hosted context.",
+      "gap": "A worker token is refused only for ordered content, not for text.",
       "request": {
         "json": {
           "type": "object",
@@ -2650,7 +2638,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localOwner: no Authorization header, no worker actor and no hosted context, then controlTarget"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context; then controlTarget"
       },
       "request": {
         "none": true
@@ -2672,7 +2660,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "none": true
@@ -2694,9 +2682,9 @@
         "accepts": [
           "owner"
         ],
-        "check": "bindNativeSession refuses a worker actor"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
-      "gap": "The caller is the local runner over the owner socket, not the developer. The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
+      "gap": "The caller is the local runner over the owner socket, not the developer; the owner class does not tell them apart.",
       "request": {
         "json": {
           "type": "object",
@@ -2720,7 +2708,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "none": true
@@ -2750,7 +2738,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2803,7 +2791,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localSessionOwner: no Authorization header and no hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "query": {
         "cursor": "provider cursor",
@@ -2830,7 +2818,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2892,7 +2880,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "dismissProviderPermission: own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; dismissProviderPermission: own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -2935,9 +2923,9 @@
           "owner",
           "worker-project"
         ],
-        "check": "canRead on the question's run"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead on the question's run"
       },
-      "gap": "Any worker on the same project path can read another worker's question and answer. The class should be the asking worker (self) or its supervisor. Does not refuse a hosted context.",
+      "gap": "Any worker on the same project path can read another worker's question and answer. The class should be the asking worker (self) or its supervisor.",
       "request": {
         "none": true
       },
@@ -2958,7 +2946,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "none": true
@@ -2979,7 +2967,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localSessionOwner: no Authorization header and no hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "json": {
@@ -3018,7 +3006,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -3078,7 +3066,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localSessionOwner: no Authorization header and no hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -3100,9 +3088,9 @@
         "accepts": [
           "owner"
         ],
-        "check": "workerSSHLink refuses a worker actor"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
-      "gap": "The caller is the local runner over the owner socket, not the developer. The handler refuses only a worker token. A hosted gateway context would pass as the owner; the gateway does not forward this route, so only the gateway's table stops it.",
+      "gap": "The caller is the local runner over the owner socket, not the developer; the owner class does not tell them apart.",
       "request": {
         "json": {
           "type": "object",
@@ -3136,7 +3124,7 @@
         "accepts": [
           "worker-self"
         ],
-        "check": "own(): the request actor must be the worker in the path"
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
       },
       "request": {
         "json": {
@@ -3191,9 +3179,8 @@
           "owner",
           "worker-supervisor"
         ],
-        "check": "controlTarget, as POST /v1/workers/{worker}/messages"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; controlTarget, as POST /v1/workers/{worker}/messages"
       },
-      "gap": "Does not refuse a hosted context.",
       "request": {
         "none": true
       },
@@ -3213,7 +3200,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "serveTerminalAttachment refuses any Authorization header or hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "request": {
         "none": true
@@ -3235,7 +3222,7 @@
         "accepts": [
           "owner"
         ],
-        "check": "localOwner: no Authorization header, no worker actor and no hosted context"
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
       },
       "query": {
         "after": "revision cursor",
