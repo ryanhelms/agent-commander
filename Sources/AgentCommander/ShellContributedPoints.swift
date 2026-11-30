@@ -797,9 +797,17 @@ struct ContributedToolbarReadouts: View {
         }
     }
 
+    static func figures(in registry: ContributionRegistry) -> [ContributedFigure] {
+        ContributedFigure.list(ContributedFigure.toolbarReadouts, in: registry, limit: ContributedLimits.readouts)
+    }
+
+    /// Whether the strip draws anything. A host that gives the strip its own toolbar item asks
+    /// first, so the toolbar holds no empty item.
+    static func shows(in registry: ContributionRegistry) -> Bool { !figures(in: registry).isEmpty }
+
     var body: some View {
         let registry = mirror?.registry
-        let figures = registry.map { ContributedFigure.list(ContributedFigure.toolbarReadouts, in: $0, limit: ContributedLimits.readouts) } ?? []
+        let figures = registry.map(Self.figures) ?? []
         if !figures.isEmpty {
             let shown = figures.map { $0.resolved(host?.value($0.source)) }
             ShellReadoutStrip(cells: Self.cells(shown, offline: registry?.thirdPartyIsOffline == true), open: { id in

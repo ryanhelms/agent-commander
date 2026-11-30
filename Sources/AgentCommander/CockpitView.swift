@@ -442,6 +442,9 @@ struct WorkspaceToolbar: ToolbarContent {
     /// The redesigned shell's readouts, after the service state. Each is its own toolbar item, so
     /// each is its own element for assistive apps: the servers button, then the presence menu.
     var readouts: AnyView? = nil
+    /// What plugins add to the toolbar (`toolbar.readouts`), between the service state and the
+    /// window's own readouts. Nil when no plugin adds one, so the toolbar holds no empty item.
+    var pluginReadouts: AnyView? = nil
     /// The host menu: this Mac's relay, between the servers and presence.
     var host: AnyView? = nil
     var presence: AnyView? = nil
@@ -515,6 +518,10 @@ struct WorkspaceToolbar: ToolbarContent {
             ConnectionIndicator(connection: connection, host: serviceHost)
         }
         .sharedBackgroundVisibility(capsule)
+        if let pluginReadouts {
+            ToolbarItem(placement: .primaryAction) { pluginReadouts }
+                .sharedBackgroundVisibility(capsule)
+        }
         if let readouts {
             ToolbarItem(placement: .primaryAction) { readouts }
                 .sharedBackgroundVisibility(capsule)
@@ -549,6 +556,9 @@ struct CockpitScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.navigationLayout) private var navigationLayout
     @Environment(\.openSettings) private var openSettings
+    /// The registry and its host, handed on to the toolbar's plugin readouts.
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+    @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
     @FocusState private var paneFocus: String?
     @FocusState private var replyFocus: String?
     /// Keyboard focus among the wall's remote tiles, by remote worker ID.
@@ -758,6 +768,7 @@ struct CockpitScreen: View {
                                      title: AnyView(ShellToolbarTitle(crumbs: shellCrumbs(shellNavigation))
                                         .environment(\.theme, theme)),
                                      readouts: AnyView(shellReadouts(shell, part: .servers).environment(\.theme, theme)),
+                                     pluginReadouts: pluginReadouts,
                                      host: shell.network.host == nil ? nil
                                          : AnyView(shellReadouts(shell, part: .host).environment(\.theme, theme)),
                                      presence: sidebarHoldsProfile(shellNavigation) ? nil
@@ -862,6 +873,18 @@ struct CockpitScreen: View {
                              pickPresence: { shell.actions.setPresence($0) },
                              host: shell.network.host, hostIsSaved: shell.network.hostIsSaved,
                              hosting: shell.actions.hosting)
+    }
+
+    /// The plugins' readouts as an item of the window's toolbar. The shell's own band draws them
+    /// in `shellFrame`; a hosted shell draws no band, so they are handed to the toolbar here.
+    private var pluginReadouts: AnyView? {
+        guard let registry = contributions?.registry, ContributedToolbarReadouts.shows(in: registry) else { return nil }
+        // Toolbar items don't inherit the window's theme, so it is handed on, and the registry
+        // and its host with it.
+        return AnyView(ContributedToolbarReadouts()
+            .environment(contributions)
+            .environment(contributionHost)
+            .environment(\.theme, theme))
     }
 
     private func shellFrame(_ shell: ShellContext, _ navigation: CommanderNavigation) -> some View {
