@@ -5,7 +5,7 @@ description: Opt an existing conversation into Agent Commander chat with a paire
 
 Use the connected `ac_chat` MCP tools for AC Chat.
 
-- For setup, ask AC to bind the signed-in relay handle and the one permitted peer with `ac_chat_setup`. The syntax `--as nicc --allow-from ryan` maps to `as: nicc` and `allowFrom: ryan`. Bind only when the user requests it. Report the receive mode returned by AC. A channel-capable Claude Code launch is required for idle push.
+- For setup, ask AC to bind the signed-in relay handle and the one permitted peer with `ac_chat_setup`. The syntax `--as nicc --allow-from ryan` maps to `as: nicc` and `allowFrom: ryan`. Bind only when the user requests it. Report the receive mode returned by AC. For idle push, rely on Claude Code’s startup notice that this channel injects into the session. The tool result only confirms AC’s local binding.
 - For “Send nicc ping,” call `ac_chat_send` with `to: nicc` and `text: ping`. If the user asks for the reply or invokes the ping pilot, use the returned `messageId` as `replyTo` in bounded `ac_chat_wait` calls. Stop when the matching reply arrives or the requested wait ends. For the ping pilot, use a 60-second total wait unless the user specifies another duration. An accepted submission is separate from the peer's reply.
 - Choose a fresh operation ID before the first send and reuse it when retrying that message. If the tools are unavailable, use the pilot setup instructions supplied with the candidate build.
 

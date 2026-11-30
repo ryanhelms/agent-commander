@@ -87,6 +87,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
     const result = await setup(who, as, peer);
     assert.equal(result.isError, undefined);
     assert.doesNotMatch(JSON.stringify(result), /private-/);
+    if (who === receiver) assert.match(JSON.parse(result.content[0].text).idleDelivery, /startup notice/);
   }
   const send = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'ping' } });
   assert.equal(JSON.parse(send.content[0].text).messageId, 'request');

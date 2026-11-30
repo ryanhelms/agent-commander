@@ -119,7 +119,12 @@ async function call(name, input) {
     if (!next?.token) throw new Error('AC did not issue a chat binding.');
     binding = next;
     if (channel) channelTask = next;
-    return { handle: binding.handle, peer: binding.peer, receiveMode: channel ? 'claude-code-channel' : 'tool-wait' };
+    return {
+      handle: binding.handle,
+      peer: binding.peer,
+      receiveMode: channel ? 'claude-code-channel' : 'tool-wait',
+      ...(channel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
+    };
   }
   if (!binding) throw new Error('Bind this session with ac_chat_setup first.');
   if (name === 'ac_chat_wait') {
