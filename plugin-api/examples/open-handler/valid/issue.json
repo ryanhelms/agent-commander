@@ -1,0 +1,7 @@
+{
+  "id": "acme.jira.issue",
+  "title": "Jira issue",
+  "place": "acme.jira.board",
+  "page": "acme.jira.board.page",
+  "command": "open_issue"
+}

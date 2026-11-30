@@ -405,6 +405,26 @@ These are 28 page fixtures. Several are deliberately different states of one tem
 | [27 Accessible wall and PiP](../concepts/index.html#accessible-wall) | Wall and arriving request under system appearance overrides. Focus, control and urgency stay distinguishable. |
 | [28 Accessible focused worker](../concepts/index.html#accessible-worker) | Focused terminal with stronger contrast, the exact pending request and explicit handback. |
 
+## Contributed surfaces (plugin platform, items 6.9 to 6.11 and 6.13)
+
+Provisional. A plugin contributes values to a point; the owner of the surface draws them from the vocabulary above. The shell's components are in `ShellContributedPoints.swift`; the Agents feature's are in its own files.
+
+| Level | Component | Point | File |
+| --- | --- | --- | --- |
+| Molecule | `ContributedFigureRow` | `pip.rows` (and any list of figures) | `ShellContributedPoints.swift` |
+| Molecule | `ContributedActionItems` | `context.actions` | `ShellContributedPoints.swift` |
+| Organism | `ContributedToolbarReadouts`, composed of the existing `ShellReadoutStrip` | `toolbar.readouts` | `ShellContributedPoints.swift` |
+| Organism | `ContributedRows`, placed in `AttentionStack` | `pip.rows` | `ShellContributedPoints.swift` |
+| Organism | `ContributedLinkSheet` | `url.handlers`, `open.handlers` | `ShellContributedPoints.swift` |
+| Organism | `ContributedSearchPanel`, `ContributedOnboardingList` (not placed yet) | `search.providers`, `onboarding.steps` | `ShellContributedPoints.swift` |
+| Molecule | `WallPluginTile` | `wall.tiles` | `WallTiles.swift` |
+| Organism | `WallPluginTiles`, placed in `WallRemoteBand` | `wall.tiles` | `WallTiles.swift` |
+| Molecule | `DeclaredLinkList`, `DeclaredTree` | `transcript.result_renderers` | `ResultRenderers.swift` |
+| Organism | `DeclaredResultBody`, placed in `ActivityResultView`; reuses `ResultRecordTable`, `ResultFieldList`, `ResultChangeList`, `ResultImageRow` | `transcript.result_renderers` | `ResultRenderers.swift` |
+| Molecule | `ComposerPluginMenu`, `ComposerChoiceList`, `ComposerAttachmentChip`, `ComposerSlashList`, placed in `PrettyComposer` | `composer.attachments`, `composer.commands` | `PrettyComposerContributions.swift` |
+
+Components take values and emit actions. `ContributionHost` is the one feature model: it follows the data sources of the figures on screen and sends a press to a plugin.
+
 ## Verification and evolution
 
 Implement the components for the first live coordinator, worker wall and PiP reply as those features land. The full inventory maps the concept direction into reusable pieces. Expand previews and cover the scenarios below incrementally as the corresponding views become usable.

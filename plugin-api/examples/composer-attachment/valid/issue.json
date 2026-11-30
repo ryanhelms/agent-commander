@@ -1,0 +1,7 @@
+{
+  "id": "acme.jira.issue",
+  "title": "Jira issue",
+  "symbol": "ticket",
+  "page": "acme.jira.board.page",
+  "command": "attach_issue"
+}

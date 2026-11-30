@@ -1523,3 +1523,84 @@ enum ContractHookObservationOutcome: String, Codable, Equatable, Sendable, CaseI
     case blocked
     case refused
 }
+
+/// One entry of contributes["integrations.tasks"], the extension point the Agents system plugin declares. An entry names an issue tracker and the plugin's own tools that reach it. It carries no credential: a tracker's key stays with the tool that uses it, and the host never passes a Commander-held credential to a plugin. The schema is self-contained because the registry compiles a point's schema on its own.
+struct ContractTaskIntegration: Codable, Equatable, Sendable {
+    var description: String?
+    var id: String
+    var name: String
+    var tools: ContractTaskIntegrationTools
+    var website: String?
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case id
+        case name
+        case tools
+        case website
+    }
+}
+
+/// The tools entries that reach the tracker. Each is a tool of the same plugin; an agent still reaches it only through a project grant.
+struct ContractTaskIntegrationTools: Codable, Equatable, Sendable {
+    var readIssue: String
+
+    enum CodingKeys: String, CodingKey {
+        case readIssue = "read_issue"
+    }
+}
+
+/// One entry of contributes["integrations.vcs"], the extension point the Agents system plugin declares. An entry names a version control system and how to recognise its checkout. Run worktrees, commits and integration still use Git; an entry is listed and runs nothing. It carries no credential. The schema is self-contained because the registry compiles a point's schema on its own.
+struct ContractVCSIntegration: Codable, Equatable, Sendable {
+    var description: String?
+    var id: String
+    var markers: [String]?
+    var name: String
+    var website: String?
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case id
+        case markers
+        case name
+        case website
+    }
+}
+
+/// One entry of contributes["agent.packs"], the extension point the Teams system plugin declares. A pack lists prompts, skills, instructions and run templates, each a text file in the plugin's package. A pack is listed only: no run, prompt or agent receives its files until a per-project grant for packs exists. The schema is self-contained because the registry compiles a point's schema on its own.
+struct ContractAgentPack: Codable, Equatable, Sendable {
+    var description: String?
+    var id: String
+    var items: [ContractAgentPackItems]
+    var name: String
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case id
+        case items
+        case name
+    }
+}
+
+struct ContractAgentPackItems: Codable, Equatable, Sendable {
+    var description: String?
+    var file: String
+    var id: String
+    var kind: ContractAgentPackItemsKind
+    var name: String
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case file
+        case id
+        case kind
+        case name
+    }
+}
+
+enum ContractAgentPackItemsKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case prompt
+    case skill
+    case instructions
+    case runTemplate = "run_template"
+}

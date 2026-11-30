@@ -1,0 +1,1 @@
+{ "id": "commander.linear", "name": "Linear", "website": "https://linear.app", "tools": { "read_issue": "linear.issue.read" } }

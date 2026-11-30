@@ -53,8 +53,8 @@ func newPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *ev
 		contributions: contributions.New(), contributed: map[string]bool{},
 		events: newPluginEvents(bus, binding.host), bus: bus,
 	}
-	if err := registerHarnessesPlugin(p.contributions); err != nil {
-		log.Printf("the Harnesses system plugin did not register: %v", err)
+	if err := registerSystemPluginPoints(p.contributions); err != nil {
+		log.Printf("a system plugin's extension points did not register: %v", err)
 	}
 	if binding.host != nil {
 		binding.host.SetExtensions(p.contributions.Snapshot)

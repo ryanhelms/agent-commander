@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/composer-command.schema.json",
+  "title": "composer.commands entry",
+  "description": "One entry of contributes[\"composer.commands\"], a point the Agents system plugin declares: a slash command of the Pretty message box. A command with expands replaces what was typed with that text. A command with page and command acts: the rest of the line is sent to the plugin as {\"text\"}, and an answer {\"insert\": text} replaces what was typed. Nothing is sent to the agent until the person sends the message. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "title"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "description": "What is typed after the slash."
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "\\S"
+    },
+    "detail": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "expands": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "The text the command becomes."
+    },
+    "page": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "One of the plugin's own pages entries. Its command route carries the press."
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_.:-]*$"
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "expands"
+      ],
+      "properties": {
+        "page": false,
+        "command": false
+      }
+    },
+    {
+      "required": [
+        "page",
+        "command"
+      ],
+      "properties": {
+        "expands": false
+      }
+    }
+  ]
+}

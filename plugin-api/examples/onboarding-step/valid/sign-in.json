@@ -1,0 +1,8 @@
+{
+  "id": "acme.jira.sign_in",
+  "title": "Sign in to Jira",
+  "detail": "Issues are read with your own account.",
+  "page": "acme.jira.board.page",
+  "source": "acme.jira.signed_in",
+  "opens": "acme.jira.board"
+}

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/url-handler.schema.json",
+  "title": "url.handlers entry",
+  "description": "One entry of contributes[\"url.handlers\"], a point the shell declares: a link that opens one of the plugin's open.handlers entries. The link is agentcommander://plugin/<plugin ID>/<name>?item=<text>. A link never opens anything by itself: the window shows what it would open, the plugin's name and the item, and waits for the person to choose Open. Nothing is sent to the plugin before that. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "opens"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "description": "The link's last path part."
+    },
+    "opens": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "One of the plugin's own open.handlers entries."
+    }
+  }
+}

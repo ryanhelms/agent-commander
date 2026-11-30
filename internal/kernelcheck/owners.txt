@@ -64,6 +64,8 @@ internal/notices/*.go                       kernel      # the notice bus (item 6
 internal/plugins/pluginfixture/*.go         exempt      # test fixture
 internal/plugins/releasefixture/*.go        exempt      # test fixture
 internal/plugins/harnesses.go               harnesses   # the harnesses.entries point
+internal/plugins/integrations.go            agents      # the integrations.tasks and integrations.vcs points (item 6.14)
+internal/plugins/agent_packs.go             teams       # the agent.packs point (item 6.14)
 internal/plugins/*.go                       kernel      # the plugin host
 
 # --- Go: feature packages ---
@@ -110,11 +112,15 @@ internal/service/network_coordinator.go     network
 internal/service/network_plugin.go          network     # the Network plugin's route
 internal/service/workspace_handoff.go       teams
 internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
+internal/service/teams_points.go            teams       # agent.packs (item 6.14)
+internal/service/linear_plugin.go           linear      # Linear as an integrations.tasks entry (item 6.14)
 internal/service/ssh_link.go                hosts
 internal/service/hosts_plugin.go            hosts       # the Hosts plugin's route
 # Runs, workers, AG-UI, consoles and prompts. No catch-all: a new file in this
 # kernel package must get its own line.
 internal/service/agents_plugin.go           agents      # the Agents plugin's restart recovery and routes
+internal/service/agents_points.go           agents      # integrations.tasks and integrations.vcs (item 6.14)
+internal/service/agents_surface_points.go   agents      # the transcript, wall, PiP and composer points (items 6.9 to 6.11)
 internal/service/agui*.go                   agents
 internal/service/claude_progress.go         agents
 internal/service/commander_activity.go      agents

@@ -154,6 +154,15 @@ func (r *Registry) Remove(ownerID string) (int, bool) {
 	return r.revision, true
 }
 
+// IsSystem reports whether the owner with this ID is a system plugin the
+// registry holds. Put refuses a third-party owner with that ID.
+func (r *Registry) IsSystem(ownerID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.owners[ownerID]
+	return s != nil && s.owner.System
+}
+
 // store keeps the set, or drops it when it holds nothing. The caller holds
 // r.mu.
 func (r *Registry) store(s *set) {

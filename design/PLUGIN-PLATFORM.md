@@ -56,7 +56,7 @@ Each row becomes one system plugin with a Swift half and a Go half. The places c
 
 | System plugin | Mode and places it contributes | Also contributes | Points it owns for others |
 | --- | --- | --- | --- |
-| **Agents** | Agents mode: Runs (the wall), New run, Open folder…; the Projects group, one place per project | Run and worker routes, AG-UI streams, the composer, Pretty transcript, core `mcpbridge` tools | `wall.*`, `pip.rows`, `composer.*`, `transcript.*`, `context.actions` |
+| **Agents** | Agents mode: Runs (the wall), New run, Open folder…; the Projects group, one place per project | Run and worker routes, AG-UI streams, the composer, Pretty transcript, core `mcpbridge` tools | `wall.*`, `pip.rows`, `composer.*`, `transcript.*`, `context.actions`, `integrations.tasks`, `integrations.vcs` |
 | **Needs you** | Needs you place, the pinned inbox, the floating attention panel | Request and elicitation routes, the `agentcommander://needs-you` link | `needs_you.request_kinds`, `attention.presentations`, `elicitation.fields` |
 | **Hosts** | Hosts place | Host deploy, SSH link, headless host settings | `hosts.types` |
 | **Network** | Network mode: Servers, Directory, Approvals, Hand-offs, Threads, Audit, Fan-out, Shared | Network coordinator routes, the 7 network tools, the tray | `tray.routes`, the `relay.*` points on the device side |
@@ -66,7 +66,7 @@ Each row becomes one system plugin with a Swift half and a Go half. The places c
 | **Plugins** | Plugins mode: Problems, Installed, and later Browse and Updates | Plugin routes, grants, logs | — (it is the registry's own page) |
 | **Appearance** | — | Black glass and Console themes, the navigation templates | — |
 | **Settings** | Settings mode, pinned to the foot | Preferences sections, transcript settings | `preferences.sections` |
-| **Linear** | — | `linear.issue.read` | — |
+| **Linear** | — | `linear.issue.read`, and an `integrations.tasks` entry that names it | — |
 
 **Where a contributed place goes.** System modes keep a fixed order, so their ⌘-numbers never move. A third-party place lands in the Plugins mode, in a section named after its plugin. To sit inside another mode, it contributes to that mode's own point (for example `teams.workspace_tools`), and the owning plugin decides the position. Settings stays last.
 
@@ -167,8 +167,8 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 | `routes` | Hand-written route table, implicit auth | A route under `/v1/plugins/{id}/…` with a declared auth class | S+T |
 | `events` | `signalConsole`, an empty signal with no topics | Publish and subscribe on named topics, filtered by capability | S+T |
 | `hooks` | None | Before and after hooks on run start, tool call, hand-off and commit. Observe by default. With the veto capability, granted at install consent, a hook may block any hooked operation; the agent and Needs you show which plugin blocked it and why. | S+T |
-| `agent.packs` | Relay knowledge kinds only | Prompts, skills, instructions and run templates | S+T |
-| `integrations.tasks`, `integrations.vcs` | Linear compiled in; `worktrees.Git` concrete | An issue tracker or version control provider | S+T |
+| `agent.packs` | Relay knowledge kinds only | Prompts, skills, instructions and run templates. Listed only until packs have a per-project grant | S+T |
+| `integrations.tasks`, `integrations.vcs` | Linear compiled in; `worktrees.Git` concrete | An issue tracker and its own read tool, or a version control system and its checkout markers. Listed only for now: runs use Git directly | S+T |
 | `hosts.types` | SSH only in `hostdeploy` | A host type: how to deploy, reach and supervise | S, T later |
 | `cli.commands` | Switches in `cmd/agentctl/main.go` | An `agentctl` subcommand | S+T |
 | `state.sections`, `settings.files` | Nine files, each with its own loader | A named, versioned section with a migration | S+T (own section only) |

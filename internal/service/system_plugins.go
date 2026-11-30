@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+
 	"agentcommander/internal/contributions"
 	"agentcommander/internal/linear"
 )
@@ -35,6 +37,27 @@ func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, lau
 	s.registerTeamRoutes(mux)
 	s.registerHostRoutes(mux)
 	s.registerNeedsYouRoutes(mux)
+}
+
+// registerSystemPluginPoints declares each system plugin's extension points
+// and puts its own entries, before the first plugin sync, so a third-party
+// entry is published at once and never waits. A point's owner declares before
+// another system plugin contributes to it. One plugin's failure does not stop
+// the others; the error joins them all.
+func registerSystemPluginPoints(registry *contributions.Registry) error {
+	var failed []error
+	for _, register := range []func(*contributions.Registry) error{
+		registerHarnessesPlugin,
+		registerAgentsPoints,
+		registerTeamsPoints,
+		registerLinearPlugin,
+		registerShellPoints,
+	} {
+		if err := register(registry); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	return errors.Join(failed...)
 }
 
 // compiledToolIDs are the IDs of the tools agentctl compiles in, which a

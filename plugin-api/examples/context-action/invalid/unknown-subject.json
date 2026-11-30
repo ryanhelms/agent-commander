@@ -1,0 +1,7 @@
+{
+  "id": "acme.jira.link",
+  "title": "Link",
+  "on": "file",
+  "page": "acme.jira.board.page",
+  "command": "link"
+}

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/agent-pack.schema.json",
+  "title": "agent.packs entry",
+  "description": "One entry of contributes[\"agent.packs\"], the extension point the Teams system plugin declares. A pack lists prompts, skills, instructions and run templates, each a text file in the plugin's package. A pack is listed only: no run, prompt or agent receives its files until a per-project grant for packs exists. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "items"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "The pack's ID. The host requires it to be the contributing plugin's ID or to start with that ID and a dot."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "file"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "prompt",
+              "skill",
+              "instructions",
+              "run_template"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "description": "Unique within the pack."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "file": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
+            "description": "A text file inside the package, as a relative path with no . or .. segment."
+          }
+        }
+      }
+    }
+  }
+}

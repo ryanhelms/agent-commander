@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/figure-entry.schema.json",
+  "title": "wall.tiles, pip.rows and toolbar.readouts entry",
+  "description": "One entry of contributes[\"wall.tiles\"] and contributes[\"pip.rows\"], the points the Agents system plugin declares, and of contributes[\"toolbar.readouts\"], which the shell declares: a titled figure with a tone, and the place a press opens. The host draws it with its own components as plain text. The ID starts with the plugin's ID and a dot. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "title"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "\\S"
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9.]+$",
+      "description": "An SF Symbol name. One the system does not have draws the plugin mark."
+    },
+    "figure": {
+      "type": "string",
+      "maxLength": 16,
+      "description": "The figure until the source has a value."
+    },
+    "detail": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "One line under the title until the source has a value."
+    },
+    "tone": {
+      "enum": [
+        "working",
+        "attention",
+        "failure",
+        "focus",
+        "neutral"
+      ]
+    },
+    "page": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "The plugin's pages entry that declares the source."
+    },
+    "source": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "A data source of that page. Its value's title is the figure, its detail the line and its tone the tone. The host reads the page while the surface shows, which starts the plugin."
+    },
+    "opens": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "One of the plugin's own nav.places entries, opened on a press. Without it the entry is not a button."
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "dependentRequired": {
+    "source": [
+      "page"
+    ]
+  }
+}

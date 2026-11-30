@@ -68,6 +68,9 @@ var roots = []struct{ file, name string }{
 	{"hook-check", "HookCheck"},
 	{"hook-decision", "HookDecision"},
 	{"hook-observation", "HookObservation"},
+	{"task-integration", "TaskIntegration"},
+	{"vcs-integration", "VCSIntegration"},
+	{"agent-pack", "AgentPack"},
 }
 
 type node = map[string]any

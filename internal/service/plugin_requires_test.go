@@ -97,7 +97,7 @@ func TestContributionToAnUnrequiredPluginsPointIsRefused(t *testing.T) {
 			t.Fatalf("rogue %+v", p)
 		}
 	}
-	if s := routes.contributions.Snapshot(); len(s.Contributions) != 0 {
+	if s := thirdParty(routes.contributions.Snapshot()); len(s.Contributions) != 0 {
 		t.Fatalf("published %+v", s.Contributions)
 	}
 }

@@ -53,6 +53,10 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `route-request`, `event-message` | The `agentcommander/route/request` and `agentcommander/event` messages |
 | `hook-entry` | One entry of `hooks.operations`: an observe or veto hook on `run.start`, `tool.call`, `handoff` or `commit` |
 | `hook-check`, `hook-decision`, `hook-observation` | The `agentcommander/hook/check` request and its answer, and the `agentcommander/hook/observed` notification |
+| `figure-entry` | One entry of `wall.tiles`, `pip.rows` and `toolbar.readouts`: a titled figure, an optional data source and the place a press opens |
+| `result-renderer`, `tool-kind` | One entry of `transcript.result_renderers` and `transcript.tool_kinds`: how Pretty draws and words a call of one of the plugin's own tools |
+| `composer-attachment`, `composer-command`, `context-action` | One entry of `composer.attachments`, `composer.commands` and `context.actions` |
+| `search-provider`, `onboarding-step`, `open-handler`, `url-handler` | One entry of `search.providers`, `onboarding.steps`, `open.handlers` and `url.handlers` |
 | `page-view`, `page-source` | The page and data frames the owner routes send the app |
 | `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth classes the service enforces at registration, what its handler checks after that (`today`), and where that is still looser than the class (`gap`) |
 
@@ -71,6 +75,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 - Size limits in bytes, and that a package path stays inside the package.
 - Only system plugins use `native` pages and `order` on a mode.
 - A `write` tool needs schema 2. Each call waits for the local owner's approval in Needs you, and the tool is a consent item.
+- An `integrations.tasks`, `integrations.vcs` or `agent.packs` entry's ID is its plugin's ID or starts with it and a dot. A task entry's `read_issue` is a read tool its own plugin contributes. A pack repeats no item ID. These points carry no credential, and their entries are listed only: no run uses a version control entry, and no agent receives a pack's files.
 - A `hooks.operations` entry starts with its plugin ID, needs a `runtime`, and needs its operation in `capabilities.observe` or `capabilities.veto` for its mode. A manifest has at most 16 hooks.
 - A theme's token file matches `theme-tokens.schema.json`. Install refuses a file that misses a role and names each missing role, such as `color.live`. A token file is at most 32 KiB, and a manifest has at most 16 themes. A manifest leaves a theme's `tokens` out; the contribution snapshot fills it with the file's contents.
 - A declarative page declares `capabilities.ui` `page` and a panel `panel`; a declarative page without a `source` file has a `runtime`; a static tree file matches `page-tree.schema.json` at install. Every node's `source` is one its page declares.
@@ -150,6 +155,17 @@ A plugin declares `extension_points`, each ID starting with its plugin ID. Anoth
 - **Calling.** The caller sends `agentcommander/plugins/call` with `{"method", "params"?, "parent"?}`. The host forwards it to the declaring plugin as `agentcommander/plugins/handle` with `{"call", "method", "caller": {"id", "version"}, "depth", "params"?}` and returns its result. The host sets `caller` from the pipe the call came on.
 - **Refusals.** A call is refused with `-32003` when `requires.plugins` does not name the callee, the callee's version is out of range, or the person did not consent; `-32601` when no enabled plugin declares the method; `-32600` for a plugin's own method; and `-32004` when it breaks a bound. A callee that errs, misses the deadline or is down gives `-32005`.
 - **Bounds.** Params and result are each at most 16 KiB. A call has five seconds. A nested call passes the call ID it is answering as `parent`, inherits that deadline and may be at most 4 calls deep. Each plugin has at most 4 calls in flight, which also bounds a chain whose plugins leave `parent` out.
+
+## App points: the transcript, the wall, the message box and the shell
+
+Items 6.9 to 6.11 and 6.13. The Agents system plugin declares `transcript.result_renderers`, `transcript.tool_kinds`, `wall.tiles`, `pip.rows`, `composer.attachments`, `composer.commands` and `context.actions`. The shell declares `toolbar.readouts`, `search.providers`, `onboarding.steps`, `open.handlers` and `url.handlers` as the owner `commander.shell`; they are not manifest keys of the kernel, so `manifest-v2.schema.json` is unchanged and a manifest carries them as dotted keys. Each schema is self-contained and has no generated type: the app reads the entries from the registry's stream and checks them again.
+
+- The service checks an entry against its schema and publishes it. It runs nothing for these points. A headless host refuses them.
+- Every entry's `id` starts with the plugin's ID. A `page`, a `source`, a `place`, an `opens` and a `tool` name the same plugin's own entries; the app leaves out one that does not.
+- A press reaches the plugin as `agentcommander/page/command` on the page the entry names, through the owner route `POST /v1/plugins/{id}/pages/{page}/commands`. The args are fixed per point: `{"query"}` or `{"choice"}` for an attachment source, `{"text"}` for a slash command, the subject's ID for a context action, `{"query"}` for a search, `{"item"}` for an open handler. The answer is read as data and cut to the bounds in each schema's description.
+- A figure's value comes from a data source of one of the plugin's pages: the value's `title` is the figure, its `detail` the line and its `tone` the tone. An onboarding step is done when its source's `value` is `true`.
+- A link is `agentcommander://plugin/<plugin ID>/<name>?item=<text>`. The app shows what it would open and waits for the person.
+- An attachment source and a slash command are offered only in a project where one of the plugin's tools is granted.
 
 ## Declarative pages over the relay
 

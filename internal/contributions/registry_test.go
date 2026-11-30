@@ -190,3 +190,19 @@ func mustPut(t *testing.T, r *Registry, owner Owner, byPoint map[string][]json.R
 		t.Error(err)
 	}
 }
+
+func TestIsSystemNamesOnlySystemOwners(t *testing.T) {
+	r := New()
+	if _, err := r.Put(Owner{ID: "commander.linear", Version: "1", System: true}, map[string][]json.RawMessage{"acme.point": {json.RawMessage(`{}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Put(Owner{ID: "acme.jira", Version: "1"}, map[string][]json.RawMessage{"acme.point": {json.RawMessage(`{}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Put(Owner{ID: "commander.linear", Version: "9"}, map[string][]json.RawMessage{"acme.point": {json.RawMessage(`{}`)}}); err == nil {
+		t.Fatal("a third party took a system plugin's ID")
+	}
+	if !r.IsSystem("commander.linear") || r.IsSystem("acme.jira") || r.IsSystem("acme.gone") {
+		t.Fatal("IsSystem")
+	}
+}

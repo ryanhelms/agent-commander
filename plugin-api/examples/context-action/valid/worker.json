@@ -1,0 +1,8 @@
+{
+  "id": "acme.jira.link_worker",
+  "title": "Link to a Jira issue",
+  "on": "worker",
+  "page": "acme.jira.board.page",
+  "command": "link_worker",
+  "opens": "acme.jira.board"
+}

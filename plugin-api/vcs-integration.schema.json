@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/vcs-integration.schema.json",
+  "title": "integrations.vcs entry",
+  "description": "One entry of contributes[\"integrations.vcs\"], the extension point the Agents system plugin declares. An entry names a version control system and how to recognise its checkout. Run worktrees, commits and integration still use Git; an entry is listed and runs nothing. It carries no credential. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "name"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "The integration's ID. The host requires it to be the contributing plugin's ID or to start with that ID and a dot."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S",
+      "description": "The version control system's display name."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "website": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^https://[^\\s]+$"
+    },
+    "markers": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^\\.?[A-Za-z0-9_-][A-Za-z0-9._-]{0,62}$"
+      },
+      "description": "Names of an entry at a checkout's root that mark it as this system's, such as .git. A name, never a path."
+    }
+  }
+}

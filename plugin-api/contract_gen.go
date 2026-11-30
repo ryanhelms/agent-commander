@@ -953,3 +953,51 @@ const (
 	HookObservationOutcomeBlocked   HookObservationOutcome = "blocked"
 	HookObservationOutcomeRefused   HookObservationOutcome = "refused"
 )
+
+// TaskIntegration: One entry of contributes["integrations.tasks"], the extension point the Agents system plugin declares. An entry names an issue tracker and the plugin's own tools that reach it. It carries no credential: a tracker's key stays with the tool that uses it, and the host never passes a Commander-held credential to a plugin. The schema is self-contained because the registry compiles a point's schema on its own.
+type TaskIntegration struct {
+	Description string               `json:"description,omitempty"`
+	ID          string               `json:"id"`
+	Name        string               `json:"name"`
+	Tools       TaskIntegrationTools `json:"tools"`
+	Website     string               `json:"website,omitempty"`
+}
+
+// TaskIntegrationTools: The tools entries that reach the tracker. Each is a tool of the same plugin; an agent still reaches it only through a project grant.
+type TaskIntegrationTools struct {
+	ReadIssue string `json:"read_issue"`
+}
+
+// VCSIntegration: One entry of contributes["integrations.vcs"], the extension point the Agents system plugin declares. An entry names a version control system and how to recognise its checkout. Run worktrees, commits and integration still use Git; an entry is listed and runs nothing. It carries no credential. The schema is self-contained because the registry compiles a point's schema on its own.
+type VCSIntegration struct {
+	Description string   `json:"description,omitempty"`
+	ID          string   `json:"id"`
+	Markers     []string `json:"markers,omitempty"`
+	Name        string   `json:"name"`
+	Website     string   `json:"website,omitempty"`
+}
+
+// AgentPack: One entry of contributes["agent.packs"], the extension point the Teams system plugin declares. A pack lists prompts, skills, instructions and run templates, each a text file in the plugin's package. A pack is listed only: no run, prompt or agent receives its files until a per-project grant for packs exists. The schema is self-contained because the registry compiles a point's schema on its own.
+type AgentPack struct {
+	Description string           `json:"description,omitempty"`
+	ID          string           `json:"id"`
+	Items       []AgentPackItems `json:"items"`
+	Name        string           `json:"name"`
+}
+
+type AgentPackItems struct {
+	Description string             `json:"description,omitempty"`
+	File        string             `json:"file"`
+	ID          string             `json:"id"`
+	Kind        AgentPackItemsKind `json:"kind"`
+	Name        string             `json:"name"`
+}
+
+type AgentPackItemsKind string
+
+const (
+	AgentPackItemsKindPrompt       AgentPackItemsKind = "prompt"
+	AgentPackItemsKindSkill        AgentPackItemsKind = "skill"
+	AgentPackItemsKindInstructions AgentPackItemsKind = "instructions"
+	AgentPackItemsKindRunTemplate  AgentPackItemsKind = "run_template"
+)

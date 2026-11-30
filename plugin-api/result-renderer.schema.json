@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/result-renderer.schema.json",
+  "title": "transcript.result_renderers entry",
+  "description": "One entry of contributes[\"transcript.result_renderers\"], a point the Agents system plugin declares: how Pretty draws the result of one of the plugin's own tools. The host draws the shape with its own components, as plain text; nothing in a result is run or fetched, and a link opens only on the person's click. A result the bindings do not fit keeps the host's own choice. Console and Terminal do not read it. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "tool",
+    "shape"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "tool": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "One of the plugin's own tools entries, by ID."
+    },
+    "shape": {
+      "enum": [
+        "table",
+        "key_value",
+        "diff",
+        "image",
+        "link_list",
+        "tree"
+      ]
+    },
+    "items": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "table, link_list and tree: where the list is."
+    },
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      },
+      "description": "table: the columns, in order. Without it the host picks them."
+    },
+    "fields": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      },
+      "description": "key_value: the members to show, in order. Without it every member is shown."
+    },
+    "before": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "diff: the member holding the text before."
+    },
+    "after": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "diff: the member holding the text after."
+    },
+    "file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "diff: the member holding the file's name."
+    },
+    "data": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "image: the member holding one PNG as base64, at most 1 MiB decoded."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "link_list and tree: the member holding a row's title. image: the member holding its caption."
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "link_list: the member holding a row's https link."
+    },
+    "detail": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "link_list and tree: the member holding a row's second line."
+    },
+    "children": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "tree: the member holding a row's children. At most 8 levels and 500 rows are drawn."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "shape": {
+            "const": "diff"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "before",
+          "after"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "shape": {
+            "const": "image"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "data"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "shape": {
+            "const": "link_list"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "title",
+          "url"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "shape": {
+            "const": "tree"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "title",
+          "children"
+        ]
+      }
+    }
+  ]
+}

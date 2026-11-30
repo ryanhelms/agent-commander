@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/onboarding-step.schema.json",
+  "title": "onboarding.steps entry",
+  "description": "One entry of contributes[\"onboarding.steps\"], a point the shell declares: a setup step with a completion check. The step is done when its source's value has value true; without a source it is never marked done. A press opens the place where the step is carried out. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "opens"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "\\S"
+    },
+    "detail": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "page": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "The plugin's pages entry that declares the source."
+    },
+    "source": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "A data source of that page: the completion check."
+    },
+    "opens": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "One of the plugin's own nav.places entries."
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "dependentRequired": {
+    "source": [
+      "page"
+    ]
+  }
+}

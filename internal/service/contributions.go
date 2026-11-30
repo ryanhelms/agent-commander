@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"time"
 
+	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
+	pluginapi "agentcommander/plugin-api"
 )
 
 // syncContributions makes the registry hold what the generation's plugins
@@ -40,7 +42,11 @@ func (p *pluginRoutes) syncContributions(g *toolGeneration) {
 				_, err = p.contributions.Declare(owner, points)
 			}
 			if err != nil {
-				p.contributions.Remove(record.ID)
+				// A plugin installed under a system plugin's ID is refused
+				// and must not withdraw that system plugin's entries.
+				if !p.contributions.IsSystem(record.ID) {
+					p.contributions.Remove(record.ID)
+				}
 				log.Printf("plugin %s %s contributes nothing: %v", record.ID, record.Version, err)
 				continue
 			}
@@ -56,6 +62,38 @@ func (p *pluginRoutes) syncContributions(g *toolGeneration) {
 	if after := p.contributions.Revision(); after != before && p.binding.host != nil {
 		p.binding.host.NotifyExtensions(after)
 	}
+}
+
+// shellOwner owns the shell's points that are not manifest keys of the kernel
+// (plugin platform, item 6.13). It is no plugin and contributes nothing.
+const shellOwner = "commander.shell"
+
+// shellPoints are the window shell's remaining points, each with its contract
+// schema. The service checks and publishes the entries; the app's shell reads
+// them from the registry's stream. A link, a search and a readout's press all
+// act only on the person's own press in the app.
+var shellPoints = []struct{ id, schema string }{
+	{"toolbar.readouts", "figure-entry"},
+	{"search.providers", "search-provider"},
+	{"onboarding.steps", "onboarding-step"},
+	{"open.handlers", "open-handler"},
+	{"url.handlers", "url-handler"},
+}
+
+// registerShellPoints declares the shell's points before the first plugin
+// sync, so a third-party entry is published at once.
+func registerShellPoints(registry *contributions.Registry) error {
+	points := make([]contributions.Point, 0, len(shellPoints))
+	for _, p := range shellPoints {
+		schema, err := pluginapi.SchemaSource(p.schema)
+		if err != nil {
+			return err
+		}
+		points = append(points, contributions.Point{ID: p.id, Version: 1, Schema: schema})
+	}
+	owner := contributions.Owner{ID: shellOwner, Version: buildinfo.Current(), System: true}
+	_, err := registry.Declare(owner, points)
+	return err
 }
 
 func (p *pluginRoutes) listContributions(w http.ResponseWriter, _ *http.Request) error {

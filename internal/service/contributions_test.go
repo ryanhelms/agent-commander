@@ -26,6 +26,30 @@ func decodeSnapshot(t *testing.T, raw []byte) pluginapi.ContributionSnapshot {
 	return s
 }
 
+// thirdParty leaves out the system plugins' own entries, which every
+// service registers before its first plugin sync.
+func thirdParty(s pluginapi.ContributionSnapshot) pluginapi.ContributionSnapshot {
+	kept := s.Contributions[:0:0]
+	for _, c := range s.Contributions {
+		if !c.System {
+			kept = append(kept, c)
+		}
+	}
+	s.Contributions = kept
+	return s
+}
+
+// systemRevision is the registry's revision once the system plugins have
+// declared their points and put their own entries.
+func systemRevision(t *testing.T) int {
+	t.Helper()
+	registry := contributions.New()
+	if err := registerSystemPluginPoints(registry); err != nil {
+		t.Fatal(err)
+	}
+	return registry.Revision()
+}
+
 // testPluginRoutes serves the Plugins routes over a binding of the files as
 // they are now, without a service.
 func testPluginRoutes(t *testing.T, dir string) *pluginRoutes {
@@ -49,8 +73,10 @@ func TestContributionRoutesServeOnlyTheOwner(t *testing.T) {
 
 func TestContributionsFilledFromInstalledPlugins(t *testing.T) {
 	f := newFixture(t)
-	// The Harnesses system plugin declaring harnesses.entries is revision 1.
-	if s := decodeSnapshot(t, f.call(http.MethodGet, "/v1/plugins/contributions", "", nil, http.StatusOK, "")); len(s.Contributions) != 0 || s.Revision != 1 {
+	// The system plugins declaring their points and putting their own
+	// entries take the first revisions.
+	base := systemRevision(t)
+	if s := thirdParty(decodeSnapshot(t, f.call(http.MethodGet, "/v1/plugins/contributions", "", nil, http.StatusOK, ""))); len(s.Contributions) != 0 || s.Revision != base {
 		t.Fatalf("nothing installed: %+v", s)
 	}
 	dir := t.TempDir()
@@ -72,8 +98,8 @@ func TestContributionsFilledFromInstalledPlugins(t *testing.T) {
 	if err := schema.Validate(document); err != nil {
 		t.Fatalf("the snapshot does not match its contract schema: %v", err)
 	}
-	s := decodeSnapshot(t, w.Body.Bytes())
-	if len(s.Contributions) != 2 || s.Revision != 2 {
+	s := thirdParty(decodeSnapshot(t, w.Body.Bytes()))
+	if len(s.Contributions) != 2 || s.Revision != base+1 {
 		t.Fatalf("snapshot %s", w.Body.Bytes())
 	}
 	for i, id := range []string{"acme.mqtt.list_topics", "acme.mqtt.read_messages"} {
@@ -91,7 +117,7 @@ func TestTamperedPluginContributesNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(record.Dir(dir), "bin", "server"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if s := testPluginRoutes(t, dir).contributions.Snapshot(); len(s.Contributions) != 0 {
+	if s := thirdParty(testPluginRoutes(t, dir).contributions.Snapshot()); len(s.Contributions) != 0 {
 		t.Fatalf("a tampered plugin contributed %+v", s)
 	}
 }
@@ -121,14 +147,15 @@ func TestContributionStreamSeesAddAndRemove(t *testing.T) {
 		t.Helper()
 		for frames.Scan() {
 			if data, ok := strings.CutPrefix(frames.Text(), "data: "); ok {
-				return decodeSnapshot(t, []byte(data))
+				return thirdParty(decodeSnapshot(t, []byte(data)))
 			}
 		}
 		t.Fatalf("stream ended: %v", frames.Err())
 		return pluginapi.ContributionSnapshot{}
 	}
 
-	if first := next(); first.Revision != 1 || len(first.Contributions) != 0 {
+	base := systemRevision(t)
+	if first := next(); first.Revision != base || len(first.Contributions) != 0 {
 		t.Fatalf("first frame %+v", first)
 	}
 	owner := contributions.Owner{ID: "acme.dusk", Version: "1.0.0"}
@@ -137,7 +164,7 @@ func TestContributionStreamSeesAddAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	added := next()
-	if added.Revision != 2 || len(added.Contributions) != 1 {
+	if added.Revision != base+1 || len(added.Contributions) != 1 {
 		t.Fatalf("after add %+v", added)
 	}
 	if c := added.Contributions[0]; c.Point != "themes" || c.Owner != owner.ID || c.OwnerVersion != owner.Version || string(c.Value) != string(theme) {
@@ -146,7 +173,7 @@ func TestContributionStreamSeesAddAndRemove(t *testing.T) {
 	if _, removed := routes.contributions.Remove(owner.ID); !removed {
 		t.Fatal("remove found nothing")
 	}
-	if gone := next(); gone.Revision != 3 || len(gone.Contributions) != 0 {
+	if gone := next(); gone.Revision != base+2 || len(gone.Contributions) != 0 {
 		t.Fatalf("after remove %+v", gone)
 	}
 }
@@ -177,6 +204,7 @@ func TestThemeContributionCarriesItsTokens(t *testing.T) {
 	}
 	snapshot := testPluginRoutes(t, dir).contributions.Snapshot()
 	raw, _ := json.Marshal(snapshot)
+	snapshot = thirdParty(snapshot)
 	var document any
 	_ = json.Unmarshal(raw, &document)
 	if schema, err := pluginapi.Schema("contribution-snapshot"); err != nil || schema.Validate(document) != nil {

@@ -40,7 +40,7 @@ func TestDisableAndEnableApplyToTheNextCoordinator(t *testing.T) {
 	granted := []string{"acme.mqtt.list_topics"}
 	contributed := func() int {
 		t.Helper()
-		return len(decodeSnapshot(t, f.call(http.MethodGet, "/v1/plugins/contributions", "", nil, http.StatusOK, "")).Contributions)
+		return len(thirdParty(decodeSnapshot(t, f.call(http.MethodGet, "/v1/plugins/contributions", "", nil, http.StatusOK, ""))).Contributions)
 	}
 
 	// A record from before enable and disable existed is enabled.

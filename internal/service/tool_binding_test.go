@@ -194,7 +194,7 @@ func TestPluginInstallAndRemoveBindLive(t *testing.T) {
 		t.Helper()
 		for frames.Scan() {
 			if data, ok := strings.CutPrefix(frames.Text(), "data: "); ok {
-				return decodeSnapshot(t, []byte(data))
+				return thirdParty(decodeSnapshot(t, []byte(data)))
 			}
 		}
 		t.Fatalf("stream ended: %v", frames.Err())
@@ -220,7 +220,7 @@ func TestPluginInstallAndRemoveBindLive(t *testing.T) {
 	// A half-written installed.json changes nothing that is bound.
 	replaceFile(t, filepath.Join(plugins.Root(dir), "installed.json"), `{"schema":2,"plugins":[{"id":"acme.mqtt"`)
 	time.Sleep(10 * toolPollInterval)
-	if kept := decodeSnapshot(t, f.call(http.MethodGet, "/v1/plugins/contributions", "", nil, http.StatusOK, "")); len(kept.Contributions) != 2 {
+	if kept := thirdParty(decodeSnapshot(t, f.call(http.MethodGet, "/v1/plugins/contributions", "", nil, http.StatusOK, ""))); len(kept.Contributions) != 2 {
 		t.Fatalf("a bad installed.json withdrew contributions: %+v", kept)
 	}
 	if host.Running() != 1 {

@@ -463,7 +463,7 @@ Sources/AgentCommander/ServiceClient.swift
     WorkerInterruptReceipt
     WorkerPromptCapabilities
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 50 entries in 19 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 49 entries in 19 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -529,7 +529,6 @@ internal/service/plugin_releases.go
     writeHarnessJSON
 internal/service/plugins.go
     plugins.HarnessEntries
-    registerHarnessesPlugin
     writeHarnessJSON
 internal/service/store.go
     acpprocessor.Activity
