@@ -72,6 +72,11 @@ func TestWorkspaceReanchorPreservesPendingDeliveriesAndReceipts(t *testing.T) {
 	socket := serveCommander(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		id := filepath.Base(req.URL.Path)
 		if req.Method == http.MethodGet && filepath.Dir(req.URL.Path) == "/v1/runs" {
+			if req.URL.Query().Get("view") != "workspace-anchor" {
+				t.Error("anchor resolution requested the full run")
+				http.Error(w, "full transcript", http.StatusRequestEntityTooLarge)
+				return
+			}
 			path, status, client, destination := filepath.Join(root, id), "running", "codex", ""
 			switch id {
 			case "old":

@@ -10,6 +10,29 @@ import (
 	"time"
 )
 
+func TestWorkspaceAnchorRunViewExcludesLargeWorkerOutput(t *testing.T) {
+	f := newFixture(t)
+	coordinator := f.run()
+	f.call("POST", "/v1/workers/"+coordinator.ID+"/output", coordinator.Token,
+		workerOutput{Text: strings.Repeat("x", 64<<10)}, 200, "")
+
+	path := "/v1/runs/" + coordinator.RunID
+	full := f.call("GET", path, "", nil, 200, "")
+	if len(full) <= 64<<10 {
+		t.Fatalf("fixture full response is only %d bytes", len(full))
+	}
+	projected := f.call("GET", path+"?view=workspace-anchor", "", nil, 200, "")
+	var got map[string]string
+	if err := json.Unmarshal(projected, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 6 || got["id"] != coordinator.RunID || got["coordinator_id"] != coordinator.ID ||
+		got["path"] != coordinator.Path || got["client"] != "codex" || got["status"] != "running" ||
+		got["workspace_handoff_destination"] != "" {
+		t.Fatalf("workspace anchor projection: %s", projected)
+	}
+}
+
 func TestManagedCodexCoordinatorKeepsRelayInboxAfterTurn(t *testing.T) {
 	f := newFixture(t)
 	coordinator := f.run()

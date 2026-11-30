@@ -57,8 +57,16 @@ type commanderRun struct {
 }
 
 func readRun(ctx context.Context, client *http.Client, id string) (commanderRun, error) {
+	return readRunView(ctx, client, id, "")
+}
+
+func readWorkspaceAnchor(ctx context.Context, client *http.Client, id string) (commanderRun, error) {
+	return readRunView(ctx, client, id, "?view=workspace-anchor")
+}
+
+func readRunView(ctx context.Context, client *http.Client, id, query string) (commanderRun, error) {
 	var run commanderRun
-	if e := readWorkerJSON(ctx, client, "http://commander/v1/runs/"+url.PathEscape(id), &run); e != nil {
+	if e := readWorkerJSON(ctx, client, "http://commander/v1/runs/"+url.PathEscape(id)+query, &run); e != nil {
 		return run, e
 	}
 	if run.ID != id {

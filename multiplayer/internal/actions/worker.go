@@ -116,7 +116,7 @@ func PrepareLocalResource(ctx context.Context, socket string, resource Resource)
 	}
 	defer client.CloseIdleConnections()
 	if r.Workspace != "" {
-		run, err := readRun(ctx, client, r.Target)
+		run, err := readWorkspaceAnchor(ctx, client, r.Target)
 		if err != nil {
 			return r, err
 		}
@@ -161,11 +161,11 @@ func ReanchorWorkspaceResource(ctx context.Context, socket string, r Resource, t
 		return r, err
 	}
 	defer client.CloseIdleConnections()
-	old, err := readRun(ctx, client, r.Target)
+	old, err := readWorkspaceAnchor(ctx, client, r.Target)
 	if err != nil {
 		return r, err
 	}
-	next, err := readRun(ctx, client, target)
+	next, err := readWorkspaceAnchor(ctx, client, target)
 	if err != nil {
 		return r, err
 	}
