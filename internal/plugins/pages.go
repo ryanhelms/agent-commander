@@ -535,35 +535,46 @@ func (h *Host) RenderPage(ctx context.Context, record Record, id string) (plugin
 	if err != nil {
 		return view, err
 	}
-	var result struct {
-		Tree json.RawMessage            `json:"tree"`
-		Data map[string]json.RawMessage `json:"data"`
-	}
-	if len(raw) > h.limits.TreeBytes {
-		return view, PageError{fmt.Errorf("the render result is %d bytes; the limit is %d", len(raw), h.limits.TreeBytes)}
-	}
-	if err := validate("page-render-result", raw); err != nil {
-		return view, PageError{fmt.Errorf("the render result does not match the page vocabulary: %w", err)}
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return view, PageError{err}
-	}
-	tree, err := decodeTree(result.Tree, page, h.limits)
+	tree, data, err := checkRenderResult(raw, page, h.limits)
 	if err != nil {
 		return view, PageError{err}
 	}
-	for source := range result.Data {
-		if !slices.Contains(page.Sources, source) {
-			return view, PageError{fmt.Errorf("the render result sets source %q, which page %s does not declare", source, page.ID)}
-		}
-	}
-	for source, value := range result.Data {
+	for source, value := range data {
 		sup.pages.set(source, value)
 	}
 	sup.pages.storeTree(page.ID, tree)
 	view.Tree = tree
 	view.Revision, view.Sources = sup.pages.snapshot(page)
 	return view, nil
+}
+
+// checkRenderResult applies the host's rules to an agentcommander/page/render
+// result: its size, the page vocabulary, the tree rules, and that it sets
+// only sources the page declares. The conformance suite applies the same.
+func checkRenderResult(raw json.RawMessage, page pluginapi.Page, limits Limits) (pluginapi.PageTree, map[string]json.RawMessage, error) {
+	var result struct {
+		Tree json.RawMessage            `json:"tree"`
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if len(raw) > limits.TreeBytes {
+		return pluginapi.PageTree{}, nil, fmt.Errorf("the render result is %d bytes; the limit is %d", len(raw), limits.TreeBytes)
+	}
+	if err := validate("page-render-result", raw); err != nil {
+		return pluginapi.PageTree{}, nil, fmt.Errorf("the render result does not match the page vocabulary: %w", err)
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return pluginapi.PageTree{}, nil, err
+	}
+	tree, err := decodeTree(result.Tree, page, limits)
+	if err != nil {
+		return pluginapi.PageTree{}, nil, err
+	}
+	for source := range result.Data {
+		if !slices.Contains(page.Sources, source) {
+			return pluginapi.PageTree{}, nil, fmt.Errorf("the render result sets source %q, which page %s does not declare", source, page.ID)
+		}
+	}
+	return tree, result.Data, nil
 }
 
 func (h *pageHub) tree(page string) (pluginapi.PageTree, bool) {

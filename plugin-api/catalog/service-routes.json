@@ -310,6 +310,19 @@
               },
               "loaded": {
                 "type": "boolean"
+              },
+              "source": {
+                "$ref": "#/$defs/ReleaseSource"
+              },
+              "consented_capabilities": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ConsentItem"
+                }
+              },
+              "previous_version": {
+                "type": "string",
+                "description": "The version POST /v1/plugins/{id}/rollback returns to."
               }
             },
             "required": [
@@ -390,6 +403,17 @@
         },
         "version": {
           "type": "string"
+        },
+        "plugin": {
+          "type": "string",
+          "description": "The third-party plugin that contributes the harness through harnesses.entries; absent for a catalog harness."
+        },
+        "plugin_version": {
+          "type": "string"
+        },
+        "accent": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
         }
       },
       "required": [
@@ -518,6 +542,154 @@
         "revision",
         "tree",
         "sources"
+      ]
+    },
+    "ConsentItem": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "process",
+            "env",
+            "network",
+            "events",
+            "ui"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "description": "Go type plugins.ConsentItem: one thing a person consents to. process: the plugin runs a process. env: it may read the named environment variable. network, events, ui: the manifest's capabilities entries."
+    },
+    "ReleaseSource": {
+      "type": "object",
+      "description": "Go type plugins.ReleaseSource: the GitHub release a version came from. publisher_key is the key pinned on first install; an update signed by another key is refused.",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "description": "owner/repo"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "asset": {
+          "type": "string"
+        },
+        "asset_sha256": {
+          "type": "string"
+        },
+        "statement_sha256": {
+          "type": "string"
+        },
+        "publisher_key": {
+          "type": "object",
+          "properties": {
+            "fingerprint": {
+              "type": "string",
+              "description": "sha256: and the hex SHA-256 of the key's DER bytes"
+            },
+            "pem": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "fingerprint",
+            "pem"
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "tag",
+        "asset",
+        "asset_sha256",
+        "publisher_key"
+      ]
+    },
+    "StagedView": {
+      "type": "object",
+      "description": "Go type plugins.StagedView: a downloaded, verified and unpacked release that has not run, compared with the installed version. Show every capabilities entry, the source repository and the key fingerprint before consent.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ReleaseSource"
+        },
+        "digest": {
+          "type": "string",
+          "description": "The staged package digest; consent must name it."
+        },
+        "staged_at": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConsentItem"
+          },
+          "description": "Everything the release asks for."
+        },
+        "new_capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConsentItem"
+          },
+          "description": "What the installed version was not consented for; every capability on a first install."
+        },
+        "key_status": {
+          "enum": [
+            "new",
+            "pinned"
+          ],
+          "description": "new: no key is pinned for this plugin yet, so consent pins this one. pinned: the key is the pinned one."
+        },
+        "installed_version": {
+          "type": "string"
+        },
+        "consent_required": {
+          "type": "boolean",
+          "description": "True when key_status is new or new_capabilities is not empty."
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "name",
+        "source",
+        "digest",
+        "capabilities",
+        "new_capabilities",
+        "key_status",
+        "consent_required"
+      ]
+    },
+    "StagedList": {
+      "type": "object",
+      "description": "Go type service.StagedList.",
+      "properties": {
+        "staged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StagedView"
+          }
+        }
+      },
+      "required": [
+        "staged"
       ]
     }
   },
@@ -1326,6 +1498,145 @@
           "$ref": "#/$defs/PluginList"
         },
         "description": "Disables an installed plugin: its contributions are withdrawn, the next coordinator binds none of its tools, and its process stops once no running coordinator holds it. Files, data and grants stay. Idempotent; 404 when the plugin is not installed."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/releases",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "repository": {
+              "type": "string",
+              "description": "owner/repo"
+            },
+            "tag": {
+              "type": "string",
+              "description": "A release tag; omitted means the latest release."
+            }
+          },
+          "required": [
+            "repository"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/StagedView"
+        },
+        "description": "Resolves the release through gh, verifies the publisher signature, the pinned key and repository of an installed plugin, and the archive SHA-256, then unpacks and stages it. Nothing runs and nothing is installed. 400 for an invalid repository or tag, a missing signature or key, a changed key, a checksum mismatch or an unsafe archive; nothing is staged then. A new staging replaces an older one for the same plugin."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/staged",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/StagedList"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/staged/{id}/consent",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "key_fingerprint": {
+              "type": "string"
+            },
+            "digest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key_fingerprint",
+            "digest"
+          ],
+          "description": "Both as the staged view showed them."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "Records consent to the staged capabilities, pins the publisher key and installs the staged version, keeping the installed one for rollback. The install starts the plugin once to read its tools. 400 when the fingerprint or digest differs from the staged release or the pinned key changed; 404 when nothing is staged."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/staged/{id}/discard",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/StagedList"
+        },
+        "description": "Deletes the staged release; 404 when nothing is staged."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/rollback",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "Makes the kept previous version current and keeps the replaced one as previous, so a second rollback undoes the first. Refused with 400 when the previous files no longer match their digest or cannot serve a grant; 409 when no previous version is kept; 404 when the plugin is not installed."
       }
     },
     {

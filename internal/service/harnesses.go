@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"agentcommander/internal/contributions"
 	"agentcommander/internal/harness"
 )
 
@@ -17,9 +18,12 @@ import (
 type harnessRoutes struct {
 	stateDir string
 	launcher Launcher
-	once     sync.Once
-	monitor  *harness.Monitor
-	err      error
+	// contributions is the registry the Harnesses system plugin reads its
+	// third-party harnesses.entries from.
+	contributions *contributions.Registry
+	once          sync.Once
+	monitor       *harness.Monitor
+	err           error
 }
 
 func (h *harnessRoutes) get() (*harness.Monitor, error) {
@@ -27,6 +31,9 @@ func (h *harnessRoutes) get() (*harness.Monitor, error) {
 		h.monitor, h.err = harness.NewMonitor(h.stateDir, harness.DefaultEnv())
 		if launcher, ok := h.launcher.(interface{ CheckClient(string) error }); ok && h.err == nil {
 			h.monitor.SetRunCheck(launcher.CheckClient)
+		}
+		if h.err == nil {
+			h.followContributions(h.monitor)
 		}
 	})
 	return h.monitor, h.err

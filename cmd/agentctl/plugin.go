@@ -16,12 +16,25 @@ import (
 
 const pluginUsage = `usage:
   agentctl plugin install DIRECTORY       Install or upgrade a plugin package
+  agentctl plugin install OWNER/REPO[@TAG]
+                                          Stage a signed GitHub release through gh;
+                                          it installs once consented
+  agentctl plugin update ID [TAG]         Stage the latest or named release of a plugin
+                                          installed from GitHub
+  agentctl plugin staged                  List staged releases and what they ask for
+  agentctl plugin consent ID --key FINGERPRINT [--digest DIGEST]
+                                          Trust the staged release's key and capabilities,
+                                          and install it
+  agentctl plugin discard ID              Delete a staged release
+  agentctl plugin rollback ID             Return to the previous installed version
   agentctl plugin list                    List installed plugins and their tools
   agentctl plugin grant TOOL@VERSION --project DIRECTORY [--settings JSON]
                                           Allow a plugin tool in one project checkout
   agentctl plugin revoke TOOL [--project DIRECTORY]
                                           Withdraw a tool from one project, or from all
   agentctl plugin remove ID               Uninstall a plugin and withdraw its grants
+  agentctl plugin conformance [--press] DIRECTORY
+                                          Run a plugin folder through the conformance suite
 A running service applies each change without a restart: the next coordinator
 sees it, and a running coordinator keeps the tools it started with.`
 
@@ -38,7 +51,10 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 	switch args[0] {
 	case "install":
 		if len(args) != 2 {
-			return errors.New("usage: agentctl plugin install DIRECTORY")
+			return errors.New("usage: agentctl plugin install DIRECTORY | OWNER/REPO[@TAG]")
+		}
+		if ref, ok := releaseArg(args[1]); ok {
+			return installRelease(ctx, stateDir, ref, out)
 		}
 		src, err := filepath.Abs(args[1])
 		if err != nil {
@@ -50,6 +66,8 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 		}
 		fmt.Fprintf(os.Stderr, "Installed %s %s. Nothing is granted yet; run agentctl plugin grant TOOL@VERSION --project DIRECTORY.\n", record.ID, record.Version)
 		return out.Encode(record)
+	case "update", "staged", "consent", "discard", "rollback":
+		return releaseCommand(ctx, stateDir, args, out)
 	case "list":
 		if len(args) != 1 {
 			return errors.New("usage: agentctl plugin list")
@@ -97,6 +115,8 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 			project = args[3]
 		}
 		return plugins.Revoke(stateDir, args[1], project)
+	case "conformance":
+		return conformanceCommand(ctx, args[1:])
 	case "remove":
 		if len(args) != 2 {
 			return errors.New("usage: agentctl plugin remove ID")

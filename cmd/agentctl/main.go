@@ -215,6 +215,9 @@ func run(args []string) error {
 			return errors.New("ACP broker proxy takes no arguments")
 		}
 		return provider.RunACPBrokerProxy(ctx, os.Stdin, os.Stdout)
+	case "plugin-acp":
+		// The runner starts a plugin's harness adapter through this.
+		return provider.RunPluginACP(ctx, args[1:])
 	case "serve":
 		return serve(ctx, paths)
 	case "host":

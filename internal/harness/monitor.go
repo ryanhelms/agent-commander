@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,21 +20,23 @@ import (
 // only the harnesses whose credentials, executable or expiry changed.
 type Monitor struct {
 	env          Env
-	entries      []Entry
+	entries      []Entry // the embedded catalog, fixed
 	settingsPath string
 	interval     time.Duration
 
-	mu       sync.Mutex
-	statuses map[string]Status
-	settings map[string]Settings
-	prints   map[string]string
-	inFlight map[string]bool
-	again    map[string]bool
-	pending  map[string]bool
-	runCheck func(id string) error
-	keychain map[string]keychainPrint
-	subs     map[chan []Status]struct{}
-	sessions *sessions
+	mu sync.Mutex
+	// contributed holds the third-party plugins' entries, after the catalog.
+	contributed []Entry
+	statuses    map[string]Status
+	settings    map[string]Settings
+	prints      map[string]string
+	inFlight    map[string]bool
+	again       map[string]bool
+	pending     map[string]bool
+	runCheck    func(id string) error
+	keychain    map[string]keychainPrint
+	subs        map[chan []Status]struct{}
+	sessions    *sessions
 
 	start  sync.Once
 	ready  chan struct{}
@@ -87,12 +90,74 @@ func (m *Monitor) Start() {
 func (m *Monitor) Close() { m.stop() }
 
 func (m *Monitor) entry(id string) (Entry, bool) {
-	for _, e := range m.entries {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.entryLocked(id)
+}
+
+func (m *Monitor) entryLocked(id string) (Entry, bool) {
+	for _, e := range m.allLocked() {
 		if e.ID == id {
 			return e, true
 		}
 	}
 	return Entry{}, false
+}
+
+// allLocked lists the catalog, then the contributed entries. The caller holds
+// m.mu and must not change the result.
+func (m *Monitor) allLocked() []Entry {
+	if len(m.contributed) == 0 {
+		return m.entries
+	}
+	return append(slices.Clip(m.entries), m.contributed...)
+}
+
+// all copies every entry, for a caller that does not hold m.mu.
+func (m *Monitor) all() []Entry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.allLocked())
+}
+
+// SetContributed replaces the entries third-party plugins contribute. A
+// removed entry leaves the list at once, in a new stream frame; an added or
+// changed one is checked again in the background. Contributed IDs are
+// dotted, so they never replace a catalog entry.
+func (m *Monitor) SetContributed(entries []Entry) {
+	next := make([]Entry, 0, len(entries))
+	for _, e := range entries {
+		if e.Contribution != nil && strings.Contains(e.ID, ".") {
+			next = append(next, e)
+		}
+	}
+	m.mu.Lock()
+	previous := map[string]Entry{}
+	for _, e := range m.contributed {
+		previous[e.ID] = e
+	}
+	m.contributed = next
+	var recheck []string
+	for _, e := range next {
+		if old, had := previous[e.ID]; !had || !reflect.DeepEqual(old, e) {
+			recheck = append(recheck, e.ID)
+		}
+		delete(previous, e.ID)
+	}
+	for id := range previous {
+		delete(m.statuses, id)
+		delete(m.prints, id)
+	}
+	loaded := m.loaded
+	if loaded && len(previous) > 0 {
+		m.broadcastLocked(m.snapshotLocked())
+	}
+	m.mu.Unlock()
+	if loaded {
+		for _, id := range recheck {
+			m.Recheck(id)
+		}
+	}
 }
 
 func (m *Monitor) settingsFor(id string) Settings {
@@ -105,7 +170,7 @@ func (m *Monitor) settingsFor(id string) Settings {
 func (m *Monitor) checkAll() {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 6)
-	for _, e := range m.entries {
+	for _, e := range m.all() {
 		print := m.fingerprint(e)
 		m.mu.Lock()
 		m.prints[e.ID] = print
@@ -129,7 +194,12 @@ func (m *Monitor) checkOne(e Entry) {
 	m.mu.Lock()
 	settings := m.settingsFor(e.ID)
 	m.mu.Unlock()
-	next := Check(m.ctx, m.env, e, settings)
+	var next Status
+	if e.Contribution != nil {
+		next = checkContributed(m.env, e, settings)
+	} else {
+		next = Check(m.ctx, m.env, e, settings)
+	}
 	if e.Managed && m.runCheck != nil {
 		if err := m.runCheck(e.ID); err != nil {
 			next.RunBlocker = err.Error()
@@ -140,6 +210,11 @@ func (m *Monitor) checkOne(e Entry) {
 
 func (m *Monitor) publish(next Status) {
 	m.mu.Lock()
+	// A probe of an entry withdrawn while it ran publishes nothing.
+	if _, current := m.entryLocked(next.ID); !current {
+		m.mu.Unlock()
+		return
+	}
 	prev, had := m.statuses[next.ID]
 	// A probe that began before a newer one or a settings change must not undo it.
 	if had && next.CheckedAt.Before(prev.CheckedAt) {
@@ -164,6 +239,12 @@ func (m *Monitor) publish(next Status) {
 			frame[i].Changed = changed
 		}
 	}
+	m.broadcastLocked(frame)
+	m.mu.Unlock()
+}
+
+// broadcastLocked sends a frame to every subscriber. The caller holds m.mu.
+func (m *Monitor) broadcastLocked(frame []Status) {
 	for ch := range m.subs {
 		select {
 		case ch <- frame:
@@ -179,7 +260,6 @@ func (m *Monitor) publish(next Status) {
 			}
 		}
 	}
-	m.mu.Unlock()
 }
 
 func changeKind(prev, next Status) string {
@@ -194,13 +274,17 @@ func changeKind(prev, next Status) string {
 		return "settings"
 	case !reflect.DeepEqual(prev.ACP, next.ACP) || prev.Install != next.Install || prev.Login != next.Login:
 		return "installed"
+	case prev.Name != next.Name || prev.PluginVersion != next.PluginVersion || prev.Accent != next.Accent ||
+		!reflect.DeepEqual(prev.Models, next.Models):
+		return "plugin"
 	}
 	return ""
 }
 
 func (m *Monitor) snapshotLocked() []Status {
-	out := make([]Status, 0, len(m.entries))
-	for _, e := range m.entries {
+	all := m.allLocked()
+	out := make([]Status, 0, len(all))
+	for _, e := range all {
 		if s, ok := m.statuses[e.ID]; ok {
 			s.Changed = ""
 			out = append(out, s)
@@ -367,7 +451,7 @@ const minSpacing = 2 * time.Second
 // scan re-probes each harness whose fingerprint changed or whose sign-in has expired.
 func (m *Monitor) scan() {
 	now := m.env.Now()
-	for _, e := range m.entries {
+	for _, e := range m.all() {
 		print := m.fingerprint(e)
 		m.mu.Lock()
 		if m.prints[e.ID] != print {
@@ -428,6 +512,9 @@ func (m *Monitor) fingerprint(e Entry) string {
 	if e.ACPAdapter != "" {
 		path := m.env.adapterPath(e.ACPAdapter)
 		b.WriteString(e.ACPAdapter + "=" + path + statPrint(path) + ";")
+	}
+	if c := e.Contribution; c != nil {
+		b.WriteString("adapter=" + c.Adapter + statPrint(c.Adapter) + ";")
 	}
 	if e.Profile != nil {
 		b.WriteString("profile=" + m.env.profileHome(e) + ";")

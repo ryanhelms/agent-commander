@@ -49,7 +49,8 @@ func TestContributionRoutesServeOnlyTheOwner(t *testing.T) {
 
 func TestContributionsFilledFromInstalledPlugins(t *testing.T) {
 	f := newFixture(t)
-	if s := decodeSnapshot(t, f.call(http.MethodGet, "/v1/plugins/contributions", "", nil, http.StatusOK, "")); len(s.Contributions) != 0 || s.Revision != 0 {
+	// The Harnesses system plugin declaring harnesses.entries is revision 1.
+	if s := decodeSnapshot(t, f.call(http.MethodGet, "/v1/plugins/contributions", "", nil, http.StatusOK, "")); len(s.Contributions) != 0 || s.Revision != 1 {
 		t.Fatalf("nothing installed: %+v", s)
 	}
 	dir := t.TempDir()
@@ -72,7 +73,7 @@ func TestContributionsFilledFromInstalledPlugins(t *testing.T) {
 		t.Fatalf("the snapshot does not match its contract schema: %v", err)
 	}
 	s := decodeSnapshot(t, w.Body.Bytes())
-	if len(s.Contributions) != 2 || s.Revision != 1 {
+	if len(s.Contributions) != 2 || s.Revision != 2 {
 		t.Fatalf("snapshot %s", w.Body.Bytes())
 	}
 	for i, id := range []string{"acme.mqtt.list_topics", "acme.mqtt.read_messages"} {
@@ -127,7 +128,7 @@ func TestContributionStreamSeesAddAndRemove(t *testing.T) {
 		return pluginapi.ContributionSnapshot{}
 	}
 
-	if first := next(); first.Revision != 0 || len(first.Contributions) != 0 {
+	if first := next(); first.Revision != 1 || len(first.Contributions) != 0 {
 		t.Fatalf("first frame %+v", first)
 	}
 	owner := contributions.Owner{ID: "acme.dusk", Version: "1.0.0"}
@@ -136,7 +137,7 @@ func TestContributionStreamSeesAddAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	added := next()
-	if added.Revision != 1 || len(added.Contributions) != 1 {
+	if added.Revision != 2 || len(added.Contributions) != 1 {
 		t.Fatalf("after add %+v", added)
 	}
 	if c := added.Contributions[0]; c.Point != "themes" || c.Owner != owner.ID || c.OwnerVersion != owner.Version || string(c.Value) != string(theme) {
@@ -145,7 +146,7 @@ func TestContributionStreamSeesAddAndRemove(t *testing.T) {
 	if _, removed := routes.contributions.Remove(owner.ID); !removed {
 		t.Fatal("remove found nothing")
 	}
-	if gone := next(); gone.Revision != 2 || len(gone.Contributions) != 0 {
+	if gone := next(); gone.Revision != 3 || len(gone.Contributions) != 0 {
 		t.Fatalf("after remove %+v", gone)
 	}
 }

@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "id": "example.pages",
+  "version": "1.0.0",
+  "api": "1",
+  "name": "Page example",
+  "description": "A dependency-free declarative page: a header with an action, figures, a live list and an inspector.",
+  "runtime": { "command": ["node", "server.mjs"] },
+  "capabilities": { "ui": ["page"] },
+  "contributes": {
+    "pages": [
+      {
+        "id": "example.pages.feed",
+        "title": "Feed",
+        "kind": "declarative",
+        "sources": ["example.pages.figures", "example.pages.entries", "example.pages.selected"]
+      }
+    ],
+    "nav.places": [
+      { "id": "example.pages.place", "title": "Feed", "mark": { "symbol": "list.bullet.rectangle" }, "page": "example.pages.feed" }
+    ]
+  }
+}

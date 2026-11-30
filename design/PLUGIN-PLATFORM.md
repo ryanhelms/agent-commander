@@ -223,6 +223,39 @@ agentctl plugin install ./my-plugin                  # local folder, as today
 
 `internal/catalog` already stages, verifies an ed25519 publisher proof, pins, activates and rolls back ACP adapters. It is a reuse candidate, not a drop-in: it is tied to the ACP registry snapshot and its ACP probe, and the operator supplies the publisher key by hand. For plugins the key comes from the index entry or the release, and is pinned on first install. The implementation plan decides how much is shared. An update that adds a capability asks for consent again.
 
+### Release layout
+
+A plugin release carries these assets. Item 3.12's template produces them.
+
+| Asset | Content |
+| --- | --- |
+| `plugin-release.json` | The signed statement, described below |
+| `plugin-release.json.sig` | The Ed25519 signature over the exact bytes of `plugin-release.json`: 64 raw bytes, or their base64 text |
+| `publisher.pem` | The publisher's Ed25519 public key as a PEM `PUBLIC KEY` block (PKIX) |
+| One archive per platform | `.tar.gz`, `.tgz` or `.zip`, with `plugin.json` at the archive root and no wrapper folder |
+
+```json
+{
+  "schema": 1,
+  "repository": "acme/commander-jira",
+  "tag": "v1.2.0",
+  "id": "acme.jira",
+  "version": "1.2.0",
+  "assets": [
+    { "platform": "darwin-arm64", "name": "acme-jira-1.2.0-darwin-arm64.tar.gz", "sha256": "<64 lowercase hex>", "size": 123456 },
+    { "platform": "any", "name": "acme-jira-1.2.0.tar.gz", "sha256": "<64 lowercase hex>", "size": 7890 }
+  ]
+}
+```
+
+- `repository` and `tag` must name the release that carries the statement, and `id` and `version` the manifest in the archive.
+- `platform` is `darwin-arm64`, `darwin-amd64`, `linux-arm64`, `linux-amd64` or `any`. The host takes its own platform first, then `any`.
+- Each archive is at most 256 MiB and unpacks to at most 1 GiB, 10,000 entries and 200 times its own size, counting a small archive as 1 MiB. Archives hold only regular files and folders: links, absolute paths and `..` are refused. Only the owner executable bit is kept.
+- The key fingerprint is `sha256:` and the hex SHA-256 of the key's DER bytes.
+- Asset names match `^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$` (no spaces, `/` or glob characters) and differ from the three fixed names. Each statement `size` equals the GitHub asset's size exactly.
+- Tags match `^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`, so `release/1.0` or a tag starting with `-` is refused. A repository name may not start with `.`.
+- A Node plugin leaves out `node_modules/.bin` and any other symlinks.
+
 ## Lifecycle
 
 Each plugin moves through installed, consented, enabled, running, degraded, disabled and removed. The registry holds a versioned snapshot. Enabling adds contributions and publishes a change; the nav place appears at once. A running worker keeps the tool versions it started with. Disabling withdraws contributions, stops the process and keeps the plugin's data.

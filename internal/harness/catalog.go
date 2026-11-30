@@ -41,6 +41,9 @@ type Entry struct {
 	Profile         *Profile `json:"profile,omitempty"`
 	ACPAdapter      string   `json:"acp_adapter,omitempty"`
 	Models          []string `json:"models,omitempty"`
+	// Contribution is set on an entry a third-party plugin contributes. It is
+	// never read from the catalog file.
+	Contribution *Contribution `json:"-"`
 }
 
 // Probe describes a status command and how to read its result.

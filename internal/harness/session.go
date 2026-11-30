@@ -63,6 +63,10 @@ func (m *Monitor) Login(ctx context.Context, id string) (Attachment, error) {
 	if !ok {
 		return Attachment{}, ErrUnknown
 	}
+	// A plugin's harness never runs a command Commander did not ship.
+	if e.Contribution != nil {
+		return Attachment{}, ErrNoCommand
+	}
 	status, err := m.Check(ctx, id)
 	if err != nil {
 		return Attachment{}, err
@@ -78,6 +82,10 @@ func (m *Monitor) Install(ctx context.Context, id string) (Attachment, error) {
 	e, ok := m.entry(id)
 	if !ok {
 		return Attachment{}, ErrUnknown
+	}
+	// A plugin's harness never runs a command Commander did not ship.
+	if e.Contribution != nil {
+		return Attachment{}, ErrNoCommand
 	}
 	install := installAction(m.env, e)
 	if !install.Available {

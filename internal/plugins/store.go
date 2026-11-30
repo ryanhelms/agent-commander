@@ -55,6 +55,14 @@ type Record struct {
 	// contributes nothing and runs no process. A record written before this
 	// field existed is enabled.
 	Disabled bool `json:"disabled,omitempty"`
+	// Source is the GitHub release this version came from, with the pinned
+	// publisher key. A version installed from a local folder has none.
+	Source *ReleaseSource `json:"source,omitempty"`
+	// Consent is what the person consented to for this version.
+	Consent *Consent `json:"consent,omitempty"`
+	// Previous is the version this one replaced, kept for rollback. Its own
+	// Previous is always empty.
+	Previous *Record `json:"previous,omitempty"`
 }
 
 // ToolRecord freezes a contributed tool's schema as the plugin reported it.

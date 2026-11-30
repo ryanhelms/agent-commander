@@ -34,6 +34,10 @@ func Schema(name string) (*jsonschema.Resolved, error) {
 	return once.(func() (*jsonschema.Resolved, error))()
 }
 
+// SchemaSource returns the named contract schema's file as written, such as
+// the self-contained schema a system plugin declares for its extension point.
+func SchemaSource(name string) ([]byte, error) { return schemas.ReadFile(name + ".schema.json") }
+
 func parseSchema(file string) (*jsonschema.Schema, error) {
 	raw, err := schemas.ReadFile(file)
 	if err != nil {

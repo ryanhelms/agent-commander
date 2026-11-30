@@ -732,3 +732,38 @@ type PageView struct {
 	Tree     PageTree     `json:"tree"`
 	Version  string       `json:"version"`
 }
+
+// HarnessEntry: One entry of contributes["harnesses.entries"], the extension point the Harnesses system plugin declares. A third-party entry adds a harness that runs through an ACP adapter shipped in the plugin's package. The schema is self-contained because the registry compiles a point's schema on its own.
+type HarnessEntry struct {
+	Accent   string            `json:"accent,omitempty"`
+	Acp      HarnessEntryAcp   `json:"acp"`
+	Binaries []string          `json:"binaries,omitempty"`
+	Group    HarnessEntryGroup `json:"group,omitempty"`
+	ID       string            `json:"id"`
+	Kind     HarnessEntryKind  `json:"kind,omitempty"`
+	Models   []string          `json:"models,omitempty"`
+	Name     string            `json:"name"`
+	Vendor   string            `json:"vendor,omitempty"`
+	Website  string            `json:"website,omitempty"`
+}
+
+type HarnessEntryAcp struct {
+	Args    []string `json:"args,omitempty"`
+	Command string   `json:"command"`
+}
+
+type HarnessEntryGroup string
+
+const (
+	HarnessEntryGroupVendor     HarnessEntryGroup = "vendor"
+	HarnessEntryGroupOpenSource HarnessEntryGroup = "open_source"
+	HarnessEntryGroupIde        HarnessEntryGroup = "ide"
+	HarnessEntryGroupRunner     HarnessEntryGroup = "runner"
+)
+
+type HarnessEntryKind string
+
+const (
+	HarnessEntryKindAgent  HarnessEntryKind = "agent"
+	HarnessEntryKindRunner HarnessEntryKind = "runner"
+)

@@ -35,6 +35,17 @@ To make your own appearance plugin, start from a copy of the folder:
 - **Theme.** `contributes.themes` lists each theme's `id`, `title` and `file`. The file holds every role in [theme-tokens.schema.json](../../plugin-api/theme-tokens.schema.json), up to 32 KiB. A color is `#RRGGBB`, a color role of the same theme, or either with `@opacity`. Keep each ink at 4.5:1 or more on every fill it is drawn on.
 - **Layout.** `contributes.layouts` names a host `template` (`grouped-sidebar`, `mode-rail` or `needs-you-first`) and a `density` (`comfortable` or `compact`). Declarative templates (`template_file`) are not supported yet.
 
+## Try the page example
+
+[pages](pages) contributes a Feed place and its declarative page. Commander draws its page from a tree the plugin renders: a header with an Add entry action, figures, a live list that gains an entry every five seconds while the page is open, and an inspector for the selected entry. It is plain Node with no dependencies.
+
+```sh
+agentctl plugin conformance --press examples/plugins/pages
+agentctl plugin install examples/plugins/pages
+```
+
+The [conformance suite](../../plugin-api/README.md#conformance-suite) checks a plugin against the contract. Run it on your own plugin folder before you install or release it.
+
 ## Write your own tools
 
 1. Write an MCP server that lists your tools with JSON Schema inputs (`"type": "object"`, no remote `$ref`) and answers `tools/call`. An official SDK handles the protocol, or copy the hand-written loop in [hello/server.mjs](hello/server.mjs).

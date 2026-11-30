@@ -27,6 +27,9 @@ func TestMain(m *testing.M) {
 	case "pages":
 		pluginfixture.ServePages()
 		return
+	case "conformance":
+		pluginfixture.ServeConformance()
+		return
 	}
 	os.Exit(m.Run())
 }

@@ -153,6 +153,9 @@ func (l *Local) CheckClient(client string) error {
 		}
 		return nil
 	}
+	if h, err := l.pluginHarness(client); h != nil || err != nil {
+		return err
+	}
 	if h := servingHarness(client); h != nil {
 		return h.check(client)
 	}
@@ -234,8 +237,9 @@ func (l *Local) prepareLaunch(w service.LaunchSpec) (job, error) {
 
 // planLaunch resolves a launch in the order the launch chain always used: a
 // harness that claims it outright (a legacy Claude reattach, an SSH host),
-// then a built-in adapter, then a registered ACP profile, then the managed
-// harness for the client, and last the old runner choice, which refuses.
+// then a built-in adapter, then a registered ACP profile, then a harness a
+// plugin contributes, then the managed harness for the client, and last the
+// old runner choice, which refuses.
 func (l *Local) planLaunch(w service.LaunchSpec) (harnessLaunch, error) {
 	if h := claimingHarness(w); h != nil {
 		return h.prepare(l, w)
@@ -258,6 +262,12 @@ func (l *Local) planLaunch(w service.LaunchSpec) (harnessLaunch, error) {
 		profile.Command = executable
 		return harnessLaunch{executable: executable, useACP: true, unfocused: true, harness: id,
 			registered: &profile, registeredEnv: profile.Env}, nil
+	}
+	if h, err := l.pluginHarness(w.Client); h != nil || err != nil {
+		if err != nil {
+			return harnessLaunch{}, err
+		}
+		return h.prepare(l, w)
 	}
 	if h := servingHarness(w.Client); h != nil {
 		return h.prepare(l, w)
@@ -336,6 +346,12 @@ func (l *Local) CheckCodingClient(client string) error {
 	}
 	if registered {
 		return fmt.Errorf("coding is unavailable in the registered ACP profile %q", id)
+	}
+	if h, err := l.pluginHarness(client); h != nil || err != nil {
+		if err != nil {
+			return err
+		}
+		return h.checkCoding(client)
 	}
 	if h := servingHarness(client); h != nil && h.checkCoding != nil {
 		return h.checkCoding(client)

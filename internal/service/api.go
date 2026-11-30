@@ -135,8 +135,9 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	}
 	mux := newRouteMux()
 	mux.handle("GET /v1/catalog/notices/events", ownerOnly, s.streamCatalogNotices)
-	(&harnessRoutes{stateDir: stateDir, launcher: launcher}).register(mux)
-	newPluginRoutes(stateDir, binding, s.syncTools).register(mux)
+	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools)
+	(&harnessRoutes{stateDir: stateDir, launcher: launcher, contributions: pluginRoutes.contributions}).register(mux)
+	pluginRoutes.register(mux)
 	mux.handle("GET /v1/network/coordinator", workerOnly(WorkerCoordinator), s.handleJSON(s.networkCoordinator))
 	mux.handle("GET /v1/network/workspace-handoffs/{handoff}", ownerOnly, s.handle(s.getWorkspaceHandoff))
 	mux.handle("POST /v1/network/workspace-handoffs/{handoff}", ownerOnly, s.bindingTools(s.handle(s.postWorkspaceHandoff)))

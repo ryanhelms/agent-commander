@@ -112,6 +112,32 @@ Every node has a `kind`. Data comes inline in `data`, or from the source named b
 
 Data `title`, `detail` and `tone` update a header or callout while it is shown.
 
+## Conformance suite
+
+Run a plugin folder through the suite before you release it:
+
+```bash
+agentctl plugin conformance path/to/plugin
+agentctl plugin conformance --press path/to/plugin
+```
+
+The suite copies the folder as install does and runs the copy, with a scratch data folder and the environment the host gives a plugin. It installs nothing. Each check starts a fresh process and drives it with the host's own MCP client and page rules ([`conformance.go`](../internal/plugins/conformance.go)). It prints a line per check on stderr and a JSON report on stdout, and exits 1 when any check fails. An SDK's CI runs it against its example plugin and checks the exit code.
+
+| Check | Passes when |
+| --- | --- |
+| `handshake` | The manifest and its files pass install's checks, and the folder copies as install copies it. Install's probe connects and finds every contributed tool with an object input schema. The plugin answers `ping`. The host's client sends `server/discover` first, so answer an unknown request with `-32601`. |
+| `version` | Offered the host's MCP version, or the earlier `2025-06-18`, the plugin answers with a version the host accepts. If `initialize` advertises `experimental.agentcommander.api`, it is `"1"`. |
+| `deadlines` | `tools/list`, every page render and every pressed command answer within five seconds. |
+| `cancellation` | The plugin still answers `ping` after `notifications/cancelled` for a request it was just sent. It exits on its own within two seconds of its stdin closing. |
+| `limits` | Each render result is within 256 KiB and 256 nodes and matches the vocabulary. The host drops none of the `page/data` updates sent while each page is open (64 KiB, 10 a second, bursts of 20). Each pressed command's result is a JSON object of at most 16 KiB. |
+| `capabilities` | The host refuses nothing the plugin sends: no unknown `agentcommander/*` method, no method whose capability the manifest leaves out, no notification sent as a request, and no update to a source no page declares. |
+
+- A failed `handshake` skips the other checks. A plugin with no runtime passes `handshake` on its manifest alone and skips the rest.
+- The suite opens each runtime page, watches its data for a second, then closes it.
+- `--press` also sends each page header action and button control with the args its tree gives. A press can change the plugin's state, so it is off by default. Commands that need a row, item or form value are never pressed.
+- The report has `plugin`, `version`, `passed`, and per check `name`, `status` (`pass`, `fail` or `skip`), `problems` and `notes`. On a failure, `stderr` holds the end of the plugin's stderr.
+- [`examples/plugins/pages`](../examples/plugins/pages) passes every check with `--press`.
+
 ## Not here yet
 
 | Part | Plan item |

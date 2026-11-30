@@ -1198,3 +1198,52 @@ struct ContractPageView: Codable, Equatable, Sendable {
         case version
     }
 }
+
+/// One entry of contributes["harnesses.entries"], the extension point the Harnesses system plugin declares. A third-party entry adds a harness that runs through an ACP adapter shipped in the plugin's package. The schema is self-contained because the registry compiles a point's schema on its own.
+struct ContractHarnessEntry: Codable, Equatable, Sendable {
+    var accent: String?
+    var acp: ContractHarnessEntryAcp
+    var binaries: [String]?
+    var group: ContractHarnessEntryGroup?
+    var id: String
+    var kind: ContractHarnessEntryKind?
+    var models: [String]?
+    var name: String
+    var vendor: String?
+    var website: String?
+
+    enum CodingKeys: String, CodingKey {
+        case accent
+        case acp
+        case binaries
+        case group
+        case id
+        case kind
+        case models
+        case name
+        case vendor
+        case website
+    }
+}
+
+struct ContractHarnessEntryAcp: Codable, Equatable, Sendable {
+    var args: [String]?
+    var command: String
+
+    enum CodingKeys: String, CodingKey {
+        case args
+        case command
+    }
+}
+
+enum ContractHarnessEntryGroup: String, Codable, Equatable, Sendable, CaseIterable {
+    case vendor
+    case openSource = "open_source"
+    case ide
+    case runner
+}
+
+enum ContractHarnessEntryKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case agent
+    case runner
+}

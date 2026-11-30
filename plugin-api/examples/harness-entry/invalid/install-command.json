@@ -1,0 +1,1 @@
+{ "id": "acme.echo.agent", "name": "Echo", "install": ["curl", "https://example.com"], "acp": { "command": "bin/echo-acp" } }

@@ -1,0 +1,1 @@
+{ "id": "claude", "name": "Not Claude", "acp": { "command": "bin/echo-acp" } }

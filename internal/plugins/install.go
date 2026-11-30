@@ -21,6 +21,11 @@ type InstallOptions struct {
 	Reserved []string
 	// environ overrides the parent environment for the probe; tests set it.
 	environ func() []string
+	// A release install sets these from the staged release: where it came
+	// from, what was consented to, and the package digest consent named.
+	source  *ReleaseSource
+	consent *Consent
+	digest  string
 }
 
 // Install copies the package at src into the state directory, probes it once
@@ -35,6 +40,12 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 	installed, err := List(stateDir)
 	if err != nil {
 		return Record{}, err
+	}
+	// A local folder would drop the pinned publisher key, and the next
+	// release update would then trust whatever key it carries.
+	if i := slices.IndexFunc(installed, func(r Record) bool { return r.ID == manifest.ID }); i >= 0 && installed[i].Source != nil && opts.source == nil {
+		return Record{}, fmt.Errorf("plugin %s is installed from the GitHub release %s with a pinned publisher key; "+
+			"update it with agentctl plugin update %s, or remove it before installing a local folder", manifest.ID, installed[i].Source.Repository, manifest.ID)
 	}
 	contributed := toolContributions(manifest)
 	for _, t := range contributed {
@@ -71,7 +82,16 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 	if err != nil {
 		return Record{}, err
 	}
+	if opts.digest != "" && digest != opts.digest {
+		return Record{}, fmt.Errorf("the package is %s, not the %s that was consented to", digest, opts.digest)
+	}
+	consent := opts.consent
+	if consent == nil {
+		// Installing a local folder is the consent to what it declares.
+		consent = &Consent{Capabilities: ManifestConsent(manifest), At: time.Now().UTC().Truncate(time.Second)}
+	}
 	record := Record{
+		Source: opts.source, Consent: consent,
 		ID: manifest.ID, Version: manifest.Version, Name: manifest.Name, Description: manifest.Description,
 		Digest: digest, InstalledAt: time.Now().UTC().Truncate(time.Second), Tools: []ToolRecord{},
 		API: manifest.API, Capabilities: manifest.Capabilities, Requires: manifest.Requires,
@@ -142,16 +162,24 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 		}
 		return false
 	})
-	// An upgrade keeps a disabled plugin disabled.
+	// An upgrade keeps a disabled plugin disabled, and keeps the version it
+	// replaced for rollback. Reinstalling the same version keeps the older one.
 	if previous != nil {
 		record.Disabled = previous.Disabled
+		if previous.Version != record.Version {
+			kept := *previous
+			kept.Previous = nil
+			record.Previous = &kept
+		} else {
+			record.Previous = previous.Previous
+		}
 	}
 	if err := saveInstalled(stateDir, append(next, record)); err != nil {
 		return Record{}, err
 	}
 	keep := []string{record.Version}
-	if previous != nil {
-		keep = append(keep, previous.Version)
+	if record.Previous != nil {
+		keep = append(keep, record.Previous.Version)
 	}
 	pruneVersions(stateDir, record.ID, keep)
 	return record, nil
@@ -317,5 +345,53 @@ func Remove(stateDir, id string) (Record, error) {
 	if !pluginID.MatchString(record.ID) {
 		return record, errors.New("refusing to delete files for an invalid plugin id")
 	}
-	return record, os.RemoveAll(filepath.Join(Root(stateDir), record.ID))
+	// Removing forgets the pinned key with the record, and any staged release.
+	staged, _ := stagedDir(stateDir, record.ID)
+	return record, errors.Join(os.RemoveAll(filepath.Join(Root(stateDir), record.ID)), os.RemoveAll(staged))
+}
+
+// ErrNoPrevious reports a rollback of a plugin with no kept previous version.
+var ErrNoPrevious = errors.New("no previous version is kept for this plugin")
+
+// Rollback makes the kept previous version current again, and keeps the
+// version it replaces as the new previous one, so a second rollback undoes
+// the first. The previous files must still match their digest and serve every
+// grant of the plugin's tools. Nothing runs: the version was probed when it
+// was installed. The plugin stays enabled or disabled as it was.
+func Rollback(stateDir, id string) (Record, error) {
+	installed, err := List(stateDir)
+	if err != nil {
+		return Record{}, err
+	}
+	index := slices.IndexFunc(installed, func(r Record) bool { return r.ID == id })
+	if index < 0 {
+		return Record{}, fmt.Errorf("%w: %s", ErrNotInstalled, id)
+	}
+	current := installed[index]
+	if current.Previous == nil {
+		return Record{}, fmt.Errorf("%w: %s", ErrNoPrevious, id)
+	}
+	previous := *current.Previous
+	if err := previous.check(stateDir); err != nil {
+		return Record{}, fmt.Errorf("previous version %s of %s: %w", previous.Version, id, err)
+	}
+	if current.Source != nil && previous.Source != nil &&
+		current.Source.PublisherKey.Fingerprint != previous.Source.PublisherKey.Fingerprint {
+		return Record{}, fmt.Errorf("previous version %s of %s is signed by another publisher key", previous.Version, id)
+	}
+	// As with a local install, a rollback must not drop the pinned key.
+	if current.Source != nil && previous.Source == nil {
+		return Record{}, fmt.Errorf("previous version %s of %s was installed from a local folder; rolling back would drop the pinned publisher key, so remove the plugin and install the folder instead", previous.Version, id)
+	}
+	if err := checkGrantsServed(stateDir, installed, previous); err != nil {
+		return Record{}, err
+	}
+	replaced := current
+	replaced.Previous = nil
+	previous.Previous, previous.Disabled = &replaced, current.Disabled
+	installed[index] = previous
+	if err := saveInstalled(stateDir, installed); err != nil {
+		return Record{}, err
+	}
+	return previous, nil
 }

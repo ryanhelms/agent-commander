@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -32,12 +33,17 @@ type pluginRoutes struct {
 	contributions *contributions.Registry
 	contributedMu sync.Mutex
 	contributed   map[string]bool
+	// github runs gh for release installs; the zero value finds gh on PATH.
+	github plugins.GitHub
 }
 
 func newPluginRoutes(stateDir string, binding *toolBinding, sync func()) *pluginRoutes {
 	p := &pluginRoutes{
 		stateDir: stateDir, binding: binding, sync: sync,
 		contributions: contributions.New(), contributed: map[string]bool{},
+	}
+	if err := registerHarnessesPlugin(p.contributions); err != nil {
+		log.Printf("the Harnesses system plugin did not register: %v", err)
 	}
 	current, _ := binding.state()
 	p.syncContributions(current)
@@ -70,6 +76,7 @@ func (p *pluginRoutes) register(mux *routeMux) {
 	mux.handle("GET /v1/plugins/contributions", ownerOnly, p.reportErrors(p.listContributions))
 	mux.handle("GET /v1/plugins/contributions/events", ownerOnly, p.reportErrors(p.streamContributions))
 	p.registerPages(mux)
+	p.registerReleases(mux)
 }
 
 func (p *pluginRoutes) reportErrors(next func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
@@ -116,6 +123,13 @@ type PluginView struct {
 	// written: it binds this version, or it has withdrawn a disabled plugin.
 	Loaded bool         `json:"loaded"`
 	Tools  []PluginTool `json:"tools"`
+	// Source is the GitHub release and pinned publisher key of a version
+	// installed from a release; a local folder install has none.
+	Source *plugins.ReleaseSource `json:"source,omitempty"`
+	// Consented lists what the person consented to for this version.
+	Consented []plugins.ConsentItem `json:"consented_capabilities"`
+	// PreviousVersion is the version a rollback returns to, if one is kept.
+	PreviousVersion string `json:"previous_version,omitempty"`
 }
 
 // PluginList is the body of GET /v1/plugins and of every grant change.
@@ -154,6 +168,7 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 	for _, g := range grants {
 		byTool[g.Tool] = append(byTool[g.Tool], g)
 	}
+	_, harnessProblems := plugins.HarnessEntries(p.contributions.Snapshot())
 	pluginsDiffer := false
 	list := PluginList{Plugins: make([]PluginView, 0, len(records))}
 	if loadErr != nil {
@@ -164,7 +179,10 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 			ID: r.ID, Version: r.Version, Name: r.Name, Description: r.Description,
 			InstalledAt: r.InstalledAt.UTC().Format("2006-01-02T15:04:05Z"), Digest: r.Digest,
 			SettingsSchema: r.SettingsSchema, Loaded: (loaded[r.ID] == r.Version+"\x00"+r.Digest) != r.Disabled,
-			Tools: make([]PluginTool, 0, len(r.Tools)),
+			Tools: make([]PluginTool, 0, len(r.Tools)), Source: r.Source, Consented: r.Consented(),
+		}
+		if r.Previous != nil {
+			view.PreviousVersion = r.Previous.Version
 		}
 		if err := r.Verify(p.stateDir); err != nil {
 			view.Problem = "plugin " + r.ID + " " + r.Version + " refused: " + err.Error()
@@ -176,6 +194,7 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 					refused = append(refused, problem.String())
 				}
 			}
+			refused = append(refused, harnessProblems[r.ID]...)
 			if len(refused) > 0 {
 				view.Problem = "plugin " + r.ID + " " + r.Version + " contributions refused: " + strings.Join(refused, "; ")
 			}
