@@ -108,8 +108,8 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 	}
 
 	// An upgrade must still serve every existing grant of the plugin's tools:
-	// the service refuses to start on a grant it can't bind. Nothing is
-	// changed until the check passes.
+	// the service can't load grants it can't bind. Nothing is changed until
+	// the check passes.
 	if err := checkGrantsServed(stateDir, installed, record); err != nil {
 		return Record{}, err
 	}
@@ -139,10 +139,27 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 	if err := saveInstalled(stateDir, append(next, record)); err != nil {
 		return Record{}, err
 	}
-	if previous != nil && previous.Version != record.Version {
-		_ = os.RemoveAll(previous.Dir(stateDir))
+	keep := []string{record.Version}
+	if previous != nil {
+		keep = append(keep, previous.Version)
 	}
+	pruneVersions(stateDir, record.ID, keep)
 	return record, nil
+}
+
+// pruneVersions deletes every version directory of a plugin except keep. An
+// upgrade keeps the previous version, so a worker that started with it can
+// still restart its process after the service binds the new one.
+func pruneVersions(stateDir, id string, keep []string) {
+	entries, err := os.ReadDir(filepath.Join(Root(stateDir), id))
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && !reservedVersion(entry.Name()) && !slices.Contains(keep, entry.Name()) {
+			_ = os.RemoveAll(filepath.Join(Root(stateDir), id, entry.Name()))
+		}
+	}
 }
 
 // checkGrantsServed refuses an install that would leave a grant the new
@@ -194,7 +211,7 @@ func checkGrantsServed(stateDir string, installed []Record, next Record) error {
 		return nil
 	}
 	slices.Sort(problems)
-	return fmt.Errorf("installing %s %s would leave grants it can't serve, and the service would not start:\n  %s\n"+
+	return fmt.Errorf("installing %s %s would leave grants it can't serve, and the service could not load its grants:\n  %s\n"+
 		"Revoke these grants (agentctl plugin revoke <tool> --project <path>), install, then grant the new versions",
 		next.ID, next.Version, strings.Join(problems, "\n  "))
 }

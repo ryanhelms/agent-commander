@@ -42,18 +42,25 @@ func changed(v any) outcome { return outcome{body: v, code: 200, mutated: true} 
 
 type endpoint func(*http.Request, string) (outcome, error)
 
+// New binds the given tools for the life of the service. Grants bind live.
 func New(stateDir string, launcher Launcher, tools ...toolregistry.Tool) (http.Handler, error) {
-	registry, err := toolregistry.Load(stateDir, tools...)
+	return NewWithTools(stateDir, launcher, ToolSource{Compiled: tools})
+}
+
+// NewWithTools binds scoped tools from source. With a plugin host, installs,
+// upgrades and removals bind while the service runs, until the host closes.
+func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.Handler, error) {
+	binding, err := newToolBinding(stateDir, source)
 	if err != nil {
 		return nil, err
 	}
-	return NewWithToolRegistry(stateDir, launcher, registry)
-}
-
-func NewWithToolRegistry(stateDir string, launcher Launcher, registry *toolregistry.Registry) (http.Handler, error) {
-	s := &service{launcher: launcher, tools: registry, consoleInstance: randomID("console-"), frontendRounds: make(map[string][]*frontendRound)}
+	s := &service{launcher: launcher, tools: binding, consoleInstance: randomID("console-"), frontendRounds: make(map[string][]*frontendRound)}
 	if err := s.load(stateDir); err != nil {
 		return nil, err
+	}
+	// Coordinators that outlived a service restart keep the tools bound now.
+	for coordinator := range s.activeCoordinators() {
+		binding.pin(coordinator)
 	}
 	if err := s.details.open(stateDir); err != nil {
 		return nil, fmt.Errorf("read transcript settings: %w", err)
@@ -129,10 +136,10 @@ func NewWithToolRegistry(stateDir string, launcher Launcher, registry *toolregis
 	mux := newRouteMux()
 	mux.HandleFunc("GET /v1/catalog/notices/events", s.streamCatalogNotices)
 	(&harnessRoutes{stateDir: stateDir, launcher: launcher}).register(mux)
-	newPluginRoutes(stateDir).register(mux)
+	newPluginRoutes(stateDir, binding, s.syncTools).register(mux)
 	mux.HandleFunc("GET /v1/network/coordinator", s.handleJSON(s.networkCoordinator))
 	mux.HandleFunc("GET /v1/network/workspace-handoffs/{handoff}", s.handle(s.getWorkspaceHandoff))
-	mux.HandleFunc("POST /v1/network/workspace-handoffs/{handoff}", s.handle(s.postWorkspaceHandoff))
+	mux.HandleFunc("POST /v1/network/workspace-handoffs/{handoff}", s.bindingTools(s.handle(s.postWorkspaceHandoff)))
 	mux.HandleFunc("GET /v1/runs/{run}/workers/{worker}/tools", s.listScopedTools)
 	mux.HandleFunc("POST /v1/runs/{run}/workers/{worker}/tools/calls", s.callScopedTool)
 	mux.HandleFunc("GET /v1/ag-ui/events", s.streamConsole)
@@ -200,7 +207,14 @@ func NewWithToolRegistry(stateDir string, launcher Launcher, registry *toolregis
 		"POST /v1/settings/transcript":                                               s.setTranscriptSettings,
 		"POST /v1/workers/{worker}/stop":                                             s.stopWorker,
 	} {
-		mux.HandleFunc(pattern, s.handle(op))
+		handler := s.handle(op)
+		if pattern == "POST /v1/runs" {
+			handler = s.bindingTools(handler)
+		}
+		mux.HandleFunc(pattern, handler)
+	}
+	if source.Plugins != nil {
+		go s.watchTools(source.Plugins.Done())
 	}
 	return mux, nil
 }

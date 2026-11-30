@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,51 +22,147 @@ const (
 
 const maxResultBytes = 1 << 20
 
-// Host owns the supervised processes of every installed plugin for one service.
+// Host owns the supervised processes of installed plugins for one service.
+// It reads installed.json as often as the service asks, and each read shares
+// the process of every plugin version an earlier read already started.
 type Host struct {
-	stateDir    string
-	tools       []toolregistry.Tool
-	supervisors []*supervisor
-	// Problems lists plugins that are installed but refused, such as one whose
+	stateDir string
+
+	mu          sync.Mutex
+	supervisors map[string]*supervisor // by plugin ID, version and digest
+	closed      bool
+	done        chan struct{}
+
+	first *Set
+	// Problems lists the plugins the first read refused, such as one whose
 	// files changed since install. Their tools stay registered so existing
 	// grants still load, and every call reports them unavailable.
 	Problems  []error
 	closeOnce sync.Once
 }
 
-// Load reads installed.json and prepares a registry tool for every
+// Set is the installed plugins as one read of installed.json found them, with
+// a registry tool for every contributed tool.
+type Set struct {
+	Records []Record
+	Tools   []toolregistry.Tool
+	// Problems lists the plugins this read refused.
+	Problems []error
+	refused  map[string]error
+	uses     map[string]bool // supervisor keys the tools call
+}
+
+// Refused reports whether this read refused the plugin with this ID.
+func (s *Set) Refused(id string) bool { return s != nil && s.refused[id] != nil }
+
+// NewHost returns a host that has read nothing yet.
+func NewHost(stateDir string) *Host {
+	return &Host{stateDir: stateDir, supervisors: map[string]*supervisor{}, done: make(chan struct{})}
+}
+
+// Load reads installed.json once and prepares a registry tool for every
 // contributed tool. Processes start only when a granted tool is bound.
 func Load(stateDir string) (*Host, error) {
+	host := NewHost(stateDir)
+	set, err := host.Read()
+	if err != nil {
+		return nil, err
+	}
+	host.first, host.Problems = set, set.Problems
+	return host, nil
+}
+
+// Inspect reads installed.json and checks each plugin's files without
+// preparing any tools.
+func Inspect(stateDir string) (*Set, error) {
 	installed, err := List(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	host := &Host{stateDir: stateDir}
+	set := &Set{Records: installed, refused: map[string]error{}, uses: map[string]bool{}}
 	for _, record := range installed {
-		var refused error
 		if err := record.check(stateDir); err != nil {
-			refused = fmt.Errorf("plugin %s %s refused: %w", record.ID, record.Version, err)
-			host.Problems = append(host.Problems, refused)
+			refused := fmt.Errorf("plugin %s %s refused: %w", record.ID, record.Version, err)
+			set.Problems = append(set.Problems, refused)
+			set.refused[record.ID] = refused
 		}
-		record := record
+	}
+	return set, nil
+}
+
+// Read reads installed.json as it is now. A plugin version that an earlier
+// read prepared keeps its supervisor, so its process is not restarted.
+func (h *Host) Read() (*Set, error) {
+	set, err := Inspect(h.stateDir)
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, record := range set.Records {
 		if len(record.Tools) == 0 {
 			continue
 		}
-		sup := newSupervisor(record.launch(stateDir), func() error { return record.check(stateDir) })
-		host.supervisors = append(host.supervisors, sup)
+		refused := set.refused[record.ID]
+		key := record.ID + "\x00" + record.Version + "\x00" + record.Digest
+		sup := h.supervisors[key]
+		if sup == nil {
+			sup = newSupervisor(record.launch(h.stateDir), func() error { return record.check(h.stateDir) })
+			if h.closed {
+				sup.close()
+			} else {
+				h.supervisors[key] = sup
+			}
+		}
+		set.uses[key] = true
 		for _, tool := range record.Tools {
-			host.tools = append(host.tools, host.registryTool(record, tool, sup, refused))
+			set.Tools = append(set.Tools, h.registryTool(record, tool, sup, refused))
 		}
 	}
-	return host, nil
+	return set, nil
 }
 
-// Tools returns registry tools to pass to toolregistry.Load.
+// Retain stops the process of every plugin version that none of sets uses,
+// such as a version that was replaced or removed after its last worker ended.
+func (h *Host) Retain(sets ...*Set) {
+	keep := map[string]bool{}
+	for _, set := range sets {
+		if set != nil {
+			maps.Copy(keep, set.uses)
+		}
+	}
+	h.mu.Lock()
+	var stop []*supervisor
+	for key, sup := range h.supervisors {
+		if !keep[key] {
+			stop = append(stop, sup)
+			delete(h.supervisors, key)
+		}
+	}
+	h.mu.Unlock()
+	// Stopping waits for each process to exit; callers do not.
+	for _, sup := range stop {
+		go sup.close()
+	}
+}
+
+// Running counts the plugin versions whose supervisors the host keeps.
+func (h *Host) Running() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.supervisors)
+}
+
+// Done is closed when the host closes.
+func (h *Host) Done() <-chan struct{} { return h.done }
+
+// Tools returns the registry tools of the first read, to pass to
+// toolregistry.Load.
 func (h *Host) Tools() []toolregistry.Tool {
-	if h == nil {
+	if h == nil || h.first == nil {
 		return nil
 	}
-	return h.tools
+	return h.first.Tools
 }
 
 // Close stops every plugin process.
@@ -73,7 +171,13 @@ func (h *Host) Close() {
 		return
 	}
 	h.closeOnce.Do(func() {
-		for _, s := range h.supervisors {
+		h.mu.Lock()
+		h.closed = true
+		stop := slices.Collect(maps.Values(h.supervisors))
+		clear(h.supervisors)
+		h.mu.Unlock()
+		close(h.done)
+		for _, s := range stop {
 			s.close()
 		}
 	})

@@ -615,25 +615,15 @@ func serve(ctx context.Context, p localapi.Paths) error {
 	if err != nil {
 		return err
 	}
-	pluginHost, err := plugins.Load(p.State)
-	if err != nil {
-		return fmt.Errorf("read installed plugins: %w", err)
-	}
-	defer pluginHost.Close()
-	for _, problem := range pluginHost.Problems {
-		fmt.Fprintln(os.Stderr, problem)
-	}
-	registry, err := toolregistry.Load(p.State, append([]toolregistry.Tool{linear.IssueRead(p.State, nil)}, pluginHost.Tools()...)...)
-	if err != nil {
-		return serviceGrantError{err}
-	}
-	for _, id := range registry.UnavailableGrants() {
-		fmt.Fprintf(os.Stderr, "warning: scoped tool %q is unavailable in this build for one or more projects; its grants are preserved but inactive\n", id)
-	}
-	if err := registry.RegisterCompanion(provider.DevflowCompanion()); err != nil {
+	// Companions are compiled in, so the launcher's registry holds only them.
+	// The service binds scoped tools, installed plugins and grants live.
+	companions := new(toolregistry.Registry)
+	if err := companions.RegisterCompanion(provider.DevflowCompanion()); err != nil {
 		return err
 	}
-	adapter, err := provider.NewWithToolRegistry(p.State, p.Socket, binary, registry)
+	pluginHost := plugins.NewHost(p.State)
+	defer pluginHost.Close()
+	adapter, err := provider.NewWithToolRegistry(p.State, p.Socket, binary, companions)
 	if err != nil {
 		return err
 	}
@@ -642,7 +632,13 @@ func serve(ctx context.Context, p localapi.Paths) error {
 		return err
 	}
 	defer stopBroker()
-	handler, err := service.NewWithToolRegistry(p.State, adapter, registry)
+	handler, err := service.NewWithTools(p.State, adapter, service.ToolSource{
+		Compiled: []toolregistry.Tool{linear.IssueRead(p.State, nil)}, Plugins: pluginHost,
+	})
+	var grantErr service.ToolGrantError
+	if errors.As(err, &grantErr) {
+		return serviceGrantError{err}
+	}
 	if err != nil {
 		return err
 	}

@@ -8,10 +8,9 @@ A plugin gives Commander's coordinators new read tools. It is a folder with a `p
 agentctl plugin install examples/plugins/hello
 agentctl plugin grant example.hello.echo@1 --project /absolute/path/to/checkout --settings '{"greeting":"Howdy"}'
 agentctl plugin grant example.hello.project_files@1 --project /absolute/path/to/checkout
-make reload SERVICE=1
 ```
 
-Start a coordinator in that checkout and ask it to list its project extensions. It finds both tools through `commander_list_tools` and calls them with `commander_call_tool`.
+A running service applies each change at once; no restart is needed. Start a new coordinator in that checkout and ask it to list its project extensions. It finds both tools through `commander_list_tools` and calls them with `commander_call_tool`. A coordinator that was already running keeps the tools it started with.
 
 ## Write your own
 
@@ -37,7 +36,7 @@ Start a coordinator in that checkout and ask it to list its project extensions. 
 
 ## What your plugin gets
 
-- **Its own process.** Started on first use, restarted after it exits or misses a deadline, and stopped after fifteen idle minutes.
+- **Its own process.** Started on first use, restarted after it exits or misses a deadline, and stopped after fifteen idle minutes. After an upgrade, the old version's process keeps serving the coordinators that started with it, and stops when the last of them ends.
 - **A clean environment:** `PATH`, `TMPDIR`, locale, your `env_allow` variables, and `AGENT_COMMANDER_PLUGIN_ID`, `AGENT_COMMANDER_PLUGIN_VERSION`, `AGENT_COMMANDER_PLUGIN_DIR` (your installed files) and `AGENT_COMMANDER_PLUGIN_DATA` (a private writable folder, also `HOME`). It never sees Commander's token or sockets.
 - **A log.** Anything you write to stderr goes to `plugins/<id>/plugin.log` in the Commander state directory (`~/Library/Application Support/Agent Commander`, or `$AGENT_COMMANDER_HOME`). Never write logs to stdout; it carries the protocol.
 - **Pinned files.** Install records a digest of your folder. If the installed files change, Commander refuses to run the plugin until you reinstall. Keep caches and state in `AGENT_COMMANDER_PLUGIN_DATA`.

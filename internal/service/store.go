@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"agentcommander/internal/acpprocessor"
-	"agentcommander/internal/toolregistry"
 	"agentcommander/internal/worktrees"
 )
 
@@ -147,7 +146,7 @@ type service struct {
 	path                string
 	state               database
 	launcher            Launcher
-	tools               *toolregistry.Registry
+	tools               *toolBinding
 	consoleObservers    map[chan struct{}]struct{} // guarded by mu
 	operationObservers  map[chan struct{}]string
 	workspace           *workspaceProjection // owner-only workspace cache, guarded by mu
@@ -409,6 +408,9 @@ func (s *service) newWorker(r *Run, id, name, task, parent, role, client, host, 
 	token := randomID("") + randomID("")
 	s.state.Tokens[digest(token)] = w.ID
 	r.Workers = append(r.Workers, w)
+	if role == "coordinator" {
+		s.tools.pin(w.ID)
+	}
 	return w, LaunchSpec{ID: w.ID, RunID: r.ID, ParentID: parent, Name: name, Task: task, Role: role, Path: r.Path, Token: token, Client: client, Host: host, Worktree: checkout}
 }
 

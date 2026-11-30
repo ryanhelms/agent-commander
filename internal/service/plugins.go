@@ -20,40 +20,29 @@ const pluginLogTail = 16 << 10
 
 // pluginRoutes serve the owner's cockpit Plugins page. Installs, grants and
 // revokes reuse internal/plugins, so the CLI and the cockpit share one store.
-// The service reads installed plugins and grants once at startup; the routes
-// keep that snapshot so the page can say what waits for a restart.
+// The tool binding loads each change while the service runs; the routes
+// compare the files with what it bound.
 type pluginRoutes struct {
 	stateDir string
 	// mu serializes grant changes made through the API.
-	mu sync.Mutex
-	// loaded is what the running service loaded: plugin ID to version and
-	// digest, and project/tool to the grant value.
-	loadedPlugins map[string]string
-	loadedGrants  map[string]string
-	snapshotErr   error
-	// contributions holds what the installed plugins contribute.
+	mu      sync.Mutex
+	binding *toolBinding
+	// sync binds any change to the files before a response is built.
+	sync func()
+	// contributions holds what the bound plugins contribute.
 	contributions *contributions.Registry
+	contributedMu sync.Mutex
+	contributed   map[string]bool
 }
 
-func newPluginRoutes(stateDir string) *pluginRoutes {
+func newPluginRoutes(stateDir string, binding *toolBinding, sync func()) *pluginRoutes {
 	p := &pluginRoutes{
-		stateDir: stateDir, loadedPlugins: map[string]string{}, loadedGrants: map[string]string{},
-		contributions: contributions.New(),
+		stateDir: stateDir, binding: binding, sync: sync,
+		contributions: contributions.New(), contributed: map[string]bool{},
 	}
-	records, err := plugins.List(stateDir)
-	if err == nil {
-		for _, r := range records {
-			p.loadedPlugins[r.ID] = r.Version + "\x00" + r.Digest
-			registerContributions(p.contributions, stateDir, r)
-		}
-		var grants []plugins.ProjectGrant
-		if grants, err = plugins.Grants(stateDir); err == nil {
-			for _, g := range grants {
-				p.loadedGrants[grantKey(g)] = grantValue(g)
-			}
-		}
-	}
-	p.snapshotErr = err
+	current, _ := binding.state()
+	p.syncContributions(current)
+	binding.onLoad = p.syncContributions
 	return p
 }
 
@@ -98,8 +87,8 @@ type PluginGrant struct {
 	Project  string          `json:"project"`
 	Version  int             `json:"version"`
 	Settings json.RawMessage `json:"settings,omitempty"`
-	// Active is false when the running service has not loaded this grant as
-	// written or does not register the requested version.
+	// Active is true when the running service has bound this grant as
+	// written, so the next coordinator in the project can call the tool.
 	Active bool `json:"active"`
 }
 
@@ -123,7 +112,7 @@ type PluginView struct {
 	SettingsSchema json.RawMessage `json:"settings_schema,omitempty"`
 	// Problem names why the service refuses the plugin, such as a digest mismatch.
 	Problem string `json:"problem,omitempty"`
-	// Loaded is false when this version was installed after the service started.
+	// Loaded is true when the running service has bound this version.
 	Loaded bool         `json:"loaded"`
 	Tools  []PluginTool `json:"tools"`
 }
@@ -131,9 +120,12 @@ type PluginView struct {
 // PluginList is the body of GET /v1/plugins and of every grant change.
 type PluginList struct {
 	Plugins []PluginView `json:"plugins"`
-	// RestartRequired is true when installed plugins or grants differ from
-	// what the running service loaded.
+	// RestartRequired is true only when installed plugins differ from what a
+	// service without live plugin binding loaded. Grants never need a restart.
 	RestartRequired bool `json:"restart_required"`
+	// LoadError says why the files on disk are not bound, such as a file that
+	// does not parse. The service keeps the tools it bound before.
+	LoadError string `json:"load_error,omitempty"`
 }
 
 func (p *pluginRoutes) snapshot() (PluginList, error) {
@@ -145,55 +137,56 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 	if err != nil {
 		return PluginList{}, &apiError{http.StatusServiceUnavailable, "read tool grants: " + err.Error()}
 	}
+	generation, loadErr := p.binding.state()
+	loaded := map[string]string{}
+	if generation.plugins != nil {
+		for _, r := range generation.plugins.Records {
+			loaded[r.ID] = r.Version + "\x00" + r.Digest
+		}
+	}
+	bound := map[string]string{}
+	for _, g := range generation.registry.Grants() {
+		grant := plugins.ProjectGrant{Project: g.Project, Tool: g.Tool, Version: g.Version, Settings: g.Settings}
+		bound[grantKey(grant)] = grantValue(grant)
+	}
 	byTool := map[string][]plugins.ProjectGrant{}
-	seen := map[string]bool{}
-	restart := p.snapshotErr != nil
 	for _, g := range grants {
 		byTool[g.Tool] = append(byTool[g.Tool], g)
 	}
+	pluginsDiffer := false
 	list := PluginList{Plugins: make([]PluginView, 0, len(records))}
+	if loadErr != nil {
+		list.LoadError = loadErr.Error()
+	}
 	for _, r := range records {
 		view := PluginView{
 			ID: r.ID, Version: r.Version, Name: r.Name, Description: r.Description,
 			InstalledAt: r.InstalledAt.UTC().Format("2006-01-02T15:04:05Z"), Digest: r.Digest,
-			SettingsSchema: r.SettingsSchema, Loaded: p.loadedPlugins[r.ID] == r.Version+"\x00"+r.Digest,
+			SettingsSchema: r.SettingsSchema, Loaded: loaded[r.ID] == r.Version+"\x00"+r.Digest,
 			Tools: make([]PluginTool, 0, len(r.Tools)),
 		}
 		if err := r.Verify(p.stateDir); err != nil {
 			view.Problem = "plugin " + r.ID + " " + r.Version + " refused: " + err.Error()
 		}
-		restart = restart || !view.Loaded
+		pluginsDiffer = pluginsDiffer || !view.Loaded
 		for _, t := range r.Tools {
 			tool := PluginTool{ID: t.ID, Version: t.Version, MCPTool: t.MCPTool, Description: t.Description, Grants: []PluginGrant{}}
 			for _, g := range byTool[t.ID] {
-				key := grantKey(g)
-				seen[key] = true
-				active := view.Loaded && t.Version == g.Version && p.loadedGrants[key] == grantValue(g)
-				restart = restart || !active
+				active := view.Loaded && t.Version == g.Version && bound[grantKey(g)] == grantValue(g)
 				tool.Grants = append(tool.Grants, PluginGrant{Project: g.Project, Version: g.Version, Settings: g.Settings, Active: active})
 			}
 			view.Tools = append(view.Tools, tool)
 		}
 		list.Plugins = append(list.Plugins, view)
 	}
-	// A loaded plugin grant that has since been revoked also waits for a restart.
-	for key := range p.loadedGrants {
-		if seen[key] {
-			continue
-		}
-		_, tool, _ := strings.Cut(key, "\x00")
-		for id := range p.loadedPlugins {
-			if strings.HasPrefix(tool, id+".") {
-				restart = true
-			}
-		}
-	}
-	for id := range p.loadedPlugins {
+	for id := range loaded {
 		if !installed(records, id) {
-			restart = true
+			pluginsDiffer = true
 		}
 	}
-	list.RestartRequired = restart
+	// Grants always bind live. Plugins bind live with a plugin host; without
+	// one, the plugins the service started with stay until it restarts.
+	list.RestartRequired = p.binding.host == nil && pluginsDiffer
 	return list, nil
 }
 
@@ -215,7 +208,10 @@ func (p *pluginRoutes) respond(w http.ResponseWriter) error {
 	return nil
 }
 
-func (p *pluginRoutes) list(w http.ResponseWriter, _ *http.Request) error { return p.respond(w) }
+func (p *pluginRoutes) list(w http.ResponseWriter, _ *http.Request) error {
+	p.sync()
+	return p.respond(w)
+}
 
 func decodePluginBody(r *http.Request, v any) error {
 	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
@@ -255,6 +251,7 @@ func (p *pluginRoutes) grant(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return pluginError(err)
 	}
+	p.sync()
 	return p.respond(w)
 }
 
@@ -284,6 +281,7 @@ func (p *pluginRoutes) revoke(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return pluginError(err)
 	}
+	p.sync()
 	return p.respond(w)
 }
 

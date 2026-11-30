@@ -139,6 +139,30 @@ type Registry struct {
 	registered        map[string]Registered
 	companions        []Companion
 	unavailableGrants []string
+	bound             []Grant
+}
+
+// Grant is one project grant this registry bound, keyed by the project path
+// as tool-grants.json spells it.
+type Grant struct {
+	Project  string
+	Tool     string
+	Version  int
+	Settings json.RawMessage
+}
+
+// Grants lists the grants this registry bound, in project and tool order.
+// A grant of a tool version this registry lacks is not bound.
+func (r *Registry) Grants() []Grant {
+	if r == nil {
+		return nil
+	}
+	out := make([]Grant, len(r.bound))
+	for i, g := range r.bound {
+		g.Settings = bytes.Clone(g.Settings)
+		out[i] = g
+	}
+	return out
 }
 
 // UnavailableGrants lists the tool IDs granted on disk but unavailable in one
@@ -234,10 +258,17 @@ func Load(stateDir string, tools ...Tool) (*Registry, error) {
 				return nil, fmt.Errorf("grant scoped tool %q to %q: %w", id, path, err)
 			}
 			project.tools[id] = bound
+			registry.bound = append(registry.bound, Grant{Project: path, Tool: id, Version: config.Version, Settings: bytes.Clone(config.Settings)})
 		}
 		registry.projects[path] = project
 	}
 	registry.unavailableGrants = slices.Sorted(maps.Keys(unavailable))
+	slices.SortFunc(registry.bound, func(a, b Grant) int {
+		if c := strings.Compare(a.Project, b.Project); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Tool, b.Tool)
+	})
 	return registry, nil
 }
 

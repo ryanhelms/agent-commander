@@ -72,7 +72,7 @@ func TestPluginListWithNothingInstalled(t *testing.T) {
 	}
 }
 
-func TestPluginGrantRevokeAndRestartState(t *testing.T) {
+func TestPluginGrantsAndRevokesBindLive(t *testing.T) {
 	dir := t.TempDir()
 	installFakePlugin(t, dir)
 	project := t.TempDir()
@@ -125,19 +125,18 @@ func TestPluginGrantRevokeAndRestartState(t *testing.T) {
 		"tool": "acme.mqtt.read_messages", "version": 2, "project": project, "settings": map[string]any{"topics": []string{"b/#"}},
 	}, http.StatusOK, ""))
 	g := list.Plugins[0].Tools[1].Grants
-	if len(g) != 1 || g[0].Active || !list.RestartRequired {
-		t.Fatalf("a new grant must wait for a restart: %+v restart=%v", g, list.RestartRequired)
+	if len(g) != 1 || !g[0].Active || list.RestartRequired {
+		t.Fatalf("a new grant must bind at once: %+v restart=%v", g, list.RestartRequired)
 	}
 
-	// Revoking the new grant returns to what the service loaded.
+	// Revoking a grant also applies at once.
 	list = decodePlugins(t, f.call(http.MethodPost, "/v1/plugins/grants/revoke", "", map[string]any{"tool": "acme.mqtt.read_messages", "project": project}, http.StatusOK, ""))
 	if len(list.Plugins[0].Tools[1].Grants) != 0 || list.RestartRequired {
 		t.Fatalf("unexpected list after revoke %+v", list)
 	}
-	// Revoking a loaded grant waits for a restart too.
 	list = decodePlugins(t, f.call(http.MethodPost, "/v1/plugins/grants/revoke", "", map[string]any{"tool": "acme.mqtt.list_topics", "project": project}, http.StatusOK, ""))
-	if !list.RestartRequired {
-		t.Fatal("revoking a loaded grant must require a restart")
+	if len(list.Plugins[0].Tools[0].Grants) != 0 || list.RestartRequired || list.LoadError != "" {
+		t.Fatalf("unexpected list after revoking the startup grant %+v", list)
 	}
 	// Compiled tool grants are not the plugin page's to revoke, and stay in the file.
 	f.call(http.MethodPost, "/v1/plugins/grants/revoke", "", map[string]any{"tool": "linear.issue.read", "project": project}, http.StatusNotFound, "")
@@ -158,7 +157,8 @@ func TestPluginListReportsTamperedFiles(t *testing.T) {
 	if !strings.Contains(p.Problem, "digest") {
 		t.Fatalf("expected a digest problem, got %q", p.Problem)
 	}
-	// Installed after this service started, so it is not loaded yet.
+	// This service binds only the plugins it started with, so a plugin
+	// installed later waits for a restart.
 	if p.Loaded || !list.RestartRequired {
 		t.Fatalf("plugin installed after start must not be loaded: %+v", list)
 	}

@@ -22,7 +22,8 @@ const pluginUsage = `usage:
   agentctl plugin revoke TOOL [--project DIRECTORY]
                                           Withdraw a tool from one project, or from all
   agentctl plugin remove ID               Uninstall a plugin and withdraw its grants
-Grants take effect when the service restarts (make reload SERVICE=1).`
+A running service applies each change without a restart: the next coordinator
+sees it, and a running coordinator keeps the tools it started with.`
 
 // compiledToolIDs are the scoped tool IDs agentctl registers itself; plugins
 // cannot reuse them.
@@ -85,7 +86,7 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 		if err := plugins.Grant(stateDir, tool, version, project, settings); err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "Granted %s@%d to %s. Restart the service to apply it.\n", tool, version, project)
+		fmt.Fprintf(os.Stderr, "Granted %s@%d to %s. The next coordinator in that checkout can call it.\n", tool, version, project)
 		return nil
 	case "revoke":
 		if len(args) != 2 && !(len(args) == 4 && args[2] == "--project") {

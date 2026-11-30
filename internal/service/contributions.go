@@ -7,23 +7,39 @@ import (
 	"time"
 
 	"agentcommander/internal/contributions"
-	"agentcommander/internal/plugins"
 )
 
-// registerContributions adds an installed plugin's recorded contributions. A
-// plugin whose files no longer match its pinned digest contributes nothing;
-// the Plugins page reports it.
-func registerContributions(registry *contributions.Registry, stateDir string, record plugins.Record) {
-	if record.Verify(stateDir) != nil {
-		return
+// syncContributions makes the registry hold what the generation's plugins
+// contribute: it puts each plugin's entries and removes every plugin that is
+// gone. A plugin whose files no longer match its pinned digest contributes
+// nothing; the Plugins page reports it. Put changes nothing, and wakes no
+// stream, when a plugin's entries are the same.
+func (p *pluginRoutes) syncContributions(g *toolGeneration) {
+	p.contributedMu.Lock()
+	defer p.contributedMu.Unlock()
+	present := map[string]bool{}
+	if g != nil && g.plugins != nil {
+		for _, record := range g.plugins.Records {
+			if g.plugins.Refused(record.ID) {
+				continue
+			}
+			byPoint, err := record.Contributions()
+			if err == nil {
+				_, err = p.contributions.Put(contributions.Owner{ID: record.ID, Version: record.Version}, byPoint)
+			}
+			if err != nil {
+				log.Printf("plugin %s %s contributes nothing: %v", record.ID, record.Version, err)
+				continue
+			}
+			present[record.ID] = true
+		}
 	}
-	byPoint, err := record.Contributions()
-	if err == nil {
-		_, err = registry.Put(contributions.Owner{ID: record.ID, Version: record.Version}, byPoint)
+	for id := range p.contributed {
+		if !present[id] {
+			p.contributions.Remove(id)
+		}
 	}
-	if err != nil {
-		log.Printf("plugin %s %s contributes nothing: %v", record.ID, record.Version, err)
-	}
+	p.contributed = present
 }
 
 func (p *pluginRoutes) listContributions(w http.ResponseWriter, _ *http.Request) error {

@@ -57,7 +57,7 @@ func (s *service) listScopedTools(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	project := s.tools.Project(scope.ProjectPath)
+	project := s.tools.forWorker(scope.WorkerID).Project(scope.ProjectPath)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Tools []toolregistry.Descriptor `json:"tools"`
@@ -82,7 +82,10 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	project := s.tools.Project(scope.ProjectPath)
+	// The coordinator keeps the tools bound when it was created, including
+	// for the recheck after the call.
+	registry := s.tools.forWorker(scope.WorkerID)
+	project := registry.Project(scope.ProjectPath)
 	tool, ok := project.Lookup(invocation.ID, invocation.Version)
 	if !ok {
 		respondError(w, denied())
@@ -105,7 +108,7 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 	bound.ProjectPath = project.Path
 	result, runErr := tool.Run(ctx, bound, args)
 	current, err := s.scopedToolScope(r)
-	if err != nil || current != scope || s.tools.Project(scope.ProjectPath).Path != project.Path {
+	if err != nil || current != scope || registry.Project(scope.ProjectPath).Path != project.Path {
 		respondError(w, denied())
 		return
 	}

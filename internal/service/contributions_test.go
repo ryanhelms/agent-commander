@@ -25,6 +25,17 @@ func decodeSnapshot(t *testing.T, raw []byte) pluginapi.ContributionSnapshot {
 	return s
 }
 
+// testPluginRoutes serves the Plugins routes over a binding of the files as
+// they are now, without a service.
+func testPluginRoutes(t *testing.T, dir string) *pluginRoutes {
+	t.Helper()
+	binding, err := newToolBinding(dir, ToolSource{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newPluginRoutes(dir, binding, binding.refresh)
+}
+
 func TestContributionRoutesServeOnlyTheOwner(t *testing.T) {
 	f := newFixture(t)
 	worker := f.run()
@@ -78,7 +89,7 @@ func TestTamperedPluginContributesNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(record.Dir(dir), "bin", "server"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if s := newPluginRoutes(dir).contributions.Snapshot(); len(s.Contributions) != 0 {
+	if s := testPluginRoutes(t, dir).contributions.Snapshot(); len(s.Contributions) != 0 {
 		t.Fatalf("a tampered plugin contributed %+v", s)
 	}
 }
@@ -86,7 +97,7 @@ func TestTamperedPluginContributesNothing(t *testing.T) {
 // The plan's acceptance check for item 1.1: a connected stream sees a
 // contribution added and then removed while the service runs.
 func TestContributionStreamSeesAddAndRemove(t *testing.T) {
-	routes := newPluginRoutes(t.TempDir())
+	routes := testPluginRoutes(t, t.TempDir())
 	mux := newRouteMux()
 	routes.register(mux)
 	server := httptest.NewServer(mux)
