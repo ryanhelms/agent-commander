@@ -4,6 +4,13 @@
 // runs. Readers take a versioned snapshot; subscribers are woken after each
 // change and read a fresh snapshot, so a slow reader never holds up a writer
 // and never needs the changes it missed.
+//
+// Every entry is checked against its point's schema: a kernel point's
+// contract schema, or the schema the point's owner declared. The snapshot
+// publishes only entries that match. The registry keeps the rest, with the
+// reason, and Problems reports them; the owner's other entries stay
+// published. An entry for a point nobody has declared waits, and is
+// published once a system plugin declares that point.
 package contributions
 
 import (
@@ -37,26 +44,37 @@ type Owner struct {
 type Registry struct {
 	mu       sync.Mutex
 	revision int
-	owners   map[string]set
+	owners   map[string]*set
+	points   map[string]declared
 	watchers map[chan struct{}]struct{}
 }
 
 // set is one owner's registration.
 type set struct {
-	owner   Owner
+	owner Owner
+	// byPoint is every entry the owner put, valid or not.
 	byPoint map[string][]json.RawMessage
+	// declares lists the points the owner declared, sorted.
+	declares []string
+	// accepted holds the entries that match their point's schema; problems
+	// lists the others.
+	accepted map[string][]json.RawMessage
+	problems []Problem
 }
 
 // New returns an empty registry at revision 0.
 func New() *Registry {
-	return &Registry{owners: map[string]set{}, watchers: map[chan struct{}]struct{}{}}
+	return &Registry{owners: map[string]*set{}, points: map[string]declared{}, watchers: map[chan struct{}]struct{}{}}
 }
 
 // Put replaces every contribution of owner with byPoint, keyed by extension
 // point, in one change. Entries keep their order within a point. An empty
 // byPoint removes the owner. Put returns the revision after the call; it does
 // not advance the revision when nothing changes. It refuses the whole call,
-// changing nothing, when any point, owner or value is malformed.
+// changing nothing, when any point, owner or value is malformed, or when a
+// third-party owner uses a system plugin's ID. An entry that does not match
+// its point's schema is not a refusal of the call: Put keeps it out of the
+// snapshot and Problems reports it.
 func (r *Registry) Put(owner Owner, byPoint map[string][]json.RawMessage) (int, error) {
 	next, err := normalize(owner, byPoint)
 	if err != nil {
@@ -64,32 +82,56 @@ func (r *Registry) Put(owner Owner, byPoint map[string][]json.RawMessage) (int, 
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	current, held := r.owners[owner.ID]
+	current := r.owners[owner.ID]
 	switch {
-	case len(next) == 0 && !held:
+	case current == nil && len(next) == 0:
 		return r.revision, nil
-	case len(next) == 0:
-		delete(r.owners, owner.ID)
-	case held && current.owner == owner && equal(current.byPoint, next):
+	case current == nil:
+		current = &set{owner: owner}
+	case len(current.declares) > 0 && !owner.System:
+		return r.revision, fmt.Errorf("%s is a system plugin", owner.ID)
+	case current.owner == owner && equal(current.byPoint, next):
 		return r.revision, nil
-	default:
-		r.owners[owner.ID] = set{owner: owner, byPoint: next}
 	}
+	current.owner, current.byPoint = owner, next
+	r.check(current)
+	r.store(current)
 	r.changed()
 	return r.revision, nil
 }
 
-// Remove withdraws every contribution of the owner with this ID. It returns
-// the revision after the call and whether the owner had any.
+// Remove withdraws every contribution and every declared point of the owner
+// with this ID. Entries other owners made to its points wait until a plugin
+// declares them again. It returns the revision after the call and whether
+// the owner had any.
 func (r *Registry) Remove(ownerID string) (int, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, held := r.owners[ownerID]; !held {
+	s := r.owners[ownerID]
+	if s == nil {
 		return r.revision, false
 	}
 	delete(r.owners, ownerID)
+	if len(s.declares) > 0 {
+		for _, id := range s.declares {
+			delete(r.points, id)
+		}
+		for _, other := range r.owners {
+			r.check(other)
+		}
+	}
 	r.changed()
 	return r.revision, true
+}
+
+// store keeps the set, or drops it when it holds nothing. The caller holds
+// r.mu.
+func (r *Registry) store(s *set) {
+	if len(s.byPoint) == 0 && len(s.declares) == 0 {
+		delete(r.owners, s.owner.ID)
+		return
+	}
+	r.owners[s.owner.ID] = s
 }
 
 // Revision is the number of changes since New.
@@ -107,7 +149,7 @@ func (r *Registry) Snapshot() pluginapi.ContributionSnapshot {
 	out := pluginapi.ContributionSnapshot{Revision: r.revision, Contributions: []pluginapi.Contribution{}}
 	for _, id := range slices.Sorted(maps.Keys(r.owners)) {
 		s := r.owners[id]
-		for point, values := range s.byPoint {
+		for point, values := range s.accepted {
 			for _, value := range values {
 				out.Contributions = append(out.Contributions, pluginapi.Contribution{
 					Point: point, Owner: s.owner.ID, OwnerVersion: s.owner.Version, System: s.owner.System,
@@ -161,11 +203,8 @@ func (r *Registry) changed() {
 // normalize checks a registration and returns compact copies of its values,
 // leaving out points with no entries.
 func normalize(owner Owner, byPoint map[string][]json.RawMessage) (map[string][]json.RawMessage, error) {
-	if !ownerPattern.MatchString(owner.ID) || len(owner.ID) > 64 {
-		return nil, fmt.Errorf("owner %q is not a plugin ID", owner.ID)
-	}
-	if owner.Version == "" || len(owner.Version) > 64 {
-		return nil, fmt.Errorf("owner %s needs a version of 1 to 64 characters", owner.ID)
+	if err := checkOwner(owner); err != nil {
+		return nil, err
 	}
 	out := map[string][]json.RawMessage{}
 	for point, values := range byPoint {
@@ -184,6 +223,16 @@ func normalize(owner Owner, byPoint map[string][]json.RawMessage) (map[string][]
 		}
 	}
 	return out, nil
+}
+
+func checkOwner(owner Owner) error {
+	if !ownerPattern.MatchString(owner.ID) || len(owner.ID) > 64 {
+		return fmt.Errorf("owner %q is not a plugin ID", owner.ID)
+	}
+	if owner.Version == "" || len(owner.Version) > 64 {
+		return fmt.Errorf("owner %s needs a version of 1 to 64 characters", owner.ID)
+	}
+	return nil
 }
 
 func equal(a, b map[string][]json.RawMessage) bool {

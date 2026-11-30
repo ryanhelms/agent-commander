@@ -19,25 +19,30 @@ func values(raw ...string) []json.RawMessage {
 
 var dusk = Owner{ID: "acme.dusk", Version: "1.0.0"}
 
+// theme is a themes entry that matches the contract schema.
+func theme(id string) string {
+	return `{"id":"` + id + `","title":"Dusk","file":"dusk.json"}`
+}
+
 func TestPutReplaceAndRemoveAdvanceTheRevision(t *testing.T) {
 	r := New()
 	if s := r.Snapshot(); s.Revision != 0 || s.Contributions == nil || len(s.Contributions) != 0 {
 		t.Fatalf("new registry: %+v", s)
 	}
-	rev, err := r.Put(dusk, map[string][]json.RawMessage{"themes": values(`{"id": "acme.dusk.theme"}`)})
+	rev, err := r.Put(dusk, map[string][]json.RawMessage{"themes": values(`{"id": "acme.dusk.theme", "title": "Dusk", "file": "dusk.json"}`)})
 	if err != nil || rev != 1 {
 		t.Fatalf("put: %d %v", rev, err)
 	}
 	// The same set again is not a change.
-	if rev, _ := r.Put(dusk, map[string][]json.RawMessage{"themes": values(`{"id":"acme.dusk.theme"}`)}); rev != 1 {
+	if rev, _ := r.Put(dusk, map[string][]json.RawMessage{"themes": values(theme("acme.dusk.theme"))}); rev != 1 {
 		t.Fatalf("an unchanged put advanced the revision to %d", rev)
 	}
 	// A new version with the same values is a change.
-	if rev, _ := r.Put(Owner{ID: dusk.ID, Version: "1.1.0"}, map[string][]json.RawMessage{"themes": values(`{"id":"acme.dusk.theme"}`)}); rev != 2 {
+	if rev, _ := r.Put(Owner{ID: dusk.ID, Version: "1.1.0"}, map[string][]json.RawMessage{"themes": values(theme("acme.dusk.theme"))}); rev != 2 {
 		t.Fatalf("a new version: revision %d", rev)
 	}
 	got := r.Snapshot()
-	want := pluginapi.Contribution{Point: "themes", Owner: "acme.dusk", OwnerVersion: "1.1.0", Value: json.RawMessage(`{"id":"acme.dusk.theme"}`)}
+	want := pluginapi.Contribution{Point: "themes", Owner: "acme.dusk", OwnerVersion: "1.1.0", Value: json.RawMessage(theme("acme.dusk.theme"))}
 	if len(got.Contributions) != 1 || got.Contributions[0].OwnerVersion != want.OwnerVersion || string(got.Contributions[0].Value) != string(want.Value) {
 		t.Fatalf("snapshot: %+v", got)
 	}
@@ -76,9 +81,12 @@ func TestPutRefusesAMalformedRegistrationWhole(t *testing.T) {
 
 func TestSnapshotOrderAndIsolation(t *testing.T) {
 	r := New()
-	mustPut(t, r, Owner{ID: "zeta.one", Version: "1"}, map[string][]json.RawMessage{"themes": values(`{"n":1}`)})
-	mustPut(t, r, Owner{ID: "acme.two", Version: "2", System: true}, map[string][]json.RawMessage{
-		"themes": values(`{"n":3}`, `{"n":2}`), "commands": values(`{"n":0}`), "acme.two.actions": values(`{"n":9}`),
+	two := Owner{ID: "acme.two", Version: "2", System: true}
+	mustDeclare(t, r, two, Point{ID: "acme.two.actions", Version: 1, Schema: json.RawMessage(`{"type":"object"}`)})
+	mustPut(t, r, Owner{ID: "zeta.one", Version: "1"}, map[string][]json.RawMessage{"themes": values(`{"id":"n1","title":"t","file":"f"}`)})
+	mustPut(t, r, two, map[string][]json.RawMessage{
+		"themes":   values(`{"id":"n3","title":"t","file":"f"}`, `{"id":"n2","title":"t","file":"f"}`),
+		"commands": values(`{"id":"n0","title":"t"}`), "acme.two.actions": values(`{"n":9}`),
 	})
 	s := r.Snapshot()
 	var order []string
@@ -86,8 +94,9 @@ func TestSnapshotOrderAndIsolation(t *testing.T) {
 		order = append(order, c.Point+" "+c.Owner+" "+string(c.Value))
 	}
 	want := []string{
-		`acme.two.actions acme.two {"n":9}`, `commands acme.two {"n":0}`,
-		`themes acme.two {"n":3}`, `themes acme.two {"n":2}`, `themes zeta.one {"n":1}`,
+		`acme.two.actions acme.two {"n":9}`, `commands acme.two {"id":"n0","title":"t"}`,
+		`themes acme.two {"id":"n3","title":"t","file":"f"}`, `themes acme.two {"id":"n2","title":"t","file":"f"}`,
+		`themes zeta.one {"id":"n1","title":"t","file":"f"}`,
 	}
 	if len(order) != len(want) {
 		t.Fatalf("order %q", order)
@@ -117,7 +126,7 @@ func TestSubscribersNeverBlockWriters(t *testing.T) {
 		defer close(done)
 		for i := range 1000 {
 			owner := Owner{ID: "acme.dusk", Version: "1"}
-			mustPut(t, r, owner, map[string][]json.RawMessage{"themes": values(`{"n":` + string(rune('0'+i%10)) + `}`)})
+			mustPut(t, r, owner, map[string][]json.RawMessage{"themes": values(theme("n" + string(rune('0'+i%10))))})
 			r.Remove(owner.ID)
 		}
 	}()
@@ -136,7 +145,7 @@ func TestSubscribersNeverBlockWriters(t *testing.T) {
 		t.Fatalf("final snapshot %+v", s)
 	}
 	cancel()
-	mustPut(t, r, dusk, map[string][]json.RawMessage{"themes": values(`{}`)})
+	mustPut(t, r, dusk, map[string][]json.RawMessage{"themes": values(theme("x"))})
 	select {
 	case <-wake:
 		t.Fatal("a cancelled subscription was woken")
@@ -152,7 +161,7 @@ func TestConcurrentUse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 200 {
-				mustPut(t, r, Owner{ID: id, Version: "1"}, map[string][]json.RawMessage{"themes": values(`{"id":"` + id + `"}`)})
+				mustPut(t, r, Owner{ID: id, Version: "1"}, map[string][]json.RawMessage{"themes": values(theme(id))})
 				r.Remove(id)
 			}
 		}()
