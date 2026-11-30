@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"time"
 
@@ -44,6 +45,9 @@ func (s *service) serveTerminalAttachment(w http.ResponseWriter, req *http.Reque
 	defer cancel()
 	target, err := resolver.ResolveTerminal(ctx, id)
 	if err != nil || target.WorkerID != id {
+		if err != nil {
+			log.Printf("resolve terminal for worker %s: %v", id, err)
+		}
 		respondError(w, conflict("the original dedicated tmux terminal is unavailable"))
 		return
 	}
