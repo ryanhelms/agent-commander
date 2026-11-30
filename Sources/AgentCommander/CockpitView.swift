@@ -18,7 +18,8 @@ import SwiftUI
 //                  Given a ShellContext (the live page), the same canvas sits in the redesigned
 //                  shell instead:
 //                    ShellTemplate
-//                      navigation  ShellModeRail (+ RunChooser popover), from LiveShell.navigation
+//                      navigation  ShellLayoutNavigation: the template of the layout in force
+//                                  (+ RunChooser popover), from LiveShell.navigation
 //                      toolbar     ShellToolbarTitle, service state, ShellToolbarReadouts
 //                      canvas      banners over the wall above, LiveNeedsYouPage, PreferencesPage
 //                                  or ShellPlaceholderPage, by the selected place
@@ -65,8 +66,11 @@ final class CockpitPresentationState {
     var sidebarExpanded = false
     /// The redesigned shell's place, by `LiveShell` ID. The wall is the default, as before.
     var shellPlace = LiveShell.wall
-    /// The mode rail's context list is put away, leaving the rail.
+    /// The navigation's list is put away. The mode rail keeps its rail; a list sidebar leaves the
+    /// canvas the whole window.
     var contextListHidden = false
+    /// The groups folded in a list sidebar that folds (Needs you first), by group ID.
+    var foldedNavigationGroups = Set<String>()
     /// Network requests answered in Needs you a moment ago, kept while their outcome shows.
     var needsYouDecided: [NeedsYouItem] = []
     /// Why the last answer to a network request didn't go through, by request.
@@ -543,6 +547,7 @@ struct CockpitScreen: View {
     var shell: ShellContext? = nil
 
     @Environment(\.theme) private var theme
+    @Environment(\.navigationLayout) private var navigationLayout
     @Environment(\.openSettings) private var openSettings
     @FocusState private var paneFocus: String?
     @FocusState private var replyFocus: String?
@@ -755,7 +760,8 @@ struct CockpitScreen: View {
                                      readouts: AnyView(shellReadouts(shell, part: .servers).environment(\.theme, theme)),
                                      host: shell.network.host == nil ? nil
                                          : AnyView(shellReadouts(shell, part: .host).environment(\.theme, theme)),
-                                     presence: AnyView(shellReadouts(shell, part: .presence).environment(\.theme, theme)))
+                                     presence: sidebarHoldsProfile(shellNavigation) ? nil
+                                         : AnyView(shellReadouts(shell, part: .presence).environment(\.theme, theme)))
                 }
             } else {
                 WorkspaceToolbar(sidebarExpanded: $ui.sidebarExpanded, crumbs: crumbs, connection: content.connection,
@@ -801,7 +807,7 @@ struct CockpitScreen: View {
     private func shellNavigation(_ shell: ShellContext) -> CommanderNavigation {
         let inbox = LiveShell.inbox(pending: content.pending, network: shell.network, now: shell.now ?? Date(),
                                     decided: ui.needsYouDecided, harnessAlerts: shell.harnesses?.alerts ?? [])
-        return LiveShell.navigation(runs: content.runs, openRunPath: run?.path, composing: ui.composingRun,
+        var navigation = LiveShell.navigation(runs: content.runs, openRunPath: run?.path, composing: ui.composingRun,
                                     place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.network,
                                     isOnline: isOnline, showsHosts: shell.hosts != nil,
                                     serviceHost: shell.hosts?.serviceName,
@@ -811,6 +817,15 @@ struct CockpitScreen: View {
                                     projects: content.projects.isEmpty ? nil : content.projects,
                                     openRunID: run?.id, canOpenFolder: actions.openProject != nil,
                                     registry: shell.registry)
+        navigation.collapsed = ui.foldedNavigationGroups
+        // The line under a pinned inbox: where its requests come from.
+        navigation.inbox?.summary = inbox.summary
+        return navigation
+    }
+
+    /// The sidebar's footer holds the person and their presence, so the toolbar leaves them out.
+    private func sidebarHoldsProfile(_ navigation: CommanderNavigation) -> Bool {
+        ShellLayoutNavigation.holdsProfile(navigationLayout, navigation, showsList: !ui.contextListHidden)
     }
 
     /// Back from a run's wall to its project. Nil where the window lists no projects (a fixture
@@ -839,8 +854,9 @@ struct CockpitScreen: View {
         return crumbs
     }
 
-    private func shellReadouts(_ shell: ShellContext, part: ShellToolbarReadouts.Part = .both) -> some View {
-        ShellToolbarReadouts(part: part, servers: shell.network.health, profile: shell.network.profile,
+    private func shellReadouts(_ shell: ShellContext, part: ShellToolbarReadouts.Part = .both,
+                               showsPresence: Bool = true) -> some View {
+        ShellToolbarReadouts(part: part, servers: shell.network.health, profile: showsPresence ? shell.network.profile : nil,
                              openServers: { show(place: LiveShell.servers) },
                              pickPresence: { shell.actions.setPresence($0) },
                              host: shell.network.host, hostIsSaved: shell.network.hostIsSaved,
@@ -850,8 +866,8 @@ struct CockpitScreen: View {
     private func shellFrame(_ shell: ShellContext, _ navigation: CommanderNavigation) -> some View {
         ShellTemplate(chrome: shell.chrome) {
             // The modes' keys are bound once, with the window's other shortcuts.
-            ShellModeRail(navigation: navigation, modeModifiers: LiveShell.modeModifiers,
-                          showsContext: !ui.contextListHidden, bindsModeKeys: false) { action in
+            ShellLayoutNavigation(navigation: navigation, keys: .window, showsList: !ui.contextListHidden,
+                                  brand: ShellBrand(connection: content.connection, host: shell.hosts?.serviceName)) { action in
                 act(action, in: navigation, shell)
             }
             .popover(isPresented: $ui.showingRunChooser, arrowEdge: .trailing) {
@@ -867,7 +883,7 @@ struct CockpitScreen: View {
         } toolbarTrailing: {
             HStack(spacing: Space.m) {
                 ConnectionIndicator(connection: content.connection, host: shell.hosts?.serviceName)
-                shellReadouts(shell)
+                shellReadouts(shell, showsPresence: !sidebarHoldsProfile(navigation))
             }
         } canvas: {
             VStack(spacing: 0) {
@@ -927,6 +943,7 @@ struct CockpitScreen: View {
                                         showsSystemAppearance: false, presentation: ui.attentionPresentation,
                                         choosePresentation: { mode in presentationChoice.wrappedValue = mode },
                                         chooseTheme: { id in ThemeChoice.select(id) },
+                                        chooseLayout: { id in LayoutChoice.select(id) },
                                         presentations: AttentionPresentationMenu.options, showsRecording: false,
                                         openAppSettings: { openSettings() }))
             },
@@ -995,10 +1012,13 @@ struct CockpitScreen: View {
     private func act(_ action: CommanderNavigationAction, in navigation: CommanderNavigation, _ shell: ShellContext) {
         switch action {
         case .select(let id):
+            unfoldNavigationGroup(of: id, in: navigation)
             show(place: id, from: navigation)
         case .selectMode:
             var next = navigation
             next.apply(action)
+            // A mode's key opens its first place, so a folded group that holds it opens too.
+            unfoldNavigationGroup(of: next.selection, in: navigation)
             if next.selection != navigation.selection { show(place: next.selection, from: navigation) }
         case .setPresence(let choice):
             shell.actions.setPresence(choice)
@@ -1007,9 +1027,20 @@ struct CockpitScreen: View {
             // A recorded project shares its folder; a row grouped by directory is keyed by it.
             let path = content.project(key)?.path ?? key
             MultiplayerShareLauncher.action(.repo(path: path, name: name))?()
-        case .toggleGroup:
-            break
+        case .toggleGroup(let id):
+            guard navigation.groups.contains(where: { $0.id == id && $0.isCollapsible }) else { return }
+            if ui.foldedNavigationGroups.contains(id) {
+                ui.foldedNavigationGroups.remove(id)
+            } else {
+                ui.foldedNavigationGroups.insert(id)
+            }
         }
+    }
+
+    /// Opens the folded group that holds a place, so the place chosen is a row that shows.
+    private func unfoldNavigationGroup(of place: String, in navigation: CommanderNavigation) {
+        guard let group = navigation.groups.first(where: { $0.placeIDs.contains(place) }) else { return }
+        ui.foldedNavigationGroups.remove(group.id)
     }
 
     /// Goes to a place. Runs shows the wall, and offers the run chooser when the wall is already

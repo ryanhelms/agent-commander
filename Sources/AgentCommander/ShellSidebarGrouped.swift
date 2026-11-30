@@ -16,22 +16,35 @@ extension Theme {
 /// hairlines; a floating one separates them with space.
 struct ShellPlaceList: View {
     @Environment(\.theme) private var theme
+    @Environment(\.navigationLayout) private var layout
     let sections: [CommanderNavigation.Section]
     /// A heading that would repeat the title above the list is left out.
     var omittedTitle: String? = nil
+    /// A list sidebar also leaves out the heading of a group whose one row has the group's own
+    /// name ("People" over People).
+    var omitsRepeatedHeadings = false
+    var keys = ShellRowKeys()
     let act: (CommanderNavigationAction) -> Void
+
+    private func showsHeading(_ section: CommanderNavigation.Section) -> Bool {
+        if section.group.title == omittedTitle { return false }
+        // A folded group keeps its heading: it is the only thing left of it.
+        if omitsRepeatedHeadings, !section.group.isCollapsible, section.items.count == 1,
+           section.items[0].place.title == section.group.title { return false }
+        return true
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 {
                     if theme.navigationFloats {
-                        Color.clear.frame(height: theme.space.sectionGap - Space.s)
+                        Color.clear.frame(height: theme.space.sectionGap - Space.s - layout.density.groupTrim)
                     } else {
-                        ThemeRule().padding(.vertical, Space.s)
+                        ThemeRule().padding(.vertical, Space.s - layout.density.groupTrim)
                     }
                 }
-                if section.group.title != omittedTitle {
+                if showsHeading(section) {
                     ShellGroupHeading(title: section.group.title,
                                       count: section.isCollapsed ? section.hotCount : 0,
                                       isCollapsed: section.group.isCollapsible ? section.isCollapsed : nil,
@@ -39,9 +52,9 @@ struct ShellPlaceList: View {
                         .padding(.bottom, Space.xs)
                 }
                 if !section.isCollapsed {
-                    VStack(spacing: 2) {
+                    VStack(spacing: layout.density.rowGap) {
                         ForEach(section.items) { item in
-                            ShellPlaceRow(item: item, select: { act(.select($0)) }, share: { act(.share($0)) })
+                            ShellPlaceRow(item: item, keys: keys, select: { act(.select($0)) }, share: { act(.share($0)) })
                         }
                     }
                 }
@@ -55,19 +68,23 @@ struct ShellPlaceList: View {
 struct ShellSidebarGrouped: View {
     @Environment(\.theme) private var theme
     let navigation: CommanderNavigation
+    var keys = ShellRowKeys()
+    var brand = ShellBrand()
     let act: (CommanderNavigationAction) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ShellBrandHeader()
+            ShellBrandHeader(brand: brand)
                 .padding(.horizontal, Space.s + 1)
                 .padding(.bottom, theme.space.sectionGap - Space.xs)
             ScrollView(.vertical) {
-                ShellPlaceList(sections: navigation.sections(pinningInbox: false, folding: false), act: act)
+                ShellPlaceList(sections: navigation.sections(pinningInbox: false, folding: false),
+                               omitsRepeatedHeadings: navigation.listIsComplete, keys: keys, act: act)
             }
-            .scrollIndicators(.never)
+            // The complete list can be longer than the window, so it shows where it is scrolled.
+            .scrollIndicators(navigation.listIsComplete ? .automatic : .never)
             Spacer(minLength: Space.s)
-            ShellSidebarFooter(items: navigation.footerItems, act: act)
+            ShellSidebarFooter(items: navigation.footerItems, keys: keys, act: act)
         }
         .padding(.top, theme.space.bandTop + Space.xs)
         .padding(.horizontal, theme.navigationInset)
@@ -77,20 +94,23 @@ struct ShellSidebarGrouped: View {
         .shellSidebarSurface()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Navigation")
+        .accessibilityIdentifier("shell-navigation-\(NavigationTemplate.groupedSidebar.rawValue)")
     }
 }
 
 /// The places pinned to the foot of a list sidebar, under a hairline.
 struct ShellSidebarFooter: View {
+    @Environment(\.navigationLayout) private var layout
     let items: [CommanderNavigation.Item]
+    var keys = ShellRowKeys()
     let act: (CommanderNavigationAction) -> Void
 
     var body: some View {
         if !items.isEmpty {
-            VStack(spacing: 2) {
+            VStack(spacing: layout.density.rowGap) {
                 ThemeRule().padding(.bottom, Space.s - 2)
                 ForEach(items) { item in
-                    ShellPlaceRow(item: item) { act(.select($0)) }
+                    ShellPlaceRow(item: item, keys: keys) { act(.select($0)) }
                 }
             }
         }

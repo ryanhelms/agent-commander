@@ -1360,6 +1360,9 @@ struct PreferencesPage: View {
     /// comes from the environment.
     let themes: [ThemeContribution]?
     let chooseTheme: (ThemeID) -> Void
+    /// Chooses a navigation layout. Nil leaves the Layout section out: a page drawn where no
+    /// window follows the choice.
+    let chooseLayout: ((LayoutID) -> Void)?
     /// The presentations on offer. The live window offers the ones the cockpit can show.
     var presentations = AttentionPresentation.allCases
     /// Recording and retention are shown only where they can be set.
@@ -1369,6 +1372,7 @@ struct PreferencesPage: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.themeOffer) private var themeOffer
+    @Environment(\.layoutOffer) private var layoutOffer
     @Environment(\.usesOpaqueSurfaces) private var opaqueSurfaces
     @Environment(\.usesStrongContrast) private var strongContrast
     @State private var recording = true
@@ -1377,6 +1381,7 @@ struct PreferencesPage: View {
     init(projectName: String, retention: String, retentionOptions: [String], showsSystemAppearance: Bool,
          presentation: AttentionPresentation, choosePresentation: @escaping (AttentionPresentation) -> Void,
          themes: [ThemeContribution]? = nil, chooseTheme: @escaping (ThemeID) -> Void = { _ in },
+         chooseLayout: ((LayoutID) -> Void)? = nil,
          presentations: [AttentionPresentation] = AttentionPresentation.allCases, showsRecording: Bool = true,
          openAppSettings: (() -> Void)? = nil) {
         self.presentations = presentations
@@ -1389,6 +1394,7 @@ struct PreferencesPage: View {
         self.choosePresentation = choosePresentation
         self.themes = themes
         self.chooseTheme = chooseTheme
+        self.chooseLayout = chooseLayout
         _retention = State(initialValue: retention)
     }
 
@@ -1421,6 +1427,18 @@ struct PreferencesPage: View {
                     .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
                     .accessibilityIdentifier("theme-fixed-note")
             }
+            if let chooseLayout {
+                heading("Navigation", "Layout", note: "This Mac", symbol: "desktopcomputer")
+                layoutChoices(chooseLayout)
+                if layoutOffer.choiceIsMissing {
+                    Label("The layout you chose isn’t installed now, so Commander shows the mode rail. Your choice returns when its plugin does.",
+                          systemImage: "sidebar.left")
+                        .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
+                        .accessibilityIdentifier("layout-missing-note")
+                }
+                Label("Every layout lists the same places. ⌥⌘1 to ⌥⌘7 open the same modes in each.", systemImage: "keyboard")
+                    .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+            }
             heading("Attention", "When a worker needs you", note: "Workspace preference", symbol: "desktopcomputer")
             HStack(alignment: .top, spacing: 14) {
                 ForEach(presentations) { mode in
@@ -1441,6 +1459,22 @@ struct PreferencesPage: View {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(row) { option in
                         ThemeChoiceCard(option: option, isSelected: option.id == theme.id) { chooseTheme(option.id) }
+                    }
+                    if row.count == 1, options.count > 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                }
+            }
+        }
+    }
+
+    /// One card per registered layout, two to a row, as the themes are.
+    private func layoutChoices(_ choose: @escaping (LayoutID) -> Void) -> some View {
+        let options = layoutOffer.options
+        let rows = stride(from: 0, to: options.count, by: 2).map { Array(options[$0..<min($0 + 2, options.count)]) }
+        return VStack(spacing: 14) {
+            ForEach(rows, id: \.first?.id) { row in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(row) { option in
+                        LayoutChoiceCard(option: option, isSelected: option.id == layoutOffer.current) { choose(option.id) }
                     }
                     if row.count == 1, options.count > 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
                 }

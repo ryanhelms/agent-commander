@@ -12,8 +12,10 @@ import SwiftUI
 /// as a figure; with nothing waiting it says so beside a lit lamp.
 struct ShellInboxCell: View {
     @Environment(\.theme) private var theme
+    @Environment(\.navigationLayout) private var layout
     let item: CommanderNavigation.Item
     var summary: String? = nil
+    var keys = ShellRowKeys()
     let select: (String) -> Void
 
     private var isWaiting: Bool { item.place.count > 0 }
@@ -49,7 +51,7 @@ struct ShellInboxCell: View {
                 }
             }
             .padding(.horizontal, Space.s + 1)
-            .padding(.vertical, Space.s + 1)
+            .padding(.vertical, Space.s + 1 - layout.density.groupTrim)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if isWaiting, !item.isSelected { shape.fill(theme.surface.attentionFill.color) }
@@ -65,8 +67,8 @@ struct ShellInboxCell: View {
             }
         }
         .buttonStyle(ShellRowButtonStyle(isSelected: item.isSelected))
-        .shellShortcut(item.shortcut)
-        .help(item.shortcut.map { "\(item.place.title) (⌘\($0))" } ?? item.place.title)
+        .shellShortcut(keys.binds ? item.shortcut : nil, modifiers: keys.modifiers)
+        .help(keys.help(item.place.title, item.shortcut) ?? item.place.title)
         .accessibilityLabel(isWaiting ? "\(item.place.title), \(item.place.count) waiting" : "\(item.place.title). Nothing is waiting for you")
         .accessibilityValue(item.isSelected ? "Selected" : "")
         .accessibilityAddTraits(item.isSelected ? .isSelected : [])
@@ -78,24 +80,34 @@ struct ShellInboxCell: View {
 struct ShellNeedsYouSidebar: View {
     @Environment(\.theme) private var theme
     let navigation: CommanderNavigation
+    var keys = ShellRowKeys()
+    var brand = ShellBrand()
     let act: (CommanderNavigationAction) -> Void
+
+    /// The person the footer shows. Nil while nobody is signed in: there is no name to show, and
+    /// the toolbar keeps the presence menu.
+    static func profile(in navigation: CommanderNavigation) -> CommanderProfile? {
+        navigation.profile.flatMap { $0.name.isEmpty ? nil : $0 }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ShellBrandHeader()
+            ShellBrandHeader(brand: brand)
                 .padding(.horizontal, Space.s + 1)
                 .padding(.bottom, theme.space.sectionGap - Space.xs)
             if let inbox = navigation.inboxItem {
-                ShellInboxCell(item: inbox, summary: navigation.inbox?.summary) { act(.select($0)) }
+                ShellInboxCell(item: inbox, summary: navigation.inbox?.summary, keys: keys) { act(.select($0)) }
                     .padding(.bottom, theme.space.sectionGap - Space.xs)
             }
             ScrollView(.vertical) {
-                ShellPlaceList(sections: navigation.sections(pinningInbox: true), act: act)
+                ShellPlaceList(sections: navigation.sections(pinningInbox: true),
+                               omitsRepeatedHeadings: navigation.listIsComplete, keys: keys, act: act)
             }
-            .scrollIndicators(.never)
+            // The complete list can be longer than the window, so it shows where it is scrolled.
+            .scrollIndicators(navigation.listIsComplete ? .automatic : .never)
             Spacer(minLength: Space.s)
-            ShellSidebarFooter(items: navigation.footerItems, act: act)
-            if let profile = navigation.profile {
+            ShellSidebarFooter(items: navigation.footerItems, keys: keys, act: act)
+            if let profile = Self.profile(in: navigation) {
                 ThemeRule().padding(.top, Space.s - 2)
                 ShellProfileRow(profile: profile) { act(.setPresence($0)) }
             }
@@ -108,5 +120,6 @@ struct ShellNeedsYouSidebar: View {
         .shellSidebarSurface()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Navigation")
+        .accessibilityIdentifier("shell-navigation-\(NavigationTemplate.needsYouFirst.rawValue)")
     }
 }

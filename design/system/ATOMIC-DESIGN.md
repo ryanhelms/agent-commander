@@ -44,19 +44,21 @@ Foundations come in themes with the same roles. Black glass and console are buil
 | Organisms | `NetworkComposerPanel`: the open network composer (the model's host in a `NetworkInspector`, keyed by composer so a draft stays with its target). `NetworkPageScaffold` places it above the bands by default; a page that passes `showsComposerInline: false` places it in its page aside instead (Directory, People). It never shows Add server. | `NetworkPageMolecules.swift` |
 | Pages | Preferences, Hosts, All agents, Search history | `SetupPages.swift`, `WorkspacePages.swift`, `DelegationPages.swift` |
 
-The redesigned main-window shell (increment 2, design previews only) follows the same levels:
+The redesigned main-window shell follows the same levels. All three navigation templates draw in the live window, chosen as a layout:
 
 | Level | Shell components | File |
 | --- | --- | --- |
-| Values | `CommanderNavigation`, `CommanderPlace`, `CommanderNavigationAction`, `NeedsYouInbox`, `NeedsYouItem` | `ShellNavigation.swift`, `NeedsYouModel.swift` |
-| Foundations | `ShellLayout`, `NeedsYouLayout` | `ShellMolecules.swift`, `NeedsYouPage.swift` |
+| Values | `CommanderNavigation`, `CommanderPlace`, `CommanderNavigationAction`, `NeedsYouInbox`, `NeedsYouItem`, `ShellRowKeys`, `ShellBrand` | `ShellNavigation.swift`, `NeedsYouModel.swift`, `ShellMolecules.swift` |
+| Foundations | `ShellLayout`, `NeedsYouLayout`, `NavigationTemplate`, `LayoutDensity`, `NavigationLayout`, `LayoutContribution`, `LayoutCatalog`, `LayoutChoice`, `LayoutOffer` | `ShellMolecules.swift`, `NeedsYouPage.swift`, `LayoutContributions.swift` |
 | Atoms | `ShellCount`, `ShellPlaceMark`, `ShellSelectable`, `shellSidebarSurface` | `ShellMolecules.swift` |
-| Molecules | `ShellPlaceRow`, `ShellGroupHeading`, `ShellModeCell`, `ShellReadoutStrip`, `ShellPresenceMenu`, `ShellToolbarReadouts`, `ShellSegments`, `ShellProfileRow`, `ShellLoadNote`, `ShellInboxCell`, `ShellToolbarTitle`, `NeedsYouOriginCell`, `NeedsYouKindTag`, `NeedsYouClockLabel`, `NeedsYouVerbStrip`, `NeedsYouOutcomeWell`, `NeedsYouReplyField` | `ShellMolecules.swift`, `ShellNeedsYouSidebar.swift`, `ShellTemplate.swift`, `NeedsYouPage.swift` |
-| Organisms | `ShellPlaceList`, `ShellSidebarGrouped`, `ShellModeRail`, `ShellNeedsYouSidebar`, `NeedsYouRow`, `NeedsYouList` | `ShellSidebarGrouped.swift`, `ShellModeRail.swift`, `ShellNeedsYouSidebar.swift`, `NeedsYouPage.swift` |
+| Molecules | `ShellPlaceRow`, `ShellGroupHeading`, `ShellModeCell`, `ShellReadoutStrip`, `ShellPresenceMenu`, `ShellToolbarReadouts`, `ShellSegments`, `ShellProfileRow`, `ShellLoadNote`, `ShellInboxCell`, `ShellToolbarTitle`, `LayoutThumbnail`, `LayoutChoiceCard`, `NeedsYouOriginCell`, `NeedsYouKindTag`, `NeedsYouClockLabel`, `NeedsYouVerbStrip`, `NeedsYouOutcomeWell`, `NeedsYouReplyField` | `ShellMolecules.swift`, `ShellNeedsYouSidebar.swift`, `ShellTemplate.swift`, `LayoutViews.swift`, `NeedsYouPage.swift` |
+| Organisms | `ShellPlaceList`, `ShellSidebarGrouped`, `ShellModeRail`, `ShellNeedsYouSidebar`, `ShellLayoutNavigation`, `NeedsYouRow`, `NeedsYouList` | `ShellSidebarGrouped.swift`, `ShellModeRail.swift`, `ShellNeedsYouSidebar.swift`, `LayoutViews.swift`, `NeedsYouPage.swift` |
 | Templates | `ShellTemplate` | `ShellTemplate.swift` |
 | Pages | `NeedsYouPage`, and the previews `ShellPreviewPage`, `ShellPlaceholderPage`, `ShellWallPage` | `NeedsYouPage.swift`, `ShellPreview.swift` |
 
-The three sidebars take one `CommanderNavigation` and emit `CommanderNavigationAction`s, so a page never depends on which sidebar is showing.
+The three sidebars take one `CommanderNavigation` and emit `CommanderNavigationAction`s, so a page never depends on which sidebar is showing. `ShellLayoutNavigation` reads the layout in force from `\.navigationLayout` and draws the matching sidebar; the cockpit page gives it the navigation, the service's state (`ShellBrand`) and how the window binds the mode keys (`ShellRowKeys`), and routes its actions as it did the mode rail's. The window root puts the layout in `\.navigationLayout` and the registered layouts with the stored choice in `\.layoutOffer`, beside the theme. `LayoutChoiceCard` receives a `LayoutContribution`, draws `LayoutThumbnail` and emits one choose action; `PreferencesPage` lists the cards from `\.layoutOffer` and never reads the registry or user defaults itself. Rows, headings, the rail's cells and the inbox cell read the density from `\.navigationLayout`; no component asks which template is showing.
+
+The navigation merged from contributions is complete (`listIsComplete`): a list sidebar shows every place and gives each mode's number to the mode's first place. The design preview's sample navigation is not: its list leaves detail places out and numbers its rows, as the prototypes did.
 
 The live window's `CommanderNavigation`, its page for each place, and its commands and keys come from contributions ([plugin platform](../PLUGIN-PLATFORM.md), items 1.6 to 1.9). These are values only; no component changed. An offline third-party place uses the place row's existing figure.
 

@@ -181,6 +181,11 @@ struct CommanderNavigation: Equatable, Sendable {
     var profile: CommanderProfile? = nil
     var selection: String
     var collapsed: Set<String> = []
+    /// A list sidebar is the only way to a place, so it lists every place, detail places too, and
+    /// the first row of each mode carries that mode's number. Set by the merge of contributions
+    /// (the live window). The design preview's sample leaves detail places to its pages and
+    /// numbers its rows.
+    var listIsComplete = false
 
     // MARK: Lookups
 
@@ -212,39 +217,69 @@ struct CommanderNavigation: Equatable, Sendable {
 
     // MARK: Arrangements
 
-    /// The groups of a list sidebar, without detail places. `pinningInbox` also leaves out the
-    /// inbox place and the places it stands in for, because the template draws the inbox itself.
-    /// ⌘-numbers run down the visible rows, after the pinned inbox when there is one. A template
-    /// whose groups don't fold passes `folding: false` and gets every group open.
+    /// The groups of a list sidebar. `pinningInbox` leaves out the inbox place, because the
+    /// template draws the inbox itself. A template whose groups don't fold passes
+    /// `folding: false` and gets every group open.
+    ///
+    /// The sample list (`listIsComplete` off) leaves out detail places and, with the inbox
+    /// pinned, the queues it stands in for; ⌘-numbers run down the visible rows, after the inbox.
+    /// The complete list shows every place. A queue the pinned inbox stands in for keeps its row
+    /// and its count, drawn quiet because the inbox above already counts it. The first row of
+    /// each mode carries the mode's number.
     func sections(pinningInbox: Bool, folding: Bool = true) -> [Section] {
-        let hidden = pinningInbox ? Set(inbox.map { [$0.placeID] + $0.absorbs } ?? []) : []
-        var number = pinningInbox && inbox != nil ? 1 : 0
+        let pinned = pinningInbox ? inbox : nil
+        let absorbed = Set(pinned?.absorbs ?? [])
+        let hidden = Set(pinned.map { [$0.placeID] } ?? []).union(listIsComplete ? [] : absorbed)
+        let quiet = listIsComplete ? absorbed : []
+        let keys = listIsComplete ? modeKeys : [:]
+        var number = pinned != nil ? 1 : 0
         var result: [Section] = []
         for group in groups {
-            let visible = group.placeIDs.compactMap(place).filter { !$0.isDetail && !hidden.contains($0.id) }
+            let visible = group.placeIDs.compactMap(place).filter { (listIsComplete || !$0.isDetail) && !hidden.contains($0.id) }
             guard !visible.isEmpty else { continue }
             let isCollapsed = folding && group.isCollapsible && collapsed.contains(group.id)
             let items = visible.map { place -> Item in
+                var shown = place
+                if quiet.contains(place.id) { shown.isHot = false }
                 number += 1
-                return Item(place: place, isSelected: place.id == selection, shortcut: number <= 9 ? number : nil)
+                let shortcut = listIsComplete ? keys[place.id] : (number <= 9 ? number : nil)
+                return Item(place: shown, isSelected: place.id == selection, shortcut: shortcut)
             }
             var shown = group
             if !folding { shown.isCollapsible = false }
-            result.append(Section(group: shown, items: items, isCollapsed: isCollapsed, hotCount: hotCount(of: items.map(\.id))))
+            result.append(Section(group: shown, items: items, isCollapsed: isCollapsed,
+                                  hotCount: hotCount(of: items.map(\.id).filter { !quiet.contains($0) })))
         }
         return result
     }
 
-    /// The pinned inbox row. It is selected while its own place or one it stands in for is showing.
+    /// The pinned inbox row. In the sample list it is selected while its own place or one it
+    /// stands in for is showing, and takes ⌘1. In the complete list those queues have their own
+    /// rows, and the inbox carries its mode's number when it is the mode's first place.
     var inboxItem: Item? {
         guard let inbox, let place = place(inbox.placeID) else { return nil }
+        if listIsComplete {
+            return Item(place: place, isSelected: selection == inbox.placeID, shortcut: modeKeys[inbox.placeID])
+        }
         let isSelected = selection == inbox.placeID || inbox.absorbs.contains(selection)
         return Item(place: place, isSelected: isSelected, shortcut: 1)
     }
 
-    /// The rows at the foot of a list sidebar. They carry no ⌘-number.
+    /// The rows at the foot of a list sidebar. In the sample list they carry no number; in the
+    /// complete list a trailing mode's first place carries the mode's.
     var footerItems: [Item] {
-        footer.compactMap(place).map { Item(place: $0, isSelected: $0.id == selection, shortcut: nil) }
+        let keys = listIsComplete ? modeKeys : [:]
+        return footer.compactMap(place).map { Item(place: $0, isSelected: $0.id == selection, shortcut: keys[$0.id]) }
+    }
+
+    /// The number of each mode, by the mode's first place: the place the mode's key opens.
+    var modeKeys: [String: Int] {
+        var keys: [String: Int] = [:]
+        for item in modeItems {
+            guard let number = item.shortcut, let first = item.mode.placeIDs.first(where: { place($0) != nil }) else { continue }
+            keys[first] = number
+        }
+        return keys
     }
 
     /// The hot counts among the given places, counting each request once: where the inbox is one

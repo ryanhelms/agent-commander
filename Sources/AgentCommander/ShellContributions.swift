@@ -11,7 +11,7 @@ import Foundation
 //                            inbox and the profile a system plugin may supply
 //   PluginContributions      everything one plugin contributes, by plugin ID
 //   CommanderSystemPlugin    a compiled-in plugin: its ID, its name, its navigation, its pages,
-//                            its commands and its themes
+//                            its commands, its themes and its layouts
 //   ShellNavigationState     the live state system plugins read, as values
 //   ContributionRegistry     the system plugins and the third-party contributions in force. The
 //                            third-party half mirrors the service's registry (ContributionMirror.swift)
@@ -28,6 +28,10 @@ import Foundation
 //      so is a third-party place whose ID doesn't start with its plugin's ID.
 //   5. While the service can't be reached, a third-party place stays where it is and its figure
 //      reads "Offline". System places are compiled in and never carry it.
+//   6. A list sidebar draws the same sections in the same order, one group per section of every
+//      mode that isn't trailing. Each group but the first can fold. The places of a trailing mode
+//      sit at the foot. The list is complete: it shows detail places too, because it has no
+//      context list to hold them.
 
 /// One plugin's `nav.modes`, `nav.groups` and `nav.places`.
 struct NavigationContribution: Equatable, Sendable {
@@ -120,8 +124,9 @@ struct PluginContributions: Identifiable, Equatable, Sendable {
     /// The plugin's version, as the service's registry names it. Empty for a system plugin.
     var version = ""
     /// What the plugin contributes to every point but `nav.places`, by point, in the order the
-    /// service sent them. Themes are applied from here (ThemeContributions.swift); pages,
-    /// commands and the rest are carried until their items apply them.
+    /// service sent them. Themes and layouts are applied from here (ThemeContributions.swift,
+    /// LayoutContributions.swift); pages, commands and the rest are carried until their items
+    /// apply them.
     var points: [String: [ContractJSON]] = [:]
 }
 
@@ -164,6 +169,8 @@ protocol CommanderSystemPlugin: Sendable {
     var commands: [CockpitShortcut] { get }
     /// The themes the plugin offers, in the order Preferences lists them (ThemeContributions.swift).
     var themes: [ThemeContribution] { get }
+    /// The navigation layouts the plugin offers, in the same order (LayoutContributions.swift).
+    var layouts: [LayoutContribution] { get }
 }
 
 extension CommanderSystemPlugin {
@@ -175,6 +182,8 @@ extension CommanderSystemPlugin {
     var commands: [CockpitShortcut] { [] }
     /// A plugin without a theme offers none.
     var themes: [ThemeContribution] { [] }
+    /// A plugin without a layout offers none.
+    var layouts: [LayoutContribution] { [] }
 
     func contributions(_ state: ShellNavigationState) -> PluginContributions {
         PluginContributions(id: id, name: name, source: .system, navigation: navigation(state))
@@ -318,8 +327,12 @@ extension CommanderNavigation {
                                  isTrailing: mode.isTrailing)
         }
 
-        self.init(places: places, inbox: system.lazy.compactMap(\.navigation.inbox).first, groups: [], modes: modes,
-                  footer: [], profile: system.lazy.compactMap(\.navigation.profile).first, selection: selection)
+        // The same places as a list sidebar draws them (rule 6).
+        var list = modes.filter { !$0.isTrailing }.flatMap(\.sections)
+        for index in list.indices { list[index].isCollapsible = index > 0 }
+        self.init(places: places, inbox: system.lazy.compactMap(\.navigation.inbox).first, groups: list, modes: modes,
+                  footer: modes.filter(\.isTrailing).flatMap(\.placeIDs),
+                  profile: system.lazy.compactMap(\.navigation.profile).first, selection: selection, listIsComplete: true)
     }
 
     /// The entries by `order`, those without one last. Entries that tie keep the order they came in.

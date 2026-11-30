@@ -94,6 +94,36 @@ let shellRenderDirectory = ProcessInfo.processInfo.environment["SHELL_RENDER_DIR
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.fileName("live-wall", console)).path))
     }
 
+    /// The live window in each navigation layout (plugin platform, item 2.4): the three host
+    /// templates in both themes, on Needs you, a network place and Settings, where Preferences
+    /// offers the layouts; then each template at the compact density. The same fixture as
+    /// `drawsTheLiveShell`, so the mode rail's pictures compare with that test's.
+    @Test(.enabled(if: shellRenderDirectory != nil)) func drawsTheLiveShellInEachLayout() async throws {
+        let folder = URL(fileURLWithPath: try #require(shellRenderDirectory), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        func draw(_ layout: NavigationLayout, _ id: LayoutID, place: String, _ name: String, theme: Theme) async throws {
+            let view = Self.live(place: place)
+                .environment(\.navigationLayout, layout)
+                .environment(\.layoutOffer, LayoutOffer(choice: id))
+            let density = layout.density == .compact ? "-compact" : ""
+            try await Self.write(view, "layout-\(layout.template.rawValue)\(density)-\(name)", theme: theme, to: folder)
+        }
+        for option in LayoutCatalog.system.options {
+            for id in ThemeID.builtIn {
+                let theme = Theme.named(id)
+                try await draw(option.layout, option.id, place: LiveShell.needsYou, "needs-you", theme: theme)
+                try await draw(option.layout, option.id, place: LiveShell.approvals, "approvals", theme: theme)
+                try await draw(option.layout, option.id, place: LiveShell.settings, "settings", theme: theme)
+            }
+            var compact = option.layout
+            compact.density = .compact
+            try await draw(compact, option.id, place: LiveShell.servers, "servers", theme: .console)
+        }
+        #expect(FileManager.default.fileExists(
+            atPath: folder.appendingPathComponent(Self.fileName("layout-needs-you-first-needs-you", .console)).path))
+    }
+
     /// The coordinator wall inside the shell lays out without a window. Kept out of the demo set.
     @Test(.enabled(if: shellRenderDirectory != nil && ProcessInfo.processInfo.environment["SHELL_RENDER_WALL"] != nil))
     func drawsTheWallInsideTheShell() async throws {

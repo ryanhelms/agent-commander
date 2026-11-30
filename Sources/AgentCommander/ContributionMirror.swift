@@ -24,8 +24,9 @@ import Observation
 //   2. Only entries with `system: false` reach the app's registry and the cache. A system
 //      plugin's Swift half is compiled in.
 //   3. `nav.places` entries become places. Every other point is carried on its plugin's
-//      `points`. `themes` entries become the theme catalog (ThemeContributions.swift); pages and
-//      commands wait for the items that apply them.
+//      `points`. `themes` entries become the theme catalog (ThemeContributions.swift) and
+//      `layouts` entries the layout catalog (LayoutContributions.swift); pages and commands wait
+//      for the items that apply them.
 //   4. A lost connection keeps the last third-party half and marks it offline. The next frame
 //      clears the mark.
 
@@ -233,6 +234,8 @@ final class ContributionMirror {
     /// when a theme is added, removed or changed. A cached third-party theme is here from the
     /// start, and stays while the service is offline.
     private(set) var themes: ThemeCatalog
+    /// The navigation layouts registered now, kept the same way as the themes.
+    private(set) var layouts: LayoutCatalog
     /// The service's whole registry as last sent, system entries included, for the items that
     /// read other points. From the cache it holds third-party entries only.
     private(set) var snapshot = ContractContributionSnapshot(contributions: [], revision: 0)
@@ -252,6 +255,7 @@ final class ContributionMirror {
          pause: @escaping Pause = AdapterUpdateFeed.sleep) {
         registry = system
         themes = ThemeCatalog(registry: system)
+        layouts = LayoutCatalog(registry: system)
         self.cache = cache
         self.connect = connect
         self.pause = pause
@@ -261,6 +265,7 @@ final class ContributionMirror {
             snapshot = stored.snapshot
             registry.replaceThirdParty(PluginContributions.thirdParty(in: stored.snapshot, names: stored.names))
             themes = ThemeCatalog(registry: registry)
+            layouts = LayoutCatalog(registry: registry)
         }
     }
 
@@ -345,6 +350,8 @@ final class ContributionMirror {
         guard changed else { return }
         let catalog = ThemeCatalog(registry: next)
         if catalog != themes { themes = catalog }
+        let offered = LayoutCatalog(registry: next)
+        if offered != layouts { layouts = offered }
     }
 
     /// Writes the third-party part when it differs from what the file holds.

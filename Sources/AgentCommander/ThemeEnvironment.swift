@@ -66,22 +66,28 @@ extension EnvironmentValues {
     }
 }
 
-/// Puts the chosen theme in the environment and follows the choice and the registered themes
-/// while the app runs. Without a mirror only the system themes are on offer.
+/// Puts the chosen theme and navigation layout in the environment and follows both choices and
+/// what is registered while the app runs. Without a mirror only the system themes and layouts
+/// are on offer.
 struct AppThemeRoot: ViewModifier {
     let mirror: ContributionMirror?
     @AppStorage(ThemeChoice.key) private var stored = ThemeChoice.fallback.rawValue
+    @AppStorage(LayoutChoice.key) private var storedLayout = LayoutChoice.fallback.rawValue
 
     func body(content: Content) -> some View {
         let catalog = mirror?.themes ?? .system
         let choice = ThemeChoice.id(for: stored)
+        let layouts = mirror?.layouts ?? .system
+        let layout = LayoutChoice.id(for: storedLayout)
         content.environment(\.theme, catalog.theme(for: choice))
             .environment(\.themeOffer, ThemeOffer(options: catalog.options, choice: choice))
+            .environment(\.navigationLayout, layouts.layout(for: layout))
+            .environment(\.layoutOffer, LayoutOffer(options: layouts.options, choice: layout))
     }
 }
 
 extension View {
-    /// Applies the persisted theme choice to everything below, from the themes the mirror holds.
+    /// Applies the persisted theme and layout choices to everything below, from what the mirror holds.
     func appTheme(_ mirror: ContributionMirror? = nil) -> some View { modifier(AppThemeRoot(mirror: mirror)) }
 }
 

@@ -18,6 +18,7 @@ import SwiftUI
 //   ShellSegments       a few options as joined cells (molecule)
 //   ShellProfileRow     avatar, name and presence for a sidebar footer (molecule)
 //   shellSidebarSurface the navigation surface: floating glass or a docked well (atom)
+//   LayoutDensity sizes, ShellRowKeys and ShellBrand are values the navigation templates share
 
 // MARK: - Foundations
 
@@ -45,6 +46,51 @@ enum ShellLayout {
     static let cornerCount: CGFloat = 14
     /// Room the window's close, minimise and zoom buttons take on a drawn toolbar band.
     static let windowControls: CGFloat = 78
+}
+
+extension LayoutDensity {
+    /// What a navigation row gives up in height. Comfortable keeps the theme's row.
+    var rowTrim: CGFloat { self == .compact ? 4 : 0 }
+    /// Space above and below a row's content, and between two rows.
+    var rowGap: CGFloat { self == .compact ? 1 : 2 }
+    /// One square cell of the mode rail.
+    var railCell: CGFloat { self == .compact ? 28 : ShellLayout.railCell }
+    /// Space between two cells of the mode rail.
+    var railGap: CGFloat { self == .compact ? Space.xs : Space.s - 2 }
+    /// What the space between two groups gives up.
+    var groupTrim: CGFloat { self == .compact ? Space.xs : 0 }
+}
+
+/// How a list sidebar's rows show and bind their numbers. A window that keeps ⌘-numbers for
+/// something else names other modifiers, and binds the keys itself in one place.
+struct ShellRowKeys: Equatable, Sendable {
+    var modifiers: EventModifiers = .command
+    /// The rows bind their own shortcuts. Off where the window binds them.
+    var binds = true
+
+    /// The window's own: each mode's key, bound by the window.
+    static let window = ShellRowKeys(modifiers: LiveShell.modeModifiers, binds: false)
+
+    func help(_ title: String, _ number: Int?) -> String? {
+        number.map { "\(title) (\(modifiers.shellKeyCap)\($0))" }
+    }
+}
+
+/// What the sidebar's heading says about the service, beside the app's name.
+struct ShellBrand: Equatable, Sendable {
+    var state = "Local service"
+    var tone = Tone.working
+
+    /// The service's state in the words the toolbar uses for it.
+    init(connection: CockpitModel.Connection, host: String? = nil) {
+        switch connection {
+        case .online: (state, tone) = (host.map { "\($0) online" } ?? "Local service", .working)
+        case .connecting: (state, tone) = ("Connecting…", .neutral)
+        case .offline: (state, tone) = (host.map { "\($0) offline" } ?? "Service offline", .failure)
+        }
+    }
+
+    init() {}
 }
 
 extension Theme {
@@ -214,7 +260,9 @@ struct ShellLoadNote: View {
 /// One place as a row: its mark, its title and its count. Choosing it emits the place's ID.
 struct ShellPlaceRow: View {
     @Environment(\.theme) private var theme
+    @Environment(\.navigationLayout) private var layout
     let item: CommanderNavigation.Item
+    var keys = ShellRowKeys()
     let select: (String) -> Void
     /// Offered in the row's context menu when the place can be shared.
     var share: ((String) -> Void)? = nil
@@ -240,15 +288,15 @@ struct ShellPlaceRow: View {
                 }
             }
             .padding(.horizontal, Space.s + 1)
-            .padding(.vertical, 2)
-            .frame(maxWidth: .infinity, minHeight: theme.space.rowIcon, alignment: .leading)
+            .padding(.vertical, layout.density.rowGap)
+            .frame(maxWidth: .infinity, minHeight: theme.space.rowIcon - layout.density.rowTrim, alignment: .leading)
         }
         .buttonStyle(ShellRowButtonStyle(isSelected: item.isSelected))
         .disabled(item.place.isDisabled)
         .opacity(item.place.isDisabled ? 0.45 : 1)
-        .shellShortcut(item.shortcut)
+        .shellShortcut(keys.binds ? item.shortcut : nil, modifiers: keys.modifiers)
         // A named figure can be cut in a narrow column, so the tooltip says it in full.
-        .help(item.shortcut.map { "\(item.place.title) (⌘\($0))" }
+        .help(keys.help(item.place.title, item.shortcut)
             ?? (item.place.figureIsName ? "\(item.place.title): \(item.place.figure ?? "")" : item.place.title))
         .accessibilityLabel(item.place.spoken)
         .accessibilityValue(item.isSelected ? "Selected" : "")
@@ -325,6 +373,7 @@ struct ShellGroupHeading: View {
 /// One square cell of the mode rail: the mode's icon, with its hot count on the corner.
 struct ShellModeCell: View {
     @Environment(\.theme) private var theme
+    @Environment(\.navigationLayout) private var layout
     let item: CommanderNavigation.ModeItem
     /// The keys held with the mode's number.
     var modifiers: EventModifiers = .command
@@ -338,7 +387,7 @@ struct ShellModeCell: View {
                 .font(.system(size: ShellLayout.railIcon - 3, weight: .regular))
                 .foregroundStyle(.theme(item.isSelected ? \.color.foreground : \.color.secondary))
                 .frame(width: ShellLayout.railIcon, height: ShellLayout.railIcon)
-                .frame(width: ShellLayout.railCell, height: ShellLayout.railCell)
+                .frame(width: layout.density.railCell, height: layout.density.railCell)
         }
         .buttonStyle(ShellRowButtonStyle(isSelected: item.isSelected))
         .overlay(alignment: .topTrailing) {
@@ -822,14 +871,14 @@ struct ShellProfileRow: View {
 struct ShellBrandHeader: View {
     @Environment(\.theme) private var theme
     var title = "Commander"
-    var state = "Local service"
+    var brand = ShellBrand()
 
     var body: some View {
         HStack(spacing: Space.m - 1) {
             if theme.navigationFloats { BrandMark() }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
-                ThemeStatus(text: state, tone: .working)
+                ThemeStatus(text: brand.state, tone: brand.tone)
             }
             Spacer(minLength: 0)
         }

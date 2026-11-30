@@ -15,7 +15,8 @@ import Foundation
 //   2. Third-party themes follow, by plugin name and then plugin ID, each plugin's in the order
 //      the service sent them. They come from the mirror, so the cached ones draw offline.
 //   3. An ID is taken once. System themes claim theirs first; a later duplicate is left out, and
-//      so is a third-party theme whose ID doesn't start with its plugin's ID.
+//      so is a third-party theme whose ID is neither its plugin's ID nor starts with it and a dot
+//      (the service's own rule at install).
 //   4. A third-party theme without tokens, or with tokens that can't be read as every role, is
 //      left out. The service refuses such a file at install; the app checks again.
 //   5. A stored choice that names no registered theme draws the built-in default. The stored
@@ -65,7 +66,7 @@ extension ContributionRegistry {
         }
         for plugin in plugins {
             for value in plugin.points[Self.themesPoint] ?? [] {
-                guard let entry = Self.themeEntry(value), entry.id.hasPrefix(plugin.id + "."), let tokens = entry.tokens,
+                guard let entry = Self.themeEntry(value), Self.owns(plugin.id, entry.id), let tokens = entry.tokens,
                       let theme = Theme(id: ThemeID(rawValue: entry.id), name: entry.title, tokens: tokens),
                       taken.insert(theme.id).inserted else { continue }
                 result.append(ThemeContribution(theme: theme, detail: "From the \(plugin.name) plugin."))

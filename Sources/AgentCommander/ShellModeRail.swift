@@ -7,6 +7,7 @@ import SwiftUI
 /// Navigation template B: a rail of modes beside the chosen mode's pages.
 struct ShellModeRail: View {
     @Environment(\.theme) private var theme
+    @Environment(\.navigationLayout) private var layout
     let navigation: CommanderNavigation
     /// The keys held with a mode's number. The live window keeps ⌘1 for the coordinator, so its
     /// modes take ⌥⌘1 to ⌥⌘7.
@@ -31,10 +32,11 @@ struct ShellModeRail: View {
         .shellSidebarSurface()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Navigation")
+        .accessibilityIdentifier("shell-navigation-\(NavigationTemplate.modeRail.rawValue)")
     }
 
     private func rail(_ modes: [CommanderNavigation.ModeItem]) -> some View {
-        VStack(spacing: Space.s - 2) {
+        VStack(spacing: layout.density.railGap) {
             ForEach(modes.filter { !$0.mode.isTrailing }) { item in
                 ShellModeCell(item: item, modifiers: modeModifiers, bindsShortcut: bindsModeKeys) { act(.selectMode($0)) }
             }
@@ -62,7 +64,7 @@ struct ShellModeRail: View {
                 if let hot = selected?.hotCount, hot > 0 { ShellCount(text: "\(hot)", isHot: true) }
             }
             .padding(.horizontal, Space.s + 1)
-            .frame(minHeight: ShellLayout.railCell)
+            .frame(minHeight: layout.density.railCell)
             .padding(.bottom, Space.s)
             ScrollView(.vertical) {
                 ShellPlaceList(sections: navigation.contextSections, omittedTitle: selected?.mode.title, act: act)

@@ -13,11 +13,13 @@ import Foundation
 //   Teams                the Teams mode: the workspaces, then the team tools
 //   Harnesses, Plugins   their modes; Plugins also hosts third-party places
 //   Settings             the Settings mode, at the foot of the rail
-//   Appearance           no place: the Black glass and Console themes
+//   Appearance           no place: the Black glass and Console themes, and the three
+//                        navigation layouts
 //
 // A mode's `order` fixes its cell on the rail, so its ⌘-number never moves.
 // Each plugin's pages are registered in ShellPages.swift and its commands, with their default
-// keys, in CockpitShortcuts.swift. Themes merge by the rules in ThemeContributions.swift.
+// keys, in CockpitShortcuts.swift. Themes merge by the rules in ThemeContributions.swift and
+// layouts by the rules in LayoutContributions.swift.
 
 enum SystemPlugins {
     static let all: [any CommanderSystemPlugin] = [
@@ -187,8 +189,9 @@ struct SettingsSystemPlugin: CommanderSystemPlugin {
     }
 }
 
-/// The built-in themes, as the tokens in ThemeTokens.swift hold them. Preferences lists them
-/// first, and they draw with the service stopped.
+/// The built-in themes, as the tokens in ThemeTokens.swift hold them, and the host's three
+/// navigation templates as layouts. Preferences lists them first, and they draw with the service
+/// stopped. The mode rail comes first: it is the layout until the person chooses another.
 struct AppearanceSystemPlugin: CommanderSystemPlugin {
     let id = "commander.appearance"
     let name = "Appearance"
@@ -196,5 +199,16 @@ struct AppearanceSystemPlugin: CommanderSystemPlugin {
     var themes: [ThemeContribution] {
         [ThemeContribution(theme: .blackGlass, detail: "Glass navigation, rounded cards and soft depth."),
          ThemeContribution(theme: .console, detail: "Hairline grids, square corners and monospaced data.")]
+    }
+
+    var layouts: [LayoutContribution] {
+        [LayoutContribution(id: .modeRail, title: NavigationTemplate.modeRail.title, layout: NavigationLayout(template: .modeRail),
+                            detail: "A rail of modes beside the chosen mode’s places."),
+         LayoutContribution(id: .groupedSidebar, title: NavigationTemplate.groupedSidebar.title,
+                            layout: NavigationLayout(template: .groupedSidebar),
+                            detail: "Every place in one list, grouped as the modes group them."),
+         LayoutContribution(id: .needsYouFirst, title: NavigationTemplate.needsYouFirst.title,
+                            layout: NavigationLayout(template: .needsYouFirst),
+                            detail: "The inbox pinned on top, groups that fold, and your presence at the foot.")]
     }
 }
