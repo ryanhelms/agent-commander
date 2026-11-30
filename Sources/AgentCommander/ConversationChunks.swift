@@ -583,6 +583,8 @@ struct ActivityEvent: Equatable, Sendable {
     let tone: Tone
     /// The event joins the group of finished lines beside it. False for an event that stays in
     /// the open at its own position: every attention event, and a notice with no stated level.
+    /// Pretty still folds a known line of routine startup stderr, which it decides from the
+    /// entry and the one before it (`RoutineStartupStderr`), never from this value.
     let folds: Bool
 
     var accessibilityLabel: String {
@@ -724,5 +726,74 @@ struct ActivityEvent: Equatable, Sendable {
         let last = kind.split(separator: ".").last.map(String.init) ?? kind
         let words = last.replacingOccurrences(of: "_", with: " ")
         return words.prefix(1).uppercased() + words.dropFirst()
+    }
+}
+
+// MARK: - Routine startup stderr
+
+/// The stderr lines the Claude ACP adapter writes on every session start, which Pretty folds with
+/// the session updates beside them instead of drawing each in the open. Pretty alone reads this
+/// (`ActivityConversation.items`): the entry, its text, its record, Console and Terminal are
+/// unchanged, and `ActivityEvent` still names the line harness stderr.
+///
+/// Only these whole lines match, each anchored at both ends; a line that merely starts like one
+/// stays in the open, as every other stderr does:
+///
+/// - `[session/create] sessionId=<uuid> phase=<phase> durationMs=<n> totalMs=<n>`, for the nine
+///   phases the adapter names and nothing after the total;
+/// - `[session/query] sessionId=<uuid> resume=none apiType=native baseUrl=native`;
+/// - Node's `(node:<pid>) [CLAUDE_SDK_CAN_USE_TOOL_SHADOWED] Warning:` advisory about bare
+///   `allowedTools` entries, with its list of tool names;
+/// - Node's `--trace-warnings` hint, which names no warning of its own. It is routine only as the
+///   line directly after that advisory (`folds(after:)`), because Node prints it once, after the
+///   first warning of the process: alone, or after any other warning, it belongs to something
+///   this list does not know and stays in the open.
+enum RoutineStartupStderr: Equatable, Sendable {
+    /// A `session/create` phase timing or the `session/query` line.
+    case session
+    /// The SDK's advisory that `canUseTool` is shadowed by bare `allowedTools` entries.
+    case shadowedToolsAdvisory
+    /// Node's hint about `--trace-warnings`. Routine only where `folds(after:)` says so.
+    case traceWarningsHint
+
+    private static let prefix = "[Provider stderr] "
+    private static let uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    /// The text after `prefix`, whole: each pattern is matched from its first character to its last.
+    private static let shapes: [(kind: RoutineStartupStderr, pattern: NSRegularExpression)] = [
+        (.session, #"\[session/create\] sessionId="# + uuid
+            + " phase=(?:validate-cwd|settings|prepare-query|sdk-initialize|models|modes|agents|ultracode|register)"
+            + " durationMs=[0-9]+ totalMs=[0-9]+"),
+        (.session, #"\[session/query\] sessionId="# + uuid + " resume=none apiType=native baseUrl=native"),
+        // The SDK's whole message, as the installed SDK emits it: nothing may follow it.
+        (.shadowedToolsAdvisory, #"\(node:[0-9]+\) \[CLAUDE_SDK_CAN_USE_TOOL_SHADOWED\] Warning: "#
+            + "canUseTool will not be invoked for: [A-Za-z0-9_-]+(?:, [A-Za-z0-9_-]+)*"
+            + NSRegularExpression.escapedPattern(for: ". Bare allowedTools entries auto-approve the whole tool before the "
+                + "callback is consulted. To gate every tool call, use a PreToolUse hook; or remove the bare names from "
+                + "allowedTools so they fall through to canUseTool. Allow rules from settings files can also shadow the "
+                + "callback but are not visible here.")),
+        (.traceWarningsHint, #"\(Use `node --trace-warnings \.\.\.` to show where the warning was created\)"#)
+    ].map { (kind: RoutineStartupStderr, pattern: String) in
+        (kind, try! NSRegularExpression(pattern: "^" + pattern + #"\z"#))
+    }
+
+    /// Nil for every entry that is not one of the known lines: a prompt, reply, tool or thought;
+    /// a record with an ACP kind or a notice reference; a role other than `system`, which is the
+    /// role the service gives relayed harness output; text of more than one line; any other text.
+    init?(entry: TranscriptEntry) {
+        guard case .other("system", let text) = entry.kind, !entry.isThought, entry.toolCallID == nil,
+              (entry.origin?.kind ?? "").isEmpty, entry.origin?.notice == nil else { return nil }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard body.hasPrefix(Self.prefix), !body.contains(where: \.isNewline) else { return nil }
+        let rest = String(body.dropFirst(Self.prefix.count))
+        let whole = NSRange(rest.startIndex..., in: rest)
+        guard let shape = Self.shapes.first(where: { $0.pattern.firstMatch(in: rest, range: whole)?.range == whole })
+        else { return nil }
+        self = shape.kind
+    }
+
+    /// Whether the line folds, given the routine line directly before it in the conversation.
+    /// The hint folds only straight after the advisory; the other lines fold wherever they are.
+    func folds(after previous: RoutineStartupStderr?) -> Bool {
+        self != .traceWarningsHint || previous == .shadowedToolsAdvisory
     }
 }
