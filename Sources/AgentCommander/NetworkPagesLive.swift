@@ -218,6 +218,8 @@ final class NetworkPagesLiveState {
     var fanout = MultiplayerFanoutDraft()
     var reviewLink = ""
     var profile = MultiplayerProfileDraft()
+    /// A friend's plugin pages, while they show in place of the Directory (PluginRemotePages.swift).
+    var pluginPages: PluginRemotePagesModel?
     /// Counts reads, so an answer that arrives after another was asked for is dropped.
     private var reads = 0
 
@@ -257,8 +259,12 @@ struct LiveNetworkPage: View {
 
     var body: some View {
         Group {
-            // A request that counts down is read again each second, so its time left stays true.
-            if place == NetworkPlace.approvals, !model.share.pendingApprovals.isEmpty {
+            if place == NetworkPlace.directory, let remote = state.pluginPages {
+                // A friend's plugin pages take the Directory's place until the person goes back.
+                PluginRemotePagesPage(crumbs: ["Network", NetworkPlace.title(NetworkPlace.directory)], model: remote,
+                                      close: { state.pluginPages = nil })
+            } else if place == NetworkPlace.approvals, !model.share.pendingApprovals.isEmpty {
+                // A request that counts down is read again each second, so its time left stays true.
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     NetworkPageView(place: place, pages: pages(now: context.date))
                 }
@@ -548,6 +554,17 @@ struct LiveNetworkIntents {
             Task {
                 // The model checks the server once more itself and pins only the key confirmed here.
                 if await model.trust(server, confirming: pin).isDone { state.probe = .idle }
+            }
+        }
+
+        // A friend's shared plugin pages open in the Directory's place. The list is read once, now.
+        if let client = model.client {
+            actions.pluginPages = { entry, server in
+                let source = PluginRemoteSource(server: server, serverName: model.server(server)?.name ?? "", resource: entry.id,
+                                                resourceName: entry.name, owner: entry.owner)
+                let pages = PluginRemotePagesModel(source: source, api: .live(client))
+                state.pluginPages = pages
+                Task { await pages.readList() }
             }
         }
 

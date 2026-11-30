@@ -5,7 +5,8 @@ import SwiftUI
 // Plugin releases: installing a plugin from a GitHub release, the consent that install waits for,
 // and the way back to the previous version (design/PLUGIN-PLATFORM.md "Trust and install").
 //
-//   Values         PluginConsentItem      one thing a release asks for: process, env, network, events, ui
+//   Values         PluginConsentItem      one thing a release asks for: process, env, network, events, ui,
+//                                         requires, write, observe, veto
 //                  PluginReleaseSource    the repository, tag, file and publisher key a version came from
 //                  PluginStagedRelease    a downloaded, verified release that has not run
 //                  PluginReleaseRef       owner/repo[@tag], as the person types it
@@ -26,7 +27,8 @@ import SwiftUI
 
 /// One thing a release asks the person to consent to, as the service lists it.
 struct PluginConsentItem: Identifiable, Hashable, Sendable {
-    /// The service's kind: process, env, network, events or ui. A kind this build doesn't know
+    /// The service's kind: process, env, network, events, ui, requires (another plugin it may
+    /// call), write (one write tool), observe or veto (one hooked operation). A kind this build doesn't know
     /// is kept and shown as it came, so no declared capability is ever left out of the sheet.
     let kind: String
     var value = ""
@@ -41,7 +43,25 @@ struct PluginConsentItem: Identifiable, Hashable, Sendable {
         case "network": "Reach the network host \(shownValue)"
         case "events": "Receive Agent Commander events named \(shownValue)"
         case "ui": value == "page" ? "Show a page in the Plugins mode" : value == "panel" ? "Show a panel" : "Show \(shownValue) in the window"
+        case "requires": "Use the plugin \(shownValue)"
+        case "write": "Offer the write tool \(shownValue)"
+        case "observe": "Be told after \(Self.operation(value).each)"
+        case "veto": "Block \(Self.operation(value).any)"
         default: shownValue.isEmpty ? kind : "\(kind): \(shownValue)"
+        }
+    }
+
+    /// A hooked operation in the sheet's words: after "Be told after", and after "Block". An
+    /// operation this build doesn't know is shown as the service named it.
+    static func operation(_ value: String) -> (each: String, any: String, subject: String) {
+        switch value {
+        case "run.start": return ("each run starts", "a run from starting", "the project, the agent and the task")
+        case "tool.call": return ("each plugin tool call", "a plugin tool call", "the tool and its arguments")
+        case "handoff": return ("each workspace hand-off", "a workspace hand-off", "the hand-off’s title and text")
+        case "commit": return ("each commit", "a commit", "the commit message and the changed files’ names")
+        default:
+            let shown = PluginReleaseText.line(value, limit: 120)
+            return ("each “\(shown)” operation", "a “\(shown)” operation", "what the operation acts on")
         }
     }
 
@@ -55,6 +75,10 @@ struct PluginConsentItem: Identifiable, Hashable, Sendable {
         case "events": "The plugin is told when these happen. It gets no Agent Commander token or socket."
         case "ui": value == "panel" ? "The plugin’s own web page, in a sandbox. The page reaches only the network hosts listed here, and no files."
                                     : "Agent Commander draws it from the plugin’s description, with the theme’s own colours and type."
+        case "requires": "This plugin may call that plugin and add entries to the places it opens to others. It works only while that plugin is installed and enabled."
+        case "write": "An agent may ask to run it in a project you grant it to. Every call still stops in Needs you, where you see exactly what would run before you allow it."
+        case "observe": "The plugin receives \(Self.operation(value).subject) when it ends. It cannot stop or change it."
+        case "veto": "Agent Commander asks the plugin first and sends it \(Self.operation(value).subject). If the plugin says no, or gives no answer in time, it does not go ahead. You see which plugin blocked it and why, and you can disable the hook."
         default: "This version of Agent Commander doesn’t know this kind. Ask the publisher what it means before you consent."
         }
     }
@@ -66,6 +90,10 @@ struct PluginConsentItem: Identifiable, Hashable, Sendable {
         case "network": "network"
         case "events": "dot.radiowaves.left.and.right"
         case "ui": "rectangle.on.rectangle"
+        case "requires": "puzzlepiece.extension"
+        case "write": "square.and.pencil"
+        case "observe": "eye"
+        case "veto": "hand.raised"
         default: "questionmark.circle"
         }
     }
@@ -466,6 +494,8 @@ final class PluginReleaseFeed {
     @ObservationIgnored let updates: PluginUpdateFeed
     /// The plugin index the Browse page reads (PluginIndex.swift).
     @ObservationIgnored let browse: PluginBrowseFeed
+    /// The plugins each workspace recommends (PluginRecommendations.swift).
+    @ObservationIgnored let recommendations = PluginRecommendationFeed()
 
     init(api: PluginReleaseAPI, browse: PluginBrowseFeed? = nil, adopt: @escaping @MainActor (PluginInventory) -> Void) {
         self.api = api
@@ -501,6 +531,7 @@ final class PluginReleaseFeed {
         }
         updates.stage = stage
         browse.stage = stage
+        recommendations.stage = stage
         updates.review = { [weak self] id in
             guard let self else { return false }
             await self.read()
@@ -511,6 +542,12 @@ final class PluginReleaseFeed {
 
     /// The staged release the sheet shows.
     var review: PluginStagedRelease? { reviewing.flatMap { id in staged.first { $0.id == id } } }
+
+    /// The workspaces' recommendations as a workspace page reads them, with what is installed
+    /// and staged (PluginRecommendations.swift).
+    func recommendationsContext(plugins: PluginFeed) -> PluginRecommendationsContext {
+        PluginRecommendationsContext(feed: recommendations, releases: self, plugins: plugins.plugins)
+    }
 
     // MARK: Reading
 

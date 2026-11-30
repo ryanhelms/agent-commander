@@ -309,14 +309,25 @@ enum LiveShell {
     ///   failures  why the last answer to a request didn't go through, by request. The row says so
     ///             and keeps its answers.
     ///   harnessAlerts  harnesses that were signed in and no longer are. Each offers Sign in.
+    ///   extra     rows another feature lists as they stand, such as an operation a plugin's hook
+    ///             blocked. Each carries its own answers, outcome and failure.
     static func inbox(pending: [RequestPresentation], network: ShellNetwork, now: Date,
                       decided: [NeedsYouItem] = [], failures: [String: String] = [:],
-                      harnessAlerts: [HarnessAlert] = []) -> NeedsYouInbox {
+                      harnessAlerts: [HarnessAlert] = [], extra: [NeedsYouItem] = []) -> NeedsYouInbox {
         var items: [NeedsYouItem] = pending.map { request in
             let isApproval = !request.choices.isEmpty && request.awaitingApprovalToolID != nil
             let detail = request.isWorkerDisconnected
                 ? "\(request.workerName) is disconnected. It can’t be answered until \(request.host) reconnects."
                 : "\(request.runTitle) in \(request.project) is stopped until this is answered."
+            // A write tool call that waits for the owner: named by what would run, never by the
+            // first line of the text form.
+            if let call = request.toolCall {
+                return NeedsYouItem(id: request.id, kind: .toolApproval,
+                                    origin: .worker(name: request.workerName, host: request.host),
+                                    title: call.headline,
+                                    detail: request.isWorkerDisconnected ? detail : call.waitingLine(worker: request.workerName),
+                                    waiting: nil, answers: [.reply])
+            }
             return NeedsYouItem(id: request.id, kind: isApproval ? .workerApproval : .workerQuestion,
                                 origin: .worker(name: request.workerName, host: request.host),
                                 title: firstLine(request.promptWithoutChoiceList), detail: detail,
@@ -368,12 +379,13 @@ enum LiveShell {
                                 detail: "On \(server). Friends can see presence and ask for access.",
                                 waiting: friend.request.requestedAt.map { max(0, now.timeIntervalSince($0)) })
         }
+        items += extra
         let answered = Dictionary(decided.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let live = Set(items.map(\.id))
         let shown = items.map { item -> NeedsYouItem in
             if let done = answered[item.id] { return done }
             var item = item
-            item.failure = failures[item.id]
+            item.failure = failures[item.id] ?? item.failure
             return item
         }
         return NeedsYouInbox(items: shown + decided.filter { !live.contains($0.id) })
@@ -383,7 +395,8 @@ enum LiveShell {
     /// it reaches and what the app already holds about it. Read from the same lists as `inbox`.
     /// Nil when nothing lists the request now.
     static func detail(for id: String, pending: [RequestPresentation], network: ShellNetwork,
-                       harnessAlerts: [HarnessAlert] = []) -> NeedsYouDetail? {
+                       harnessAlerts: [HarnessAlert] = [],
+                       extra: (String) -> NeedsYouDetail? = { _ in nil }) -> NeedsYouDetail? {
         if let request = pending.first(where: { $0.id == id }) {
             var scope = [NeedsYouFact(label: "Project", value: request.project),
                          NeedsYouFact(label: "Run", value: request.runTitle)]
@@ -398,12 +411,15 @@ enum LiveShell {
             if let session = request.workerSession?.sessionID, !session.isEmpty {
                 identity.append(NeedsYouFact(label: "Session", value: session, isData: true))
             }
-            return NeedsYouDetail(reference: request.shortID, prompt: request.promptWithoutChoiceList,
-                                  choices: request.choices.map { NeedsYouDetail.Choice(id: $0.id, label: $0.label) },
-                                  identity: identity, scope: scope, evidence: request.contextTail,
-                                  evidenceTitle: "Recent output from \(request.workerName)", answersHere: true,
-                                  unavailable: request.replyUnavailableStatement, held: request.replyHeldStatement,
-                                  sourceTitle: "Open worker")
+            var detail = NeedsYouDetail(reference: request.shortID, prompt: request.promptWithoutChoiceList,
+                                        choices: request.choices.map { NeedsYouDetail.Choice(id: $0.id, label: $0.label) },
+                                        identity: identity, scope: scope, evidence: request.contextTail,
+                                        evidenceTitle: "Recent output from \(request.workerName)", answersHere: true,
+                                        unavailable: request.replyUnavailableStatement, held: request.replyHeldStatement,
+                                        sourceTitle: "Open worker")
+            // A write tool approval shows the exact call in place of its text form.
+            detail.toolCall = request.toolCall
+            return detail
         }
         if let harness = HarnessAlert.harnessID(inboxID: id), let alert = harnessAlerts.first(where: { $0.harnessID == harness }) {
             return NeedsYouDetail(reference: alert.harnessID,
@@ -455,7 +471,7 @@ enum LiveShell {
                                   scope: [NeedsYouFact(label: "Accepting gives", value: "Each other’s presence, and the right to ask for access. No access is given by itself.")],
                                   sourceTitle: "Open in People")
         }
-        return nil
+        return extra(id)
     }
 
     /// The network's word on an answered request, as the inbox's outcome.
@@ -484,6 +500,8 @@ struct LiveNeedsYouPage: View {
     let decided: [NeedsYouItem]
     var failures: [String: String] = [:]
     var harnessAlerts: [HarnessAlert] = []
+    /// Rows another feature lists, built for the page's own time.
+    var extra: (Date) -> [NeedsYouItem] = { _ in [] }
     var now: Date? = nil
     let decide: (NeedsYouInbox, String, NeedsYouDecision) -> Void
     let open: (String) -> Void
@@ -501,7 +519,7 @@ struct LiveNeedsYouPage: View {
 
     private func page(at date: Date) -> some View {
         let inbox = LiveShell.inbox(pending: pending, network: network, now: date, decided: decided, failures: failures,
-                                    harnessAlerts: harnessAlerts)
+                                    harnessAlerts: harnessAlerts, extra: extra(date))
         var review = review
         review?.now = date
         return NeedsYouPage(inbox: inbox, decide: { id, decision in decide(inbox, id, decision) }, open: open,

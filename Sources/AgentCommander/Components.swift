@@ -355,6 +355,9 @@ struct RequestPresentation: Identifiable, Equatable {
     /// The explicit choices the service offered. When present, the reply must be the exact ID of
     /// one of them; the service rejects any other answer. Empty for a free-form request.
     var choices: [QuestionChoice] = []
+    /// The exact write tool call this request approves, when the service says it is one
+    /// (`Question.toolCall`). Needs you shows it in full before the person allows it.
+    var toolCall: QuestionToolCall? = nil
     /// The asking worker's reported provider usage, as on its tile. Nil without a session.
     var workerTelemetry: ProviderTelemetry? = nil
     /// The asking worker's one tool call that is awaiting this request's approval, resolved from
@@ -1187,6 +1190,7 @@ extension RunContent {
                     workerTurnIsRunning: TaskState(api: worker.state).isActiveTurn,
                     workerSession: worker.boundSession,
                     choices: question.choices ?? [],
+                    toolCall: question.toolCall,
                     workerTelemetry: telemetry,
                     awaitingApprovalToolID: awaitingToolID,
                     exactApprovalToolID: exactToolID,

@@ -2,8 +2,9 @@ import Foundation
 
 // ATOMIC LEVEL: Values (Needs you inbox).
 // One inbox for everything that waits on the person: questions and approvals from their own
-// workers, and approvals, access requests and friend requests from the network. The values here
-// say where each request came from, what can be done with it and which comes first.
+// workers, write tool calls that wait to be allowed, operations a plugin's hook blocked, and
+// approvals, access requests and friend requests from the network. The values here say where each
+// request came from, what can be done with it and which comes first.
 
 /// Something that waits on the person.
 struct NeedsYouItem: Identifiable, Equatable, Sendable {
@@ -11,10 +12,28 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
         case workerQuestion, workerApproval, networkApproval, accessRequest, friendRequest
         /// A harness on this Mac that was signed in and no longer is.
         case harnessSignIn
+        /// A write tool call from one of the person's workers that runs only if they allow it
+        /// (the service's request kind `tool_approval`). It lapses after five minutes.
+        case toolApproval
+        /// An operation a plugin's hook blocked. Nothing waits on it; the person is told which
+        /// plugin blocked what and why, and is offered what the service allows.
+        case blockedOperation
+
+        /// The kind of a worker's request, by the service's own name for it. A name this build
+        /// doesn't know is read as a question or an approval, with the service's choices as its
+        /// answers, so a request kind a newer service adds is never hidden.
+        init(request kind: String?, isApproval: Bool) {
+            switch kind {
+            case "tool_approval": self = .toolApproval
+            default: self = isApproval ? .workerApproval : .workerQuestion
+            }
+        }
 
         /// The word on the row's kind tag.
         var tag: String {
             switch self {
+            case .toolApproval: "write tool"
+            case .blockedOperation: "blocked"
             case .workerQuestion: "question"
             case .workerApproval, .networkApproval: "approval"
             case .accessRequest: "access"
@@ -23,9 +42,11 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
             }
         }
 
-        var isLocal: Bool { self == .workerQuestion || self == .workerApproval }
+        var isLocal: Bool { self == .workerQuestion || self == .workerApproval || self == .toolApproval }
         /// This Mac's own: neither a worker's request nor the network's.
         var isDevice: Bool { self == .harnessSignIn }
+        /// A plugin's doing on this Mac: neither a worker's request nor the network's.
+        var isPlugin: Bool { self == .blockedOperation }
     }
 
     /// Where the request came from.
@@ -34,20 +55,30 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
         case worker(name: String, host: String)
         /// A friend, through a server.
         case friend(handle: String, server: String, serverID: String)
+        /// A plugin installed on this Mac, by one of its hooks.
+        case plugin(name: String, hook: String)
 
         /// The first line of the origin cell.
         var name: String {
             switch self {
             case .worker(let name, _): name
             case .friend(let handle, _, _): handle
+            case .plugin(let name, _): name
             }
         }
 
-        /// The second line of the origin cell: the host or the server.
+        /// Both on one line: "ada on build-01", "Jira lookups, hook acme.jira.guard".
+        var line: String {
+            if case .plugin(let name, let hook) = self { return "\(name), hook \(hook)" }
+            return "\(name) on \(place)"
+        }
+
+        /// The second line of the origin cell: the host, the server or the hook.
         var place: String {
             switch self {
             case .worker(_, let host): host
             case .friend(_, let server, _): server
+            case .plugin(_, let hook): hook
             }
         }
     }
@@ -75,7 +106,8 @@ struct NeedsYouItem: Identifiable, Equatable, Sendable {
     var verbs: [NeedsYouVerb] {
         if let answers { return answers }
         switch kind {
-        case .workerQuestion: return [.reply]
+        case .workerQuestion, .toolApproval: return [.reply]
+        case .blockedOperation: return [.dismiss]
         case .workerApproval, .networkApproval: return [.deny, .approve]
         case .accessRequest: return [.decline, .review]
         case .friendRequest: return [.decline, .accept]
@@ -91,12 +123,27 @@ enum NeedsYouVerb: String, Sendable {
     case signIn
     /// Asks for one queued workspace hand-off to be scheduled. It promises no immediate run.
     case start
+    /// Lets the next identical operation pass a hook that gave no answer, one time.
+    case allowOnce
+    /// Turns off the hook that blocked an operation.
+    case disableHook
+    /// Takes a blocked operation out of the inbox. It decides nothing about the operation. It is
+    /// offered only alone, as the row's one answer.
+    case dismiss
 
-    var title: String { self == .signIn ? "Sign in" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var title: String {
+        switch self {
+        case .signIn: "Sign in"
+        case .allowOnce: "Allow once"
+        case .disableHook: "Disable hook"
+        default: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+        }
+    }
 
     /// The row's one primary answer.
     var isPrimary: Bool {
         self == .approve || self == .review || self == .accept || self == .reply || self == .signIn || self == .start
+            || self == .allowOnce || self == .dismiss
     }
 
     /// The decision the verb makes at once. Reply first needs the text.
@@ -108,6 +155,9 @@ enum NeedsYouVerb: String, Sendable {
         case .decline: .declined
         case .review: .inReview
         case .accept: .accepted
+        case .allowOnce: .allowedOnce
+        case .disableHook: .hookDisabled
+        case .dismiss: .dismissed
         case .reply, .signIn: nil
         }
     }
@@ -121,6 +171,12 @@ enum NeedsYouDecision: Equatable, Sendable {
     /// The full review is open; the request is no longer waiting in the inbox.
     case inReview
     case replied(String)
+    /// A blocked operation may pass its hook once. The agent has to try it again.
+    case allowedOnce
+    /// The hook that blocked an operation is turned off.
+    case hookDisabled
+    /// A blocked operation was taken out of the inbox.
+    case dismissed
 
     /// The word in the outcome well.
     var title: String {
@@ -132,14 +188,17 @@ enum NeedsYouDecision: Equatable, Sendable {
         case .accepted: "Accepted"
         case .inReview: "In review"
         case .replied: "Replied"
+        case .allowedOnce: "Allowed once"
+        case .hookDisabled: "Hook disabled"
+        case .dismissed: "Dismissed"
         }
     }
 
     var tone: Tone {
         switch self {
-        case .approved, .startRequested, .accepted, .replied: .working
+        case .approved, .startRequested, .accepted, .replied, .allowedOnce: .working
         case .denied: .failure
-        case .declined: .neutral
+        case .declined, .hookDisabled, .dismissed: .neutral
         case .inReview: .focus
         }
     }
@@ -183,7 +242,9 @@ struct NeedsYouInbox: Equatable, Sendable {
     var pendingCount: Int { pending.count }
     var localCount: Int { pending.filter(\.kind.isLocal).count }
     var deviceCount: Int { pending.filter(\.kind.isDevice).count }
-    var networkCount: Int { pendingCount - localCount - deviceCount }
+    /// Operations a plugin's hook blocked.
+    var blockedCount: Int { pending.filter(\.kind.isPlugin).count }
+    var networkCount: Int { pendingCount - localCount - deviceCount - blockedCount }
 
     func pendingCount(of kind: NeedsYouItem.Kind) -> Int { pending.filter { $0.kind == kind }.count }
 
@@ -196,19 +257,23 @@ struct NeedsYouInbox: Equatable, Sendable {
         if localCount > 0 { parts.append("\(localCount) from your workers") }
         if networkCount > 0 { parts.append("\(networkCount) from the network") }
         if deviceCount > 0 { parts.append(deviceCount == 1 ? "1 sign-in" : "\(deviceCount) sign-ins") }
+        if blockedCount > 0 { parts.append("\(blockedCount) blocked by a plugin") }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     /// Where a request stands in the order of urgency. Lower comes first.
-    ///   0  about to lapse (under five minutes left)
-    ///   1  your own worker is stopped on an approval or a question
+    ///   0  about to lapse (under five minutes left), and a write tool call, which the service
+    ///      gives five minutes in all
+    ///   1  your own worker is stopped on an approval or a question, or an operation of yours
+    ///      was blocked
     ///   2  a friend's agent waits on an approval
     ///   3  someone asks for access
     ///   4  a friend request
     static func rank(_ item: NeedsYouItem) -> Int {
         if let left = item.expiresIn, left < closing { return 0 }
         switch item.kind {
-        case .workerApproval, .workerQuestion, .harnessSignIn: return 1
+        case .toolApproval: return 0
+        case .workerApproval, .workerQuestion, .harnessSignIn, .blockedOperation: return 1
         case .networkApproval: return 2
         case .accessRequest: return 3
         case .friendRequest: return 4

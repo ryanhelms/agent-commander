@@ -6,6 +6,8 @@ import SwiftUI
 //
 //   Molecules  PluginRow           a plugin in a list: mark, name, ID and tool count, version, state
 //              PluginEnableSwitch  the switch that enables or disables a plugin, at the row's end
+//              PluginSharePagesRow the switch that shares a plugin's declarative pages with people, and who then sees them
+//              (a plugin's hooks and the operations they blocked: PluginHookViews.swift)
 //              PluginGrantRow      one checkout a tool is granted to, with its settings and verbs
 //              PluginToolBlock     a tool: its name, what it does, its grants, and Grant
 //              PluginSettingField  one settings field with the control for its kind
@@ -104,6 +106,74 @@ struct PluginEnableSwitch: View {
             .accessibilityLabel("\(plugin.name) enabled")
             .accessibilityHint(Self.hint(for: plugin))
             .accessibilityIdentifier("plugin-enabled-\(plugin.id)")
+    }
+}
+
+/// The switch that shares one plugin's declarative pages with people, off until the owner turns it
+/// on. The sentence beside it says who then sees the pages, before the switch is touched: the
+/// reach is wider than one worker, and the row says so in plain words. While the call runs the
+/// switch shows what was asked for and takes no input; the state word changes only when the
+/// service answers.
+struct PluginSharePagesRow: View {
+    let plugin: Plugin
+    /// The titles of the plugin's declarative pages. Empty when the registry lists none now.
+    var pages: [String] = []
+    /// What a change in flight asked for. Nil when none runs.
+    var asked: Bool? = nil
+    let set: (Bool) -> Void
+    @Environment(\.theme) private var theme
+
+    static let title = "Share its pages with people"
+
+    /// Who sees the pages once the switch is on. Shown whether it is on or off.
+    static let reach = "Anyone with a Watch grant on any one of your shared workers can then see this plugin’s pages. It does not matter which worker the grant is for."
+
+    /// What the switch's state means now.
+    static func standing(isOn: Bool) -> String {
+        isOn ? "Shared. Turning it off ends what people are reading at once."
+             : "Not shared. Only you see this plugin’s pages."
+    }
+
+    /// What ends the sharing without the owner's press.
+    static let lapses = "An update that asks for more consent or is signed by another key turns this off. So does removing the plugin."
+
+    /// "Broker" or "Broker, Topics and 2 more".
+    static func pageList(_ pages: [String]) -> String {
+        let shown = pages.prefix(3).map { PluginReleaseText.line($0, limit: 60) }.joined(separator: ", ")
+        return pages.count > 3 ? "\(shown) and \(pages.count - 3) more" : shown
+    }
+
+    var body: some View {
+        let isOn = asked ?? plugin.sharesPages
+        VStack(alignment: .leading, spacing: Space.s) {
+            HStack(alignment: .center, spacing: Space.m) {
+                Text(Self.title).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Space.s)
+                ThemeStatus(text: plugin.sharesPages ? "Shared" : "Not shared", tone: plugin.sharesPages ? .attention : .neutral)
+                    .accessibilityHidden(true)
+                Toggle(Self.title, isOn: Binding(get: { isOn }, set: { set($0) }))
+                    .labelsHidden()
+                    .themeSwitch()
+                    .controlSize(.small)
+                    .disabled(asked != nil)
+                    .help(Self.reach)
+                    .accessibilityLabel("\(Self.title): \(plugin.name)")
+                    .accessibilityValue(plugin.sharesPages ? "Shared" : "Not shared")
+                    .accessibilityHint(Self.reach)
+                    .accessibilityIdentifier("plugin-share-pages-\(plugin.id)")
+            }
+            Text(Self.reach).themeType(theme.type.sub).foregroundStyle(.theme(\.color.foreground))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("plugin-share-pages-reach")
+            if !pages.isEmpty {
+                MultiplayerSummaryLine(label: pages.count == 1 ? "Page" : "Pages", value: Self.pageList(pages))
+                    .help(pages.joined(separator: ", "))
+            }
+            Text(Self.standing(isOn: plugin.sharesPages) + " " + Self.lapses)
+                .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -371,6 +441,13 @@ struct PluginDetail: View {
     var restartRequired = false
     /// Installing from a release. Where it is unavailable the inspector shows no source band.
     var releases = PluginReleasesContext()
+    /// The titles of the plugin's declarative pages. Empty for a plugin without one, which gets
+    /// no sharing switch.
+    var declarativePages: [String] = []
+    /// What a change to page sharing in flight asked for.
+    var sharingAsked: Bool? = nil
+    /// The plugin's hooks and the operations they blocked.
+    var hooks = PluginHooksContext()
     let actions: PluginActions
     /// Opens the plugin's own panel. Nil for a plugin without one.
     var openPanel: (() -> Void)? = nil
@@ -442,6 +519,19 @@ struct PluginDetail: View {
                     PluginSourceBand(plugin: plugin, isRollingBack: releases.rollingBack.contains(plugin.id),
                                      failure: releases.failures[plugin.id],
                                      rollback: { releases.actions.rollback(plugin.id) })
+                }
+                // Sharing is offered only for a plugin with a declarative page. One that is still
+                // shared keeps the switch, so it can always be turned off.
+                if !declarativePages.isEmpty || plugin.sharesPages {
+                    band("Sharing") {
+                        PluginSharePagesRow(plugin: plugin, pages: declarativePages, asked: sharingAsked,
+                                            set: { actions.setSharing($0, plugin.id) })
+                    }
+                    .accessibilityIdentifier("plugin-sharing")
+                }
+                // The plugin's hooks, each with its switch, and what they blocked lately.
+                if !hooks.hooks(of: plugin.id).isEmpty || !hooks.blocks(of: plugin.id).isEmpty {
+                    PluginHookBand(plugin: plugin, hooks: hooks)
                 }
                 MultiplayerBand {
                     VStack(alignment: .leading, spacing: Space.m) {
@@ -751,7 +841,10 @@ struct PluginsPage: View {
                     if let plugin {
                         PluginDetail(plugin: plugin, busy: context.busy, failure: context.failures[plugin.id],
                                      log: context.logs[plugin.id] ?? PluginLogState(), restartRequired: context.restartRequired,
-                                     releases: context.releases, actions: context.actions,
+                                     releases: context.releases,
+                                     declarativePages: context.declarativePages[plugin.id] ?? [],
+                                     sharingAsked: context.sharing[plugin.id], hooks: context.hooks,
+                                     actions: context.actions,
                                      openPanel: plugin.id == MQTTBridge.pluginID && openPanel != nil ? { openPanel?(PluginPlace.mqtt) } : nil)
                             // The log is read for the plugin on screen, once each time it is chosen.
                             .task(id: plugin.id) { await context.actions.readLog(plugin.id) }

@@ -399,6 +399,15 @@ struct Question: Decodable, Identifiable, Equatable, Sendable {
     /// worker prefix. The worker's transcript names that call `<worker ID>:<this ID>`. Nil on a
     /// request that names no call, and on records that predate the field.
     var providerToolCallID: String? = nil
+    /// The service's kind of request. Nil for a question or a provider permission;
+    /// `tool_approval` for a write tool call that waits for the local owner. A kind this build
+    /// doesn't know is kept as sent and read as an ordinary request with its choices.
+    var kind: String? = nil
+    /// The exact call a `tool_approval` request approves. Nil on any other request.
+    var toolCall: QuestionToolCall? = nil
+
+    /// The kind of a write tool call that waits for the local owner.
+    static let toolApprovalKind = "tool_approval"
 
     init(id: String, workerID: String, question: String, status: String, answer: String,
          delivery: String? = nil, choices: [QuestionChoice]? = nil, providerToolCallID: String? = nil) {
@@ -417,6 +426,42 @@ struct Question: Decodable, Identifiable, Equatable, Sendable {
 
     /// The answer was accepted, and the service cannot say whether the worker received it.
     var deliveryIsUnknown: Bool { delivery?.lowercased() == "unknown" }
+}
+
+/// The exact call a `tool_approval` request approves (Go: `service.ToolCallApproval`). The digest
+/// binds the approval to this one call: its run, worker, tool, version, project and arguments.
+struct QuestionToolCall: Equatable, Sendable {
+    /// The tool's ID, such as `acme.jira.create_issue`.
+    let tool: String
+    let version: Int
+    /// What the tool says it does. The plugin's own text.
+    var description = ""
+    /// The absolute path of the checkout the call would write in.
+    let project: String
+    /// The arguments, exactly as the call carries them. An object.
+    let arguments: AGUIValue
+    let digest: String
+
+    init(tool: String, version: Int, description: String = "", project: String, arguments: AGUIValue, digest: String) {
+        self.tool = tool
+        self.version = version
+        self.description = description
+        self.project = project
+        self.arguments = arguments
+        self.digest = digest
+    }
+
+    /// Reads the call, whole or not at all: a call without its tool, version, project, arguments
+    /// object or digest is not shown as one, because the person would approve what they can't see.
+    init?(projection value: AGUIValue?) {
+        guard let fields = value?.objectValue, let tool = fields["tool"]?.stringValue, !tool.isEmpty,
+              let version = fields["version"]?.intValue,
+              let project = fields["project"]?.stringValue,
+              let arguments = fields["arguments"], arguments.objectValue != nil,
+              let digest = fields["digest"]?.stringValue, !digest.isEmpty else { return nil }
+        self.init(tool: tool, version: version, description: fields["description"]?.stringValue ?? "",
+                  project: project, arguments: arguments, digest: digest)
+    }
 }
 
 /// One choice offered with a request: the ID the reply must carry and the label to show.
@@ -444,6 +489,10 @@ extension Question {
                   choices: Self.choices(fields["choices"]),
                   // Never throws: an empty or unreadable ID reads as none, so the request stays.
                   providerToolCallID: fields["provider_tool_call_id"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 })
+        // Never throws: a kind that is not text reads as none, and a call that is not whole reads
+        // as none, so the request stays readable as its text.
+        kind = fields["kind"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        toolCall = kind == Self.toolApprovalKind ? QuestionToolCall(projection: fields["tool_call"]) : nil
     }
 
     /// The offered choices, all or none. A list with any element that is not an `{id, label}`

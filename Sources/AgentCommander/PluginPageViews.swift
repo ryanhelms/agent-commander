@@ -1002,10 +1002,13 @@ struct DeclarativePage: View {
         WorkspacePage {
             header(layout?.header)
         } content: {
+            if let remote = context.remote { remoteNote(remote) }
             if let layout {
                 if context.link == .stale {
-                    Callout(symbol: "bolt.horizontal.circle", title: "Showing what \(context.pluginName) last sent",
-                            detail: "The Agent Commander service stopped answering. This page updates when it answers again.",
+                    Callout(symbol: "bolt.horizontal.circle",
+                            title: context.remote?.staleTitle ?? "Showing what \(context.pluginName) last sent",
+                            detail: context.remote?.staleDetail
+                                ?? "The Agent Commander service stopped answering. This page updates when it answers again.",
                             tone: .attention)
                         .accessibilityIdentifier("plugin-page-stale")
                 }
@@ -1081,6 +1084,20 @@ struct DeclarativePage: View {
                 }
             }
         }
+    }
+
+    /// The note over a page read from another person's Mac: whose it is, what reading it costs,
+    /// and the way back.
+    private func remoteNote(_ remote: PluginPageRemote) -> some View {
+        HStack(alignment: .center, spacing: Space.m) {
+            Callout(symbol: "person.2", title: remote.title, detail: remote.detail, tone: .focus)
+            if let leave = context.actions.leave {
+                Button(remote.leaveTitle, action: leave)
+                    .buttonStyle(ThemeButtonStyle())
+                    .accessibilityIdentifier("plugin-page-leave")
+            }
+        }
+        .accessibilityIdentifier("plugin-page-remote")
     }
 
     /// A browser pair's scrolling height: both panels end level, with or without a heading.

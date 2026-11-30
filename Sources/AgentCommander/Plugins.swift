@@ -141,6 +141,9 @@ struct Plugin: Identifiable, Equatable, Sendable {
     var consented: [PluginConsentItem] = []
     /// The version a rollback returns to. Empty when none is kept.
     var previousVersion = ""
+    /// The owner's choice on this Mac: people with a Watch grant on any one shared worker can see
+    /// this plugin's declarative pages. Off until the owner turns it on.
+    var sharesPages = false
 
     /// A rollback has somewhere to go.
     var canRollBack: Bool { !previousVersion.isEmpty }
@@ -506,6 +509,7 @@ enum PluginSnapshot {
         let source: PluginReleaseSnapshot.SourceWire?
         let consented_capabilities: [PluginReleaseSnapshot.ItemWire]?
         let previous_version: String?
+        let share_pages: Bool?
     }
 
     private struct ToolWire: Decodable {
@@ -551,6 +555,7 @@ enum PluginSnapshot {
             plugin.source = wire.source?.source
             plugin.consented = (wire.consented_capabilities ?? []).compactMap(\.item)
             plugin.previousVersion = wire.previous_version ?? ""
+            plugin.sharesPages = wire.share_pages ?? false
             plugin.tools = (wire.tools ?? []).compactMap { tool -> PluginTool? in
                 guard let id = tool.id, !id.isEmpty else { return nil }
                 let grants = (tool.grants ?? []).compactMap { grant -> PluginGrant? in
@@ -579,6 +584,11 @@ enum PluginSnapshot {
         return Data(AGUIValue.object(body).compactText.utf8)
     }
 
+    /// The body of `POST /v1/plugins/{id}/sharing`.
+    static func sharingBody(_ share: Bool) -> Data {
+        Data(AGUIValue.object(["share_pages": .bool(share)]).compactText.utf8)
+    }
+
     static func revokeBody(tool: String, project: String) -> Data {
         Data(AGUIValue.object(["tool": .string(tool), "project": .string(project)]).compactText.utf8)
     }
@@ -596,6 +606,13 @@ struct PluginAPI: Sendable {
     var setEnabled: @Sendable (_ pluginID: String, _ enabled: Bool) async throws -> PluginInventory = { _, _ in
         throw ServiceError.rejected("this service can’t enable or disable plugins")
     }
+    /// Turns sharing a plugin's declarative pages with people on or off. The answer is the whole
+    /// list, with each plugin's choice as the service holds it.
+    var setSharing: @Sendable (_ pluginID: String, _ share: Bool) async throws -> PluginInventory = { _, _ in
+        throw ServiceError.rejected("this service can’t share plugin pages")
+    }
+    /// The hooks of the installed plugins and the operations they blocked (PluginHooks.swift).
+    var hooks = PluginHookAPI()
 }
 
 /// The installed plugins and their grants, with every call the Plugins mode makes. The service
@@ -621,8 +638,12 @@ final class PluginFeed {
     private(set) var busy = Set<String>()
     /// Plugins with an enable or disable in flight, each with what was asked for.
     private(set) var switching: [String: Bool] = [:]
+    /// Plugins with a change to page sharing in flight, each with what was asked for.
+    private(set) var sharing: [String: Bool] = [:]
     /// Why the last call for a plugin didn't go through, by plugin ID.
     private(set) var failures: [String: String] = [:]
+    /// The plugins' hooks and the operations they blocked.
+    let hooks: PluginHookFeed
     /// Each plugin's log, once asked for.
     private(set) var logs: [String: PluginLogState] = [:]
     /// The grant the window shows in a sheet.
@@ -633,12 +654,17 @@ final class PluginFeed {
     @ObservationIgnored private var pause: Task<Void, Never>?
     @ObservationIgnored private var lastQuietRead = Date.distantPast
 
-    init(api: PluginAPI) { self.api = api }
+    init(api: PluginAPI) {
+        self.api = api
+        hooks = PluginHookFeed(api: api.hooks)
+    }
 
     /// A fixed list for previews and fixtures. It never connects, and its actions change the
     /// list in place.
-    init(fixture plugins: [Plugin], restartRequired: Bool = false, logs: [String: PluginLog] = [:], link: Link = .live) {
+    init(fixture plugins: [Plugin], restartRequired: Bool = false, logs: [String: PluginLog] = [:], link: Link = .live,
+         hooks: PluginHookFeed? = nil) {
         api = nil
+        self.hooks = hooks ?? PluginHookFeed(fixture: [], blocks: [])
         self.plugins = plugins
         self.restartRequired = restartRequired
         self.logs = logs.mapValues { PluginLogState(log: $0) }
@@ -683,8 +709,15 @@ final class PluginFeed {
         pause?.cancel()
     }
 
-    /// Replaces the list with what the service answered.
+    /// Takes the workspace feed's plugin sections, by section name. The hooks' blocks arrive here.
+    func takeWorkspaceSections(_ sections: AGUIValue?) {
+        hooks.take(section: sections?[PluginHookFeed.workspaceSection])
+    }
+
+    /// Replaces the list with what the service answered. A plugin that was enabled, disabled,
+    /// installed or removed changes which hooks are bound, so the hooks are read again.
     func apply(_ list: PluginInventory) {
+        if api != nil { Task { await hooks.read() } }
         plugins = list.plugins
         restartRequired = list.restartRequired
         loadError = list.loadError
@@ -809,6 +842,28 @@ final class PluginFeed {
         }
     }
 
+    // MARK: Sharing pages
+
+    /// Turns sharing a plugin's declarative pages with people on or off. The switch shows what
+    /// was asked for while the call runs, and the plugin's own value only once the service answers.
+    func setSharing(_ share: Bool, pluginID: String) async {
+        guard sharing[pluginID] == nil, let plugin = plugin(pluginID), plugin.sharesPages != share else { return }
+        guard let api else {
+            // A fixture has no service: it flips its own record.
+            if let index = plugins.firstIndex(where: { $0.id == pluginID }) { plugins[index].sharesPages = share }
+            return
+        }
+        sharing[pluginID] = share
+        failures[pluginID] = nil
+        defer { sharing[pluginID] = nil }
+        do {
+            apply(try await api.setSharing(pluginID, share))
+        } catch {
+            failures[pluginID] = HarnessFeed.sentence(share ? "Couldn’t share the plugin’s pages. They are still not shared."
+                                                            : "Couldn’t stop sharing the plugin’s pages. They are still shared.", error)
+        }
+    }
+
     private func setFixtureEnabled(_ enabled: Bool, _ pluginID: String) {
         guard let index = plugins.firstIndex(where: { $0.id == pluginID }) else { return }
         let refused = !plugins[index].problem.isEmpty
@@ -848,6 +903,7 @@ struct PluginActions {
     var closeGrant: @MainActor () -> Void = {}
     var revoke: @MainActor (_ pluginID: String, _ toolID: String, _ project: String) -> Void = { _, _, _ in }
     var setEnabled: @MainActor (_ enabled: Bool, _ pluginID: String) -> Void = { _, _ in }
+    var setSharing: @MainActor (_ share: Bool, _ pluginID: String) -> Void = { _, _ in }
 }
 
 /// The feed's state as the window shows it, and its intents.
@@ -860,6 +916,13 @@ struct PluginsContext {
     var busy = Set<String>()
     /// Plugins with an enable or disable in flight, each with what was asked for.
     var switching: [String: Bool] = [:]
+    /// Plugins with a change to page sharing in flight, each with what was asked for.
+    var sharing: [String: Bool] = [:]
+    /// The titles of each enabled plugin's declarative pages, by plugin ID. Only a plugin listed
+    /// here has pages to share, so only it gets the sharing switch.
+    var declarativePages: [String: [String]] = [:]
+    /// The plugins' hooks and the operations they blocked.
+    var hooks = PluginHooksContext()
     var failures: [String: String] = [:]
     var logs: [String: PluginLogState] = [:]
     var draft: PluginGrantDraft? = nil
@@ -872,8 +935,12 @@ struct PluginsContext {
     init() {}
 
     /// Reads the feed. Every property read here is observed by the view that calls it.
-    @MainActor init(feed: PluginFeed, projects: [PluginProject] = [], releases: PluginReleaseFeed? = nil) {
+    @MainActor init(feed: PluginFeed, projects: [PluginProject] = [], releases: PluginReleaseFeed? = nil,
+                    registry: ContributionRegistry? = nil) {
         if let releases { self.releases = PluginReleasesContext(feed: releases) }
+        if let registry { declarativePages = registry.declarativePageTitles }
+        sharing = feed.sharing
+        hooks = PluginHooksContext(feed: feed.hooks, plugins: feed.plugins)
         plugins = feed.plugins
         restartRequired = feed.restartRequired
         loadError = feed.loadError
@@ -897,7 +964,8 @@ struct PluginsContext {
             saveGrant: { Task { await feed.saveGrant() } },
             closeGrant: { feed.closeGrant() },
             revoke: { plugin, tool, project in Task { await feed.revoke(pluginID: plugin, toolID: tool, project: project) } },
-            setEnabled: { enabled, plugin in Task { await feed.setEnabled(enabled, pluginID: plugin) } })
+            setEnabled: { enabled, plugin in Task { await feed.setEnabled(enabled, pluginID: plugin) } },
+            setSharing: { share, plugin in Task { await feed.setSharing(share, pluginID: plugin) } })
     }
 
     /// The counts the navigation shows, with what the release feed adds: the Browse and Updates
@@ -1068,8 +1136,33 @@ extension ServiceClient {
         try PluginSnapshot.decodeLog(try await pluginCall("GET", "/\(Self.percentEncoded(id))/log", timeout: 10))
     }
 
+    /// Turns sharing a plugin's declarative pages with people on or off. The answer is the whole list.
+    nonisolated func setPluginSharing(_ id: String, _ share: Bool) async throws -> PluginInventory {
+        try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/sharing",
+                                                       body: PluginSnapshot.sharingBody(share), timeout: 10))
+    }
+
     /// Enables or disables a plugin. The body is empty; the answer is the whole list.
     nonisolated func setPluginEnabled(_ id: String, _ enabled: Bool) async throws -> PluginInventory {
         try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/\(enabled ? "enable" : "disable")", timeout: 10))
+    }
+}
+
+// MARK: - Which plugins have pages to share
+
+extension ContributionRegistry {
+    /// The titles of each third-party plugin's declarative pages, by plugin ID. A web panel and a
+    /// native page are never shared, so they are not listed. A disabled plugin contributes
+    /// nothing, so it is not listed either.
+    var declarativePageTitles: [String: [String]] {
+        var titles: [String: [String]] = [:]
+        for plugin in thirdParty {
+            let pages = (plugin.points[PluginContributions.pagesPoint] ?? []).compactMap { value -> String? in
+                guard let id = value.objectValue?["id"]?.stringValue, let page = plugin.page(id), page.kind == .declarative else { return nil }
+                return page.title
+            }
+            if !pages.isEmpty { titles[plugin.id] = pages }
+        }
+        return titles
     }
 }

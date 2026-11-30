@@ -85,6 +85,9 @@ struct ActivityFailure: Equatable {
     let exact: String
     /// The rest of the provider's message, written for the agent. Shown as text only.
     var rest: String? = nil
+    /// What the outcome means when it is not the provider's doing: a call Commander itself did
+    /// not run (PluginToolRefusal). Nil keeps the outcome's own words.
+    var meaningOverride: String? = nil
 
     var tag: ActivityTag {
         switch outcome {
@@ -94,7 +97,8 @@ struct ActivityFailure: Equatable {
         }
     }
     var meaning: String {
-        switch outcome {
+        if let meaningOverride { return meaningOverride }
+        return switch outcome {
         case .blocked: "the provider refused permission; the tool never ran"
         case .failed: "the tool ran and reported an error"
         case .interrupted: "the session ended before the tool's result was recorded"
@@ -1205,6 +1209,7 @@ enum ActivitySteps {
                 wording.tag = ActivityTag(word: "waiting", tone: .wait)
             }
             apply(wording, to: &step, status: status, result: first.result, hidesSecrets: facts.hidesSecrets)
+            refuse(&step, call: first, wording: wording)
             return step
         }
         // Several calls: the workflow's own state speaks. A failed call inside it stays visible
@@ -1267,8 +1272,26 @@ enum ActivitySteps {
             step.failure = failure
             step.tag = failure.tag
         }
+        switch flow.link {
+        case .revision, .single: refuse(&step, call: last, wording: ActivityWords.commander(last, detail: nil))
+        default: break
+        }
         step.help = flow.reference.map { "Linked by exact \($0)" }
         return step
+    }
+
+    /// An extension call that Commander did not run answers with a refusal as its result, not
+    /// with an error: a plugin's hook blocked it, or nobody allowed it in Needs you. The line
+    /// then reads as blocked, with who refused and why (PluginToolRefusal).
+    private static func refuse(_ step: inout ActivityStep, call: CommanderCall, wording: ActivityWording) {
+        guard call.tool == .callTool, step.state == .done, let refusal = PluginToolRefusal(resultText: call.result?.output) else { return }
+        let failure = refusal.activityFailure
+        step.state = .failed
+        // The tool never ran, so the line does not say it failed.
+        step.sentence = call.argument("id").map { ActivitySentence(.text("Extension "), .mono($0), .text(" did not run")) }
+            ?? ActivitySentence("The extension did not run")
+        step.failure = failure
+        step.tag = failure.tag
     }
 
     static func step(thought entry: TranscriptEntry, facts: ActivityFacts) -> ActivityStep? {

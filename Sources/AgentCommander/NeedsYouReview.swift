@@ -12,6 +12,7 @@ import SwiftUI
 //   NeedsYouCopyLink        copies the request's link and says so
 //   NeedsYouReviewBar       back or title, the mode, the link and close
 //   NeedsYouReviewAnswer    a worker's answer: one button per choice, or a field and Send reply
+//   (NeedsYouToolCallCard   the exact write tool call an approval is about: NeedsYouToolCall.swift)
 //   NeedsYouRowFocus        the list's keyboard and VoiceOver focus, by request
 //   NeedsYouRowOpening      makes a row's one button the way into its request
 //   NeedsYouReviewCue       "Review", drawn as a row's one primary action
@@ -379,7 +380,7 @@ struct NeedsYouOpenRow: View {
                 }
                 .padding(.horizontal, Space.m + 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                NeedsYouClockLabel(waiting: item.waiting, expiresIn: item.isPending ? item.expiresIn : nil)
+                NeedsYouClockLabel(waiting: item.waiting, expiresIn: item.isPending ? item.expiresIn : nil, isPast: item.kind.isPlugin)
                     .frame(width: NeedsYouLayout.clockWidth, alignment: .trailing)
                     .opacity(item.isPending ? 1 : 0)
                 Group {
@@ -419,7 +420,7 @@ struct NeedsYouCompactRow: View {
                         .lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: Space.s - 2) {
                         NeedsYouKindTag(kind: item.kind)
-                        Text("\(item.origin.name) on \(item.origin.place)")
+                        Text(item.origin.line)
                             .themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -432,7 +433,7 @@ struct NeedsYouCompactRow: View {
                 if let decision = item.decision {
                     ThemeStatus(text: decision.title, tone: decision.tone)
                 } else {
-                    NeedsYouClockLabel(waiting: item.waiting, expiresIn: item.expiresIn)
+                    NeedsYouClockLabel(waiting: item.waiting, expiresIn: item.expiresIn, isPast: item.kind.isPlugin)
                 }
             }
             .padding(.vertical, Space.m - 2)
@@ -534,10 +535,12 @@ struct NeedsYouReview: View {
                         .accessibilityLabel("Request \(reference)")
                 }
                 Spacer(minLength: Space.s)
-                ThemeStatus(text: subject.phase.title, tone: subject.phase.tone)
+                // A blocked operation waits on nothing: while it is listed, its state is what happened.
+                let blocked = item.kind.isPlugin && subject.phase.isOpen
+                ThemeStatus(text: blocked ? "Blocked" : subject.phase.title, tone: blocked ? .failure : subject.phase.tone)
                     .accessibilityIdentifier("needs-you-review-phase")
                 if subject.phase.isOpen {
-                    NeedsYouClockLabel(waiting: item.waiting, expiresIn: item.expiresIn)
+                    NeedsYouClockLabel(waiting: item.waiting, expiresIn: item.expiresIn, isPast: item.kind.isPlugin)
                 }
             }
             Text(item.title)
@@ -565,7 +568,17 @@ struct NeedsYouReview: View {
         }
     }
 
-    private func prompt(_ item: NeedsYouItem) -> some View {
+    /// The request itself. A write tool approval shows the exact call in place of its text form:
+    /// the text says the same thing on one line, and the call is what the answer approves.
+    @ViewBuilder private func prompt(_ item: NeedsYouItem) -> some View {
+        if let call = detail?.toolCall {
+            NeedsYouToolCallCard(call: call, lines: shown == .full ? 16 : 10)
+        } else {
+            promptText(item)
+        }
+    }
+
+    private func promptText(_ item: NeedsYouItem) -> some View {
         section("Request") {
             Text(detail?.prompt ?? item.detail)
                 .themeType(theme.type.body).lineSpacing(3)
@@ -700,9 +713,10 @@ struct NeedsYouReview: View {
         .accessibilityIdentifier("needs-you-review-source")
     }
 
+    /// A worker and a plugin draw a square mark that is inset for the list's column.
     private func isWorker(_ origin: NeedsYouItem.Origin) -> Bool {
-        if case .worker = origin { return true }
-        return false
+        if case .friend = origin { return false }
+        return true
     }
 
     private func lamp(_ phase: NeedsYouReviewPhase) -> MultiplayerLamp.Kind {

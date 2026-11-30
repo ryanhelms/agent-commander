@@ -780,6 +780,9 @@ struct NetworkPagesActions {
     var consult: ((MultiplayerDirectoryEntry, String) -> Void)? = nil
     var handOff: ((MultiplayerDirectoryEntry, String) -> Void)? = nil
     var watch: ((MultiplayerDirectoryEntry, String) -> Void)? = nil
+    /// Opens the plugin pages a friend shares under the Watch grant on this worker. Nil where
+    /// nothing reads them.
+    var pluginPages: ((MultiplayerDirectoryEntry, String) -> Void)? = nil
     var requestReview: ((MultiplayerDirectoryEntry, String) -> Void)? = nil
     /// Puts the open composer away.
     var closeComposer: () -> Void = {}

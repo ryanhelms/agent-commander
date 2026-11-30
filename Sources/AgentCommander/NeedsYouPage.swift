@@ -49,6 +49,16 @@ struct NeedsYouOriginCell: View {
             case .friend(let handle, _, let serverID):
                 MultiplayerSwatch(color: MultiplayerTheme.swatch(for: serverID))
                 MultiplayerAvatar(image: nil, name: handle, size: theme.space.rowIcon)
+            case .plugin:
+                // A plugin is a square mark, as a worker is: both are on this Mac.
+                let shape = RoundedRectangle(cornerRadius: theme.radius.chip, style: .continuous)
+                Image(systemName: "puzzlepiece.extension")
+                    .font(.system(size: theme.space.rowIcon * 0.42, weight: .medium))
+                    .foregroundStyle(.theme(\.color.secondary))
+                    .frame(width: theme.space.rowIcon, height: theme.space.rowIcon)
+                    .background(theme.surface.markFill.color, in: shape)
+                    .overlay { shape.strokeBorder(.theme(\.surface.markEdge)) }
+                    .padding(.leading, Space.s + 4)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(origin.name).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
@@ -66,6 +76,7 @@ struct NeedsYouOriginCell: View {
         switch origin {
         case .worker(let name, let host): "From your worker \(name) on \(host)"
         case .friend(let handle, let server, _): "From \(handle) on \(server)"
+        case .plugin(let name, let hook): "From the plugin \(name), by its hook \(hook)"
         }
     }
 }
@@ -98,6 +109,9 @@ struct NeedsYouClockLabel: View {
     /// Nil when the request doesn't say when it arrived: the cell then stays empty.
     let waiting: TimeInterval?
     let expiresIn: TimeInterval?
+    /// The request is something that already happened, such as a blocked operation: the time is
+    /// how long ago, and nothing is waiting.
+    var isPast = false
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
@@ -120,14 +134,14 @@ struct NeedsYouClockLabel: View {
                 Text(NeedsYouClock.age(waiting))
                     .themeType(theme.type.data).monospacedDigit()
                     .foregroundStyle(.theme(\.color.foreground))
-                Text("waiting").themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
+                Text(isPast ? "ago" : "waiting").themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
             }
         }
         .lineLimit(1)
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel(expiresIn.map { "\(NeedsYouClock.left($0)) left" }
-                            ?? waiting.map { "Waiting \(NeedsYouClock.age($0))" } ?? "Waiting")
+                            ?? waiting.map { isPast ? "\(NeedsYouClock.age($0)) ago" : "Waiting \(NeedsYouClock.age($0))" } ?? "Waiting")
         .accessibilityHidden(expiresIn == nil && waiting == nil)
     }
 }
@@ -265,7 +279,7 @@ struct NeedsYouRow: View {
                 .help("Open this request")
                 .accessibilityLabel("\(item.kind.tag): \(item.title). \(item.failure ?? item.detail)")
                 .accessibilityHint("Opens the full request")
-                NeedsYouClockLabel(waiting: item.waiting, expiresIn: item.isPending ? item.expiresIn : nil)
+                NeedsYouClockLabel(waiting: item.waiting, expiresIn: item.isPending ? item.expiresIn : nil, isPast: item.kind.isPlugin)
                     .frame(width: NeedsYouLayout.clockWidth, alignment: .trailing)
                     .opacity(item.isPending ? 1 : 0)
                     // An answered row keeps the cell's room but says nothing about waiting.

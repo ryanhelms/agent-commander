@@ -806,7 +806,8 @@ struct CockpitScreen: View {
     /// The inbox as the navigation counts it: what waits now, without rows showing an outcome.
     private func shellNavigation(_ shell: ShellContext) -> CommanderNavigation {
         let inbox = LiveShell.inbox(pending: content.pending, network: shell.network, now: shell.now ?? Date(),
-                                    decided: ui.needsYouDecided, harnessAlerts: shell.harnesses?.alerts ?? [])
+                                    decided: ui.needsYouDecided, harnessAlerts: shell.harnesses?.alerts ?? [],
+                                    extra: shell.plugins?.hooks.inboxItems(now: shell.now ?? Date()) ?? [])
         var navigation = LiveShell.navigation(runs: content.runs, openRunPath: run?.path, composing: ui.composingRun,
                                     place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.network,
                                     isOnline: isOnline, showsHosts: shell.hosts != nil,
@@ -933,7 +934,9 @@ struct CockpitScreen: View {
             project: { shownProject.map { AnyView(projectPage($0, shell)) } },
             needsYou: {
                 AnyView(LiveNeedsYouPage(pending: content.pending, network: shell.network, decided: ui.needsYouDecided,
-                                         failures: ui.needsYouFailures, harnessAlerts: shell.harnesses?.alerts ?? [], now: shell.now,
+                                         failures: ui.needsYouFailures, harnessAlerts: shell.harnesses?.alerts ?? [],
+                                         // Operations a plugin's hook blocked, listed by the plugins' own model.
+                                         extra: { shell.plugins?.hooks.inboxItems(now: $0) ?? [] }, now: shell.now,
                                          decide: { inbox, id, decision in decide(id, decision, in: inbox, shell) },
                                          open: { id in openFromInbox(id, shell) },
                                          reply: { id in
@@ -1095,6 +1098,12 @@ struct CockpitScreen: View {
             show(place: link.place)
             return
         }
+        if let plugin = shell.plugins?.hooks.plugin(ofInboxID: id) {
+            // A blocked operation opens its plugin, where its hooks are.
+            ui.pluginShown = plugin
+            show(place: PluginPlace.installed)
+            return
+        }
         guard let request = content.pending.first(where: { $0.id == id }) else { return }
         ui.composingRun = false
         ui.shellPlace = LiveShell.wall
@@ -1111,7 +1120,8 @@ struct CockpitScreen: View {
         return NeedsYouReviewContext(
             state: state,
             detail: id.flatMap { LiveShell.detail(for: $0, pending: content.pending, network: shell.network,
-                                                  harnessAlerts: shell.harnesses?.alerts ?? []) },
+                                                  harnessAlerts: shell.harnesses?.alerts ?? [],
+                                                  extra: { shell.plugins?.hooks.detail(for: $0) }) },
             now: shell.now ?? Date(),
             // The request's one draft, by its ID: the same text the Attention surfaces hold.
             draft: Binding(get: { id.flatMap { ui.drafts[$0] } ?? "" }, set: { if let id { ui.drafts[id] = $0 } }),
@@ -1150,6 +1160,8 @@ struct CockpitScreen: View {
     /// why the answer didn't go through and keeps its answers.
     private func decide(_ id: String, _ decision: NeedsYouDecision, in inbox: NeedsYouInbox, _ shell: ShellContext) {
         guard var item = inbox.items.first(where: { $0.id == id }), item.isPending, !ui.needsYouRunning.contains(id) else { return }
+        // A blocked operation's answers belong to the plugins' own model, which shows how each ended.
+        if shell.plugins?.hooks.decide(id, decision) == true { return }
         let network = shell.network, answers = shell.actions.answers
         let work: @MainActor () async -> NetworkActionResult
         switch (item.kind, decision) {
@@ -2642,7 +2654,8 @@ struct CockpitView: View {
                                                                         guard networkActions.answers.prepareGrant(server, nil, resource, []) else { return }
                                                                         ui.networkPages.selection.grant = server
                                                                         go(NetworkPlace.shared)
-                                                                    }))
+                                                                    },
+                                                                    recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
                                           },
                                           // The wall's live work, read from the network model as values.
                                           wall: WallLiveWork(model: network, workers: CockpitContent(model: model).selected?.wall.workers.map(\.id) ?? []),
@@ -2653,7 +2666,8 @@ struct CockpitView: View {
                                               use: { model.hosts.use($0) },
                                               refresh: { await model.hosts.refresh() }),
                                           harnesses: HarnessesContext(feed: model.harnesses),
-                                          plugins: PluginsContext(feed: model.plugins, releases: model.pluginReleases),
+                                          plugins: PluginsContext(feed: model.plugins, releases: model.pluginReleases,
+                                                                  registry: model.contributions.registry),
                                           mqtt: MQTTContext(feed: model.mqtt,
                                                             openWebUI: { [address = model.mqtt.address] in
                                                                 _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))

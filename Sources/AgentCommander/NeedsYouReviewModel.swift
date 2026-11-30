@@ -67,6 +67,9 @@ struct NeedsYouDetail: Equatable, Sendable {
     /// What an answer that leaves this page does, so it is told apart from one that decides here:
     /// Review opens the grant sheet, Sign in opens the harness's own sign-in.
     var leavesNote: String? = nil
+    /// The exact write tool call the request approves. The review then shows the call in place
+    /// of the request's text form (NeedsYouToolCall.swift).
+    var toolCall: QuestionToolCall? = nil
 }
 
 /// What the open request reads as.
@@ -108,6 +111,9 @@ enum NeedsYouReviewPhase: Equatable, Sendable {
         switch self {
         case .waiting: nil
         case .answered(.inReview): "The review is open on its own page. This request stays here until it is answered."
+        case .answered(.allowedOnce): "The same operation may pass this hook one time in the next ten minutes. The agent has to try it again."
+        case .answered(.hookDisabled): "The hook is turned off, so it blocks nothing. Enable it again in the plugin’s inspector."
+        case .answered(.dismissed): "This is out of Needs you. It stays in the plugin’s inspector."
         case .answered: "This request is answered. Nothing more is needed."
         case .expired: "This request ran out of time before it was answered. Its sender has to ask again."
         case .gone: "This request is no longer waiting. It was answered somewhere else or withdrawn."

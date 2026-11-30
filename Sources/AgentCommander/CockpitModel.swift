@@ -102,7 +102,9 @@ final class CockpitModel {
             grant: { try await reader.grantPluginTool($0, version: $1, project: $2, settings: $3) },
             revoke: { try await reader.revokePluginTool($0, project: $1) },
             log: { try await reader.pluginLog($0) },
-            setEnabled: { try await reader.setPluginEnabled($0, $1) }))
+            setEnabled: { try await reader.setPluginEnabled($0, $1) },
+            setSharing: { try await reader.setPluginSharing($0, $1) },
+            hooks: .live(reader)))
         // A consent or a rollback answers with the whole plugin list, which the plugin feed takes.
         pluginReleases = PluginReleaseFeed(api: PluginReleaseAPI(
             staged: { try await reader.stagedPluginReleases() },
@@ -254,7 +256,12 @@ final class CockpitModel {
         while !Task.isCancelled {
             do {
                 let generation = serviceGeneration
-                for try await latest in await api.watchRuns() {
+                // The workspace feed also carries each plugin's section: the hooks' blocks are one.
+                let sections = { @Sendable [plugins] value in
+                    Task { @MainActor in plugins.takeWorkspaceSections(value) }
+                    return
+                }
+                for try await latest in await api.watchRuns(sections: sections) {
                     guard !Task.isCancelled, generation == serviceGeneration else { return }
                     receivedStreamState = true
                     usingLegacyService = false

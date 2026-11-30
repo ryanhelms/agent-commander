@@ -196,45 +196,70 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 | 6.12 | Decided during the build: a third-party point's ID starts with its plugin's ID. An entry to another third party's point needs that owner in `requires.plugins` at a version in range; the range forms are `*`, `1.2.3`, `^1.2`, `~1.2` and `>=1.2.3`. Entries are held back, not refused at install, so a contributor installs before its owner. Removing, disabling, refusing or downgrading the owner makes the entry the contributor's problem on the Plugins page, naming the needed plugin, and the plugin shows as degraded. A callee lists its requests in a new manifest field, `methods`. A call needs the callee in `requires.plugins`, in range, with the new consent kind `requires`; it is at most 16 KiB each way, has five seconds, may nest 4 deep through `parent`, and each plugin has at most 4 calls in flight. A plugin cannot call its own method through the host. |
 | 7.5 | Decided by the coordinator, beyond the plan: a plugin's pages travel only after the owner turns on "share its pages with people" for that plugin on this device, with `POST /v1/plugins/{id}/sharing` (`{"share_pages": bool}`) or `agentctl plugin share-pages ID on\|off`. It is off by default, for installed and system plugins too. A manifest, install, update, bearer, plugin, device or hosted request cannot set it. An update that adds consent items or changes the publisher key, and a remove, turn it off; turning it off ends held reads. The choice is per plugin, not per person: a shared plugin's pages are visible to anyone with a Watch grant on any one of the owner's shared workers. It is stored in `plugins/page-sharing.json`; `installed.json` is unchanged, and an older build ignores the new file. |
 | 7.5 | Decided during the build, open to the user's review: pages travel as a payload variant of `agent.watch`, so the Watch grant on one of the owner's shared workers lets the friend list and read the declarative pages of the owner's shared plugins. A press needs the Watch grant and a current Control hand-over of that worker. The device class is the owner socket with an `Agent-Commander-Device` header; the device agent, not the service, checks the grant, because grants live on the owner's device. Pages are polled: each read is a relay request that spends a Watch use, needs approval when the Watch grant asks for it, and keeps the page open for 30 seconds. A read is at most 128 KiB. |
+| 7.1 | Decided during the build, open to the user's review: `agentctl host plugin-deploy DESTINATION --plugin ID` sends a plugin installed on this Mac to the host, and the host's `agentctl host plugin-install` installs it only when the package's ID, version, digest and consent items equal the statement of what the owner consented to on the Mac, and a release's key equals the host's pin. A plugin with no recorded consent, a turned-off plugin and a plugin whose files changed are refused on the Mac. A headless host takes only `tools`, `routes`, `events`, `hooks.operations` and `state.sections`; a UI capability, harness entries, plugin-defined points and declared extension points are refused. The Mac's package is sent as is, not rebuilt for the host, so a package holding a macOS binary fails the host's install probe; staging a Linux release asset for a host is a later addition, because consent would then name another digest. The deploy grants nothing; a tool needs a project grant on the host. Only install travels: enable, disable, update and remove on a host are later. |
+| 7.3 | Decided during the build, open to the user's review: only the workspace's owner sets its recommendation list; group owners and relay admins cannot. An entry has the plugin index entry's fields and no tag, so a member installs the newest release through staging and the consent sheet, and `publisher_key_fingerprint` can only refuse a release signed by another key. A list holds at most 32 entries; names and descriptions are plain text. Devices learn the list by reading it (`workspace-plugins`); no relay event announces a change. The relay table is new and additive. |
 | 5.2, 5.3, 5.17 | Decided by the coordinator, open to reversal: an entry leaves the allow-list only by a real move behind a system plugin. What cannot move without a rewrite or a behaviour change is listed as remaining. 5.2, 5.4, 5.6 and 5.13 stay open where they hit the cockpit screen. |
 | L.1 to L.4 | Out of this build. |
 | 7.1, 7.7 | Verify across two machines. The user authorized using a machine on their private network. Prefer a lab or idle one; install only under a user account in its own directory; do not stop or change services already running there; remove what was installed. This repository is public, so describe the machine generically, such as "a Linux lab host", never by name or address. |
 
 ## Phase 5 stopped at the cockpit screen: re-planning needed (plan only)
 
-Remaining kernel check entries: 340. Item 5.17 ([#330](https://github.com/ryanhelms/agent-commander/issues/330)) stays open. The MQTT entries are a named exception until 3.13 to 3.15 happen; the Harnesses entries are assigned to 5.2 and 5.3.
+Remaining kernel check entries: 408. Item 5.17 ([#330](https://github.com/ryanhelms/agent-commander/issues/330)) stays open. The MQTT entries are a named exception until 3.13 to 3.15 happen; the Harnesses entries are assigned to 5.2 and 5.3.
 
-| Allow-list section | Entries left |
-| --- | --- |
-| 5.2 | 129 |
-| 5.3 | 26 |
-| 5.4 | 21 |
-| 5.5 | 1 |
-| 5.6 | 65 |
-| 5.7 | 0 |
-| 5.8 | 7 |
-| 5.9 | 7 |
-| 5.10 | 1 |
-| 5.11 | 3 |
-| 5.12 | 0 |
-| 5.13 | 24 |
-| 5.14 | 1 |
-| 5.15 | 2 |
-| 5.16 | 9 |
-| Harnesses (assigned to 5.2 and 5.3) | 39 |
-| MQTT (3.14, on hold) | 5 |
+The check now also counts a member that a feature file adds with a Swift `extension` (of a kernel, feature or framework type) when a kernel file uses it. Before, a client route could leave the list by moving into `extension ServiceClient` in a plugin's file while the window model still called it. The rule revealed 68 entries; they are added below as honest counts, and the list only shrinks from here. The entry an item places it under follows the kernel file that makes the call, as before: a plugin route that `CockpitModel.swift` calls is under 5.13, not 5.16.
+
+| Allow-list section | Entries left | Before the extension rule |
+| --- | --- | --- |
+| 5.2 | 151 | 129 |
+| 5.3 | 26 | 26 |
+| 5.4 | 23 | 21 |
+| 5.5 | 1 | 1 |
+| 5.6 | 72 | 65 |
+| 5.7 | 0 | 0 |
+| 5.8 | 11 | 7 |
+| 5.9 | 8 | 7 |
+| 5.10 | 1 | 1 |
+| 5.11 | 3 | 3 |
+| 5.12 | 0 | 0 |
+| 5.13 | 38 | 24 |
+| 5.14 | 1 | 1 |
+| 5.15 | 2 | 2 |
+| 5.16 | 16 | 9 |
+| Harnesses (assigned to 5.2 and 5.3) | 50 | 39 |
+| MQTT (3.14, on hold) | 5 | 5 |
+
+How the 176 entries cleared since the check was added were cleared, compared with git history from the first allow-list to the current branch. No existing kernel file was turned into a feature file. Every Go entry left by a real move: the Go rule already counted a method that a feature file declares on a kernel type.
+
+| Item | Cleared | Moved into an extension the kernel still calls | Moved behind a plugin |
+| --- | --- | --- | --- |
+| 5.3 | 80 | 0 | 80 |
+| 5.5 | 10 | 0 | 10 |
+| 5.7 | 1 | 0 | 1 |
+| 5.8 | 1 | 1 (`HarnessFeed.notifyOutsideWindow`) | 0 |
+| 5.9 | 2 | 1 (`LiveShell.isTeamsPlace`) | 1 |
+| 5.10 | 8 | 0 | 8 |
+| 5.11 | 1 | 0 | 1 |
+| 5.12 | 1 | 0 | 1 |
+| 5.13 | 4 | 1 (`PluginPlace.afterWithdrawal`) | 3 |
+| 5.14 | 5 | 0 | 5 |
+| 5.15 | 25 | 0 | 25 |
+| 5.16 | 24 | 20 (the plugin, harness, adapter update, transcript, tool detail, project and run routes of `ServiceClient`) | 4 (the provider session and elicitation routes, which only their features call) |
+| Harnesses | 13 | 0 | 13 |
+| MQTT | 1 | 0 | 1 |
+
+One of the 23 extension moves is still not counted: `CockpitModel` calls `ServiceClient.interruptWorker`, which moved into `InterruptReceipt.swift`, but `CockpitModel` declares an `interruptWorker` of its own, so the word is ambiguous and the rule skips it. The rule also skips `sortedKeys` and `isNull`, which Foundation and CoreGraphics declare too.
 
 Item 5.2 could not move as a plain refactor. `CockpitScreen` (about 1,900 lines) shares focus, the request drawer and stack, key handling and its change reactions between the shell and the wall. Every run component is used by that screen, so moving one would make the screen name a feature. Items 5.4, 5.6 and 5.13 edit the same files. None of the work below has started; the user decides whether it should.
 
-The app halves of 5.8, 5.9, 5.11, 5.13 and 5.16 moved what a plain refactor can. The six plugin values, their pages and commands are in their features' files. Preference sections are a point, so 5.13's own criterion is met. Every event stream uses one transport, so 5.16's criterion is met, and each feature's routes left the service client. What is left needs the steps below or a decision:
+The app halves of 5.8, 5.9, 5.11, 5.13 and 5.16 moved what a plain refactor can. The six plugin values, their pages and commands are in their features' files. Preference sections are a point, so 5.13's own criterion is met. Every event stream uses one transport, so 5.16's criterion is met. Each feature's routes left `ServiceClient.swift`, but most moved into `extension ServiceClient` in the feature's file and the window model still calls them; those calls are now counted under the item of the calling file. What is left needs the steps below or a decision:
 
 | Item | Entries left | What they need |
 | --- | --- | --- |
-| 5.8 | 7 | Step 2 for the presence types in the shell's profile row (5 entries). Step 3 and the URL handler point of 6.13 for the link window, which the cockpit and the launch delegate open (2) |
-| 5.9 | 7 | Step 2 for the Teams page state and the workspace list (3). A destination point for the window router, which names Teams places and keys (3). A decision on `MultiplayerOutputWell`, a Teams molecule the page renderer draws: whether it joins the shared vocabulary (1) |
+| 5.8 | 11 | Four calls from the shell and the launch delegate into the people model's extensions (presence, admin, activity watch). Step 2 for the presence types in the shell's profile row (5 entries). Step 3 and the URL handler point of 6.13 for the link window, which the cockpit and the launch delegate open (2) |
+| 5.9 | 8 | `LiveShell.isTeamsPlace`, which the shell calls from its own extension in a Teams file (1). Step 2 for the Teams page state and the workspace list (3). A destination point for the window router, which names Teams places and keys (3). A decision on `MultiplayerOutputWell`, a Teams molecule the page renderer draws: whether it joins the shared vocabulary (1) |
 | 5.11 | 3 | Step 2. The window model owns the hosts model, because that model chooses the service every request goes to |
-| 5.13 | 24 | Step 2 for the plugin feeds, tallies and contexts (14). Step 4 for the consent and grant sheets and the Plugins page's selection (3). Step 3 for the Settings scene and the launch preference (2). A decision on the settings form types the page renderer draws, and on the plugin names the registry mirror reads (5) |
-| 5.16 | 9 | The run and worker types the client declares name the AG-UI value types, the interrupt receipt and the prompt capabilities: the decision on kernel types below, and the service-side question about `Worker` and `Run`. The client is not generated from the route table yet |
+| 5.13 | 38 | The window model's calls to the plugin routes in `extension ServiceClient` (13) and the window's call to `PluginPlace.afterWithdrawal` (1): step 2, so the Plugins plugin owns its feeds and calls its own routes. Step 2 for the plugin feeds, tallies and contexts (14). Step 4 for the consent and grant sheets and the Plugins page's selection (3). Step 3 for the Settings scene and the launch preference (2). A decision on the settings form types the page renderer draws, and on the plugin names the registry mirror reads (5) |
+| 5.16 | 16 | The client reads AG-UI values and JSON dictionaries through helpers that feature files add with `extension` (7 of these). The run and worker types the client declares name the AG-UI value types, the interrupt receipt and the prompt capabilities: the decision on kernel types below, and the service-side question about `Worker` and `Run`. The client is not generated from the route table yet |
 
 Add the extension points in this order. Each step is useful by itself and keeps the app working.
 

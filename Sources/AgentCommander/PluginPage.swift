@@ -476,6 +476,22 @@ final class PluginPageFeed {
 struct PluginPageActions {
     var press: (PluginPagePress) -> Void = { _ in }
     var retry: () -> Void = {}
+    /// Leaves a page that is read from another Mac. Nil for a page of this Mac.
+    var leave: (() -> Void)? = nil
+}
+
+/// A page that is read from another person's Mac, as the renderer says it: the page's nodes are
+/// drawn the same way, under one note that says whose page it is and what reading it costs.
+struct PluginPageRemote: Equatable {
+    /// "Ada’s page, read from her Mac".
+    var title: String
+    /// Whose grant reads it, what a read spends and what a press needs.
+    var detail: String
+    /// What the page says while the other Mac doesn't answer and the last page stays.
+    var staleTitle: String
+    var staleDetail: String
+    /// The label of the control that leaves the page.
+    var leaveTitle: String
 }
 
 /// What the renderer reads: the page as values, and its intents.
@@ -489,6 +505,8 @@ struct PluginPageContext {
     var busy = Set<String>()
     var failure: String?
     var pending: [String: PluginPagePending] = [:]
+    /// Set for a page read from another person's Mac. Nil for a page of this Mac.
+    var remote: PluginPageRemote? = nil
     var actions = PluginPageActions()
 
     init() {}
