@@ -18,6 +18,8 @@ Use Claude Opus for every new Commander-managed Claude session and project Claud
 
 ## Shared rules
 
+Before designing, implementing, or verifying an Agent Commander workflow, read the [agent-first operating rule](.codex/rules/AGENT-FIRST.md).
+
 Before any design, interface, or native UI verification task, read and follow the [shared design rules](.codex/rules/DESIGN.md). This covers new views, restyles, components, tokens, motion, mockups, and UI defect fixes.
 
 Before every code change, read and follow the [shared design pattern rules](.codex/rules/DESIGN-PATTERNS.md).
@@ -26,6 +28,7 @@ Before adding, moving, renaming, or deleting a project rule, follow the [shared 
 
 Before coordinating parallel work, preparing a PR for merge, running native QA, reloading the live app, or addressing recurring workflow friction, read the [shared workflow rules](.codex/rules/WORKFLOW.md).
 
+@.codex/rules/AGENT-FIRST.md
 @.codex/rules/DESIGN.md
 @.codex/rules/DESIGN-PATTERNS.md
 @.codex/rules/SHARED-RULES.md
