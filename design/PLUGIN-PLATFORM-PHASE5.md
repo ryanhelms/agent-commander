@@ -4,7 +4,7 @@ Status: proposed. Plan only; no product code. Written against `develop` at `30a8
 
 **Two developers, A and B, each with their own coding agents.** Lane A owns the Mac app. Lane B owns everything else. They have no files in common.
 
-Items marked `N1` to `N15` have no issue yet. They get one when the owner approves the batch.
+Items marked `N1` to `N17` have no issue yet. They get one when the owner approves the batch.
 
 ## 1. Before the lanes start
 
