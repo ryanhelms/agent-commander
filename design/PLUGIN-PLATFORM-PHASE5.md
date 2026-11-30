@@ -12,11 +12,21 @@ Complete the preflight in order before either lane begins changes on shared surf
 
 | Order | What | Why | Who |
 | --- | --- | --- | --- |
-| 1 | **Decide PR [#241](https://github.com/ryanhelms/agent-commander/pull/241)** (issue [#237](https://github.com/ryanhelms/agent-commander/issues/237)): integrate it before the redesign, close it, or split it into independently scoped follow-ups. | The draft touches 185 files across both lanes as of this review and has merge conflicts. If split, scope the pieces by file ownership and recheck each against the redesign. | Owner |
+| 1 | **Record the split of PR [#241](https://github.com/ryanhelms/agent-commander/pull/241).** Complete. | Preserve the original draft as evidence and reapply only the missing behavior in independently scoped follow-ups. | Coordinator |
 | 2 | **[#371](https://github.com/ryanhelms/agent-commander/issues/371) Make Pretty the only transcript view.** Remove Terminal and Console; keep views pluggable. | It deletes code the redesign would otherwise move, and edits the same files. | Its own session (in progress) |
 | 3 | **#374 Split the shared files by lane** (section 4). | Both lanes would otherwise edit the same allow-list. | Lane B, first PR |
 
 After #371, #291 verifies Pretty and the retained harness sign-in sheet. Reconcile the legacy Console wording in implementation item 6.9 and architecture open point 4 with #371. The harness sign-in sheet, SwiftTerm, the read-only terminal service route and `agentctl terminal observe` stay.
+
+### PR #241 follow-ups
+
+[Draft PR #241](https://github.com/ryanhelms/agent-commander/pull/241) remains open as source evidence. Its split is tracked by [#237](https://github.com/ryanhelms/agent-commander/issues/237). The Pretty-only change remains in [#371](https://github.com/ryanhelms/agent-commander/issues/371) and [draft PR #373](https://github.com/ryanhelms/agent-commander/pull/373). No work from the broad draft must land before the redesign.
+
+| Lane | Follow-up |
+| --- | --- |
+| A | [#390](https://github.com/ryanhelms/agent-commander/issues/390) approved Quiet rollout, and [#391](https://github.com/ryanhelms/agent-commander/issues/391) native review routing and focus. |
+| A | [#72](https://github.com/ryanhelms/agent-commander/issues/72) retains native Pretty and request rendering. [#19](https://github.com/ryanhelms/agent-commander/issues/19) retains native tray triage and exact window links. |
+| B | [#392](https://github.com/ryanhelms/agent-commander/issues/392) provider evidence, [#393](https://github.com/ryanhelms/agent-commander/issues/393) coordinator-operation receipts, and [#394](https://github.com/ryanhelms/agent-commander/issues/394) phone triage. Lane B coordinates the phone work in its device directory, with Claude on the web UI and Codex on engineering and verification. |
 
 ## 2. The cockpit redesign
 
@@ -66,7 +76,7 @@ Rejected: marking `CockpitView.swift` as a feature file (the check forbids it, a
 
 ### Gate for steps 4 and 5
 
-#377 records the keyboard focus order and captures after #371 and any pre-redesign changes from #241 are integrated, before #378. Steps 4 and 5 merge only after a visual and keyboard check against it, in the running app. Do not use VoiceOver.
+#377 records the keyboard focus order and captures after #371 is integrated, before #378. Steps 4 and 5 merge only after a visual and keyboard check against it, in the running app. Do not use VoiceOver.
 
 The kernel check misses feature concepts declared in kernel files. Verify the declarations and responsibilities named below in addition to pruning the corresponding allow-list entries.
 
@@ -132,7 +142,7 @@ Verification items, all lane B:
 
 | Item | When | Open points it must settle |
 | --- | --- | --- |
-| [#377](https://github.com/ryanhelms/agent-commander/issues/377) Baseline record | after #371 and any pre-redesign #241 changes, before #378 | Record the build revision, keyboard focus order, and captures of every mode, tray and PiP |
+| [#377](https://github.com/ryanhelms/agent-commander/issues/377) Baseline record | after #371, before #378 | Record the build revision, keyboard focus order, and captures of every mode, tray and PiP |
 | [#389](https://github.com/ryanhelms/agent-commander/issues/389) Commander-to-Commander coordination and defects | after kickoff approval and send | Set up section 6, verify both directions, and log every failure or workaround with its build revision and receipt state |
 | [#285](https://github.com/ryanhelms/agent-commander/issues/285) 1.11 | before #379 | The app-menu differences (failed) |
 | [#291](https://github.com/ryanhelms/agent-commander/issues/291) 2.6 | after #371 | Theme, layout and accessibility-setting matrix; tray |
@@ -155,7 +165,7 @@ Not planned and without issues, because each needs a new decision first: host en
 | `internal/kernelcheck/allowlist.app.txt`, `internal/kernelcheck/owners.app.txt` | The rest of `internal/kernelcheck/` |
 | `design/decisions/app.md` | `design/PATTERN-DECISIONS.md`, `design/PLUGIN-PLATFORM*.md`, `CHANGELOG.md`, `AGENTS.md`, other `.codex/rules/`, `README.md` |
 
-- #371 lands before the split. Resolve #241 before changing the overlapping surfaces.
+- #371 lands before the split. The #241 split is complete. Schedule its follow-ups around the overlapping redesign work.
 - #374 is the cross-lane setup PR. It creates the split allow-lists and owner maps, and links `design/decisions/app.md` from the canonical `design/PATTERN-DECISIONS.md` as its app chapter. Update the shared pattern rule and its AGENTS.md references as required to make the linked chapter part of the canonical record. App decisions then update that chapter in the same PR.
 - #329 is one coordinated cross-lane PR after Lane A hands off the relevant client, stream and allow-list files. Lane B owns the generator, generated Swift and its adoption for that PR. Lane A pauses edits to the handed-off files until integration.
 
@@ -168,14 +178,14 @@ Rules at the boundary:
 
 | Wave | Lane A | Lane B |
 | --- | --- | --- |
-| 0 | #241 decision, then #371 | #374, post-preflight #377 |
+| 0 | #241 split recorded, then #371 | #374, post-preflight #377 |
 | 1 | #378, #379 | #375, #376, #387, #388 |
 | 2 | #380, #381 | #316, #318, #323, #386 |
 | 3 | #382, #383 | #327, #328, #303, #333 |
 | 4 | #315, #317, #319, #321, #322, #324, #326, #384 | #347, #353 |
 | 5 | #305 when #304 is ready, then hand off client changes for #329 | #329, then #330 and #331; #346 when the phase 6 work is ready |
 
-Dependencies across lanes: finish the #241 and #371 preflight and #374 before lane refactors. Capture #377 before #378. #330 needs both allow-lists empty, including the MQTT entries from #305; #305 needs #304. If #304 is delayed, report it as a phase 5 closeout blocker while the other work continues.
+Dependencies across lanes: finish #371 and #374 before lane refactors. Capture #377 before #378. #330 needs both allow-lists empty, including the MQTT entries from #305; #305 needs #304. If #304 is delayed, report it as a phase 5 closeout blocker while the other work continues.
 
 Run Lane A shell changes in dependency order. After #376, Lane B runs items in parallel where actual file scopes are disjoint. Serialize changes to shared service files and to each lane’s ownership map and allow-list.
 
