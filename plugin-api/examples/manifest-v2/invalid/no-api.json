@@ -1,0 +1,15 @@
+{
+  "schema": 2,
+  "id": "acme.paper",
+  "version": "1.0.0",
+  "name": "Paper",
+  "contributes": {
+    "themes": [
+      {
+        "id": "acme.paper",
+        "title": "Paper",
+        "file": "themes/paper.json"
+      }
+    ]
+  }
+}

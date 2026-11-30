@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"agentcommander/internal/hosted"
 	"agentcommander/internal/toolregistry"
 )
 
@@ -20,9 +19,6 @@ const (
 )
 
 func (s *service) scopedToolScope(r *http.Request) (toolregistry.Scope, error) {
-	if hosted.From(r.Context()) != nil {
-		return toolregistry.Scope{}, denied()
-	}
 	headers := r.Header.Values("Authorization")
 	if len(headers) != 1 {
 		return toolregistry.Scope{}, &apiError{http.StatusUnauthorized, "scoped tools require a worker credential"}
@@ -57,7 +53,7 @@ func (s *service) listScopedTools(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	project := s.tools.Project(scope.ProjectPath)
+	project := s.tools.forWorker(scope.WorkerID).Project(scope.ProjectPath)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Tools []toolregistry.Descriptor `json:"tools"`
@@ -82,7 +78,10 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	project := s.tools.Project(scope.ProjectPath)
+	// The coordinator keeps the tools bound when it was created, including
+	// for the recheck after the call.
+	registry := s.tools.forWorker(scope.WorkerID)
+	project := registry.Project(scope.ProjectPath)
 	tool, ok := project.Lookup(invocation.ID, invocation.Version)
 	if !ok {
 		respondError(w, denied())
@@ -97,15 +96,49 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 		respondError(w, denied())
 		return
 	}
+	descriptor := tool.Descriptor()
+	bound := scope
+	bound.ProjectPath = project.Path
+	// Veto hooks first, then the person's approval for a write tool: a
+	// policy plugin can refuse before anyone is asked. Neither holds s.mu.
+	subject := HookSubject{RunID: scope.RunID, WorkerID: scope.WorkerID, ProjectPath: project.Path,
+		Tool: descriptor.ID, ToolVersion: descriptor.Version, ToolAction: string(descriptor.Action), Arguments: args}
+	if block := s.hooks.check(r.Context(), hookToolCall, subject); block != nil {
+		var refusal ToolRefusal
+		refusal.Refused.By, refusal.Refused.Reason = "hook", block.Reason
+		refusal.Refused.Plugin, refusal.Refused.Hook, refusal.Refused.Block, refusal.Refused.Failure = block.Plugin, block.Hook, block.ID, block.Failure
+		writeToolRefusal(w, refusal)
+		s.hooks.observe(hookToolCall, subject, hookBlocked, block)
+		return
+	}
+	if descriptor.Action == toolregistry.Write {
+		approve := s.approveWrite
+		if approve == nil {
+			writeToolRefusal(w, refusedBy("commander", "Nothing here can approve a write tool, so the call did not run.", ""))
+			return
+		}
+		approved, refusal := approve(r.Context(), bound, descriptor, args)
+		if !approved {
+			if r.Context().Err() == nil {
+				writeToolRefusal(w, refusal)
+			}
+			s.hooks.observe(hookToolCall, subject, hookRefused, nil)
+			return
+		}
+		if current, err := s.scopedToolScope(r); err != nil || current != scope {
+			respondError(w, denied())
+			return
+		}
+	}
 	// Connector I/O runs outside the service mutex. Recheck the same scope after
 	// it returns so a run that stopped while waiting cannot receive the result.
 	ctx, cancel := context.WithTimeout(r.Context(), scopedToolTimeout)
 	defer cancel()
-	bound := scope
-	bound.ProjectPath = project.Path
 	result, runErr := tool.Run(ctx, bound, args)
+	outcome := hookFailed
+	defer func() { s.hooks.observe(hookToolCall, subject, outcome, nil) }()
 	current, err := s.scopedToolScope(r)
-	if err != nil || current != scope || s.tools.Project(scope.ProjectPath).Path != project.Path {
+	if err != nil || current != scope || registry.Project(scope.ProjectPath).Path != project.Path {
 		respondError(w, denied())
 		return
 	}
@@ -123,7 +156,52 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 	case runErr != nil || len(result) > scopedToolOutput || !json.Valid(result):
 		respondError(w, &apiError{http.StatusBadGateway, "scoped tool failed or returned an invalid result"})
 	default:
+		outcome = hookCompleted
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(result)
 	}
+}
+
+// writeApprover asks the local owner to approve one write tool call and
+// reports whether they allowed exactly this call. The Needs you plugin
+// supplies it (service.approveWrite).
+type writeApprover func(ctx context.Context, scope toolregistry.Scope, d toolregistry.Descriptor, args map[string]any) (bool, ToolRefusal)
+
+// ToolCallApproval is the exact call a tool_approval request approves. The
+// digest covers the run, worker, tool, version, project and arguments.
+type ToolCallApproval struct {
+	Tool        string          `json:"tool"`
+	Version     int             `json:"version"`
+	Description string          `json:"description"`
+	Project     string          `json:"project"`
+	Arguments   json.RawMessage `json:"arguments"`
+	Digest      string          `json:"digest"`
+}
+
+// ToolRefusal is the body of a scoped tool call that did not run, sent with
+// 200 so the agent reads it as the call's result, not as a transport error.
+// By is person when the owner refused, expired when nobody answered in time,
+// cancelled when the request ended another way, hook when a veto hook
+// blocked the call, and commander when the service could not ask.
+type ToolRefusal struct {
+	Refused struct {
+		By      string `json:"by"`
+		Reason  string `json:"reason"`
+		Request string `json:"request,omitempty"`
+		Plugin  string `json:"plugin,omitempty"`
+		Hook    string `json:"hook,omitempty"`
+		Block   string `json:"block,omitempty"`
+		Failure string `json:"failure,omitempty"`
+	} `json:"refused"`
+}
+
+func writeToolRefusal(w http.ResponseWriter, refusal ToolRefusal) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(refusal)
+}
+
+func refusedBy(by, reason, request string) ToolRefusal {
+	var r ToolRefusal
+	r.Refused.By, r.Refused.Reason, r.Refused.Request = by, reason, request
+	return r
 }

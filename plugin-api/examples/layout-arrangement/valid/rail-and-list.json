@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "columns": [
+    {
+      "parts": [
+        "mode-rail"
+      ]
+    },
+    {
+      "parts": [
+        "inbox",
+        "mode-title",
+        "mode-places",
+        "profile"
+      ]
+    }
+  ]
+}

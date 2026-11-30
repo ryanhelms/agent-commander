@@ -1,0 +1,7 @@
+{
+  "id": "acme.jira.add_comment",
+  "version": 1,
+  "action": "write",
+  "mcp_tool": "add_comment",
+  "description": "Comment on an issue."
+}

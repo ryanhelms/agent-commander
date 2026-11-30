@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"agentcommander/internal/buildinfo"
+	pluginapi "agentcommander/plugin-api"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -97,37 +100,48 @@ func (l launch) program() (string, error) {
 	return "", fmt.Errorf("plugin command %s was not found on PATH", name)
 }
 
-// connect starts the process and completes the MCP handshake within ctx.
-func (l launch) connect(ctx context.Context) (*mcp.ClientSession, error) {
+// clientCapabilities tells the plugin which contract major the host speaks.
+var clientCapabilities = &mcp.ClientCapabilities{
+	RootsV2:      &mcp.RootCapabilities{ListChanged: true},
+	Experimental: map[string]any{"agentcommander": map[string]any{"api": SupportedAPI}},
+}
+
+// connect starts the process and completes the MCP handshake within ctx. The
+// returned pipe carries agentcommander/* messages; handle receives the ones
+// the plugin sends, and may be nil to refuse them all.
+func (l launch) connect(ctx context.Context, handle inbound) (*mcp.ClientSession, *pipe, error) {
 	program, err := l.program()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := ensurePrivateDir(l.dataDir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	logFile, err := openLog(l.logPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The command outlives ctx; the session's Close stops it.
 	cmd := exec.Command(program, l.command[1:]...)
 	cmd.Dir, cmd.Env, cmd.Stderr = l.dir, l.env(), logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	transport := &mcp.CommandTransport{Command: cmd, TerminateDuration: terminateGrace}
-	client := mcp.NewClient(&mcp.Implementation{Name: "agent-commander", Version: buildinfo.Current()}, nil)
+	contract := newPipe(handle)
+	transport := contract.transport(&mcp.CommandTransport{Command: cmd, TerminateDuration: terminateGrace})
+	client := mcp.NewClient(&mcp.Implementation{Name: "agent-commander", Version: buildinfo.Current()},
+		&mcp.ClientOptions{Capabilities: clientCapabilities})
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		killGroup(cmd)
 		logFile.Close()
-		return nil, fmt.Errorf("start plugin %s: %w", l.id, err)
+		return nil, nil, fmt.Errorf("start plugin %s: %w", l.id, err)
 	}
 	go func() {
 		_ = session.Wait()
+		contract.close()
 		killGroup(cmd)
 		logFile.Close()
 	}()
-	return session, nil
+	return session, contract, nil
 }
 
 // killGroup stops any children the plugin left behind in its process group.
@@ -155,9 +169,18 @@ type supervisor struct {
 	verify       func() error
 	startTimeout time.Duration
 	idleTimeout  time.Duration
+	// pages holds the plugin's declarative pages; nil for a plugin without.
+	pages *pageHub
+	// host and record route the plugin's calls to other plugins and to its
+	// points' contributions; the record is the caller's identity.
+	host   *Host
+	record Record
 
-	mu         sync.Mutex
-	session    *mcp.ClientSession
+	mu      sync.Mutex
+	session *mcp.ClientSession
+	pipe    *pipe
+	// holds counts page watchers, which keep the process from idling out.
+	holds      int
 	starting   chan struct{}
 	startErr   error
 	lastFail   time.Time
@@ -168,6 +191,20 @@ type supervisor struct {
 
 func newSupervisor(l launch, verify func() error) *supervisor {
 	return &supervisor{launch: l, verify: verify, startTimeout: defaultStartTimeout, idleTimeout: defaultIdleTimeout}
+}
+
+// handle receives the plugin's agentcommander/* messages: calls to other
+// plugins and to its points' contributions, then the page methods.
+func (s *supervisor) handle(method string, params json.RawMessage, call bool) (any, error) {
+	if s.host != nil {
+		if out, err, handled := s.host.hostCall(s.record, method, params, call); handled {
+			return out, err
+		}
+	}
+	if s.pages == nil {
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not found: " + method}
+	}
+	return s.pages.dispatch(method, params, call)
 }
 
 var errStopped = errors.New("plugin host stopped")
@@ -214,36 +251,104 @@ func (s *supervisor) get(ctx context.Context) (*mcp.ClientSession, int, error) {
 // finishStart starts the process and publishes the session, or the failure
 // that callers see until the restart backoff passes.
 func (s *supervisor) finishStart(done chan struct{}) {
-	session, err := s.start()
+	session, contract, err := s.start()
+	// done closes last, so close() waits until the process is stored or gone.
+	defer close(done)
 	s.mu.Lock()
+	if s.closed && err == nil {
+		s.mu.Unlock()
+		_ = session.Close()
+		return
+	}
 	defer s.mu.Unlock()
 	s.starting = nil
-	defer close(done)
 	if err != nil {
 		s.startErr, s.lastFail = err, time.Now()
 		return
 	}
-	if s.closed {
-		go session.Close()
-		return
-	}
-	s.session, s.startErr, s.lastFail = session, nil, time.Time{}
+	s.session, s.pipe, s.startErr, s.lastFail = session, contract, nil, time.Time{}
 	s.generation++
 	s.touchLocked()
 	go s.watch(session, s.generation)
+	if s.pages != nil {
+		// The pages of a process that is gone are read again. Every new
+		// process learns which pages are open, including those a watcher
+		// opened before it started; page/open may therefore arrive twice.
+		if s.generation > 1 {
+			s.pages.restarted()
+		}
+		for _, page := range s.pages.viewed() {
+			go s.notify(MethodPageOpen, pluginapi.PageRequest{Page: page})
+		}
+	}
 }
 
-func (s *supervisor) start() (*mcp.ClientSession, error) {
+func (s *supervisor) start() (*mcp.ClientSession, *pipe, error) {
 	if s.verify != nil {
 		if err := s.verify(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	// A start is not tied to the first caller's deadline, so a slow first
 	// call does not leave a half-started process behind.
 	ctx, cancel := context.WithTimeout(context.Background(), s.startTimeout)
 	defer cancel()
-	return s.launch.connect(ctx)
+	return s.launch.connect(ctx, s.handle)
+}
+
+// call sends one contract request to the plugin, starting it if needed. A
+// call that misses its deadline or loses the pipe stops the process, as a
+// tool call does.
+func (s *supervisor) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	if _, generation, err := s.get(ctx); err != nil {
+		return nil, err
+	} else {
+		s.mu.Lock()
+		contract := s.pipe
+		current := s.generation == generation
+		s.mu.Unlock()
+		if !current || contract == nil {
+			return nil, errPipeClosed
+		}
+		raw, err := contract.call(ctx, method, params)
+		var wire *jsonrpc.Error
+		if err != nil && !errors.As(err, &wire) {
+			s.discard(generation)
+		}
+		if wire != nil {
+			return nil, PageError{fmt.Errorf("the plugin answered %s with an error: %s", method, wire.Message)}
+		}
+		return raw, err
+	}
+}
+
+// notify sends one contract notification to the running process, if any.
+func (s *supervisor) notify(method string, params any) {
+	s.mu.Lock()
+	contract := s.pipe
+	s.mu.Unlock()
+	if contract != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), defaultStartTimeout)
+		defer cancel()
+		_ = contract.notify(ctx, method, params)
+	}
+}
+
+// hold keeps the process from idling out while a page has a watcher, and
+// starts it so the plugin can push data.
+func (s *supervisor) hold() {
+	s.mu.Lock()
+	s.holds++
+	s.mu.Unlock()
+	s.warm()
+}
+
+func (s *supervisor) release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.holds--; s.holds == 0 && s.session != nil {
+		s.touchLocked()
+	}
 }
 
 // watch forgets a session once its process exits so the next call restarts it.
@@ -277,7 +382,14 @@ func (s *supervisor) touchLocked() {
 	if s.idle != nil {
 		s.idle.Stop()
 	}
-	s.idle = time.AfterFunc(s.idleTimeout, func() { s.discard(generation) })
+	s.idle = time.AfterFunc(s.idleTimeout, func() {
+		s.mu.Lock()
+		held := s.holds > 0
+		s.mu.Unlock()
+		if !held {
+			s.discard(generation)
+		}
+	})
 }
 
 // warm starts the process in the background so the first call is fast.
@@ -288,13 +400,17 @@ func (s *supervisor) warm() {
 func (s *supervisor) close() {
 	s.mu.Lock()
 	s.closed = true
-	session := s.session
-	s.session = nil
+	session, starting := s.session, s.starting
+	s.session, s.pipe = nil, nil
 	if s.idle != nil {
 		s.idle.Stop()
 	}
 	s.mu.Unlock()
 	if session != nil {
 		_ = session.Close()
+	}
+	// A start still under way stops its own process.
+	if starting != nil {
+		<-starting
 	}
 }

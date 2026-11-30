@@ -56,17 +56,17 @@ Each row becomes one system plugin with a Swift half and a Go half. The places c
 
 | System plugin | Mode and places it contributes | Also contributes | Points it owns for others |
 | --- | --- | --- | --- |
-| **Agents** | Agents mode: Runs (the wall), New run, Open folder…; the Projects group, one place per project | Run and worker routes, AG-UI streams, the composer, Pretty transcript, core `mcpbridge` tools | `wall.*`, `pip.rows`, `composer.*`, `transcript.*`, `context.actions` |
+| **Agents** | Agents mode: Runs (the wall), New run, Open folder…; the Projects group, one place per project | Run and worker routes, AG-UI streams, the composer, Pretty transcript, core `mcpbridge` tools | `wall.*`, `pip.rows`, `composer.*`, `transcript.*`, `context.actions`, `integrations.tasks`, `integrations.vcs` |
 | **Needs you** | Needs you place, the pinned inbox, the floating attention panel | Request and elicitation routes, the `agentcommander://needs-you` link | `needs_you.request_kinds`, `attention.presentations`, `elicitation.fields` |
 | **Hosts** | Hosts place | Host deploy, SSH link, headless host settings | `hosts.types` |
 | **Network** | Network mode: Servers, Directory, Approvals, Hand-offs, Threads, Audit, Fan-out, Shared | Network coordinator routes, the 7 network tools, the tray | `tray.routes`, the `relay.*` points on the device side |
 | **People** | People mode: People | Friends, presence, the profile row | — |
 | **Teams** | Teams mode: Workspaces (one place per workspace); Team tools: Groups, Hosts, Knowledge, Directory, Admin | Workspace hand-offs, claims, board | `teams.workspace_tools`, `agent.packs` (knowledge) |
-| **Harnesses** | Harnesses mode: Sign in, Installed, Available | Harness routes and events, the ACP catalog, provider launch | `harnesses`, `providers`, `history.readers`, `acp.updates` |
+| **Harnesses** | Harnesses mode: Sign in, Installed, Available | Harness routes and events, the ACP catalog, provider launch | `harnesses.entries`, `harnesses.providers`, `history.readers`, `acp.updates` |
 | **Plugins** | Plugins mode: Problems, Installed, and later Browse and Updates | Plugin routes, grants, logs | — (it is the registry's own page) |
 | **Appearance** | — | Black glass and Console themes, the navigation templates | — |
 | **Settings** | Settings mode, pinned to the foot | Preferences sections, transcript settings | `preferences.sections` |
-| **Linear** | — | `linear.issue.read` | — |
+| **Linear** | — | `linear.issue.read`, and an `integrations.tasks` entry that names it | — |
 
 **Where a contributed place goes.** System modes keep a fixed order, so their ⌘-numbers never move. A third-party place lands in the Plugins mode, in a section named after its plugin. To sit inside another mode, it contributes to that mode's own point (for example `teams.workspace_tools`), and the owning plugin decides the position. Settings stays last.
 
@@ -161,14 +161,14 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 | `tools` (read and write) | `toolregistry`, read only for plugins | A versioned tool. Write tools require `needs_you` approval. | S+T |
 | `companions` | `RegisterCompanion`, first-party | A session companion with a probe | S+T |
 | `mcp.servers` | 13 core tools registered in `mcpbridge/server.go` | An MCP server or tool set offered to agents by role | S+T |
-| `harnesses`, `providers` | `harnesses.json`, the launch chain in `provider/local.go` | A harness entry with probe, install, sign-in and an ACP adapter | S+T |
+| `harnesses.entries`, `harnesses.providers` | `harnesses.json`, the launch chain in `provider/local.go` | A harness entry with probe, install, sign-in and an ACP adapter | S+T |
 | `history.readers` | Switches on `HarnessInstance` prefixes | A history and journal reader per harness | S, T with a harness |
 | `acp.updates` | A switch over 19 `sessionUpdate` kinds | A handler for a session update kind | S |
 | `routes` | Hand-written route table, implicit auth | A route under `/v1/plugins/{id}/…` with a declared auth class | S+T |
 | `events` | `signalConsole`, an empty signal with no topics | Publish and subscribe on named topics, filtered by capability | S+T |
 | `hooks` | None | Before and after hooks on run start, tool call, hand-off and commit. Observe by default. With the veto capability, granted at install consent, a hook may block any hooked operation; the agent and Needs you show which plugin blocked it and why. | S+T |
-| `agent.packs` | Relay knowledge kinds only | Prompts, skills, instructions and run templates | S+T |
-| `integrations.tasks`, `integrations.vcs` | Linear compiled in; `worktrees.Git` concrete | An issue tracker or version control provider | S+T |
+| `agent.packs` | Relay knowledge kinds only | Prompts, skills, instructions and run templates. Listed only until packs have a per-project grant | S+T |
+| `integrations.tasks`, `integrations.vcs` | Linear compiled in; `worktrees.Git` concrete | An issue tracker and its own read tool, or a version control system and its checkout markers. Listed only for now: runs use Git directly | S+T |
 | `hosts.types` | SSH only in `hostdeploy` | A host type: how to deploy, reach and supervise | S, T later |
 | `cli.commands` | Switches in `cmd/agentctl/main.go` | An `agentctl` subcommand | S+T |
 | `state.sections`, `settings.files` | Nine files, each with its own loader | A named, versioned section with a migration | S+T (own section only) |
@@ -193,7 +193,7 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 
 ## Themes and layouts
 
-A theme contribution is a token file validated against the role set in `design/system/tokens.json`, including the Increase Contrast and Reduce Transparency roles. The host refuses a theme that misses a role. A layout contribution picks or supplies the navigation template and sets density. A third-party template is declarative: it arranges the host's own navigation components (rail, place list, pinned inbox, profile row) and the host draws it. Three templates exist as components (grouped sidebar, mode rail, Needs you first); the live window uses the mode rail and the other two show only in the design preview, so offering them as layouts needs design verification first. Black glass and Console become two contributions of a system Appearance plugin. `DESIGN.md` and the atomic component map change in the same commits, as the design rules require.
+A theme contribution is a token file validated against the role set in `design/system/tokens.json`, including the Increase Contrast and Reduce Transparency roles. The host refuses a theme that misses a role. A layout contribution picks or supplies the navigation template and sets density. A third-party template is declarative: it arranges the host's own navigation components (rail, place list, pinned inbox, profile row) and the host draws it. Its format is in `DESIGN.md` (Declarative navigation templates) and is provisional until approved. Three templates exist as components (grouped sidebar, mode rail, Needs you first). The live window draws whichever the chosen layout names, the mode rail by default; the grouped sidebar and Needs you first draw the live navigation since item 2.4 and are verified in the running app by item 2.6. Black glass and Console become two contributions of a system Appearance plugin. `DESIGN.md` and the atomic component map change in the same commits, as the design rules require.
 
 ## Plugin-defined extension points
 
@@ -201,10 +201,12 @@ A plugin declares `extension_points`, each with an ID under its own namespace, a
 
 - The host validates every contribution against the owner's schema and stores it in the registry.
 - The owner reads its contributions with `agentcommander/extensions/list` and gets a change notification.
-- Plugins never connect to each other. A call between plugins is a host-routed request that the callee declared and the caller holds a capability for.
+- Plugins never connect to each other. A call between plugins is a host-routed request that the callee declared in its manifest's `methods` and the caller names the callee for in `requires`, with the person's consent. The host sets the caller's identity and bounds each call's size, time and depth.
 - Removing an owner disables its contributors' entries for that point and says so on the Plugins page.
 
 System plugins use the same mechanism. Teams publishes `teams.workspace_tools`; Needs you publishes `needs_you.request_kinds`.
+
+Every plugin-defined point has a dotted ID. Single-word names belong to the kernel's generic points (`pages`, `themes`, `tools` and the rest), because a manifest's `contributes` accepts no other undotted key. A system plugin uses the catalog name and needs no plugin-ID prefix: the Harnesses plugin owns `harnesses.entries`. Catalog rows still written as one word (`shortcuts`, `menus`, `notices`, `companions`, `hooks`) take a dotted name when their item builds them.
 
 ## Trust and install
 
@@ -220,6 +222,39 @@ agentctl plugin install ./my-plugin                  # local folder, as today
 4. Stage, probe, pin the digest and activate. Keep the previous version for rollback.
 
 `internal/catalog` already stages, verifies an ed25519 publisher proof, pins, activates and rolls back ACP adapters. It is a reuse candidate, not a drop-in: it is tied to the ACP registry snapshot and its ACP probe, and the operator supplies the publisher key by hand. For plugins the key comes from the index entry or the release, and is pinned on first install. The implementation plan decides how much is shared. An update that adds a capability asks for consent again.
+
+### Release layout
+
+A plugin release carries these assets. Item 3.12's template produces them.
+
+| Asset | Content |
+| --- | --- |
+| `plugin-release.json` | The signed statement, described below |
+| `plugin-release.json.sig` | The Ed25519 signature over the exact bytes of `plugin-release.json`: 64 raw bytes, or their base64 text |
+| `publisher.pem` | The publisher's Ed25519 public key as a PEM `PUBLIC KEY` block (PKIX) |
+| One archive per platform | `.tar.gz`, `.tgz` or `.zip`, with `plugin.json` at the archive root and no wrapper folder |
+
+```json
+{
+  "schema": 1,
+  "repository": "acme/commander-jira",
+  "tag": "v1.2.0",
+  "id": "acme.jira",
+  "version": "1.2.0",
+  "assets": [
+    { "platform": "darwin-arm64", "name": "acme-jira-1.2.0-darwin-arm64.tar.gz", "sha256": "<64 lowercase hex>", "size": 123456 },
+    { "platform": "any", "name": "acme-jira-1.2.0.tar.gz", "sha256": "<64 lowercase hex>", "size": 7890 }
+  ]
+}
+```
+
+- `repository` and `tag` must name the release that carries the statement, and `id` and `version` the manifest in the archive.
+- `platform` is `darwin-arm64`, `darwin-amd64`, `linux-arm64`, `linux-amd64` or `any`. The host takes its own platform first, then `any`.
+- Each archive is at most 256 MiB and unpacks to at most 1 GiB, 10,000 entries and 200 times its own size, counting a small archive as 1 MiB. Archives hold only regular files and folders: links, absolute paths and `..` are refused. Only the owner executable bit is kept.
+- The key fingerprint is `sha256:` and the hex SHA-256 of the key's DER bytes.
+- Asset names match `^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$` (no spaces, `/` or glob characters) and differ from the three fixed names. Each statement `size` equals the GitHub asset's size exactly.
+- Tags match `^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`, so `release/1.0` or a tag starting with `-` is refused. A repository name may not start with `.`.
+- A Node plugin leaves out `node_modules/.bin` and any other symlinks.
 
 ## Lifecycle
 
@@ -292,7 +327,7 @@ This plan supersedes increments 3 to 5 of [PLUGINS.md](PLUGINS.md): harness cont
 
 Decided on 2026-11-29: private repositories install through `gh`; a third-party hook with the veto capability may block any hooked operation; third parties may add declarative navigation templates.
 
-1. **Signing.** Reuse the catalog's ed25519 publisher proof, or accept GitHub artifact attestations as well.
-2. **Hook failure.** What happens to an operation when a veto hook times out or its plugin has crashed.
+1. **Signing** (decided by the coordinator under the user's delegation, open to reversal). The ed25519 publisher signature only, with the key pinned on first install. GitHub artifact attestations are a later addition.
+2. **Hook failure** (decided by the coordinator under the user's delegation, open to reversal). When a veto hook times out or its plugin has crashed, the operation is blocked (fail closed) and raised in Needs you with "Allow once" and "Disable this hook".
 3. **Web panel engine.** `WKWebView` content rules and the exact MCP Apps profile.
 4. **Console freeze.** Result renderers and tool kinds apply to Pretty only. A request to reach Console mode needs your approval first.

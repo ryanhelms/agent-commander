@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/event.schema.json",
+  "title": "events entry",
+  "description": "One entry of contributes[\"events\"]. A subscription also needs a matching capabilities.events pattern.",
+  "type": "object",
+  "required": [
+    "topic",
+    "direction"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "topic": {
+      "$ref": "common.schema.json#/$defs/topicPattern"
+    },
+    "direction": {
+      "enum": [
+        "publish",
+        "subscribe"
+      ]
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/description"
+    },
+    "payload_schema": {
+      "type": "object"
+    }
+  },
+  "if": {
+    "properties": {
+      "direction": {
+        "const": "publish"
+      }
+    },
+    "required": [
+      "direction"
+    ]
+  },
+  "then": {
+    "properties": {
+      "topic": {
+        "$ref": "common.schema.json#/$defs/topic"
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "id": "acme.jira.issue_link",
+  "name": "issue",
+  "opens": "acme.jira.issue"
+}

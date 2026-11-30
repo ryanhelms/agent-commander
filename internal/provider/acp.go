@@ -318,8 +318,8 @@ func openSessionRuntime(j job, config runtime.Config) (harness.Runtime, error) {
 }
 
 func planningConfig(j job) (runtime.Config, error) {
-	if j.Codex != nil {
-		return j.Codex.config(j)
+	if h := runningHarness(j); h != nil {
+		return h.config(j)
 	}
 	if j.RegisteredACP != nil || j.BuiltinInstance != "" {
 		profile := j.RegisteredACP
@@ -337,9 +337,12 @@ func planningConfig(j job) (runtime.Config, error) {
 		}
 		return config, nil
 	}
-	if j.Harness != "claude" {
-		return runtime.Config{}, fmt.Errorf("unsupported managed planning profile %q", j.Harness)
-	}
+	return runtime.Config{}, fmt.Errorf("unsupported managed planning profile %q", j.Harness)
+}
+
+// claudePlanningConfig is the managed Claude ACP session: Commander's tools,
+// its instructions and the tool policy for the role.
+func claudePlanningConfig(j job) (runtime.Config, error) {
 	servers, instructions, allowed := agentPolicy(j)
 	builtins := []string{"Read", "Grep", "Glob"}
 	if j.Worker.CodingSource != nil {
@@ -384,9 +387,8 @@ type acpUpdate struct {
 
 func acpOpenRequest(j job, instance, cwd string) *model.OpenRequest {
 	req := &model.OpenRequest{HarnessInstance: instance, WorkingDirectory: cwd}
-	if j.Harness == "claude" && j.RegisteredACP == nil && j.BuiltinInstance == "" && j.Codex == nil {
-		// The SDK sets the session's model over ACP before accepting its first turn.
-		req.Model = managedClaudeModel
+	if h := runningHarness(j); h != nil {
+		req.Model = h.model
 	}
 	return req
 }

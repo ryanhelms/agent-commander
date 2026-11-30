@@ -168,6 +168,9 @@ struct AttentionPanelStores {
     var sessionMessages: SessionMessageStore?
     /// Inline terminal status, shared with the main window so the PiP agrees with the wall.
     var nativeTerminals: NativeTerminalLedger?
+    /// The contribution registry and what its surfaces share, for the plugins' rows under a request.
+    var contributions: ContributionMirror? = nil
+    var contributionHost: ContributionHost? = nil
 }
 
 @MainActor
@@ -209,7 +212,8 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
         self.init(content: { CockpitContent(model: model) }, ui: ui, actions: actions,
                   stores: AttentionPanelStores(consoleModes: consoleModes, toolDetails: model.toolDetails,
                                                compactions: model.compactions, replyAttachments: model.replyAttachments,
-                                               sessionMessages: model.sessionMessages, nativeTerminals: nativeTerminals))
+                                               sessionMessages: model.sessionMessages, nativeTerminals: nativeTerminals,
+                                               contributions: model.contributions, contributionHost: model.contributionHost))
     }
 
     func start() {
@@ -307,6 +311,8 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
             .environment(stores.replyAttachments)
             .environment(stores.sessionMessages)
             .environment(stores.nativeTerminals)
+            .environment(stores.contributions)
+            .environment(stores.contributionHost)
             .preferredColorScheme(.dark)
         let host = NSHostingController(rootView: AnyView(root))
         // Only the controller sizes the panel; the hosting view never resizes the window or

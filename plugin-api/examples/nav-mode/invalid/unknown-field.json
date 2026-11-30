@@ -1,0 +1,6 @@
+{
+  "id": "acme.jira.mode",
+  "title": "Jira",
+  "symbol": "ticket",
+  "color": "red"
+}

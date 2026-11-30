@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/layout-arrangement.schema.json",
+  "title": "navigation arrangement",
+  "description": "A declarative navigation template: the file a layouts entry names in template_file. It arranges the host's navigation parts in one or two columns. The host draws every part, and it draws Settings, every mode and Needs you whatever the file says. Provisional (plan item 3.6).",
+  "type": "object",
+  "required": [
+    "format",
+    "columns"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": 1
+    },
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "description": "The columns from the leading edge. One column holds mode-rail alone, or there is no rail. The other is the list column: it holds exactly one of mode-places and all-places. A part is named once in the whole file.",
+      "items": {
+        "type": "object",
+        "required": [
+          "parts"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "parts": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "description": "The column's parts from the top. The place list takes the height that is left, and the parts after it sit at the foot.",
+            "items": {
+              "enum": [
+                "mode-rail",
+                "brand",
+                "mode-title",
+                "inbox",
+                "mode-places",
+                "all-places",
+                "profile"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "folds_groups": {
+      "type": "boolean",
+      "description": "The groups of all-places fold, as in Needs you first. Only with all-places."
+    }
+  }
+}

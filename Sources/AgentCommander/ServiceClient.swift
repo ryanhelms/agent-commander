@@ -399,6 +399,15 @@ struct Question: Decodable, Identifiable, Equatable, Sendable {
     /// worker prefix. The worker's transcript names that call `<worker ID>:<this ID>`. Nil on a
     /// request that names no call, and on records that predate the field.
     var providerToolCallID: String? = nil
+    /// The service's kind of request. Nil for a question or a provider permission;
+    /// `tool_approval` for a write tool call that waits for the local owner. A kind this build
+    /// doesn't know is kept as sent and read as an ordinary request with its choices.
+    var kind: String? = nil
+    /// The exact call a `tool_approval` request approves. Nil on any other request.
+    var toolCall: QuestionToolCall? = nil
+
+    /// The kind of a write tool call that waits for the local owner.
+    static let toolApprovalKind = "tool_approval"
 
     init(id: String, workerID: String, question: String, status: String, answer: String,
          delivery: String? = nil, choices: [QuestionChoice]? = nil, providerToolCallID: String? = nil) {
@@ -417,6 +426,42 @@ struct Question: Decodable, Identifiable, Equatable, Sendable {
 
     /// The answer was accepted, and the service cannot say whether the worker received it.
     var deliveryIsUnknown: Bool { delivery?.lowercased() == "unknown" }
+}
+
+/// The exact call a `tool_approval` request approves (Go: `service.ToolCallApproval`). The digest
+/// binds the approval to this one call: its run, worker, tool, version, project and arguments.
+struct QuestionToolCall: Equatable, Sendable {
+    /// The tool's ID, such as `acme.jira.create_issue`.
+    let tool: String
+    let version: Int
+    /// What the tool says it does. The plugin's own text.
+    var description = ""
+    /// The absolute path of the checkout the call would write in.
+    let project: String
+    /// The arguments, exactly as the call carries them. An object.
+    let arguments: AGUIValue
+    let digest: String
+
+    init(tool: String, version: Int, description: String = "", project: String, arguments: AGUIValue, digest: String) {
+        self.tool = tool
+        self.version = version
+        self.description = description
+        self.project = project
+        self.arguments = arguments
+        self.digest = digest
+    }
+
+    /// Reads the call, whole or not at all: a call without its tool, version, project, arguments
+    /// object or digest is not shown as one, because the person would approve what they can't see.
+    init?(projection value: AGUIValue?) {
+        guard let fields = value?.objectValue, let tool = fields["tool"]?.stringValue, !tool.isEmpty,
+              let version = fields["version"]?.intValue,
+              let project = fields["project"]?.stringValue,
+              let arguments = fields["arguments"], arguments.objectValue != nil,
+              let digest = fields["digest"]?.stringValue, !digest.isEmpty else { return nil }
+        self.init(tool: tool, version: version, description: fields["description"]?.stringValue ?? "",
+                  project: project, arguments: arguments, digest: digest)
+    }
 }
 
 /// One choice offered with a request: the ID the reply must carry and the label to show.
@@ -444,6 +489,10 @@ extension Question {
                   choices: Self.choices(fields["choices"]),
                   // Never throws: an empty or unreadable ID reads as none, so the request stays.
                   providerToolCallID: fields["provider_tool_call_id"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 })
+        // Never throws: a kind that is not text reads as none, and a call that is not whole reads
+        // as none, so the request stays readable as its text.
+        kind = fields["kind"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        toolCall = kind == Self.toolApprovalKind ? QuestionToolCall(projection: fields["tool_call"]) : nil
     }
 
     /// The offered choices, all or none. A list with any element that is not an `{id, label}`
@@ -722,12 +771,18 @@ struct LineBuffer {
 // All GUI operations use the service's HTTP API over the selected endpoint's socket. The
 // serialized client keeps short requests off the UI thread and sends project paths and prompt
 // text as JSON data.
+//
+// This file holds the client's core: the endpoint, one request, one cancellable read, and the
+// run and worker calls the window's model makes. A feature's routes are an extension in that
+// feature's file (Harnesses.swift, Plugins.swift, PluginReleases.swift, Projects.swift,
+// ToolDetails.swift, ProviderSession.swift, Elicitation.swift, InterruptReceipt.swift,
+// AdapterUpdates.swift, AGUIStream.swift), built on `request`, `read`, `pluginCall` and `send`.
 actor ServiceClient {
     private let endpoint: ServiceEndpoint
     private let command: URL?
 
     /// The selected service's socket, read for each request.
-    private nonisolated var socket: String { endpoint.socket }
+    nonisolated var socket: String { endpoint.socket }
 
     /// `endpoint` is the shared selection. Without one the client keeps to the local service the
     /// environment names.
@@ -743,50 +798,39 @@ actor ServiceClient {
         try Run.list(json: request("/v1/runs"))
     }
 
-    func watchRuns() -> AsyncThrowingStream<[Run], Error> {
-        AGUIStream.follow(socket: socket)
+    /// One connection to the service's contribution registry: the whole registry on connection
+    /// and after each change. It runs beside every other feed and request.
+    nonisolated func watchContributions() -> AsyncThrowingStream<ContractContributionSnapshot, Error> {
+        ContributionStream.connect(socket: socket)
     }
 
-    /// One connection to the catalog notices: staged adapter updates. It runs beside the
-    /// workspace feed and every request, so it never delays a conversation.
-    nonisolated func watchAdapterUpdates() -> AsyncThrowingStream<[AdapterUpdate], Error> {
-        AdapterUpdateStream.connect(socket: socket)
-    }
-
-    func create(path: String, task: String, title: String? = nil, operationID: String) throws -> Run {
-        var fields = ["project": URL(filePath: path).lastPathComponent, "path": path, "task": task, "client": "claude"]
-        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { fields["title"] = title }
+    /// `client` is the harness the run starts with: Claude Code, or the ID of a plugin's harness.
+    func create(path: String, task: String, title: String? = nil, client: String = "claude", operationID: String) throws -> Run {
+        let fields = Self.runFields(path: path, task: task, title: title, client: client)
         return try Run(projection: AGUIValue(json: request("/v1/runs", fields: fields, operationID: operationID)))
     }
 
     /// Starts a run in a recorded project. The request names the project and no path: the
     /// service uses the folder it recorded.
-    func create(projectID: String, task: String, title: String? = nil, operationID: String) throws -> Run {
-        let fields = Self.runFields(projectID: projectID, task: task, title: title)
+    func create(projectID: String, task: String, title: String? = nil, client: String = "claude", operationID: String) throws -> Run {
+        let fields = Self.runFields(projectID: projectID, task: task, title: title, client: client)
         return try Run(projection: AGUIValue(json: request("/v1/runs", fields: fields, operationID: operationID)))
     }
 
-    /// The body of a run started in a recorded project: `project_id`, the task, the client and an
-    /// optional title. It never carries `path` or `project`.
-    nonisolated static func runFields(projectID: String, task: String, title: String?) -> [String: String] {
-        var fields = ["project_id": projectID, "task": task, "client": "claude"]
+    /// The body of a run started in a directory: the project's name, the path, the task, the
+    /// client and an optional title.
+    nonisolated static func runFields(path: String, task: String, title: String?, client: String = "claude") -> [String: String] {
+        var fields = ["project": URL(filePath: path).lastPathComponent, "path": path, "task": task, "client": client]
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { fields["title"] = title }
         return fields
     }
 
-    // MARK: Projects. Owner socket only.
-
-    /// The recorded projects. A service without the route refuses with its HTTP status, which the
-    /// caller reads as "no catalog". Read beside the client's other requests.
-    nonisolated func projects() async throws -> [Project] {
-        try Project.list(json: await read("/v1/projects", timeout: 6, reportsStatus: true))
-    }
-
-    /// Records a folder as a project, or returns the project already recorded for it.
-    func openProject(path: String) throws -> Project {
-        let body = try JSONEncoder().encode(["path": path])
-        let data = try Self.send(socket: socket, path: "/v1/projects", body: body, operationID: nil, reportsStatus: true)
-        return try JSONDecoder().decode(Project.self, from: data)
+    /// The body of a run started in a recorded project: `project_id`, the task, the client and an
+    /// optional title. It never carries `path` or `project`.
+    nonisolated static func runFields(projectID: String, task: String, title: String?, client: String = "claude") -> [String: String] {
+        var fields = ["project_id": projectID, "task": task, "client": client]
+        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { fields["title"] = title }
+        return fields
     }
 
     /// `generation` is the worker-control generation the developer answers a delegated worker's
@@ -832,101 +876,8 @@ actor ServiceClient {
                         fields: [String: String]())
     }
 
-    // MARK: Tool details (internal/service/tool_details.go). Owner socket only.
-
-    /// The worker's tool-detail summaries changed after `revision`. Not queued behind this
-    /// client's other requests, and cancellable.
-    nonisolated func toolDetails(_ workerID: String, after revision: UInt64) async throws -> ToolDetailPage {
-        try JSONDecoder().decode(ToolDetailPage.self, from: await read(Self.toolDetailsPath(workerID, after: revision), timeout: 6))
-    }
-
-    /// One full record, read when its line is opened.
-    nonisolated func toolDetail(_ workerID: String, key: String) async throws -> ToolDetailRecord {
-        try JSONDecoder().decode(ToolDetailRecord.self, from: await read(Self.toolDetailPath(workerID, key: key), timeout: 10))
-    }
-
-    nonisolated func transcriptSettings() async throws -> TranscriptSettings {
-        try JSONDecoder().decode(TranscriptSettings.self, from: await read("/v1/settings/transcript", timeout: 6))
-    }
-
-    /// Applies to records stored from now on. Returns what the service kept.
-    func setTranscriptSettings(_ settings: TranscriptSettings) throws -> TranscriptSettings {
-        try JSONDecoder().decode(TranscriptSettings.self, from: try request("/v1/settings/transcript", fields: settings))
-    }
-
-    nonisolated static func toolDetailsPath(_ workerID: String, after revision: UInt64) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/tool-details?after=\(revision)"
-    }
-
-    nonisolated static func toolDetailPath(_ workerID: String, key: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/tool-details?key=\(percentEncoded(key))"
-    }
-
-    // MARK: Provider session
-
-    /// What the service knows about the worker's provider session. Not queued behind this
-    /// client's other requests, and cancellable.
-    nonisolated func providerSessionStatus(_ workerID: String) async throws -> ProviderSessionStatus {
-        try ProviderSessionStatus(json: await read(Self.providerSessionPath(workerID), timeout: 6))
-    }
-
-    /// One page of the sessions the worker's provider lists in its scope. `cursor` is the
-    /// `next_cursor` of an earlier page of the same worker. The service gives a provider up to 20
-    /// seconds to answer.
-    nonisolated func providerSessions(_ workerID: String, cursor: String? = nil,
-                                      limit: Int = ProviderSessionPage.limit) async throws -> ProviderSessionPage {
-        try ProviderSessionPage(json: await read(Self.providerSessionsPath(workerID, cursor: cursor, limit: limit),
-                                                 timeout: 25))
-    }
-
-    /// Reattaches the worker to its own bound provider session under `request.generation`. The
-    /// same `operationID` is sent for a retry of the same request, so the service applies it once.
-    func reattachWorker(_ workerID: String, request body: ProviderReattachRequest, operationID: String) throws {
-        _ = try request("/v1/workers/\(Self.percentEncoded(workerID))/reattach", fields: body,
-                        operationID: operationID)
-    }
-
-    nonisolated static func providerSessionPath(_ workerID: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/session"
-    }
-
-    /// The path and query of one page of provider sessions. Every value is percent-encoded.
-    nonisolated static func providerSessionsPath(_ workerID: String, cursor: String? = nil,
-                                                 limit: Int = ProviderSessionPage.limit) -> String {
-        var query = "limit=\(min(max(limit, 1), 128))"
-        if let cursor, !cursor.isEmpty { query += "&cursor=\(percentEncoded(cursor))" }
-        return "/v1/workers/\(percentEncoded(workerID))/provider-sessions?\(query)"
-    }
-
-    // MARK: Elicitation
-
-    /// The structured requests the worker's agent has put to its owner. Not queued behind this
-    /// client's other requests, and cancellable.
-    nonisolated func elicitations(_ workerID: String) async throws -> [Elicitation] {
-        try Elicitation.list(json: await read(Self.elicitationsPath(workerID), timeout: 6))
-    }
-
-    /// Sends the owner's decision on one request. `body` is the whole JSON request from
-    /// `ElicitationReply.body`. A refusal carries its status, so a 404 or 409 reads as withdrawn.
-    /// Off the request queue and off the main actor; it is not cancelled with the panel.
-    nonisolated func replyToElicitation(_ workerID: String, id: String, body: Data) async throws {
-        let socket = socket
-        let path = Self.elicitationReplyPath(workerID, id: id)
-        _ = try await Task.detached(priority: .userInitiated) {
-            try Self.send(socket: socket, path: path, body: body, operationID: nil, reportsStatus: true)
-        }.value
-    }
-
-    nonisolated static func elicitationsPath(_ workerID: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/elicitations"
-    }
-
-    nonisolated static func elicitationReplyPath(_ workerID: String, id: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/elicitations/\(percentEncoded(id))/reply"
-    }
-
     /// Reads one GET answer at `path`, off the request queue and cancellable.
-    private nonisolated func read(_ path: String, timeout: Int, reportsStatus: Bool = false) async throws -> Data {
+    nonisolated func read(_ path: String, timeout: Int, reportsStatus: Bool = false) async throws -> Data {
         let socket = socket
         let transfer = Transfer()
         return try await withTaskCancellationHandler {
@@ -939,19 +890,6 @@ actor ServiceClient {
         } onCancel: {
             transfer.cancel()
         }
-    }
-
-    /// Interrupts the worker's current turn. With a `target`, the request names the observed turn
-    /// and control generation, so a retry returns the same receipt and a stale one is rejected.
-    /// Without one the body is the original empty object.
-    func interruptWorker(_ workerID: String, target: WorkerInterruptTarget? = nil) throws {
-        _ = try request("/v1/workers/\(workerID)/interrupt", fields: Self.interruptFields(target))
-    }
-
-    /// The interrupt request's JSON body.
-    nonisolated static func interruptFields(_ target: WorkerInterruptTarget?) -> any Encodable {
-        if let target { return target }
-        return [String: String]()
     }
 
     func stopWorker(_ workerID: String) throws {
@@ -1019,7 +957,7 @@ actor ServiceClient {
     }
 
     /// The process of one cancellable request. Cancelling before it starts stops it at launch.
-    private final class Transfer: @unchecked Sendable {
+    final class Transfer: @unchecked Sendable {
         private let lock = NSLock()
         private var process: Process?
         private var cancelled = false
@@ -1041,85 +979,56 @@ actor ServiceClient {
 
     /// Percent-encodes everything outside the RFC 3986 unreserved set, for one path segment or
     /// query value.
-    private static func percentEncoded(_ value: String) -> String {
+    static func percentEncoded(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
     }
 
-    // MARK: Harnesses (design/HARNESSES.md)
+    // MARK: Plugin pages (plugin-api/README.md "Declarative pages")
 
-    /// One connection to the harness list. It runs beside the workspace feed and every request.
-    nonisolated func watchHarnesses() -> AsyncThrowingStream<[Harness], Error> {
-        HarnessStream.connect(socket: socket)
+    /// A plugin's declarative page: the tree it rendered and each source's current value. The
+    /// plugin has five seconds to render, so the call waits a little longer. A refusal carries
+    /// its HTTP status (`ServiceStatusError`).
+    nonisolated func pluginPage(_ plugin: String, page: String) async throws -> ContractPageView {
+        let data = try await pluginCall("GET", "/\(Self.percentEncoded(plugin))/pages/\(Self.percentEncoded(page))",
+                                        timeout: 8, reportsStatus: true)
+        return try JSONDecoder().decode(ContractPageView.self, from: data)
     }
 
-    /// Probes one harness again and returns it.
-    nonisolated func checkHarness(_ id: String) async throws -> Harness {
-        try HarnessSnapshot.decodeOne(try await harnessCall("POST", "\(Self.percentEncoded(id))/check", timeout: 30))
+    /// One press on a plugin page, sent to the plugin. The answer is the plugin's own JSON object.
+    nonisolated func pluginPageCommand(_ plugin: String, page: String, command: String, args: ContractJSON?) async throws -> ContractJSON {
+        var body: [String: ContractJSON] = ["command": .string(command)]
+        if let args { body["args"] = args }
+        let data = try await pluginCall("POST", "/\(Self.percentEncoded(plugin))/pages/\(Self.percentEncoded(page))/commands",
+                                        body: try JSONEncoder().encode(body), timeout: 8, reportsStatus: true)
+        return (try? JSONDecoder().decode([String: ContractJSON].self, from: data))?["result"] ?? .null
     }
 
-    /// Starts the harness's own sign-in or install command in its tmux session.
-    nonisolated func startHarnessSession(_ id: String, purpose: HarnessSession.Purpose) async throws -> HarnessAttachment {
-        try HarnessSnapshot.decodeAttachment(try await harnessCall("POST", "\(Self.percentEncoded(id))/\(purpose.rawValue)", timeout: 20))
+    /// One connection to a plugin page's events: its tree revision and each source, whole. It
+    /// runs beside every other feed and request.
+    nonisolated func watchPluginPage(_ plugin: String, page: String) -> AsyncThrowingStream<PluginPageStream.Snapshot, Error> {
+        PluginPageStream.connect(socket: socket, plugin: plugin, page: page)
     }
 
-    nonisolated func saveHarnessSettings(_ id: String, _ settings: Harness.Settings) async throws -> Harness {
-        struct Body: Encodable { let enabled: Bool; let default_model: String }
-        let body = try JSONEncoder().encode(Body(enabled: settings.enabled, default_model: settings.defaultModel))
-        return try HarnessSnapshot.decodeOne(try await harnessCall("PUT", "\(Self.percentEncoded(id))/settings", body: body, timeout: 10))
-    }
-
-    /// One harness request, off the request queue and cancellable. No bearer credential is sent:
-    /// the routes refuse an Authorization header.
-    private nonisolated func harnessCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int) async throws -> Data {
-        let socket = socket
-        let transfer = Transfer()
-        return try await withTaskCancellationHandler {
-            try await Task.detached(priority: .userInitiated) {
-                let data = try Self.send(socket: socket, path: "/v1/harnesses/\(rest)", body: body ?? Data("{}".utf8),
-                                         operationID: nil, timeout: timeout, transfer: transfer, method: method)
-                try Task.checkCancellation()
-                return data
-            }.value
-        } onCancel: {
-            transfer.cancel()
-        }
-    }
-
-    // MARK: Plugins (design/PLUGINS.md)
-
-    /// The installed plugins, their tools and each tool's grants.
-    nonisolated func plugins() async throws -> PluginInventory {
-        try PluginSnapshot.decode(try await pluginCall("GET", "", timeout: 10))
-    }
-
-    /// Grants a tool to a checkout, or replaces that grant's settings. A refusal carries the
-    /// service's own sentence.
-    nonisolated func grantPluginTool(_ tool: String, version: Int, project: String, settings: AGUIValue?) async throws -> PluginInventory {
-        let body = PluginSnapshot.grantBody(tool: tool, version: version, project: project, settings: settings)
-        return try PluginSnapshot.decode(try await pluginCall("POST", "/grants", body: body, timeout: 10))
-    }
-
-    nonisolated func revokePluginTool(_ tool: String, project: String) async throws -> PluginInventory {
-        let body = PluginSnapshot.revokeBody(tool: tool, project: project)
-        return try PluginSnapshot.decode(try await pluginCall("POST", "/grants/revoke", body: body, timeout: 10))
-    }
-
-    /// The end of a plugin's log.
-    nonisolated func pluginLog(_ id: String) async throws -> PluginLog {
-        try PluginSnapshot.decodeLog(try await pluginCall("GET", "/\(Self.percentEncoded(id))/log", timeout: 10))
+    /// The three page routes, bound to one plugin's page, as `PluginPageFeed` calls them.
+    nonisolated func pluginPageAPI(plugin: String, page: String) -> PluginPageAPI {
+        PluginPageAPI(read: { [self] in try await pluginPage(plugin, page: page) },
+                      events: { [self] in watchPluginPage(plugin, page: page) },
+                      command: { [self] command, args in try await pluginPageCommand(plugin, page: page, command: command, args: args) })
     }
 
     /// One plugin request, off the request queue and cancellable. No bearer credential is sent:
     /// the routes are the owner's and refuse an Authorization header.
-    private nonisolated func pluginCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int) async throws -> Data {
+    nonisolated func pluginCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int,
+                                        reportsStatus: Bool = false) async throws -> Data {
         let socket = socket
         let transfer = Transfer()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
                 let data = try Self.send(socket: socket, path: "/v1/plugins\(rest)", body: body,
-                                         operationID: nil, timeout: timeout, transfer: transfer, method: method)
+                                         operationID: nil, timeout: timeout, transfer: transfer,
+                                         reportsStatus: reportsStatus, method: method)
                 try Task.checkCancellation()
                 return data
             }.value
@@ -1150,16 +1059,16 @@ actor ServiceClient {
         }
     }
 
-    private func request(_ path: String, fields: (any Encodable)? = nil, operationID: String? = nil) throws -> Data {
+    func request(_ path: String, fields: (any Encodable)? = nil, operationID: String? = nil) throws -> Data {
         let body = try fields.map { try JSONEncoder().encode($0) }
         return try Self.send(socket: socket, path: path, body: body, operationID: operationID)
     }
 
     /// One request over the owner socket. `transfer`, when given, lets the caller end it early.
     /// With `reportsStatus`, a refusal is a `ServiceStatusError` carrying its HTTP status.
-    private static func send(socket: String, path: String, body: Data?, operationID: String?,
-                             timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false,
-                             method: String? = nil) throws -> Data {
+    static func send(socket: String, path: String, body: Data?, operationID: String?,
+                      timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false,
+                      method: String? = nil) throws -> Data {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/curl")
         var args = ["--disable", "--silent", "--show-error", "--max-time", String(timeout), "--noproxy", "*",

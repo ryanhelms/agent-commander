@@ -7,7 +7,6 @@ import (
 
 	model "agent-acp.local/sdks/go/model"
 	"agentcommander/internal/acpprocessor"
-	"agentcommander/internal/hosted"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -62,14 +61,6 @@ func (s *liveSourceStore) tail(worker string, ref NativeSession, cursor string) 
 }
 
 func (s *service) streamLiveSource(w http.ResponseWriter, req *http.Request) {
-	if _, hasToken := req.Header["Authorization"]; hasToken {
-		respondError(w, denied())
-		return
-	}
-	if access := hosted.From(req.Context()); access != nil && !access.Allowed() {
-		respondError(w, denied())
-		return
-	}
 	cursor := req.URL.Query().Get("after")
 	if last := req.Header.Get("Last-Event-ID"); last != "" {
 		// EventSource retains the original URL across reconnects. Its last
@@ -118,9 +109,6 @@ func (s *service) streamLiveSource(w http.ResponseWriter, req *http.Request) {
 	defer heartbeat.Stop()
 	marshal := protojson.MarshalOptions{EmitDefaultValues: true}
 	for {
-		if access := hosted.From(req.Context()); access != nil && !access.Allowed() {
-			return
-		}
 		if page != nil && len(page.GetObservations()) != 0 {
 			data, err := marshal.Marshal(page)
 			if err != nil {

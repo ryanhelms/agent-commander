@@ -1,0 +1,20 @@
+{
+  "tools": [
+    {
+      "name": "commander_delegate",
+      "case": "delegate",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_ask",
+      "case": "ask",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    }
+  ]
+}

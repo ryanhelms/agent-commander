@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-tree-node.schema.json",
+  "title": "Tree node",
+  "description": "One node of a tree component's nodes, with its children.",
+  "type": "object",
+  "required": [
+    "id",
+    "title"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/dataId"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 256,
+      "minLength": 1
+    },
+    "detail": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tone": {
+      "$ref": "common.schema.json#/$defs/tone"
+    },
+    "children": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "page-tree-node.schema.json"
+      }
+    }
+  }
+}

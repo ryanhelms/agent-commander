@@ -34,19 +34,15 @@ type vendorJournal struct {
 
 func (l *Local) ReadNativeJournalPage(ctx context.Context, native service.NativeSession, cwd, cursor string, limit uint32) (json.RawMessage, error) {
 	ref := &model.SessionRef{HarnessInstance: native.HarnessInstance, SessionId: native.SessionID}
-	var journal vendorJournal
-	switch {
-	case native.HarnessInstance == "local-claude", native.HarnessInstance == service.LegacyClaudeHarness:
-		journal = vendorJournal{"Claude", os.Getenv("CLAUDE_CONFIG_DIR")}
-	case native.HarnessInstance == "local-codex":
-		journal = vendorJournal{"Codex", os.Getenv("CODEX_HOME")}
-	case strings.HasPrefix(native.HarnessInstance, "local-managed-codex-"):
-		profile, err := managedCodexProfile()
-		if err != nil || (managedCodex{Profile: profile}).instance() != native.HarnessInstance {
-			return nil, errors.New("native journal is unavailable for this managed Codex profile")
-		}
-		journal = vendorJournal{"Codex", profile}
-	default:
+	h := readingHarness(native.HarnessInstance)
+	if h == nil || h.journal == nil {
+		return marshalHistoryPage(unavailableJournal(ref, "No supplementary journal reader is configured for this harness"))
+	}
+	journal, ok, err := h.journal(native)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
 		return marshalHistoryPage(unavailableJournal(ref, "No supplementary journal reader is configured for this harness"))
 	}
 	if journal.profile == "" {

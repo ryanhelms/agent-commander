@@ -1,0 +1,4 @@
+{
+  "topic": "acme.*",
+  "direction": "publish"
+}

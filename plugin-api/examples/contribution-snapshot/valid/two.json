@@ -1,0 +1,31 @@
+{
+  "revision": 4,
+  "contributions": [
+    {
+      "point": "nav.places",
+      "owner": "acme.jira",
+      "owner_version": "1.2.0",
+      "system": false,
+      "value": {
+        "id": "acme.jira.issues",
+        "title": "Issues",
+        "mark": {
+          "letter": "J"
+        },
+        "page": "acme.jira.issues_page"
+      }
+    },
+    {
+      "point": "tools",
+      "owner": "acme.jira",
+      "owner_version": "1.2.0",
+      "system": false,
+      "value": {
+        "id": "acme.jira.issue_read",
+        "version": 1,
+        "action": "read",
+        "mcp_tool": "issue_read"
+      }
+    }
+  ]
+}

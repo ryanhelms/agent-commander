@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "columns": [
+    {
+      "parts": [
+        "brand",
+        "inbox",
+        "all-places",
+        "profile"
+      ]
+    }
+  ],
+  "folds_groups": true
+}

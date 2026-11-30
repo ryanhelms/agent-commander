@@ -1,0 +1,6 @@
+{
+  "id": "acme.jira.triage",
+  "name": "triage",
+  "title": "Triage an issue",
+  "expands": "Triage this Jira issue: read it, find the code it names, and propose a fix."
+}

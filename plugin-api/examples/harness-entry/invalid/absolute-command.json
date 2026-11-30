@@ -1,0 +1,1 @@
+{ "id": "acme.echo.agent", "name": "Echo", "acp": { "command": "/bin/sh" } }

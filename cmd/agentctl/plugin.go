@@ -10,23 +10,39 @@ import (
 	"strconv"
 	"strings"
 
-	"agentcommander/internal/linear"
 	"agentcommander/internal/plugins"
 )
 
 const pluginUsage = `usage:
   agentctl plugin install DIRECTORY       Install or upgrade a plugin package
+  agentctl plugin install OWNER/REPO[@TAG]
+                                          Stage a signed GitHub release through gh;
+                                          it installs once consented
+  agentctl plugin update ID [TAG]         Stage the latest or named release of a plugin
+                                          installed from GitHub
+  agentctl plugin updates [--check] [ID]  Show the last update check; --check reads the
+                                          newest releases through gh and installs nothing
+  agentctl plugin staged                  List staged releases and what they ask for
+  agentctl plugin consent ID --key FINGERPRINT [--digest DIGEST]
+                                          Trust the staged release's key and capabilities,
+                                          and install it
+  agentctl plugin discard ID              Delete a staged release
+  agentctl plugin rollback ID             Return to the previous installed version
   agentctl plugin list                    List installed plugins and their tools
   agentctl plugin grant TOOL@VERSION --project DIRECTORY [--settings JSON]
                                           Allow a plugin tool in one project checkout
   agentctl plugin revoke TOOL [--project DIRECTORY]
                                           Withdraw a tool from one project, or from all
   agentctl plugin remove ID               Uninstall a plugin and withdraw its grants
-Grants take effect when the service restarts (make reload SERVICE=1).`
+  agentctl plugin share-pages ID on|off   Let friends with a Watch grant read the plugin's
+                                          declarative pages, or stop; off by default
+  agentctl plugin conformance [--press] DIRECTORY
+                                          Run a plugin folder through the conformance suite
+A running service applies each change without a restart: the next coordinator
+sees it, and a running coordinator keeps the tools it started with.`
 
 // compiledToolIDs are the scoped tool IDs agentctl registers itself; plugins
 // cannot reuse them.
-func compiledToolIDs() []string { return []string{linear.IssueReadID} }
 
 func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 	if len(args) == 0 {
@@ -37,7 +53,10 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 	switch args[0] {
 	case "install":
 		if len(args) != 2 {
-			return errors.New("usage: agentctl plugin install DIRECTORY")
+			return errors.New("usage: agentctl plugin install DIRECTORY | OWNER/REPO[@TAG]")
+		}
+		if ref, ok := releaseArg(args[1]); ok {
+			return installRelease(ctx, stateDir, ref, out)
 		}
 		src, err := filepath.Abs(args[1])
 		if err != nil {
@@ -47,8 +66,24 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "Installed %s %s. Nothing is granted yet; run agentctl plugin grant TOOL@VERSION --project DIRECTORY.\n", record.ID, record.Version)
+		fmt.Fprintf(os.Stderr, "Installed %s %s.%s\n", record.ID, record.Version, grantHint(record))
 		return out.Encode(record)
+	case "update", "updates", "staged", "consent", "discard", "rollback":
+		return releaseCommand(ctx, stateDir, args, out)
+	case "share-pages":
+		if len(args) != 3 || (args[2] != "on" && args[2] != "off") {
+			return errors.New("usage: agentctl plugin share-pages ID on|off")
+		}
+		record, err := plugins.SetSharePages(stateDir, args[1], args[2] == "on")
+		if err != nil {
+			return err
+		}
+		if args[2] == "on" {
+			fmt.Fprintf(os.Stderr, "Friends with a Watch grant on any of your shared workers can now read the pages of %s %s.\n", record.ID, record.Version)
+		} else {
+			fmt.Fprintf(os.Stderr, "%s no longer shares its pages. Pages a friend already holds open close within 30 seconds.\n", record.ID)
+		}
+		return nil
 	case "list":
 		if len(args) != 1 {
 			return errors.New("usage: agentctl plugin list")
@@ -85,7 +120,7 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 		if err := plugins.Grant(stateDir, tool, version, project, settings); err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "Granted %s@%d to %s. Restart the service to apply it.\n", tool, version, project)
+		fmt.Fprintf(os.Stderr, "Granted %s@%d to %s. The next coordinator in that checkout can call it.\n", tool, version, project)
 		return nil
 	case "revoke":
 		if len(args) != 2 && !(len(args) == 4 && args[2] == "--project") {
@@ -96,6 +131,8 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 			project = args[3]
 		}
 		return plugins.Revoke(stateDir, args[1], project)
+	case "conformance":
+		return conformanceCommand(ctx, args[1:])
 	case "remove":
 		if len(args) != 2 {
 			return errors.New("usage: agentctl plugin remove ID")
@@ -144,4 +181,13 @@ func parseGrantArgs(args []string) (tool string, version int, project string, se
 	}
 	project, err = filepath.Abs(project)
 	return id, version, project, settings, err
+}
+
+// grantHint says what is left to do for a plugin with tools; a plugin without
+// any has nothing to grant.
+func grantHint(record plugins.Record) string {
+	if len(record.Tools) == 0 {
+		return ""
+	}
+	return " Nothing is granted yet; run agentctl plugin grant TOOL@VERSION --project DIRECTORY."
 }

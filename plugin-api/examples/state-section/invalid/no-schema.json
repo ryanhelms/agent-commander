@@ -1,0 +1,5 @@
+{
+  "id": "acme.jira.filters",
+  "version": 1,
+  "scope": "project"
+}

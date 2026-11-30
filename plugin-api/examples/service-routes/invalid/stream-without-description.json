@@ -1,0 +1,23 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/projects",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "listProjects"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream"
+      }
+    }
+  ]
+}

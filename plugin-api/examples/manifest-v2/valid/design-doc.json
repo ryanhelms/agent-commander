@@ -1,0 +1,47 @@
+{
+  "schema": 2,
+  "id": "acme.jira",
+  "version": "1.2.0",
+  "api": "1",
+  "name": "Jira",
+  "runtime": {
+    "command": [
+      "./acme-jira"
+    ],
+    "env_allow": [
+      "JIRA_TOKEN"
+    ]
+  },
+  "requires": {
+    "plugins": {
+      "acme.auth": "^1.0"
+    }
+  },
+  "capabilities": {
+    "network": [
+      "*.atlassian.net"
+    ],
+    "events": [
+      "run.*"
+    ],
+    "ui": [
+      "page",
+      "panel"
+    ]
+  },
+  "contributes": {
+    "nav.places": [],
+    "pages": [],
+    "themes": [],
+    "tools": [],
+    "commands": []
+  },
+  "extension_points": [
+    {
+      "id": "acme.jira.issue_actions",
+      "version": 1,
+      "schema": {}
+    }
+  ],
+  "settings_schema": {}
+}

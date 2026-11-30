@@ -1,0 +1,14 @@
+{
+  "nodes": [
+    {
+      "kind": "callout",
+      "title": "A",
+      "children": [
+        {
+          "kind": "callout",
+          "title": "B"
+        }
+      ]
+    }
+  ]
+}

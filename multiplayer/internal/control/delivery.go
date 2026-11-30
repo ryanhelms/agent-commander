@@ -117,17 +117,11 @@ func (s *Service) submit(ctx context.Context, p Principal, r *http.Request) (any
 	if !identifier.MatchString(in.ID) || len(in.Children) < 1 || len(in.Children) > 32 {
 		return nil, bad("provide a submission ID and 1–32 addressed children")
 	}
-	ids := map[string]bool{}
-	slots := map[[2]string]bool{}
+	if err := s.selection(in.Children); err != nil {
+		return nil, err
+	}
 	for i := range in.Children {
-		c := &in.Children[i]
-		key := [2]string{c.Resource, c.Action}
-		if !validChild(*c) || ids[c.ID] || slots[key] {
-			return nil, bad("invalid or duplicate addressed child")
-		}
-		ids[c.ID] = true
-		slots[key] = true
-		c.ExpiresAt = c.ExpiresAt.UTC().Truncate(time.Microsecond)
+		in.Children[i].ExpiresAt = in.Children[i].ExpiresAt.UTC().Truncate(time.Microsecond)
 	}
 	slices.SortFunc(in.Children, func(a, b Addressed) int { return strings.Compare(a.ID, b.ID) })
 	wire, err := json.Marshal(in)

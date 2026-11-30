@@ -1,0 +1,157 @@
+{
+  "title": "Broker",
+  "nodes": [
+    {
+      "kind": "page_header",
+      "kicker": "MQTT",
+      "title": "Broker",
+      "subtitle": "Connected to the local broker",
+      "actions": [
+        {
+          "label": "Refresh",
+          "command": "acme.mqtt.refresh",
+          "symbol": "arrow.clockwise"
+        }
+      ]
+    },
+    {
+      "kind": "fact_column",
+      "source": "acme.mqtt.figures",
+      "data": {
+        "facts": [
+          {
+            "label": "Clients",
+            "value": "3"
+          },
+          {
+            "label": "Messages",
+            "value": "0"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "callout",
+      "symbol": "exclamationmark.triangle",
+      "title": "Retained messages are hidden",
+      "detail": "Turn them on in the filter.",
+      "tone": "attention"
+    },
+    {
+      "kind": "setting_row",
+      "title": "Show retained",
+      "detail": "Include retained messages in the list.",
+      "control": {
+        "type": "toggle",
+        "command": "acme.mqtt.retained"
+      },
+      "data": {
+        "value": false
+      }
+    },
+    {
+      "kind": "filter_chips",
+      "command": "acme.mqtt.filter",
+      "chips": [
+        {
+          "id": "qos",
+          "name": "QoS",
+          "symbol": "line.3.horizontal.decrease",
+          "options": [
+            "Any",
+            "0",
+            "1",
+            "2"
+          ]
+        }
+      ],
+      "data": {
+        "value": {
+          "qos": "Any"
+        }
+      }
+    },
+    {
+      "kind": "data_table",
+      "columns": [
+        {
+          "title": "Topic",
+          "weight": 2
+        },
+        {
+          "title": "Messages"
+        }
+      ],
+      "command": "acme.mqtt.select_topic",
+      "source": "acme.mqtt.topics",
+      "empty": "No topics yet"
+    },
+    {
+      "kind": "tree",
+      "command": "acme.mqtt.select_topic",
+      "source": "acme.mqtt.tree",
+      "data": {
+        "nodes": [
+          {
+            "id": "home",
+            "title": "home",
+            "count": 2,
+            "children": [
+              {
+                "id": "home/kitchen",
+                "title": "kitchen",
+                "count": 2
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "kind": "live_list",
+      "command": "acme.mqtt.select_message",
+      "source": "acme.mqtt.messages",
+      "empty": "Waiting for messages"
+    },
+    {
+      "kind": "schema_form",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "submit": {
+        "label": "Subscribe",
+        "command": "acme.mqtt.subscribe"
+      }
+    },
+    {
+      "kind": "log_tail",
+      "format": "plain",
+      "source": "acme.mqtt.log"
+    },
+    {
+      "kind": "aside",
+      "title": "Message",
+      "children": [
+        {
+          "kind": "inspector",
+          "format": "json",
+          "source": "acme.mqtt.payload",
+          "data": {
+            "fields": [
+              {
+                "label": "Topic",
+                "value": "home/kitchen"
+              }
+            ],
+            "text": "{\"t\":21.5}"
+          }
+        }
+      ]
+    }
+  ]
+}

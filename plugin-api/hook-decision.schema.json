@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/hook-decision.schema.json",
+  "title": "agentcommander/hook/check result",
+  "description": "The plugin's answer to a hook check. block needs a reason, which the caller and Needs you show beside the plugin's name.",
+  "type": "object",
+  "required": [
+    "decision"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "decision": {
+      "enum": [
+        "allow",
+        "block"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "\\S"
+    }
+  },
+  "if": {
+    "properties": {
+      "decision": {
+        "const": "block"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "reason"
+    ]
+  }
+}

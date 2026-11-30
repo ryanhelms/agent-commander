@@ -1,0 +1,8 @@
+{
+  "plugin": "acme.mqtt",
+  "version": "1.0.0",
+  "page": "acme.mqtt.broker",
+  "title": "Broker",
+  "revision": 1,
+  "sources": []
+}

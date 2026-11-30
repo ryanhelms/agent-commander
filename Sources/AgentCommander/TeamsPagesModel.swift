@@ -1399,6 +1399,8 @@ struct TeamsPages {
     var send: (TeamsIntent) -> Void = { _ in }
     /// The network model's own hosts, in the live window. Nil in a preview, which draws its own forms.
     var host: ((TeamsHosted) -> AnyView)? = nil
+    /// The plugins each workspace recommends, where something reads them (PluginRecommendations.swift).
+    var recommendations: PluginRecommendationsContext? = nil
 
     /// A page's result for a key, and whether it still runs.
     func result(_ subject: String, _ key: String) -> NetworkActionResult? { content.results[TeamsKey.result(subject, key)] }

@@ -1,0 +1,6 @@
+{
+  "id": "acme.jira.get_issue",
+  "version": 0,
+  "action": "read",
+  "mcp_tool": "get_issue"
+}

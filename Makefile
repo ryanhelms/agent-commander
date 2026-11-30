@@ -20,7 +20,7 @@ PG_FORMULA ?= postgresql@17
 # Resolves the agent-acp SDK checkouts from any checkout or worktree.
 SDK_GOWORK := $(shell sh packaging/sdk-workspace.sh)
 
-.PHONY: app cli network network-package relay postgres sdk-paths pilot-macos test test-native test-native-ci test-multiplayer-docker smoke run reload dev
+.PHONY: app cli network network-package relay postgres sdk-paths pilot-macos test test-native test-native-ci test-multiplayer-docker smoke run reload dev generate
 
 app: cli network-package relay postgres
 	swift build -c $(CONFIG) --product AgentCommander
@@ -76,6 +76,12 @@ else
 	GOWORK="$(SDK_GOWORK)" go build -o dist/agentctl ./cmd/agentctl
 endif
 
+# Writes the plugin contract's Go and Swift types from plugin-api/*.schema.json,
+# refreshes plugin-api/catalog/mcp-tools.json from the tools mcpbridge registers,
+# and writes the Swift tool and tray verb enums from the catalogs.
+generate:
+	GOWORK="$(SDK_GOWORK)" go run ./plugin-api/gen
+
 test:
 	GOWORK="$(SDK_GOWORK)" go test ./...
 	cd multiplayer && go test ./...
@@ -83,7 +89,7 @@ test:
 test-multiplayer-docker:
 	python3 multiplayer/deploy/rehearsal/acceptance.py
 
-# Hosted CI keeps the deadline-sensitive suites off the bulk test executor.
+# Hosted CI runs deadline-sensitive and WebKit integration suites in a separate process.
 test-native test-native-ci:
 	@set -eu; \
 	dev="$${DEVELOPER_DIR:-$$(xcode-select -p)}"; \
@@ -96,7 +102,7 @@ test-native test-native-ci:
 			-Xlinker -rpath -Xlinker "$$dev/Library/Developer/usr/lib"; \
 	fi; \
 	if [ "$@" = test-native-ci ]; then \
-		isolated_suites='AdapterUpdateFeedTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests'; \
+		isolated_suites='AdapterUpdateFeedTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests|WebPanelHostTests'; \
 		swift test "$$@" --skip "$$isolated_suites"; \
 		exec swift test "$$@" --skip-build --no-parallel --filter "$$isolated_suites"; \
 	fi; \

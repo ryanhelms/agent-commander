@@ -1049,3 +1049,41 @@ struct ProviderSessionPresentation: ViewModifier {
         }
     }
 }
+
+// MARK: - The provider-session routes of the service client
+
+extension ServiceClient {
+    /// What the service knows about the worker's provider session. Not queued behind this
+    /// client's other requests, and cancellable.
+    nonisolated func providerSessionStatus(_ workerID: String) async throws -> ProviderSessionStatus {
+        try ProviderSessionStatus(json: await read(Self.providerSessionPath(workerID), timeout: 6))
+    }
+
+    /// One page of the sessions the worker's provider lists in its scope. `cursor` is the
+    /// `next_cursor` of an earlier page of the same worker. The service gives a provider up to 20
+    /// seconds to answer.
+    nonisolated func providerSessions(_ workerID: String, cursor: String? = nil,
+                                      limit: Int = ProviderSessionPage.limit) async throws -> ProviderSessionPage {
+        try ProviderSessionPage(json: await read(Self.providerSessionsPath(workerID, cursor: cursor, limit: limit),
+                                                 timeout: 25))
+    }
+
+    /// Reattaches the worker to its own bound provider session under `request.generation`. The
+    /// same `operationID` is sent for a retry of the same request, so the service applies it once.
+    func reattachWorker(_ workerID: String, request body: ProviderReattachRequest, operationID: String) throws {
+        _ = try request("/v1/workers/\(Self.percentEncoded(workerID))/reattach", fields: body,
+                        operationID: operationID)
+    }
+
+    nonisolated static func providerSessionPath(_ workerID: String) -> String {
+        "/v1/workers/\(percentEncoded(workerID))/session"
+    }
+
+    /// The path and query of one page of provider sessions. Every value is percent-encoded.
+    nonisolated static func providerSessionsPath(_ workerID: String, cursor: String? = nil,
+                                                 limit: Int = ProviderSessionPage.limit) -> String {
+        var query = "limit=\(min(max(limit, 1), 128))"
+        if let cursor, !cursor.isEmpty { query += "&cursor=\(percentEncoded(cursor))" }
+        return "/v1/workers/\(percentEncoded(workerID))/provider-sessions?\(query)"
+    }
+}

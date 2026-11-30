@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/route-request.schema.json",
+  "title": "agentcommander/route/request params",
+  "description": "One request to a route the plugin contributes, sent host to plugin after the host admitted the caller. path is the route's path as the manifest declares it; params holds each {name} segment of the request. The host forwards no headers. The result is any JSON object, which the host returns to the caller with status 200.",
+  "type": "object",
+  "required": [
+    "method",
+    "path"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "method": {
+      "enum": [
+        "GET",
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ]
+    },
+    "path": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "body": {
+      "type": "object"
+    }
+  }
+}

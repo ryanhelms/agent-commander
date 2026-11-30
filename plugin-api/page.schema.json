@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page.schema.json",
+  "title": "pages entry",
+  "description": "One entry of contributes[\"pages\"]. A declarative page's tree uses the page vocabulary (page-tree.schema.json).",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "kind"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "kind": {
+      "enum": [
+        "native",
+        "declarative",
+        "panel"
+      ]
+    },
+    "view": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "native: the compiled view. System plugins only."
+    },
+    "source": {
+      "$ref": "common.schema.json#/$defs/packagePath",
+      "description": "declarative: a static tree. Without it the host asks the running plugin."
+    },
+    "entry": {
+      "$ref": "common.schema.json#/$defs/packagePath",
+      "description": "panel: the HTML file the sandboxed web view opens."
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "common.schema.json#/$defs/localId"
+      },
+      "description": "declarative: the data sources the page binds. The plugin may update only sources one of its pages declares, and each ID starts with the plugin ID."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "native"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "view"
+        ]
+      },
+      "else": {
+        "properties": {
+          "view": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "panel"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "entry"
+        ]
+      },
+      "else": {
+        "properties": {
+          "entry": false
+        }
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "properties": {
+            "kind": {
+              "const": "declarative"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "source": false,
+          "sources": false
+        }
+      }
+    }
+  ]
+}

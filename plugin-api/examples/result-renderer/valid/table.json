@@ -1,0 +1,17 @@
+{
+  "tool": "acme.jira.search",
+  "shape": "table",
+  "items": "issues",
+  "columns": [
+    {
+      "key": "key",
+      "label": "Issue"
+    },
+    {
+      "key": "summary"
+    },
+    {
+      "key": "status"
+    }
+  ]
+}

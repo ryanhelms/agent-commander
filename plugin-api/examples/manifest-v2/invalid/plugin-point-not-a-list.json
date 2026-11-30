@@ -1,0 +1,10 @@
+{
+  "schema": 2,
+  "id": "acme.paper",
+  "version": "1.0.0",
+  "api": "1",
+  "name": "Paper",
+  "contributes": {
+    "teams.workspace_tools": {}
+  }
+}

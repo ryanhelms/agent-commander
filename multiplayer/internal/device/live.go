@@ -22,6 +22,34 @@ func (a *Agent) liveVerb(ctx context.Context, s identity.Session, verb string, i
 			return nil, e
 		}
 		return row, nil
+	case "plugin-pages", "plugin-page", "plugin-command":
+		// A friend's declarative plugin pages, read under the Watch grant on
+		// one of their shared workers; a press also needs their Control
+		// hand-over. The row is the receipt, as watch returns it.
+		var payload []byte
+		switch verb {
+		case "plugin-pages":
+			payload, _ = json.Marshal(map[string]any{"pages": map[string]any{}})
+		case "plugin-page":
+			payload, _ = json.Marshal(map[string]any{"page": map[string]string{"plugin": in.Plugin, "page": in.Page}})
+		default:
+			if in.Command == "" {
+				return nil, errors.New("name the command to press")
+			}
+			page := map[string]any{"plugin": in.Plugin, "page": in.Page, "command": in.Command}
+			if len(in.Payload) != 0 {
+				page["args"] = in.Payload
+			}
+			payload, _ = json.Marshal(map[string]any{"page": page})
+		}
+		if in.Resource == "" || (verb != "plugin-pages" && (in.Plugin == "" || in.Page == "")) {
+			return nil, errors.New("name the shared worker and, for a page, the plugin and page")
+		}
+		_, row, e := a.sendOne(ctx, s, in.Resource, "agent.watch", payload, 8*time.Second)
+		if e != nil {
+			return nil, e
+		}
+		return row, nil
 	case "handover":
 		if in.Handle == "" || in.Resource == "" || in.Minutes < 1 || in.Minutes > 240 {
 			return nil, errors.New("handover needs a friend, a resource and 1–240 minutes")
@@ -148,6 +176,21 @@ func (a *Agent) liveVerb(ctx context.Context, s identity.Session, verb string, i
 		return map[string]string{"posted": in.PR}, nil
 	}
 	return nil, errors.New("unknown operation")
+}
+
+// controlled reports whether the owner's Control hand-over of the resource
+// to the peer is current. A hand-over needs the peer's Consult or Suggest
+// grant, so it also ends when that grant is revoked.
+func (a *Agent) controlled(peer, resource string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	until, ok := a.handovers[peer+"|"+resource]
+	if !ok || !time.Now().Before(until) {
+		return false
+	}
+	return slices.ContainsFunc(a.policy.Grants, func(g actions.Grant) bool {
+		return g.Peer == peer && g.Resource == resource && g.ExpiresAt.After(time.Now()) && (g.Action == "agent.ask" || g.Action == "agent.suggest")
+	})
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }

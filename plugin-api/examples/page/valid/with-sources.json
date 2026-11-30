@@ -1,0 +1,9 @@
+{
+  "id": "acme.mqtt.broker",
+  "title": "Broker",
+  "kind": "declarative",
+  "sources": [
+    "acme.mqtt.messages",
+    "acme.mqtt.figures"
+  ]
+}

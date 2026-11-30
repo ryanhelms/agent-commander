@@ -17,7 +17,8 @@ import (
 	"time"
 
 	"agentcommander/internal/acpprocessor"
-	"agentcommander/internal/toolregistry"
+	"agentcommander/internal/events"
+	"agentcommander/internal/pluginstate"
 	"agentcommander/internal/worktrees"
 )
 
@@ -95,6 +96,11 @@ type Question struct {
 	Choices  []QuestionChoice `json:"choices,omitempty"`
 	// The normalized console tool ID supplied by this provider permission.
 	ProviderToolCallID string `json:"provider_tool_call_id,omitempty"`
+	// Kind is absent for a question or a provider permission, and
+	// tool_approval for a write tool call waiting for the local owner.
+	Kind string `json:"kind,omitempty"`
+	// ToolCall is the exact call a tool_approval request approves.
+	ToolCall *ToolCallApproval `json:"tool_call,omitempty"`
 }
 
 type Run struct {
@@ -147,8 +153,8 @@ type service struct {
 	path                string
 	state               database
 	launcher            Launcher
-	tools               *toolregistry.Registry
-	consoleObservers    map[chan struct{}]struct{} // guarded by mu
+	tools               *toolBinding
+	events              *events.Bus // created on first use under mu
 	operationObservers  map[chan struct{}]string
 	workspace           *workspaceProjection // owner-only workspace cache, guarded by mu
 	consoleInstance     string
@@ -159,6 +165,11 @@ type service struct {
 	liveSource          liveSourceStore
 	elicitations        map[string]*activeElicitation
 	details             toolDetailStore
+	pluginState         *pluginstate.Store         // plugin state sections, outside state and its rollback
+	pluginProjections   map[string]json.RawMessage // each plugin's workspace projection section, guarded by mu
+	toolApprovals       map[string]string          // live write tool approvals: question ID to call digest, guarded by mu
+	approveWrite        writeApprover              // asks the owner about a write tool call; set by the Needs you plugin
+	hooks               *hookRunner                // the hooks point's observe and veto hooks
 }
 
 func randomID(prefix string) string {
@@ -249,7 +260,7 @@ func (s *service) notifyConsole() {
 		s.workspace.rebuild(s.state.Runs)
 	}
 	s.notifyOperations("")
-	s.signalConsole()
+	s.publish(topicWorkspaceChanged)
 }
 
 func (s *service) notifyConsoleOutput(worker *Worker, appendedText string, appendedEvents []ConsoleEvent) {
@@ -257,15 +268,28 @@ func (s *service) notifyConsoleOutput(worker *Worker, appendedText string, appen
 		s.workspace.updateWorker(worker, appendedText, appendedEvents)
 	}
 	s.notifyOperations(worker.ID)
-	s.signalConsole()
+	s.publish(topicWorkspaceOutput)
 }
 
-func (s *service) signalConsole() {
-	for observer := range s.consoleObservers {
-		select {
-		case observer <- struct{}{}:
-		default: // An outstanding notification already covers this commit.
-		}
+// Workspace topics carry no payload: a console subscriber treats each event
+// as a wake and reads the projection's next frame.
+const (
+	topicWorkspaceChanged = "workspace.changed" // a durable commit
+	topicWorkspaceOutput  = "workspace.output"  // one worker's live output
+)
+
+// eventBus returns the service's event bus. The caller holds s.mu, and
+// always takes it before the bus's own lock.
+func (s *service) eventBus() *events.Bus {
+	if s.events == nil {
+		s.events = events.New()
+	}
+	return s.events
+}
+
+func (s *service) publish(topic string) {
+	if err := s.eventBus().Publish(events.Event{Topic: topic}); err != nil {
+		log.Printf("cannot publish %s: %v", topic, err)
 	}
 }
 
@@ -367,119 +391,4 @@ func (r *Run) cancelQuestions(workerID string) {
 			q.Status = "cancelled"
 		}
 	}
-}
-
-func (r *Run) refreshOutcome() {
-	if r.Status != "running" {
-		return
-	}
-	allEnded, failed := true, false
-	for _, w := range r.Workers {
-		if w.State == "failed" {
-			failed = true
-			if w.ID == r.CoordinatorID {
-				r.Status = "failed"
-				return
-			}
-		}
-		// A completed turn can still receive input through its developer-held
-		// session. Handback re-evaluates the run after releasing that lease.
-		heldBetweenTurns := w.State == "completed" && w.Control != nil && w.Control.Held
-		if !ended(w.State) || heldBetweenTurns || (w.Control != nil && w.Control.next() != nil) {
-			allEnded = false
-		}
-	}
-	if allEnded {
-		r.Status = "completed"
-		if failed {
-			r.Status = "failed"
-		}
-	}
-}
-
-func (s *service) newWorker(r *Run, id, name, task, parent, role, client, host, checkout string) (*Worker, LaunchSpec) {
-	w := &Worker{
-		ID: id, RunID: r.ID, Name: name, Task: task, ParentID: parent,
-		Role: role, State: "starting", Host: host, Worktree: checkout,
-		Client: client, CreatedAt: timestamp(),
-	}
-	if host == "localhost" {
-		w.Branch = r.Branch
-	}
-	token := randomID("") + randomID("")
-	s.state.Tokens[digest(token)] = w.ID
-	r.Workers = append(r.Workers, w)
-	return w, LaunchSpec{ID: w.ID, RunID: r.ID, ParentID: parent, Name: name, Task: task, Role: role, Path: r.Path, Token: token, Client: client, Host: host, Worktree: checkout}
-}
-
-// A persisted reservation may have reached tmux even if the service exits before it
-// records the outcome. Preserve that identity across restart and never relaunch blindly.
-func (s *service) launch(spec LaunchSpec) {
-	if s.launcher == nil {
-		return
-	}
-	s.process.Lock()
-	defer s.process.Unlock()
-	s.mu.Lock()
-	r, w := s.worker(spec.ID)
-	active := r != nil && r.Status == "running" && w.State == "starting"
-	if r != nil && r.Status == "failed" && w.State == "starting" {
-		w.State, w.Error = "failed", "Coordinator ended before this worker started."
-		s.saveBackground()
-	}
-	s.mu.Unlock()
-	if !active {
-		return
-	}
-	if err := s.launcher.Launch(context.Background(), spec); err != nil {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		r, w = s.worker(spec.ID)
-		if r != nil && r.Status == "running" && w.State == "starting" {
-			if spec.Reattach != nil {
-				failReattachment(r, w, err.Error())
-			} else {
-				w.State, w.Error = "failed", err.Error()
-				if w.ID == r.CoordinatorID {
-					s.failWorkspaceHandoff(r.InitialWorkspaceHandoffID, w, "coordinator_launch_failed")
-				}
-				r.cancelQuestions(w.ID)
-				r.refreshOutcome()
-			}
-			s.saveBackground()
-		}
-	}
-}
-
-func (s *service) stop(runID string, workers []string) {
-	if s.launcher == nil {
-		return
-	}
-	s.process.Lock()
-	defer s.process.Unlock()
-	for _, id := range workers {
-		if err := s.launcher.Stop(context.Background(), id); err != nil {
-			s.mu.Lock()
-			_, w := s.worker(id)
-			w.Error = err.Error()
-			s.saveBackground()
-			s.mu.Unlock()
-			continue
-		}
-		s.mu.Lock()
-		_, w := s.worker(id)
-		w.State, w.Error = "stopped", ""
-		s.saveBackground()
-		s.mu.Unlock()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r := s.run(runID)
-	for _, w := range r.Workers {
-		if w.State == "stopping" {
-			return
-		}
-	}
-	r.Status = "stopped"
-	s.saveBackground()
 }

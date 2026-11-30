@@ -1,0 +1,702 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/theme-tokens.schema.json",
+  "title": "Theme token file",
+  "description": "The roles of design/system/tokens.json themes, including the Increase Contrast and Reduce Transparency roles. A theme that misses a role is refused.",
+  "type": "object",
+  "required": [
+    "name",
+    "color",
+    "contrast",
+    "material",
+    "surface",
+    "style",
+    "radius",
+    "line",
+    "type",
+    "pageType",
+    "space",
+    "wall",
+    "motion"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "source": {
+      "type": "string",
+      "description": "Provenance note."
+    },
+    "color": {
+      "type": "object",
+      "required": [
+        "window",
+        "panel",
+        "well",
+        "hair",
+        "border",
+        "foreground",
+        "secondary",
+        "focus",
+        "working",
+        "attention",
+        "failure",
+        "selection",
+        "onAccent",
+        "live"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "$ref": "#/$defs/color"
+        },
+        "panel": {
+          "$ref": "#/$defs/color"
+        },
+        "well": {
+          "$ref": "#/$defs/color"
+        },
+        "hair": {
+          "$ref": "#/$defs/color"
+        },
+        "border": {
+          "$ref": "#/$defs/color"
+        },
+        "foreground": {
+          "$ref": "#/$defs/color"
+        },
+        "secondary": {
+          "$ref": "#/$defs/color"
+        },
+        "focus": {
+          "$ref": "#/$defs/color"
+        },
+        "working": {
+          "$ref": "#/$defs/color"
+        },
+        "attention": {
+          "$ref": "#/$defs/color"
+        },
+        "failure": {
+          "$ref": "#/$defs/color"
+        },
+        "selection": {
+          "$ref": "#/$defs/color"
+        },
+        "onAccent": {
+          "$ref": "#/$defs/color"
+        },
+        "live": {
+          "$ref": "#/$defs/color"
+        }
+      }
+    },
+    "contrast": {
+      "type": "object",
+      "required": [
+        "strongSecondary",
+        "strongBorder"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "strongSecondary": {
+          "$ref": "#/$defs/color"
+        },
+        "strongBorder": {
+          "$ref": "#/$defs/color"
+        }
+      }
+    },
+    "material": {
+      "type": "object",
+      "required": [
+        "window",
+        "windowFill",
+        "canvasFill",
+        "opaqueCanvasFill"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "enum": [
+            "glass",
+            "opaque"
+          ]
+        },
+        "windowFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "canvasFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "opaqueCanvasFill": {
+          "$ref": "#/$defs/fill"
+        }
+      }
+    },
+    "surface": {
+      "type": "object",
+      "required": [
+        "panelFill",
+        "panelEdge",
+        "panelShadow",
+        "markFill",
+        "markEdge",
+        "fieldFill",
+        "fieldEdge",
+        "controlFill",
+        "controlEdge",
+        "controlInk",
+        "primaryFill",
+        "primaryEdge",
+        "chipFill",
+        "tagFill",
+        "tagEdge",
+        "selectedFill",
+        "selectedEdge",
+        "unselectedFill",
+        "unselectedEdge",
+        "footerFill",
+        "headerFill",
+        "softInk",
+        "quietInk",
+        "attentionFill",
+        "attentionEdge",
+        "highlightFill",
+        "highlightInk",
+        "hitFill",
+        "hitMarker",
+        "switchTint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "panelFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "panelEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "panelShadow": {
+          "$ref": "#/$defs/shadow"
+        },
+        "markFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "markEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "fieldFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "fieldEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "controlFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "controlEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "controlInk": {
+          "$ref": "#/$defs/color"
+        },
+        "primaryFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "primaryEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "chipFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "tagFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "tagEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "selectedFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "selectedEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "unselectedFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "unselectedEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "footerFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "headerFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "softInk": {
+          "$ref": "#/$defs/color"
+        },
+        "quietInk": {
+          "$ref": "#/$defs/color"
+        },
+        "attentionFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "attentionEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "highlightFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "highlightInk": {
+          "$ref": "#/$defs/color"
+        },
+        "hitFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "hitMarker": {
+          "$ref": "#/$defs/color"
+        },
+        "switchTint": {
+          "$ref": "#/$defs/color"
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "required": [
+        "buttonShape",
+        "statusMark",
+        "switchShape"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "buttonShape": {
+          "enum": [
+            "capsule",
+            "rectangle"
+          ]
+        },
+        "statusMark": {
+          "enum": [
+            "dot",
+            "lamp"
+          ]
+        },
+        "switchShape": {
+          "enum": [
+            "native",
+            "square"
+          ]
+        }
+      }
+    },
+    "radius": {
+      "type": "object",
+      "required": [
+        "tile",
+        "control",
+        "chip"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tile": {
+          "type": "number",
+          "minimum": 0
+        },
+        "control": {
+          "type": "number",
+          "minimum": 0
+        },
+        "chip": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": [
+        "hairline",
+        "selectedMarker",
+        "focusedField"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hairline": {
+          "type": "number",
+          "minimum": 0
+        },
+        "selectedMarker": {
+          "type": "number",
+          "minimum": 0
+        },
+        "focusedField": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "type": {
+      "type": "object",
+      "required": [
+        "title",
+        "name",
+        "body",
+        "sub",
+        "heading",
+        "state",
+        "data",
+        "mono",
+        "label",
+        "fingerprint",
+        "figure"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/type"
+        },
+        "name": {
+          "$ref": "#/$defs/type"
+        },
+        "body": {
+          "$ref": "#/$defs/type"
+        },
+        "sub": {
+          "$ref": "#/$defs/type"
+        },
+        "heading": {
+          "$ref": "#/$defs/type"
+        },
+        "state": {
+          "$ref": "#/$defs/type"
+        },
+        "data": {
+          "$ref": "#/$defs/type"
+        },
+        "mono": {
+          "$ref": "#/$defs/type"
+        },
+        "label": {
+          "$ref": "#/$defs/type"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/type"
+        },
+        "figure": {
+          "$ref": "#/$defs/type"
+        }
+      }
+    },
+    "pageType": {
+      "type": "object",
+      "required": [
+        "pageTitle",
+        "detailTitle",
+        "sectionTitle",
+        "groupTitle",
+        "control",
+        "meta"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pageTitle": {
+          "$ref": "#/$defs/type"
+        },
+        "detailTitle": {
+          "$ref": "#/$defs/type"
+        },
+        "sectionTitle": {
+          "$ref": "#/$defs/type"
+        },
+        "groupTitle": {
+          "$ref": "#/$defs/type"
+        },
+        "control": {
+          "$ref": "#/$defs/type"
+        },
+        "meta": {
+          "$ref": "#/$defs/type"
+        }
+      }
+    },
+    "space": {
+      "type": "object",
+      "required": [
+        "sectionInset",
+        "bandTop",
+        "bandBottom",
+        "sectionGap",
+        "controlHeight",
+        "controlHeightLarge",
+        "fieldHeight",
+        "rowIcon",
+        "tabHeight",
+        "chipHeightMin",
+        "chipHeightMax",
+        "pageInset",
+        "rowHeight"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sectionInset": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bandTop": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bandBottom": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sectionGap": {
+          "type": "number",
+          "minimum": 0
+        },
+        "controlHeight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "controlHeightLarge": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fieldHeight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rowIcon": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tabHeight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "chipHeightMin": {
+          "type": "number",
+          "minimum": 0
+        },
+        "chipHeightMax": {
+          "type": "number",
+          "minimum": 0
+        },
+        "pageInset": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rowHeight": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "wall": {
+      "type": "object",
+      "required": [
+        "headingType",
+        "headingInk",
+        "countType",
+        "countInk",
+        "countFill",
+        "countEdge",
+        "countRadius",
+        "groupTitleType",
+        "groupNoteType",
+        "groupFill",
+        "groupEdge",
+        "groupRadius"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "headingType": {
+          "$ref": "#/$defs/type"
+        },
+        "headingInk": {
+          "$ref": "#/$defs/color"
+        },
+        "countType": {
+          "$ref": "#/$defs/type"
+        },
+        "countInk": {
+          "$ref": "#/$defs/color"
+        },
+        "countFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "countEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "countRadius": {
+          "type": "number",
+          "minimum": 0
+        },
+        "groupTitleType": {
+          "$ref": "#/$defs/type"
+        },
+        "groupNoteType": {
+          "$ref": "#/$defs/type"
+        },
+        "groupFill": {
+          "$ref": "#/$defs/fill"
+        },
+        "groupEdge": {
+          "$ref": "#/$defs/color"
+        },
+        "groupRadius": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "motion": {
+      "type": "object",
+      "required": [
+        "fast",
+        "standard",
+        "slow",
+        "pulse",
+        "travel",
+        "curve"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "fast": {
+          "type": "number",
+          "minimum": 0
+        },
+        "standard": {
+          "type": "number",
+          "minimum": 0
+        },
+        "slow": {
+          "type": "number",
+          "minimum": 0
+        },
+        "pulse": {
+          "type": "number",
+          "minimum": 0
+        },
+        "travel": {
+          "type": "number",
+          "minimum": 0
+        },
+        "curve": {
+          "enum": [
+            "easeOut",
+            "easeInOut"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^(#[0-9A-Fa-f]{6}|[a-z][A-Za-z]*)(@(0|1|0?\\.[0-9]+|1\\.0+))?$",
+      "description": "#RRGGBB, #RRGGBB@opacity, a color role of the same theme, or role@opacity."
+    },
+    "fill": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/color"
+        },
+        {
+          "type": "object",
+          "required": [
+            "axis",
+            "stops"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "enum": [
+                "vertical",
+                "diagonal"
+              ]
+            },
+            "stops": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/color"
+              },
+              "minItems": 2
+            }
+          }
+        }
+      ]
+    },
+    "shadow": {
+      "type": "object",
+      "required": [
+        "opacity",
+        "radius",
+        "y"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0
+        },
+        "y": {
+          "type": "number"
+        }
+      }
+    },
+    "type": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z]*$",
+          "description": "A type role of the same theme."
+        },
+        {
+          "type": "object",
+          "required": [
+            "face",
+            "size",
+            "weight"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "face": {
+              "enum": [
+                "system",
+                "mono"
+              ]
+            },
+            "size": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "weight": {
+              "enum": [
+                "regular",
+                "medium",
+                "semibold"
+              ]
+            },
+            "tracking": {
+              "type": "number"
+            },
+            "case": {
+              "enum": [
+                "upper"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/service-routes.schema.json",
+  "title": "Service route table",
+  "description": "Every route the Commander service registers (internal/service), with the auth class it should have and what its handler accepts today. Plan item 1.2 enforces the classes; plan item 5.16 generates the client from the shapes.",
+  "type": "object",
+  "required": [
+    "routes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$defs": {
+      "description": "Shared response and request types. Shapes refer to them as #/$defs/<name>.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "routes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/route"
+      }
+    }
+  },
+  "$defs": {
+    "principal": {
+      "description": "A caller as the handler can tell it apart today. owner: the local socket with no Authorization header, which includes the cockpit, the CLI and runner processes. worker-self: the worker token of the worker in the path. worker-supervisor: the token of the target's parent or its run's coordinator. worker-coordinator: the token of the run's coordinator. worker-project: any worker token whose run has the same project path. hosted: an OAuth client through the hosted gateway, which reaches the handler with no Authorization header. device: the device agent on the owner socket with an Agent-Commander-Device header naming the remote peer, after it checked the peer's grant. any: no check.",
+      "enum": [
+        "owner",
+        "device",
+        "worker-self",
+        "worker-supervisor",
+        "worker-coordinator",
+        "worker-project",
+        "hosted",
+        "any"
+      ]
+    },
+    "body": {
+      "description": "One request or response body. json is a JSON Schema; stream and opaque name payloads this file does not describe field by field.",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 2,
+      "additionalProperties": false,
+      "properties": {
+        "none": {
+          "const": true
+        },
+        "json": {
+          "type": "object"
+        },
+        "stream": {
+          "enum": [
+            "text/event-stream",
+            "long-poll"
+          ]
+        },
+        "opaque": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "none"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "json"
+          ]
+        },
+        {
+          "required": [
+            "stream",
+            "description"
+          ]
+        },
+        {
+          "required": [
+            "opaque"
+          ],
+          "maxProperties": 1
+        }
+      ]
+    },
+    "route": {
+      "type": "object",
+      "required": [
+        "method",
+        "path",
+        "classes",
+        "today",
+        "request",
+        "response"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/v1(/([a-z0-9-]+|\\{[a-z]+\\}))+(/\\{[a-z]+\\.\\.\\.\\})?$"
+        },
+        "classes": {
+          "description": "The auth classes the route should accept. A route that serves both the owner and a worker lists both.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "owner",
+              "worker",
+              "device",
+              "plugin"
+            ]
+          }
+        },
+        "worker": {
+          "description": "Which worker token the worker class means for this route.",
+          "enum": [
+            "self",
+            "supervisor",
+            "coordinator",
+            "project"
+          ]
+        },
+        "hosted_scopes": {
+          "description": "The hosted gateway forwards this route when the OAuth token and the developer grant hold every scope. The design has no class for hosted clients yet.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^commander:[a-z-]+$"
+          }
+        },
+        "today": {
+          "description": "What the handler accepts now.",
+          "type": "object",
+          "required": [
+            "accepts",
+            "check"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "accepts": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/principal"
+              }
+            },
+            "check": {
+              "description": "Where the check is made.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "gap": {
+          "description": "Where today's check is looser than, or differs from, the class.",
+          "type": "string",
+          "minLength": 1
+        },
+        "query": {
+          "description": "Query parameters, name to meaning.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "request": {
+          "$ref": "#/$defs/body"
+        },
+        "response": {
+          "$ref": "#/$defs/body"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "classes": {
+                "contains": {
+                  "const": "worker"
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "worker"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "worker"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

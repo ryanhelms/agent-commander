@@ -257,13 +257,22 @@ final class ShellPreviewState {
     /// How long an outcome stays before its row leaves.
     var outcomeDwell: Duration = .milliseconds(2400)
     /// The sample harnesses behind the Harnesses mode, and the one in its inspector.
-    let harnesses = HarnessFixture.feed()
+    var harnesses = HarnessFixture.feed()
     var harnessShown: String?
     /// The sample plugins behind the Plugins mode, the one in its inspector, and the sample broker
     /// behind the MQTT panel.
     var plugins = PluginFixture.feed()
     var pluginShown: String?
+    /// Installing from a GitHub release. The sample service has no release routes unless a
+    /// scenario gives it some, so the other Plugins scenarios look as they did.
+    var pluginReleases = PluginReleaseFeed(fixture: [], support: .unknown)
     var mqtt = MQTTFixture.feed()
+    /// The sample declarative page, and whether the navigation lists its place. Only the
+    /// declarative-page scenarios list it: no plugin is installed for it.
+    var pluginPage = PluginPageFixture.feed()
+    var listsPluginPage = false
+    /// The service that hosts the sample plugin can't be reached: its place reads "Offline".
+    var pluginPageIsOffline = false
     /// What the sample network adds to the wall. Take back removes the hold.
     var wall = WallSample.work()
 
@@ -290,7 +299,29 @@ final class ShellPreviewState {
         case .pluginsGrant:
             pluginShown = "acme.jira"
             plugins.draft = PluginFixture.invalidDraft
+        case .pluginsInstall, .pluginsConsent:
+            pluginShown = "acme.jira"
+            plugins = PluginFeed(fixture: PluginFixture.releasePlugins,
+                                 logs: [MQTTBridge.pluginID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
+            pluginReleases = PluginReleaseFixture.feed(reviewing: scenario == .pluginsConsent ? "acme.jira" : nil)
+        case .pluginsBrowse, .pluginsUpdates:
+            plugins = PluginFeed(fixture: PluginUpdateFixture.plugins,
+                                 logs: [MQTTBridge.pluginID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
+            pluginReleases = PluginReleaseFixture.catalogFeed()
+        case .harnessesPlugin:
+            harnesses = HarnessFixture.feedWithPlugin()
+            harnessShown = "acme.plant.agent"
+            // The sample plugin's harnesses get their names and accents, as the live feed gives them.
+            HarnessFeed.publishToApp(harnesses.harnesses)
         case .pluginsMQTTOffline: mqtt = MQTTFixture.offline()
+        case .pluginsPage: listsPluginPage = true
+        case .pluginsPageStale:
+            listsPluginPage = true
+            pluginPage = PluginPageFixture.stale()
+        case .pluginsPageOffline:
+            listsPluginPage = true
+            pluginPageIsOffline = true
+            pluginPage = PluginPageFixture.unread()
         default: break
         }
     }
@@ -329,12 +360,25 @@ final class ShellPreviewState {
     }
 
     func navigation(attention: Int, answered: Set<String>) -> CommanderNavigation {
-        ShellSample.navigation(inbox: inbox(answered: answered), attention: attention, selection: selection,
-                               collapsed: collapsed, profile: profile, servers: network.health,
-                               approvals: network.approvalCount, friendRequests: network.friendRequestCount,
-                               sent: network.sentCount, workspaces: teams.workspacePlaces,
-                               isAdmin: teams.content.isAdmin, membershipRequests: teams.content.requestsWaiting,
-                               harnesses: harnesses.tally, plugins: plugins.tally)
+        var navigation = ShellSample.navigation(
+            inbox: inbox(answered: answered), attention: attention, selection: selection,
+            collapsed: collapsed, profile: profile, servers: network.health,
+            approvals: network.approvalCount, friendRequests: network.friendRequestCount,
+            sent: network.sentCount, workspaces: teams.workspacePlaces,
+            isAdmin: teams.content.isAdmin, membershipRequests: teams.content.requestsWaiting,
+            harnesses: harnesses.tally, plugins: PluginsContext(feed: plugins, releases: pluginReleases).tally)
+        // The sample plugin's page gets a place of its own under the plugin's name, where the
+        // registry puts a third-party place: after the mode's own sections. The sample list
+        // sidebars leave out detail places, so only the mode rail lists it here.
+        if listsPluginPage, let mode = navigation.modes.firstIndex(where: { $0.id == PluginPlace.mode }) {
+            var place = CommanderPlace(id: PluginPageFixture.place, title: "Line 1", mark: .symbol("waveform.path.ecg"), isDetail: true)
+            if pluginPageIsOffline { place.figure = ContributionRegistry.offlineFigure }
+            let group = CommanderPlaceGroup(id: "plugin:\(PluginPageFixture.plugin)", title: PluginPageFixture.pluginName,
+                                            placeIDs: [place.id])
+            navigation.places.append(place)
+            navigation.modes[mode].sections.append(group)
+        }
+        return navigation
     }
 
     func apply(_ action: CommanderNavigationAction, to navigation: CommanderNavigation) {
@@ -427,7 +471,7 @@ struct ShellPreviewSwitcher: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Sidebar concept")
                 .accessibilityIdentifier("shell-concept")
-            ShellSegments(options: ThemeID.allCases.map { (value: $0, title: Theme.named($0).name, help: "\(Theme.named($0).name) theme") },
+            ShellSegments(options: ThemeID.builtIn.map { (value: $0, title: Theme.named($0).name, help: "\(Theme.named($0).name) theme") },
                           selection: theme.id, choose: chooseTheme)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Theme")
@@ -534,13 +578,20 @@ struct ShellPreviewCanvas: View {
                 }
         case PluginPlace.mqtt:
             MQTTPanelPage(crumbs: navigation.crumbs, context: MQTTContext(feed: state.mqtt))
+        case PluginPageFixture.place:
+            PluginPlacePage(target: PluginPageFixture.target, crumbs: navigation.crumbs,
+                            isOffline: state.pluginPageIsOffline, feed: state.pluginPage)
         case let place where PluginPlace.hasPage(place):
-            let plugins = PluginsContext(feed: state.plugins, projects: PluginFixture.projects)
+            let plugins = PluginsContext(feed: state.plugins, projects: PluginFixture.projects, releases: state.pluginReleases)
             PluginsPage(place: place, crumbs: navigation.crumbs, context: plugins,
                         shown: Binding(get: { state.pluginShown }, set: { state.pluginShown = $0 }),
                         openPanel: { act(.select($0)) })
                 .sheet(item: Binding(get: { plugins.draft }, set: { if $0 == nil { plugins.actions.closeGrant() } })) { draft in
                     PluginGrantSheet(draft: draft, projects: plugins.projects, actions: plugins.actions)
+                }
+                .sheet(item: Binding(get: { plugins.releases.review }, set: { if $0 == nil { plugins.releases.actions.close() } })) { release in
+                    PluginConsentSheet(release: release, isBusy: plugins.releases.busy.contains(release.id),
+                                       failure: plugins.releases.consentFailure, actions: plugins.releases.actions)
                 }
         default:
             ShellPlaceholderPage(crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
@@ -624,7 +675,6 @@ struct ShellWallPage: View {
                                        zoom: { _ in go(NetworkPlace.handoffs) },
                                        openHandoffs: { go(NetworkPlace.handoffs) },
                                        openWork: { item in go(WallLiveWork.place(for: item.kind)) })
-                            .padding(.top, live.remoteWorkers.isEmpty && live.work.isEmpty ? 0 : Metric.wallRowGap)
                     }
                 }
             } floating: {

@@ -10,16 +10,11 @@ import (
 	"time"
 
 	"agentcommander/internal/catalog"
-	"agentcommander/internal/hosted"
 )
 
 // Refreshes can run while Commander is closed or in another process using
 // the same state directory. The local stream observes the committed pins.
 func (s *service) streamCatalogNotices(w http.ResponseWriter, r *http.Request) {
-	if _, supplied := r.Header["Authorization"]; supplied || hosted.From(r.Context()) != nil {
-		respondError(w, denied())
-		return
-	}
 	state := filepath.Dir(s.path)
 	dir := filepath.Join(state, "catalog", "pins")
 	control := http.NewResponseController(w)

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/tool-kind.schema.json",
+  "title": "transcript.tool_kinds entry",
+  "description": "One entry of contributes[\"transcript.tool_kinds\"], a point the Agents system plugin declares: the kind, symbol and activity sentences Pretty uses for a call of one of the plugin's own tools, in place of \"Called extension\" and the tool's ID. The words are drawn as plain text. Console and Terminal do not read it. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "tool",
+    "kind",
+    "running",
+    "done",
+    "failed"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "tool": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "One of the plugin's own tools entries, by ID."
+    },
+    "kind": {
+      "enum": [
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "other"
+      ],
+      "description": "How a closed group counts the call. other counts it as an extension call."
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9.]+$",
+      "description": "An SF Symbol name. One the system does not have draws the plugin mark."
+    },
+    "running": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S",
+      "description": "While the call runs, such as \"Searching Jira\"."
+    },
+    "done": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S",
+      "description": "Once it has finished, such as \"Searched Jira\"."
+    },
+    "failed": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S",
+      "description": "When it failed, such as \"Couldn't search Jira\"."
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "An argument of the call whose text follows the sentence, cut to one line. Hidden with the transcript's secrets setting."
+    }
+  }
+}

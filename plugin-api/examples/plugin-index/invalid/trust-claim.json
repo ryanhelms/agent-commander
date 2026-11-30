@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "acme.jira",
+      "repository": "acme/commander-jira",
+      "name": "Jira",
+      "verified": true
+    }
+  ]
+}

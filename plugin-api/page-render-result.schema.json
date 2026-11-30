@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-render-result.schema.json",
+  "title": "agentcommander/page/render result",
+  "type": "object",
+  "required": [
+    "tree"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "tree": {
+      "$ref": "page-tree.schema.json"
+    },
+    "data": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/localId"
+      },
+      "additionalProperties": {
+        "$ref": "page-data.schema.json"
+      },
+      "description": "The current value of each data source the tree binds, by source ID."
+    }
+  }
+}

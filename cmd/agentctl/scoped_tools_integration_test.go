@@ -203,7 +203,7 @@ func TestScopedToolsThroughAgentctlMCP(t *testing.T) {
 		name, token, path string
 		status            int
 	}{
-		{"no credential", "", toolPath(coordinator), http.StatusUnauthorized},
+		{"no credential", "", toolPath(coordinator), http.StatusForbidden},
 		{"invalid credential", "unrecognized", toolPath(coordinator), http.StatusUnauthorized},
 		{"wrong actor", neighbor.Token, toolPath(coordinator), http.StatusForbidden},
 		{"wrong run", coordinator.Token, "/v1/runs/" + neighbor.RunID + "/workers/" + coordinator.ID + "/tools", http.StatusForbidden},

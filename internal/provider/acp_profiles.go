@@ -173,5 +173,12 @@ func (l *Local) CheckAgentClient(client string) error {
 	if registered {
 		return errors.New("this ACP profile requires an explicit local owner launch")
 	}
+	// A coordinator never starts a plugin's adapter on its own.
+	if h, err := l.pluginHarness(client); h != nil || err != nil {
+		if err != nil {
+			return err
+		}
+		return errors.New("a plugin's harness requires an explicit local owner launch")
+	}
 	return nil
 }

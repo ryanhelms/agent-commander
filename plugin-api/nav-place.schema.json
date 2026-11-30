@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/nav-place.schema.json",
+  "title": "nav.places entry",
+  "description": "One entry of contributes[\"nav.places\"].",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "mark",
+    "page"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "mark": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "symbol"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "letter"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "letter": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "page": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "group": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "count": {
+      "type": "object",
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "common.schema.json#/$defs/localId"
+        },
+        "noun": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        }
+      },
+      "description": "A data source that supplies the count and its hot state."
+    },
+    "detail": {
+      "type": "boolean",
+      "description": "A page of a larger place."
+    }
+  }
+}

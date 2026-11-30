@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/common.schema.json",
+  "title": "Shared definitions",
+  "$defs": {
+    "dottedId": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "Plugin, tool and extension point IDs share this rule (internal/plugins/manifest.go)."
+    },
+    "localId": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "A contribution ID. The host also requires a third-party ID to start with its plugin ID."
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "\\S"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "packagePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^/]",
+      "description": "A file inside the package.",
+      "not": {
+        "pattern": "(^|/)\\.\\.(/|$)"
+      }
+    },
+    "objectSchema": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        }
+      },
+      "description": "A self-contained JSON Schema for an object."
+    },
+    "topic": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*$"
+    },
+    "topicPattern": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*(\\.\\*)?$",
+      "description": "A topic, or a prefix ending in .*"
+    },
+    "tone": {
+      "enum": [
+        "working",
+        "attention",
+        "failure",
+        "focus",
+        "neutral"
+      ],
+      "description": "A host tone, the same set as the app's Tone: the color a value or row is drawn in."
+    },
+    "hookOperation": {
+      "enum": [
+        "run.start",
+        "tool.call",
+        "handoff",
+        "commit"
+      ],
+      "description": "An operation a hook may observe or veto. run.start: POST /v1/runs. tool.call: a coordinator's scoped tool call. handoff: a workspace hand-off reaching this Mac. commit: a coding worker's commit in its worktree."
+    },
+    "dataId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "An ID inside a data value, such as a table row or a tree node. It may hold any text, such as an MQTT topic."
+    }
+  }
+}

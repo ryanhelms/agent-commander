@@ -201,11 +201,15 @@ final class CommanderWindowRouter {
     private let present: @MainActor () -> Void
     private var show: (@MainActor (CommanderOpenRequest) -> Void)?
     private var follow: (@MainActor (CommanderLink) -> Void)?
+    private var ask: (@MainActor (ContributedLink) -> Void)?
     private var attachment = 0
     private(set) var waiting: CommanderOpenRequest?
     /// An `agentcommander://run/…` or `agentcommander://project/…` link that arrived before the
     /// window could take it: at a cold launch, or while the window was closed. Only the last waits.
     private(set) var waitingLink: CommanderLink?
+    /// An `agentcommander://plugin/…` link that waits for the window, which asks the person before
+    /// anything opens. Only the last waits.
+    private(set) var waitingPluginLink: ContributedLink?
 
     /// `present` brings the cockpit window forward and activates the app. A test passes its own.
     init(present: @escaping @MainActor () -> Void = { SingleInstanceCoordinator.shared.bringCockpitForward() }) {
@@ -227,6 +231,14 @@ final class CommanderWindowRouter {
         deliver()
     }
 
+    /// Hands a plugin's link to the window. The cockpit comes forward and shows what the link
+    /// would open; nothing opens and nothing reaches the plugin until the person chooses Open.
+    func open(_ link: ContributedLink) {
+        waitingPluginLink = link
+        present()
+        deliver()
+    }
+
     /// Every run and project link in the list, in order; the last one is the one shown. Join
     /// links and anything else are left for their own handler. Returns whether any was taken.
     @discardableResult func open(links urls: [URL]) -> Bool {
@@ -238,10 +250,12 @@ final class CommanderWindowRouter {
 
     /// The window's own way to show a request, and to follow a link. Returns a token for `detach`.
     @discardableResult func attach(_ show: @escaping @MainActor (CommanderOpenRequest) -> Void,
-                                   follow: (@MainActor (CommanderLink) -> Void)? = nil) -> Int {
+                                   follow: (@MainActor (CommanderLink) -> Void)? = nil,
+                                   ask: (@MainActor (ContributedLink) -> Void)? = nil) -> Int {
         attachment += 1
         self.show = show
         self.follow = follow
+        self.ask = ask
         deliver()
         return attachment
     }
@@ -251,6 +265,7 @@ final class CommanderWindowRouter {
         if token == attachment {
             show = nil
             follow = nil
+            ask = nil
         }
     }
 
@@ -262,6 +277,10 @@ final class CommanderWindowRouter {
         if let follow, let link = waitingLink {
             waitingLink = nil
             follow(link)
+        }
+        if let ask, let link = waitingPluginLink {
+            waitingPluginLink = nil
+            ask(link)
         }
     }
 }

@@ -22,7 +22,7 @@ const (
 
 const contextProperty = `"context":{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["name","content"],"properties":{"name":{"type":"string","minLength":1,"maxLength":256},"content":{"type":"string","maxLength":98304}}}}`
 
-var registry = register(
+var registry, registryErr = register(
 	descriptor{
 		kind: "repo", name: "git.head", recoverable: true, run: repoHandler,
 		description:   "Read the collaboration branch's head, base and name before preparing a change.",
@@ -61,14 +61,14 @@ var registry = register(
 		payloadSchema: closedObject + `,"required":["text"],"properties":{"text":{"type":"string","minLength":1,"maxLength":15360},` + contextProperty + `}}`,
 	},
 	descriptor{
-		kind: "agent", name: "agent.handoff", recoverable: true, run: handoffHandler,
+		kind: "agent", name: "agent.handoff", workspace: true, recoverable: true, run: handoffHandler,
 		description:   "Hand a task to the owner's agent. An offered workspace durably queues the task and returns its handoff ID. A legacy shared worker starts a new run. Track either with agent.status and agent.result.",
 		payloadSchema: closedObject + `,"required":["title","task"],"properties":{"title":{"type":"string","minLength":1,"maxLength":200},"task":{"type":"string","minLength":1,"maxLength":15360},"expectedHead":{"type":"string","pattern":"^[0-9a-f]{40}$","description":"Optional commit to verify after a workspace handoff completes."},` + contextProperty + `}}`,
 	},
 	descriptor{
 		kind: "agent", name: "agent.watch", recoverable: true, run: watchHandler,
-		description:   "Read the shared worker's live transcript after a cursor. Returns one history page and the worker's state.",
-		payloadSchema: closedObject + `,"properties":{"after":{"type":"string","maxLength":4096}}}`,
+		description:   "Read the shared worker's live transcript after a cursor. Returns one history page and the worker's state. Instead of after, pages lists the owner's declarative plugin pages and page reads one, or presses one of its commands under a current Control hand-over.",
+		payloadSchema: closedObject + `,"properties":{"after":{"type":"string","maxLength":4096},` + pageProperties + `}}`,
 	},
 	descriptor{
 		kind: "agent", name: "agent.suggest", recoverable: true, run: agentHandler,
@@ -86,22 +86,22 @@ var registry = register(
 		payloadSchema: closedObject + `,"required":["command"],"properties":{"command":{"type":"string","minLength":1,"maxLength":128},"args":{"type":"array","maxItems":32,"items":{"type":"string","maxLength":1024}}}}`,
 	},
 	descriptor{
-		kind: "agent", name: "thread.read", recoverable: true, run: threadHandler,
+		kind: "agent", name: "thread.read", workspace: true, recoverable: true, run: threadHandler,
 		description:   "Read the comment thread of a request you sent to this agent.",
 		payloadSchema: closedObject + `,"required":["request"],"properties":{"request":{"type":"string","minLength":1,"maxLength":128}}}`,
 	},
 	descriptor{
-		kind: "agent", name: "thread.comment", run: threadHandler,
+		kind: "agent", name: "thread.comment", workspace: true, run: threadHandler,
 		description:   "Add a comment to the thread of a request you sent to this agent. The text is limited to 4 KiB.",
 		payloadSchema: closedObject + `,"required":["request","text"],"properties":{"request":{"type":"string","minLength":1,"maxLength":128},"text":{"type":"string","minLength":1,"maxLength":4096}}}`,
 	},
 	descriptor{
-		kind: "agent", name: "agent.status", recoverable: true, run: handoffHandler,
+		kind: "agent", name: "agent.status", workspace: true, recoverable: true, run: handoffHandler,
 		description:   "Read the state and latest summary of a run you handed off.",
 		payloadSchema: closedObject + `,"required":["run"],"properties":{"run":{"type":"string","minLength":1,"maxLength":128}}}`,
 	},
 	descriptor{
-		kind: "agent", name: "agent.result", recoverable: true, run: handoffHandler,
+		kind: "agent", name: "agent.result", workspace: true, recoverable: true, run: handoffHandler,
 		description:   "Read the result and artifacts (report, branch) of a run you handed off.",
 		payloadSchema: closedObject + `,"required":["run"],"properties":{"run":{"type":"string","minLength":1,"maxLength":128}}}`,
 	},

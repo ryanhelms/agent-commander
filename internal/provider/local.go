@@ -104,27 +104,27 @@ func TmuxExecutable() (string, error) {
 	return executablePath("tmux", "AGENT_COMMANDER_TMUX")
 }
 
-func localRunner(client string) (command string, useACP bool, err error) {
-	mode := os.Getenv("AGENT_COMMANDER_RUNTIME")
+// runtimeSelection reads the owner's runtime rollback switch. Legacy means
+// the Claude CLI, and no Codex.
+func runtimeSelection() (mode string, legacy bool, err error) {
+	mode = os.Getenv("AGENT_COMMANDER_RUNTIME")
 	if mode != "" && mode != "acp" && mode != "legacy" {
 		return "", false, errors.New("AGENT_COMMANDER_RUNTIME must be acp or legacy when set")
 	}
-	legacy := mode == "legacy" || os.Getenv("AGENT_COMMANDER_FOCUSED_PROOF") == "1"
+	return mode, mode == "legacy" || os.Getenv("AGENT_COMMANDER_FOCUSED_PROOF") == "1", nil
+}
+
+// localRunner is the old launch chain's runner choice, kept as the fallback
+// for a client no harness contribution serves. It refuses every such client.
+func localRunner(client string) (command string, useACP bool, err error) {
+	if _, _, err := runtimeSelection(); err != nil {
+		return "", false, err
+	}
 	switch strings.ToLower(strings.TrimSpace(client)) {
 	case "", "claude", "claude code":
-		if !legacy {
-			command, err = localAdapter("claude-agent-acp", "AGENT_COMMANDER_CLAUDE_ACP")
-			if err == nil || mode == "acp" || os.Getenv("AGENT_COMMANDER_CLAUDE_ACP") != "" || os.Getenv("AGENT_ACP_HARNESS_DIR") != "" {
-				return command, true, err
-			}
-		}
-		command, err = executablePath("claude", "AGENT_COMMANDER_CLAUDE")
-		return command, false, err
+		return claudeRunner()
 	case "codex":
-		if !legacy {
-			command, err = localAdapter("codex-acp", "AGENT_COMMANDER_CODEX_ACP")
-			return command, true, err
-		}
+		return codexRunner(client)
 	}
 	return "", false, fmt.Errorf("managed provider unavailable: %s", client)
 }
@@ -153,14 +153,13 @@ func (l *Local) CheckClient(client string) error {
 		}
 		return nil
 	}
-	_, useACP, err := localRunner(client)
-	if err == nil && useACP && strings.EqualFold(strings.TrimSpace(client), "codex") {
-		profile, profileErr := configuredManagedCodex()
-		if profileErr != nil {
-			return profileErr
-		}
-		return profile.checkLogin()
+	if h, err := l.pluginHarness(client); h != nil || err != nil {
+		return err
 	}
+	if h := servingHarness(client); h != nil {
+		return h.check(client)
+	}
+	_, _, err = localRunner(client)
 	return err
 }
 
@@ -210,94 +209,74 @@ func (l *Local) Launch(ctx context.Context, w service.LaunchSpec) error {
 }
 
 func (l *Local) prepareLaunch(w service.LaunchSpec) (job, error) {
-	focused := os.Getenv("AGENT_COMMANDER_FOCUSED_PROOF") == "1"
-	var useACP bool
-	var remote *sshProfile
-	var registered *acpProfile
-	var registeredID string
-	var registeredEnv map[string]string
-	var executable string
-	var builtinInstance, builtinID string
-	if w.Reattach != nil && w.Reattach.Ref.HarnessInstance == service.LegacyClaudeHarness &&
-		w.Role == "coordinator" && (w.Host == "" || w.Host == "localhost") {
-		var err error
-		executable, err = executablePath("claude", "AGENT_COMMANDER_CLAUDE")
-		if err != nil {
-			return job{}, err
-		}
-		focused = false
-	} else if w.Host != "" && w.Host != "localhost" {
-		checkout, checkErr := l.WorkerCheckout(w.Host, w.Path, w.Client)
-		if checkErr != nil {
-			return job{}, checkErr
-		}
-		if checkout != w.Worktree {
-			return job{}, errors.New("SSH checkout changed after worker reservation")
-		}
-		profile, profileErr := configuredSSHProfile()
-		if profileErr != nil {
-			return job{}, profileErr
-		}
-		remote = &profile
-		useACP, focused = true, false
-		executable = "/usr/bin/ssh"
-	} else if adapter, selected, err := selectedBuiltin(w.Client); selected {
-		if err != nil {
-			return job{}, err
-		}
-		builtinInstance, builtinID = adapter.Instance(), adapter.ID
-		useACP, focused = true, false
-	} else {
-		id, profile, ok, err := l.registeredACP(w.Client)
-		if err != nil {
-			return job{}, err
-		}
-		if ok {
-			executable, err = profile.executable()
-			if err != nil {
-				return job{}, fmt.Errorf("ACP profile %q executable is unavailable: %w", id, err)
-			}
-			profile.Command = executable
-			registered, registeredID, registeredEnv = &profile, id, profile.Env
-			useACP, focused = true, false
-		} else {
-			executable, useACP, err = localRunner(w.Client)
-			if err != nil {
-				return job{}, err
-			}
-		}
+	plan, err := l.planLaunch(w)
+	if err != nil {
+		return job{}, err
 	}
-	var claude, adapter, harness, nodePath string
-	var codex *managedCodex
-	if useACP {
-		adapter, harness = executable, "claude"
-		if builtinInstance != "" {
-			harness = builtinID
-		} else if registered != nil {
-			harness = registeredID
-		} else if remote == nil && strings.EqualFold(strings.TrimSpace(w.Client), "codex") {
-			managed, err := configuredManagedCodex()
-			if err != nil {
-				return job{}, err
-			}
-			harness, codex = "codex", &managed
-		}
+	var claude, adapter, nodePath string
+	if plan.useACP {
+		adapter = plan.executable
 		// tmux may retain an older server PATH after the service is restarted.
 		if node, e := executablePath("node", "AGENT_COMMANDER_NODE"); e == nil {
 			nodePath = filepath.Dir(node)
 		}
 	} else {
-		claude = executable
+		claude = plan.executable
 	}
 	launch := job{
 		Worker: w, Socket: l.socket, Executable: l.executable, Claude: claude, Label: l.label,
-		FocusedProof: focused, Adapter: adapter, Harness: harness, NodePath: nodePath, SSH: remote,
-		RegisteredACP: registered, RegisteredEnv: registeredEnv, Codex: codex,
-		BuiltinInstance: builtinInstance,
+		FocusedProof: os.Getenv("AGENT_COMMANDER_FOCUSED_PROOF") == "1" && !plan.unfocused,
+		Adapter:      adapter, Harness: plan.harness, NodePath: nodePath, SSH: plan.remote,
+		RegisteredACP: plan.registered, RegisteredEnv: plan.registeredEnv, Codex: plan.codex,
+		BuiltinInstance: plan.builtinInstance,
 		MCPOverACP:      os.Getenv("AGENT_COMMANDER_MCP_OVER_ACP") == "1",
 		ACPElicitation:  os.Getenv("AGENT_COMMANDER_ACP_ELICITATION") == "1",
 	}
 	return launch, nil
+}
+
+// planLaunch resolves a launch in the order the launch chain always used: a
+// harness that claims it outright (a legacy Claude reattach, an SSH host),
+// then a built-in adapter, then a registered ACP profile, then a harness a
+// plugin contributes, then the managed harness for the client, and last the
+// old runner choice, which refuses.
+func (l *Local) planLaunch(w service.LaunchSpec) (harnessLaunch, error) {
+	if h := claimingHarness(w); h != nil {
+		return h.prepare(l, w)
+	}
+	if adapter, selected, err := selectedBuiltin(w.Client); selected {
+		if err != nil {
+			return harnessLaunch{}, err
+		}
+		return harnessLaunch{useACP: true, unfocused: true, harness: adapter.ID, builtinInstance: adapter.Instance()}, nil
+	}
+	id, profile, ok, err := l.registeredACP(w.Client)
+	if err != nil {
+		return harnessLaunch{}, err
+	}
+	if ok {
+		executable, err := profile.executable()
+		if err != nil {
+			return harnessLaunch{}, fmt.Errorf("ACP profile %q executable is unavailable: %w", id, err)
+		}
+		profile.Command = executable
+		return harnessLaunch{executable: executable, useACP: true, unfocused: true, harness: id,
+			registered: &profile, registeredEnv: profile.Env}, nil
+	}
+	if h, err := l.pluginHarness(w.Client); h != nil || err != nil {
+		if err != nil {
+			return harnessLaunch{}, err
+		}
+		return h.prepare(l, w)
+	}
+	if h := servingHarness(w.Client); h != nil {
+		return h.prepare(l, w)
+	}
+	executable, useACP, err := localRunner(w.Client)
+	if err != nil {
+		return harnessLaunch{}, err
+	}
+	return harnessLaunch{executable: executable, useACP: useACP}, nil
 }
 
 func (l *Local) startLaunch(ctx context.Context, launch job) error {
@@ -368,18 +347,16 @@ func (l *Local) CheckCodingClient(client string) error {
 	if registered {
 		return fmt.Errorf("coding is unavailable in the registered ACP profile %q", id)
 	}
-	client = strings.ToLower(strings.TrimSpace(client))
-	if client != "claude" && client != "claude code" {
-		return errors.New("coding assignments currently require the managed Claude ACP profile")
+	if h, err := l.pluginHarness(client); h != nil || err != nil {
+		if err != nil {
+			return err
+		}
+		return h.checkCoding(client)
 	}
-	_, useACP, err := localRunner(client)
-	if err != nil {
-		return err
+	if h := servingHarness(client); h != nil && h.checkCoding != nil {
+		return h.checkCoding(client)
 	}
-	if !useACP {
-		return errors.New("coding assignments currently require the managed Claude ACP profile")
-	}
-	return nil
+	return errCodingNeedsClaudeACP
 }
 
 func (l *Local) Stop(ctx context.Context, id string) error {

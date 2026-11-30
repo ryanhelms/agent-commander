@@ -14,6 +14,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"agentcommander/internal/toolregistry"
+	pluginapi "agentcommander/plugin-api"
 )
 
 const (
@@ -27,11 +30,12 @@ const (
 
 // Record is one installed plugin as frozen at install time.
 type Record struct {
-	ID          string   `json:"id"`
-	Version     string   `json:"version"`
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Command     []string `json:"command"`
+	ID          string `json:"id"`
+	Version     string `json:"version"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Command is empty for a plugin with no process.
+	Command []string `json:"command,omitempty"`
 	// Program is the absolute path a bare command resolved to at install. The
 	// service falls back to it when its own PATH lacks the program, as when
 	// the app starts the service without a login shell's PATH.
@@ -41,6 +45,27 @@ type Record struct {
 	Digest         string          `json:"digest"`
 	InstalledAt    time.Time       `json:"installed_at"`
 	Tools          []ToolRecord    `json:"tools"`
+	// The rest of the schema 2 manifest, as consented at install. Contributes
+	// holds every point; Tools above adds each tool's frozen input schema.
+	API             string                                `json:"api"`
+	Capabilities    *pluginapi.ManifestV2Capabilities     `json:"capabilities,omitempty"`
+	Requires        *pluginapi.ManifestV2Requires         `json:"requires,omitempty"`
+	Contributes     *pluginapi.ManifestV2Contributes      `json:"contributes,omitempty"`
+	ExtensionPoints []pluginapi.ManifestV2ExtensionPoints `json:"extension_points,omitempty"`
+	// Methods are the requests other plugins may send it through the host.
+	Methods []pluginapi.ManifestV2Methods `json:"methods,omitempty"`
+	// Disabled withdraws the plugin without removing it: it binds no tools,
+	// contributes nothing and runs no process. A record written before this
+	// field existed is enabled.
+	Disabled bool `json:"disabled,omitempty"`
+	// Source is the GitHub release this version came from, with the pinned
+	// publisher key. A version installed from a local folder has none.
+	Source *ReleaseSource `json:"source,omitempty"`
+	// Consent is what the person consented to for this version.
+	Consent *Consent `json:"consent,omitempty"`
+	// Previous is the version this one replaced, kept for rollback. Its own
+	// Previous is always empty.
+	Previous *Record `json:"previous,omitempty"`
 }
 
 // ToolRecord freezes a contributed tool's schema as the plugin reported it.
@@ -50,7 +75,15 @@ type ToolRecord struct {
 	MCPTool     string          `json:"mcp_tool"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"input_schema"`
+	// Action is write for a write tool and absent for a read tool. A build
+	// older than write tools refuses an installed.json that holds one, so it
+	// can never bind a write tool as a read tool without approval.
+	Action toolregistry.Action `json:"action,omitempty"`
 }
+
+// installedSchema is the installed.json format this build writes. Schema 1 is
+// read, and rewritten as schema 2 at the next install or remove.
+const installedSchema = 2
 
 type installedFile struct {
 	Schema  int      `json:"schema"`
@@ -93,8 +126,13 @@ func List(stateDir string) ([]Record, error) {
 	var file installedFile
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&file); err != nil || file.Schema != 1 {
+	if err := decoder.Decode(&file); err != nil || file.Schema < 1 || file.Schema > installedSchema {
 		return nil, fmt.Errorf("invalid %s", installedName)
+	}
+	if file.Schema == 1 {
+		for i := range file.Plugins {
+			file.Plugins[i].migrate()
+		}
 	}
 	slices.SortFunc(file.Plugins, func(a, b Record) int { return strings.Compare(a.ID, b.ID) })
 	return file.Plugins, nil
@@ -105,11 +143,88 @@ func saveInstalled(stateDir string, records []Record) error {
 	if records == nil {
 		records = []Record{}
 	}
-	raw, err := json.MarshalIndent(installedFile{Schema: 1, Plugins: records}, "", "  ")
+	raw, err := json.MarshalIndent(installedFile{Schema: installedSchema, Plugins: records}, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writePrivate(filepath.Join(Root(stateDir), installedName), append(raw, '\n'))
+	path := filepath.Join(Root(stateDir), installedName)
+	if err := backUpOlderInstalled(path); err != nil {
+		return fmt.Errorf("back up %s before upgrading its format: %w", installedName, err)
+	}
+	if err := writePrivate(path, append(raw, '\n')); err != nil {
+		return err
+	}
+	// A removed plugin, or a version that asks for more, loses page sharing.
+	// SharesPages checks the same, so a failure here shares nothing more.
+	_ = pruneSharing(stateDir, records)
+	return nil
+}
+
+// backUpOlderInstalled keeps a copy of a file written in an older format, such
+// as installed.json.schema1.bak, before this build replaces it. A build that
+// reads only that format can then be restored. An existing copy is never
+// overwritten.
+func backUpOlderInstalled(path string) error {
+	raw, err := readLimited(path, maxInstalledSize)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var header struct {
+		Schema int `json:"schema"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil || header.Schema < 1 || header.Schema >= installedSchema {
+		return nil
+	}
+	backup := fmt.Sprintf("%s.schema%d.bak", path, header.Schema)
+	if _, err := os.Lstat(backup); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writePrivate(backup, raw)
+}
+
+// Contributions returns what the record contributes, by extension point: the
+// kernel points and any plugin-defined ones, each entry as consented at install.
+// Each themes entry also carries its token file's contents in tokens, and
+// each declarative layouts entry its template file's contents in arrangement,
+// read from the installed package under stateDir; call it after the package's
+// digest is checked.
+func (r Record) Contributions(stateDir string) (map[string][]json.RawMessage, error) {
+	if r.Contributes == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(r.Contributes)
+	if err != nil {
+		return nil, err
+	}
+	var byPoint map[string][]json.RawMessage
+	if err := json.Unmarshal(raw, &byPoint); err != nil {
+		return nil, fmt.Errorf("plugin %s contributions: %w", r.ID, err)
+	}
+	if themes := byPoint["themes"]; len(themes) > 0 {
+		if byPoint["themes"], err = withThemeTokens(r.Dir(stateDir), r.Contributes.Themes, themes); err != nil {
+			return nil, fmt.Errorf("plugin %s contributions: %w", r.ID, err)
+		}
+	}
+	if layouts := byPoint["layouts"]; len(layouts) > 0 {
+		if byPoint["layouts"], err = withLayoutTemplates(r.Dir(stateDir), r.Contributes.Layouts, layouts); err != nil {
+			return nil, fmt.Errorf("plugin %s contributions: %w", r.ID, err)
+		}
+	}
+	return byPoint, nil
+}
+
+// migrate fills a schema 1 record's schema 2 fields from what it froze.
+func (r *Record) migrate() {
+	tools := make([]pluginapi.Tool, 0, len(r.Tools))
+	for _, t := range r.Tools {
+		tools = append(tools, pluginapi.Tool{
+			ID: t.ID, Version: t.Version, Action: pluginapi.ToolActionRead, MCPTool: t.MCPTool, Description: t.Description,
+		})
+	}
+	r.API, r.Contributes = SupportedAPI, &pluginapi.ManifestV2Contributes{Tools: tools}
 }
 
 func ensurePrivateDir(path string) error {

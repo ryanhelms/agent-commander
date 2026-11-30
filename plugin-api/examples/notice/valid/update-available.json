@@ -1,0 +1,20 @@
+{
+  "id": "plugins.update:acme.demo",
+  "source": "plugins",
+  "kind": "plugin.update_available",
+  "tone": "focus",
+  "title": "Demo 1.1.0 is available",
+  "text": "Demo 1.0.0 is installed. Review the update to see what it asks for before it installs.",
+  "subject": {
+    "plugin": "acme.demo",
+    "repository": "acme/commander-demo",
+    "installed_version": "1.0.0",
+    "available_version": "1.1.0",
+    "tag": "v1.1.0",
+    "key_fingerprint": "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+  },
+  "action": {
+    "kind": "stage_release",
+    "label": "Review update"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "tool": "acme.jira.revision",
+  "shape": "diff",
+  "before": "old",
+  "after": "new",
+  "file": "field"
+}

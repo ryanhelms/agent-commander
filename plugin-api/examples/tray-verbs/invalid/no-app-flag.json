@@ -1,0 +1,9 @@
+{
+  "verbs": [
+    {
+      "verb": "status",
+      "case": "status",
+      "read_only": true
+    }
+  ]
+}

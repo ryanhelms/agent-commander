@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"agentcommander/internal/plugins/pluginfixture"
 	"agentcommander/internal/toolregistry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -19,8 +20,18 @@ const fixtureMode = "PLUGIN_FIXTURE_MODE"
 
 // TestMain lets the test binary act as the plugin under test.
 func TestMain(m *testing.M) {
-	if os.Getenv(fixtureMode) == "serve" {
+	switch os.Getenv(fixtureMode) {
+	case "serve":
 		serveFixture()
+		return
+	case "pages":
+		pluginfixture.ServePages()
+		return
+	case "conformance":
+		pluginfixture.ServeConformance()
+		return
+	case "calls":
+		pluginfixture.ServeCalls()
 		return
 	}
 	os.Exit(m.Run())

@@ -1,0 +1,7 @@
+{
+  "page": "acme.mqtt.broker",
+  "command": "acme.mqtt.select_message",
+  "args": {
+    "id": "m1"
+  }
+}

@@ -27,6 +27,8 @@ func (s *Service) workspaceRoutes(routes map[string]endpoint) {
 	routes["PUT "+workspaces+"/{id}"] = s.editWorkspace
 	routes["DELETE "+workspaces+"/{id}/membership"] = s.leaveWorkspace
 	routes["GET "+workspaces+"/{id}/combined"] = s.combinedWorkspace
+	routes["GET "+workspaces+"/{id}/plugins"] = s.workspacePlugins
+	routes["PUT "+workspaces+"/{id}/plugins"] = s.setWorkspacePlugins
 	routes["POST "+cards] = s.createCard
 	routes["GET "+cards] = s.cards
 	routes["GET "+cards+"/{card}"] = s.card

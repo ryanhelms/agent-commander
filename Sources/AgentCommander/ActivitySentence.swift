@@ -85,6 +85,9 @@ struct ActivityFailure: Equatable {
     let exact: String
     /// The rest of the provider's message, written for the agent. Shown as text only.
     var rest: String? = nil
+    /// What the outcome means when it is not the provider's doing: a call Commander itself did
+    /// not run (PluginToolRefusal). Nil keeps the outcome's own words.
+    var meaningOverride: String? = nil
 
     var tag: ActivityTag {
         switch outcome {
@@ -94,7 +97,8 @@ struct ActivityFailure: Equatable {
         }
     }
     var meaning: String {
-        switch outcome {
+        if let meaningOverride { return meaningOverride }
+        return switch outcome {
         case .blocked: "the provider refused permission; the tool never ran"
         case .failed: "the tool ran and reported an error"
         case .interrupted: "the session ended before the tool's result was recorded"
@@ -560,6 +564,8 @@ struct ActivityFacts {
     /// The transcript setting as the store answers it (`ToolDetailStore.hidesSecrets`): a
     /// provider notice's title is masked where its line is built.
     var hidesSecrets = false
+    /// The kinds and sentences plugins give their own tools (ToolKinds.swift).
+    var toolKinds = ToolKindCatalog.none
 
     static var none: ActivityFacts { ActivityFacts() }
 
@@ -661,7 +667,8 @@ enum ActivityWords {
     // MARK: Commander tools
 
     /// A Commander call's wording. `detail` is the call's stored summary, when the service kept one.
-    static func commander(_ call: CommanderCall, detail: ToolDetailSummary? = nil) -> ActivityWording {
+    static func commander(_ call: CommanderCall, detail: ToolDetailSummary? = nil,
+                          kinds: ToolKindCatalog = .none, hidesSecrets: Bool = false) -> ActivityWording {
         func argument(_ key: String) -> String? { call.argument(key) ?? detail?.field(key) }
         // The network tools wrap their data: `{"ok":true,"data":…}`.
         var body = call.response
@@ -780,6 +787,11 @@ enum ActivityWords {
                            "Listed extensions", "Couldn't list extensions", one: "listed extensions")
         case .callTool:
             let id = argument("id")
+            // The tool's own plugin may give it a kind and sentences (ToolKinds.swift).
+            if let kind = kinds.kind(for: id) {
+                return kind.wording(subject: kind.subject.flatMap { call.arguments?["arguments"]?[$0] }.flatMap(CommanderCall.text),
+                                    hidesSecrets: hidesSecrets, help: id.map { "\(call.tool.label): \($0)" } ?? call.tool.label)
+            }
             return ActivityWording(
                 running: id.map { ActivitySentence(.text("Calling extension "), .mono($0)) } ?? ActivitySentence("Calling an extension"),
                 done: id.map { ActivitySentence(.text("Called extension "), .mono($0)) } ?? ActivitySentence("Called an extension"),
@@ -1147,7 +1159,7 @@ enum ActivitySteps {
            let name = summary.name, !name.isEmpty {
             var step = ActivityStep(id: entry.id, entries: [entry], state: state(status), sentence: ActivitySentence(""))
             let named = TranscriptEntry(id: entry.id, kind: .tool(name: name, detail: nil, result: result))
-            let wording = CommanderCall(entry: named).map { ActivityWords.commander($0, detail: summary) }
+            let wording = CommanderCall(entry: named).map { ActivityWords.commander($0, detail: summary, kinds: facts.toolKinds, hidesSecrets: facts.hidesSecrets) }
                 ?? ActivityWords.provider(name: name, detail: nil, summary: summary, record: facts.record(key),
                                           hidesSecrets: facts.hidesSecrets)
             apply(wording, to: &step, status: status, result: result, hidesSecrets: facts.hidesSecrets)
@@ -1199,12 +1211,13 @@ enum ActivitySteps {
                 step.sentence = ActivityWords.approval(name: first.tool.rawValue, detail: first.detail, summary: nil,
                                                        owner: facts.approvalOwner)
             }
-            var wording = ActivityWords.commander(first, detail: facts.summary(first.entry.id))
+            var wording = ActivityWords.commander(first, detail: facts.summary(first.entry.id), kinds: facts.toolKinds, hidesSecrets: facts.hidesSecrets)
             // A lone wait that returned no answer is still pending for its request.
             if first.tool == .wait, status == .done, first.status == .waitingForReply {
                 wording.tag = ActivityTag(word: "waiting", tone: .wait)
             }
             apply(wording, to: &step, status: status, result: first.result, hidesSecrets: facts.hidesSecrets)
+            refuse(&step, call: first, wording: wording)
             return step
         }
         // Several calls: the workflow's own state speaks. A failed call inside it stays visible
@@ -1244,13 +1257,13 @@ enum ActivitySteps {
             }
         case .operation:
             let submit = calls.first { $0.tool == .networkSubmit } ?? first
-            let wording = ActivityWords.commander(submit, detail: facts.summary(submit.entry.id))
+            let wording = ActivityWords.commander(submit, detail: facts.summary(submit.entry.id), kinds: facts.toolKinds, hidesSecrets: facts.hidesSecrets)
             step.sentence = wording.done
             step.phrase = wording.phrase
             step.tag = .state(flow.calls.compactMap(\.operationState).last ?? "accepted")
             if last.toolStatus == .failed { step.state = .failed }
         case .revision, .single:
-            let wording = ActivityWords.commander(first, detail: facts.summary(first.entry.id))
+            let wording = ActivityWords.commander(first, detail: facts.summary(first.entry.id), kinds: facts.toolKinds, hidesSecrets: facts.hidesSecrets)
             step.sentence = wording.done
             step.phrase = wording.phrase
             step.tag = wording.tag
@@ -1258,7 +1271,7 @@ enum ActivitySteps {
         }
         if step.state == .failed {
             let failing = calls.last { ToolStatus(result: $0.result) == .failed || ToolStatus(result: $0.result) == .declined } ?? last
-            let wording = ActivityWords.commander(failing, detail: nil)
+            let wording = ActivityWords.commander(failing, detail: nil, kinds: facts.toolKinds, hidesSecrets: facts.hidesSecrets)
             step.sentence = wording.failed
             let failure = failing.result.map {
                 ActivityFailureWords.read($0, status: ToolStatus(result: $0), hidesSecrets: facts.hidesSecrets)
@@ -1267,8 +1280,26 @@ enum ActivitySteps {
             step.failure = failure
             step.tag = failure.tag
         }
+        switch flow.link {
+        case .revision, .single: refuse(&step, call: last, wording: ActivityWords.commander(last, detail: nil, kinds: facts.toolKinds, hidesSecrets: facts.hidesSecrets))
+        default: break
+        }
         step.help = flow.reference.map { "Linked by exact \($0)" }
         return step
+    }
+
+    /// An extension call that Commander did not run answers with a refusal as its result, not
+    /// with an error: a plugin's hook blocked it, or nobody allowed it in Needs you. The line
+    /// then reads as blocked, with who refused and why (PluginToolRefusal).
+    private static func refuse(_ step: inout ActivityStep, call: CommanderCall, wording: ActivityWording) {
+        guard call.tool == .callTool, step.state == .done, let refusal = PluginToolRefusal(resultText: call.result?.output) else { return }
+        let failure = refusal.activityFailure
+        step.state = .failed
+        // The tool never ran, so the line does not say it failed.
+        step.sentence = call.argument("id").map { ActivitySentence(.text("Extension "), .mono($0), .text(" did not run")) }
+            ?? ActivitySentence("The extension did not run")
+        step.failure = failure
+        step.tag = failure.tag
     }
 
     static func step(thought entry: TranscriptEntry, facts: ActivityFacts) -> ActivityStep? {

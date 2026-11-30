@@ -1,0 +1,1 @@
+{"hook":"acme.audit.tools","operation":"tool.call","subject":{"tool":"acme.jira.issue_create"},"outcome":"blocked","blocked_by":{"plugin":"acme.guard","hook":"acme.guard.tools","reason":"No writes on Fridays."}}

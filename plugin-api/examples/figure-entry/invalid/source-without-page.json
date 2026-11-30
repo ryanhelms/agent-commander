@@ -1,0 +1,5 @@
+{
+  "id": "acme.jira.open",
+  "title": "Open issues",
+  "source": "acme.jira.open_count"
+}

@@ -114,9 +114,6 @@ func (s *service) controlTarget(req *http.Request, actor string) (*Run, *Worker,
 }
 
 func (s *service) setWorkerControl(req *http.Request, actor string) (outcome, error) {
-	if actor != "" {
-		return outcome{}, denied()
-	}
 	r, w, err := s.controlTarget(req, actor)
 	if err != nil {
 		return outcome{}, err
@@ -241,9 +238,6 @@ func (s *service) sendWorkerMessage(req *http.Request, actor string) (outcome, e
 // cancelWorkerMessage removes the developer's queued follow-up. A claimed
 // message is already with the provider; interrupt the turn instead.
 func (s *service) cancelWorkerMessage(req *http.Request, actor string) (outcome, error) {
-	if !localOwner(req, actor) {
-		return outcome{}, denied()
-	}
 	r, w, err := s.controlTarget(req, actor)
 	if err != nil {
 		return outcome{}, err

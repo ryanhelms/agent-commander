@@ -1,0 +1,20 @@
+{
+  "kind": "aside",
+  "title": "Message",
+  "children": [
+    {
+      "kind": "inspector",
+      "format": "json",
+      "source": "acme.mqtt.payload",
+      "data": {
+        "fields": [
+          {
+            "label": "Topic",
+            "value": "home/kitchen"
+          }
+        ],
+        "text": "{\"t\":21.5}"
+      }
+    }
+  ]
+}

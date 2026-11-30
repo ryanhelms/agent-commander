@@ -6,8 +6,6 @@ import (
 	"log"
 	"net/http"
 	"time"
-
-	"agentcommander/internal/hosted"
 )
 
 // TerminalAttachment identifies the local tmux session hosting a managed runner.
@@ -23,10 +21,6 @@ type terminalResolver interface {
 }
 
 func (s *service) serveTerminalAttachment(w http.ResponseWriter, req *http.Request) {
-	if _, supplied := req.Header["Authorization"]; supplied || hosted.From(req.Context()) != nil {
-		respondError(w, denied())
-		return
-	}
 	id := req.PathValue("worker")
 	s.mu.Lock()
 	_, worker := s.worker(id)

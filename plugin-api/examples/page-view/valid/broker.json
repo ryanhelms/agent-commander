@@ -1,0 +1,22 @@
+{
+  "plugin": "acme.mqtt",
+  "version": "1.0.0",
+  "page": "acme.mqtt.broker",
+  "title": "Broker",
+  "revision": 1,
+  "tree": {
+    "nodes": [
+      {
+        "kind": "live_list",
+        "source": "acme.mqtt.messages"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "source": "acme.mqtt.messages",
+      "revision": 0,
+      "dropped": 0
+    }
+  ]
+}

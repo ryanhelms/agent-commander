@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/hook-observation.schema.json",
+  "title": "agentcommander/hook/observed params",
+  "description": "Host to plugin, a notification: an operation an observe hook watches has ended. It is sent after the caller has its answer and never delays the operation.",
+  "type": "object",
+  "required": [
+    "hook",
+    "operation",
+    "subject",
+    "outcome"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "hook": {
+      "$ref": "common.schema.json#/$defs/dottedId"
+    },
+    "operation": {
+      "$ref": "common.schema.json#/$defs/hookOperation"
+    },
+    "subject": {
+      "$ref": "hook-check.schema.json#/$defs/subject"
+    },
+    "outcome": {
+      "enum": [
+        "completed",
+        "failed",
+        "blocked",
+        "refused"
+      ],
+      "description": "completed: the operation succeeded. failed: it returned an error. blocked: a veto hook blocked it. refused: the person refused a write tool call, or it waited too long."
+    },
+    "blocked_by": {
+      "type": "object",
+      "required": [
+        "plugin",
+        "hook",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plugin": {
+          "$ref": "common.schema.json#/$defs/dottedId"
+        },
+        "hook": {
+          "$ref": "common.schema.json#/$defs/dottedId"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    }
+  }
+}

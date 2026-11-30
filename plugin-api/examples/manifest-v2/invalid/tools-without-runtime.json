@@ -1,0 +1,17 @@
+{
+  "schema": 2,
+  "id": "acme.paper",
+  "version": "1.0.0",
+  "api": "1",
+  "name": "Paper",
+  "contributes": {
+    "tools": [
+      {
+        "id": "acme.jira.get_issue",
+        "version": 1,
+        "action": "read",
+        "mcp_tool": "get_issue"
+      }
+    ]
+  }
+}

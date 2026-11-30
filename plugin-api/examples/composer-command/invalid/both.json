@@ -1,0 +1,8 @@
+{
+  "id": "acme.jira.find",
+  "name": "jira",
+  "title": "Insert an issue",
+  "expands": "x",
+  "page": "acme.jira.board.page",
+  "command": "find_issue"
+}

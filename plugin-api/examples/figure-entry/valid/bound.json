@@ -1,0 +1,9 @@
+{
+  "id": "acme.jira.open",
+  "title": "Open issues",
+  "symbol": "ticket",
+  "page": "acme.jira.board.page",
+  "source": "acme.jira.open_count",
+  "opens": "acme.jira.board",
+  "order": 1
+}

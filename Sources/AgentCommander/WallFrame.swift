@@ -12,7 +12,8 @@ import SwiftUI
 //                      opened groups between (molecule)
 //   wallGroupFrame     the container a group of tiles sits in (atom, as a modifier)
 //   WallWorkRow        a review or fan-out you sent: kind glyph, title, state (molecule)
-//   WallRemoteBand     hand-offs as remote worker tiles, then reviews and fan-outs (organism)
+//   WallRemoteBand     hand-offs as remote worker tiles, then reviews and fan-outs, then the
+//                      plugins' tiles (organism; the tiles are in WallTiles.swift)
 //   WallSuggestionRow  a waiting Co-pilot suggestion and the way to its review (molecule)
 //   WallControlDock    under a held worker's tile: who holds it, how long, Take back (organism)
 //   WallBranchDock     under a child's tile in an opened group: what is under it, Open group (molecule)
@@ -232,9 +233,15 @@ struct WallRemoteBand: View {
     let openWork: (MultiplayerRemoteWork) -> Void
     /// The owner's keyboard focus among the remote tiles, by remote worker ID.
     var focus: FocusState<String?>.Binding? = nil
+    /// The contribution registry and what its surfaces share: the plugins' `wall.tiles`
+    /// (WallTiles.swift). Without them the band has no plugin tiles.
+    @Environment(ContributionMirror.self) private var mirror: ContributionMirror?
+    @Environment(ContributionHost.self) private var host: ContributionHost?
 
     var body: some View {
-        if !workers.isEmpty || !work.isEmpty {
+        let registry = mirror?.registry
+        let tiles = registry.map { ContributedFigure.list(ContributedFigure.wallTiles, in: $0, limit: ContributedLimits.tiles) } ?? []
+        if !workers.isEmpty || !work.isEmpty || !tiles.isEmpty {
             let rows = Array(work.prefix(WallLiveWork.rowLimit))
             VStack(spacing: Metric.wallRowGap) {
                 // The network's own worker group: its heading, its tiles and its frame follow the theme.
@@ -253,7 +260,13 @@ struct WallRemoteBand: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Reviews and fan-outs")
                 }
+                WallPluginTiles(figures: tiles, isOffline: registry?.thirdPartyIsOffline == true,
+                                value: { host?.value($0.source) }, open: { host?.open($0) })
             }
+            // The room between the tiles above and the band is the band's own, so a band with
+            // nothing to draw takes none.
+            .padding(.top, Metric.wallRowGap)
+            .followsContributedPages(tiles.pages, host: host)
         }
     }
 

@@ -1,0 +1,187 @@
+{
+  "tools": [
+    {
+      "name": "commander_delegate",
+      "case": "delegate",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_ask",
+      "case": "ask",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_wait",
+      "case": "wait",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_withdraw_question",
+      "case": "withdrawQuestion",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_reply",
+      "case": "reply",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_reconcile_reply",
+      "case": "reconcileReply",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_result",
+      "case": "result",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_commit",
+      "case": "commit",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_integrate",
+      "case": "integrate",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_send",
+      "case": "send",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_interrupt",
+      "case": "interrupt",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_stop_worker",
+      "case": "stopWorker",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_status",
+      "case": "status",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_list_tools",
+      "case": "listTools",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_call_tool",
+      "case": "callTool",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_network_inbox",
+      "case": "networkInbox",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_network_discover",
+      "case": "networkDiscover",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_network_submit",
+      "case": "networkSubmit",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_network_receipt",
+      "case": "networkReceipt",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_network_online",
+      "case": "networkOnline",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_network_thread",
+      "case": "networkThread",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_network_board",
+      "case": "networkBoard",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    {
+      "name": "commander_frontend_tools",
+      "case": "frontendTools",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    },
+    {
+      "name": "commander_call_frontend",
+      "case": "callFrontend",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
+    }
+  ]
+}

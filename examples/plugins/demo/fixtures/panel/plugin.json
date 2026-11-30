@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "id": "qa.panel",
+  "version": "1.0.0",
+  "api": "1",
+  "name": "QA web panel",
+  "description": "QA fixture for item 6.8: a sandboxed web panel that reads the theme and sends a command through the host bridge.",
+  "runtime": { "command": ["node", "server.mjs"] },
+  "capabilities": { "ui": ["panel"] },
+  "contributes": {
+    "pages": [
+      { "id": "qa.panel.page", "title": "QA web panel", "kind": "panel", "entry": "web/index.html" }
+    ],
+    "nav.places": [
+      { "id": "qa.panel.place", "title": "QA web panel", "mark": { "symbol": "macwindow" }, "page": "qa.panel.page" }
+    ],
+    "commands": [
+      { "id": "qa.panel.ping", "title": "Ping the QA web panel plugin" }
+    ]
+  }
+}

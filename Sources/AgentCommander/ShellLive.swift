@@ -8,9 +8,11 @@ import SwiftUI
 //
 //   ShellNetwork          the network model's state the shell shows, as values
 //   ShellNetworkActions   the network model's intents the shell can ask for
-//   ShellContext          both, plus how the toolbar is drawn and the wall's live work (WallLiveWork);
+//   ShellContext          both, plus how the toolbar is drawn, the wall's live work (WallLiveWork) and
+//                         the contribution registry in force;
 //                         given to CockpitScreen by the live page
-//   LiveShell             place IDs, navigation(…), places(…) and inbox(…) built from live state
+//   LiveShell             place IDs, navigation(…) assembled from the contribution registry, places(…)
+//                         and inbox(…) built from live state
 //   LiveNeedsYouPage      the inbox page, re-read each second while a request counts down
 
 /// The network model's state as the main window shows it.
@@ -160,6 +162,11 @@ struct ShellContext {
     var plugins: PluginsContext? = nil
     /// The MQTT Bridge plugin's panel. Nil leaves its place without a page.
     var mqtt: MQTTContext? = nil
+    /// The contributions in force: the system plugins, and the third-party half as the service's
+    /// registry last sent it (ContributionMirror.swift). The navigation and the pages come from it.
+    var registry: ContributionRegistry = .system
+    /// The feed of a third-party place's page (PluginPlacePage.swift). Nil leaves the placeholder.
+    var pluginPages: PluginPagesContext? = nil
 }
 
 enum LiveShell {
@@ -213,93 +220,35 @@ enum LiveShell {
     /// `projects` is the Projects group (`ProjectEntry.list`); without it the group is the
     /// directories the runs name. `openRunID` finds the open run's project by the run itself,
     /// before its directory. `canOpenFolder` lists Open folder.
+    /// Every mode, group and place is a contribution in `registry` (ShellContributions.swift): each
+    /// system plugin gives its own from this live state, and the registry merges them in order.
     static func navigation(runs: [RunSummary], openRunPath: String?, composing: Bool, place: String,
                            needsYou: Int, network: ShellNetwork, isOnline: Bool = true,
                            showsHosts: Bool = false, serviceHost: String? = nil,
                            harnesses: HarnessTally = HarnessTally(),
                            plugins: PluginTally = PluginTally(),
                            projects entries: [ProjectEntry]? = nil, openRunID: String? = nil,
-                           canOpenFolder: Bool = false) -> CommanderNavigation {
-        func row(_ id: String, _ title: String, _ symbol: String, count: Int = 0, figure: String? = nil,
-                 hot: Bool = false, noun: String = "waiting") -> CommanderPlace {
-            CommanderPlace(id: id, title: title, mark: .symbol(symbol), count: count, figure: figure,
-                           isHot: hot && count > 0, isDetail: true, countNoun: noun)
-        }
+                           canOpenFolder: Bool = false,
+                           registry: ContributionRegistry = .system) -> CommanderNavigation {
         let entries = entries ?? ProjectEntry.list(catalog: [], runs: runs)
-        let projects = entries.map { entry in
-            CommanderPlace(id: project(entry.key), title: entry.name,
-                           mark: .letter(String(entry.name.prefix(1)).uppercased()), canShare: true)
-        }
         // The open run's project: the row that holds the run, else the row for its directory.
         let openProject = openRunID.flatMap { id in entries.first { $0.runIDs.contains(id) } }
             ?? openRunPath.flatMap { path in entries.first { $0.path == path } }
-        let teams = network.workspaces.map { pending in
-            CommanderPlace(id: team(pending), title: pending.item.name.multiplayerDisplay,
-                           mark: .letter(String(pending.item.name.prefix(1)).uppercased()),
-                           count: pending.item.claims.count, countNoun: pending.item.claims.count == 1 ? "claim" : "claims")
-        }
-        let health = network.health
-        let networkPlaces = [
-            row(servers, "Servers", "server.rack", figure: health.total > 0 ? health.figure : nil),
-            row("network.directory", "Directory", "magnifyingglass"),
-            row(approvals, "Approvals", "checkmark.shield", count: network.waitingApprovals.count, hot: true),
-            row("network.handoffs", "Hand-offs", "arrow.up.right", count: network.sent, noun: "sent"),
-            row("network.threads", "Threads", "bubble.left.and.bubble.right"),
-            row("network.audit", "Audit", "list.bullet.rectangle"),
-            row("network.fanout", "Fan-out", "arrow.triangle.branch"),
-            row("network.shared", "Shared", "square.and.arrow.up.on.square")
-        ]
-        let workPlaces = [
-            CommanderPlace(id: Self.needsYou, title: "Needs you", mark: .symbol("tray"), count: needsYou, isHot: needsYou > 0),
-            CommanderPlace(id: wall, title: "Runs", mark: .symbol("rectangle.split.2x1"), count: runs.count, countNoun: "runs"),
-            // A run can't start while the local service is offline, so the row is off like ⌘N.
-            CommanderPlace(id: newRun, title: "New run", mark: .symbol("plus"), isDisabled: !isOnline)
-        ] + (canOpenFolder ? [
-            // A folder can't be recorded while the service is offline either.
-            CommanderPlace(id: openFolder, title: "Open folder…", mark: .symbol("folder.badge.plus"), isDisabled: !isOnline)
-        ] : []) + (showsHosts ? [CommanderPlace(id: hosts, title: "Hosts", mark: .symbol("desktopcomputer"),
-                                                figure: serviceHost)] : []) + projects + networkPlaces + [
-            row(people, "People", "person.2", count: network.friendsOnline, noun: "friends online")
-        ] + (teams.isEmpty ? [row(workspaces, "Workspaces", "rectangle.3.group")] : teams) + teamTools(isAdmin: network.isAdmin, requests: network.membershipRequests)
-            + HarnessPlace.places(harnesses)
-        // Its own statement: one more operand makes the sum above too long to type-check.
-        let places: [CommanderPlace] = workPlaces + PluginPlace.places(plugins) + [
-            CommanderPlace(id: settings, title: "Settings", mark: .symbol("gearshape"))
-        ]
+        let state = ShellNavigationState(runCount: runs.count, projects: entries, needsYou: needsYou, network: network,
+                                         isOnline: isOnline, canOpenFolder: canOpenFolder, showsHosts: showsHosts,
+                                         serviceHost: serviceHost, harnesses: harnesses, plugins: plugins)
+        var navigation = registry.navigation(state, selection: place)
 
-        var agentSections = [CommanderPlaceGroup(id: "workspace", title: "Workspace",
-                                                 placeIDs: [Self.needsYou, wall, newRun] + (canOpenFolder ? [openFolder] : [])
-                                                     + (showsHosts ? [hosts] : []))]
-        if !projects.isEmpty {
-            agentSections.append(CommanderPlaceGroup(id: "projects", title: "Projects", placeIDs: projects.map(\.id)))
-        }
-        let modes = [
-            CommanderMode(id: "agents", title: "Agents", symbol: "terminal", sections: agentSections),
-            CommanderMode(id: "network", title: "Network", symbol: "network", sections: [
-                CommanderPlaceGroup(id: "network", title: "Network", placeIDs: networkPlaces.map(\.id))
-            ]),
-            CommanderMode(id: "people", title: "People", symbol: "person.2", sections: [
-                CommanderPlaceGroup(id: "people", title: "People", placeIDs: [people])
-            ]),
-            CommanderMode(id: "teams", title: "Teams", symbol: "rectangle.3.group",
-                          sections: teamsSections(workspaces: teams.isEmpty ? [workspaces] : teams.map(\.id), isAdmin: network.isAdmin)),
-            HarnessPlace.mode(harnesses),
-            PluginPlace.mode(plugins),
-            CommanderMode(id: settings, title: "Settings", symbol: "gearshape", sections: [
-                CommanderPlaceGroup(id: settings, title: "Settings", placeIDs: [settings])
-            ], isTrailing: true)
-        ]
-
-        let known = Set(places.map(\.id))
+        let known = Set(navigation.places.map(\.id))
         let selection: String
         if composing {
             selection = newRun
         } else if isTeamsPlace(place), !known.contains(place) {
             // A workspace that is gone, or the empty Teams place once workspaces arrive, stays in Teams.
-            selection = teams.first?.id ?? workspaces
-        } else if HarnessPlace.hasPage(place), !known.contains(place) {
-            // Needs sign-in leaves the list once every harness is signed in. The mode stays open.
-            selection = HarnessPlace.installed
+            selection = network.workspaces.first.map(team) ?? workspaces
+        } else if !known.contains(place), let fallback = registry.fallbackPlace(for: place) {
+            // A place its plugin no longer lists goes where the plugin says, so its mode stays open.
+            selection = fallback
         } else if PluginPlace.hasPage(place), !known.contains(place) {
             // Problems leaves the list once every plugin passes, and a panel when its plugin is removed.
             selection = PluginPlace.installed
@@ -309,34 +258,14 @@ enum LiveShell {
         } else {
             selection = place
         }
-        return CommanderNavigation(places: places,
-                                   inbox: CommanderInbox(placeID: Self.needsYou, absorbs: [approvals]),
-                                   groups: [], modes: modes, footer: [], profile: network.profile, selection: selection)
+        navigation.selection = selection
+        return navigation
     }
 
     /// Every place the network gives the navigation, for a request from outside the window
     /// (CommanderWindowRouter.swift). Runs and projects are the cockpit's own and are left out.
     static func places(network: ShellNetwork) -> Set<String> {
         Set(navigation(runs: [], openRunPath: nil, composing: false, place: wall, needsYou: 0, network: network).places.map(\.id))
-    }
-
-    /// A place of the Teams mode: a workspace, the row shown while there is none, or a team tool.
-    static func isTeamsPlace(_ id: String) -> Bool { TeamsPlace.hasPage(id) }
-
-    /// The team tools as places. Admin is listed only for an admin, and counts the membership
-    /// requests waiting on them.
-    static func teamTools(isAdmin: Bool, requests: Int = 0) -> [CommanderPlace] {
-        TeamsPlace.tools.filter { isAdmin || $0 != TeamsPlace.admin }.map {
-            let waiting = $0 == TeamsPlace.admin ? requests : 0
-            return CommanderPlace(id: $0, title: TeamsPlace.title($0), mark: .symbol(TeamsPlace.symbol($0)), count: waiting,
-                                  isHot: waiting > 0, isDetail: true, countNoun: waiting == 1 ? "request waiting" : "requests waiting")
-        }
-    }
-
-    /// The Teams mode's context list: the workspaces, then the team tools.
-    static func teamsSections(workspaces: [String], isAdmin: Bool) -> [CommanderPlaceGroup] {
-        [CommanderPlaceGroup(id: "teams", title: "Workspaces", placeIDs: workspaces),
-         CommanderPlaceGroup(id: "team-tools", title: "Team tools", placeIDs: teamTools(isAdmin: isAdmin).map(\.id))]
     }
 
     /// True while the selected row means the cockpit's own canvas: the coordinator wall, the
@@ -380,14 +309,25 @@ enum LiveShell {
     ///   failures  why the last answer to a request didn't go through, by request. The row says so
     ///             and keeps its answers.
     ///   harnessAlerts  harnesses that were signed in and no longer are. Each offers Sign in.
+    ///   extra     rows another feature lists as they stand, such as an operation a plugin's hook
+    ///             blocked. Each carries its own answers, outcome and failure.
     static func inbox(pending: [RequestPresentation], network: ShellNetwork, now: Date,
                       decided: [NeedsYouItem] = [], failures: [String: String] = [:],
-                      harnessAlerts: [HarnessAlert] = []) -> NeedsYouInbox {
+                      harnessAlerts: [HarnessAlert] = [], extra: [NeedsYouItem] = []) -> NeedsYouInbox {
         var items: [NeedsYouItem] = pending.map { request in
             let isApproval = !request.choices.isEmpty && request.awaitingApprovalToolID != nil
             let detail = request.isWorkerDisconnected
                 ? "\(request.workerName) is disconnected. It can’t be answered until \(request.host) reconnects."
                 : "\(request.runTitle) in \(request.project) is stopped until this is answered."
+            // A write tool call that waits for the owner: named by what would run, never by the
+            // first line of the text form.
+            if let call = request.toolCall {
+                return NeedsYouItem(id: request.id, kind: .toolApproval,
+                                    origin: .worker(name: request.workerName, host: request.host),
+                                    title: call.headline,
+                                    detail: request.isWorkerDisconnected ? detail : call.waitingLine(worker: request.workerName),
+                                    waiting: nil, answers: [.reply])
+            }
             return NeedsYouItem(id: request.id, kind: isApproval ? .workerApproval : .workerQuestion,
                                 origin: .worker(name: request.workerName, host: request.host),
                                 title: firstLine(request.promptWithoutChoiceList), detail: detail,
@@ -439,12 +379,13 @@ enum LiveShell {
                                 detail: "On \(server). Friends can see presence and ask for access.",
                                 waiting: friend.request.requestedAt.map { max(0, now.timeIntervalSince($0)) })
         }
+        items += extra
         let answered = Dictionary(decided.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let live = Set(items.map(\.id))
         let shown = items.map { item -> NeedsYouItem in
             if let done = answered[item.id] { return done }
             var item = item
-            item.failure = failures[item.id]
+            item.failure = failures[item.id] ?? item.failure
             return item
         }
         return NeedsYouInbox(items: shown + decided.filter { !live.contains($0.id) })
@@ -454,7 +395,8 @@ enum LiveShell {
     /// it reaches and what the app already holds about it. Read from the same lists as `inbox`.
     /// Nil when nothing lists the request now.
     static func detail(for id: String, pending: [RequestPresentation], network: ShellNetwork,
-                       harnessAlerts: [HarnessAlert] = []) -> NeedsYouDetail? {
+                       harnessAlerts: [HarnessAlert] = [],
+                       extra: (String) -> NeedsYouDetail? = { _ in nil }) -> NeedsYouDetail? {
         if let request = pending.first(where: { $0.id == id }) {
             var scope = [NeedsYouFact(label: "Project", value: request.project),
                          NeedsYouFact(label: "Run", value: request.runTitle)]
@@ -469,12 +411,15 @@ enum LiveShell {
             if let session = request.workerSession?.sessionID, !session.isEmpty {
                 identity.append(NeedsYouFact(label: "Session", value: session, isData: true))
             }
-            return NeedsYouDetail(reference: request.shortID, prompt: request.promptWithoutChoiceList,
-                                  choices: request.choices.map { NeedsYouDetail.Choice(id: $0.id, label: $0.label) },
-                                  identity: identity, scope: scope, evidence: request.contextTail,
-                                  evidenceTitle: "Recent output from \(request.workerName)", answersHere: true,
-                                  unavailable: request.replyUnavailableStatement, held: request.replyHeldStatement,
-                                  sourceTitle: "Open worker")
+            var detail = NeedsYouDetail(reference: request.shortID, prompt: request.promptWithoutChoiceList,
+                                        choices: request.choices.map { NeedsYouDetail.Choice(id: $0.id, label: $0.label) },
+                                        identity: identity, scope: scope, evidence: request.contextTail,
+                                        evidenceTitle: "Recent output from \(request.workerName)", answersHere: true,
+                                        unavailable: request.replyUnavailableStatement, held: request.replyHeldStatement,
+                                        sourceTitle: "Open worker")
+            // A write tool approval shows the exact call in place of its text form.
+            detail.toolCall = request.toolCall
+            return detail
         }
         if let harness = HarnessAlert.harnessID(inboxID: id), let alert = harnessAlerts.first(where: { $0.harnessID == harness }) {
             return NeedsYouDetail(reference: alert.harnessID,
@@ -526,7 +471,7 @@ enum LiveShell {
                                   scope: [NeedsYouFact(label: "Accepting gives", value: "Each other’s presence, and the right to ask for access. No access is given by itself.")],
                                   sourceTitle: "Open in People")
         }
-        return nil
+        return extra(id)
     }
 
     /// The network's word on an answered request, as the inbox's outcome.
@@ -555,6 +500,8 @@ struct LiveNeedsYouPage: View {
     let decided: [NeedsYouItem]
     var failures: [String: String] = [:]
     var harnessAlerts: [HarnessAlert] = []
+    /// Rows another feature lists, built for the page's own time.
+    var extra: (Date) -> [NeedsYouItem] = { _ in [] }
     var now: Date? = nil
     let decide: (NeedsYouInbox, String, NeedsYouDecision) -> Void
     let open: (String) -> Void
@@ -572,7 +519,7 @@ struct LiveNeedsYouPage: View {
 
     private func page(at date: Date) -> some View {
         let inbox = LiveShell.inbox(pending: pending, network: network, now: date, decided: decided, failures: failures,
-                                    harnessAlerts: harnessAlerts)
+                                    harnessAlerts: harnessAlerts, extra: extra(date))
         var review = review
         review?.now = date
         return NeedsYouPage(inbox: inbox, decide: { id, decision in decide(inbox, id, decision) }, open: open,

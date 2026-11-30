@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>QA web panel</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>QA web panel</h1>
+    <p class="sub">Each button writes its outcome below. Nothing here leaves this Mac.</p>
+  </header>
+
+  <section>
+    <h2>Host bridge</h2>
+    <div class="row">
+      <button id="ready" type="button">Say ready</button>
+      <button id="ping" type="button">Send qa.panel.ping</button>
+      <button id="unknown" type="button">Send an undeclared command</button>
+    </div>
+    <pre id="bridge-out" class="out" aria-live="polite">Not pressed yet.</pre>
+  </section>
+
+  <section>
+    <h2>Theme tokens</h2>
+    <div class="swatches">
+      <span class="swatch" style="--s: var(--ac-color-working)">working</span>
+      <span class="swatch" style="--s: var(--ac-color-attention)">attention</span>
+      <span class="swatch" style="--s: var(--ac-color-failure)">failure</span>
+      <span class="swatch" style="--s: var(--ac-color-focus)">focus</span>
+    </div>
+    <pre id="theme-out" class="out">Reading…</pre>
+  </section>
+</body>
+</html>

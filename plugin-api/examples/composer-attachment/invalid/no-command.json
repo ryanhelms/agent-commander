@@ -1,0 +1,5 @@
+{
+  "id": "acme.jira.issue",
+  "title": "Jira issue",
+  "page": "acme.jira.board.page"
+}

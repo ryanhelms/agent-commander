@@ -1,0 +1,52 @@
+/* Every value comes from the host's theme variables, so the panel follows the app's theme. */
+:root { color-scheme: light dark; }
+body {
+  margin: 0;
+  padding: 16px 20px;
+  background: var(--ac-color-window, Canvas);
+  color: var(--ac-color-foreground, CanvasText);
+  font-family: var(--ac-font-sans, system-ui, sans-serif);
+  font-size: var(--ac-type-body-size, 13px);
+}
+.kicker { margin: 0; color: var(--ac-color-secondary, GrayText); font-size: var(--ac-type-label-size, 11px); text-transform: uppercase; letter-spacing: .04em; }
+h1 { margin: 2px 0 4px; font-size: var(--ac-type-title-size, 20px); font-weight: var(--ac-type-title-weight, 600); }
+h2 { margin: 0 0 8px; font-size: var(--ac-type-heading-size, 13px); font-weight: var(--ac-type-heading-weight, 600); }
+.sub { margin: 0; color: var(--ac-color-secondary, GrayText); }
+section {
+  margin-top: 14px;
+  padding: 12px;
+  background: var(--ac-color-panel, Canvas);
+  border: 1px solid var(--ac-color-hair, GrayText);
+  border-radius: var(--ac-radius-tile, 8px);
+}
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+button {
+  font: inherit;
+  padding: 4px 10px;
+  color: var(--ac-color-foreground, ButtonText);
+  background: var(--ac-color-well, ButtonFace);
+  border: 1px solid var(--ac-color-border, GrayText);
+  border-radius: var(--ac-radius-control, 6px);
+  cursor: pointer;
+}
+button:focus-visible { outline: 2px solid var(--ac-color-focus, Highlight); outline-offset: 1px; }
+.out {
+  margin: 10px 0 0;
+  padding: 8px;
+  min-height: 2.5em;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--ac-color-well, Canvas);
+  border-radius: var(--ac-radius-control, 6px);
+  font-family: var(--ac-font-mono, ui-monospace, monospace);
+  font-size: var(--ac-type-mono-size, 12px);
+}
+.out.ok { border-left: 3px solid var(--ac-color-working, green); }
+.out.refused { border-left: 3px solid var(--ac-color-failure, red); }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.swatch {
+  padding: 2px 8px;
+  border-radius: var(--ac-radius-chip, 4px);
+  background: var(--s);
+  color: var(--ac-color-on-accent, white);
+}

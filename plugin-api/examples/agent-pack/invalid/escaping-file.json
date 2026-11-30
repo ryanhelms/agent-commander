@@ -1,0 +1,1 @@
+{ "id": "acme.review", "name": "Review pack", "items": [ { "kind": "prompt", "id": "review", "name": "Review", "file": "../secrets.md" } ] }

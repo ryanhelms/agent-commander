@@ -27,6 +27,13 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == pluginACPCommand {
+		if err := RunPluginACP(context.Background(), os.Args[2:]); err != nil {
+			os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == "runner" {
 		if err := Runner(os.Args[2]); err != nil {
 			os.Stderr.WriteString(err.Error() + "\n")

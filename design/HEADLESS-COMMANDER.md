@@ -90,6 +90,17 @@ agentctl host status | rollback | remove
 
 Each step reports a result, the same way the tray's **Add server** check reports DNS, TCP, TLS, relay and sign-in. The app can then show the steps as they run.
 
+### Plugins on a headless host
+
+A headless host runs plugins with no UI: contributions to tools, routes, events, hooks and state sections only. The Mac sends a plugin it has installed and consented to:
+
+```sh
+agentctl host plugin-deploy ops@server --plugin acme.jira   # on the Mac
+agentctl host plugin-install --statement STATEMENT < PACKAGE.tar.gz   # on the server; plugin-deploy runs it
+```
+
+The package goes as installed on the Mac, with a statement of its version, digest and consent items. The server recomputes all three from what it received and installs only when they match, and keeps a release's pinned key. The running service binds the plugin without a restart. The deploy grants nothing: grant a tool to a project on the server, through the forwarded socket or `agentctl plugin grant` there.
+
 ## On the server
 
 - **Unit.** A systemd user unit, `agent-commander.service`, runs `agentctl serve` as the SSH user. Claude's login, tmux sessions and project checkouts all belong to that user. `KillMode=process` makes a restart stop only `agentctl`, so tmux sessions and workers survive an upgrade. The unit records the installing shell's `PATH`, with `~/.local/bin` first, because noninteractive SSH sessions often leave it out. Linger (`loginctl enable-linger`) keeps the service running after the user logs out. It usually needs `sudo` once; `--sudo-linger` allows passwordless `sudo` for it.

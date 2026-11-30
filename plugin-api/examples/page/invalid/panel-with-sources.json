@@ -1,0 +1,9 @@
+{
+  "id": "acme.mqtt.broker",
+  "title": "Broker",
+  "kind": "panel",
+  "entry": "panel/index.html",
+  "sources": [
+    "acme.mqtt.messages"
+  ]
+}

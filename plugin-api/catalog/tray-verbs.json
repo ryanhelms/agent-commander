@@ -1,0 +1,566 @@
+{
+  "verbs": [
+    {
+      "verb": "status",
+      "case": "status",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "login",
+      "case": "login",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "logout",
+      "case": "logout",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "profile",
+      "case": "profile",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "search",
+      "case": "search",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "request",
+      "case": "request",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "accept",
+      "case": "accept",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "grant",
+      "case": "grant",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "revoke",
+      "case": "revoke",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "decline",
+      "case": "decline",
+      "doc": "Refuses a friend request sent to you. The relay drops the pending pair.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "resource-add",
+      "case": "resourceAdd",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "resource-update",
+      "case": "resourceUpdate",
+      "doc": "Changes a resource this Mac already offers. The panel uses it for a workspace inbox's Auto-start.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "repo-credential",
+      "case": "repoCredential",
+      "doc": "Stores a repository's GitHub token in the helper's Keychain. Never a `MultiplayerCommand`.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "servers",
+      "case": "servers",
+      "doc": "The server list (increment 1). This and the `server-` verbs act on the device agent's list, not on one relay.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-probe",
+      "case": "serverProbe",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-add",
+      "case": "serverAdd",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-update",
+      "case": "serverUpdate",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-remove",
+      "case": "serverRemove",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "server-trust",
+      "case": "serverTrust",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "tailnet-status",
+      "case": "tailnetStatus",
+      "doc": "The tailnet this Mac is on. The `tailnet-` verbs also join one and list the relays tagged on it. They name no server.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "tailnet-join",
+      "case": "tailnetJoin",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "tailnet-relays",
+      "case": "tailnetRelays",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "relay-discover",
+      "case": "relayDiscover",
+      "doc": "Relay discovery (MultiplayerDiscovery.swift): the relays found on the tailnet and the local network. `relay-discover-seen` marks them seen and `relay-join` adds one to the server list. These name no server.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "relay-discover-seen",
+      "case": "relayDiscoverSeen",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "relay-join",
+      "case": "relayJoin",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "membership-request",
+      "case": "membershipRequest",
+      "doc": "Membership requests (MultiplayerMembershipRequests.swift): asks a relay's admins to admit this account after a refused sign-in. `membership-request-status`, `admin-requests` and `admin-request-decide` are its status and an admin's list and answer. Each names a server.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "membership-request-status",
+      "case": "membershipRequestStatus",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "admin-requests",
+      "case": "adminRequests",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "admin-request-decide",
+      "case": "adminRequestDecide",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "presence",
+      "case": "presence",
+      "doc": "Social (increment 2), through `invite-create`. `contacts`, `activity`, `activity-seen` and `join` name no server.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "contacts",
+      "case": "contacts",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "activity",
+      "case": "activity",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "avatar",
+      "case": "avatar",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "membership",
+      "case": "membership",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "join",
+      "case": "join",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "me",
+      "case": "me",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "activity-seen",
+      "case": "activitySeen",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "membership-set",
+      "case": "membershipSet",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "invite-create",
+      "case": "inviteCreate",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "approvals",
+      "case": "approvals",
+      "doc": "Share and consult (increment 3), through `apply-artifact`.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "approve",
+      "case": "approve",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "deny",
+      "case": "deny",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "audit",
+      "case": "audit",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "send",
+      "case": "send",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "sent",
+      "case": "sent",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "handoffs",
+      "case": "handoffs",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "thread",
+      "case": "thread",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "comment",
+      "case": "comment",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "relay",
+      "case": "relay",
+      "doc": "Reaches the relay's access-request routes. Groups, workspaces, cards, reputation, the directory and admin policy also travel through it.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "apply-artifact",
+      "case": "applyArtifact",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "threads",
+      "case": "threads",
+      "doc": "The threads the person takes part in, sent and received, consults included. Read-only.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "watch",
+      "case": "watch",
+      "doc": "Live work (increment 4), through `review-post`. Review requests and suggestions travel through `send`.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "handover",
+      "case": "handover",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "handback",
+      "case": "handback",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "handovers",
+      "case": "handovers",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "fanout",
+      "case": "fanout",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "plugin-pages",
+      "case": "pluginPages",
+      "doc": "A friend's declarative plugin pages (item 7.5), under the Watch grant on `resource`. The row's value is `{\"pages\": [{plugin, plugin_name, plugin_version, page, title}]}`.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "plugin-page",
+      "case": "pluginPage",
+      "doc": "One of a friend's declarative plugin pages (`plugin`, `page`) under the Watch grant on `resource`. The row's value is a PageView; read it again to follow it.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "plugin-command",
+      "case": "pluginCommand",
+      "doc": "A press on a friend's plugin page (`plugin`, `page`, `command`, args in `payload`). Needs the Watch grant and a current Control hand-over of `resource`. The row's value is `{\"result\": object}`.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "review-post",
+      "case": "reviewPost",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "queue",
+      "case": "queue",
+      "doc": "Teams (increment 5), through `workspace-leave`. The `queue` verbs act on the device itself.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "queue-add",
+      "case": "queueAdd",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "queue-merge",
+      "case": "queueMerge",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "queue-remove",
+      "case": "queueRemove",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "workspace-prs",
+      "case": "workspacePRs",
+      "doc": "A pull-request workspace's open pull requests, read by `gh` with the person's own login.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "knowledge-share",
+      "case": "knowledgeShare",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "knowledge-install",
+      "case": "knowledgeInstall",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "admin-members",
+      "case": "adminMembers",
+      "doc": "A relay's members and devices, for its admin. Read-only.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "workspace-combined",
+      "case": "workspaceCombined",
+      "doc": "A workspace's members and their workers. Read-only.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "workspace-plugins",
+      "case": "workspacePlugins",
+      "doc": "A workspace's recommended plugins (item 7.3), for any participant. The row's value is `{\"workspace\": id, \"plugins\": [{id, repository, name, description?, publisher_key_fingerprint?}]}`, in the owner's order. Data only: it installs and consents to nothing. A relay without recommendations answers an error.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "workspace-plugins-set",
+      "case": "workspacePluginsSet",
+      "doc": "Replace a workspace's recommended plugins with `plugins`, the whole list (at most 32; empty clears it). Only the workspace's owner may. The row's value is the new list.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "workspace-edit",
+      "case": "workspaceEdit",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "workspace-leave",
+      "case": "workspaceLeave",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-enable",
+      "case": "remoteEnable",
+      "doc": "Remote (increment 6): the web view this Mac serves on the tailnet. The `remote-` verbs name no server.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-disable",
+      "case": "remoteDisable",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-devices",
+      "case": "remoteDevices",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-revoke",
+      "case": "remoteRevoke",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "remote-rename",
+      "case": "remoteRename",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "claim",
+      "case": "claim",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "diagnostics",
+      "case": "diagnostics",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "group-add",
+      "case": "groupAdd",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "group-create",
+      "case": "groupCreate",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "group-delete",
+      "case": "groupDelete",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "group-remove",
+      "case": "groupRemove",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "groups",
+      "case": "groups",
+      "app": false,
+      "read_only": true
+    },
+    {
+      "verb": "knowledge",
+      "case": "knowledge",
+      "app": false,
+      "read_only": true
+    },
+    {
+      "verb": "release",
+      "case": "release",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "unfriend",
+      "case": "unfriend",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "workspace-create",
+      "case": "workspaceCreate",
+      "app": false,
+      "read_only": false
+    },
+    {
+      "verb": "workspaces",
+      "case": "workspaces",
+      "app": false,
+      "read_only": true
+    }
+  ]
+}

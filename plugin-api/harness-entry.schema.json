@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/harness-entry.schema.json",
+  "title": "harnesses.entries entry",
+  "description": "One entry of contributes[\"harnesses.entries\"], the extension point the Harnesses system plugin declares. A third-party entry adds a harness that runs through an ACP adapter shipped in the plugin's package. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "acp"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "The harness ID a run names as its client. The host requires it to start with the contributing plugin's ID and a dot, so it never names Claude, Codex, a catalog harness or another plugin's harness."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S",
+      "description": "The harness's display name."
+    },
+    "vendor": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "kind": {
+      "enum": [
+        "agent",
+        "runner"
+      ],
+      "description": "agent for a coding harness, runner for a local model runner. Absent means agent."
+    },
+    "group": {
+      "enum": [
+        "vendor",
+        "open_source",
+        "ide",
+        "runner"
+      ],
+      "description": "Orders the harness under Available. Absent means open_source."
+    },
+    "website": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^https://[^\\s]+$"
+    },
+    "accent": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "description": "The harness's default accent, #RRGGBB. The owner's own choice in the app wins."
+    },
+    "models": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "pattern": "^[^\\r\\n\\x00]+$"
+      },
+      "description": "Models the settings route accepts as the default model."
+    },
+    "binaries": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"
+      },
+      "description": "Names of the CLI the adapter drives. Commander looks them up on PATH to report whether the harness is installed, and never runs them. Absent means the adapter alone is the harness."
+    },
+    "acp": {
+      "type": "object",
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^[^/]",
+          "not": {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          },
+          "description": "The ACP adapter: an executable file inside the package. Commander starts it only from the installed, digest-checked package and only while the plugin is enabled."
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      }
+    }
+  }
+}

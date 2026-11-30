@@ -1,0 +1,10 @@
+{
+  "verbs": [
+    {
+      "verb": "Status",
+      "case": "status",
+      "app": true,
+      "read_only": true
+    }
+  ]
+}

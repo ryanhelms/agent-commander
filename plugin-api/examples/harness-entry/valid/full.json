@@ -1,0 +1,12 @@
+{
+  "id": "acme.echo.agent",
+  "name": "Echo",
+  "vendor": "Acme",
+  "kind": "agent",
+  "group": "open_source",
+  "website": "https://example.com/echo",
+  "accent": "#2DD4BF",
+  "models": ["echo-small", "echo-large"],
+  "binaries": ["echo-cli"],
+  "acp": { "command": "bin/echo-acp", "args": ["--stdio"] }
+}

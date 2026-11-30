@@ -21,7 +21,8 @@ import (
 
 // TestPluginToolsThroughAgentctlMCP installs the example Node plugin, grants
 // it to one checkout and calls it the way a coordinator does: through
-// agentctl mcp, commander_list_tools and commander_call_tool.
+// agentctl mcp, commander_list_tools and commander_call_tool. It then grants a
+// tool while the service runs and checks that only the next coordinator sees it.
 func TestPluginToolsThroughAgentctlMCP(t *testing.T) {
 	if os.Getenv("AGENT_COMMANDER_TEST_INTEGRATION") != "1" {
 		t.Skip("requires disposable Unix sockets and an agentctl stdio subprocess")
@@ -65,17 +66,14 @@ func TestPluginToolsThroughAgentctlMCP(t *testing.T) {
 	if err := plugins.Grant(dir, "example.hello.project_files", 1, allowed, nil); err != nil {
 		t.Fatal(err)
 	}
-	host, err := plugins.Load(dir)
-	if err != nil {
-		t.Fatal(err)
+	if set, err := plugins.Inspect(dir); err != nil || len(set.Problems) != 0 {
+		t.Fatal(err, set.Problems)
 	}
+	// Bind plugins live, as agentctl serve does.
+	host := plugins.NewHost(dir)
 	t.Cleanup(host.Close)
-	if len(host.Problems) != 0 {
-		t.Fatal(host.Problems)
-	}
-
-	launches := make(captureLaunch, 2)
-	handler, err := service.New(dir, launches, host.Tools()...)
+	launches := make(captureLaunch, 4)
+	handler, err := service.NewWithTools(dir, launches, service.ToolSource{Plugins: host})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,8 +139,20 @@ func TestPluginToolsThroughAgentctlMCP(t *testing.T) {
 	if ids := listIDs(coordinator); !slices.Equal(ids, []string{"example.hello.echo", "example.hello.project_files"}) {
 		t.Fatalf("granted coordinator lists %v", ids)
 	}
-	if ids := listIDs(connect(createRun(other))); len(ids) != 0 {
+	earlier := connect(createRun(other))
+	if ids := listIDs(earlier); len(ids) != 0 {
 		t.Fatalf("ungranted coordinator lists %v", ids)
+	}
+	// A grant made while the service runs reaches the next coordinator in that
+	// checkout. The coordinator already running keeps the tools it started with.
+	if err := plugins.Grant(dir, "example.hello.project_files", 1, other, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ids := listIDs(connect(createRun(other))); !slices.Equal(ids, []string{"example.hello.project_files"}) {
+		t.Fatalf("coordinator started after the grant lists %v", ids)
+	}
+	if ids := listIDs(earlier); len(ids) != 0 {
+		t.Fatalf("coordinator started before the grant lists %v", ids)
 	}
 
 	raw, err := callMCP(ctx, coordinator, "commander_call_tool",

@@ -1,0 +1,4539 @@
+{
+  "$defs": {
+    "Run": {
+      "type": "object",
+      "description": "Go type service.Run (internal/service/store.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "client": {
+          "type": "string"
+        },
+        "coordinator_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "worker_limit": {
+          "type": "integer"
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Worker"
+          }
+        },
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Question"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "status",
+        "coordinator_id",
+        "workers",
+        "requests"
+      ]
+    },
+    "Worker": {
+      "type": "object",
+      "description": "Go type service.Worker (internal/service/store.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "coordinator",
+            "worker"
+          ]
+        },
+        "parent_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "client": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "control": {
+          "$ref": "#/$defs/WorkerControl"
+        },
+        "provider_availability": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "state"
+      ]
+    },
+    "Question": {
+      "type": "object",
+      "description": "Go type service.Question (internal/service/store.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "answered",
+            "cancelled"
+          ]
+        },
+        "answer": {
+          "type": "string"
+        },
+        "delivery": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        },
+        "kind": {
+          "enum": [
+            "tool_approval"
+          ],
+          "description": "Absent for a question or a provider permission. tool_approval: a write tool call waiting for the local owner, with the choices allow and deny. Only the owner's reply counts: a worker token or a hosted client is refused with 403."
+        },
+        "tool_call": {
+          "type": "object",
+          "description": "Go type service.ToolCallApproval: the exact call a tool_approval request approves.",
+          "properties": {
+            "tool": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            },
+            "description": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            },
+            "arguments": {
+              "type": "object"
+            },
+            "digest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "version",
+            "project",
+            "arguments",
+            "digest"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "worker_id",
+        "question",
+        "status"
+      ]
+    },
+    "WorkerControl": {
+      "type": "object",
+      "description": "Go type service.WorkerControl (internal/service/control.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "held": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkerFollowUp"
+          }
+        }
+      },
+      "required": [
+        "held",
+        "generation"
+      ]
+    },
+    "WorkerFollowUp": {
+      "type": "object",
+      "description": "Go type service.WorkerFollowUp (internal/service/control.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "stop_reason": {
+          "type": "string"
+        },
+        "workspace_handoff_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "text",
+        "generation"
+      ]
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "name"
+      ],
+      "description": "Go type service.Project (internal/service/projects.go)."
+    },
+    "Elicitation": {
+      "type": "object",
+      "description": "Go type service.Elicitation (internal/service/elicitation.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "form",
+            "url"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "worker_id",
+        "status"
+      ]
+    },
+    "Integration": {
+      "type": "object",
+      "description": "Go type service.Integration (internal/service/integration.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "workers"
+      ]
+    },
+    "PluginList": {
+      "type": "object",
+      "description": "Go type service.PluginList (internal/service/plugins.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "Go type service.PluginView. state is derived on every response; only disabled is stored. A disabled plugin keeps its grants, but none is active.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "enabled",
+                  "running",
+                  "degraded",
+                  "disabled"
+                ]
+              },
+              "problem": {
+                "type": "string"
+              },
+              "loaded": {
+                "type": "boolean"
+              },
+              "source": {
+                "$ref": "#/$defs/ReleaseSource"
+              },
+              "consented_capabilities": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ConsentItem"
+                }
+              },
+              "previous_version": {
+                "type": "string",
+                "description": "The version POST /v1/plugins/{id}/rollback returns to."
+              },
+              "share_pages": {
+                "type": "boolean",
+                "description": "The owner's choice on this device to share the plugin's declarative pages with friends who hold a Watch grant on any shared worker. Off by default; set with POST /v1/plugins/{id}/sharing."
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "loaded"
+            ]
+          }
+        },
+        "restart_required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "plugins",
+        "restart_required"
+      ]
+    },
+    "ContributionSnapshot": {
+      "type": "object",
+      "description": "Contract type ContributionSnapshot (plugin-api/contribution-snapshot.schema.json): every contribution in the service registry at one revision.",
+      "properties": {
+        "revision": {
+          "type": "integer"
+        },
+        "contributions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "Contract type Contribution (plugin-api/contribution.schema.json).",
+            "properties": {
+              "point": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              },
+              "owner_version": {
+                "type": "string"
+              },
+              "system": {
+                "type": "boolean"
+              },
+              "value": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "point",
+              "owner",
+              "owner_version",
+              "system",
+              "value"
+            ]
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "contributions"
+      ]
+    },
+    "HarnessStatus": {
+      "type": "object",
+      "description": "Go type harness.Status (internal/harness/probe.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "installed": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string",
+          "description": "The third-party plugin that contributes the harness through harnesses.entries; absent for a catalog harness."
+        },
+        "plugin_version": {
+          "type": "string"
+        },
+        "accent": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "installed"
+      ]
+    },
+    "HarnessAttachment": {
+      "type": "object",
+      "description": "Go type harness.Attachment (internal/harness/session.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "harness_id": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "socket_path": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness_id",
+        "socket_path",
+        "session_id"
+      ]
+    },
+    "WorkspaceHandoffStatus": {
+      "type": "object",
+      "description": "Go type service.workspaceHandoffStatus (internal/service/workspace_handoff.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "worker": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "failure": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run",
+        "worker",
+        "state"
+      ]
+    },
+    "TranscriptSettings": {
+      "type": "object",
+      "properties": {
+        "hide_secrets": {
+          "type": "boolean"
+        },
+        "limit_bytes": {
+          "type": "integer"
+        }
+      },
+      "description": "Go type service.TranscriptSettings (internal/service/tool_details.go)."
+    },
+    "WorkerId": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "PageView": {
+      "type": "object",
+      "description": "Go type pluginapi.PageView, the contract's page-view.schema.json: the rendered tree and each source the page declares. 404 when the plugin is not installed or enabled, or has no such declarative page; 409 when its files fail the digest check or it lacks capabilities.ui page; 502 when the plugin's render fails or does not match the page vocabulary; 504 when it misses the five-second deadline.",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        },
+        "page": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "tree": {
+          "type": "object"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer"
+              },
+              "dropped": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "source",
+              "revision",
+              "dropped"
+            ]
+          }
+        }
+      },
+      "required": [
+        "plugin",
+        "page",
+        "revision",
+        "tree",
+        "sources"
+      ]
+    },
+    "ConsentItem": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "process",
+            "env",
+            "network",
+            "events",
+            "ui",
+            "write",
+            "observe",
+            "veto"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "description": "Go type plugins.ConsentItem: one thing a person consents to. process: the plugin runs a process. env: it may read the named environment variable. network, events, ui: the manifest's capabilities entries. write: the plugin may offer the named write tool; each call still waits for approval. observe, veto: the manifest's capabilities.observe and capabilities.veto operations."
+    },
+    "ReleaseSource": {
+      "type": "object",
+      "description": "Go type plugins.ReleaseSource: the GitHub release a version came from. publisher_key is the key pinned on first install; an update signed by another key is refused.",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "description": "owner/repo"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "asset": {
+          "type": "string"
+        },
+        "asset_sha256": {
+          "type": "string"
+        },
+        "statement_sha256": {
+          "type": "string"
+        },
+        "publisher_key": {
+          "type": "object",
+          "properties": {
+            "fingerprint": {
+              "type": "string",
+              "description": "sha256: and the hex SHA-256 of the key's DER bytes"
+            },
+            "pem": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "fingerprint",
+            "pem"
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "tag",
+        "asset",
+        "asset_sha256",
+        "publisher_key"
+      ]
+    },
+    "StagedView": {
+      "type": "object",
+      "description": "Go type plugins.StagedView: a downloaded, verified and unpacked release that has not run, compared with the installed version. Show every capabilities entry, the source repository and the key fingerprint before consent.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ReleaseSource"
+        },
+        "digest": {
+          "type": "string",
+          "description": "The staged package digest; consent must name it."
+        },
+        "staged_at": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConsentItem"
+          },
+          "description": "Everything the release asks for."
+        },
+        "new_capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConsentItem"
+          },
+          "description": "What the installed version was not consented for; every capability on a first install."
+        },
+        "key_status": {
+          "enum": [
+            "new",
+            "pinned"
+          ],
+          "description": "new: no key is pinned for this plugin yet, so consent pins this one. pinned: the key is the pinned one."
+        },
+        "installed_version": {
+          "type": "string"
+        },
+        "consent_required": {
+          "type": "boolean",
+          "description": "True when key_status is new or new_capabilities is not empty."
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "name",
+        "source",
+        "digest",
+        "capabilities",
+        "new_capabilities",
+        "key_status",
+        "consent_required"
+      ]
+    },
+    "StagedList": {
+      "type": "object",
+      "description": "Go type service.StagedList.",
+      "properties": {
+        "staged": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StagedView"
+          }
+        }
+      },
+      "required": [
+        "staged"
+      ]
+    },
+    "NoticeSet": {
+      "type": "object",
+      "description": "Go type notices.Set (internal/notices/notices.go): the whole current notice set. Each entry follows plugin-api/notice.schema.json. problems names a source that could not be read; its notices are missing and the others still appear.",
+      "properties": {
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "plugin-api/notice.schema.json"
+          }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "text"
+            ]
+          }
+        }
+      },
+      "required": [
+        "notices"
+      ]
+    },
+    "UpdateCheck": {
+      "type": "object",
+      "description": "Go type plugins.UpdateCheck (internal/plugins/updates.go): the last check of one plugin installed from a release, made against the installed version and digest it names.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "installed_version": {
+          "type": "string"
+        },
+        "installed_tag": {
+          "type": "string"
+        },
+        "installed_digest": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "available",
+            "current",
+            "key_changed",
+            "failed"
+          ]
+        },
+        "latest_tag": {
+          "type": "string"
+        },
+        "latest_version": {
+          "type": "string"
+        },
+        "key_fingerprint": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "checked_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "repository",
+        "installed_version",
+        "installed_tag",
+        "installed_digest",
+        "status",
+        "checked_at"
+      ]
+    },
+    "UpdateList": {
+      "type": "object",
+      "description": "Go type service.UpdateList.",
+      "properties": {
+        "updates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UpdateCheck"
+          }
+        }
+      },
+      "required": [
+        "updates"
+      ]
+    },
+    "HookBlock": {
+      "type": "object",
+      "description": "Go type service.HookBlock: one operation a hook blocked.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "operation": {
+          "enum": [
+            "run.start",
+            "tool.call",
+            "handoff",
+            "commit"
+          ]
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "plugin_version": {
+          "type": "string"
+        },
+        "hook": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "failure": {
+          "enum": [
+            "timeout",
+            "unavailable",
+            "invalid"
+          ],
+          "description": "Absent when the hook answered block. Present when it gave no usable answer, which blocks the operation too (fail closed)."
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "allow_once",
+              "disable_hook"
+            ]
+          },
+          "description": "allow_once and disable_hook for a failure; empty for a hook's own block."
+        },
+        "allowed_once": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "operation",
+        "plugin",
+        "plugin_version",
+        "hook",
+        "reason",
+        "actions"
+      ]
+    },
+    "HookList": {
+      "type": "object",
+      "description": "Go type service.HookList.",
+      "properties": {
+        "hooks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "plugin": {
+                "type": "string"
+              },
+              "plugin_version": {
+                "type": "string"
+              },
+              "operation": {
+                "enum": [
+                  "run.start",
+                  "tool.call",
+                  "handoff",
+                  "commit"
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "observe",
+                  "veto"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "disabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "plugin",
+              "plugin_version",
+              "operation",
+              "mode",
+              "disabled"
+            ]
+          }
+        }
+      },
+      "required": [
+        "hooks"
+      ]
+    }
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "query": {
+        "projection": "incremental for delta frames"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "AG-UI workspace projection: a snapshot, then deltas. ?projection=incremental selects incremental frames."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/workers/{worker}",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; requestActor refuses an expired hosted grant"
+      },
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "workerId": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "client": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string"
+            },
+            "runStatus": {
+              "type": "string"
+            },
+            "nativeHistory": {
+              "type": "boolean"
+            },
+            "frontendTools": {
+              "type": "boolean"
+            },
+            "promptCapabilities": {
+              "type": "object"
+            },
+            "sessionCapabilities": {
+              "type": "object"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "workerId",
+            "role",
+            "status",
+            "runId",
+            "runStatus",
+            "nativeHistory"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/workers/{worker}/operations",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; requestActor refuses an expired hosted grant; the runId receipt is keyed to the principal"
+      },
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
+      "query": {
+        "runId": "the AG-UI runId to look up"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "type": "string"
+            },
+            "operationId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "runId",
+            "operationId"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/workers/{worker}/operations/{operation}",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; the runId receipt must name this operation for the same principal"
+      },
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
+      "query": {
+        "runId": "the AG-UI runId that started the operation",
+        "frontendTools": "observe to receive tool calls as data only"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "AG-UI events for one operation."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:frontend-tools"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; the frontend round must belong to the same principal"
+      },
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "AG-UI tool message: the result content or an error for the call."
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "The accepted frontend call."
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ag-ui/workers/{worker}/requests/{qid}/reply",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:reply"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; a hosted caller must hold the worker's input generation; then reply(); checkToolApprovalReply: a tool_approval request accepts the local owner only, never a worker token or a hosted client, and only while its call still waits"
+      },
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "answer"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ag-ui/workers/{worker}/run",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe",
+        "commander:prompt"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; then streamWorkerRun runs sendWorkerMessage, whose controlTarget refuses a hosted caller on a coordinator"
+      },
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string"
+                  },
+                  "content": {}
+                }
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "parameters": {
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "forwardedProps": {
+              "type": "object",
+              "properties": {
+                "generation": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "generation"
+              ]
+            }
+          },
+          "required": [
+            "threadId",
+            "runId",
+            "messages",
+            "forwardedProps"
+          ],
+          "description": "AG-UI RunAgentInput; threadId is the worker ID."
+        }
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "AG-UI events for the operation the run started."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/catalog/notices/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "ACP catalog pin notices read from the state directory's catalog/pins, as {\"updates\": [...]}. Kept unchanged for the app's adapter update item; GET /v1/notices/events carries the same notices as kind adapter.update_staged."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notices",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/NoticeSet"
+        },
+        "description": "The notice bus's current set, read from local state: ACP catalog pins, staged plugin releases and saved plugin update checks. It never runs gh."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/notices/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "data: frames, each a NoticeSet, sent on connection and whenever the set changes: after an in-process change, when a watched file changes (checked every second) and on the ten second heartbeat. It never runs gh."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/harnesses",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "harnesses": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HarnessStatus"
+              }
+            }
+          },
+          "required": [
+            "harnesses"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/harnesses/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "Each frame is {\"harnesses\": [harness.Status]}; heartbeat comments every 10 seconds."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/harnesses/{id}/check",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HarnessStatus"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/harnesses/{id}/install",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HarnessAttachment"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/harnesses/{id}/login",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HarnessAttachment"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/harnesses/{id}/settings",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "default_model": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HarnessStatus"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/health",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "const": "ok"
+            },
+            "api": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "api",
+            "version"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/network/coordinator",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "today": {
+        "accepts": [
+          "worker-coordinator"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; networkCoordinator: exactly one Authorization header whose actor is the running coordinator named by X-Commander-Run and X-Commander-Worker"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "worker": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run",
+            "worker"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/network/workspace-handoffs/{handoff}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkspaceHandoffStatus"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/network/workspace-handoffs/{handoff}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "workspace": {
+              "type": "string"
+            },
+            "anchor": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "autoStart": {
+              "type": "boolean"
+            },
+            "manualStart": {
+              "type": "boolean"
+            },
+            "expectedHead": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "workspace",
+            "anchor",
+            "title",
+            "text",
+            "expiresAt"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkspaceHandoffStatus"
+        },
+        "description": "A veto hook on this operation may refuse it with 403 and {\"error\", \"blocked\": HookBlock}, naming the plugin, hook and reason."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/grants",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            },
+            "project": {
+              "type": "string"
+            },
+            "settings": {}
+          },
+          "required": [
+            "tool",
+            "project"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/grants/revoke",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "project"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/log",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "size": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "description": "Go type service.PluginLog; the last 16 KiB of plugin.log."
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/enable",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "Enables an installed plugin: the next coordinator binds its granted tools and its contributions are published again. Idempotent; 404 when the plugin is not installed."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/disable",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "Disables an installed plugin: its contributions are withdrawn, the next coordinator binds none of its tools, and its process stops once no running coordinator holds it. Files, data and grants stay. Idempotent; 404 when the plugin is not installed."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/releases",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "repository": {
+              "type": "string",
+              "description": "owner/repo"
+            },
+            "tag": {
+              "type": "string",
+              "description": "A release tag; omitted means the latest release."
+            }
+          },
+          "required": [
+            "repository"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/StagedView"
+        },
+        "description": "Resolves the release through gh, verifies the publisher signature, the pinned key and repository of an installed plugin, and the archive SHA-256, then unpacks and stages it. Nothing runs and nothing is installed. 400 for an invalid repository or tag, a missing signature or key, a changed key, a checksum mismatch or an unsafe archive; nothing is staged then. A new staging replaces an older one for the same plugin."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/staged",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/StagedList"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/staged/{id}/consent",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "key_fingerprint": {
+              "type": "string"
+            },
+            "digest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key_fingerprint",
+            "digest"
+          ],
+          "description": "Both as the staged view showed them."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "Records consent to the staged capabilities, pins the publisher key and installs the staged version, keeping the installed one for rollback. The install starts the plugin once to read its tools. 400 when the fingerprint or digest differs from the staged release or the pinned key changed; 404 when nothing is staged."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/staged/{id}/discard",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/StagedList"
+        },
+        "description": "Deletes the staged release; 404 when nothing is staged."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/rollback",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "Makes the kept previous version current and keeps the replaced one as previous, so a second rollback undoes the first. Refused with 400 when the previous files no longer match their digest or cannot serve a grant; 409 when no previous version is kept; 404 when the plugin is not installed."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/updates",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/UpdateList"
+        },
+        "description": "The last update check of each installed plugin that still applies to its installed version. It reads local files only and never runs gh."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/updates/check",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "One plugin ID; an empty body checks every plugin installed from a release."
+            }
+          }
+        },
+        "description": "The body may be empty."
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/UpdateList"
+        },
+        "description": "Runs gh release view on each pinned repository and, when the newest tag is not the installed one, downloads only plugin-release.json, its signature and publisher.pem to verify them. It stages and installs nothing. At most 64 plugins are read per run, each past the cap reported as failed and not read; 30 seconds per gh call and two minutes per run. 404 for an ID that is not installed; 400 for a plugin installed from a folder or a malformed body."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/contributions",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/ContributionSnapshot"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/contributions/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "Each data frame is a ContributionSnapshot: one on connection, then one after each registry change. A reconnect receives the current snapshot."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/pages/{page}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PageView"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/pages/{page}/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "An event: page frame carries {\"revision\"}: on connection and whenever the tree must be read again with GET /v1/plugins/{id}/pages/{page}. An event: data frame carries one PageSource (page-source.schema.json): every declared source on connection, then each source whose value or dropped count changed. While a stream is open the plugin's process stays up and the plugin receives agentcommander/page/open."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/pages/{page}/commands",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "description": "result is the plugin's answer to agentcommander/page/command. 400 when the command is not one the page may send or args is not an object; otherwise the page statuses. A declarative page may send a command its rendered tree names. A web panel (kind panel) has no tree: it may send only a contributes.commands entry of its own plugin that has no opens, and its plugin must hold the person's consent to capabilities.ui \"panel\". The device routes never send a panel's command."
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/pages/{page}/files/{path...}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "opaque": "One file of a web panel's package, as raw bytes (application/octet-stream). page is a pages entry of kind panel, and the plugin holds the person's consent to capabilities.ui \"panel\". path is package-relative, read segment by segment from the escaped path: an empty, dot or dot-dot segment, or one with an escaped slash, is refused. Only a regular file of at most 4 MiB inside the installed version's directory is served; a link out of it is not followed. 404 for anything else; a refused or unbound plugin has the page statuses."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/sharing",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header, a device request and any hosted context; the hosted gateway does not forward the route and the handler refuses a hosted context again"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "share_pages": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "share_pages"
+          ]
+        },
+        "description": "Turn on or off sharing the plugin's declarative pages with friends who hold a Watch grant on any of the owner's shared workers. Off by default. An update that asks for more consent or is signed by another key, and a remove, turn it off. Turning it off ends held reads."
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "The plugin list, as GET /v1/plugins; each plugin's share_pages is the current choice."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/plugins/pages",
+      "classes": [
+        "device"
+      ],
+      "today": {
+        "accepts": [
+          "device"
+        ],
+        "check": "routeMux.handle admits only the device class: the owner socket with one Agent-Commander-Device header naming the peer and no Authorization header or hosted context. The device agent checks the peer's current grant on its side before each request. Only a plugin whose share_pages the owner turned on is listed or served."
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "required": [
+            "pages"
+          ],
+          "properties": {
+            "pages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "plugin",
+                  "plugin_name",
+                  "plugin_version",
+                  "page",
+                  "title"
+                ],
+                "properties": {
+                  "plugin": {
+                    "type": "string"
+                  },
+                  "plugin_name": {
+                    "type": "string"
+                  },
+                  "plugin_version": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "The declarative pages of every enabled plugin that declares capabilities.ui \"page\". Web panels and native pages are never listed."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/plugins/{id}/pages/{page}",
+      "classes": [
+        "device"
+      ],
+      "today": {
+        "accepts": [
+          "device"
+        ],
+        "check": "routeMux.handle admits only the device class: the owner socket with one Agent-Commander-Device header naming the peer and no Authorization header or hosted context. The device agent checks the peer's current grant on its side before each request. Only a plugin whose share_pages the owner turned on is listed or served."
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PageView"
+        },
+        "description": "The page as GET /v1/plugins/{id}/pages/{page} serves it, at most 128 KiB, or 413. The read holds the page open for 30 seconds so the plugin keeps its data current; each read renews it. Errors are fixed words: page not found (404, also for a disabled, refused or missing plugin and a web panel), the plugin did not answer in time (504), the plugin could not answer and the plugin is unavailable (502)."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/plugins/{id}/pages/{page}/commands",
+      "classes": [
+        "device"
+      ],
+      "today": {
+        "accepts": [
+          "device"
+        ],
+        "check": "routeMux.handle admits only the device class: the owner socket with one Agent-Commander-Device header naming the peer and no Authorization header or hosted context. The device agent checks the peer's current grant on its side before each request. Only a plugin whose share_pages the owner turned on is listed or served. A press needs the peer's Watch grant and a current Control hand-over; the device agent checks both."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "result"
+          ]
+        },
+        "description": "As POST /v1/plugins/{id}/pages/{page}/commands, with the device route's fixed error words; an unknown command is 400 the page names no such command."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "json": {
+          "type": "object"
+        },
+        "description": "At most 256 KiB, checked against the route's request_schema when it declares one. The plugin receives it as body, with the declared path, its {name} params and the query. No header is forwarded."
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "json": {
+          "type": "object"
+        },
+        "description": "At most 256 KiB, checked against the route's request_schema when it declares one. The plugin receives it as body, with the declared path, its {name} params and the query. No header is forwarded."
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "json": {
+          "type": "object"
+        },
+        "description": "At most 256 KiB, checked against the route's request_schema when it declares one. The plugin receives it as body, with the declared path, its {name} params and the query. No header is forwarded."
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "projects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Project"
+              }
+            }
+          },
+          "required": [
+            "projects"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Project"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/requests/{qid}/reconcile",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; sshReconciliationTarget parses its own bearer: a token must be the asker's parent or the run's coordinator, never the asker"
+      },
+      "gap": "Parses the bearer itself instead of requestActor, so an invalid token gets 403, not 401.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "request_id": {
+              "type": "string"
+            },
+            "delivery": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "request_id",
+            "delivery",
+            "source"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/requests/{qid}/reply",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; reply: the owner answers any question; a token must be the asker's parent or the run's coordinator, never the asker; checkToolApprovalReply: a tool_approval request accepts the local owner only, never a worker token or a hosted client, and only while its call still waits"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "answer"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "project",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-project"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead: the owner reads every run; a worker reads runs whose path equals its own run's path"
+      },
+      "gap": "A worker can read every run on the same project path, including other runs' workers and requests.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "runs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Run"
+              }
+            }
+          },
+          "required": [
+            "runs"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "project": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            },
+            "client": {
+              "type": "string"
+            },
+            "worker_limit": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "title": {
+              "type": "string"
+            },
+            "test_command": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "task"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Run"
+        },
+        "description": "A veto hook on this operation may refuse it with 403 and {\"error\", \"blocked\": HookBlock}, naming the plugin, hook and reason."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/{run}",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "project",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-project"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead, as GET /v1/runs"
+      },
+      "gap": "A worker can read any run on the same project path.",
+      "query": {
+        "view": "ag-ui for the AG-UI projection"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Run"
+        },
+        "description": "?view=ag-ui projects each worker's messages."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/integrations",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "coordinator",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-coordinator"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; beginIntegration: a token must be the run's coordinator"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "worker_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "worker_ids"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Integration"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/stop",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Run"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/workers",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; delegate: the owner assigns under parent_id or the coordinator; a token must be the parent it names (default itself)"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            },
+            "parent_id": {
+              "type": "string"
+            },
+            "client": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "research",
+                "review",
+                "coding"
+              ]
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "task"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/runs/{run}/workers/{worker}/tools",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "today": {
+        "accepts": [
+          "worker-coordinator"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; scopedToolScope parses its own bearer; the actor must be the running, localhost coordinator of the run in the path and the worker in the path"
+      },
+      "gap": "Parses the bearer itself instead of requestActor, and requires a localhost coordinator.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "description": "toolregistry.Descriptor"
+              }
+            }
+          },
+          "required": [
+            "tools"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/runs/{run}/workers/{worker}/tools/calls",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "today": {
+        "accepts": [
+          "worker-coordinator"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; scopedToolScope parses its own bearer; the actor must be the running, localhost coordinator of the run in the path and the worker in the path"
+      },
+      "gap": "Parses the bearer itself instead of requestActor, and requires a localhost coordinator.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "arguments": {}
+          },
+          "required": [
+            "id",
+            "version"
+          ],
+          "additionalProperties": false,
+          "description": "toolregistry.Invocation, decoded with DisallowUnknownFields; 16 KiB limit."
+        }
+      },
+      "response": {
+        "opaque": "The tool's result, at most 64 KiB; its shape belongs to the tool. A call that did not run answers 200 with {\"refused\": {\"by\", \"reason\", \"request\", \"plugin\", \"hook\", \"block\", \"failure\"}} (service.ToolRefusal): by is person, expired, cancelled, hook or commander. A write tool's call waits up to five minutes for the local owner's reply to its tool_approval request; a veto hook is asked first."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/settings/transcript",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/TranscriptSettings"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/settings/transcript",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "$ref": "#/$defs/TranscriptSettings"
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/TranscriptSettings"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/coding/commit",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "message": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "revision"
+          ]
+        },
+        "description": "A veto hook on this operation may refuse it with 403 and {\"error\", \"blocked\": HookBlock}, naming the plugin, hook and reason."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/control",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; workerControlSnapshot: the request actor must be the worker in the path"
+      },
+      "query": {
+        "after": "the last revision seen",
+        "turn": "provider turn whose answers to include",
+        "wait_seconds": "0 to 25"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "long-poll",
+        "description": "Waits up to wait_seconds for the worker's control feed to change from the revision in after, then returns one JSON workerControlFeed."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context; then controlTarget"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "held": {
+              "type": "boolean"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "held"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/finish",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "observed_turn_end": {
+              "type": "boolean"
+            },
+            "delivery_unknown": {
+              "type": "boolean"
+            },
+            "stop_reason": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/interrupt/claim",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            },
+            "permission_turn_id": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/interrupt/report",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            },
+            "phase": {
+              "enum": [
+                "sent",
+                "unconfirmed"
+              ]
+            }
+          },
+          "required": [
+            "phase"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/provider-exit",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "last_state": {
+              "enum": [
+                "completed",
+                "idle"
+              ]
+            },
+            "reason": {
+              "enum": [
+                "",
+                "observation_gap"
+              ]
+            }
+          },
+          "required": [
+            "last_state"
+          ],
+          "description": "service.NativeSession fields plus last_state and reason."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/ready",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "promptCapabilities": {
+              "type": "object"
+            },
+            "session_capabilities": {
+              "type": "object"
+            },
+            "provider_session": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/reattached",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "service.ReattachSpec fields plus PromptCapabilities and session_capabilities."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/control/reconcile",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "object"
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "session",
+            "turn_id",
+            "generation"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/elicitations",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "elicitations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Elicitation"
+              }
+            }
+          },
+          "required": [
+            "elicitations"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/elicitations/await",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; bindElicitation calls own()"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "runtime.ElicitationRequest (agent-acp): mode form or url, message, requestedSchema or url."
+        }
+      },
+      "response": {
+        "stream": "long-poll",
+        "description": "Holds the request until the owner answers, the caller leaves, or the wait ends; returns runtime.ElicitationResponse."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/elicitations/complete",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; then own()"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "elicitationId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sessionId",
+            "elicitationId"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/elicitations/{elicitation}/reply",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "accept",
+                "decline",
+                "cancel"
+              ]
+            },
+            "content": {}
+          },
+          "required": [
+            "action"
+          ],
+          "description": "runtime.ElicitationResponse"
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Elicitation"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/frontend-tools",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "parameters": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/frontend-tools/calls",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "arguments": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "arguments": {}
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "description": "service.frontendCall"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/frontend-tools/calls/{call}",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "arguments": {},
+            "result": {
+              "type": "object"
+            },
+            "cancelled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "description": "service.frontendCall"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/frontend-tools/calls/{call}/cancel",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "cancelled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "description": "service.frontendCall"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/frontend-tools/ready",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "frontendTools": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "frontendTools"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/history",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:history"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; a hosted grant is rechecked before writing"
+      },
+      "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
+      "query": {
+        "source": "provider, journal or live",
+        "view": "acp",
+        "turnId": "limit to one turn",
+        "cursor": "page cursor"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "opaque": "A native history page as the provider's reader returns it (JSON bytes passed through), or the ACP view of it."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/interrupt",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; controlTarget, as POST /v1/workers/{worker}/messages"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "turn_id": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerControl"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/live-source",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "Go type service.LiveSourceUpdate. body is base64 bytes of a raw ACP record, not described here."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerId"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/live-source/batch",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "description": "service.LiveSourceUpdate"
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerId"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/live-source/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "query": {
+        "after": "cursor; Last-Event-ID takes precedence"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "The worker's bound ACP live-source records after a cursor."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/messages",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; controlTarget: the owner may address any worker-role target, and the run's coordinator when it has control; a token must be the target's parent or the run's coordinator. prepareWorkerPrompt refuses a token when the body uses ordered content"
+      },
+      "gap": "A worker token is refused only for ordered content, not for text.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            },
+            "content": {
+              "description": "Ordered AG-UI prompt content; owner only"
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerFollowUp"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/messages/{message}/cancel",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context; then controlTarget"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerFollowUp"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/messages/{message}/claim",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerFollowUp"
+        },
+        "description": "service.ClaimedWorkerFollowUp: the follow-up plus its ordered prompt parts."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/native-session",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "gap": "The caller is the local runner over the owner socket, not the developer; the owner class does not tell them apart.",
+      "request": {
+        "json": {
+          "type": "object",
+          "description": "service.NativeSession fields, plus provider_binding and peer_capabilities."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/output",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "stream_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "stream_id"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/output",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "stream_id": {
+              "type": "string"
+            },
+            "replaces_stream_id": {
+              "type": "string"
+            },
+            "batch": {
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "claude_progress": {
+              "type": "object"
+            },
+            "details": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "Go type service.workerOutput; 16 MiB limit; at most 24 console events."
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/WorkerId"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/provider-sessions",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "query": {
+        "cursor": "provider cursor",
+        "limit": "1 to 128, default 32"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "The launcher's provider session page (ListProviderSessions)."
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/questions",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string"
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "label"
+                ]
+              }
+            },
+            "provider_turn": {
+              "type": "string"
+            },
+            "provider_request": {
+              "type": "string"
+            },
+            "provider_tool_call_id": {
+              "type": "string"
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "question"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/questions/dismiss-provider",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; dismissProviderPermission: own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "provider_request": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider_request"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Question"
+            },
+            {
+              "type": "object",
+              "maxProperties": 0
+            }
+          ]
+        },
+        "description": "An empty object when nothing matched."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/questions/{qid}",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-project"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; canRead on the question's run"
+      },
+      "gap": "Any worker on the same project path can read another worker's question and answer. The class should be the asking worker (self) or its supervisor.",
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/questions/{qid}/withdraw",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/reattach",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "generation": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "acknowledge_delivery_unknown": {
+              "type": "boolean"
+            },
+            "idempotency_key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "generation"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/result",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "string"
+            },
+            "tests": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "required": [
+            "result"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "result": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/session",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "Go type service.providerSessionStatus."
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/ssh-link",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "gap": "The caller is the local runner over the owner socket, not the developer; the owner class does not tell them apart.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "connection": {
+              "enum": [
+                "connected",
+                "reconnecting"
+              ]
+            }
+          },
+          "required": [
+            "connection"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/state",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "today": {
+        "accepts": [
+          "worker-self"
+        ],
+        "check": "routeMux.handle admits a worker credential only and refuses the owner and any hosted context; requestActor validates the token; own(): the request actor must be the worker in the path"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "enum": [
+                "working",
+                "waiting",
+                "idle",
+                "completed",
+                "failed"
+              ]
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "state"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workers/{worker}/stop",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; controlTarget, as POST /v1/workers/{worker}/messages"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Worker"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/terminal",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "Go type service.TerminalAttachment: how to attach to the worker's tmux session."
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workers/{worker}/tool-details",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "query": {
+        "after": "revision cursor",
+        "key": "one full record"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "description": "Either one service.ToolDetail (with ?key) or {revision, records, retained_keys}."
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hooks",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HookList"
+        },
+        "description": "The bound plugins' consented hooks, by operation, with whether the person disabled each."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hooks/blocks",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "blocks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HookBlock"
+              }
+            }
+          },
+          "required": [
+            "blocks"
+          ]
+        },
+        "description": "The last 64 blocked operations, newest first. Volatile: a restart forgets them. The workspace feed's commander.hooks section carries the same list."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hooks/blocks/{block}/allow-once",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HookBlock"
+        },
+        "description": "Lets the next identical operation pass the failed hook once, within ten minutes. Only a failure can be allowed once; 409 for a hook's own block or a second allow, 404 for an unknown block."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hooks/{hook}/disable",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HookList"
+        },
+        "description": "Disables a hook by ID in plugins/hooks.json, whether or not its plugin is installed. Not hooked, and no plugin method reaches it. Idempotent."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hooks/{hook}/enable",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HookList"
+        },
+        "description": "Enables a disabled hook again. Idempotent."
+      }
+    }
+  ]
+}

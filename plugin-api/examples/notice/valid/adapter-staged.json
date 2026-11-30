@@ -1,0 +1,14 @@
+{
+  "id": "catalog.adapter:claude-acp",
+  "source": "catalog",
+  "kind": "adapter.update_staged",
+  "tone": "neutral",
+  "title": "claude-acp 0.5.0 is staged",
+  "text": "0.4.2 is in use. A catalog refresh verified the new version; nothing changes until it is activated.",
+  "subject": {
+    "adapter": "claude-acp",
+    "installed_version": "0.4.2",
+    "available_version": "0.5.0",
+    "digest": "0000000000000000000000000000000000000000000000000000000000000002"
+  }
+}

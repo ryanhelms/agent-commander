@@ -51,6 +51,18 @@ final class CockpitModel {
     let harnesses: HarnessFeed
     /// The installed tool plugins and their grants, read on their own calls (Plugins.swift).
     let plugins: PluginFeed
+    /// Installing a plugin from a GitHub release: what is staged, consent and rollback.
+    let pluginReleases: PluginReleaseFeed
+    /// The service's contribution registry, mirrored on its own subscription, with the last
+    /// third-party snapshot kept for a start without the service (ContributionMirror.swift).
+    let contributions: ContributionMirror
+    /// The feed of the one third-party plugin page that shows (PluginPlacePage.swift).
+    let pluginPages: PluginPageFeeds
+    /// What the contributed surfaces share: the data sources a figure on screen follows, a press
+    /// sent to a plugin, and a link that waits for the person (ShellContributedPoints.swift).
+    let contributionHost: ContributionHost
+    /// What a third-party web panel reads its files and sends its commands with (WebPanelHost.swift).
+    let pluginPanels: WebPanelService
     /// What the MQTT Bridge daemon carries, followed only while its panel shows (MQTTBridge.swift).
     let mqtt = MQTTBridgeFeed()
     /// The provider session of the one worker whose panel is open, and the developer's reattach.
@@ -92,16 +104,33 @@ final class CockpitModel {
             list: { try await reader.plugins() },
             grant: { try await reader.grantPluginTool($0, version: $1, project: $2, settings: $3) },
             revoke: { try await reader.revokePluginTool($0, project: $1) },
-            log: { try await reader.pluginLog($0) }))
-        // A harness that was signed in and no longer is: tell the person outside the window too.
-        if let notifier = MultiplayerUserNotifier.forThisProcess() {
-            harnesses.notify = { alert in
-                Task {
-                    await notifier.post(id: "harness-\(alert.harnessID)", title: alert.title,
-                                        body: "Sign in again in Agent Commander to keep using \(alert.name).")
-                }
-            }
+            log: { try await reader.pluginLog($0) },
+            setEnabled: { try await reader.setPluginEnabled($0, $1) },
+            setSharing: { try await reader.setPluginSharing($0, $1) },
+            hooks: .live(reader)))
+        // A consent or a rollback answers with the whole plugin list, which the plugin feed takes.
+        pluginReleases = PluginReleaseFeed(api: PluginReleaseAPI(
+            staged: { try await reader.stagedPluginReleases() },
+            stage: { try await reader.stagePluginRelease($0) },
+            consent: { try await reader.consentPluginRelease($0) },
+            discard: { try await reader.discardPluginRelease($0) },
+            rollback: { try await reader.rollbackPlugin($0) },
+            updates: .init(notices: { reader.watchPluginNotices() },
+                           checks: { try await reader.pluginUpdateChecks() },
+                           check: { try await reader.checkPluginUpdates() })),
+            browse: .live(), adopt: { [plugins] list in plugins.apply(list) })
+        contributions = ContributionMirror(cache: .live(), connect: { reader.watchContributions() })
+        pluginPages = PluginPageFeeds(api: { reader.pluginPageAPI(plugin: $0, page: $1) })
+        contributionHost = ContributionHost(api: ContributionHost.API(
+            read: { try await reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).read() },
+            events: { reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).events() },
+            command: { try await reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).command($1, $2) }))
+        // A panel reaches only the hosts its plugin declared and the person consented to.
+        pluginPanels = reader.webPanelService { [plugins] id in
+            plugins.plugin(id)?.consented.filter { $0.kind == "network" }.map(\.value) ?? []
         }
+        // A harness that was signed in and no longer is: tell the person outside the window too.
+        harnesses.notifyOutsideWindow()
         source = ConsoleSourceModel { workerID, kind, cursor in
             try await reader.workerHistory(workerID, source: kind, cursor: cursor)
         }
@@ -110,6 +139,14 @@ final class CockpitModel {
         // stores it before it answers, so one read now holds it.
         elicitations.formReplied = { [toolDetails] workerID, _ in
             Task { await toolDetails.refresh(worker: workerID, afterInFlight: true) }
+        }
+        // A surface whose text reaches an agent offers only the plugins with a tool granted, and
+        // in use, in the project of the run that shows.
+        contributionHost.granted = { [unowned self] in
+            guard let path = runs.first(where: { $0.id == selectedID })?.path, !path.isEmpty else { return [] }
+            return Set(plugins.plugins.filter { plugin in
+                !plugin.isDisabled && plugin.tools.contains { $0.grants.contains { $0.project == path && $0.active } }
+            }.map(\.id))
         }
         hosts.serviceChanged = { [weak self] in self?.serviceChanged() }
         hosts.serviceInterrupted = { [weak self] in self?.serviceInterrupted(host: $0) }
@@ -234,7 +271,12 @@ final class CockpitModel {
         while !Task.isCancelled {
             do {
                 let generation = serviceGeneration
-                for try await latest in await api.watchRuns() {
+                // The workspace feed also carries each plugin's section: the hooks' blocks are one.
+                let sections = { @Sendable [plugins] value in
+                    Task { @MainActor in plugins.takeWorkspaceSections(value) }
+                    return
+                }
+                for try await latest in await api.watchRuns(sections: sections) {
                     guard !Task.isCancelled, generation == serviceGeneration else { return }
                     receivedStreamState = true
                     usingLegacyService = false
@@ -409,16 +451,16 @@ final class CockpitModel {
         }
     }
 
-    func create(path: String, task: String, title: String? = nil, operationID: String) async throws {
-        let run = try await api.create(path: path, task: task, title: title, operationID: operationID)
+    func create(path: String, task: String, title: String? = nil, client: String = "claude", operationID: String) async throws {
+        let run = try await api.create(path: path, task: task, title: title, client: client, operationID: operationID)
         if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
         select(run.id)
         if usingLegacyService { await refresh() }
     }
 
     /// Starts a run in a recorded project. The service takes the folder from its own record.
-    func create(projectID: String, task: String, title: String? = nil, operationID: String) async throws {
-        let run = try await api.create(projectID: projectID, task: task, title: title, operationID: operationID)
+    func create(projectID: String, task: String, title: String? = nil, client: String = "claude", operationID: String) async throws {
+        let run = try await api.create(projectID: projectID, task: task, title: title, client: client, operationID: operationID)
         if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
         select(run.id)
         if usingLegacyService { await refresh() }

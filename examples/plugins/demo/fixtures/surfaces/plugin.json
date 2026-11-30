@@ -1,0 +1,94 @@
+{
+  "schema": 2,
+  "id": "qa.surfaces",
+  "version": "1.0.0",
+  "api": "1",
+  "name": "QA surfaces",
+  "description": "QA fixture for items 6.9 to 6.13 and 7.4: result renderers and tool kinds for its own read tools, wall tiles, PiP rows, toolbar readouts, a composer attachment and slash commands, context actions, search, onboarding, open and URL handlers, and a static page to share.",
+  "runtime": { "command": ["node", "server.mjs"] },
+  "capabilities": { "ui": ["page"] },
+  "contributes": {
+    "tools": [
+      { "id": "qa.surfaces.search", "version": 1, "action": "read", "mcp_tool": "search_issues", "description": "Search the QA fixture's issues. Pretty draws the result as a table." },
+      { "id": "qa.surfaces.links", "version": 1, "action": "read", "mcp_tool": "list_links", "description": "List links about an issue. Pretty draws a link list." },
+      { "id": "qa.surfaces.facts", "version": 1, "action": "read", "mcp_tool": "issue_facts", "description": "Read one issue's fields. Pretty draws a key-value list." },
+      { "id": "qa.surfaces.revision", "version": 1, "action": "read", "mcp_tool": "issue_revision", "description": "Read an issue's last edit. Pretty draws a diff." },
+      { "id": "qa.surfaces.components", "version": 1, "action": "read", "mcp_tool": "component_tree", "description": "Read the component tree. Pretty draws a tree." },
+      { "id": "qa.surfaces.badge", "version": 1, "action": "read", "mcp_tool": "status_badge", "description": "Read the build badge. Pretty draws an image." }
+    ],
+    "pages": [
+      {
+        "id": "qa.surfaces.board",
+        "title": "QA surfaces board",
+        "kind": "declarative",
+        "sources": [
+          "qa.surfaces.figures", "qa.surfaces.open_count", "qa.surfaces.sync", "qa.surfaces.pip",
+          "qa.surfaces.onboarded", "qa.surfaces.received", "qa.surfaces.selected"
+        ]
+      },
+      { "id": "qa.surfaces.shared", "title": "QA shared notes", "kind": "declarative", "source": "pages/shared.json" }
+    ],
+    "nav.places": [
+      { "id": "qa.surfaces.board_place", "title": "QA surfaces", "mark": { "symbol": "square.grid.2x2" }, "page": "qa.surfaces.board" },
+      { "id": "qa.surfaces.shared_place", "title": "QA shared notes", "mark": { "letter": "S" }, "page": "qa.surfaces.shared" }
+    ],
+    "transcript.result_renderers": [
+      { "tool": "qa.surfaces.search", "shape": "table", "items": "issues",
+        "columns": [{ "key": "key", "label": "Issue" }, { "key": "summary", "label": "Summary" }, { "key": "status", "label": "Status" }] },
+      { "tool": "qa.surfaces.links", "shape": "link_list", "items": "links", "title": "title", "url": "url", "detail": "note" },
+      { "tool": "qa.surfaces.facts", "shape": "key_value",
+        "fields": [{ "key": "key", "label": "Issue" }, { "key": "status", "label": "Status" }, { "key": "owner", "label": "Owner" }, { "key": "opened", "label": "Opened" }] },
+      { "tool": "qa.surfaces.revision", "shape": "diff", "before": "old", "after": "new", "file": "field" },
+      { "tool": "qa.surfaces.components", "shape": "tree", "items": "components", "title": "name", "detail": "note", "children": "children" },
+      { "tool": "qa.surfaces.badge", "shape": "image", "data": "png", "title": "caption" }
+    ],
+    "transcript.tool_kinds": [
+      { "tool": "qa.surfaces.search", "kind": "search", "symbol": "magnifyingglass", "running": "Searching QA issues for", "done": "Searched QA issues for", "failed": "Couldn't search QA issues for", "subject": "query" },
+      { "tool": "qa.surfaces.links", "kind": "fetch", "symbol": "link", "running": "Listing QA links for", "done": "Listed QA links for", "failed": "Couldn't list QA links for", "subject": "issue" },
+      { "tool": "qa.surfaces.revision", "kind": "read", "running": "Reading the last edit of", "done": "Read the last edit of", "failed": "Couldn't read the last edit of", "subject": "issue" }
+    ],
+    "wall.tiles": [
+      { "id": "qa.surfaces.tile_open", "title": "QA open issues", "symbol": "ticket", "figure": "…", "detail": "Waiting for the plugin",
+        "page": "qa.surfaces.board", "source": "qa.surfaces.open_count", "opens": "qa.surfaces.board_place", "order": 1 },
+      { "id": "qa.surfaces.tile_static", "title": "QA static tile", "figure": "7", "detail": "A fixed figure, no source", "tone": "attention", "order": 2 }
+    ],
+    "pip.rows": [
+      { "id": "qa.surfaces.pip_row", "title": "QA queue", "symbol": "tray.full", "figure": "…",
+        "page": "qa.surfaces.board", "source": "qa.surfaces.pip", "opens": "qa.surfaces.board_place" }
+    ],
+    "toolbar.readouts": [
+      { "id": "qa.surfaces.readout_sync", "title": "QA sync", "symbol": "arrow.triangle.2.circlepath", "figure": "…",
+        "page": "qa.surfaces.board", "source": "qa.surfaces.sync", "opens": "qa.surfaces.board_place" },
+      { "id": "qa.surfaces.readout_static", "title": "QA build", "figure": "green", "tone": "working" }
+    ],
+    "composer.attachments": [
+      { "id": "qa.surfaces.attach_issue", "title": "QA issue", "symbol": "ticket", "detail": "Attach a QA fixture issue as text",
+        "page": "qa.surfaces.board", "command": "qa.surfaces.attach" }
+    ],
+    "composer.commands": [
+      { "id": "qa.surfaces.cmd_triage", "name": "qa-triage", "title": "Triage a QA issue", "detail": "Expands to a fixed prompt",
+        "expands": "Triage QA-101: read it, find the code it names, and propose a fix." },
+      { "id": "qa.surfaces.cmd_find", "name": "qa-find", "title": "Insert a QA issue", "detail": "Asks the plugin; type a word after it",
+        "page": "qa.surfaces.board", "command": "qa.surfaces.find" }
+    ],
+    "context.actions": [
+      { "id": "qa.surfaces.ctx_run", "title": "QA: note this run", "symbol": "flag", "on": "run", "page": "qa.surfaces.board", "command": "qa.surfaces.ctx_run", "opens": "qa.surfaces.board_place" },
+      { "id": "qa.surfaces.ctx_worker", "title": "QA: note this worker", "symbol": "person", "on": "worker", "page": "qa.surfaces.board", "command": "qa.surfaces.ctx_worker" },
+      { "id": "qa.surfaces.ctx_result", "title": "QA: note this result", "symbol": "doc.text", "on": "tool_result", "page": "qa.surfaces.board", "command": "qa.surfaces.ctx_result" },
+      { "id": "qa.surfaces.ctx_place", "title": "QA: note this place", "symbol": "mappin", "on": "place", "page": "qa.surfaces.board", "command": "qa.surfaces.ctx_place" }
+    ],
+    "search.providers": [
+      { "id": "qa.surfaces.search_issues", "title": "QA issues", "symbol": "magnifyingglass", "page": "qa.surfaces.board", "command": "qa.surfaces.search_query", "opens": "qa.surfaces.open_issue" }
+    ],
+    "onboarding.steps": [
+      { "id": "qa.surfaces.setup", "title": "Finish QA setup", "detail": "Press Finish setup on the QA surfaces page.",
+        "page": "qa.surfaces.board", "source": "qa.surfaces.onboarded", "opens": "qa.surfaces.board_place", "order": 1 }
+    ],
+    "open.handlers": [
+      { "id": "qa.surfaces.open_issue", "title": "QA issue", "place": "qa.surfaces.board_place", "page": "qa.surfaces.board", "command": "qa.surfaces.open_item" }
+    ],
+    "url.handlers": [
+      { "id": "qa.surfaces.issue_link", "name": "issue", "opens": "qa.surfaces.open_issue" }
+    ]
+  }
+}

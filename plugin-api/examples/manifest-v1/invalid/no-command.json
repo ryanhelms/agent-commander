@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "acme.jira",
+  "version": "1.2.0",
+  "name": "Jira lookups",
+  "env_allow": [
+    "JIRA_TOKEN"
+  ],
+  "contributes": {
+    "tools": [
+      {
+        "mcp_tool": "get_issue",
+        "id": "acme.jira.get_issue",
+        "version": 1,
+        "action": "read"
+      }
+    ]
+  },
+  "settings_schema": {
+    "type": "object",
+    "properties": {
+      "site": {
+        "type": "string"
+      }
+    }
+  }
+}

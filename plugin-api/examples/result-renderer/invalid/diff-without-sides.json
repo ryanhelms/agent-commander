@@ -1,0 +1,4 @@
+{
+  "tool": "acme.jira.revision",
+  "shape": "diff"
+}

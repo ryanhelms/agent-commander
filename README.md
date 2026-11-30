@@ -208,7 +208,7 @@ Grant `linear.issue.read` to a specific checkout in the service's `tool-grants.j
 }
 ```
 
-Create a Linear personal API key with **Read** permission and restrict it to the configured teams. In the Commander state directory, save the key as plain text in `linear-credentials/engineering.key`. Set the directory to mode `0700` and both the key and grant file to mode `0600`. Commander reads the key in the service on each call. Grant changes take effect at service restart. [Linear API key permissions](https://linear.app/docs/api-and-webhooks#api-keys)
+Create a Linear personal API key with **Read** permission and restrict it to the configured teams. In the Commander state directory, save the key as plain text in `linear-credentials/engineering.key`. Set the directory to mode `0700` and both the key and grant file to mode `0600`. Commander reads the key in the service on each call. A running service applies grant changes to the next coordinator; a running coordinator keeps the grants it started with. [Linear API key permissions](https://linear.app/docs/api-and-webhooks#api-keys)
 
 Ask a coordinator in that checkout to read an issue such as `ENG-123`. It can discover the tool through `commander_list_tools` and call it with ID `linear.issue.read`, version `1`, and arguments `{"issue_id":"ENG-123"}`. The response contains the issue's identifier, title, description, state, and URL. Commander checks the returned team UUID before releasing the result, and flags descriptions it truncates.
 
@@ -223,7 +223,7 @@ agentctl plugin list
 make reload SERVICE=1
 ```
 
-A coordinator in that checkout finds the tool through `commander_list_tools` and calls it with `commander_call_tool`. Grants take effect when the service restarts. `agentctl plugin revoke TOOL` withdraws a tool, and `agentctl plugin remove ID` uninstalls a plugin with its grants.
+A coordinator in that checkout finds the tool through `commander_list_tools` and calls it with `commander_call_tool`. A running service applies each grant to the next coordinator in that checkout, without a restart. `agentctl plugin revoke TOOL` withdraws a tool, and `agentctl plugin remove ID` uninstalls a plugin with its grants.
 
 Each plugin runs as its own process with a stripped environment, and never receives Commander's token or sockets. Install pins a digest of the plugin's files, and Commander refuses a plugin whose files changed until you reinstall it. The process still runs as you, so install only plugins you trust. [Writing a plugin](examples/plugins/README.md) · [Design](design/PLUGINS.md)
 

@@ -1,0 +1,1 @@
+{"hook":"acme.guard.tools","operation":"tool.call","subject":{"run_id":"r-1","worker_id":"w-1","project_path":"/work/app","tool":"acme.jira.issue_create","tool_version":1,"tool_action":"write","arguments":{"summary":"Fix login"}}}

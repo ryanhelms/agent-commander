@@ -1,4 +1,6 @@
-// Package toolregistry scopes compiled read tools and local session companions.
+// Package toolregistry scopes compiled and plugin tools and local session
+// companions. A read tool runs when a coordinator calls it; a write tool runs
+// only after the local owner approves that exact call (item 6.4).
 package toolregistry
 
 import (
@@ -21,7 +23,12 @@ import (
 
 type Action string
 
-const Read Action = "read"
+const (
+	Read Action = "read"
+	// Write marks a tool that changes something outside Commander. The
+	// service runs each call only after the local owner approves it.
+	Write Action = "write"
+)
 
 type Descriptor struct {
 	ID          string          `json:"id"`
@@ -65,6 +72,13 @@ func (t Registered) Arguments(raw json.RawMessage) (map[string]any, error) {
 		return nil, errors.New("arguments do not match the registered tool schema")
 	}
 	return args, nil
+}
+
+// Descriptor returns the tool's registration, with its action.
+func (t Registered) Descriptor() Descriptor {
+	d := t.tool.Descriptor
+	d.InputSchema = bytes.Clone(d.InputSchema)
+	return d
 }
 
 func (t Registered) Run(ctx context.Context, scope Scope, args map[string]any) (json.RawMessage, error) {
@@ -139,6 +153,30 @@ type Registry struct {
 	registered        map[string]Registered
 	companions        []Companion
 	unavailableGrants []string
+	bound             []Grant
+}
+
+// Grant is one project grant this registry bound, keyed by the project path
+// as tool-grants.json spells it.
+type Grant struct {
+	Project  string
+	Tool     string
+	Version  int
+	Settings json.RawMessage
+}
+
+// Grants lists the grants this registry bound, in project and tool order.
+// A grant of a tool version this registry lacks is not bound.
+func (r *Registry) Grants() []Grant {
+	if r == nil {
+		return nil
+	}
+	out := make([]Grant, len(r.bound))
+	for i, g := range r.bound {
+		g.Settings = bytes.Clone(g.Settings)
+		out[i] = g
+	}
+	return out
 }
 
 // UnavailableGrants lists the tool IDs granted on disk but unavailable in one
@@ -174,7 +212,7 @@ func Load(stateDir string, tools ...Tool) (*Registry, error) {
 	for _, tool := range tools {
 		descriptor := tool.Descriptor
 		if len(descriptor.ID) > 64 || !toolID.MatchString(descriptor.ID) || descriptor.Version < 1 ||
-			descriptor.Action != Read || (tool.Run == nil) == (tool.Bind == nil) || strings.TrimSpace(descriptor.Description) == "" ||
+			(descriptor.Action != Read && descriptor.Action != Write) || (tool.Run == nil) == (tool.Bind == nil) || strings.TrimSpace(descriptor.Description) == "" ||
 			len(descriptor.Description) > 1024 || len(descriptor.InputSchema) > 8192 {
 			return nil, fmt.Errorf("invalid scoped tool registration %q", descriptor.ID)
 		}
@@ -234,10 +272,17 @@ func Load(stateDir string, tools ...Tool) (*Registry, error) {
 				return nil, fmt.Errorf("grant scoped tool %q to %q: %w", id, path, err)
 			}
 			project.tools[id] = bound
+			registry.bound = append(registry.bound, Grant{Project: path, Tool: id, Version: config.Version, Settings: bytes.Clone(config.Settings)})
 		}
 		registry.projects[path] = project
 	}
 	registry.unavailableGrants = slices.Sorted(maps.Keys(unavailable))
+	slices.SortFunc(registry.bound, func(a, b Grant) int {
+		if c := strings.Compare(a.Project, b.Project); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Tool, b.Tool)
+	})
 	return registry, nil
 }
 

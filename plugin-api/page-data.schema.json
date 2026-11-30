@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-data.schema.json",
+  "title": "Page data",
+  "description": "The data a component draws: inline in a node's data, or the value of the data source the node names. Each kind reads its own fields: data_table rows, fact_column facts, tree nodes, live_list items, log_tail lines, inspector fields and text, setting_row and schema_form value, filter_chips value (option by chip ID); title, detail and tone update a page_header or callout; selection marks a row, item or node.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "rows": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "cells"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/dataId"
+          },
+          "cells": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "tone": {
+            "$ref": "common.schema.json#/$defs/tone"
+          }
+        }
+      }
+    },
+    "facts": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "tone": {
+            "$ref": "common.schema.json#/$defs/tone"
+          }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "$ref": "page-tree-node.schema.json"
+      }
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/dataId"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "time": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "An RFC 3339 time."
+          },
+          "tone": {
+            "$ref": "common.schema.json#/$defs/tone"
+          }
+        }
+      }
+    },
+    "lines": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    },
+    "fields": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      }
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 65536
+    },
+    "value": {
+      "description": "setting_row: the control's value. schema_form: the form's values. filter_chips: an object of the selected option by chip ID."
+    },
+    "selection": {
+      "$ref": "common.schema.json#/$defs/dataId"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "detail": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "tone": {
+      "$ref": "common.schema.json#/$defs/tone"
+    }
+  }
+}

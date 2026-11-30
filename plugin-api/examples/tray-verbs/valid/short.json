@@ -1,0 +1,16 @@
+{
+  "verbs": [
+    {
+      "verb": "status",
+      "case": "status",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "login",
+      "case": "login",
+      "app": true,
+      "read_only": false
+    }
+  ]
+}

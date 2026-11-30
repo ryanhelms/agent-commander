@@ -37,6 +37,12 @@ type Status struct {
 	// right now, in the launcher's own words. Empty means it can.
 	RunBlocker string `json:"run_blocker,omitempty"`
 	Changed    string `json:"changed,omitempty"`
+	// Plugin and PluginVersion name the third-party plugin that contributes
+	// the harness; both are absent for a catalog harness.
+	Plugin        string `json:"plugin,omitempty"`
+	PluginVersion string `json:"plugin_version,omitempty"`
+	// Accent is the contributed default accent, #RRGGBB.
+	Accent string `json:"accent,omitempty"`
 }
 
 type Auth struct {

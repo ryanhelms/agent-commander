@@ -1,0 +1,9 @@
+{
+  "tool": "acme.jira.search",
+  "kind": "search",
+  "symbol": "magnifyingglass",
+  "running": "Searching Jira for",
+  "done": "Searched Jira for",
+  "failed": "Couldn't search Jira for",
+  "subject": "query"
+}

@@ -1,0 +1,5 @@
+{
+  "path": "/issues/{issue}",
+  "method": "GET",
+  "auth": "plugin"
+}

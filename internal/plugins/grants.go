@@ -58,7 +58,7 @@ func writeGrants(stateDir string, file grantFile) error {
 }
 
 // Grant authorizes one installed plugin tool version for a project checkout.
-// The service reads grants at startup, so a running service needs a restart.
+// A running service binds it for the next coordinator in that checkout.
 func Grant(stateDir, toolID string, version int, project string, settings json.RawMessage) error {
 	record, tool, err := findTool(stateDir, toolID)
 	if err != nil {

@@ -1,0 +1,16 @@
+{
+  "id": "acme.jira.open_issues",
+  "title": "Open Jira issues",
+  "key": {
+    "key": "j",
+    "modifiers": [
+      "command",
+      "shift"
+    ]
+  },
+  "menu": {
+    "menu": "View",
+    "order": 1
+  },
+  "opens": "acme.jira.issues"
+}

@@ -10,7 +10,8 @@ import SwiftUI
 //
 //   AdapterUpdate            value: one staged version, as the service reports it.
 //   AdapterUpdateSnapshot    reads one `{"updates":[...]}` frame into an ordered, de-duplicated set.
-//   AdapterUpdateStream      one connection to GET /v1/catalog/notices/events on the owner socket.
+//   AdapterUpdateStream      one connection to GET /v1/catalog/notices/events on the owner socket,
+//                            over the shared transport (ServiceEventStream.swift).
 //   AdapterUpdateFeed        feature model: the one cancellable subscription, with reconnect backoff.
 //
 // ATOMIC LEVEL: Molecule and its popover content.
@@ -117,53 +118,19 @@ enum AdapterUpdateStream {
         }
     }
 
+    /// The transport is the one every snapshot feed shares (ServiceEventStream.swift). A feed
+    /// silent for a minute is treated as gone and reopened.
     private static func read(socket: String, yield: ([AdapterUpdate]) -> Void) async throws {
-        let client = Process()
-        let pipe = Pipe()
-        client.executableURL = URL(filePath: "/usr/bin/curl")
-        // No bearer credential: the owner socket is the boundary. The service heartbeats with
-        // comments; a feed silent for a minute is treated as gone and reopened.
-        client.arguments = [
-            "--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*",
-            "--connect-timeout", "3", "--speed-limit", "1", "--speed-time", "60",
-            "--unix-socket", socket, "--header", "Accept: text/event-stream",
-            "--write-out", "\ncommander-http-status: %{http_code}\n",
-            "http://localhost\(path)"
-        ]
-        client.standardOutput = pipe
-        client.standardError = FileHandle.nullDevice
-        try client.run()
-        let transfer = Transfer(client)
-        defer { transfer.end() }
-        _ = try? pipe.fileHandleForWriting.close()
-        try await withTaskCancellationHandler {
-            var reader = Reader()
-            // Its own reader, so a quiet feed never holds up another (`FileHandle.ownChunks`).
-            for await chunk in pipe.fileHandleForReading.ownChunks {
-                for byte in chunk {
-                    guard let output = try reader.consume(byte) else { continue }
-                    try Task.checkCancellation()
-                    switch output {
-                    case .unsupported: throw Failure.unsupported
-                    case .updates(let updates): yield(updates)
-                    }
-                }
-            }
+        var reader = Reader()
+        try await ServiceEventStream.read(socket: socket, path: path) { byte in
+            guard let output = try reader.consume(byte) else { return }
             try Task.checkCancellation()
-            throw Failure.disconnected
-        } onCancel: {
-            transfer.end()
+            switch output {
+            case .unsupported: throw Failure.unsupported
+            case .updates(let updates): yield(updates)
+            }
         }
-    }
-
-    private final class Transfer: @unchecked Sendable {
-        private let process: Process
-
-        init(_ process: Process) { self.process = process }
-
-        func end() {
-            if process.isRunning { process.terminate() }
-        }
+        throw Failure.disconnected
     }
 }
 
@@ -419,5 +386,15 @@ struct AdapterUpdateToolbarItem: ToolbarContent {
                 AdapterUpdateNotice(updates: feed.updates, isReconnecting: feed.link == .reconnecting)
             }
         }
+    }
+}
+
+// MARK: - The catalog notices, as the service client offers them
+
+extension ServiceClient {
+    /// One connection to the catalog notices: staged adapter updates. It runs beside the
+    /// workspace feed and every request, so it never delays a conversation.
+    nonisolated func watchAdapterUpdates() -> AsyncThrowingStream<[AdapterUpdate], Error> {
+        AdapterUpdateStream.connect(socket: socket)
     }
 }

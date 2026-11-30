@@ -6,6 +6,7 @@ import SwiftUI
 // sign-in and install sessions (design/HARNESSES.md).
 //
 //   Values         Harness              one harness, as the service reports it
+//                  Harness.Contribution the plugin a harness comes from, and the accent it asks for
 //                  HarnessAttachment    the tmux session a login or install runs in
 //                  HarnessSession       an attachment the window shows in a sheet
 //                  HarnessAlert         a harness that was signed in and no longer is
@@ -81,6 +82,17 @@ struct Harness: Identifiable, Equatable, Sendable {
         var defaultModel = ""
     }
 
+    /// The third-party plugin a harness comes from (`harnesses.entries`). Such a harness runs
+    /// through an ACP adapter in the plugin's package. The service reads no sign-in for it and
+    /// has no install or sign-in command, so its readiness is the adapter's.
+    struct Contribution: Equatable, Sendable {
+        /// The contributing plugin's ID.
+        var plugin: String
+        var version = ""
+        /// The accent the entry asks for. Nil when it names none, or names one that is not #RRGGBB.
+        var accent: HarnessAccent? = nil
+    }
+
     let id: String
     var name: String
     var vendor = ""
@@ -106,17 +118,37 @@ struct Harness: Identifiable, Equatable, Sendable {
     var runBlocker = ""
     /// What changed since the previous frame. Present only in a stream frame.
     var changed: String? = nil
+    /// The plugin that contributes it. Nil for a harness Agent Commander knows itself.
+    var contribution: Contribution? = nil
+
+    /// A third-party plugin contributes it.
+    var isContributed: Bool { contribution != nil }
 
     /// Installed, and its sign-in is gone: signed out or expired.
     var needsSignIn: Bool { installed && (auth.state == .signedOut || auth.state == .expired) }
 
-    /// A run can start with it now: signed in, and the service names nothing in the way.
-    var isReady: Bool { installed && auth.state == .signedIn && runBlocker.isEmpty }
+    /// A plugin's harness whose adapter is in place: an executable file in the plugin's package.
+    var adapterIsReady: Bool { acp.installed && acp.mode == .acp }
+
+    /// A run can start with it now, and the service names nothing in the way. A harness Agent
+    /// Commander knows itself must be signed in. A plugin's harness reports no sign-in (its
+    /// adapter handles it), so it is ready when it is installed, turned on and its adapter is in
+    /// place.
+    var isReady: Bool {
+        guard installed, runBlocker.isEmpty else { return false }
+        if isContributed { return settings.enabled && adapterIsReady }
+        return auth.state == .signedIn
+    }
 
     /// The state as the row and the inspector say it. A harness that isn't installed says so
     /// whatever its sign-in reads.
     var state: (title: String, tone: Tone, lamp: MultiplayerLamp.Kind, symbol: String) {
         guard installed else { return ("Not installed", .neutral, .off, "circle.dashed") }
+        // A plugin's harness has no sign-in to report: its state is its adapter's.
+        if isContributed, auth.state == .unknown || auth.state == .notRequired {
+            return adapterIsReady ? ("Adapter ready", .working, .on, "checkmark.circle.fill")
+                                  : ("Adapter not found", .attention, .busy, "exclamationmark.triangle.fill")
+        }
         switch auth.state {
         case .signedIn: return ("Signed in", .working, .on, "checkmark.circle.fill")
         case .signedOut: return ("Not signed in", .attention, .busy, "person.crop.circle.badge.exclamationmark")
@@ -138,6 +170,7 @@ struct Harness: Identifiable, Equatable, Sendable {
     /// What VoiceOver reads for the row.
     var spoken: String {
         var parts = [name, kindLine, state.title]
+        if let contribution { parts.append("from the plugin \(contribution.plugin)") }
         if !version.isEmpty { parts.append("version \(version)") }
         if cantRun { parts.append("can’t start runs") }
         if installed, !settings.enabled { parts.append("turned off") }
@@ -347,6 +380,7 @@ enum HarnessSnapshot {
 
         let id: String?
         let name, vendor, kind, group, website, executable, version, checked_at, changed, run_blocker: String?
+        let plugin, plugin_version, accent: String?
         let managed, verified, installed: Bool?
         let auth: Auth?
         let acp: ACP?
@@ -381,6 +415,15 @@ enum HarnessSnapshot {
             harness.checkedAt = HarnessSnapshot.date(checked_at)
             harness.runBlocker = run_blocker?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             harness.changed = changed?.isEmpty == false ? changed : nil
+            if let plugin = plugin?.trimmingCharacters(in: .whitespacesAndNewlines), !plugin.isEmpty {
+                // A plugin's text is untrusted: one plain line each, and a name that never passes
+                // as a built-in harness. An accent that is not #RRGGBB is read as none.
+                harness.contribution = Harness.Contribution(plugin: HarnessName.plainLine(plugin),
+                                                            version: HarnessName.plainLine(plugin_version),
+                                                            accent: HarnessAccent(text: accent))
+                harness.name = HarnessName.contributed(name, id: id)
+                harness.vendor = HarnessName.plainLine(vendor)
+            }
             return harness
         }
     }
@@ -426,6 +469,8 @@ enum HarnessStream {
     static let path = "/v1/harnesses/events"
     static let lineLimit = 1 << 20
     static let eventLimit = 1 << 20
+    /// The seconds of silence after which the feed is treated as gone.
+    static let silence = 60
 
     enum Failure: Error, Equatable {
         /// The service has no harness routes (404).
@@ -469,54 +514,21 @@ enum HarnessStream {
         }
     }
 
+    /// The transport is the one every feed shares (ServiceEventStream.swift). No bearer
+    /// credential: the owner socket is the boundary, and the routes refuse an Authorization
+    /// header. The service heartbeats every 10 s; a feed silent for a minute is treated as gone
+    /// and reopened.
     private static func read(socket: String, yield: ([Harness]) -> Void) async throws {
-        let client = Process()
-        let pipe = Pipe()
-        client.executableURL = URL(filePath: "/usr/bin/curl")
-        // No bearer credential: the owner socket is the boundary, and the routes refuse an
-        // Authorization header. The service heartbeats every 10 s; a feed silent for a minute is
-        // treated as gone and reopened.
-        client.arguments = [
-            "--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*",
-            "--connect-timeout", "3", "--speed-limit", "1", "--speed-time", "60",
-            "--unix-socket", socket, "--header", "Accept: text/event-stream",
-            "--write-out", "\ncommander-http-status: %{http_code}\n",
-            "http://localhost\(path)"
-        ]
-        client.standardOutput = pipe
-        client.standardError = FileHandle.nullDevice
-        try client.run()
-        let transfer = Transfer(client)
-        defer { transfer.end() }
-        _ = try? pipe.fileHandleForWriting.close()
-        try await withTaskCancellationHandler {
-            var reader = Reader()
-            // Its own reader, so a quiet feed never holds up another (`FileHandle.ownChunks`).
-            for await chunk in pipe.fileHandleForReading.ownChunks {
-                for byte in chunk {
-                    guard let output = try reader.consume(byte) else { continue }
-                    try Task.checkCancellation()
-                    switch output {
-                    case .unsupported: throw Failure.unsupported
-                    case .harnesses(let harnesses): yield(harnesses)
-                    }
-                }
-            }
+        var reader = Reader()
+        try await ServiceEventStream.read(socket: socket, path: path, silence: silence) { byte in
+            guard let output = try reader.consume(byte) else { return }
             try Task.checkCancellation()
-            throw Failure.disconnected
-        } onCancel: {
-            transfer.end()
+            switch output {
+            case .unsupported: throw Failure.unsupported
+            case .harnesses(let harnesses): yield(harnesses)
+            }
         }
-    }
-
-    private final class Transfer: @unchecked Sendable {
-        private let process: Process
-
-        init(_ process: Process) { self.process = process }
-
-        func end() {
-            if process.isRunning { process.terminate() }
-        }
+        throw Failure.disconnected
     }
 }
 
@@ -558,11 +570,28 @@ final class HarnessFeed {
     @ObservationIgnored private let api: HarnessAPI?
     /// Tells the person outside the window: a macOS notification.
     @ObservationIgnored var notify: @MainActor (HarnessAlert) -> Void = { _ in }
+    /// Gives the plugins' harnesses their names and accents wherever a run shows its harness.
+    /// The live feed publishes to the app's own directory and accent store; a fixture publishes
+    /// nowhere unless it is given a place.
+    @ObservationIgnored var publishIdentity: @MainActor ([Harness]) -> Void = { _ in }
     @ObservationIgnored private var lastCall = 0
     @ObservationIgnored private var pause: Task<Void, Never>?
     @ObservationIgnored private var lastQuietCheck = Date.distantPast
 
-    init(api: HarnessAPI) { self.api = api }
+    init(api: HarnessAPI) {
+        self.api = api
+        publishIdentity = Self.publishToApp
+    }
+
+    /// Names and colours the plugins' harnesses for the whole app (`ContributedHarnessNames`,
+    /// `HarnessAccentStore`). A harness that is no longer listed loses both.
+    static func publishToApp(_ harnesses: [Harness]) {
+        let contributed = harnesses.filter(\.isContributed)
+        ContributedHarnessNames.shared.set(contributed.map { (id: $0.id, name: $0.name) })
+        HarnessAccentStore.shared.setContributed(contributed.compactMap { harness in
+            harness.contribution?.accent.map { (id: harness.id, accent: $0) }
+        })
+    }
 
     /// A fixed list for previews and fixtures. It never connects, and its actions change the list
     /// in place.
@@ -631,7 +660,10 @@ final class HarnessFeed {
         }
         let listed = Set(next.map(\.id))
         alerts.removeAll { !listed.contains($0.harnessID) }
+        let identity = { (list: [Harness]) in list.filter(\.isContributed).map { [$0.id, $0.name, $0.contribution?.accent?.text ?? ""] } }
+        let renamed = identity(harnesses) != identity(next)
         if harnesses != next { harnesses = next }
+        if renamed { publishIdentity(next) }
     }
 
     /// Puts one harness, as a call returned it, in the list.
@@ -808,12 +840,22 @@ struct HarnessesContext {
     /// holds a run back.
     var runHarnesses: [RunSetupCapabilities.RunHarness]? {
         guard !harnesses.isEmpty else { return nil }
-        return harnesses.filter { $0.managed && $0.settings.enabled }.map {
-            RunSetupCapabilities.RunHarness(id: $0.id, name: $0.name, isReady: $0.isReady,
-                                         state: !$0.installed ? "Not installed" : $0.isReady ? "Signed in"
-                                             : $0.auth.state == .signedIn ? "Can’t start runs" : "Not signed in",
-                                         reason: $0.runBlocker.isEmpty ? nil : $0.runBlocker,
-                                         canSignIn: $0.installed && $0.login.available && $0.auth.state != .signedIn)
+        return harnesses.filter { $0.managed && $0.settings.enabled }.map { harness in
+            guard let contribution = harness.contribution else {
+                return RunSetupCapabilities.RunHarness(
+                    id: harness.id, name: harness.name, isReady: harness.isReady,
+                    state: !harness.installed ? "Not installed" : harness.isReady ? "Signed in"
+                        : harness.auth.state == .signedIn ? "Can’t start runs" : "Not signed in",
+                    reason: harness.runBlocker.isEmpty ? nil : harness.runBlocker,
+                    canSignIn: harness.installed && harness.login.available && harness.auth.state != .signedIn)
+            }
+            // A plugin's harness has no sign-in to wait for and no sign-in command to offer.
+            return RunSetupCapabilities.RunHarness(
+                id: harness.id, name: harness.name, isReady: harness.isReady,
+                state: !harness.installed ? "Not installed" : harness.isReady ? "Ready"
+                    : harness.adapterIsReady ? "Can’t start runs" : "Adapter not found",
+                reason: harness.runBlocker.isEmpty ? nil : harness.runBlocker,
+                canSignIn: false, plugin: contribution.plugin)
         }
     }
 }
@@ -920,7 +962,39 @@ enum HarnessFixture {
         ]
     }
 
+    /// Two harnesses a third-party plugin contributes, as the service reports them: no install
+    /// or sign-in command, a sign-in the service does not read, and the plugin's own accent. The
+    /// first is ready. The second asks for a navy too dark for dark chrome, and its CLI is not
+    /// on this Mac.
+    static var contributed: [Harness] {
+        var agent = Harness(id: "acme.plant.agent", name: "Plant Agent")
+        agent.vendor = "Acme Robotics"
+        agent.group = .openSource
+        agent.managed = true
+        agent.installed = true
+        agent.executable = "/opt/homebrew/bin/plant-agent"
+        agent.auth = Harness.Auth(state: .unknown, source: .none, detail: "The plugin's adapter handles sign-in; Commander does not read it.")
+        agent.acp = Harness.ACP(adapter: "plant-acp", installed: true, mode: .acp)
+        agent.models = ["plant-large", "plant-small"]
+        agent.checkedAt = now
+        agent.contribution = Harness.Contribution(plugin: "acme.plant", version: "0.4.0", accent: HarnessAccent(text: "#34D399"))
+
+        var simulator = Harness(id: "acme.plant.sim", name: "Plant Simulator")
+        simulator.vendor = "Acme Robotics"
+        simulator.group = .openSource
+        simulator.managed = true
+        simulator.auth = Harness.Auth(state: .notInstalled, source: .none)
+        simulator.acp = Harness.ACP(adapter: "plant-sim-acp", installed: true, mode: .acp)
+        simulator.website = "https://plant.example.com/simulator"
+        simulator.checkedAt = now
+        simulator.contribution = Harness.Contribution(plugin: "acme.plant", version: "0.4.0", accent: HarnessAccent(text: "#1E3A8A"))
+        return [agent, simulator]
+    }
+
     @MainActor static func feed() -> HarnessFeed { HarnessFeed(fixture: harnesses) }
+
+    /// The sample list with the plugin's two harnesses in it.
+    @MainActor static func feedWithPlugin() -> HarnessFeed { HarnessFeed(fixture: harnesses + contributed) }
 
     /// What a fixture's terminal sheet shows in place of a live session.
     static func terminal(_ harness: Harness, _ purpose: HarnessSession.Purpose) -> String {
@@ -929,5 +1003,61 @@ enum HarnessFixture {
             ? "Opening your browser to sign in…\r\n\r\nIf it didn't open, visit:\r\n  https://example.com/device\r\n\r\nPaste the code here: "
             : "Installing \(harness.name)…\r\n"
         return "$ \(command)\r\n\r\n\(body)"
+    }
+}
+
+extension HarnessFeed {
+    /// Posts each alert as a macOS notification as well. A bare `swift run` binary has no
+    /// notification centre, so there the alerts stay in the window.
+    func notifyOutsideWindow() {
+        guard let notifier = MultiplayerUserNotifier.forThisProcess() else { return }
+        notify = { alert in
+            Task {
+                await notifier.post(id: "harness-\(alert.harnessID)", title: alert.title,
+                                    body: "Sign in again in Agent Commander to keep using \(alert.name).")
+            }
+        }
+    }
+}
+
+// MARK: - The harness routes of the service client (design/HARNESSES.md)
+
+extension ServiceClient {
+    /// One connection to the harness list. It runs beside the workspace feed and every request.
+    nonisolated func watchHarnesses() -> AsyncThrowingStream<[Harness], Error> {
+        HarnessStream.connect(socket: socket)
+    }
+
+    /// Probes one harness again and returns it.
+    nonisolated func checkHarness(_ id: String) async throws -> Harness {
+        try HarnessSnapshot.decodeOne(try await harnessCall("POST", "\(Self.percentEncoded(id))/check", timeout: 30))
+    }
+
+    /// Starts the harness's own sign-in or install command in its tmux session.
+    nonisolated func startHarnessSession(_ id: String, purpose: HarnessSession.Purpose) async throws -> HarnessAttachment {
+        try HarnessSnapshot.decodeAttachment(try await harnessCall("POST", "\(Self.percentEncoded(id))/\(purpose.rawValue)", timeout: 20))
+    }
+
+    nonisolated func saveHarnessSettings(_ id: String, _ settings: Harness.Settings) async throws -> Harness {
+        struct Body: Encodable { let enabled: Bool; let default_model: String }
+        let body = try JSONEncoder().encode(Body(enabled: settings.enabled, default_model: settings.defaultModel))
+        return try HarnessSnapshot.decodeOne(try await harnessCall("PUT", "\(Self.percentEncoded(id))/settings", body: body, timeout: 10))
+    }
+
+    /// One harness request, off the request queue and cancellable. No bearer credential is sent:
+    /// the routes refuse an Authorization header.
+    private nonisolated func harnessCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int) async throws -> Data {
+        let socket = socket
+        let transfer = Transfer()
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                let data = try Self.send(socket: socket, path: "/v1/harnesses/\(rest)", body: body ?? Data("{}".utf8),
+                                         operationID: nil, timeout: timeout, transfer: transfer, method: method)
+                try Task.checkCancellation()
+                return data
+            }.value
+        } onCancel: {
+            transfer.cancel()
+        }
     }
 }

@@ -1,0 +1,33 @@
+package service
+
+// The Go half of the Needs you system plugin: its question, provider
+// permission, worker control and elicitation routes. The composition root
+// (system_plugins.go) calls this while NewWithTools builds the service; the
+// routes moved out of the service API core unchanged, with the question
+// endpoints in questions.go. The live elicitations (activeElicitation) are
+// still a field of the service struct in store.go.
+
+// registerNeedsYouRoutes adds the Needs you system plugin's routes to the
+// service mux, each with the auth class and body limit it had in the API core.
+func (s *service) registerNeedsYouRoutes(mux *routeMux) {
+	// A write tool call waits in Needs you for the owner (item 6.4).
+	s.approveWrite = s.awaitToolApproval
+	mux.handle("GET /v1/workers/{worker}/control", workerOnly(WorkerSelf), s.waitWorkerControl)
+	mux.handle("POST /v1/workers/{worker}/elicitations/await", workerOnly(WorkerSelf), s.awaitElicitation)
+	mux.handle("GET /v1/workers/{worker}/elicitations", ownerOnly, s.handleJSON(s.listElicitations))
+	mux.handle("POST /v1/workers/{worker}/elicitations/{elicitation}/reply", ownerOnly, s.handleJSONLimit(s.answerElicitation, elicitationPayloadLimit))
+	mux.handle("POST /v1/workers/{worker}/elicitations/complete", workerOnly(WorkerSelf), s.handleJSONLimit(s.completeElicitation, 1024))
+	type route struct {
+		auth routeAuth
+		op   endpoint
+	}
+	for pattern, r := range map[string]route{
+		"POST /v1/workers/{worker}/questions":                  {workerOnly(WorkerSelf), s.ask},
+		"GET /v1/workers/{worker}/questions/{qid}":             {ownerOrWorker(WorkerSelf), s.getQuestion},
+		"POST /v1/workers/{worker}/questions/{qid}/withdraw":   {workerOnly(WorkerSelf), s.withdrawQuestion},
+		"POST /v1/workers/{worker}/questions/dismiss-provider": {workerOnly(WorkerSelf), s.dismissProviderPermission},
+		"POST /v1/requests/{qid}/reply":                        {ownerOrWorker(WorkerSupervisor), s.reply},
+	} {
+		mux.handle(pattern, r.auth, s.handle(r.op))
+	}
+}

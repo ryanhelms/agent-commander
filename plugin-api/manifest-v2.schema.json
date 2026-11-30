@@ -1,0 +1,369 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/manifest-v2.schema.json",
+  "title": "plugin.json, schema 2",
+  "type": "object",
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "api",
+    "name"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 2
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/dottedId"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$",
+      "not": {
+        "pattern": "^([Dd][Aa][Tt][Aa]|[Pp][Ll][Uu][Gg][Ii][Nn]\\.[Ll][Oo][Gg])$"
+      }
+    },
+    "name": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/description"
+    },
+    "api": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$",
+      "description": "Contract major version, negotiated at initialize."
+    },
+    "runtime": {
+      "type": "object",
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 4096,
+            "pattern": "^[^\\x00]*$"
+          },
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[^\\x00]*$",
+              "not": {
+                "pattern": "^(/|\\.\\.(/|$))"
+              }
+            }
+          ],
+          "description": "A path inside the package, or a program name looked up on PATH."
+        },
+        "env_allow": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]{0,127}$",
+            "not": {
+              "pattern": "^(AGENT_COMMANDER_|COMMANDER_|SSH_AUTH_SOCK|DYLD_|LD_)|^(PATH|HOME)$"
+            }
+          },
+          "uniqueItems": true
+        }
+      },
+      "description": "Absent for a plugin with no process."
+    },
+    "requires": {
+      "type": "object",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "plugins": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "common.schema.json#/$defs/dottedId"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "network": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "pattern": "^(\\*\\.)?[A-Za-z0-9.-]+(:[0-9]{1,5})?$"
+          },
+          "uniqueItems": true
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/topicPattern"
+          },
+          "uniqueItems": true
+        },
+        "ui": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "page",
+              "panel"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "observe": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/hookOperation"
+          },
+          "uniqueItems": true,
+          "description": "Operations the plugin's hooks.operations entries may observe. An observer receives the operation's subject after it ends."
+        },
+        "veto": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/hookOperation"
+          },
+          "uniqueItems": true,
+          "description": "Operations the plugin's hooks.operations entries may block. A veto hook receives the subject before the operation and may refuse it."
+        }
+      },
+      "description": "Shown for consent at install."
+    },
+    "contributes": {
+      "type": "object",
+      "description": "Kernel points by name. Any other dotted key is a plugin-defined point, which the host validates against its owner's schema.",
+      "properties": {
+        "nav.modes": {
+          "type": "array",
+          "items": {
+            "$ref": "nav-mode.schema.json"
+          }
+        },
+        "nav.groups": {
+          "type": "array",
+          "items": {
+            "$ref": "nav-group.schema.json"
+          }
+        },
+        "nav.places": {
+          "type": "array",
+          "items": {
+            "$ref": "nav-place.schema.json"
+          }
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "$ref": "page.schema.json"
+          }
+        },
+        "themes": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "theme.schema.json"
+          }
+        },
+        "layouts": {
+          "type": "array",
+          "items": {
+            "$ref": "layout.schema.json"
+          }
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "command.schema.json"
+          }
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "route.schema.json"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "event.schema.json"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "tool.schema.json"
+          }
+        },
+        "state.sections": {
+          "type": "array",
+          "items": {
+            "$ref": "state-section.schema.json"
+          }
+        },
+        "hooks.operations": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "hook-entry.schema.json"
+          }
+        }
+      },
+      "propertyNames": {
+        "anyOf": [
+          {
+            "enum": [
+              "nav.modes",
+              "nav.groups",
+              "nav.places",
+              "pages",
+              "themes",
+              "layouts",
+              "commands",
+              "routes",
+              "events",
+              "tools",
+              "state.sections",
+              "hooks.operations"
+            ]
+          },
+          {
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+            "not": {
+              "pattern": "^(nav|state|hooks)\\."
+            }
+          }
+        ]
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      }
+    },
+    "extension_points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "schema"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/dottedId"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "schema": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "methods": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "common.schema.json#/$defs/dottedId"
+          },
+          "description": {
+            "$ref": "common.schema.json#/$defs/description"
+          }
+        }
+      },
+      "description": "Requests another plugin may send this one through the host with agentcommander/plugins/call. Each name starts with the plugin ID and a dot. A caller names this plugin in requires.plugins."
+    },
+    "settings_schema": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/objectSchema"
+        },
+        {
+          "type": "object",
+          "maxProperties": 0
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "contributes"
+        ],
+        "properties": {
+          "contributes": {
+            "required": [
+              "tools"
+            ],
+            "properties": {
+              "tools": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "runtime"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "contributes"
+        ],
+        "properties": {
+          "contributes": {
+            "required": [
+              "routes"
+            ],
+            "properties": {
+              "routes": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "runtime"
+        ]
+      }
+    }
+  ]
+}

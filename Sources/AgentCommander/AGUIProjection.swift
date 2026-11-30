@@ -29,6 +29,10 @@ struct AGUIWorkspaceReducer: Sendable {
     /// The whole state as one JSON document, built on request. For diagnostics and tests.
     var document: AGUIValue? { root?.value }
 
+    /// The state's `plugins` member: each plugin's projection section, by section name. Nil until
+    /// a plugin projects one.
+    var pluginSections: AGUIValue? { root?.member("plugins") }
+
     /// Applies one event payload. Returns nil for an event that does not carry workspace state.
     @discardableResult
     mutating func apply(frame: [UInt8]) throws -> Change? { try apply(event: AGUIValue(json: frame)) }
@@ -86,6 +90,9 @@ struct AGUIWorkspaceNode: Sendable {
         if let runs { members["runs"] = .array(runs.map(\.value)) }
         return .object(members)
     }
+
+    /// A member of the state other than `runs`, as sent.
+    func member(_ name: String) -> AGUIValue? { fields[name] }
 
     /// Applies one RFC 6902 operation object.
     mutating func apply(operation: AGUIValue) throws {

@@ -1,0 +1,127 @@
+{
+  "schema": 2,
+  "id": "acme.jira",
+  "version": "2.0.0",
+  "api": "1",
+  "name": "Jira",
+  "runtime": {
+    "command": [
+      "./acme-jira"
+    ]
+  },
+  "capabilities": {
+    "network": [
+      "*.atlassian.net"
+    ],
+    "events": [
+      "run.*"
+    ],
+    "ui": [
+      "page"
+    ]
+  },
+  "contributes": {
+    "nav.modes": [
+      {
+        "id": "acme.jira.mode",
+        "title": "Jira",
+        "symbol": "ticket"
+      }
+    ],
+    "nav.groups": [
+      {
+        "id": "acme.jira.boards",
+        "title": "Boards",
+        "mode": "plugins"
+      }
+    ],
+    "nav.places": [
+      {
+        "id": "acme.jira.issues",
+        "title": "Issues",
+        "mark": {
+          "symbol": "ticket"
+        },
+        "page": "acme.jira.issues_page"
+      }
+    ],
+    "pages": [
+      {
+        "id": "acme.jira.issues_page",
+        "title": "Issues",
+        "kind": "declarative"
+      }
+    ],
+    "themes": [
+      {
+        "id": "acme.paper",
+        "title": "Paper",
+        "file": "themes/paper.json"
+      }
+    ],
+    "layouts": [
+      {
+        "id": "acme.compact",
+        "title": "Compact rail",
+        "template": "mode-rail",
+        "density": "compact"
+      }
+    ],
+    "commands": [
+      {
+        "id": "acme.jira.open_issues",
+        "title": "Open Jira issues"
+      }
+    ],
+    "routes": [
+      {
+        "path": "/issues/{issue}",
+        "method": "GET",
+        "auth": "plugin"
+      }
+    ],
+    "events": [
+      {
+        "topic": "acme.jira.issue_changed",
+        "direction": "publish"
+      }
+    ],
+    "tools": [
+      {
+        "id": "acme.jira.get_issue",
+        "version": 1,
+        "action": "read",
+        "mcp_tool": "get_issue"
+      }
+    ],
+    "state.sections": [
+      {
+        "id": "acme.jira.filters",
+        "version": 1,
+        "scope": "project",
+        "schema": {
+          "type": "object"
+        }
+      }
+    ],
+    "teams.workspace_tools": [
+      {
+        "place": "acme.jira.issues"
+      }
+    ]
+  },
+  "requires": {
+    "plugins": {
+      "acme.auth": "^1.0"
+    }
+  },
+  "extension_points": [
+    {
+      "id": "acme.jira.issue_actions",
+      "version": 1,
+      "schema": {
+        "type": "object"
+      }
+    }
+  ]
+}

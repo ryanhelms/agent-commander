@@ -36,6 +36,57 @@ enum HarnessName {
             .folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
+
+    /// The longest name a plugin's harness is shown with.
+    static let contributedLimit = 40
+    /// The names the built-in harnesses are shown with. A plugin's harness may not pass as one.
+    private static let builtInNames: Set<String> = ["claude code", "codex", "mcp client"]
+
+    /// A plugin's own text as one plain line: control and format characters dropped, whitespace
+    /// collapsed, cut at `contributedLimit`.
+    nonisolated static func plainLine(_ raw: String?) -> String {
+        let scalars = (raw ?? "").unicodeScalars.map { scalar -> Character in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned: " "
+            default: Character(scalar)
+            }
+        }
+        let line = String(scalars).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.count > contributedLimit ? line.prefix(contributedLimit - 1).trimmingCharacters(in: .whitespaces) + "…" : line
+    }
+
+    /// The name a plugin's harness is shown with: its own, as one plain line. A name that reads as
+    /// a built-in harness says it is a plugin's, so it never passes as Claude Code or Codex. An
+    /// empty name falls back to the harness ID.
+    nonisolated static func contributed(_ raw: String?, id: String) -> String {
+        let name = plainLine(raw)
+        guard !name.isEmpty else { return plainLine(id) }
+        let folded = normalize(name)
+        if AgentClient(name) != .other(name) || builtInNames.contains(folded) { return "\(name) (plugin)" }
+        return name
+    }
+}
+
+/// The names of the harnesses plugins contribute, by harness ID. A run names its harness by ID
+/// (`AgentClient.other`), and this gives the ID its name wherever the client is shown. The
+/// harness feed is the only writer; reads come from any thread.
+final class ContributedHarnessNames: @unchecked Sendable {
+    static let shared = ContributedHarnessNames()
+
+    private let lock = NSLock()
+    private var names: [String: String] = [:]
+
+    /// Replaces the names. Each is stored as `HarnessName.contributed` shows it.
+    func set(_ list: [(id: String, name: String)]) {
+        let next = Dictionary(list.map { (HarnessName.normalize($0.id), HarnessName.contributed($0.name, id: $0.id)) },
+                              uniquingKeysWith: { first, _ in first })
+        lock.withLock { names = next }
+    }
+
+    func name(for id: String) -> String? {
+        let key = HarnessName.normalize(id)
+        return lock.withLock { names[key] }
+    }
 }
 
 extension AgentClient {
@@ -70,6 +121,16 @@ extension AgentClient {
 struct HarnessAccent: Hashable, Sendable {
     let hex: UInt32
     init(_ hex: UInt32) { self.hex = hex & 0xFFFFFF }
+
+    /// Reads "#RRGGBB", the only form a harness contribution may use. Anything else is nil.
+    init?(text: String?) {
+        guard let text, text.utf8.count == 7, text.hasPrefix("#"), text.dropFirst().allSatisfy(\.isHexDigit),
+              let hex = UInt32(text.dropFirst(), radix: 16) else { return nil }
+        self.init(hex)
+    }
+
+    /// "#RRGGBB".
+    var text: String { String(format: "#%06X", hex) }
 
     var color: Color { Color(hex: hex) }
     /// Keep the outline visible even with a dark custom accent.
@@ -190,13 +251,16 @@ final class HarnessAccentStore {
     /// Allocated defaults for custom harnesses, persisted so they are stable across relaunch.
     static let assignedPrefix = "AgentCommander.harnessAccent.assigned."
 
-    private static let builtins: [String: UInt32] = [
+    nonisolated private static let builtins: [String: UInt32] = [
         "claude": HarnessAccentTokens.claude, "codex": HarnessAccentTokens.codex, "mcp": HarnessAccentTokens.mcp,
     ]
 
     private let defaults: UserDefaults
     private(set) var overrides: [String: UInt32] = [:]
     private(set) var assigned: [String: UInt32] = [:]
+    /// The default accents plugins' harnesses asked for and were given, by harness key. Kept in
+    /// memory only: the harness list brings them again, and a removed plugin's accent goes with it.
+    private(set) var contributed: [String: UInt32] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -219,7 +283,7 @@ final class HarnessAccentStore {
 
     func defaultAccent(for client: AgentClient) -> HarnessAccent {
         let key = client.harnessKey
-        if let hex = Self.builtins[key] ?? assigned[key] { return HarnessAccent(hex) }
+        if let hex = Self.builtins[key] ?? contributed[key] ?? assigned[key] { return HarnessAccent(hex) }
         // Not registered yet: same value register(_:) will store.
         return HarnessAccent(Self.pick(seed: Self.fnv1a(key), avoiding: reserved(excluding: key)))
     }
@@ -251,7 +315,7 @@ final class HarnessAccentStore {
     /// Gives a custom harness its stable default. No-op for built-ins and known harnesses.
     func register(_ client: AgentClient) {
         let key = client.harnessKey
-        guard Self.builtins[key] == nil, assigned[key] == nil else { return }
+        guard Self.builtins[key] == nil, contributed[key] == nil, assigned[key] == nil else { return }
         let hex = Self.pick(seed: Self.fnv1a(key), avoiding: reserved(excluding: key))
         assigned[key] = hex
         defaults.set(Self.string(hex), forKey: Self.assignedPrefix + key)
@@ -274,18 +338,67 @@ final class HarnessAccentStore {
         defaults.set(Self.string(hex), forKey: Self.overridePrefix + key)
     }
 
+    // Contributed accents
+
+    /// What became of the accent a plugin's harness asked for.
+    enum ContributedStanding: Equatable, Sendable {
+        /// Used as it was asked for.
+        case asIs
+        /// Lightened until its outline holds 3:1 on dark chrome.
+        case lightened
+        /// Too close to a built-in harness's colour, the attention colour or another plugin's
+        /// harness. The harness keeps the colour Agent Commander allocates.
+        case replaced
+    }
+
+    /// The accent a plugin's harness may have, and what was done to the one it asked for. The
+    /// accent is untrusted: a dark one is lifted to the luminance floor (`HarnessAccent.display`),
+    /// and one within `minSeparation` of a colour in `taken` is refused, so a plugin's harness
+    /// never wears Claude's or Codex's colour or the attention amber.
+    nonisolated static func vet(_ asked: HarnessAccent, taken: [UInt32]) -> (accent: HarnessAccent?, standing: ContributedStanding) {
+        let shown = asked.display
+        guard gap(shown.hex, taken) >= HarnessAccentTokens.minSeparation else { return (nil, .replaced) }
+        return (shown, shown == asked ? .asIs : .lightened)
+    }
+
+    /// The colours no plugin's harness may take: the built-in harnesses' and the attention colour.
+    nonisolated static var protectedAccents: [UInt32] { [HarnessAccentTokens.attentionReference] + builtins.values.sorted() }
+
+    /// What each asked accent comes to, by harness ID, in ID order so the answer does not depend
+    /// on the list's order: the first harness keeps a colour two ask for.
+    nonisolated static func vetAll(_ asked: [(id: String, accent: HarnessAccent)]) -> [String: (accent: HarnessAccent?, standing: ContributedStanding)] {
+        var taken = protectedAccents
+        var out: [String: (accent: HarnessAccent?, standing: ContributedStanding)] = [:]
+        for entry in asked.sorted(by: { $0.id < $1.id }) where out[entry.id] == nil {
+            let result = vet(entry.accent, taken: taken)
+            if let accent = result.accent { taken.append(accent.hex) }
+            out[entry.id] = result
+        }
+        return out
+    }
+
+    /// Replaces the accents plugins' harnesses contribute. A person's own choice for a harness
+    /// (`setOverride`) still comes first.
+    func setContributed(_ asked: [(id: String, accent: HarnessAccent)]) {
+        var next: [String: UInt32] = [:]
+        for (id, result) in Self.vetAll(asked) {
+            if let accent = result.accent { next[AgentClient.other(id).harnessKey] = accent.hex }
+        }
+        if next != contributed { contributed = next }
+    }
+
     // Allocation
 
     /// Every colour another harness shows or could return to, plus attention amber.
     private func reserved(excluding key: String) -> [UInt32] {
         var out = [HarnessAccentTokens.attentionReference]
-        for source in [Self.builtins, assigned, overrides] {
+        for source in [Self.builtins, assigned, overrides, contributed] {
             for (other, hex) in source where other != key { out.append(hex) }
         }
         return out
     }
 
-    private static func gap(_ hex: UInt32, _ others: [UInt32]) -> Double {
+    private nonisolated static func gap(_ hex: UInt32, _ others: [UInt32]) -> Double {
         let point = OKLab(hex: hex)
         return others.map { point.distance(to: OKLab(hex: $0)) }.min() ?? .infinity
     }

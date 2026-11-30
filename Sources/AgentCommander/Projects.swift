@@ -183,3 +183,20 @@ enum ProjectFolderPicker {
         return path
     }
 }
+
+// MARK: - The project routes of the service client. Owner socket only.
+
+extension ServiceClient {
+    /// The recorded projects. A service without the route refuses with its HTTP status, which the
+    /// caller reads as "no catalog". Read beside the client's other requests.
+    nonisolated func projects() async throws -> [Project] {
+        try Project.list(json: await read("/v1/projects", timeout: 6, reportsStatus: true))
+    }
+
+    /// Records a folder as a project, or returns the project already recorded for it.
+    func openProject(path: String) throws -> Project {
+        let body = try JSONEncoder().encode(["path": path])
+        let data = try Self.send(socket: socket, path: "/v1/projects", body: body, operationID: nil, reportsStatus: true)
+        return try JSONDecoder().decode(Project.self, from: data)
+    }
+}

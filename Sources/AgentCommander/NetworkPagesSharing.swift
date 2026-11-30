@@ -212,6 +212,11 @@ struct NetworkDirectoryPage: View {
                         Button("Watch") { watch(row.entry, row.server) }.buttonStyle(MultiplayerTrayButtonStyle())
                             .help("Read the worker’s live output and send it a suggestion")
                     }
+                    if row.entry.canWatch, let open = actions.pluginPages {
+                        Button("Plugin pages") { open(row.entry, row.server) }.buttonStyle(MultiplayerTrayButtonStyle())
+                            .help("See the plugin pages \(row.entry.owner.isEmpty ? "the owner" : row.entry.owner.multiplayerDisplay) shares. Listing them uses your Watch grant once.")
+                            .accessibilityIdentifier("network-directory-plugin-pages")
+                    }
                 }
             }
         } else {

@@ -472,7 +472,7 @@ private final class RecordingSocket: @unchecked Sendable {
         let failed = [CommanderHostEntry(id: CommanderHostEntry.localID, destination: nil, name: "This Mac", kind: "Local service",
                                          typeLabel: "Local service", symbol: "desktopcomputer", state: .connected, isInUse: true),
                       host("acx-headless", .failed, detail: "The host's API 2 is newer than this app's API 1. Update Agent Commander.")]
-        for id in ThemeID.allCases {
+        for id in ThemeID.builtIn {
             let theme = Theme.named(id)
             try await ThemeRenderTests.write(CommanderHostsPage(hosts: CommanderHostsContext(entries: connected)),
                                              "commander-hosts-connected", theme: theme, to: folder)

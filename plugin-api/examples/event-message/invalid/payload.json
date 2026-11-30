@@ -1,0 +1,6 @@
+{
+  "topic": "workspace.changed",
+  "payload": {
+    "run": "run-1"
+  }
+}

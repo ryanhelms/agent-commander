@@ -1,0 +1,4 @@
+{
+  "topic": "acme.jira.issue_changed",
+  "direction": "publish"
+}

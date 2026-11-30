@@ -1,0 +1,4 @@
+{
+  "path": "/issues/{issue}",
+  "method": "GET"
+}

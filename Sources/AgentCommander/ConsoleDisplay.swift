@@ -343,6 +343,8 @@ struct PrettyConsoleView: View {
     var background: [BackgroundJob] = []
     /// How far each streamed reply has shown, shared by every surface (`PrettyRevealStore`).
     var reveals: PrettyRevealStore = .shared
+    /// The contribution registry, for the kinds and sentences plugins give their own tools.
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
 
     private struct ScrollIdentity: Hashable {
         let console: String
@@ -375,6 +377,7 @@ struct PrettyConsoleView: View {
         let messages = sessionMessages
         facts.sessionMessage = { mark in messages?.detail(worker: worker, mark: mark) }
         facts.hidesSecrets = store?.hidesSecrets ?? false
+        facts.toolKinds = ToolKindCatalog(registry: contributions?.registry)
         // The older runner sends no console event for a thought: its record is placed by sequence.
         let lookup: (String) -> ToolDetailSummary? = { key in store?.summary(worker: worker, key: key) }
         let records = Array(summaries.values)

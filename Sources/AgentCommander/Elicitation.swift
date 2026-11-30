@@ -1528,3 +1528,32 @@ struct ElicitationPresentation: ViewModifier {
         }
     }
 }
+
+// MARK: - The elicitation routes of the service client
+
+extension ServiceClient {
+    /// The structured requests the worker's agent has put to its owner. Not queued behind this
+    /// client's other requests, and cancellable.
+    nonisolated func elicitations(_ workerID: String) async throws -> [Elicitation] {
+        try Elicitation.list(json: await read(Self.elicitationsPath(workerID), timeout: 6))
+    }
+
+    /// Sends the owner's decision on one request. `body` is the whole JSON request from
+    /// `ElicitationReply.body`. A refusal carries its status, so a 404 or 409 reads as withdrawn.
+    /// Off the request queue and off the main actor; it is not cancelled with the panel.
+    nonisolated func replyToElicitation(_ workerID: String, id: String, body: Data) async throws {
+        let socket = socket
+        let path = Self.elicitationReplyPath(workerID, id: id)
+        _ = try await Task.detached(priority: .userInitiated) {
+            try Self.send(socket: socket, path: path, body: body, operationID: nil, reportsStatus: true)
+        }.value
+    }
+
+    nonisolated static func elicitationsPath(_ workerID: String) -> String {
+        "/v1/workers/\(percentEncoded(workerID))/elicitations"
+    }
+
+    nonisolated static func elicitationReplyPath(_ workerID: String, id: String) -> String {
+        "/v1/workers/\(percentEncoded(workerID))/elicitations/\(percentEncoded(id))/reply"
+    }
+}

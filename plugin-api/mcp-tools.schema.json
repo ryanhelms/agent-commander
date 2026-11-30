@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/mcp-tools.schema.json",
+  "title": "mcpbridge tool list",
+  "description": "Every MCP tool Commander registers for a managed session (internal/mcpbridge).",
+  "type": "object",
+  "required": [
+    "tools"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "case",
+          "roles"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^commander_[a-z_]+$"
+          },
+          "case": {
+            "type": "string",
+            "pattern": "^[a-z][A-Za-z]*$",
+            "description": "The generated enum case."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "coordinator",
+                "worker"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        }
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  }
+}

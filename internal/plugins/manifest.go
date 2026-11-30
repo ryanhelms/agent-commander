@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"agentcommander/internal/toolregistry"
+	pluginapi "agentcommander/plugin-api"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -40,7 +41,7 @@ var (
 	reservedEnvs = []string{"AGENT_COMMANDER_", "COMMANDER_", "SSH_AUTH_SOCK", "DYLD_", "LD_"}
 )
 
-// Manifest is plugin.json.
+// Manifest is a schema 1 plugin.json. The host reads it as schema 2.
 type Manifest struct {
 	Schema         int             `json:"schema"`
 	ID             string          `json:"id"`
@@ -68,32 +69,33 @@ type ToolContribution struct {
 }
 
 // ReadManifest reads and validates dir/plugin.json.
-func ReadManifest(dir string) (Manifest, error) {
+func ReadManifest(dir string) (pluginapi.ManifestV2, error) {
+	var none pluginapi.ManifestV2
 	path := filepath.Join(dir, ManifestName)
 	info, err := os.Lstat(path)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("read %s: %w", ManifestName, err)
+		return none, fmt.Errorf("read %s: %w", ManifestName, err)
 	}
 	if !info.Mode().IsRegular() {
-		return Manifest{}, fmt.Errorf("%s must be a regular file", ManifestName)
+		return none, fmt.Errorf("%s must be a regular file", ManifestName)
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return Manifest{}, err
+		return none, err
 	}
 	defer file.Close()
 	raw, err := io.ReadAll(io.LimitReader(file, maxManifestBytes+1))
 	if err != nil {
-		return Manifest{}, err
+		return none, err
 	}
 	if len(raw) > maxManifestBytes {
-		return Manifest{}, fmt.Errorf("%s exceeds 64 KiB", ManifestName)
+		return none, fmt.Errorf("%s exceeds 64 KiB", ManifestName)
 	}
 	return ParseManifest(raw)
 }
 
-// ParseManifest decodes a manifest strictly and validates it.
-func ParseManifest(raw []byte) (Manifest, error) {
+// parseSchema1 decodes a schema 1 manifest strictly and validates it.
+func parseSchema1(raw []byte) (Manifest, error) {
 	var m Manifest
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -109,7 +111,7 @@ func ParseManifest(raw []byte) (Manifest, error) {
 // Validate checks everything that can be checked without running the plugin.
 func (m Manifest) Validate() error {
 	if m.Schema != 1 {
-		return errors.New("plugin manifest schema must be 1")
+		return errors.New("plugin manifest schema must be 1 or 2")
 	}
 	if len(m.ID) > 64 || !pluginID.MatchString(m.ID) {
 		return fmt.Errorf("plugin id %q must be dotted lowercase, such as acme.jira", m.ID)

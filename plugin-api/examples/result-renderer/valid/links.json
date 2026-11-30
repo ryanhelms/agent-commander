@@ -1,0 +1,8 @@
+{
+  "tool": "acme.jira.links",
+  "shape": "link_list",
+  "items": "links",
+  "title": "title",
+  "url": "url",
+  "detail": "note"
+}

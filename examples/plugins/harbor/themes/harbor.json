@@ -1,0 +1,199 @@
+{
+  "name": "Harbor",
+  "source": "Example theme for the plugin guide. A deep navy, opaque theme with a teal accent. Every ink meets 4.5:1 on the fills it is drawn on.",
+  "color": {
+    "window": "#0A1520",
+    "panel": "#11202D",
+    "well": "#07111A",
+    "hair": "#1F3446",
+    "border": "#365269",
+    "foreground": "#EEF4F8",
+    "secondary": "#A9BDCC",
+    "focus": "#7FD6E8",
+    "working": "#9CDDB2",
+    "attention": "#F2C46D",
+    "failure": "#F49E92",
+    "selection": "#1A3850",
+    "onAccent": "#05202A",
+    "live": "#E8957A"
+  },
+  "contrast": {
+    "strongSecondary": "#DCE7EF",
+    "strongBorder": "#90AAC0"
+  },
+  "material": {
+    "window": "opaque",
+    "windowFill": "window",
+    "canvasFill": "window",
+    "opaqueCanvasFill": "window"
+  },
+  "surface": {
+    "panelFill": "panel",
+    "panelEdge": "hair",
+    "panelShadow": {
+      "opacity": 0.18,
+      "radius": 4,
+      "y": 2
+    },
+    "markFill": "well",
+    "markEdge": "border",
+    "fieldFill": "well",
+    "fieldEdge": "border",
+    "controlFill": "#173044",
+    "controlEdge": "border",
+    "controlInk": "foreground",
+    "primaryFill": "focus",
+    "primaryEdge": "focus",
+    "chipFill": "well",
+    "tagFill": "well",
+    "tagEdge": "border",
+    "selectedFill": "selection",
+    "selectedEdge": "focus@0.6",
+    "unselectedFill": "well",
+    "unselectedEdge": "hair",
+    "footerFill": "well",
+    "headerFill": "well",
+    "softInk": "#D2DFE8",
+    "quietInk": "#8EA3B4",
+    "attentionFill": "attention@0.12",
+    "attentionEdge": "attention@0.45",
+    "highlightFill": "attention",
+    "highlightInk": "onAccent",
+    "hitFill": "foreground@0.06",
+    "hitMarker": "focus",
+    "switchTint": "focus"
+  },
+  "style": {
+    "buttonShape": "rectangle",
+    "statusMark": "dot",
+    "switchShape": "native"
+  },
+  "radius": {
+    "tile": 6,
+    "control": 5,
+    "chip": 3
+  },
+  "line": {
+    "hairline": 1,
+    "selectedMarker": 2,
+    "focusedField": 1.5
+  },
+  "type": {
+    "title": {
+      "face": "system",
+      "size": 14,
+      "weight": "semibold"
+    },
+    "name": {
+      "face": "system",
+      "size": 13,
+      "weight": "medium"
+    },
+    "body": {
+      "face": "system",
+      "size": 13,
+      "weight": "regular"
+    },
+    "sub": {
+      "face": "system",
+      "size": 11,
+      "weight": "regular"
+    },
+    "heading": {
+      "face": "system",
+      "size": 11,
+      "weight": "semibold",
+      "tracking": 0.4,
+      "case": "upper"
+    },
+    "state": {
+      "face": "mono",
+      "size": 10.5,
+      "weight": "semibold"
+    },
+    "data": {
+      "face": "mono",
+      "size": 11,
+      "weight": "medium"
+    },
+    "mono": {
+      "face": "mono",
+      "size": 11,
+      "weight": "regular"
+    },
+    "label": {
+      "face": "system",
+      "size": 10,
+      "weight": "semibold",
+      "tracking": 0.3,
+      "case": "upper"
+    },
+    "fingerprint": {
+      "face": "mono",
+      "size": 10.5,
+      "weight": "regular"
+    },
+    "figure": {
+      "face": "mono",
+      "size": 14,
+      "weight": "semibold"
+    }
+  },
+  "pageType": {
+    "pageTitle": {
+      "face": "system",
+      "size": 20,
+      "weight": "semibold"
+    },
+    "detailTitle": "title",
+    "sectionTitle": "title",
+    "groupTitle": "title",
+    "control": {
+      "face": "system",
+      "size": 12,
+      "weight": "medium"
+    },
+    "meta": "sub"
+  },
+  "space": {
+    "sectionInset": 12,
+    "bandTop": 8,
+    "bandBottom": 10,
+    "sectionGap": 16,
+    "controlHeight": 24,
+    "controlHeightLarge": 28,
+    "fieldHeight": 28,
+    "rowIcon": 26,
+    "tabHeight": 32,
+    "chipHeightMin": 16,
+    "chipHeightMax": 18,
+    "pageInset": 20,
+    "rowHeight": 32
+  },
+  "wall": {
+    "headingType": "heading",
+    "headingInk": "secondary",
+    "countType": {
+      "face": "mono",
+      "size": 11,
+      "weight": "semibold"
+    },
+    "countInk": "foreground",
+    "countFill": "well",
+    "countEdge": "hair",
+    "countRadius": 3,
+    "groupTitleType": "title",
+    "groupNoteType": "sub",
+    "groupFill": "panel",
+    "groupEdge": "hair",
+    "groupRadius": 6
+  },
+  "motion": {
+    "fast": 0.1,
+    "standard": 0.18,
+    "slow": 0.25,
+    "pulse": 1.4,
+    "travel": 4,
+    "curve": "easeOut"
+  }
+}

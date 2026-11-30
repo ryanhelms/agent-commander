@@ -1,0 +1,13 @@
+{
+  "kind": "page_header",
+  "kicker": "MQTT",
+  "title": "Broker",
+  "subtitle": "Connected to the local broker",
+  "actions": [
+    {
+      "label": "Refresh",
+      "command": "acme.mqtt.refresh",
+      "symbol": "arrow.clockwise"
+    }
+  ]
+}

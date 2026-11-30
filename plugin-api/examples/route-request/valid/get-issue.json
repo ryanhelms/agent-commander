@@ -1,0 +1,12 @@
+{
+  "method": "GET",
+  "path": "/issues/{issue}",
+  "params": {
+    "issue": "ACME-12"
+  },
+  "query": {
+    "fields": [
+      "summary"
+    ]
+  }
+}

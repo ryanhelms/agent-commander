@@ -76,6 +76,12 @@ type input struct {
 	TestCommand   []string              `json:"testCommand"`
 	Item          json.RawMessage       `json:"item"`
 	Destination   string                `json:"destination"`
+	Plugin        string                `json:"plugin"`
+	Page          string                `json:"page"`
+	Command       string                `json:"command"`
+	// Plugins is a workspace's whole recommendation list, for
+	// workspace-plugins-set. Absent is refused; an empty list clears it.
+	Plugins *[]control.WorkspacePlugin `json:"plugins,omitempty"`
 }
 type trayGrant struct {
 	ID           string    `json:"id"`
@@ -770,7 +776,9 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 		return a.namedTeamRelay(ctx, s, verb, in)
 	case "workspace-combined":
 		return a.combinedWorkspace(ctx, s, in)
-	case "watch", "handover", "handback", "handovers", "review-post", "fanout":
+	case "workspace-plugins", "workspace-plugins-set":
+		return a.workspacePlugins(ctx, s, verb, in)
+	case "watch", "handover", "handback", "handovers", "review-post", "fanout", "plugin-pages", "plugin-page", "plugin-command":
 		return a.liveVerb(ctx, s, verb, in)
 	case "send":
 		result, err := a.requesterVerb(ctx, s, verb, in)

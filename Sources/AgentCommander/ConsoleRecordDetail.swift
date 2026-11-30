@@ -655,9 +655,20 @@ struct RecordDetailHost: ViewModifier {
 
     @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
     @Environment(\.consoleRecordAccess) private var access
+    /// The contribution registry and its host, for the actions a plugin offers on its own tool's
+    /// result. Pretty only: the Terminal transcript's menu is unchanged.
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+    @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
     @State private var localOpen = false
     @State private var hovered = false
     @FocusState private var actionsFocused: Bool
+
+    /// The plugin tool this entry called, when it is a `commander_call_tool` call drawn by Pretty.
+    private var extensionSubject: ContributedAction.Subject? {
+        guard case .pretty = face, let call = CommanderCall(entry: entry), call.tool == .callTool,
+              let tool = call.argument("id") else { return nil }
+        return .toolResult(worker: consoleID, tool: tool)
+    }
 
     let consoleID: String
     let entry: TranscriptEntry
@@ -710,6 +721,9 @@ struct RecordDetailHost: ViewModifier {
         .contextMenu {
             Button("Copy Text") { copy(entry.plainText) }
             Button(isOpen ? "Hide Fields" : "Show All Fields") { setOpen(!isOpen) }
+            if let subject = extensionSubject {
+                ContributedActionItems(subject: subject, registry: contributions?.registry, host: contributionHost, divides: true)
+            }
         }
         .popover(isPresented: Binding(get: { !inline && localOpen }, set: { localOpen = $0 }), arrowEdge: .trailing) {
             RecordFieldsPanel(detail: detail, layout: .popover, copy: copy, close: { localOpen = false })

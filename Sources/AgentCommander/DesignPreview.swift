@@ -110,20 +110,38 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     // The Harnesses mode, in sidebar B (HarnessesPage.swift), from HarnessFixture.
     case harnesses = "harnesses"
     case harnessesAvailable = "harnesses-available"
+    // A third-party plugin's harness in the list, with its own name and accent.
+    case harnessesPlugin = "harnesses-plugin"
 
     // The Plugins mode, in sidebar B (PluginsPage.swift, MQTTPanel.swift), from PluginFixture and MQTTFixture.
     case plugins = "plugins"
     case pluginsProblem = "plugins-problem"
     case pluginsGrant = "plugins-grant"
+    // Install from a GitHub release (PluginInstallViews.swift), from PluginReleaseFixture: the
+    // install field with two staged releases, and the consent sheet over it. Provisional.
+    case pluginsInstall = "plugins-install"
+    case pluginsConsent = "plugins-consent"
+    // The plugin index and the update notices (item 6.3). Provisional.
+    case pluginsBrowse = "plugins-browse"
+    case pluginsUpdates = "plugins-updates"
     case pluginsMQTT = "plugins-mqtt"
     case pluginsMQTTOffline = "plugins-mqtt-offline"
+    // A third-party plugin's declarative page (PluginPageViews.swift), from PluginPageFixture: one
+    // node of every kind of the page vocabulary.
+    case pluginsPage = "plugins-page"
+    case pluginsPageStale = "plugins-page-stale"
+    // The same place opened while the service is down: the row reads "Offline" and the page says so.
+    case pluginsPageOffline = "plugins-page-offline"
 
     /// The Plugins place a scenario opens on.
     var pluginPlace: String? {
         switch self {
-        case .plugins, .pluginsGrant: PluginPlace.installed
+        case .plugins, .pluginsGrant, .pluginsInstall, .pluginsConsent: PluginPlace.installed
         case .pluginsProblem: PluginPlace.problems
+        case .pluginsBrowse: PluginPlace.browse
+        case .pluginsUpdates: PluginPlace.updates
         case .pluginsMQTT, .pluginsMQTTOffline: PluginPlace.mqtt
+        case .pluginsPage, .pluginsPageStale, .pluginsPageOffline: PluginPageFixture.place
         default: nil
         }
     }
@@ -131,7 +149,7 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     /// The Harnesses place a scenario opens on.
     var harnessPlace: String? {
         switch self {
-        case .harnesses: HarnessPlace.installed
+        case .harnesses, .harnessesPlugin: HarnessPlace.installed
         case .harnessesAvailable: HarnessPlace.available
         default: nil
         }
@@ -330,6 +348,21 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .harnessesAvailable:
             Info(title: "Harnesses · Available", group: "Main window redesign", crumbs: ["Harnesses", "Available"], active: "Available",
                  summary: "Harnesses that aren’t installed yet, each with its own install command.")
+        case .harnessesPlugin:
+            Info(title: "Harnesses · From a plugin", group: "Main window redesign", crumbs: ["Harnesses", "Installed"], active: "Installed",
+                 summary: "A harness a third-party plugin contributes, with its own name and accent.")
+        case .pluginsInstall:
+            Info(title: "Plugins · Install from GitHub", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
+                 summary: "The install field, two releases waiting for consent, and a plugin’s source with the way back. Provisional.")
+        case .pluginsBrowse:
+            Info(title: "Plugins · Browse", group: "Main window redesign", crumbs: ["Plugins", "Browse"], active: "Browse",
+                 summary: "The plugin index the person pointed at, read on a press. Each entry stages a release for the consent sheet. Provisional.")
+        case .pluginsUpdates:
+            Info(title: "Plugins · Updates", group: "Main window redesign", crumbs: ["Plugins", "Updates"], active: "Updates",
+                 summary: "The update notices that wait, what the last check found, and the way back to a previous version. Provisional.")
+        case .pluginsConsent:
+            Info(title: "Plugins · Consent", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
+                 summary: "The consent sheet: source, publisher key and every capability an update asks for. Provisional.")
         case .plugins:
             Info(title: "Plugins · Installed", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
                  summary: "The installed tool plugins, with the chosen one’s tools, grants per project and log.")
@@ -345,6 +378,15 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .pluginsMQTTOffline:
             Info(title: "Plugins · MQTT offline", group: "Main window redesign", crumbs: ["Plugins", "Panels", "MQTT"], active: "MQTT",
                  summary: "The MQTT Bridge panel while the bridge doesn’t answer.")
+        case .pluginsPage:
+            Info(title: "Plugins · Declarative page", group: "Main window redesign", crumbs: ["Plugins", "Plant Monitor", "Line 1"], active: "Line 1",
+                 summary: "A third-party plugin’s page drawn by the host: every kind of the page vocabulary.")
+        case .pluginsPageStale:
+            Info(title: "Plugins · Declarative page, stale", group: "Main window redesign", crumbs: ["Plugins", "Plant Monitor", "Line 1"], active: "Line 1",
+                 summary: "The same page after the service stopped answering and a press was refused.")
+        case .pluginsPageOffline:
+            Info(title: "Plugins · Declarative page, offline", group: "Main window redesign", crumbs: ["Plugins", "Plant Monitor", "Line 1"], active: "Line 1",
+                 summary: "A third-party place opened while the service is down: the row reads Offline and the page says why.")
         }
     }
 
@@ -760,7 +802,7 @@ struct PreviewGalleryControl: View {
                 }
                 Divider()
                 Picker("Theme", selection: themeID) {
-                    ForEach(ThemeID.allCases) { id in Text(Theme.named(id).name).tag(id) }
+                    ForEach(ThemeID.builtIn) { id in Text(Theme.named(id).name).tag(id) }
                 }
                 .pickerStyle(.inline)
                 if store.scenario.isCockpit {
@@ -789,7 +831,7 @@ struct PreviewGalleryControl: View {
                 .accessibilityIdentifier("preview-gallery-next")
                 .id("preview-gallery-next")
             Button {
-                let all = ThemeID.allCases
+                let all = ThemeID.builtIn
                 let index = all.firstIndex(of: themeID.wrappedValue) ?? 0
                 themeID.wrappedValue = all[(index + 1) % all.count]
             } label: { Image(systemName: "circle.lefthalf.filled") }
@@ -898,8 +940,8 @@ struct PreviewCanvas: View {
              .shellA, .shellB, .shellC, .needsYou, .needsYouReview, .networkServers, .networkDirectory, .networkApprovals, .networkHandoffs,
              .networkThreads, .networkAudit, .networkFanout, .networkShared, .people,
              .teamsWorkspace, .teamsBoard, .teamsGroups, .teamsHosts, .teamsKnowledge, .teamsDirectory, .teamsAdmin,
-             .harnesses, .harnessesAvailable,
-             .plugins, .pluginsProblem, .pluginsGrant, .pluginsMQTT, .pluginsMQTTOffline:
+             .harnesses, .harnessesAvailable, .harnessesPlugin,
+             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsBrowse, .pluginsUpdates, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline:
             // Drawn by CockpitScreen or ShellPreviewPage in DesignPreviewPage.
             EmptyView()
         }

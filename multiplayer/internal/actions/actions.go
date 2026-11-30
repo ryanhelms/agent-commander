@@ -3,6 +3,7 @@ package actions
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	points "agentcommander.network/pilot/internal/registry"
 	"agentcommander.network/pilot/internal/sharing"
 )
 
@@ -71,8 +73,12 @@ type Config struct {
 	ReadDesktopBuild func(context.Context, string) (DesktopBuild, error)
 	// WorkspaceMilestone observes newly persisted recipient milestones.
 	WorkspaceMilestone func(child, stage string, deliveredAt, at time.Time)
-	testGitHub         string
-	testPushURL        string
+	// Controlled reports whether the owner has handed control of the
+	// resource to the peer and the hand-over has not ended. A press on a
+	// plugin page needs it.
+	Controlled  func(peer, resource string) bool
+	testGitHub  string
+	testPushURL string
 }
 
 var (
@@ -133,25 +139,49 @@ func FailureReason(err error) string {
 	return ""
 }
 
+// ActionsVersion is the contract version of the device action point.
+const ActionsVersion = 1
+
 // A descriptor is a compiled device-side capability, independent of the broker.
 // Registration is package-owned. Grant documents may select names but cannot install handlers.
+// version is the contract the action was written against; zero means ActionsVersion.
+// workspace marks the actions an offered workspace agent advertises.
 type handler func(context.Context, Config, Resource, Request, string, bool) (json.RawMessage, error)
 type descriptor struct {
 	kind, name, description, payloadSchema string
-	recoverable                            bool
+	version                                int
+	recoverable, workspace                 bool
 	run                                    handler
 }
 
-func register(entries ...descriptor) map[string]descriptor {
-	bank := make(map[string]descriptor, len(entries))
+// register checks the compiled actions as one named point: a repeated name or
+// an action for another contract version is refused.
+func register(entries ...descriptor) (map[string]descriptor, error) {
+	named := make([]points.Entry[descriptor], 0, len(entries))
 	for _, entry := range entries {
-		if entry.kind == "" || entry.name == "" || entry.run == nil || bank[entry.name].run != nil ||
-			entry.description == "" || !json.Valid([]byte(entry.payloadSchema)) {
-			panic("invalid device action registration")
+		if entry.kind == "" || entry.run == nil || entry.description == "" || !json.Valid([]byte(entry.payloadSchema)) {
+			return nil, fmt.Errorf("%w: device action %q", points.ErrInvalid, entry.name)
 		}
-		bank[entry.name] = entry
+		named = append(named, points.Entry[descriptor]{Name: entry.name, Version: cmp.Or(entry.version, ActionsVersion), Impl: entry})
 	}
-	return bank
+	point, err := points.New("relay.actions", ActionsVersion, named...)
+	if err != nil {
+		return nil, err
+	}
+	bank := make(map[string]descriptor, len(entries))
+	for _, entry := range point.Entries() {
+		bank[entry.Name] = entry.Impl
+	}
+	return bank, nil
+}
+
+// CheckRegistry reports why the compiled device actions were refused, if they were.
+// Device startup calls it before serving any request.
+func CheckRegistry() error {
+	if registryErr != nil {
+		return fmt.Errorf("device action registry: %w", registryErr)
+	}
+	return nil
 }
 func repoHandler(ctx context.Context, cfg Config, r Resource, req Request, _ string, _ bool) (json.RawMessage, error) {
 	return repoAction(ctx, cfg, r, req.Action, req.Payload)
@@ -186,9 +216,21 @@ func ResourceCapabilities(r Resource) []string {
 		if r.Kind != "agent" || r.Coordinator || !identifier.MatchString(r.Workspace) {
 			return nil
 		}
-		return []string{"agent.handoff", "agent.result", "agent.status", "thread.comment", "thread.read"}
+		return workspaceCapabilities()
 	}
 	return Capabilities(registeredKind(r))
+}
+
+// workspaceCapabilities lists the registered workspace actions in sorted order.
+func workspaceCapabilities() []string {
+	var names []string
+	for _, entry := range registry {
+		if entry.workspace {
+			names = append(names, entry.name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 func Capabilities(kind string) []string {

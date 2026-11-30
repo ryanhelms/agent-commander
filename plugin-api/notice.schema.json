@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/notice.schema.json",
+  "title": "Notice",
+  "description": "One entry of the notice bus, as GET /v1/notices and GET /v1/notices/events send it. The service sends the whole current set each time, so a notice that is gone has ended. The action is a closed set of kinds the app maps to its own calls; a notice never carries a path or URL to open.",
+  "type": "object",
+  "required": [
+    "id",
+    "source",
+    "kind",
+    "tone",
+    "title",
+    "text"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[a-z][a-z0-9_.:/-]*$",
+      "description": "Stable while the notice stands, such as plugins.update:acme.demo. The app may use it to remember a dismissal."
+    },
+    "source": {
+      "$ref": "common.schema.json#/$defs/topic",
+      "description": "Who raised it: catalog for ACP adapter pins, plugins for plugin releases."
+    },
+    "kind": {
+      "enum": [
+        "adapter.update_staged",
+        "plugin.update_available",
+        "plugin.update_refused",
+        "plugin.release_staged"
+      ],
+      "description": "adapter.update_staged: a verified ACP adapter release is staged; activation is a separate command. plugin.update_available: a newer release signed by the pinned key exists; the check read only its signed statement, signature and key, and staged nothing. plugin.update_refused: the newest release is signed by another key, so it is not offered. plugin.release_staged: a release is staged and waits for the person's review."
+    },
+    "tone": {
+      "$ref": "common.schema.json#/$defs/tone"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "text": {
+      "$ref": "common.schema.json#/$defs/description"
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the notice is about. Each kind fills the fields it needs.",
+      "properties": {
+        "plugin": {
+          "$ref": "common.schema.json#/$defs/dottedId"
+        },
+        "adapter": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "repository": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "installed_version": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "available_version": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "key_fingerprint": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "digest": {
+          "type": "string",
+          "maxLength": 80
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "kind",
+        "label"
+      ],
+      "additionalProperties": false,
+      "description": "What the notice offers. stage_release: POST /v1/plugins/releases with the subject's repository and tag, then show the consent sheet for the staged release. review_staged: show the consent sheet for the subject's plugin from GET /v1/plugins/staged. Neither installs anything by itself.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "stage_release",
+            "review_staged"
+          ]
+        },
+        "label": {
+          "$ref": "common.schema.json#/$defs/title"
+        }
+      }
+    }
+  }
+}

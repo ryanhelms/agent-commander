@@ -74,6 +74,9 @@ struct WorkerTileActions {
 /// One worker. The wall and the focused (zoomed) view are variants of this single type, so identity,
 /// status, terminal output, actions and input ownership cannot drift apart between surfaces.
 struct WorkerTile: View {
+    /// The contribution registry and its host, for the actions plugins offer in this menu.
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+    @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
     enum Variant { case wall, focused }
 
     let worker: WorkerPresentation
@@ -469,6 +472,7 @@ struct WorkerTile: View {
             if let share = actions.share { Button("Share…", action: share) }
             Divider()
             Button("Copy worker ID", action: actions.copyID)
+            ContributedActionItems(subject: .worker(worker.id), registry: contributions?.registry, host: contributionHost)
         } label: {
             // Coloured inside the label and drawn as a plain button: the borderless menu style on
             // macOS paints the glyph in its own dim control tint and ignores the style set outside.
@@ -537,6 +541,9 @@ struct WorkerTile: View {
 /// The action list for one identified worker. Its heading names the worker and assignment the
 /// actions apply to; interrupt and stop are set apart and say which worker they affect.
 struct WorkerActionMenu: View {
+    /// The contribution registry and its host, for the actions plugins offer in this menu.
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+    @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
     let worker: WorkerPresentation
     let isFocused: Bool
     let actions: WorkerTileActions
@@ -593,6 +600,12 @@ struct WorkerActionMenu: View {
                 row("square.and.arrow.up", "Share…", label: "Share \(worker.name) with a friend on the network", action: share)
             }
             row("doc.on.doc", "Copy worker ID", action: actions.copyID)
+            // What plugins offer on a worker. A press sends the plugin this worker's ID only.
+            ForEach(ContributedActionItems.actions(.worker(worker.id), contributions?.registry, contributionHost)) { action in
+                row("puzzlepiece.extension", "\(action.title) (\(action.pluginName))") {
+                    Task { await contributionHost?.perform(action, on: .worker(worker.id)) }
+                }
+            }
             if actions.interrupt != nil || actions.stop != nil {
                 Hairline().padding(.vertical, 5)
                 if let interrupt = actions.interrupt {
@@ -1179,6 +1192,8 @@ struct AttentionStack: View {
                     }
                 }
                 .harnessConsoleSurface(current.client, raised: false)
+                // What plugins add under the request: up to three figures, each a way to its page.
+                ContributedRows().padding(.top, 6)
             }
             .padding(.horizontal, 11).padding(.top, 10).padding(.bottom, 11)
         }
@@ -1353,6 +1368,9 @@ struct ReturnStrip: View {
 
 /// Identity and state of the selected run with its run-level actions.
 struct RunHeader: View {
+    /// The contribution registry and its host, for the actions plugins offer in this menu.
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+    @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
     let run: RunContent
     let canStop: Bool
     @Binding var showingDetails: Bool
@@ -1415,6 +1433,7 @@ struct RunHeader: View {
                         Divider()
                     }
                     Button("Stop run…", role: .destructive, action: stop).disabled(!canStop)
+                    ContributedActionItems(subject: .run(run.id), registry: contributions?.registry, host: contributionHost, divides: true)
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).frame(width: 33, height: 31)
                 }

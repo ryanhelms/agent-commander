@@ -549,6 +549,11 @@ struct TeamsWorkspacePage: View {
                                      cancel: { pages.send(.cancelConfirmation) }, confirm: { pages.send(.confirm) })
                         .frame(maxWidth: TeamsLayout.rowPanel, alignment: .leading)
                 }
+                // What the workspace's owner recommends leads the page while this Mac lacks one of
+                // them, and closes it once it has them all.
+                let recommended = pages.recommendations
+                let prompts = recommended.map { !$0.missing(key).isEmpty } ?? false
+                if let recommended, prompts { PluginRecommendationBand(key: key, context: recommended) }
                 VStack(alignment: .leading, spacing: Space.m) {
                     TeamsFacts(facts: facts(context))
                     TeamsBandTabs(cells: cells(context), selection: band, choose: { pages.send(.showBand($0, workspace: key)) })
@@ -559,6 +564,7 @@ struct TeamsWorkspacePage: View {
                 case .integration: TeamsIntegrationBand(context: context)
                 case .claims: TeamsClaimsBand(context: context)
                 }
+                if let recommended, !prompts { PluginRecommendationBand(key: key, context: recommended) }
             }
         } else {
             TeamsPageScaffold(place: place, pages: pages) {

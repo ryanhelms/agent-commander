@@ -70,6 +70,8 @@ struct PrettyComposer: View {
     var stop: (() -> Void)? = nil
     /// Why Stop is disabled, when the service refuses an interrupt.
     var stopUnavailable: String? = nil
+    /// What the box holds when it first shows, for a preview or a render.
+    var preview: ComposerPreview? = nil
 
     @State private var text = ""
     @State private var isSending = false
@@ -78,10 +80,20 @@ struct PrettyComposer: View {
     @State private var chosenKind: FollowUpContextKind?
     @State private var fileError: String?
     @FocusState private var isFocused: Bool
+    /// What plugins add to the box (PrettyComposerContributions.swift): resolved attachments, a
+    /// source's picker while it is open, and whether a plugin is being asked.
+    @State private var pluginAttachments: [ComposerAttachment] = []
+    @State private var picker: (source: ComposerAttachmentSource, choices: [ComposerChoice])?
+    @State private var isAsking = false
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+    @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
 
     var body: some View {
         let metrics = PrettyMetrics(.regular)
-        let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty
+        let isEmpty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty && pluginAttachments.isEmpty
+        let granted = contributionHost?.granted() ?? []
+        let sources = ComposerAttachmentSource.list(in: contributions?.registry, granted: granted)
+        let slash = ComposerSlashCommand.matching(text, in: ComposerSlashCommand.list(in: contributions?.registry, granted: granted))
         let shape = RoundedRectangle(cornerRadius: metrics.blockRadius, style: .continuous)
         let placeholder = isWorking ? "⌘↩ queues it while the agent works" : "Follow up with \(workerName)"
         VStack(alignment: .leading, spacing: 8) {
@@ -90,6 +102,14 @@ struct PrettyComposer: View {
                                     remove: removeQueued.map { remove in { remove(message.id) } })
             }
             VStack(alignment: .leading, spacing: 10) {
+                if !slash.isEmpty {
+                    ComposerSlashList(commands: slash, metrics: metrics, isEnabled: !isSending && !isAsking) { run($0) }
+                }
+                if let picker {
+                    ComposerChoiceList(source: picker.source, choices: picker.choices, metrics: metrics,
+                                       choose: { choice in resolve(picker.source, choice: choice) },
+                                       close: { self.picker = nil })
+                }
                 TextField("Follow-up message for \(workerName)", text: $text, prompt: Text(placeholder), axis: .vertical)
                     .textFieldStyle(.plain).font(metrics.body)
                     .foregroundStyle(Palette.foreground)
@@ -102,6 +122,17 @@ struct PrettyComposer: View {
                         HStack(spacing: 6) {
                             ForEach(files) { file in
                                 FollowUpContextChip(item: file, isEnabled: !isSending) { files.removeAll { $0.id == file.id } }
+                            }
+                        }
+                    }
+                }
+                if !pluginAttachments.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(pluginAttachments) { attachment in
+                                ComposerAttachmentChip(attachment: attachment, metrics: metrics, isEnabled: !isSending) {
+                                    pluginAttachments.removeAll { $0.id == attachment.id }
+                                }
                             }
                         }
                     }
@@ -122,6 +153,11 @@ struct PrettyComposer: View {
                         }
                         Text("Add file").font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
                             .accessibilityHidden(true)
+                    }
+                    if !sources.isEmpty {
+                        ComposerPluginMenu(sources: sources, isEnabled: !isSending && !isAsking) { ask($0) }
+                        Text(isAsking ? "Asking the plugin…" : "Add from a plugin").font(.system(size: metrics.detailSize))
+                            .foregroundStyle(.inkSecondary).accessibilityHidden(true)
                     }
                     Spacer(minLength: 8)
                     if isSending {
@@ -171,6 +207,12 @@ struct PrettyComposer: View {
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
             attach(result)
         }
+        .onAppear {
+            guard let preview, text.isEmpty, pluginAttachments.isEmpty else { return }
+            text = preview.text
+            pluginAttachments = preview.attachments
+            picker = preview.picker.map { ($0.source, $0.choices) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Message box for \(workerName)")
     }
@@ -198,23 +240,101 @@ struct PrettyComposer: View {
     private func submit() {
         // Emptiness is judged without whitespace, but the text that goes out is the literal draft.
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard !isSending, hasText || !files.isEmpty else { return }
+        guard !isSending, hasText || !files.isEmpty || !pluginAttachments.isEmpty else { return }
         let message = text
         let attached = files
+        let added = pluginAttachments
+        // What a plugin added goes out as part of the message, after the developer's own text.
+        let outgoing = ComposerDraft.message(text: message, attachments: added)
         isSending = true
         Task {
             let accepted: Bool
             if let context, !attached.isEmpty {
-                accepted = await context.send(message, attached)
+                accepted = await context.send(outgoing, attached)
             } else {
-                accepted = await send(message)
+                accepted = await send(outgoing)
             }
             isSending = false
             // Cleared only on acceptance, and only if the developer has not edited it meanwhile.
-            if accepted, text == message, files == attached {
+            if accepted, text == message, files == attached, pluginAttachments == added {
                 text = ""
                 files = []
+                pluginAttachments = []
+                picker = nil
                 fileError = nil
+            }
+        }
+    }
+
+    // MARK: Plugins
+
+    /// Asks a source's plugin, with what is typed so far. The answer is an attachment or a picker.
+    private func ask(_ source: ComposerAttachmentSource) {
+        guard let contributionHost, !isAsking else { return }
+        let query = ContributedText.line(text, limit: ContributedLimits.query) ?? ""
+        take(source) { await contributionHost.send(source.page, command: source.command, args: .object(["query": .string(query)])) }
+    }
+
+    private func resolve(_ source: ComposerAttachmentSource, choice: ComposerChoice) {
+        guard let contributionHost, !isAsking else { return }
+        take(source) { await contributionHost.send(source.page, command: source.command, args: .object(["choice": .string(choice.id)])) }
+    }
+
+    private func take(_ source: ComposerAttachmentSource,
+                      _ answer: @escaping @MainActor () async -> Result<ContractJSON, ContributionHost.SendFailure>) {
+        isAsking = true
+        fileError = nil
+        Task {
+            switch await answer() {
+            case .failure(let failure):
+                fileError = "\(source.pluginName): \(failure.sentence)"
+            case .success(let json):
+                switch ComposerSourceAnswer.read(json, fallbackTitle: source.title) {
+                case .attachment(let title, let text):
+                    picker = nil
+                    if pluginAttachments.count < 4 {
+                        pluginAttachments.append(ComposerAttachment(title: title, text: text, pluginName: source.pluginName))
+                    } else {
+                        fileError = "A message holds at most 4 additions from plugins."
+                    }
+                case .choices(let choices):
+                    picker = (source, choices)
+                case .nothing:
+                    picker = nil
+                    fileError = "\(source.pluginName) had nothing to add."
+                }
+            }
+            isAsking = false
+            isFocused = true
+        }
+    }
+
+    /// Runs a slash command: its fixed text, or its plugin's answer, replaces what was typed.
+    private func run(_ command: ComposerSlashCommand) {
+        switch command.effect {
+        case .expands(let expansion):
+            text = expansion
+            isFocused = true
+        case .asks(let page, let name):
+            guard let contributionHost, !isAsking else { return }
+            let rest = ComposerSlashCommand.typed(text)?.rest ?? ""
+            let draft = text
+            isAsking = true
+            fileError = nil
+            Task {
+                switch await contributionHost.send(page, command: name, args: .object(["text": .string(String(rest.prefix(ContributedLimits.query)))])) {
+                case .failure(let failure):
+                    fileError = "\(command.pluginName): \(failure.sentence)"
+                case .success(let json):
+                    if let insert = ComposerSlashCommand.insert(from: json) {
+                        // Only when the developer has not typed on meanwhile.
+                        if text == draft { text = insert }
+                    } else {
+                        fileError = "\(command.pluginName) had nothing to add."
+                    }
+                }
+                isAsking = false
+                isFocused = true
             }
         }
     }

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"agentcommander/internal/contributions"
 	"agentcommander/internal/harness"
-	"agentcommander/internal/hosted"
 )
 
 // The harness routes serve the owner's cockpit only. They do not take the shared
@@ -18,9 +18,12 @@ import (
 type harnessRoutes struct {
 	stateDir string
 	launcher Launcher
-	once     sync.Once
-	monitor  *harness.Monitor
-	err      error
+	// contributions is the registry the Harnesses system plugin reads its
+	// third-party harnesses.entries from.
+	contributions *contributions.Registry
+	once          sync.Once
+	monitor       *harness.Monitor
+	err           error
 }
 
 func (h *harnessRoutes) get() (*harness.Monitor, error) {
@@ -29,25 +32,24 @@ func (h *harnessRoutes) get() (*harness.Monitor, error) {
 		if launcher, ok := h.launcher.(interface{ CheckClient(string) error }); ok && h.err == nil {
 			h.monitor.SetRunCheck(launcher.CheckClient)
 		}
+		if h.err == nil {
+			h.followContributions(h.monitor)
+		}
 	})
 	return h.monitor, h.err
 }
 
-func (h *harnessRoutes) register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/harnesses", h.owner(h.list))
-	mux.HandleFunc("GET /v1/harnesses/events", h.owner(h.stream))
-	mux.HandleFunc("POST /v1/harnesses/{id}/check", h.owner(h.check))
-	mux.HandleFunc("POST /v1/harnesses/{id}/login", h.owner(h.session((*harness.Monitor).Login)))
-	mux.HandleFunc("POST /v1/harnesses/{id}/install", h.owner(h.session((*harness.Monitor).Install)))
-	mux.HandleFunc("PUT /v1/harnesses/{id}/settings", h.owner(h.settings))
+func (h *harnessRoutes) register(mux *routeMux) {
+	mux.handle("GET /v1/harnesses", ownerOnly, h.monitored(h.list))
+	mux.handle("GET /v1/harnesses/events", ownerOnly, h.monitored(h.stream))
+	mux.handle("POST /v1/harnesses/{id}/check", ownerOnly, h.monitored(h.check))
+	mux.handle("POST /v1/harnesses/{id}/login", ownerOnly, h.monitored(h.session((*harness.Monitor).Login)))
+	mux.handle("POST /v1/harnesses/{id}/install", ownerOnly, h.monitored(h.session((*harness.Monitor).Install)))
+	mux.handle("PUT /v1/harnesses/{id}/settings", ownerOnly, h.monitored(h.settings))
 }
 
-func (h *harnessRoutes) owner(next func(http.ResponseWriter, *http.Request, *harness.Monitor)) http.HandlerFunc {
+func (h *harnessRoutes) monitored(next func(http.ResponseWriter, *http.Request, *harness.Monitor)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, supplied := r.Header["Authorization"]; supplied || hosted.From(r.Context()) != nil {
-			respondError(w, denied())
-			return
-		}
 		m, err := h.get()
 		if err != nil {
 			respondError(w, &apiError{http.StatusServiceUnavailable, "harness status is unavailable: " + err.Error()})

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/event-message.schema.json",
+  "title": "agentcommander/event params",
+  "description": "One event on a topic the plugin subscribes to, sent host to plugin as a notification. It carries the topic only: the host removes every payload before delivery.",
+  "type": "object",
+  "required": [
+    "topic"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "topic": {
+      "$ref": "common.schema.json#/$defs/topic"
+    }
+  }
+}

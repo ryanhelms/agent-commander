@@ -239,18 +239,31 @@ type relaySettings struct {
 	// registrar reads again on each check (host mode follows host.json).
 	listing       func() (publicURL, directoryURL string)
 	listingStatus func(directory.Status)
+	// entries replaces the compiled-in implementations in tests.
+	entries *relayEntries
 }
 
 func serveRelay(ctx context.Context, listen net.Listener, cert tls.Certificate, pool *pgxpool.Pool, nc *nats.Conn, cfg relaySettings) error {
+	entries := builtinRelayEntries()
+	if cfg.entries != nil {
+		entries = *cfg.entries
+	}
+	choice, err := chooseRelay(entries)
+	if err != nil {
+		return fmt.Errorf("relay registries: %w", err)
+	}
 	startup, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	auth, err := identity.New(startup, pool, cfg.identity)
+	auth, err := choice.identity(startup, pool, cfg.identity)
 	if err != nil {
 		return errors.New("cannot initialize device identity; check issuer discovery and database settings")
 	}
 	store, err := control.New(startup, pool, cfg.edge, auth.Authenticate, auth.DeviceActive)
 	if err != nil {
 		return fmt.Errorf("initialize control plane: %w", err)
+	}
+	if err = store.Use(choice.selection, choice.transport); err != nil {
+		return err
 	}
 	auth.CanLookup = store.CanLookup
 	auth.CloseSession = control.CloseDeviceSession
@@ -291,7 +304,7 @@ func serveRelay(ctx context.Context, listen net.Listener, cert tls.Certificate, 
 		}
 	}()
 	go func() {
-		done <- dispatch.Run(runCtx, nc, store, cfg.edge, cfg.replicas, func() { brokerReady.Store(true) })
+		done <- choice.delivery(runCtx, nc, store, cfg.edge, cfg.replicas, func() { brokerReady.Store(true) })
 	}()
 	go func() { done <- srv.ServeTLS(listen, "", "") }()
 	listed := make(chan struct{})

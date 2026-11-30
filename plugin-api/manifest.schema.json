@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/manifest.schema.json",
+  "title": "plugin.json",
+  "description": "Either manifest version, selected by the schema field.",
+  "oneOf": [
+    {
+      "$ref": "manifest-v1.schema.json"
+    },
+    {
+      "$ref": "manifest-v2.schema.json"
+    }
+  ]
+}

@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,8 +38,8 @@ type Service struct {
 	auth          Authenticate
 	checkDevice   CheckDevice
 	traceHandoffs bool
-	mu            sync.Mutex
-	waiters       map[string]map[chan struct{}]struct{}
+	selection     Selection
+	transport     Transport
 }
 
 func New(ctx context.Context, pool *pgxpool.Pool, edge string, auth Authenticate, checkDevice CheckDevice) (*Service, error) {
@@ -55,7 +54,17 @@ func New(ctx context.Context, pool *pgxpool.Pool, edge string, auth Authenticate
 		return nil, err
 	}
 	return &Service{pool: pool, edge: edge, auth: auth, checkDevice: checkDevice,
-		traceHandoffs: handoffTraceEnabled(), waiters: make(map[string]map[chan struct{}]struct{})}, nil
+		traceHandoffs: handoffTraceEnabled(), selection: addressedSelection, transport: newLongPoll()}, nil
+}
+
+// Use replaces the selection strategy and device transport. Call it before
+// the handler serves its first request.
+func (s *Service) Use(selection Selection, transport Transport) error {
+	if selection == nil || transport == nil {
+		return errors.New("control requires a selection strategy and a device transport")
+	}
+	s.selection, s.transport = selection, transport
+	return nil
 }
 
 func (s *Service) requireDevice(ctx context.Context, tx pgx.Tx, p Principal) error {
@@ -260,31 +269,8 @@ func (s *Service) CanLookup(ctx context.Context, viewer, owner string) (bool, er
 			AND c.status IN ('processing','completed','declined','uncertain'))`, a, b).Scan(&ok)
 	return ok, err
 }
-func (s *Service) WakeDevice(device string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for c := range s.waiters[device] {
-		close(c)
-	}
-	delete(s.waiters, device)
-}
-func (s *Service) watch(device string) (chan struct{}, func()) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c := make(chan struct{})
-	if s.waiters[device] == nil {
-		s.waiters[device] = make(map[chan struct{}]struct{})
-	}
-	s.waiters[device][c] = struct{}{}
-	return c, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		delete(s.waiters[device], c)
-		if len(s.waiters[device]) == 0 {
-			delete(s.waiters, device)
-		}
-	}
-}
+func (s *Service) WakeDevice(device string)                      { s.transport.Wake(device) }
+func (s *Service) watch(device string) (<-chan struct{}, func()) { return s.transport.Watch(device) }
 func (s *Service) PumpOne(ctx context.Context, publish func(context.Context, string) error) (bool, error) {
 	started := time.Now()
 	done := false

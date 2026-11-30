@@ -435,11 +435,20 @@ struct LiveTeamsPage: View {
     let go: (String) -> Void
     /// Opens the network pages' share sheet for a resource. The grant sheet is theirs.
     var share: @MainActor (_ resource: String, _ server: String) -> Void = { _, _ in }
+    /// The plugins each workspace recommends. Nil where nothing stages a release.
+    var recommendations: PluginRecommendationsContext? = nil
 
     var body: some View {
         let actions = state.actions(model, share: share, requestAccess: { _, _ in go(NetworkPlace.directory) })
-        let pages = state.pages.pages(state.content(model), place: place, through: actions, go: go, host: state.host(model, place: place))
+        var pages = state.pages.pages(state.content(model), place: place, through: actions, go: go, host: state.host(model, place: place))
+        let _ = pages.recommendations = recommendations
         TeamsPageView(place: place, pages: pages)
+            // A workspace's recommended plugins are read when its page opens. Reading installs nothing.
+            .task(id: place) {
+                guard let recommendations, recommendations.canStage, let key = TeamsPlace.workspaceKey(of: place),
+                      let parts = TeamsKey.split(key) else { return }
+                await recommendations.read(model.client, parts.server, parts.id)
+            }
             // Reads again when the place or the open row changes.
             .task(id: [place, state.pages.selection.knowledge ?? "", state.pages.selection.hit ?? "",
                        state.pages.selection.adminServer ?? ""]) {

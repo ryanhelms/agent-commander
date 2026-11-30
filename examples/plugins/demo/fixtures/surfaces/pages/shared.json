@@ -1,0 +1,27 @@
+{
+  "title": "QA shared notes",
+  "nodes": [
+    {
+      "kind": "page_header",
+      "kicker": "QA fixture · item 7.4",
+      "title": "QA shared notes",
+      "subtitle": "A static declarative page. It is what a friend would read through the relay once you share this plugin's pages."
+    },
+    {
+      "kind": "callout",
+      "symbol": "person.2",
+      "title": "Shared pages need a relay",
+      "detail": "Turning sharing on here only records the choice on this Mac. A friend reads the page only through the relay, with a Watch grant on one of your shared workers.",
+      "tone": "attention"
+    },
+    {
+      "kind": "fact_column",
+      "data": { "facts": [ { "label": "Kind", "value": "Static tree" }, { "label": "Runtime", "value": "None needed" } ] }
+    },
+    {
+      "kind": "inspector",
+      "format": "plain",
+      "data": { "fields": [ { "label": "Page", "value": "qa.surfaces.shared" }, { "label": "File", "value": "pages/shared.json" } ], "text": "Nothing on this page changes." }
+    }
+  ]
+}

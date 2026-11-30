@@ -1,0 +1,1 @@
+{"id":"acme.guard.main_branch","operation":"commit","mode":"veto","description":"Refuses commits that touch release files."}

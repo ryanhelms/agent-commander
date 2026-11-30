@@ -73,8 +73,9 @@ Field values:
 - `verified`: the probe was checked against the real CLI. An unverified harness reports sign-in from its credential files only, and `auth.source` says so.
 - `auth.state`: `signed_in`, `signed_out`, `expired`, `not_required` (runners), `unknown` (installed, but no way to tell), or `not_installed`.
 - `auth.source`: `status_command`, `credential_file`, `environment` (an API key variable is set) or `none`.
+- `plugin`, `plugin_version` and `accent`: present only on a harness a third-party plugin contributes (see "Harnesses from plugins"). `accent` is the contributed default accent, `#RRGGBB`.
 - `acp.mode`: `acp`, `legacy` (Claude Code in tmux without its adapter), `adapter_missing` (Commander needs the adapter to run this harness and cannot find it) or `unsupported` (no ACP adapter in the catalog). The service looks for an adapter where `internal/provider` does: `AGENT_COMMANDER_CLAUDE_ACP` or `AGENT_COMMANDER_CODEX_ACP`, then `AGENT_ACP_HARNESS_DIR`, then `PATH`.
-- `changed`: present only in a stream frame, on the harnesses that changed since the previous frame: `installed`, `auth`, `version` or `settings`. The cockpit raises a Needs you item and a macOS notification when a harness's `auth.state` moves from `signed_in` to `signed_out` or `expired`.
+- `changed`: present only in a stream frame, on the harnesses that changed since the previous frame: `installed`, `auth`, `version`, `settings`, or `plugin` when a plugin's harness changes its name, models, accent or version. The cockpit raises a Needs you item and a macOS notification when a harness's `auth.state` moves from `signed_in` to `signed_out` or `expired`.
 
 A terminal attachment, from login and install:
 
@@ -98,3 +99,28 @@ The service never runs a status command on a timer. A watcher loop compares chea
 ## Catalog
 
 `internal/harness/harnesses.json` is embedded in the service. Each entry names its binaries, install command, login command, status probe, credential locations and ACP adapter. Moving it into the signed adapter catalog refresh is a later increment.
+
+## Harnesses from plugins
+
+The Harnesses system plugin (`commander.harnesses`, `internal/service/harnesses_plugin.go`) declares the `harnesses.entries` extension point with [harness-entry.schema.json](../plugin-api/harness-entry.schema.json). A third-party plugin adds a harness by contributing an entry. The harness runs through an ACP adapter shipped in the plugin's package:
+
+```json
+{
+  "contributes": {
+    "harnesses.entries": [{
+      "id": "acme.echo.agent",
+      "name": "Echo",
+      "accent": "#2DD4BF",
+      "binaries": ["echo-cli"],
+      "acp": { "command": "bin/echo-acp", "args": ["--stdio"] }
+    }]
+  }
+}
+```
+
+- **ID.** It starts with the plugin's ID and a dot, so it never names Claude, Codex, a catalog harness or another plugin's harness. When two plugins contribute the same ID, neither gets it. The Plugins page reports both refusals as the plugin's problem.
+- **Listing.** The list and the stream carry the entry while the plugin is enabled and its files match their pinned digest. The service runs nothing to check it. It looks up `binaries` on `PATH` for `installed`; with no `binaries`, `installed` follows the adapter. `acp.installed` says whether the adapter is an executable file in the package. `auth.state` is `unknown` (Commander does not read the harness's sign-in) or `not_installed`. Install and Sign in are unavailable, because an entry carries no install, login or status command and no credential paths.
+- **Settings.** `PUT /v1/harnesses/{id}/settings` accepts a contributed ID and checks `default_model` against the entry's `models`. The settings stay in `harness-settings.json`.
+- **Runs.** A run names the harness ID as its client. Only an owner launch on this Mac starts it. A coordinator cannot start one, a coding assignment is refused, and an SSH host still runs Claude. The runner starts the adapter through `agentctl plugin-acp`. That checks the plugin again (enabled, the same version and digest the session was bound to, the adapter inside the package after symbolic links resolve), then starts the adapter with a plugin process's environment: the base allowlist, the plugin's `env_allow`, `HOME` set to the plugin's data directory, and none of Commander's token, socket or other `AGENT_COMMANDER_*` settings. Like every registered ACP profile, the adapter is offered the Commander MCP server with the worker's own token. Disabling or removing the plugin stops a running adapter within about a second. An update leaves a running adapter alone: the next launch uses the new version, and a reattach to a session the old version wrote is refused.
+- **History.** A plugin's session has the harness instance `local-profile-<id>` and no history reader yet.
+

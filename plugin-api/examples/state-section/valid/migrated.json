@@ -1,0 +1,11 @@
+{
+  "id": "acme.jira.filters",
+  "version": 2,
+  "scope": "device",
+  "schema": {
+    "type": "object"
+  },
+  "migrates_from": [
+    1
+  ]
+}

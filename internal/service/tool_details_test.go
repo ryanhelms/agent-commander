@@ -263,11 +263,8 @@ func TestToolDetailsReachOnlyTheLocalOwner(t *testing.T) {
 }
 
 func TestDetailRoutesRefuseAuthorizationHeaders(t *testing.T) {
-	request := httptest.NewRequest(http.MethodGet, "/v1/settings/transcript", nil)
-	request.Header.Set("Authorization", "Bearer anything")
-	if localOwner(request, "") {
-		t.Fatal("a bearer request passed as the local owner")
-	}
+	f := newFixture(t)
+	f.call("GET", "/v1/settings/transcript", "anything", nil, http.StatusForbidden, "")
 }
 
 func TestToolDetailsKeepLocationsScopedAndClearOldTargets(t *testing.T) {

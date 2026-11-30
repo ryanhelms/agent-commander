@@ -1,0 +1,225 @@
+{
+  "$defs": {
+    "Question": {
+      "type": "object",
+      "description": "Go type service.Question (internal/service/store.go). Only the fields a client keys on are listed.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "answered",
+            "cancelled"
+          ]
+        },
+        "answer": {
+          "type": "string"
+        },
+        "delivery": {
+          "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "worker_id",
+        "question",
+        "status"
+      ]
+    }
+  },
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/v1/plugins",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "pluginRoutes.owner refuses any Authorization header or hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/requests/{qid}/reply",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "today": {
+        "accepts": [
+          "owner",
+          "worker-supervisor"
+        ],
+        "check": "reply: no actor answers any question; a token must be the asker's parent or the run's coordinator, never the asker"
+      },
+      "gap": "Does not refuse a hosted context; the hosted reply route goes through replyToWorkerRun instead.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "answer"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/Question"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/ag-ui/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "streamConsole refuses any Authorization header"
+      },
+      "gap": "Does not refuse a hosted context; the gateway does not forward this route.",
+      "query": {
+        "projection": "incremental for delta frames"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "AG-UI workspace projection: a snapshot, then deltas. ?projection=incremental selects incremental frames."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ag-ui/workers/{worker}/run",
+      "classes": [
+        "owner"
+      ],
+      "hosted_scopes": [
+        "commander:observe",
+        "commander:prompt"
+      ],
+      "today": {
+        "accepts": [
+          "owner",
+          "hosted"
+        ],
+        "check": "streamWorkerRun refuses any Authorization header, then runs sendWorkerMessage as the owner"
+      },
+      "gap": "A hosted client reaches the handler with no Authorization header, so the handler treats it as the owner; only the gateway's scopes and per-worker grant separate them. The design has no class for hosted clients yet.",
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "runId": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string"
+                  },
+                  "content": {}
+                }
+              }
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "parameters": {
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "forwardedProps": {
+              "type": "object",
+              "properties": {
+                "generation": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "generation"
+              ]
+            }
+          },
+          "required": [
+            "threadId",
+            "runId",
+            "messages",
+            "forwardedProps"
+          ],
+          "description": "AG-UI RunAgentInput; threadId is the worker ID."
+        }
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "AG-UI events for the operation the run started."
+      }
+    }
+  ]
+}

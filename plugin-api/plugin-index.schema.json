@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/plugin-index.schema.json",
+  "title": "Plugin index",
+  "description": "index.json in the public plugin index repository: the list the Browse page reads. The index is untrusted data. An entry suggests a repository; it never grants trust. Install still stages the release, verifies its publisher signature, pins the key on first install and asks for consent. Versions are not listed: the release is the source of truth.",
+  "type": "object",
+  "required": [
+    "schema",
+    "plugins"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "plugins": {
+      "type": "array",
+      "maxItems": 500,
+      "description": "One entry per plugin. IDs and repositories are unique; the host checks that, because a schema cannot.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "repository",
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/dottedId",
+            "description": "The plugin ID the release must be signed for."
+          },
+          "repository": {
+            "type": "string",
+            "maxLength": 140,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$",
+            "description": "The GitHub owner/repo whose releases carry the plugin, with no tag."
+          },
+          "name": {
+            "$ref": "common.schema.json#/$defs/title"
+          },
+          "description": {
+            "$ref": "common.schema.json#/$defs/description"
+          },
+          "publisher_key_fingerprint": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "The fingerprint the index expects the release's publisher.pem to have. It can only refuse a release signed by another key; it never stands in for the person's consent."
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 32,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "description": "Filter words for the Browse page."
+          }
+        }
+      }
+    }
+  }
+}

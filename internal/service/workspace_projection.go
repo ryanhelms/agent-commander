@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -22,6 +23,12 @@ type workspaceProjection struct {
 	legacy                      workspaceFrame
 	snapshots                   [2][]byte
 	err                         error
+	// plugins holds each plugin's projection section, the snapshot's
+	// "plugins" member. It is nil, and the member absent, until a plugin
+	// first projects; after that the member stays, possibly empty, so a
+	// patch to one plugin's section always has a parent.
+	plugins        map[string]json.RawMessage
+	pluginsChanged uint64
 }
 
 type workspaceFrame struct {
@@ -148,7 +155,12 @@ func (p *workspaceProjection) snapshot(incremental, expired bool) ([]byte, error
 		}
 		raw = append(raw, p.encodeRun(r, incremental)...)
 	}
-	raw = append(raw, "]}}\n\n"...)
+	raw = append(raw, ']')
+	if p.plugins != nil {
+		raw = append(raw, `,"plugins":`...)
+		raw = append(raw, p.encode(p.plugins)...)
+	}
+	raw = append(raw, "}}\n\n"...)
 	if !expired {
 		p.snapshots[idx] = raw
 	}
@@ -498,7 +510,40 @@ func (p *workspaceProjection) next(after uint64, incremental bool) ([]byte, uint
 			}
 		}
 	}
+	if p.pluginsChanged > after && p.plugins != nil {
+		patches = append(patches, aguiPatch{"add", "/plugins", p.encode(p.plugins)})
+	}
 	frame := p.deltaFrame(patches)
 	p.legacy = workspaceFrame{after, p.revision, frame}
 	return frame, p.revision, p.err
+}
+
+// setPlugin replaces one plugin's projection section, or removes it when
+// value is nil, and reports whether the feed changed. An incremental reader
+// receives one patch for that plugin's member; a legacy reader receives the
+// whole "plugins" member.
+func (p *workspaceProjection) setPlugin(id string, value json.RawMessage) bool {
+	old, held := p.plugins[id]
+	if value == nil && !held || held && bytes.Equal(old, value) {
+		return false
+	}
+	var patches []aguiPatch
+	if p.plugins == nil {
+		p.plugins = map[string]json.RawMessage{id: value}
+		patches = []aguiPatch{{"add", "/plugins", p.encode(p.plugins)}}
+	} else if value == nil {
+		delete(p.plugins, id)
+		patches = []aguiPatch{{Op: "remove", Path: "/plugins/" + pointerToken(id)}}
+	} else {
+		p.plugins[id] = value
+		patches = []aguiPatch{{"add", "/plugins/" + pointerToken(id), value}}
+	}
+	p.pluginsChanged = p.revision + 1
+	p.commit(patches)
+	return true
+}
+
+// pointerToken escapes one RFC 6901 reference token.
+func pointerToken(s string) string {
+	return strings.NewReplacer("~", "~0", "/", "~1").Replace(s)
 }

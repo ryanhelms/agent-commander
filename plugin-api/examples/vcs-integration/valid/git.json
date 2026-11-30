@@ -1,0 +1,1 @@
+{ "id": "commander.agents.git", "name": "Git", "website": "https://git-scm.com", "markers": [".git"] }

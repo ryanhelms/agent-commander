@@ -1,0 +1,25 @@
+{
+  "routes": [
+    {
+      "method": "get",
+      "path": "/v1/projects",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "listProjects"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        }
+      }
+    }
+  ]
+}

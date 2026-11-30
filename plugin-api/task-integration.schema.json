@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/task-integration.schema.json",
+  "title": "integrations.tasks entry",
+  "description": "One entry of contributes[\"integrations.tasks\"], the extension point the Agents system plugin declares. An entry names an issue tracker and the plugin's own tools that reach it. It carries no credential: a tracker's key stays with the tool that uses it, and the host never passes a Commander-held credential to a plugin. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "tools"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "The integration's ID. The host requires it to be the contributing plugin's ID or to start with that ID and a dot."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S",
+      "description": "The tracker's display name."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "website": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^https://[^\\s]+$"
+    },
+    "tools": {
+      "type": "object",
+      "required": [
+        "read_issue"
+      ],
+      "additionalProperties": false,
+      "description": "The tools entries that reach the tracker. Each is a tool of the same plugin; an agent still reaches it only through a project grant.",
+      "properties": {
+        "read_issue": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "description": "The read tool that returns one issue by its identifier. A third-party entry names a read tool its own plugin contributes."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/search-provider.schema.json",
+  "title": "search.providers entry",
+  "description": "One entry of contributes[\"search.providers\"], a point the shell declares: results for a query. The query, at most 256 characters, is sent to the plugin as {\"query\"} only when the person asks this provider; the answer is {\"results\": [{\"id\", \"title\", \"detail\", \"item\"}]}, of which 20 are listed as plain text. Choosing a result opens the handler with the result's item. The schema is self-contained because the registry compiles a point's schema on its own.",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "page",
+    "command",
+    "opens"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "\\S"
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9.]+$",
+      "description": "An SF Symbol name. One the system does not have draws the plugin mark."
+    },
+    "page": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "One of the plugin's own pages entries. Its command route carries the press."
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_.:-]*$"
+    },
+    "opens": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$",
+      "description": "One of the plugin's own open.handlers entries: where a chosen result lands."
+    }
+  }
+}

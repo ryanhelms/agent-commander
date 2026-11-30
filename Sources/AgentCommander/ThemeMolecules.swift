@@ -3,7 +3,7 @@ import SwiftUI
 // ATOMIC LEVEL: Molecules (theme layer).
 //
 //   ThemeThumbnail   a small window drawn in one theme's own tokens
-//   ThemeChoiceCard  ThemeThumbnail + name + what the theme looks like, as one selectable card
+//   ThemeChoiceCard  ThemeThumbnail + name + the contribution's describing line, as one selectable card
 //
 // The thumbnail draws the theme it is given. The card around it uses the current theme.
 
@@ -81,37 +81,28 @@ struct ThemeThumbnail: View {
     }
 }
 
-extension ThemeID {
-    /// What the theme looks like, for the person choosing it.
-    var detail: String {
-        switch self {
-        case .blackGlass: "Glass navigation, rounded cards and soft depth."
-        case .console: "Hairline grids, square corners and monospaced data."
-        }
-    }
-}
-
-/// One theme as a selectable card.
+/// One theme as a selectable card: a thumbnail in the theme's own tokens, its name, and the
+/// line its contribution describes it with.
 struct ThemeChoiceCard: View {
     @Environment(\.theme) private var theme
-    let option: Theme
+    let option: ThemeContribution
     let isSelected: Bool
     let choose: () -> Void
 
     var body: some View {
         Button(action: choose) {
             HStack(alignment: .center, spacing: Space.l) {
-                ThemeThumbnail(theme: option)
+                ThemeThumbnail(theme: option.theme)
                 VStack(alignment: .leading, spacing: Space.s) {
                     HStack(spacing: 9) {
                         ChoiceMark(isSelected: isSelected)
-                        Text(option.name).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
+                        Text(option.theme.name).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
                         Spacer(minLength: Space.xs)
                         if isSelected {
                             Text("Selected").themeType(theme.type.state).foregroundStyle(.theme(\.color.working))
                         }
                     }
-                    Text(option.id.detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                    Text(option.detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -120,7 +111,7 @@ struct ThemeChoiceCard: View {
             .selectionCard(isSelected, radius: 11)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(option.name) theme. \(option.id.detail)")
+        .accessibilityLabel("\(option.theme.name) theme. \(option.detail)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("theme-choice-\(option.id.rawValue)")
     }
