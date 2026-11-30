@@ -56,14 +56,18 @@ The redesigned main-window shell (increment 2, design previews only) follows the
 
 The three sidebars take one `CommanderNavigation` and emit `CommanderNavigationAction`s, so a page never depends on which sidebar is showing.
 
-The live window's `CommanderNavigation` is assembled from contributions ([plugin platform](../PLUGIN-PLATFORM.md), item 1.6). These are values only; no component changed.
+The live window's `CommanderNavigation`, its page for each place, and its commands and keys come from contributions ([plugin platform](../PLUGIN-PLATFORM.md), items 1.6 to 1.8). These are values only; no component changed.
 
 | Level | Contribution values | File |
 | --- | --- | --- |
 | Values | `NavigationContribution` (one plugin's modes, groups and places), `PluginContributions`, `ShellNavigationState` (the live state system plugins read), the `CommanderSystemPlugin` protocol, `ContributionRegistry`, and the merge `CommanderNavigation.init(contributions:selection:)` with its ordering rule | `ShellContributions.swift` |
 | Values | `SystemPlugins.all`: Agents, Needs you, Hosts, Network, People, Teams, Harnesses, Plugins and Settings, each giving its own modes, groups and places | `ShellSystemPlugins.swift` |
+| Values | `PageContribution` (a page's ID, the places it draws and its builder), `ShellPageContext` (what a builder reads), `CockpitPages` (the pages the cockpit still draws from its own state), `ContributionRegistry.pages(for:)` and `page(for:)` with the resolution rule, and each system plugin's `pages` | `ShellPages.swift` |
+| Values | `CockpitCommand` and `CockpitShortcut` (a named command and its default key), each system plugin's `commands`, `ContributionRegistry.commands` and `commandCollisions`, and the `CockpitShortcuts` table read from them | `CockpitShortcuts.swift` |
 
 System modes carry an explicit order, so their ⌘-numbers never move. A third-party place lands in the Plugins mode, in a section named after its plugin.
+
+A place resolves to the first registered page that draws it; a page with nothing to draw passes the place on, and a place without a page shows `ShellPlaceholderPage`. Each page keeps the view it had, so its state is kept and dropped as before. A command or a key is taken once: a later claim on either is left out, and ⌘K stays the window's own.
 
 The Needs you review opens one request where it is listed, beside the list or as a full view. Compared with the [Attention queue](../concepts/index.html#attention-queue) and [Attention side panel](../concepts/index.html#attention-panel) concepts it keeps their order (request, worker, question, context, then the reply at the foot) and draws it in the console language of the Needs you page. It adds Scope and Identity as labelled lines, the choice of Beside or Full per request, and Copy link.
 

@@ -4,11 +4,14 @@ import Foundation
 // The navigation is assembled from what plugins contribute. A system plugin is compiled in and
 // contributes from the live state; a third-party plugin's contribution is a value read from its
 // manifest. One function merges them into the `CommanderNavigation` the templates draw.
+// A system plugin also registers its pages (ShellPages.swift) and its commands with their
+// default keys (CockpitShortcuts.swift).
 //
 //   NavigationContribution   one plugin's nav.modes, nav.groups and nav.places, plus the pinned
 //                            inbox and the profile a system plugin may supply
 //   PluginContributions      everything one plugin contributes, by plugin ID
-//   CommanderSystemPlugin    a compiled-in plugin: its ID, its name and its contributions
+//   CommanderSystemPlugin    a compiled-in plugin: its ID, its name, its navigation, its pages
+//                            and its commands
 //   ShellNavigationState     the live state system plugins read, as values
 //   ContributionRegistry     the system plugins and the third-party contributions in force
 //   CommanderNavigation.init(contributions:selection:)   the merge and its ordering rule
@@ -94,8 +97,9 @@ extension NavigationContribution {
     }
 }
 
-/// Everything one plugin contributes. Pages, commands and themes join the navigation here as
-/// they move onto the registry.
+/// Everything one plugin contributes as values. A system plugin's pages and commands are
+/// registered on the plugin itself; a third-party plugin's pages, commands and themes join the
+/// navigation here as the registry takes them.
 struct PluginContributions: Identifiable, Equatable, Sendable {
     enum Source: Equatable, Sendable {
         /// Compiled in and always on.
@@ -145,11 +149,19 @@ protocol CommanderSystemPlugin: Sendable {
     var name: String { get }
     /// The modes, groups and places the plugin contributes now.
     func navigation(_ state: ShellNavigationState) -> NavigationContribution
+    /// The pages the plugin draws, in the order to try them (ShellPages.swift).
+    var pages: [PageContribution] { get }
+    /// The commands the plugin names, each with its default key (CockpitShortcuts.swift).
+    var commands: [CockpitShortcut] { get }
 }
 
 extension CommanderSystemPlugin {
     /// A plugin without a place contributes none.
     func navigation(_ state: ShellNavigationState) -> NavigationContribution { NavigationContribution() }
+    /// A plugin without a page draws none.
+    var pages: [PageContribution] { [] }
+    /// A plugin without a command names none.
+    var commands: [CockpitShortcut] { [] }
 
     func contributions(_ state: ShellNavigationState) -> PluginContributions {
         PluginContributions(id: id, name: name, source: .system, navigation: navigation(state))

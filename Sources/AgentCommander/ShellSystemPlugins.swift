@@ -15,6 +15,8 @@ import Foundation
 //   Settings             the Settings mode, at the foot of the rail
 //
 // A mode's `order` fixes its cell on the rail, so its ⌘-number never moves.
+// Each plugin's pages are registered in ShellPages.swift and its commands, with their default
+// keys, in CockpitShortcuts.swift.
 
 enum SystemPlugins {
     static let all: [any CommanderSystemPlugin] = [

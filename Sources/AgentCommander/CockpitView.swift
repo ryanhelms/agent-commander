@@ -893,54 +893,53 @@ struct CockpitScreen: View {
         }
     }
 
-    @ViewBuilder private func shellCanvas(_ shell: ShellContext, _ navigation: CommanderNavigation) -> some View {
+    /// The page for the selected place. The registry resolves the place to the page its system
+    /// plugin registered (ShellPages.swift); a place without a page shows the placeholder.
+    private func shellCanvas(_ shell: ShellContext, _ navigation: CommanderNavigation) -> AnyView {
+        ContributionRegistry.system.page(for: pageContext(shell, navigation)).view
+    }
+
+    /// What the page builders read. The pages drawn from the cockpit's own state are handed over
+    /// as builders, so only the page that draws the place is made.
+    private func pageContext(_ shell: ShellContext, _ navigation: CommanderNavigation) -> ShellPageContext {
         let selection = navigation.selection
-        if let project = shownProject {
-            projectPage(project, shell)
-        } else if LiveShell.showsWall(selection) {
-            canvas
-        } else if selection == LiveShell.needsYou {
-            LiveNeedsYouPage(pending: content.pending, network: shell.network, decided: ui.needsYouDecided,
-                             failures: ui.needsYouFailures, harnessAlerts: shell.harnesses?.alerts ?? [], now: shell.now,
-                             decide: { inbox, id, decision in decide(id, decision, in: inbox, shell) },
-                             open: { id in openFromInbox(id, shell) },
-                             reply: { id in
-                                 // A signed-out harness's one answer opens its own sign-in.
-                                 if let harness = HarnessAlert.harnessID(inboxID: id) {
-                                     shell.harnesses?.actions.signIn(harness)
-                                 } else {
-                                     openFromInbox(id, shell)
-                                 }
-                             },
-                             review: needsYouReview(shell))
-        } else if selection == LiveShell.settings {
-            PreferencesPage(projectName: run?.project ?? "", retention: "", retentionOptions: [],
-                            showsSystemAppearance: false, presentation: ui.attentionPresentation,
-                            choosePresentation: { mode in presentationChoice.wrappedValue = mode },
-                            chooseTheme: { id in ThemeChoice.select(id) },
-                            presentations: AttentionPresentationMenu.options, showsRecording: false,
-                            openAppSettings: { openSettings() })
-        } else if selection == LiveShell.hosts, let hosts = shell.hosts {
-            CommanderHostsPage(hosts: hosts)
-        } else if HarnessPlace.hasPage(selection) {
-            HarnessesPage(place: selection, crumbs: navigation.crumbs,
-                          context: shell.harnesses ?? Self.noHarnesses, shown: $ui.harnessShown)
-        } else if selection == PluginPlace.mqtt, let mqtt = shell.mqtt {
-            MQTTPanelPage(crumbs: navigation.crumbs, context: mqtt)
-        } else if PluginPlace.hasPage(selection) {
-            PluginsPage(place: selection, crumbs: navigation.crumbs,
-                        context: pluginsContext(shell), shown: $ui.pluginShown,
-                        openPanel: { place in show(place: place) })
-        } else if NetworkPlace.hasPage(selection), let page = shell.networkPage {
-            page(selection) { place in show(place: place) }
-        } else if TeamsPlace.hasPage(selection), let page = shell.teamsPage {
-            page(selection) { place in show(place: place) }
-        } else {
-            ShellPlaceholderPage(crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
-                                 note: LiveShell.note(for: selection, network: shell.network),
-                                 actionTitle: shell.actions.openNetworkPanel == nil ? nil : "Open network panel",
-                                 action: { shell.actions.openNetworkPanel?() })
-        }
+        let cockpit = CockpitPages(
+            wall: { AnyView(canvas) },
+            project: { shownProject.map { AnyView(projectPage($0, shell)) } },
+            needsYou: {
+                AnyView(LiveNeedsYouPage(pending: content.pending, network: shell.network, decided: ui.needsYouDecided,
+                                         failures: ui.needsYouFailures, harnessAlerts: shell.harnesses?.alerts ?? [], now: shell.now,
+                                         decide: { inbox, id, decision in decide(id, decision, in: inbox, shell) },
+                                         open: { id in openFromInbox(id, shell) },
+                                         reply: { id in
+                                             // A signed-out harness's one answer opens its own sign-in.
+                                             if let harness = HarnessAlert.harnessID(inboxID: id) {
+                                                 shell.harnesses?.actions.signIn(harness)
+                                             } else {
+                                                 openFromInbox(id, shell)
+                                             }
+                                         },
+                                         review: needsYouReview(shell)))
+            },
+            preferences: {
+                AnyView(PreferencesPage(projectName: run?.project ?? "", retention: "", retentionOptions: [],
+                                        showsSystemAppearance: false, presentation: ui.attentionPresentation,
+                                        choosePresentation: { mode in presentationChoice.wrappedValue = mode },
+                                        chooseTheme: { id in ThemeChoice.select(id) },
+                                        presentations: AttentionPresentationMenu.options, showsRecording: false,
+                                        openAppSettings: { openSettings() }))
+            },
+            harnesses: {
+                AnyView(HarnessesPage(place: selection, crumbs: navigation.crumbs,
+                                      context: shell.harnesses ?? Self.noHarnesses, shown: $ui.harnessShown))
+            },
+            plugins: {
+                AnyView(PluginsPage(place: selection, crumbs: navigation.crumbs,
+                                    context: pluginsContext(shell), shown: $ui.pluginShown,
+                                    openPanel: { place in show(place: place) }))
+            })
+        return ShellPageContext(place: selection, crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
+                                shell: shell, show: { place in show(place: place) }, cockpit: cockpit)
     }
 
     /// A project's overview, from the service's catalog and runs: its folder, the coordinators
@@ -1239,8 +1238,9 @@ struct CockpitScreen: View {
     }
 
     /// Keyboard paths that must work whichever region is showing. Native defaults from the design
-    /// system: ⌘1 coordinator, ⌘] zoom, ⌘[ return, and the shell's modes on ⌥⌘1 to ⌥⌘7. Each
-    /// button only records its command; `perform` runs it from the page's current state, so a
+    /// system: ⌘1 coordinator, ⌘] zoom, ⌘[ return, and the shell's modes on ⌥⌘1 to ⌥⌘7. The
+    /// commands and their keys are the ones the system plugins register (CockpitShortcuts.swift).
+    /// Each button only records its command; `perform` runs it from the page's current state, so a
     /// shortcut never acts on values captured when the window opened.
     private var shortcuts: some View {
         Group {
@@ -1252,27 +1252,28 @@ struct CockpitScreen: View {
                 // The window hears the mode keys itself too, before anything else can take one.
                 CockpitModeKeys { ui.press($0) }
             }
-            Button(CockpitShortcuts.focusCoordinator.title) { ui.press(.focusCoordinator) }
-                .keyboardShortcut(CockpitShortcuts.focusCoordinator.shortcut)
-            Button(CockpitShortcuts.zoomWorker.title) { ui.press(.zoomWorker) }
-                .keyboardShortcut(CockpitShortcuts.zoomWorker.shortcut)
-            Button(CockpitShortcuts.returnToWall.title) { ui.press(.returnToWall) }
-                .keyboardShortcut(CockpitShortcuts.returnToWall.shortcut)
-            // The live Attention row carries ⇧⌘A. A supplied navigation model has its own rows, so
-            // the shortcut is kept here.
-            if fixtureNavigation != nil || shell != nil {
-                Button(CockpitShortcuts.nextRequest.title) { ui.press(.nextRequest) }
-                    .keyboardShortcut(CockpitShortcuts.nextRequest.shortcut)
-            }
-            // The shell's New run row has no key of its own, so ⌘N is kept here.
-            if shell != nil {
-                Button(CockpitShortcuts.newRun.title) { ui.press(.newRun) }
-                    .keyboardShortcut(CockpitShortcuts.newRun.shortcut)
+            // The other commands the system plugins registered, each on its default key.
+            ForEach(CockpitShortcuts.actions.filter { binds($0.command) }) { key in
+                Button(key.title) { ui.press(key.command) }.keyboardShortcut(key.shortcut)
             }
         }
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
+    }
+
+    /// True for a command this window binds a key for.
+    private func binds(_ command: CockpitCommand) -> Bool {
+        switch command {
+        // The live Attention row carries ⇧⌘A. A supplied navigation model has its own rows, so
+        // the shortcut is kept with the hidden buttons.
+        case .nextRequest: fixtureNavigation != nil || shell != nil
+        // The shell's New run row has no key of its own, so ⌘N is kept with the hidden buttons.
+        case .newRun: shell != nil
+        // The modes are bound with the shell, beside the window's own listener.
+        case .mode: false
+        case .focusCoordinator, .zoomWorker, .returnToWall: true
+        }
     }
 
     /// Runs a key command against what the page shows now.
