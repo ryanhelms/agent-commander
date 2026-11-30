@@ -324,7 +324,7 @@ Codex, through Computer Use. Verdicts as Codex wrote them. 1.11 and 2.6 stay ope
 | 6.9 | PASS | |
 | 6.10 | PASS: PiP queue and navigation; NOT CHECKED: wall tiles, PiP lifetime | The test data has no worker, so there was no wall. |
 | 6.11 | PASS: run, result and place actions; NOT CHECKED: worker action, attachment, slash commands | The test data has no worker or message box. |
-| 6.13 | **FAIL: toolbar readouts**; PASS: local URL handlers; NOT CHECKED: search provider and onboarding | The contributed "QA sync" and "QA build" readouts were absent from the toolbar. |
+| 6.13 | **FAIL: toolbar readouts**, fixed in `6c36a23` and **PASS** on recheck; PASS: local URL handlers; NOT CHECKED: minimum width, search provider and onboarding | The live window never put the readouts in its native toolbar. |
 | 7.4 | PASS: inspector; NOT CHECKED: service field and recipient view | The recipient view needs a relay and a second account or machine. |
 
 ### On `a92679f`, `develop` at `c0a30c1` as the baseline
