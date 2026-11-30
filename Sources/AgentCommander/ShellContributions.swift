@@ -168,6 +168,9 @@ protocol CommanderSystemPlugin: Sendable {
     var name: String { get }
     /// The modes, groups and places the plugin contributes now.
     func navigation(_ state: ShellNavigationState) -> NavigationContribution
+    /// Where the window goes when `place`, one of the plugin's own, is no longer listed. Nil
+    /// for a place of another plugin, and for a plugin whose places fall back to the wall.
+    func fallbackPlace(for place: String) -> String?
     /// The pages the plugin draws, in the order to try them (ShellPages.swift).
     var pages: [PageContribution] { get }
     /// The commands the plugin names, each with its default key (CockpitShortcuts.swift).
@@ -181,6 +184,8 @@ protocol CommanderSystemPlugin: Sendable {
 extension CommanderSystemPlugin {
     /// A plugin without a place contributes none.
     func navigation(_ state: ShellNavigationState) -> NavigationContribution { NavigationContribution() }
+    /// A plugin's vanished place falls back to the wall.
+    func fallbackPlace(for place: String) -> String? { nil }
     /// A plugin without a page draws none.
     var pages: [PageContribution] { [] }
     /// A plugin without a command names none.
@@ -257,6 +262,12 @@ struct ContributionRegistry: Sendable {
     func isSystemPlace(_ place: String) -> Bool {
         place == LiveShell.openFolder || place == LiveShell.newRun
             || systemPlugins.contains { plugin in plugin.pages.contains { $0.draws(place) } }
+    }
+
+    /// Where the window goes from a place that is no longer listed: the first system plugin that
+    /// claims the place says. Nil leaves the choice to the window.
+    func fallbackPlace(for place: String) -> String? {
+        systemPlugins.lazy.compactMap { $0.fallbackPlace(for: place) }.first
     }
 
     /// Every place the third-party half lists now. A place that leaves this set was withdrawn.

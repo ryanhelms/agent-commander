@@ -82,3 +82,11 @@ func contributedHarnesses(stateDir string, snapshot pluginapi.ContributionSnapsh
 	}
 	return out
 }
+
+// registerHarnessRoutes adds the Harnesses system plugin's routes to the
+// service mux: the catalog notice stream and the harness monitor's routes,
+// which read third-party harnesses.entries from registry.
+func (s *service) registerHarnessRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry) {
+	mux.handle("GET /v1/catalog/notices/events", ownerOnly, s.streamCatalogNotices)
+	(&harnessRoutes{stateDir: stateDir, launcher: launcher, contributions: registry}).register(mux)
+}

@@ -1,38 +1,35 @@
 import Foundation
 
 // ATOMIC LEVEL: Values (main-window shell, the system plugins' navigation).
-// Each system feature registers its modes, groups and places here. The values are the ones the
-// live window drew before the registry: the same IDs, titles, marks, counts and order.
+// Each system feature registers its modes, groups and places. The values are the ones the live
+// window drew before the registry: the same IDs, titles, marks, counts and order.
 //
-//   SystemPlugins.all    the compiled-in plugins, in registration order
-//   Agents               the Agents mode: Runs, New run, Open folder…, and the Projects group
+//   SystemPlugins        the shared values: the Workspace group and a context-list row. The
+//                        compiled-in list, `SystemPlugins.all`, is in SystemPluginList.swift
+//   Agents               in AgentsSystemPlugin.swift: its navigation, pages and commands
+//   Harnesses            in HarnessSystemPlugin.swift: its navigation, page and command
 //   Needs you            the Needs you place and the pinned inbox
 //   Hosts                the Hosts place
 //   Network              the Network mode and its eight places
 //   People               the People mode and the profile row
 //   Teams                the Teams mode: the workspaces, then the team tools
-//   Harnesses, Plugins   their modes; Plugins also hosts third-party places
+//   Plugins              its mode; it also hosts third-party places
 //   Settings             the Settings mode, at the foot of the rail
 //   Appearance           no place: the Black glass and Console themes, and the three
 //                        navigation layouts
 //
 // A mode's `order` fixes its cell on the rail, so its ⌘-number never moves.
-// Each plugin's pages are registered in ShellPages.swift and its commands, with their default
-// keys, in CockpitShortcuts.swift. Themes merge by the rules in ThemeContributions.swift and
-// layouts by the rules in LayoutContributions.swift.
+// A plugin still declared here has its pages in ShellPages.swift and its commands, with their
+// default keys, in CockpitShortcuts.swift. A plugin that has moved holds all three in its own
+// file. Themes merge by the rules in ThemeContributions.swift and layouts by the rules in
+// LayoutContributions.swift.
 
 enum SystemPlugins {
-    static let all: [any CommanderSystemPlugin] = [
-        AgentsSystemPlugin(), NeedsYouSystemPlugin(), HostsSystemPlugin(), NetworkSystemPlugin(),
-        PeopleSystemPlugin(), TeamsSystemPlugin(), HarnessesSystemPlugin(), PluginsSystemPlugin(),
-        SettingsSystemPlugin(), AppearanceSystemPlugin()
-    ]
-
     /// The Agents mode's first section. Needs you and Hosts place a row in it.
     static let workspaceGroup = "workspace"
 
     /// A row of a mode's context list.
-    fileprivate static func row(_ id: String, _ title: String, _ symbol: String, count: Int = 0, figure: String? = nil,
+    static func row(_ id: String, _ title: String, _ symbol: String, count: Int = 0, figure: String? = nil,
                                 hot: Bool = false, noun: String = "waiting") -> CommanderPlace {
         CommanderPlace(id: id, title: title, mark: .symbol(symbol), count: count, figure: figure,
                        isHot: hot && count > 0, isDetail: true, countNoun: noun)
@@ -42,38 +39,6 @@ enum SystemPlugins {
 extension ContributionRegistry {
     /// The registry of the live window: every system plugin, and no third party yet.
     static let system = ContributionRegistry(system: SystemPlugins.all)
-}
-
-struct AgentsSystemPlugin: CommanderSystemPlugin {
-    let id = "commander.agents"
-    let name = "Agents"
-
-    func navigation(_ state: ShellNavigationState) -> NavigationContribution {
-        let group = SystemPlugins.workspaceGroup
-        var places = [
-            NavigationContribution.Place(place: CommanderPlace(id: LiveShell.wall, title: "Runs", mark: .symbol("rectangle.split.2x1"),
-                                                               count: state.runCount, countNoun: "runs"), group: group, order: 20),
-            // A run can't start while the local service is offline, so the row is off like ⌘N.
-            NavigationContribution.Place(place: CommanderPlace(id: LiveShell.newRun, title: "New run", mark: .symbol("plus"),
-                                                               isDisabled: !state.isOnline), group: group, order: 30)
-        ]
-        if state.canOpenFolder {
-            // A folder can't be recorded while the service is offline either.
-            places.append(NavigationContribution.Place(
-                place: CommanderPlace(id: LiveShell.openFolder, title: "Open folder…", mark: .symbol("folder.badge.plus"),
-                                      isDisabled: !state.isOnline), group: group, order: 40))
-        }
-        places += state.projects.map { entry in
-            NavigationContribution.Place(place: CommanderPlace(id: LiveShell.project(entry.key), title: entry.name,
-                                                               mark: .letter(String(entry.name.prefix(1)).uppercased()), canShare: true),
-                                         group: "projects")
-        }
-        return NavigationContribution(
-            modes: [.init(id: "agents", title: "Agents", symbol: "terminal", order: 100)],
-            groups: [.init(id: group, title: "Workspace", mode: "agents", order: 10),
-                     .init(id: "projects", title: "Projects", mode: "agents", order: 20)],
-            places: places)
-    }
 }
 
 struct NeedsYouSystemPlugin: CommanderSystemPlugin {
@@ -154,15 +119,6 @@ struct TeamsSystemPlugin: CommanderSystemPlugin {
                                  sections: LiveShell.teamsSections(workspaces: workspaces.map(\.id), isAdmin: network.isAdmin))
         return NavigationContribution(mode: mode, order: 400,
                                       places: workspaces + LiveShell.teamTools(isAdmin: network.isAdmin, requests: network.membershipRequests))
-    }
-}
-
-struct HarnessesSystemPlugin: CommanderSystemPlugin {
-    let id = "commander.harnesses"
-    let name = "Harnesses"
-
-    func navigation(_ state: ShellNavigationState) -> NavigationContribution {
-        NavigationContribution(mode: HarnessPlace.mode(state.harnesses), order: 500, places: HarnessPlace.places(state.harnesses))
     }
 }
 

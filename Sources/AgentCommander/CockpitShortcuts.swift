@@ -75,11 +75,20 @@ enum CockpitShortcuts {
     /// The commands that are not a mode's key.
     static let actions: [CockpitShortcut] = all.filter { $0.modeSlot == nil }
 
-    static let focusCoordinator = AgentsSystemPlugin.focusCoordinator
-    static let zoomWorker = AgentsSystemPlugin.zoomWorker
-    static let returnToWall = AgentsSystemPlugin.returnToWall
+    static let focusCoordinator = registered(.focusCoordinator)
+    static let zoomWorker = registered(.zoomWorker)
+    static let returnToWall = registered(.returnToWall)
     static let nextRequest = NeedsYouSystemPlugin.nextRequest
-    static let newRun = AgentsSystemPlugin.newRun
+    static let newRun = registered(.newRun)
+
+    /// The shortcut the registry holds for a command a system plugin registers. The plugin that
+    /// names the command owns its title and key.
+    private static func registered(_ command: CockpitCommand) -> CockpitShortcut {
+        guard let shortcut = all.first(where: { $0.command == command }) else {
+            preconditionFailure("No system plugin registers \(command)")
+        }
+        return shortcut
+    }
     /// The toolbar's Search workspace. It is the window's own, bound on its toolbar button.
     static let search = (key: Character("k"), modifiers: EventModifiers.command)
     static let searchChord = "\(search.modifiers.shellKeyCap)\(String(search.key).uppercased())"
@@ -131,17 +140,7 @@ extension ContributionRegistry {
 
 // MARK: The system plugins' commands
 // A mode's key names its slot on the rail, which the mode's `order` fixes (ShellSystemPlugins.swift).
-
-extension AgentsSystemPlugin {
-    static let focusCoordinator = CockpitShortcut(.focusCoordinator, "Focus coordinator", "1", .command)
-    static let zoomWorker = CockpitShortcut(.zoomWorker, "Zoom worker", "]", .command)
-    static let returnToWall = CockpitShortcut(.returnToWall, "Return to wall", "[", .command)
-    static let newRun = CockpitShortcut(.newRun, "New run", "n", .command)
-
-    var commands: [CockpitShortcut] {
-        [.mode(0, name), Self.focusCoordinator, Self.zoomWorker, Self.returnToWall, Self.newRun]
-    }
-}
+// The Agents and Harnesses plugins hold their commands in their own files.
 
 extension NeedsYouSystemPlugin {
     static let nextRequest = CockpitShortcut(.nextRequest, "Next request", "a", [.command, .shift])
@@ -159,10 +158,6 @@ extension PeopleSystemPlugin {
 
 extension TeamsSystemPlugin {
     var commands: [CockpitShortcut] { [.mode(3, name)] }
-}
-
-extension HarnessesSystemPlugin {
-    var commands: [CockpitShortcut] { [.mode(4, name)] }
 }
 
 extension PluginsSystemPlugin {

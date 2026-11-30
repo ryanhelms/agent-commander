@@ -1,0 +1,160 @@
+package service
+
+import (
+	"fmt"
+	"net/http"
+)
+
+// The Go half of the Agents system plugin: its restart recovery and its run,
+// worker and AG-UI routes. The composition root (system_plugins.go) calls
+// these while NewWithTools builds the service; they moved out of the service
+// API core unchanged.
+
+// startAgents prepares the agents' in-memory state and recovers the loaded
+// runs after a service restart, before any route serves. It reports whether
+// the recovery changed durable state; NewWithTools then persists it.
+func (s *service) startAgents(stateDir string) (bool, error) {
+	s.frontendRounds = make(map[string][]*frontendRound)
+	if err := s.details.open(stateDir); err != nil {
+		return false, fmt.Errorf("read transcript settings: %w", err)
+	}
+	// Agents reattach using their existing credentials. An uncertain launch never
+	// creates a second tmux session. Fresh authenticated worker events restore state.
+	dirty := s.recoverProjects()
+	for _, run := range s.state.Runs {
+		dirty = recoverIntegrations(run) || dirty
+		for _, w := range run.Workers {
+			if run.Status == "running" && w.State != "unknown" && w.State != "disconnected" && w.State != "stopping" && !ended(w.State) {
+				if w.isLocalClaudeWorker() && w.ProviderAvailability == providerAvailable &&
+					w.Control != nil && w.Control.ActiveTurnID != "" {
+					w.ProviderAvailability = providerChecking
+				}
+				w.State, w.Error = "unknown", "Service restarted. Waiting for evidence from the original worker."
+				if w.Control != nil {
+					for i := range w.Control.Messages {
+						message := &w.Control.Messages[i]
+						if message.Status == "processing" {
+							message.Status = "delivery_unknown"
+							s.markOperationEnd(run, w, message)
+							message.End.ConsoleInstance = ""
+						}
+					}
+				}
+				dirty = true
+			}
+		}
+		previous := run.Status
+		run.refreshOutcome()
+		dirty = dirty || previous != run.Status
+	}
+	return dirty, nil
+}
+
+// resumeAgentStops restarts the stops that a service restart interrupted,
+// after the recovered state persists. A durable stop request survives a
+// daemon restart. Stop targets stable managed IDs.
+func (s *service) resumeAgentStops() {
+	type interruptedStop struct {
+		id      string
+		workers []string
+	}
+	var interrupted []interruptedStop
+	for _, run := range s.state.Runs {
+		if run.Status != "stopping" {
+			continue
+		}
+		item := interruptedStop{id: run.ID}
+		for _, w := range run.Workers {
+			if w.State == "stopping" {
+				item.workers = append(item.workers, w.ID)
+			}
+		}
+		interrupted = append(interrupted, item)
+	}
+	var individualStops []string
+	for _, run := range s.state.Runs {
+		if run.Status != "stopping" && run.Status != "stopped" {
+			for _, w := range run.Workers {
+				if w.State == "stopping" {
+					individualStops = append(individualStops, w.ID)
+				}
+			}
+		}
+	}
+	for _, item := range interrupted {
+		go s.stop(item.id, item.workers)
+	}
+	for _, id := range individualStops {
+		go s.stopOne(id)
+	}
+}
+
+// registerAgentRoutes adds the Agents system plugin's routes to the service
+// mux, each with the auth class and body limit it had in the API core.
+func (s *service) registerAgentRoutes(mux *routeMux) {
+	mux.handle("GET /v1/ag-ui/events", ownerOnly, s.streamConsole)
+	mux.handle("POST /v1/ag-ui/workers/{worker}/run", ownerOnly, s.streamWorkerRun)
+	mux.handle("GET /v1/ag-ui/workers/{worker}/operations/{operation}", ownerOnly, s.observeWorkerRun)
+	mux.handle("GET /v1/ag-ui/workers/{worker}/operations", ownerOnly, s.handle(s.workerRunReceipt))
+	mux.handle("GET /v1/ag-ui/workers/{worker}", ownerOnly, s.handle(s.workerRunInfo))
+	mux.handle("GET /v1/workers/{worker}/history", ownerOnly, s.serveNativeHistoryPage)
+	mux.handle("GET /v1/workers/{worker}/provider-sessions", ownerOnly, s.listProviderSessions)
+	mux.handle("GET /v1/workers/{worker}/terminal", ownerOnly, s.serveTerminalAttachment)
+	mux.handle("POST /v1/workers/{worker}/output", workerOnly(WorkerSelf), s.handleJSONLimit(s.output, 16<<20))
+	mux.handle("GET /v1/workers/{worker}/output", workerOnly(WorkerSelf), s.handleJSON(s.outputStream))
+	mux.handle("GET /v1/workers/{worker}/live-source/events", ownerOnly, s.streamLiveSource)
+	mux.handle("POST /v1/workers/{worker}/live-source", workerOnly(WorkerSelf), s.handleJSONLimit(s.recordLiveSource, 2<<20))
+	mux.handle("POST /v1/workers/{worker}/live-source/batch", workerOnly(WorkerSelf), s.handleJSONLimit(s.recordLiveSourceBatch, 2<<20))
+	mux.handle("POST /v1/requests/{qid}/reconcile", ownerOrWorker(WorkerSupervisor), s.reconcileSSHReply)
+	mux.handle("POST /v1/runs/{run}/integrations", ownerOrWorker(WorkerCoordinator), s.handle(s.beginIntegration))
+	mux.handle("POST /v1/workers/{worker}/coding/commit", workerOnly(WorkerSelf), s.handle(s.codingCommit))
+	mux.handle("POST /v1/workers/{worker}/messages", ownerOrWorker(WorkerSupervisor), s.handlePreparedJSON(func(req *http.Request, actor string) (outcome, error) {
+		return s.applyEndpoint(req, actor, s.sendWorkerMessage)
+	}, 1<<20, s.prepareWorkerPrompt))
+	type route struct {
+		auth routeAuth
+		op   endpoint
+	}
+	for pattern, r := range map[string]route{
+		"GET /v1/projects":                {ownerOnly, s.listProjects},
+		"POST /v1/projects":               {ownerOnly, s.openProject},
+		"GET /v1/runs":                    {ownerOrWorker(WorkerProject), s.listRuns},
+		"POST /v1/runs":                   {ownerOnly, s.createRun},
+		"GET /v1/runs/{run}":              {ownerOrWorker(WorkerProject), s.getRun},
+		"POST /v1/runs/{run}/workers":     {ownerOrWorker(WorkerSelf), s.delegate},
+		"POST /v1/runs/{run}/stop":        {ownerOnly, s.stopRun},
+		"POST /v1/workers/{worker}/state": {workerOnly(WorkerSelf), s.workerState},
+		"POST /v1/ag-ui/workers/{worker}/requests/{qid}/reply":                       {ownerOnly, s.replyToWorkerRun},
+		"POST /v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result": {ownerOnly, s.resolveFrontendCall},
+		"POST /v1/workers/{worker}/frontend-tools/ready":                             {workerOnly(WorkerSelf), s.frontendToolReady},
+		"GET /v1/workers/{worker}/frontend-tools":                                    {workerOnly(WorkerSelf), s.listFrontendTools},
+		"POST /v1/workers/{worker}/frontend-tools/calls":                             {workerOnly(WorkerSelf), s.startFrontendCall},
+		"GET /v1/workers/{worker}/frontend-tools/calls/{call}":                       {workerOnly(WorkerSelf), s.readFrontendCall},
+		"POST /v1/workers/{worker}/frontend-tools/calls/{call}/cancel":               {workerOnly(WorkerSelf), s.cancelFrontendCall},
+		"POST /v1/workers/{worker}/result":                                           {workerOnly(WorkerSelf), s.workerResult},
+		"POST /v1/workers/{worker}/native-session":                                   {ownerOnly, s.bindNativeSession},
+		"POST /v1/workers/{worker}/control":                                          {ownerOnly, s.setWorkerControl},
+		"POST /v1/workers/{worker}/control/ready":                                    {workerOnly(WorkerSelf), s.workerControlReady},
+		"POST /v1/workers/{worker}/control/finish":                                   {workerOnly(WorkerSelf), s.finishWorkerTurn},
+		"POST /v1/workers/{worker}/control/provider-exit":                            {workerOnly(WorkerSelf), s.reportWorkerProviderExit},
+		"GET /v1/workers/{worker}/session":                                           {ownerOnly, s.getProviderSessionStatus},
+		"POST /v1/workers/{worker}/reattach":                                         {ownerOnly, s.reattachWorker},
+		"POST /v1/workers/{worker}/control/reattached":                               {workerOnly(WorkerSelf), s.readyReattachedWorker},
+		"POST /v1/workers/{worker}/control/reconcile":                                {workerOnly(WorkerSelf), s.reconcileWorkerProvider},
+		"POST /v1/workers/{worker}/control/interrupt/claim":                          {workerOnly(WorkerSelf), s.claimWorkerInterrupt},
+		"POST /v1/workers/{worker}/control/interrupt/report":                         {workerOnly(WorkerSelf), s.reportWorkerInterrupt},
+		"POST /v1/workers/{worker}/messages/{message}/claim":                         {workerOnly(WorkerSelf), s.claimWorkerMessage},
+		"POST /v1/workers/{worker}/interrupt":                                        {ownerOrWorker(WorkerSupervisor), s.interruptWorker},
+		"POST /v1/workers/{worker}/messages/{message}/cancel":                        {ownerOnly, s.cancelWorkerMessage},
+		"GET /v1/workers/{worker}/tool-details":                                      {ownerOnly, s.readToolDetails},
+		"GET /v1/settings/transcript":                                                {ownerOnly, s.readTranscriptSettings},
+		"POST /v1/settings/transcript":                                               {ownerOnly, s.setTranscriptSettings},
+		"POST /v1/workers/{worker}/stop":                                             {ownerOrWorker(WorkerSupervisor), s.stopWorker},
+	} {
+		handler := s.handle(r.op)
+		if pattern == "POST /v1/runs" {
+			handler = s.bindingTools(handler)
+		}
+		mux.handle(pattern, r.auth, handler)
+	}
+}

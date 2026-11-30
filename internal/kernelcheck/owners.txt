@@ -29,12 +29,13 @@
 # into a feature file here; it moves the feature code out instead. Changing a
 # kernel line in this file is a design decision for the PR description.
 #
-# ShellSystemPlugins.swift declares each system plugin's struct and lists them in
-# SystemPlugins.all. When an item moves its plugin's struct into a feature file,
-# the list would name a feature. In the same change, move SystemPlugins.all into
-# a file of its own and mark that file root here. The Go side needs the same
-# when item 5.14 makes the composition root read the registry: the one place
-# that lists the compiled-in system plugins is root, and nothing else is.
+# ShellSystemPlugins.swift declares the system plugins that have not moved yet.
+# SystemPluginList.swift lists every one in SystemPlugins.all and is root, so an
+# item can move its plugin's struct into a feature file (Agents and Harnesses
+# have) without the shell naming a feature. The Go side's composition root is
+# internal/service/system_plugins.go, root for the same reason: it calls each
+# system plugin's Go half, and nothing else in the kernel names one. Item 5.14
+# makes it read the registry instead of calling by name.
 #
 # Patterns are slash-separated paths from the repository root, matched with
 # Go's path.Match, so * stays inside one folder.
@@ -84,6 +85,7 @@ internal/sshlink/*.go                       hosts
 internal/relay/*.go                         hosts       # the hosted HTTPS relay connection
 
 # --- Go: the service package, file by file ---
+internal/service/system_plugins.go          root        # the composition root: calls each system plugin's Go half
 internal/service/api.go                     kernel      # the service API core
 internal/service/routes.go                  kernel      # the route table and auth classes
 internal/service/store.go                   kernel      # the state store
@@ -104,6 +106,7 @@ internal/service/workspace_handoff.go       teams
 internal/service/ssh_link.go                hosts
 # Runs, workers, AG-UI, consoles and prompts. No catch-all: a new file in this
 # kernel package must get its own line.
+internal/service/agents_plugin.go           agents      # the Agents plugin's restart recovery and routes
 internal/service/agui*.go                   agents
 internal/service/claude_progress.go         agents
 internal/service/commander_activity.go      agents
@@ -118,6 +121,7 @@ internal/service/native_session.go          agents
 internal/service/operation_projection.go    agents
 internal/service/output_batch.go            agents
 internal/service/projects.go                agents
+internal/service/runs.go                    agents      # run and worker endpoints, launch and stop
 internal/service/prompt.go                  agents
 internal/service/provider_session.go        agents
 internal/service/ssh_reconcile.go           agents
@@ -137,6 +141,7 @@ Sources/AgentCommander/*.generated.swift    exempt      # generated from plugin-
 Sources/AgentCommander/DesignPreview.swift  root        # the design gallery
 Sources/AgentCommander/ShellPreview.swift   root        # the design gallery
 Sources/AgentCommander/PreviewSamples.swift root        # the design gallery's sample values
+Sources/AgentCommander/SystemPluginList.swift root      # SystemPlugins.all: the one list of the compiled-in system plugins
 
 # Swift kernel: the window shell, registry, themes and layouts, renderer, client, components.
 Sources/AgentCommander/AgentCommander.swift         kernel   # the app's scenes
@@ -188,6 +193,7 @@ Sources/AgentCommander/Network*.swift               network
 Sources/AgentCommander/Multiplayer*.swift           network  # the tray and the relay session
 Sources/AgentCommander/Activity*.swift              agents
 Sources/AgentCommander/AGUI*.swift                  agents
+Sources/AgentCommander/AgentsSystemPlugin.swift     agents   # the Agents plugin: its navigation, pages and commands (item 5.2)
 Sources/AgentCommander/Background*.swift            agents
 Sources/AgentCommander/ClaudeProgress.swift         agents
 Sources/AgentCommander/CommanderActivity*.swift     agents

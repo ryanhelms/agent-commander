@@ -79,7 +79,8 @@ struct PageContribution: Identifiable, Sendable {
     var project: () -> AnyView?
     var needsYou: () -> AnyView
     var preferences: () -> AnyView
-    var harnesses: () -> AnyView
+    /// The harness the Harnesses page inspects: the window's selection, which the inbox also sets.
+    var harnessShown: Binding<String?>
     var plugins: () -> AnyView
 }
 
@@ -147,15 +148,6 @@ extension ContributionRegistry {
 
 // MARK: The system plugins' pages
 
-extension AgentsSystemPlugin {
-    /// A project's row is selected on its overview and on the wall of one of its runs, so the
-    /// overview is asked first and the wall draws when the window shows no overview.
-    var pages: [PageContribution] {
-        [PageContribution("\(id).project", draws: { LiveShell.projectKey(of: $0) != nil }) { $0.cockpit.project() },
-         PageContribution("\(id).wall", draws: { LiveShell.showsWall($0) }) { $0.cockpit.wall() }]
-    }
-}
-
 extension NeedsYouSystemPlugin {
     var pages: [PageContribution] {
         [PageContribution("\(id).inbox", places: [LiveShell.needsYou]) { $0.cockpit.needsYou() }]
@@ -193,12 +185,6 @@ extension TeamsSystemPlugin {
         [PageContribution("\(id).pages", draws: { TeamsPlace.hasPage($0) }) { context in
             context.shell.teamsPage.map { $0(context.place, context.show) }
         }]
-    }
-}
-
-extension HarnessesSystemPlugin {
-    var pages: [PageContribution] {
-        [PageContribution("\(id).harnesses", draws: { HarnessPlace.hasPage($0) }) { $0.cockpit.harnesses() }]
     }
 }
 

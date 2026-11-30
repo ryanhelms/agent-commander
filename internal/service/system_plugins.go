@@ -1,0 +1,28 @@
+package service
+
+import "agentcommander/internal/contributions"
+
+// The service's composition root: the one place that names the Go halves of
+// the compiled-in system plugins, as SystemPlugins.all does for the app.
+// owners.txt marks this file root. It holds direct calls only; each plugin's
+// code lives in that plugin's own files. A system plugin whose routes or
+// recovery still sit in the service API core (api.go) moves here when its
+// plan item moves it.
+
+// startSystemPlugins runs each system plugin's start-up on the loaded state,
+// before any route serves. It reports whether durable state changed.
+func (s *service) startSystemPlugins(stateDir string) (bool, error) {
+	return s.startAgents(stateDir)
+}
+
+// resumeSystemPlugins runs after the state that startSystemPlugins changed
+// has persisted.
+func (s *service) resumeSystemPlugins() {
+	s.resumeAgentStops()
+}
+
+// registerSystemPluginRoutes adds each system plugin's routes to the mux.
+func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry) {
+	s.registerHarnessRoutes(mux, stateDir, launcher, registry)
+	s.registerAgentRoutes(mux)
+}

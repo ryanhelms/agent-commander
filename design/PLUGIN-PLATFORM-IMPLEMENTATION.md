@@ -191,8 +191,47 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 | 4.4, 4.5 | Decided during the build: an update to an older version waits for consent even with the pinned key, and a plugin that ships a harness adapter asks for process consent. |
 | 5.1 | Decided during the build: sections live in `plugin-state/` beside `state.json`, one file per section and one per project for a project section, so a rollback of the run state never reaches them. A read migrates in memory and writes nothing; the first write keeps the older version's file as a backup. A value from a newer version, or one the section does not migrate from, is kept unread and never overwritten. A plugin's projection section is the workspace feed's `plugins` member, absent until a plugin projects. Removing a plugin keeps its sections, as disabling does. Only system plugins reach sections for now, from Go; a third-party plugin's access needs routes under `/v1/plugins/{id}` and its migrations run in its own process, both later. |
 | 6.1 | Decided during the build, open to the user's review: update checks run only when asked, through `POST /v1/plugins/updates/check` or `agentctl plugin updates --check`; nothing checks on a timer, at service start or when a stream connects, and reading notices never runs `gh`. A check reads the newest release's signed statement, signature and key, at most 73 KiB per plugin, and stages and installs nothing; the person takes the update through the existing stage and consent steps. A newest release signed by another key raises a failure notice and is not offered; a failed `gh` call raises none. The release's `publisher.pem` supplies the key, as before. The index's optional `publisher_key_fingerprint` can only refuse a release signed by another key (`plugins.CheckIndexEntry`); it never stands in for consent. The index lists no versions, and has no trust, verification or URL field. `GET /v1/catalog/notices/events` stays unchanged for the app's adapter item; the notice bus, `GET /v1/notices/events`, carries the same notices beside plugin ones. |
+| 5.2, 5.3, 5.17 | Decided by the coordinator, open to reversal: an entry leaves the allow-list only by a real move behind a system plugin. What cannot move without a rewrite or a behaviour change is listed as remaining. 5.2, 5.4, 5.6 and 5.13 stay open where they hit the cockpit screen. |
 | L.1 to L.4 | Out of this build. |
 | 7.1, 7.7 | Verify across two machines. The user authorized using a machine on their private network. Prefer a lab or idle one; install only under a user account in its own directory; do not stop or change services already running there; remove what was installed. This repository is public, so describe the machine generically, such as "a Linux lab host", never by name or address. |
+
+## Phase 5 stopped at the cockpit screen: re-planning needed (plan only)
+
+Remaining kernel check entries: 374. Item 5.17 ([#330](https://github.com/ryanhelms/agent-commander/issues/330)) stays open. The MQTT entries are a named exception until 3.13 to 3.15 happen; the Harnesses entries are assigned to 5.2 and 5.3.
+
+| Allow-list section | Entries left |
+| --- | --- |
+| 5.2 | 129 |
+| 5.3 | 29 |
+| 5.4 | 21 |
+| 5.5 | 10 |
+| 5.6 | 65 |
+| 5.7 | 1 |
+| 5.8 | 8 |
+| 5.9 | 9 |
+| 5.10 | 3 |
+| 5.11 | 4 |
+| 5.12 | 1 |
+| 5.13 | 28 |
+| 5.14 | 6 |
+| 5.15 | 27 |
+| 5.16 | 33 |
+
+Item 5.2 could not move as a plain refactor. `CockpitScreen` (about 1,900 lines) shares focus, the request drawer and stack, key handling and its change reactions between the shell and the wall. Every run component is used by that screen, so moving one would make the screen name a feature. Items 5.4, 5.6 and 5.13 edit the same files. None of the work below has started; the user decides whether it should.
+
+Add the extension points in this order. Each step is useful by itself and keeps the app working.
+
+| Step | Extension point | What it unblocks | Risk |
+| --- | --- | --- | --- |
+| 1 | Plugin-owned command handlers: a command carries its own action and enablement | Agents cases leave `CockpitCommand`; shell key handling stops naming features | Low to medium. Shortcut tests exist; key routing with focus is checked only by hand |
+| 2 | Plugin-owned navigation state and context: each system plugin keeps its selection and reads its own model | `ShellContext` and `ShellNavigationState` lose `wall`, `projects` and `harnesses` | Medium. Selection restore and deep links can break silently |
+| 3 | Toolbar items and scenes from plugins, with their environment stores | `AgentCommander.swift` stops declaring the native terminal scene and injecting feature stores | Medium. Window and scene behaviour is not covered by tests |
+| 4 | Overlays and sheets from plugins, with one focus order the shell owns | The request drawer and stack leave the screen; the wall can move | High. They draw over every page, and focus order affects keyboard and assistive use |
+| 5 | Move the wall and its components behind the Agents plugin | The 5.2 entries clear | High until a visual and keyboard check of the running app exists |
+
+Two smaller questions need a decision first: whether the JSON value and stream parser types the page renderer uses (`AGUIValue`, `AGUIEventStreamParser`, `AGUIStreamError`) become kernel types, and the same for `AdapterUpdateFeed.sleep`.
+
+On the service side, `Worker`, `Run`, `Question`, `LaunchSpec` and `database` stay in `store.go`, and the workspace feed builds its `runs` member itself. Moving them touches the state file's types and the rollback path, so it needs its own design. The kernel check does not see types declared inside kernel files.
 
 ## Returning to an older build
 

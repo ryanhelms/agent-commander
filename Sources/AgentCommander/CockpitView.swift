@@ -955,10 +955,7 @@ struct CockpitScreen: View {
                                         presentations: AttentionPresentationMenu.options, showsRecording: false,
                                         openAppSettings: { openSettings() }))
             },
-            harnesses: {
-                AnyView(HarnessesPage(place: selection, crumbs: navigation.crumbs,
-                                      context: shell.harnesses ?? Self.noHarnesses, shown: $ui.harnessShown))
-            },
+            harnessShown: $ui.harnessShown,
             plugins: {
                 AnyView(PluginsPage(place: selection, crumbs: navigation.crumbs,
                                     context: pluginsContext(shell), shown: $ui.pluginShown,
@@ -993,13 +990,6 @@ struct CockpitScreen: View {
         var seen = Set<String>()
         let known = content.runs.filter { seen.insert($0.path).inserted }.map { PluginProject(path: $0.path, name: $0.project) }
         context.projects = PluginProject.choices(known: known, plugins: context.plugins)
-        return context
-    }
-
-    /// Where nothing reports harnesses, the mode says so and offers no action.
-    private static var noHarnesses: HarnessesContext {
-        var context = HarnessesContext()
-        context.link = .unavailable
         return context
     }
 

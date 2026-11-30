@@ -16,9 +16,9 @@
 #
 # which rewrites this file without the stale entries and never adds one.
 #
-# When an item moves its system plugin's struct out of ShellSystemPlugins.swift,
-# move SystemPlugins.all into a file of its own, marked root in owners.txt, in
-# the same change. Otherwise the list names a feature and the check fails.
+# SystemPlugins.all is in SystemPluginList.swift, marked root in owners.txt, so
+# an item can move its system plugin's struct out of ShellSystemPlugins.swift
+# into a feature file.
 
 [5.2] Agents and Projects, app half: 129 entries in 13 files
 Sources/AgentCommander/AgentCommander.swift
@@ -164,88 +164,13 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
-[5.3] Agents and Projects, service half: 106 entries in 3 files
+[5.3] Agents and Projects, service half: 29 entries in 3 files
 internal/service/api.go
-    ClaudeProgress.valid
-    CodingHandoff
-    CodingTest
-    CommanderToolInput
-    ConsoleEvent.validTextStream
-    Project
     QuestionChoice
-    Worker.observeClaudeProgress
-    Worker.observeTelemetry
-    aguiRun
-    aguiWorker
-    aguiWorker.projectMessages
-    appendConsoleEvents
-    failReattachment
     formatQuestion
-    frontendRound
-    lastSequence
     launchCheck
     launchCheckKey
-    launchPrerequisites
-    outputReceipt
-    providerReattaching
-    recoverIntegrations
-    service.beginIntegration
-    service.bindNativeSession
-    service.cancelFrontendCall
-    service.cancelWorkerMessage
-    service.checkOutputBatch
-    service.claimWorkerInterrupt
-    service.claimWorkerMessage
-    service.codingCommit
-    service.ensureProject
-    service.finishWorkerTurn
-    service.frontendToolReady
-    service.getProviderSessionStatus
-    service.interruptWorker
-    service.listFrontendTools
-    service.listProjects
-    service.listProviderSessions
-    service.markOperationEnd
-    service.observeWorkerRun
-    service.openProject
-    service.outputStream
-    service.prepareLaunch
-    service.prepareWorkerPrompt
-    service.projectByID
-    service.readFrontendCall
-    service.readToolDetails
-    service.readTranscriptSettings
-    service.readyReattachedWorker
-    service.reattachWorker
-    service.reconcileSSHReply
-    service.recordLiveSource
-    service.recordLiveSourceBatch
-    service.recoverProjects
-    service.replyToWorkerRun
-    service.reportWorkerInterrupt
-    service.resolveFrontendCall
-    service.sendWorkerMessage
-    service.serveNativeHistoryPage
-    service.serveTerminalAttachment
-    service.setTranscriptSettings
-    service.setWorkerControl
-    service.startFrontendCall
-    service.stopOne
-    service.stopWorker
-    service.stopWorkerInbox
-    service.streamConsole
-    service.streamLiveSource
-    service.streamWorkerRun
-    service.workerControlReady
-    service.workerRunInfo
-    service.workerRunReceipt
-    toolDetailStore.add
-    toolDetailStore.open
-    toolDetailStore.prepare
     validateChoices
-    workerOutput
-    workerOutput.receipt
-    worktrees.VerifyRevision
 internal/service/store.go
     ClaudeProgress
     CodingHandoff
@@ -257,9 +182,7 @@ internal/service/store.go
     ReattachSpec
     SessionCapabilities
     WorkerControl
-    WorkerControl.next
     WorkerTelemetry
-    failReattachment
     frontendRound
     liveSourceStore
     outputReceipt
@@ -305,7 +228,7 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/SingleInstanceLaunch.swift
     CommanderExternalLink
 
-[5.5] Needs you, service half: 11 entries in 2 files
+[5.5] Needs you, service half: 10 entries in 2 files
 internal/service/api.go
     ACPSessionPermissionScope
     activeProviderTurn
@@ -315,7 +238,6 @@ internal/service/api.go
     service.completeElicitation
     service.dismissProviderPermission
     service.listElicitations
-    service.retireProviderPermissions
     service.waitWorkerControl
 internal/service/store.go
     activeElicitation
@@ -435,17 +357,11 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/ShellPages.swift
     TeamsPlace
 
-[5.10] Teams, service half: 9 entries in 2 files
+[5.10] Teams, service half: 3 entries in 2 files
 internal/service/api.go
-    service.acceptWorkspaceHandoff
-    service.expireWorkspaceHandoff
-    service.failWorkspaceHandoff
-    service.finishWorkspaceHandoff
     service.getWorkspaceHandoff
     service.postWorkspaceHandoff
-    workspaceHandoff.expiredBeforeClaim
 internal/service/store.go
-    service.failWorkspaceHandoff
     workspaceHandoff
 
 [5.11] Hosts, app half: 4 entries in 4 files
@@ -581,7 +497,7 @@ Sources/AgentCommander/ServiceClient.swift
     WorkerInterruptTarget
     WorkerPromptCapabilities
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 52 entries in 22 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 40 entries in 20 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -598,7 +514,6 @@ Sources/AgentCommander/CockpitView.swift
     HarnessSessionSheet
     HarnessTally
     HarnessesContext
-    HarnessesPage
     ProviderAvailability
 Sources/AgentCommander/Components.swift
     ContributedHarnessNames
@@ -618,13 +533,8 @@ Sources/AgentCommander/ShellContributions.swift
     HarnessTally
 Sources/AgentCommander/ShellLive.swift
     HarnessAlert
-    HarnessPlace
     HarnessTally
     HarnessesContext
-Sources/AgentCommander/ShellPages.swift
-    HarnessPlace
-Sources/AgentCommander/ShellSystemPlugins.swift
-    HarnessPlace
 internal/notices/notices.go
     catalog.RefreshNotices
 internal/plugins/consent.go
@@ -633,15 +543,7 @@ internal/plugins/schema2.go
     CheckHarnessID
     HarnessPoint
 internal/service/api.go
-    Worker.isLocalClaudeWorker
     Worker.providerBlocksControl
-    harnessRoutes
-    harnessRoutes.register
-    providerAvailable
-    providerChecking
-    service.reconcileWorkerProvider
-    service.reportWorkerProviderExit
-    service.streamCatalogNotices
 internal/service/contributions.go
     writeHarnessJSON
 internal/service/notices.go
