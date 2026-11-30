@@ -162,6 +162,7 @@
         },
         "themes": {
           "type": "array",
+          "maxItems": 16,
           "items": {
             "$ref": "theme.schema.json"
           }

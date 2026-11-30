@@ -150,6 +150,9 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 		ids["nav.places"] = append(ids["nav.places"], v.ID)
 	}
 	for _, v := range c.Themes {
+		if v.Tokens != nil {
+			return fmt.Errorf("theme %q: leave tokens out; Commander reads them from the theme's file", v.ID)
+		}
 		ids["themes"] = append(ids["themes"], v.ID)
 	}
 	for _, v := range c.Layouts {

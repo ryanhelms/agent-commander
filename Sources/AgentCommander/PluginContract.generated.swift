@@ -315,11 +315,13 @@ struct ContractTheme: Codable, Equatable, Sendable {
     var file: String
     var id: String
     var title: String
+    var tokens: ContractThemeTokens?
 
     enum CodingKeys: String, CodingKey {
         case file
         case id
         case title
+        case tokens
     }
 }
 

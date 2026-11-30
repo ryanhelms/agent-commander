@@ -62,6 +62,8 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 - Size limits in bytes, and that a package path stays inside the package.
 - Only system plugins use `native` pages and `order` on a mode.
 - `write` tools are refused until plan item 6.4.
+- A theme's token file matches `theme-tokens.schema.json`. Install refuses a file that misses a role and names each missing role, such as `color.live`. A token file is at most 32 KiB, and a manifest has at most 16 themes. A manifest leaves a theme's `tokens` out; the contribution snapshot fills it with the file's contents.
+- A layout names a host `template`. A `template_file` is refused until plan item 3.6 defines its format.
 
 ## Not here yet
 

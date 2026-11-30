@@ -23,7 +23,7 @@ func (p *pluginRoutes) syncContributions(g *toolGeneration) {
 			if g.plugins.Refused(record.ID) {
 				continue
 			}
-			byPoint, err := record.Contributions()
+			byPoint, err := record.Contributions(p.stateDir)
 			if err == nil {
 				_, err = p.contributions.Put(contributions.Owner{ID: record.ID, Version: record.Version}, byPoint)
 			}

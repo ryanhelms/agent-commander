@@ -85,6 +85,9 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 			return Record{}, fmt.Errorf("%s names %s, which is not a file in the package", ManifestName, file)
 		}
 	}
+	if err := checkAppearance(manifest, pkg); err != nil {
+		return Record{}, err
+	}
 	// A plugin with no runtime has nothing to start.
 	if runtime := manifest.Runtime; runtime != nil {
 		record.Command, record.EnvAllow = runtime.Command, runtime.EnvAllow

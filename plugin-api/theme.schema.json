@@ -20,6 +20,10 @@
     "file": {
       "$ref": "common.schema.json#/$defs/packagePath",
       "description": "A token file matching theme-tokens.schema.json."
+    },
+    "tokens": {
+      "$ref": "theme-tokens.schema.json",
+      "description": "The token file's contents. Commander fills it in the contribution snapshot after checking the file at install. A manifest leaves it out."
     }
   }
 }

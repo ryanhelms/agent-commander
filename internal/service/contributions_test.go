@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentcommander/internal/contributions"
+	"agentcommander/internal/plugins"
 	pluginapi "agentcommander/plugin-api"
 )
 
@@ -146,5 +147,51 @@ func TestContributionStreamSeesAddAndRemove(t *testing.T) {
 	}
 	if gone := next(); gone.Revision != 2 || len(gone.Contributions) != 0 {
 		t.Fatalf("after remove %+v", gone)
+	}
+}
+
+// A theme's snapshot entry carries its token file, so the app can draw it
+// from the snapshot alone (plan items 2.2 and 2.3).
+func TestThemeContributionCarriesItsTokens(t *testing.T) {
+	src := t.TempDir()
+	tokens, err := os.ReadFile(filepath.Join("..", "..", "plugin-api", "examples", "theme-tokens", "valid", "console.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"schema":2,"id":"acme.paper","version":"1.0.0","api":"1","name":"Paper",
+"contributes":{"themes":[{"id":"acme.paper","title":"Paper","file":"themes/paper.json"}],
+"layouts":[{"id":"acme.paper.compact","title":"Compact","template":"mode-rail","density":"compact"}]}}`
+	for name, content := range map[string][]byte{"plugin.json": []byte(manifest), "themes/paper.json": tokens} {
+		path := filepath.Join(src, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	if _, err := plugins.Install(context.Background(), dir, src, plugins.InstallOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := testPluginRoutes(t, dir).contributions.Snapshot()
+	raw, _ := json.Marshal(snapshot)
+	var document any
+	_ = json.Unmarshal(raw, &document)
+	if schema, err := pluginapi.Schema("contribution-snapshot"); err != nil || schema.Validate(document) != nil {
+		t.Fatalf("the snapshot does not match its contract schema: %v", err)
+	}
+	if len(snapshot.Contributions) != 2 {
+		t.Fatalf("snapshot %s", raw)
+	}
+	var layout pluginapi.Layout
+	var theme pluginapi.Theme
+	if err := json.Unmarshal(snapshot.Contributions[0].Value, &layout); err != nil || snapshot.Contributions[0].Point != "layouts" ||
+		layout.Template != pluginapi.LayoutTemplateModeRail || layout.Density != pluginapi.LayoutDensityCompact {
+		t.Fatalf("layouts entry %s (%v)", snapshot.Contributions[0].Value, err)
+	}
+	if err := json.Unmarshal(snapshot.Contributions[1].Value, &theme); err != nil || theme.Tokens == nil ||
+		theme.Tokens.Name != "Console" || theme.Tokens.Color.Live == "" {
+		t.Fatalf("themes entry %s (%v)", snapshot.Contributions[1].Value, err)
 	}
 }

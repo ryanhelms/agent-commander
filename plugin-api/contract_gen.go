@@ -192,9 +192,10 @@ const (
 
 // Theme: One entry of contributes["themes"].
 type Theme struct {
-	File  string `json:"file"`
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	File   string       `json:"file"`
+	ID     string       `json:"id"`
+	Title  string       `json:"title"`
+	Tokens *ThemeTokens `json:"tokens,omitempty"`
 }
 
 // ThemeTokens: The roles of design/system/tokens.json themes, including the Increase Contrast and Reduce Transparency roles. A theme that misses a role is refused.

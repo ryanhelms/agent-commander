@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agentcommander/internal/contributions"
 )
 
 const themeOnly = `{"schema":2,"id":"acme.paper","version":"1.0.0","api":"1","name":"Paper",
@@ -22,14 +24,27 @@ func packageWith(t *testing.T, manifest string, files ...string) string {
 			t.Fatal(err)
 		}
 		content := "{}"
-		if file == ManifestName {
+		switch {
+		case file == ManifestName:
 			content = manifest
+		case strings.HasPrefix(file, "themes/"):
+			content = validTheme(t)
 		}
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return dir
+}
+
+// validTheme is a token file with every role.
+func validTheme(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "plugin-api", "examples", "theme-tokens", "valid", "black-glass.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 func TestThemeOnlyPluginInstallsWithoutAProcess(t *testing.T) {
@@ -56,6 +71,21 @@ func TestThemeOnlyPluginInstallsWithoutAProcess(t *testing.T) {
 	defer host.Close()
 	if len(host.Tools()) != 0 || len(host.Problems) != 0 {
 		t.Fatalf("tools %v, problems %v", host.Tools(), host.Problems)
+	}
+	byPoint, err := got.Contributions(state)
+	if err != nil || len(byPoint["themes"]) != 1 {
+		t.Fatalf("contributions = %v, %v", byPoint, err)
+	}
+	var theme struct {
+		File   string `json:"file"`
+		Tokens struct {
+			Name  string            `json:"name"`
+			Color map[string]string `json:"color"`
+		} `json:"tokens"`
+	}
+	if err := json.Unmarshal(byPoint["themes"][0], &theme); err != nil || theme.File != "themes/paper.json" ||
+		theme.Tokens.Name != "Black glass" || theme.Tokens.Color["live"] == "" {
+		t.Fatalf("themes entry = %s, %v", byPoint["themes"][0], err)
 	}
 	if _, err := Remove(state, "acme.paper"); err != nil {
 		t.Fatal(err)
@@ -129,5 +159,95 @@ func TestSchemaOneInstalledFileMigrates(t *testing.T) {
 	}
 	if records, err = List(state); err != nil || len(records) != 2 || records[0].Contributes.Tools[0].ID != "acme.old.get" {
 		t.Fatalf("after migration: %+v, %v", records, err)
+	}
+}
+
+func TestThemeMissingARoleIsRefusedWithTheRoleName(t *testing.T) {
+	var tokens map[string]any
+	if err := json.Unmarshal([]byte(validTheme(t)), &tokens); err != nil {
+		t.Fatal(err)
+	}
+	delete(tokens["color"].(map[string]any), "live")
+	delete(tokens["contrast"].(map[string]any), "strongBorder")
+	delete(tokens["surface"].(map[string]any)["panelShadow"].(map[string]any), "radius")
+	raw, _ := json.Marshal(tokens)
+	src := packageWith(t, themeOnly, "themes/paper.json")
+	if err := os.WriteFile(filepath.Join(src, "themes", "paper.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	_, err := Install(context.Background(), state, src, InstallOptions{})
+	want := `theme "acme.paper" (themes/paper.json): the theme is missing the roles color.live, contrast.strongBorder, surface.panelShadow.radius`
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %s", err, want)
+	}
+	if installed, _ := List(state); len(installed) != 0 {
+		t.Fatalf("a refused theme was installed: %+v", installed)
+	}
+}
+
+func TestAppearanceRefusals(t *testing.T) {
+	var tokens any
+	if err := json.Unmarshal([]byte(validTheme(t)), &tokens); err != nil {
+		t.Fatal(err)
+	}
+	manifest := func(contributes map[string]any) string {
+		raw, _ := json.Marshal(map[string]any{"schema": 2, "id": "acme.paper", "version": "1.0.0", "api": "1", "name": "Paper", "contributes": contributes})
+		return string(raw)
+	}
+	for want, m := range map[string]string{
+		"leave tokens out": manifest(map[string]any{"themes": []any{map[string]any{"id": "acme.paper", "title": "P", "file": "themes/paper.json", "tokens": tokens}}}),
+		"template_file":    manifest(map[string]any{"layouts": []any{map[string]any{"id": "acme.paper", "title": "P", "template_file": "themes/t.json", "density": "compact"}}}),
+	} {
+		_, err := Install(context.Background(), t.TempDir(), packageWith(t, m, "themes/paper.json", "themes/t.json"), InstallOptions{})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want an error with %q, got %v", want, err)
+		}
+	}
+	bad := packageWith(t, themeOnly, "themes/paper.json")
+	if err := os.WriteFile(filepath.Join(bad, "themes", "paper.json"), []byte(`{"name":`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(context.Background(), t.TempDir(), bad, InstallOptions{}); err == nil || !strings.Contains(err.Error(), "not JSON") {
+		t.Errorf("a broken token file: %v", err)
+	}
+	layout := manifest(map[string]any{"layouts": []any{map[string]any{"id": "acme.paper", "title": "P", "template": "needs-you-first", "density": "compact"}}})
+	if _, err := Install(context.Background(), t.TempDir(), packageWith(t, layout), InstallOptions{}); err != nil {
+		t.Errorf("a host-template layout: %v", err)
+	}
+}
+
+// A token file that stops matching the token set after install, such as when
+// a role is added, holds back only that theme; the plugin's other entries stay.
+func TestStaleThemeHoldsBackOnlyItsEntry(t *testing.T) {
+	manifest := `{"schema":2,"id":"acme.paper","version":"1.0.0","api":"1","name":"Paper",
+"contributes":{"themes":[{"id":"acme.paper","title":"Paper","file":"themes/paper.json"}],
+"layouts":[{"id":"acme.paper.compact","title":"Compact","template":"mode-rail","density":"compact"}]}}`
+	state := t.TempDir()
+	record, err := Install(context.Background(), state, packageWith(t, manifest, "themes/paper.json"), InstallOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokens map[string]any
+	_ = json.Unmarshal([]byte(validTheme(t)), &tokens)
+	delete(tokens["color"].(map[string]any), "live")
+	raw, _ := json.Marshal(tokens)
+	if err := os.WriteFile(filepath.Join(record.Dir(state), "themes", "paper.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	byPoint, err := record.Contributions(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := contributions.New()
+	if _, err := registry.Put(contributions.Owner{ID: record.ID, Version: record.Version}, byPoint); err != nil {
+		t.Fatal(err)
+	}
+	problems := registry.Problems(record.ID)
+	if len(problems) != 1 || problems[0].Point != "themes" || !strings.Contains(problems[0].Reason, "live") {
+		t.Fatalf("problems = %+v", problems)
+	}
+	if s := registry.Snapshot(); len(s.Contributions) != 1 || s.Contributions[0].Point != "layouts" {
+		t.Fatalf("snapshot = %+v", s)
 	}
 }

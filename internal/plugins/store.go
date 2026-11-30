@@ -137,7 +137,10 @@ func saveInstalled(stateDir string, records []Record) error {
 
 // Contributions returns what the record contributes, by extension point: the
 // kernel points and any plugin-defined ones, each entry as consented at install.
-func (r Record) Contributions() (map[string][]json.RawMessage, error) {
+// Each themes entry also carries its token file's contents in tokens, read
+// from the installed package under stateDir; call it after the package's
+// digest is checked.
+func (r Record) Contributions(stateDir string) (map[string][]json.RawMessage, error) {
 	if r.Contributes == nil {
 		return nil, nil
 	}
@@ -148,6 +151,11 @@ func (r Record) Contributions() (map[string][]json.RawMessage, error) {
 	var byPoint map[string][]json.RawMessage
 	if err := json.Unmarshal(raw, &byPoint); err != nil {
 		return nil, fmt.Errorf("plugin %s contributions: %w", r.ID, err)
+	}
+	if themes := byPoint["themes"]; len(themes) > 0 {
+		if byPoint["themes"], err = withThemeTokens(r.Dir(stateDir), r.Contributes.Themes, themes); err != nil {
+			return nil, fmt.Errorf("plugin %s contributions: %w", r.ID, err)
+		}
 	}
 	return byPoint, nil
 }
