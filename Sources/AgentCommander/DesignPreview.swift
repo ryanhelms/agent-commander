@@ -636,13 +636,12 @@ final class PreviewStore {
 
 struct DesignPreviewPage: View {
     @State private var store: PreviewStore
-    @Environment(ConsoleModeStore.self) private var consoleModes: ConsoleModeStore?
     // Handed to the floating PiP fixture's panel, as the live cockpit hands over its model's.
+    @Environment(ConsoleModeStore.self) private var consoleModes: ConsoleModeStore?
     @Environment(ToolDetailStore.self) private var toolDetails: ToolDetailStore?
     @Environment(CompactionSummaryStore.self) private var compactions: CompactionSummaryStore?
     @Environment(ReplyAttachmentStore.self) private var replyAttachments: ReplyAttachmentStore?
     @Environment(SessionMessageStore.self) private var sessionMessages: SessionMessageStore?
-    @Environment(NativeTerminalLedger.self) private var nativeTerminals: NativeTerminalLedger?
 
     init(scenario: DesignPreviewScenario) {
         _store = State(initialValue: PreviewStore(scenario: scenario))
@@ -662,9 +661,6 @@ struct DesignPreviewPage: View {
             .task { await store.runActivity() }
             .task(id: store.visit) { await store.settle(visit: store.visit) }
             .task(id: store.visit) { await floatPiP() }
-            .onAppear {
-                if let display = ConversationFixture.display { consoleModes?.applyGlobal(display) }
-            }
     }
 
     /// The floating PiP fixture: the live app's panel, fed from this visit's sample state, for as
@@ -675,8 +671,7 @@ struct DesignPreviewPage: View {
         let controller = FloatingAttentionController(
             content: { DesignFixture.content(for: store) }, ui: store.ui, actions: DesignFixture.actions(for: store),
             stores: AttentionPanelStores(consoleModes: consoleModes, toolDetails: toolDetails, compactions: compactions,
-                                         replyAttachments: replyAttachments, sessionMessages: sessionMessages,
-                                         nativeTerminals: nativeTerminals),
+                                         replyAttachments: replyAttachments, sessionMessages: sessionMessages),
             defaults: FloatingPiPFixture.defaults)
         controller.start()
         while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }

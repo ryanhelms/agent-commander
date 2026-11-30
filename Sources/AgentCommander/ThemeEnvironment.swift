@@ -17,7 +17,7 @@ extension EnvironmentValues {
 }
 
 /// The person's theme choice, kept in user defaults under `appearance.theme`. Console until they
-/// choose; black glass stays on offer in Preferences.
+/// choose, and for a stored value that names no theme; black glass and quiet are on offer in Settings.
 enum ThemeChoice {
     static let key = "appearance.theme"
     static let fallback = ThemeID.console
@@ -60,7 +60,7 @@ extension View {
 
 /// A colour role of the current theme. Increase Contrast swaps the secondary ink for
 /// `strongSecondary` and every rule or outline role for `strongBorder`, as tokens.json
-/// "appearanceOverrides" requires.
+/// "appearanceOverrides" requires. It also raises the tertiary ink one step, to `secondary`.
 struct ThemeInk: ShapeStyle {
     let role: KeyPath<Theme, ThemeColor> & Sendable
 
@@ -68,9 +68,20 @@ struct ThemeInk: ShapeStyle {
         let theme = environment.theme
         if environment.usesStrongContrast {
             if role == \Theme.color.secondary { return theme.contrast.strongSecondary.color }
+            if role == \Theme.color.tertiary { return theme.color.secondary.color }
             if Self.isOutline(role) { return theme.contrast.strongBorder.color }
+            // A shell ink names one of the two quiet inks, and is raised as that ink is.
+            if Self.isShellInk(role) {
+                let value = theme[keyPath: role]
+                if value == theme.color.secondary { return theme.contrast.strongSecondary.color }
+                if value == theme.color.tertiary { return theme.color.secondary.color }
+            }
         }
         return theme[keyPath: role].color
+    }
+
+    static func isShellInk(_ role: KeyPath<Theme, ThemeColor>) -> Bool {
+        role == \Theme.shell.groupInk || role == \Theme.shell.countInk || role == \Theme.shell.crumbInk
     }
 
     static func isOutline(_ role: KeyPath<Theme, ThemeColor>) -> Bool {

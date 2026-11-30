@@ -10,6 +10,8 @@ import SwiftUI
 //   Atoms      IDChip, PathText         a short ID with its full value in help; a middle-cut path
 //   Molecules  ResultFieldList          label and typed value rows (the generic renderer)
 //              ResultRecordTable        a uniform list as a table
+//              ResultRosterWorkers      a run roster's worker table; a row opens its worker card,
+//                                       by exact worker ID (`RosterDrillDown`)
 //              ResultQuote              quoted text that keeps its line breaks, clamped
 //              ResultWell               file lines, terminal output or a change in the terminal face
 //              ResultEmptyState         the sentence an empty result reads as
@@ -401,59 +403,75 @@ private struct ResultWellLineVoice: ViewModifier {
     }
 }
 
-/// The images of an image result: one thumbnail per distinct PNG over its media type, then the
-/// fallback sentence when a part's bytes were not kept. Each thumbnail is decoded on this Mac
-/// from the bytes in the record, reduced as it is read; nothing is fetched.
+/// The images of an image result: one thumbnail per distinct PNG or GIF over its media type, then
+/// the fallback sentence, naming the stated type, for each part whose bytes were not kept. Each
+/// thumbnail is decoded on this Mac from the bytes in the record, reduced as it is read; a GIF
+/// shows its first frame, still. Nothing is fetched.
 struct ResultImageRow: View {
     let images: ResultImages
     let metrics: PrettyMetrics
+    /// What VoiceOver calls each thumbnail: the image a tool returned, or one sent in a reply.
+    var subject = "returned image"
 
     /// The approved thumbnail box (spec section H). A smaller image keeps its own size.
     static let box = CGSize(width: 176, height: 108)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(images.images.enumerated()), id: \.offset) { _, data in
-                ResultImageThumbnail(data: data, metrics: metrics)
+            ForEach(Array(images.images.enumerated()), id: \.offset) { _, image in
+                ResultImageThumbnail(image: image, metrics: metrics, subject: subject)
             }
-            if images.unkept > 0 {
-                ResultEmptyState(sentence: ResultImages.unkeptSentence, metrics: metrics)
-                    .accessibilityLabel(images.unkept == 1 ? ResultImages.unkeptSentence
-                                        : "\(images.unkept) images. " + ResultImages.unkeptSentence)
+            // One sentence per stated type, in the order first sent, with its count when several.
+            ForEach(Self.unkeptGroups(images.unkept), id: \.format) { group in
+                let sentence = ResultImages.unkeptSentence(group.format)
+                ResultEmptyState(sentence: sentence, metrics: metrics)
+                    .accessibilityLabel(group.count == 1 ? sentence : "\(group.count) images. " + sentence)
             }
         }
         .textSelection(.disabled)
     }
+
+    static func unkeptGroups(_ unkept: [ResultImages.Format]) -> [(format: ResultImages.Format, count: Int)] {
+        var groups: [(format: ResultImages.Format, count: Int)] = []
+        for format in unkept {
+            if let at = groups.firstIndex(where: { $0.format == format }) { groups[at].count += 1 }
+            else { groups.append((format, 1)) }
+        }
+        return groups
+    }
 }
 
-/// One thumbnail and its media type. Bytes no decoder reads fall back to the sentence.
+/// One thumbnail and its media type. Bytes the decoder does not read as that type fall back to
+/// the sentence.
 private struct ResultImageThumbnail: View {
-    let data: Data
+    let image: ResultImages.Image
     let metrics: PrettyMetrics
-    @State private var image: NSImage?
+    let subject: String
+    @State private var still: NSImage?
     @State private var decoded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let image {
+            if let still {
                 let shape = RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                Image(nsImage: image)
+                Image(nsImage: still)
                     .resizable().interpolation(.medium)
                     .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: min(image.size.width, ResultImageRow.box.width),
-                           maxHeight: min(image.size.height, ResultImageRow.box.height), alignment: .leading)
+                    .frame(maxWidth: min(still.size.width, ResultImageRow.box.width),
+                           maxHeight: min(still.size.height, ResultImageRow.box.height), alignment: .leading)
                     .clipShape(shape)
                     .overlay { shape.strokeBorder(Palette.border, lineWidth: 1) }
-                    .accessibilityLabel("Thumbnail of the returned image")
-                Text(verbatim: ResultImages.mediaType)
+                    .accessibilityLabel(image.format == .gif ? "Thumbnail of the \(subject), first frame"
+                                        : "Thumbnail of the \(subject)")
+                Text(verbatim: image.mediaType)
                     .font(.system(size: metrics.detailSize - 1)).foregroundStyle(.inkSecondary)
             } else if decoded {
-                ResultEmptyState(sentence: ResultImages.unkeptSentence, metrics: metrics)
+                ResultEmptyState(sentence: ResultImages.unkeptSentence(image.format), metrics: metrics)
             }
         }
-        .task(id: data) {
+        .task(id: image.data) {
             // Twice the box, for a Retina display. The decoder never builds the full image.
-            image = SourceAttachment.thumbnail(of: data, maxPixel: Int(ResultImageRow.box.width) * 2)
+            still = ResultImages.preview(image, maxPixel: Int(ResultImageRow.box.width) * 2)
             decoded = true
         }
     }
@@ -718,6 +736,13 @@ struct ResultRecordTable: View {
     var limit = 12
     /// The strings the service shortened in `items`, as paths from the list.
     var shortened = ShortenedPaths.none
+    /// Opt-in: the exact ID each row opens, in item order, nil for a row that opens nothing. Only
+    /// the run roster passes it (`RosterDrillDown.rowIDs`); every other table has no row action.
+    var rowIDs: [String?]? = nil
+    /// The ID whose row is open.
+    var opened: String? = nil
+    /// Opens or closes the row with this exact ID.
+    var toggle: ((String) -> Void)? = nil
     @State private var showsAll = false
 
     static func columns(of items: [OrderedJSON]) -> [String] { ResultShape.columns(of: items) }
@@ -737,7 +762,10 @@ struct ResultRecordTable: View {
                     Rectangle().fill(Palette.hairline).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                     GridRow {
                         ForEach(keys, id: \.self) { key in
-                            if shortened.under(index).under(key).isHere, let text = item[key]?.string {
+                            // `shown` is a prefix of `items`, so a row's index is its item's.
+                            if key == keys.first, let toggle, let id = rowID(index) {
+                                rowButton(id: id, index: index, item: item, key: key, toggle: toggle)
+                            } else if shortened.under(index).under(key).isHere, let text = item[key]?.string {
                                 // The cell's own value was shortened: the tag sits in the cell.
                                 VStack(alignment: .leading, spacing: 4) {
                                     cell(key, .string(ShortenedPaths.unmarked(text)))
@@ -759,6 +787,36 @@ struct ResultRecordTable: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func rowID(_ index: Int) -> String? {
+        guard let rowIDs, rowIDs.indices.contains(index) else { return nil }
+        return rowIDs[index]
+    }
+
+    /// The row's first cell as the control that opens the row: a chevron, then the cell as drawn.
+    /// Reached by Tab under Keyboard navigation; Space and Return toggle it.
+    private func rowButton(id: String, index: Int, item: OrderedJSON, key: String,
+                           toggle: @escaping (String) -> Void) -> some View {
+        let isOpen = opened == id
+        let name = item[key]?.scalarText.map { ShortenedPaths.unmarked($0) } ?? id
+        let isCut = shortened.under(index).under(key).isHere
+        return Button { toggle(id) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                ActivityChevron(isExpanded: isOpen, size: metrics.detailSize)
+                VStack(alignment: .leading, spacing: 4) {
+                    cell(key, item[key]?.string.map { .string(ShortenedPaths.unmarked($0)) } ?? item[key])
+                    if isCut { ResultShortenedTag(metrics: metrics) }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ActivityRowButtonStyle())
+        .textSelection(.disabled)
+        .help(isOpen ? "Close the worker card for \(name)" : "Open the worker card for \(name)")
+        .accessibilityLabel("Worker \(name)")
+        .accessibilityValue(isOpen ? "Card open" : "Card closed")
+        .accessibilityHint("Shows this worker's card under the table")
+    }
+
     @ViewBuilder private func cell(_ key: String, _ value: OrderedJSON?) -> some View {
         let size = metrics.detailSize
         if let value, !value.isEmpty, let text = value.scalarText {
@@ -773,6 +831,37 @@ struct ResultRecordTable: View {
             }
         } else {
             Text(value == nil || value?.isEmpty == true ? "none" : "…").font(.system(size: size)).foregroundStyle(.inkSecondary)
+        }
+    }
+}
+
+/// MOLECULE. A run roster's worker table, where a row opens that worker's card beneath the table
+/// (`RosterDrillDown`). One card is open at a time, chosen by the worker's exact ID. A row with
+/// no exact ID draws as a plain row.
+struct ResultRosterWorkers: View {
+    let workers: [OrderedJSON]
+    let metrics: PrettyMetrics
+    var hidesSecrets = false
+    /// The strings the service shortened in `workers`, as paths from the list.
+    var shortened = ShortenedPaths.none
+    @State private var opened: String?
+
+    static func columns(_ workers: [OrderedJSON]) -> [String] { RosterDrillDown.columns(workers) }
+
+    var body: some View {
+        let ids = RosterDrillDown.rowIDs(workers)
+        VStack(alignment: .leading, spacing: 8) {
+            ResultRecordTable(items: workers, metrics: metrics, hidesSecrets: hidesSecrets, columns: Self.columns(workers),
+                              shortened: shortened, rowIDs: ids, opened: opened,
+                              toggle: { id in opened = opened == id ? nil : id })
+            if let opened, let index = RosterDrillDown.row(opened, in: workers) {
+                ResultFieldList(rows: RosterDrillDown.card(index, in: workers, shortened: shortened), metrics: metrics,
+                                hidesSecrets: hidesSecrets, labels: RosterDrillDown.labels)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Rectangle().fill(Palette.hairline).frame(width: 1) }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Worker card for \(workers[index]["name"]?.string ?? opened)")
+            }
         }
     }
 }
@@ -958,7 +1047,7 @@ struct ActivityResultView: View {
         case .messageList(let key):
             messages((key.flatMap { value[$0] } ?? value).items ?? [], truncated: value["truncated"]?.bool == true)
         case .runRoster:
-            roster(value)
+            roster(value, shortened: payload.shortened)
         case .report:
             ResultFieldList(rows: ResultField.rows(value, keys: ["id"]), metrics: metrics, labels: ["id": "Reported by"])
         case .workerCard, .questionCard, .acknowledgement, .operationReceipt, .followUp, .controlState:
@@ -991,7 +1080,7 @@ struct ActivityResultView: View {
 
     static func labels(_ shape: ResultShape) -> [String: String] {
         switch shape {
-        case .workerCard: ["name": "Worker", "host": "Runs on", "client": "With", "created_at": "Created"]
+        case .workerCard: ResultShapeLabels.workerCard
         case .questionCard: ["worker_id": "Asked by"]
         case .operationReceipt: ["id": "Operation"]
         case .controlState: ["held": "Developer holds input", "messages": "Queued follow-ups"]
@@ -1073,7 +1162,7 @@ struct ActivityResultView: View {
         }
     }
 
-    private func roster(_ value: OrderedJSON) -> some View {
+    private func roster(_ value: OrderedJSON, shortened: ShortenedPaths) -> some View {
         let workers = value["workers"]?.items ?? []
         let requests = value["requests"]?.items ?? []
         return VStack(alignment: .leading, spacing: 10) {
@@ -1085,10 +1174,8 @@ struct ActivityResultView: View {
             if workers.isEmpty {
                 ResultEmptyState(sentence: "No workers.", metrics: metrics)
             } else {
-                ResultRecordTable(items: workers, metrics: metrics,
-                                  columns: ["name", "role", "state", "host", "result"].filter { key in
-                                      key != "result" || workers.contains { $0[key] != nil }
-                                  })
+                ResultRosterWorkers(workers: workers, metrics: metrics, hidesSecrets: hidesSecrets,
+                                    shortened: shortened.under("workers"))
             }
             if value["requests"] != nil {
                 if requests.isEmpty {

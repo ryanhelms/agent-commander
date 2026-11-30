@@ -183,7 +183,9 @@ struct BackgroundStack: View {
 
     var body: some View {
         // The reported-progress age is the one thing here that changes without a new record.
-        if access.isConnected, jobs.contains(where: { $0.progress != nil && TaskState(api: $0.state).isActiveTurn }) {
+        // So does whether a processing network operation is still fresh.
+        if access.isConnected, jobs.contains(where: { $0.progress != nil && TaskState(api: $0.state).isActiveTurn })
+            || NetworkOperationLine.needsClock(jobs) {
             TimelineView(.periodic(from: .now, by: 5)) { context in stack(now: context.date) }
         } else {
             stack(now: Date())
@@ -289,6 +291,9 @@ struct BackgroundStack: View {
                 origin(job, "from \(job.name)'s record, by message ID")
             case .integration:
                 origin(job, "from the run's record, by integration ID")
+            case .networkOperation:
+                // The state is one of the six the service names (`NetworkOperationRecord.State`).
+                origin(job, "from the run's record, by operation ID")
             case .providerChild, .command:
                 // The exit summary the full record holds, then where the state was read from.
                 // Under the hide-secrets setting it is drawn masked, with Reveal.
@@ -296,6 +301,17 @@ struct BackgroundStack: View {
                     SecretText(text: result, hidden: job.hiddenResult, count: job.hiddenCount, metrics: metrics)
                 }
                 origin(job, "from this console's records, by tool call ID")
+            case .acpChild, .childPermission:
+                // The state word and where it was read from. The child's ID is opaque and is not
+                // shown; nothing of the child's own is held to show.
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    StatusLamp(word: job.state.isEmpty ? "not reported" : job.state, size: metrics.detailSize)
+                    let words = job.kind == .acpChild ? "from this console's provider updates, by child session"
+                        : "from this console's provider updates, by event"
+                    Text(verbatim: access.isConnected ? words : "last sent " + words)
+                        .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                }
+                .accessibilityElement(children: .combine)
             case .question:
                 EmptyView()
             }

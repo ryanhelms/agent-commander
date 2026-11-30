@@ -6,6 +6,10 @@ import SwiftUI
 // because the tray's forms are fixed to its width: the audit list becomes a table, and the
 // compare columns fill the page instead of scrolling at 196 pt each.
 //
+// A hand-off, a review, a thread and a fan-out open where they are listed, beside the list or as
+// a full view, on the shared review template (NetworkWorkReview.swift). The window's route still
+// says which one is open, and every action keeps its workflow and its confirmation.
+//
 //   NetworkWorkTable        requests you sent: hand-offs, reviews, fan-outs or answers (organism)
 //   NetworkHandoffsPage     (page)
 //   NetworkThreadsPage      (page)
@@ -14,7 +18,9 @@ import SwiftUI
 //   NetworkCompareColumns   a fan-out's answers side by side (organism)
 //   NetworkFanoutPage       (page)
 
-/// Requests you sent. `compact` leaves out the server and time columns for a narrow list.
+/// Requests you sent. `compact` leaves out the server and time columns for a narrow list. A row is
+/// one button that opens its item: it takes the keyboard back when the item closes, Space and
+/// Return open it, and its menu copies the item's link.
 struct NetworkWorkTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkWorkRow]
@@ -22,7 +28,18 @@ struct NetworkWorkTable: View {
     let now: Date
     var compact = false
     let empty: String
+    /// The page the rows are on, which says what a row opens.
+    var place = NetworkPlace.handoffs
+    /// Copies the link that opens a row. Nil offers no link.
+    var copyLink: ((NetworkWorkRow) -> Void)? = nil
+    /// The row keyboard focus goes back to when its item closes, by row ID.
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// The selected row is kept in view: the list beside an open item.
+    var revealsSelected = false
     let open: (NetworkWorkRow) -> Void
+    /// The row whose button has keyboard focus, and the one VoiceOver is on, by row ID.
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let title = ShellColumn(title: "request")
     private static let server = ShellColumn(title: "server", width: NetworkLayout.serverColumn)
@@ -31,73 +48,108 @@ struct NetworkWorkTable: View {
     private static let narrowState = ShellColumn(title: "state", width: 112, alignment: .trailing)
 
     var body: some View {
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
         ShellTable(columns: compact ? [Self.title, Self.narrowState] : [Self.title, Self.server, Self.sent, Self.state],
                    items: rows, empty: empty) { row in
-            ShellTableRow(isSelected: row.id == selected,
-                          spoken: "\(row.kind.title): \(row.title), \(row.target) on \(row.serverName)" + (row.state.isEmpty ? "" : ", \(row.state)"),
-                          select: { open(row) }) {
-                HStack(spacing: Space.s) {
-                    MultiplayerMark(symbol: row.kind.symbol, tone: row.tone == .failure ? .failure : .neutral, size: 20)
-                    ShellCellText(title: row.title, detail: compact ? "\(row.target), \(row.serverName)" : row.target)
+            let target = NetworkWorkTarget(row: row, on: place)
+            let isSelected = row.id == selected
+            // The whole row is one button, laid out as `ShellTableRow` lays out its cells, so it
+            // lines up with the header.
+            Button { open(row) } label: {
+                HStack(spacing: Space.m) {
+                    HStack(spacing: Space.s) {
+                        MultiplayerMark(symbol: row.kind.symbol, tone: row.tone == .failure ? .failure : .neutral, size: 20)
+                        ShellCellText(title: row.title, detail: compact ? "\(row.target), \(row.serverName)" : row.target)
+                    }
+                    .shellCell(Self.title)
+                    if !compact {
+                        ShellServerTag(id: row.server, name: row.serverName).shellCell(Self.server)
+                        ShellCellFigure(text: MultiplayerActivityRow.time(row.at, now: now)).shellCell(Self.sent)
+                    }
+                    Text(row.state).themeType(theme.type.state).lineLimit(1)
+                        .foregroundStyle(.theme(row.tone == .neutral ? \.color.secondary : row.tone.role))
+                        .shellCell(compact ? Self.narrowState : Self.state)
                 }
-                .shellCell(Self.title)
-                if !compact {
-                    ShellServerTag(id: row.server, name: row.serverName).shellCell(Self.server)
-                    ShellCellFigure(text: MultiplayerActivityRow.time(row.at, now: now)).shellCell(Self.sent)
-                }
-                Text(row.state).themeType(theme.type.state).lineLimit(1)
-                    .foregroundStyle(.theme(row.tone == .neutral ? \.color.secondary : row.tone.role))
-                    .shellCell(compact ? Self.narrowState : Self.state)
+                .frame(maxWidth: .infinity, minHeight: theme.space.rowHeight, alignment: .leading)
+                .padding(.horizontal, Space.m)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(ShellRowButtonStyle(isSelected: isSelected))
+            .modifier(ReviewRowOpening(id: row.id, spoken: Self.spoken(row),
+                                       identifier: "network-work-\(row.id)", isSelected: isSelected,
+                                       help: "Show this \(target.noun)", copyTitle: target.copyTitle, focus: focus,
+                                       open: { open(row) },
+                                       // No link is offered for a kind the codec has no address for.
+                                       copyLink: target.link == nil ? nil : copyLink.map { copy in { copy(row) } }))
+            .accessibilityHint(isSelected ? "Shown in the detail" : "Opens the detail")
+            // The open row, and the row a closed item returns to, are brought into view.
+            .modifier(NeedsYouRowReveal(id: revealName(row, isSelected: isSelected)))
             .padding(.vertical, compact ? Space.xs : 0)
-            .accessibilityIdentifier("network-work-\(row.id)")
         }
+        .modifier(ReviewRowReturn(returnTo: returnTo, rows: rows.map(\.id), selectedID: selected, focus: focus))
+    }
+
+    private static func spoken(_ row: NetworkWorkRow) -> String {
+        "\(row.kind.title): \(row.title), \(row.target) on \(row.serverName)" + (row.state.isEmpty ? "" : ", \(row.state)")
+    }
+
+    private func revealName(_ row: NetworkWorkRow, isSelected: Bool) -> String? {
+        if revealsSelected && isSelected { return "network-work-open-\(row.id)" }
+        if let returnTo, returnTo.id == row.id { return "network-work-return-\(row.id)-\(returnTo.token)" }
+        return nil
     }
 }
 
 // MARK: - Hand-offs
 
-/// Network, Hand-offs: hand-offs and reviews you sent, and the open one's status, result and artifacts.
+/// Network, Hand-offs: hand-offs and reviews you sent. The open one shows its status, result and
+/// artifacts beside the list or as a full view.
 struct NetworkHandoffsPage: View {
     let pages: NetworkPages
+    /// How each item is shown and where focus returns: the window's, for this launch.
+    var store: NetworkWorkReviewStore = .launch
+    /// Puts a link on the pasteboard.
+    var copy: (String) -> Void = NetworkWorkReview.copy
 
     var body: some View {
         let state = pages.content, actions = pages.actions
         let rows = state.workRows
-        NetworkPageScaffold(place: NetworkPlace.handoffs, pages: pages) {
-            NetworkSplit {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Sent by you", count: state.sent.figure,
-                                     note: "Hand off a task from a friend’s agent in the Directory.")
-                    NetworkWorkTable(rows: rows, selected: open(in: rows)?.id, now: state.now,
-                                     empty: "You have handed nothing off yet.") { row in
-                        if row.kind == .review { actions.openReview(row.request, row.server) } else { actions.openHandoff(row.request, row.server) }
+        NetworkWorkReviewPage(place: NetworkPlace.handoffs, pages: pages, store: store, rows: rows,
+                              heading: "Sent by you", count: "\(rows.count)", empty: "You have handed nothing off yet.", copy: copy,
+                              open: { row in
+                                  if row.kind == .review { actions.openReview(row.request, row.server) } else { actions.openHandoff(row.request, row.server) }
+                              }) {
+            EmptyView()
+        } page: { selected, returnTo, open, copyLink in
+            NetworkPageScaffold(place: NetworkPlace.handoffs, pages: pages) {
+                NetworkSplit {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ShellBandHeading(title: "Sent by you", count: state.sent.figure,
+                                         note: "Hand off a task from a friend’s agent in the Directory.")
+                        NetworkWorkTable(rows: rows, selected: selected, now: state.now,
+                                         empty: "You have handed nothing off yet.", place: NetworkPlace.handoffs,
+                                         copyLink: copyLink, returnTo: returnTo, open: open)
                     }
+                } inspector: {
+                    NetworkInspectorNote(text: "Choose a hand-off to check its run, read its result and see what it left to apply.")
                 }
-            } inspector: {
-                inspector(open(in: rows))
             }
+        } detail: { target, chrome in
+            detail(target, chrome)
         }
     }
 
-    private func open(in rows: [NetworkWorkRow]) -> NetworkWorkRow? {
-        guard let page = pages.content.sharePage else { return nil }
-        switch page.page {
-        case .handoffDetail(let request): return rows.first { $0.kind == .handoff && $0.server == page.server && $0.request == request }
-        case .review(let request): return rows.first { $0.kind == .review && $0.server == page.server && $0.request == request }
-        default: return nil
-        }
-    }
-
-    @ViewBuilder private func inspector(_ row: NetworkWorkRow?) -> some View {
+    @ViewBuilder private func detail(_ target: NetworkWorkTarget, _ chrome: NetworkWorkChrome) -> some View {
         let state = pages.content, actions = pages.actions
-        let server = row.flatMap { state.server($0.server) }
-        if let row, row.kind == .handoff, let sent = server?.handoffs.first(where: { $0.request == row.request }) {
-            let draft = pages.selection.apply.flatMap { $0.server == row.server && $0.request == sent.request ? $0 : nil }
-            NetworkInspector(title: "Hand-off", serverID: row.server, serverName: row.serverName,
-                             note: actions.apply == nil ? "Apply an artifact from the network panel." : nil, close: actions.close) {
-                // First in the inspector, so the confirmation and each result are in view without scrolling.
-                NetworkApplyBand(outcomes: NetworkApplyOutcome.list(for: sent.request, on: row.server,
+        let server = state.server(target.server)
+        let name = state.serverName(target.server)
+        let row = state.workRows.first { NetworkWorkTarget(row: $0, on: NetworkPlace.handoffs) == target }
+        if target.kind == .handoff, let row, let sent = server?.handoffs.first(where: { $0.request == target.id }) {
+            let draft = pages.selection.apply.flatMap { $0.server == target.server && $0.request == sent.request ? $0 : nil }
+            NetworkWorkDetail(target: target, serverName: name, chrome: chrome,
+                              note: actions.apply == nil ? "Apply an artifact from the network panel." : nil, pages: pages) {
+                // First in the detail, so the confirmation and each result are in view without scrolling.
+                NetworkApplyBand(outcomes: NetworkApplyOutcome.list(for: sent.request, on: target.server,
                                                                     artifacts: state.reports[sent.request]?.artifacts ?? [],
                                                                     results: state.results, running: state.running),
                                  draft: draft, isBusy: state.isBusy,
@@ -107,24 +159,24 @@ struct NetworkHandoffsPage: View {
                                          // One artifact at a time: a waiting confirmation holds the others.
                                          isBusy: state.isBusy || draft != nil || (actions.apply == nil && actions.openPanel == nil),
                                          onApply: { index, artifact in
-                                             if let apply = actions.apply { apply(index, artifact, sent, row.server) } else { actions.openPanel?() }
+                                             if let apply = actions.apply { apply(index, artifact, sent, target.server) } else { actions.openPanel?() }
                                          })
             } footer: {
                 Button("Thread") {
                     actions.go(NetworkPlace.threads)
-                    actions.openThread(sent.request, sent.title, row.server)
+                    actions.openThread(sent.request, sent.title, target.server)
                 }
                 .buttonStyle(MultiplayerTrayButtonStyle())
-                Button("Check status") { actions.check(sent, row.server, false) }
+                Button("Check status") { actions.check(sent, target.server, false) }
                     .buttonStyle(MultiplayerTrayButtonStyle())
                     .disabled(state.isBusy || sent.run == nil)
-                Button("Get result") { actions.check(sent, row.server, true) }
+                Button("Get result") { actions.check(sent, target.server, true) }
                     .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                     .disabled(state.isBusy || sent.run == nil)
                     .help("Reads the run’s report and artifacts. Nothing is applied until you choose to.")
             }
-        } else if let row, row.kind == .review, let sent = server?.reviews.first(where: { $0.request == row.request }) {
-            NetworkInspector(title: "Review", serverID: row.server, serverName: row.serverName, close: actions.close) {
+        } else if target.kind == .review, let row, let sent = server?.reviews.first(where: { $0.request == target.id }) {
+            NetworkWorkDetail(target: target, serverName: name, chrome: chrome, pages: pages) {
                 MultiplayerReviewPage(row: sent, target: row.target, review: MultiplayerReview(sent.value), now: state.now,
                                       link: pages.drafts.reviewLink, posted: state.posted[sent.request],
                                       confirming: state.confirmingPost, problem: state.postProblem, isBusy: state.isBusy,
@@ -132,7 +184,7 @@ struct NetworkHandoffsPage: View {
             } footer: {
                 Button("Thread") {
                     actions.go(NetworkPlace.threads)
-                    actions.openThread(sent.request, sent.title, row.server)
+                    actions.openThread(sent.request, sent.title, target.server)
                 }
                 .buttonStyle(MultiplayerTrayButtonStyle())
                 Button("Post to PR…", action: actions.askPost)
@@ -140,10 +192,10 @@ struct NetworkHandoffsPage: View {
                     .disabled(state.isBusy || state.confirmingPost || state.postProblem != nil)
                     .help(state.postProblem ?? "Shows what will be posted, then asks you to confirm")
             }
-        } else if let page = state.sharePage, page.page.isWorkDetail {
-            NetworkInspectorNote(text: "Commander can’t find this request any more.")
         } else {
-            NetworkInspectorNote(text: "Choose a hand-off to check its run, read its result and see what it left to apply.")
+            NetworkWorkDetail(target: target, serverName: name, chrome: chrome) {
+                NetworkWorkUnlisted(target: target, phase: .gone)
+            }
         }
     }
 }
@@ -288,62 +340,64 @@ struct NetworkApplyBand: View {
     }
 }
 
-private extension MultiplayerSharePage {
-    var isWorkDetail: Bool {
-        switch self {
-        case .handoffDetail, .review: true
-        default: false
-        }
-    }
-}
-
 // MARK: - Threads
 
-/// Network, Threads: every request you sent, and the open one's comments.
+/// Network, Threads: every request you sent. The open one's comments show beside the list or as
+/// a full view.
 struct NetworkThreadsPage: View {
-    @Environment(\.theme) private var theme
     let pages: NetworkPages
+    var store: NetworkWorkReviewStore = .launch
+    var copy: (String) -> Void = NetworkWorkReview.copy
+
+    /// The widest a thread runs.
+    private static let measure: CGFloat = 680
 
     var body: some View {
         let state = pages.content, actions = pages.actions
         let rows = state.threadRows
-        let open = openThread(in: rows)
-        NetworkPageScaffold(place: NetworkPlace.threads, pages: pages) {
-            CollectionInspector(collectionWidth: NetworkLayout.listWidth + 60, spacing: Space.l) {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Requests", count: "\(rows.count)")
-                    NetworkWorkTable(rows: rows, selected: open?.row?.id, now: state.now, compact: true,
-                                     empty: "Nothing you sent has a thread yet.") { row in
-                        actions.openThread(row.request, row.title, row.server)
+        NetworkWorkReviewPage(place: NetworkPlace.threads, pages: pages, store: store, rows: rows,
+                              heading: "Requests", count: "\(rows.count)", empty: "Nothing you sent has a thread yet.",
+                              // A thread opened from a fan-out answer reads itself, whatever the list holds.
+                              routedAlwaysShows: true, copy: copy,
+                              open: { row in actions.openThread(row.request, row.title, row.server) }) {
+            EmptyView()
+        } page: { selected, returnTo, open, copyLink in
+            NetworkPageScaffold(place: NetworkPlace.threads, pages: pages) {
+                CollectionInspector(collectionWidth: NetworkLayout.listWidth + 60, spacing: Space.l) {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ShellBandHeading(title: "Requests", count: "\(rows.count)")
+                        NetworkWorkTable(rows: rows, selected: selected, now: state.now, compact: true,
+                                         empty: "Nothing you sent has a thread yet.", place: NetworkPlace.threads,
+                                         copyLink: copyLink, returnTo: returnTo, open: open)
                     }
-                }
-            } inspector: {
-                if let open {
-                    NetworkInspector(title: "Thread", serverID: open.server,
-                                     serverName: state.serverName(open.server),
-                                     note: "⌘Return posts.", close: actions.close) {
-                        MultiplayerThreadPage(title: open.title, state: state.thread, draft: pages.drafts.comment, now: state.now,
-                                              onRetry: actions.reload)
-                    } footer: {
-                        Button("Refresh", action: actions.reload).buttonStyle(MultiplayerTrayButtonStyle())
-                        Button("Post comment", action: actions.postComment)
-                            .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(!state.canComment)
-                    }
-                    .frame(maxWidth: 680, alignment: .leading)
-                } else {
+                } inspector: {
                     NetworkInspectorNote(text: "Choose a request to read its thread and add a comment.")
-                        .frame(maxWidth: 680, alignment: .leading)
+                        .frame(maxWidth: Self.measure, alignment: .leading)
                 }
+            }
+        } detail: { target, chrome in
+            NetworkWorkDetail(target: target, serverName: state.serverName(target.server), chrome: chrome,
+                              note: "⌘Return posts.", measure: Self.measure, pages: pages,
+                              // A thread read before its list holds it has no link that would find it yet.
+                              offersLink: state.lists(target)) {
+                MultiplayerThreadPage(title: title(of: target, in: rows), state: state.thread, draft: pages.drafts.comment,
+                                      now: state.now, onRetry: actions.reload)
+            } footer: {
+                Button("Refresh", action: actions.reload).buttonStyle(MultiplayerTrayButtonStyle())
+                Button("Post comment", action: actions.postComment)
+                    .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!state.canComment)
             }
         }
     }
 
-    /// The thread open in the model, with its row when the list has it.
-    private func openThread(in rows: [NetworkWorkRow]) -> (server: String, title: String, row: NetworkWorkRow?)? {
-        guard let page = pages.content.sharePage, case .thread(let request, let title) = page.page else { return nil }
-        return (page.server, title, rows.first { $0.server == page.server && $0.request == request })
+    /// The thread's title: the one it was opened with, or its row's when a link named it by its
+    /// request alone.
+    private func title(of target: NetworkWorkTarget, in rows: [NetworkWorkRow]) -> String {
+        if let page = pages.content.sharePage, case .thread(let request, let title) = page.page,
+           request == target.id, !title.isEmpty { return title }
+        return rows.first { $0.server == target.server && $0.request == target.id }?.title ?? ""
     }
 }
 
@@ -356,6 +410,8 @@ struct NetworkAuditTable: View {
     let entries: [MultiplayerAuditEntry]
     let resourceName: (String) -> String
     let now: Date
+    /// Copies the link to the log of an entry's resource. Nil offers no link.
+    var copyLink: ((MultiplayerAuditEntry) -> Void)? = nil
 
     private static let when = ShellColumn(title: "when", width: NetworkLayout.timeColumn)
     private static let who = ShellColumn(title: "who", width: NetworkLayout.personColumn)
@@ -389,6 +445,11 @@ struct NetworkAuditTable: View {
                     .foregroundStyle(.theme(entry.outcomeTone == .neutral ? \.color.secondary : entry.outcomeTone.role))
                     .shellCell(Self.outcome)
             }
+            .contextMenu {
+                if let copyLink, !entry.resource.isEmpty {
+                    Button("Copy Link to This Resource’s Log") { copyLink(entry) }
+                }
+            }
         }
     }
 
@@ -406,32 +467,45 @@ struct NetworkAuditTable: View {
     }
 }
 
-/// Network, Audit: one server's log, for every resource or one.
+/// Network, Audit: one server's log, for every resource or one. The one resource the log is
+/// narrowed to is the page's selected item: it has a link, and a link to it opens the log on it.
 struct NetworkAuditPage: View {
     @Environment(\.theme) private var theme
     let pages: NetworkPages
+    var store: NetworkWorkReviewStore = .launch
+    var copy: (String) -> Void = NetworkWorkReview.copy
 
     var body: some View {
         let state = pages.content, actions = pages.actions
         let open = openAudit
+        let routed = routed
+        let review = store.state
+        // A resource a link named: opened when the network lists it, otherwise said to be looked
+        // for and then not found. Nothing is read for a resource that is not listed.
+        let adoptable = review.adoptable(on: NetworkPlace.audit, routed: routed, isListed: state.lists)
+        let awaited = review.subject(on: NetworkPlace.audit, routed: routed, hasLoaded: state.hasLoaded,
+                                     routedAlwaysShows: true, isListed: state.lists)
         NetworkPageScaffold(place: NetworkPlace.audit, pages: pages) {
             Button("Refresh", action: actions.reload).buttonStyle(ThemeButtonStyle()).disabled(open == nil)
         } content: {
             VStack(alignment: .leading, spacing: Space.s) {
+                if case .unlisted(let target, let phase)? = awaited {
+                    NetworkWorkAwaitedNote(target: target, phase: phase) { store.state.adopt(on: NetworkPlace.audit) }
+                }
                 HStack(spacing: Space.m) {
                     ShellBandHeading(title: "Log", count: state.audit.value.map { "\($0.count)" },
                                      note: "The latest 200 entries, kept on this Mac.")
                     if state.online.count > 1 {
                         ShellSegments(options: state.online.map { (value: $0.id, title: $0.name, help: "The audit log of \($0.name)") },
-                                      selection: open?.server ?? "", choose: { actions.openAudit("", $0) })
+                                      selection: open?.server ?? "", choose: { choose("", on: $0) })
                             .accessibilityLabel("Server")
                     }
                     if let open, let server = state.server(open.server), !server.resources.isEmpty {
                         Menu {
-                            Button("Every resource") { actions.openAudit("", open.server) }
+                            Button("Every resource") { choose("", on: open.server) }
                             Divider()
                             ForEach(server.resources) { resource in
-                                Button(resource.name.multiplayerDisplay) { actions.openAudit(resource.id, open.server) }
+                                Button(resource.name.multiplayerDisplay) { choose(resource.id, on: open.server) }
                             }
                         } label: {
                             Text(open.resource.isEmpty ? "Every resource" : state.resourceName(open.resource, on: open.server))
@@ -440,6 +514,9 @@ struct NetworkAuditPage: View {
                         .buttonStyle(ThemeButtonStyle(compact: true))
                         .fixedSize()
                         .accessibilityLabel("Resource")
+                    }
+                    if let link = routed?.link {
+                        NetworkWorkCopyLink(link: link, subject: "this resource’s log", copy: copy)
                     }
                 }
                 if let open {
@@ -454,7 +531,11 @@ struct NetworkAuditPage: View {
                         }
                         .themePanel()
                     case .loaded(let entries):
-                        NetworkAuditTable(entries: entries, resourceName: { state.resourceName($0, on: open.server) }, now: state.now)
+                        NetworkAuditTable(entries: entries, resourceName: { state.resourceName($0, on: open.server) }, now: state.now,
+                                          copyLink: { entry in
+                                              let target = NetworkWorkTarget(kind: .audit, server: open.server, id: entry.resource)
+                                              if let link = target.link { copy(link) }
+                                          })
                     }
                 } else {
                     ShellNote(text: state.online.isEmpty ? "Sign in to a server to read its audit log." : "Choose a server to read its audit log.")
@@ -462,11 +543,40 @@ struct NetworkAuditPage: View {
                 }
             }
         }
+        .onAppear {
+            adopt(adoptable)
+            settle(routed)
+        }
+        .onChange(of: adoptable) { _, next in adopt(next) }
+        .onChange(of: routed) { _, next in settle(next) }
     }
 
     private var openAudit: (server: String, resource: String)? {
         guard let page = pages.content.sharePage, case .audit(let resource) = page.page else { return nil }
         return (page.server, resource)
+    }
+
+    /// The one resource the log is narrowed to. Nil for the log of every resource.
+    private var routed: NetworkWorkTarget? {
+        pages.content.sharePage.flatMap { NetworkWorkTarget(page: $0.page, server: $0.server) }.flatMap { $0.kind == .audit ? $0 : nil }
+    }
+
+    /// The person chose a server or a resource: what a link was waiting for gives way.
+    private func choose(_ resource: String, on server: String) {
+        store.state.adopt(on: NetworkPlace.audit)
+        pages.actions.openAudit(resource, server)
+    }
+
+    /// Opens the log on a linked resource the network lists now.
+    private func adopt(_ target: NetworkWorkTarget?) {
+        guard let target else { return }
+        pages.actions.openAudit(target.id, target.server)
+    }
+
+    /// The log is on the linked resource: it is no longer waited for.
+    private func settle(_ routed: NetworkWorkTarget?) {
+        guard let routed, store.state.awaited(on: NetworkPlace.audit)?.target == routed else { return }
+        store.state.adopt(on: NetworkPlace.audit)
     }
 }
 
@@ -560,55 +670,71 @@ struct NetworkCompareColumns: View {
     }
 }
 
-/// Network, Fan-out: the fan-outs you sent and the open one's answers, or the composer.
+/// Network, Fan-out: the fan-outs you sent, and the composer. The open fan-out's answers show
+/// beside the list or as a full view.
 struct NetworkFanoutPage: View {
     @Environment(\.theme) private var theme
     let pages: NetworkPages
+    var store: NetworkWorkReviewStore = .launch
+    var copy: (String) -> Void = NetworkWorkReview.copy
 
     var body: some View {
         let state = pages.content, actions = pages.actions
         let rows = state.fanoutRows
-        let open = openFanout
-        let servers = state.online.filter { $0.fanoutTargets.count >= MultiplayerFanoutDraft.targetRange.lowerBound }
-        NetworkPageScaffold(place: NetworkPlace.fanout, pages: pages) {
-            if servers.count == 1, let only = servers.first {
-                Button("New fan-out…") { actions.startFanout(only.id) }.buttonStyle(ThemeButtonStyle(prominent: true))
-                    .disabled(state.isBusy)
-            } else {
-                Menu("New fan-out…") {
-                    ForEach(servers) { server in Button("On \(server.name)") { actions.startFanout(server.id) } }
-                }
-                .menuStyle(.button)
-                .buttonStyle(ThemeButtonStyle(prominent: true))
-                .fixedSize()
-                .disabled(state.isBusy || servers.isEmpty)
-                .help(servers.isEmpty ? "A fan-out needs two workers you may consult on one server" : "Choose the server to fan out on")
-            }
-        } content: {
-            CollectionInspector(collectionWidth: NetworkLayout.listWidth, spacing: Space.l) {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Sent by you", count: "\(rows.count)")
-                    NetworkWorkTable(rows: rows, selected: open.map { "\($0.server)/\($0.fanout.request)" }, now: state.now,
-                                     compact: true, empty: "You have sent no fan-out yet.") { row in
-                        actions.openFanout(row.request, row.server)
+        // The composer is a form on the page: while it is open the page shows, not a fan-out.
+        let composing = state.sharePage.flatMap { $0.page == .fanout ? $0.server : nil }
+        NetworkWorkReviewPage(place: NetworkPlace.fanout, pages: pages, store: store, rows: rows,
+                              heading: "Sent by you", count: "\(rows.count)", empty: "You have sent no fan-out yet.",
+                              isBlocked: composing != nil, copy: copy,
+                              open: { row in actions.openFanout(row.request, row.server) }) {
+            newFanout
+        } page: { selected, returnTo, open, copyLink in
+            NetworkPageScaffold(place: NetworkPlace.fanout, pages: pages) {
+                newFanout
+            } content: {
+                CollectionInspector(collectionWidth: NetworkLayout.listWidth, spacing: Space.l) {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ShellBandHeading(title: "Sent by you", count: "\(rows.count)")
+                        NetworkWorkTable(rows: rows, selected: selected, now: state.now, compact: true,
+                                         empty: "You have sent no fan-out yet.", place: NetworkPlace.fanout,
+                                         copyLink: copyLink, returnTo: returnTo, open: open)
+                    }
+                } inspector: {
+                    if let composing {
+                        composer(on: composing)
+                    } else {
+                        NetworkInspectorNote(text: "Choose a fan-out to compare its answers, or start a new one.")
                     }
                 }
-            } inspector: {
-                if let page = state.sharePage, page.page == .fanout {
-                    composer(on: page.server)
-                } else if let open {
-                    compare(open.fanout, on: open.server)
-                } else {
-                    NetworkInspectorNote(text: "Choose a fan-out to compare its answers, or start a new one.")
+            }
+        } detail: { target, chrome in
+            if let fanout = state.server(target.server)?.fanouts.first(where: { $0.request == target.id }) {
+                compare(fanout, target, chrome)
+            } else {
+                NetworkWorkDetail(target: target, serverName: state.serverName(target.server), chrome: chrome) {
+                    NetworkWorkUnlisted(target: target, phase: .gone)
                 }
             }
         }
     }
 
-    private var openFanout: (server: String, fanout: MultiplayerFanout)? {
-        guard let page = pages.content.sharePage, case .compare(let request) = page.page,
-              let fanout = pages.content.server(page.server)?.fanouts.first(where: { $0.request == request }) else { return nil }
-        return (page.server, fanout)
+    /// The page's one way to start something. It stays in reach while a fan-out is open.
+    @ViewBuilder private var newFanout: some View {
+        let state = pages.content, actions = pages.actions
+        let servers = state.online.filter { $0.fanoutTargets.count >= MultiplayerFanoutDraft.targetRange.lowerBound }
+        if servers.count == 1, let only = servers.first {
+            Button("New fan-out…") { actions.startFanout(only.id) }.buttonStyle(ThemeButtonStyle(prominent: true))
+                .disabled(state.isBusy)
+        } else {
+            Menu("New fan-out…") {
+                ForEach(servers) { server in Button("On \(server.name)") { actions.startFanout(server.id) } }
+            }
+            .menuStyle(.button)
+            .buttonStyle(ThemeButtonStyle(prominent: true))
+            .fixedSize()
+            .disabled(state.isBusy || servers.isEmpty)
+            .help(servers.isEmpty ? "A fan-out needs two workers you may consult on one server" : "Choose the server to fan out on")
+        }
     }
 
     private func composer(on server: String) -> some View {
@@ -628,50 +754,47 @@ struct NetworkFanoutPage: View {
         .frame(maxWidth: NetworkLayout.inspectorWidth + 60, alignment: .leading)
     }
 
-    private func compare(_ fanout: MultiplayerFanout, on server: String) -> some View {
+    /// The open fan-out: what was asked and how far it is, then its answers side by side. The
+    /// columns take the detail's whole width, so a full view fits more of them.
+    private func compare(_ fanout: MultiplayerFanout, _ target: NetworkWorkTarget, _ chrome: NetworkWorkChrome) -> some View {
         let state = pages.content, actions = pages.actions
+        let server = target.server
         let columns = fanout.children.map { child -> MultiplayerComparePage.Column in
             let entry = state.entry(child.resource, on: server)
             return MultiplayerComparePage.Column(child: child, name: entry?.name ?? child.resource, owner: entry?.owner ?? "",
                                                  capabilities: entry?.capabilities)
         }
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                MultiplayerSwatch(color: MultiplayerTheme.swatch(for: server))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(fanout.title.isEmpty ? "Untitled fan-out" : fanout.title.multiplayerDisplay)
-                        .themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))
-                        .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                    Text("\(columns.count) workers on \(state.serverName(server)), sent \(MultiplayerActivityRow.time(fanout.at, now: state.now))")
-                        .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
+        return NetworkWorkDetail(target: target, serverName: state.serverName(server), chrome: chrome,
+                                 state: (fanout.isSettled ? .on : .waiting, fanout.progress, fanout.isSettled ? .working : .attention),
+                                 note: "The winner is a note on this Mac. Nothing is sent.", measure: nil, pages: pages) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(fanout.title.isEmpty ? "Untitled fan-out" : fanout.title.multiplayerDisplay)
+                            .themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))
+                            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                        Text("\(columns.count) workers on \(state.serverName(server)), sent \(MultiplayerActivityRow.time(fanout.at, now: state.now))")
+                            .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
+                    }
+                    Spacer(minLength: Space.s)
+                    if fanout.answered > 0 { MultiplayerSignedBadge() }
                 }
-                Spacer(minLength: Space.s)
-                if fanout.answered > 0 { MultiplayerSignedBadge() }
-                MultiplayerStateLabel(lamp: fanout.isSettled ? .on : .waiting, text: fanout.progress,
-                                      tone: fanout.isSettled ? .working : .attention)
+                .padding(.horizontal, theme.space.sectionInset)
+                .padding(.vertical, Space.m)
+                ThemeRule()
+                if columns.isEmpty {
+                    ShellNote(text: "Commander no longer has this fan-out’s targets. Send it again to compare.")
+                } else {
+                    NetworkCompareColumns(columns: columns, winner: state.winner(of: fanout.request, on: server),
+                                          choose: { actions.chooseWinner($0.id, fanout.request, server) },
+                                          thread: { child in
+                                              let name = state.entry(child.resource, on: server)?.name ?? child.resource
+                                              actions.go(NetworkPlace.threads)
+                                              actions.openThread(child.id, "\(name.multiplayerDisplay): \(fanout.title)", server)
+                                          })
+                }
             }
-            .padding(.horizontal, theme.space.sectionInset)
-            .padding(.vertical, Space.m)
-            ThemeRule()
-            if columns.isEmpty {
-                ShellNote(text: "Commander no longer has this fan-out’s targets. Send it again to compare.")
-            } else {
-                NetworkCompareColumns(columns: columns, winner: state.winner(of: fanout.request, on: server),
-                                      choose: { actions.chooseWinner($0.id, fanout.request, server) },
-                                      thread: { child in
-                                          let name = state.entry(child.resource, on: server)?.name ?? child.resource
-                                          actions.go(NetworkPlace.threads)
-                                          actions.openThread(child.id, "\(name.multiplayerDisplay): \(fanout.title)", server)
-                                      })
-            }
-            ThemeRule()
-            Text("The winner is a note on this Mac. Nothing is sent.")
-                .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-                .padding(.horizontal, theme.space.sectionInset).padding(.vertical, Space.s)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.surface.footerFill.color)
+            .accessibilityIdentifier("network-compare")
         }
-        .themePanel()
-        .accessibilityIdentifier("network-compare")
     }
 }

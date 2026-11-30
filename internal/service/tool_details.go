@@ -245,12 +245,13 @@ func mergeToolDetail(old ToolDetail, next ToolDetail) ToolDetail {
 	if merged.Sequence == 0 || next.Kind == "plan" {
 		merged.Sequence = next.Sequence
 	}
+	merged.Name = revisedToolName(merged.Name, next.Name)
 	for _, field := range []struct {
 		to   *string
 		from string
 		name string
 	}{
-		{&merged.Name, next.Name, ""}, {&merged.Title, next.Title, ""}, {&merged.ToolKind, next.ToolKind, ""},
+		{&merged.Title, next.Title, ""}, {&merged.ToolKind, next.ToolKind, ""},
 		{&merged.Input, next.Input, "input"}, {&merged.Result, next.Result, "result"}, {&merged.Content, next.Content, "content"},
 	} {
 		if field.from == "" {

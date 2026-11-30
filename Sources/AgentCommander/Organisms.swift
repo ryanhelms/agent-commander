@@ -2,11 +2,14 @@ import AppKit
 import SwiftUI
 
 // ATOMIC LEVEL: Organisms.
-// Distinct regions of the cockpit, each composed from molecules, atoms and the shared TerminalWell.
+// Distinct regions of the cockpit, each composed from molecules, atoms and the Pretty console.
 // Organisms receive presentation values and emit targeted actions. They hold no API access.
 //
-//   WorkerTile          = ConsoleTitleBar + TerminalWell + TerminalStatusLine + InputOwnership
-//                         (+ RequestPrompt in the focused variant)
+//   WorkerTile          = ConsoleTitleBar (ConsoleOptionsControl) + Pretty console + TerminalStatusLine
+//                         + InputOwnership
+//                         (+ the linked request block inside the Pretty console of a bound worker on
+//                            the wall, read-only, with the tile's own request route)
+//                         (+ RequestPrompt in the focused variant of a worker without a provider session)
 //                         (+ ProviderAvailabilityNotice row while a bound Claude adapter has exited or
 //                            is being checked after a restart)
 //                         (+ ClaudeProgressStatus row above the status line of a tracked local Claude worker)
@@ -16,25 +19,32 @@ import SwiftUI
 //                            variant of a managed local Claude worker with follow-up receipts)
 //                         (+ ProviderSessionPanel popover from the action list for a bound worker:
 //                            status, capabilities, discovery and explicit reattach; the
-//                            CoordinatorConsole opens the same panel from its display menu)
-//                         (+ FollowUpContextMenu and FollowUpContextChip in the focused follow-up's
-//                            TerminalComposer when the session accepts file links or snapshots)
-//                         (+ ElicitationPanel popover from the action list for a bound worker: the
-//                            agent's form and URL requests with accept, decline and cancel)
+//                            CoordinatorConsole opens the same panel from its options menu)
+//                         (+ PrettyComposer as the focused follow-up, with FollowUpContextMenu and
+//                            FollowUpContextChip when the session accepts file links or snapshots)
+//                         (+ ElicitationRequestArea in the focused worker's request area, opened
+//                            from the action list for a bound worker: the agent's form and URL
+//                            requests with accept, decline and cancel)
 //                         (identityOnly: the title bar and the status line alone, for the parent
 //                            pinned over an opened group in a short pane)
 //   NestedWorkerGroup   = disclosure header (+ Open group) + WorkerTile row
 //   WorkerWall          = WorkerTile rows + NestedWorkerGroup
-//   CoordinatorConsole  = ConsoleTitleBar (CoordinatorAssignmentButton) + TerminalWell + AttentionNotice + TerminalStatusLine
+//   CoordinatorConsole  = ConsoleTitleBar (CoordinatorAssignmentButton, ConsoleOptionsControl)
+//                         + Pretty console + AttentionNotice + TerminalStatusLine
+//                         (+ the linked request block for the coordinator's own waiting request,
+//                            in place of that request's AttentionNotice, when it is bound)
 //                         (+ TerminalComposer as the footer line: the owner's follow-up to a
 //                            recovered coordinator the owner controls, else the preview's message)
-//   AttentionStack      = request controls + ConsoleTitleBar + TerminalWell + RequestPrompt
+//   AttentionStack      = request controls + ConsoleTitleBar + Pretty console + RequestPrompt
 //                         + TerminalStatusLine (the PiP)
 //
-// In Pretty on an ACP-bound worker, PrettyACPConsole replaces the scrollback on each of these:
-// regular with the request form on the focused WorkerTile; compact with no form on a wall tile;
-// regular with no form on CoordinatorConsole, whose AttentionNotices still open each request;
-// pip with the request form in AttentionStack, in place of the scrollback and RequestPrompt.
+// Every console is Pretty; there is no display choice and no other renderer. An ACP-bound worker
+// draws PrettyACPConsole: regular with the request form on the focused WorkerTile; compact on a
+// wall tile and regular on CoordinatorConsole, each with the same block read-only and linked to
+// where the request is answered; pip with the request form in AttentionStack, in place of
+// RequestPrompt. The coordinator's AttentionNotices still open every other waiting request. A
+// request has one form. A worker without a provider session draws ConsoleScrollback at the same
+// densities: its transcript, its unformatted output, or what it is doing before it has any.
 //   RunHeader           = Breadcrumb + StatusLabel + run actions
 //   NavigationRail      = BrandMark + NavigationRow
 
@@ -72,7 +82,7 @@ struct WorkerTileActions {
 }
 
 /// One worker. The wall and the focused (zoomed) view are variants of this single type, so identity,
-/// status, terminal output, actions and input ownership cannot drift apart between surfaces.
+/// status, conversation, actions and input ownership cannot drift apart between surfaces.
 struct WorkerTile: View {
     enum Variant { case wall, focused }
 
@@ -89,26 +99,20 @@ struct WorkerTile: View {
     /// presentation the page controls. Without it the tile uses the native menu.
     var menuPresented: Binding<Bool>? = nil
     /// This worker's provider source, when it has one. Both variants offer the same inspector
-    /// from the title bar's display menu and from the action list.
+    /// from the title bar's options menu and from the action list.
     var source: ConsoleSourceAccess? = nil
     /// This worker's provider session: status, discovery and reattach. Both variants offer the
     /// same panel from the action list. Nil for a worker without a bound session.
     var providerSession: ProviderSessionAccess? = nil
-    /// This worker's structured requests from its agent. Both variants offer the same panel from
-    /// the action list. Nil for a worker without a bound session.
+    /// This worker's structured requests from its agent. Both variants offer them from the action
+    /// list; the focused variant draws them in its request area. Nil for a worker without a bound
+    /// session.
     var elicitations: ElicitationAccess? = nil
 
-    /// Laid-out height of the focused transcript, reported by the terminal well.
-    @State private var transcriptHeight: CGFloat = 160
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
-    /// The standalone read-only terminal window, the same route as the display menu's item.
-    @Environment(\.openWindow) private var openWindow
-
-    /// The provider session when this console shows `PrettyACPConsole`: Pretty mode on an
-    /// ACP-bound worker, in either variant. Nil otherwise.
+    /// The provider session when this console shows `PrettyACPConsole`: an ACP-bound worker, in
+    /// either variant. Nil for a worker without one, which draws `ConsoleScrollback`.
     private var prettySession: NativeSession? {
-        guard PrettyACPScope.applies(mode: modes?.mode(for: worker.id) ?? .console, session: worker.session)
-        else { return nil }
+        guard PrettyACPScope.applies(session: worker.session) else { return nil }
         return worker.session
     }
 
@@ -139,14 +143,10 @@ struct WorkerTile: View {
             // is being checked, so its compose line waits with it.
             if isFocusedVariant, worker.control == .held, !worker.isDisconnected,
                ProviderAvailability.allowsControl(worker.providerAvailability), let sendInput = actions.sendInput {
-                if (modes?.mode(for: worker.id) ?? .console) == .pretty {
-                    // Pretty's message box: it queues while a turn runs, and Stop interrupts the turn.
-                    PrettyComposer(workerName: worker.name, isWorking: worker.isInTurn,
-                                   queued: worker.queuedMessages, send: sendInput, context: actions.followUpContext,
-                                   removeQueued: actions.removeQueued, stop: actions.interrupt)
-                } else {
-                    TerminalComposer(workerName: worker.name, send: sendInput, context: actions.followUpContext)
-                }
+                // Pretty's message box: it queues while a turn runs, Stop interrupts the turn, and
+                // the agent's suggested prompts sit above it.
+                PrettySuggestionComposer(worker: worker, send: sendInput, context: actions.followUpContext,
+                                         removeQueued: actions.removeQueued, stop: actions.interrupt)
             }
         }
         .harnessConsoleSurface(worker.client, attention: isPending)
@@ -166,64 +166,51 @@ struct WorkerTile: View {
                     .lineLimit(1).fixedSize()
                     .help("Worker \(worker.id)").accessibilityLabel("Worker ID \(worker.id)")
             }
-            // The display modes belong to a console, and the strip draws none.
+            // The options belong to a console, and the strip draws none.
             if !identityOnly {
-                ConsoleModeTitlebarControl(consoleID: worker.id, consoleName: worker.name, client: worker.client,
-                                           source: source, terminal: NativeTerminalTarget(worker: worker))
+                ConsoleOptionsControl(consoleName: worker.name, client: worker.client, source: source)
             }
             actionMenu
                 // The action list's own popover is on the button; the session panel is anchored
                 // beside it, so the two never share a presenter.
                 .background { Color.clear.modifier(ProviderSessionPresentation(access: providerSession)) }
-                // The input-request panel has its own anchor beside the same button.
-                .background { Color.clear.modifier(ElicitationPresentation(access: elicitations)) }
+                // Input requests have no popover: the focused worker draws them in its request
+                // area (`conversation`), and a wall tile's action opens the worker there.
         }
     }
 
-    /// Wall density: the terminal tail fills the tile. In Pretty on an ACP-bound worker, the
-    /// compact structured console; its request is answered in the PiP or the focused worker.
+    /// The request this tile draws as the linked block: the worker's own, only where the tile
+    /// has a route to where it is answered. That route already opens it by exact ID.
+    static func linkedRequest(_ request: RequestPresentation?, hasRoute: Bool) -> RequestPresentation? {
+        hasRoute ? request : nil
+    }
+
+    /// Wall density: the compact Pretty console fills the tile. Its request is answered in the
+    /// PiP or the focused worker; the tile draws it read-only, with its own route.
     @ViewBuilder private var well: some View {
         if let session = prettySession {
             // The tile's own Reply to request action routes the worker's request by exact ID.
-            PrettyACPConsole(worker: worker, session: session, density: .compact,
+            // The block, the footer's view request and the action list all use that one route.
+            PrettyACPConsole(worker: worker, session: session,
+                             linkedRequest: Self.linkedRequest(worker.request, hasRoute: actions.openRequest != nil),
+                             openLinkedRequest: actions.openRequest, density: .compact,
                              stories: actions.openRequest.map { open in
                                  ActivityStoryContext.opens(worker.request.map { [$0] } ?? []) { _ in open() }
                              })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            terminalWell
+            // A worker without a provider session: its transcript or output in Pretty, or what it
+            // is doing and its task while it has written nothing.
+            ConsoleScrollback(worker: worker, density: .compact, live: live)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Term.background)
         }
     }
 
-    private var terminalWell: some View {
-        ZStack(alignment: .topLeading) {
-            Term.background
-            ConsoleScrollback(worker: worker, density: .compact,
-                              terminal: NativeTerminalTarget(worker: worker),
-                              live: PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.claudeProgress != nil,
-                                               reportedPhase: worker.claudeProgress?.evidence?.phase,
-                                               turnIsRunning: worker.turnIsRunning)) {
-                if !worker.transcript.isEmpty {
-                    TranscriptView(entries: worker.transcript, agentName: worker.name,
-                                   fontSize: TypeRole.wallTerminalSize, inset: 11,
-                                   consoleID: worker.id, density: .compact)
-                } else {
-                    TerminalWell(output: worker.output, workerID: worker.id, workerName: worker.name,
-                                 fontSize: TypeRole.wallTerminalSize, inset: NSSize(width: 11, height: 9))
-                }
-            }
-            if worker.transcript.isEmpty && worker.output.isEmpty {
-                NativeTerminalTranscriptOnly(consoleID: worker.id, target: NativeTerminalTarget(worker: worker)) {
-                    Text(worker.task)
-                        .font(Term.font(TypeRole.wallTerminalSize))
-                        .foregroundStyle(.inkTermDim)
-                        .padding(.horizontal, 11).padding(.vertical, 9)
-                        .allowsHitTesting(false)
-                        .accessibilityLabel("No output yet. Task: \(worker.task)")
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    /// What this worker's turn is doing, for the live line of a console without a provider session.
+    private var live: PrettyLive {
+        PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.claudeProgress != nil,
+                   reportedPhase: worker.claudeProgress?.evidence?.phase, turnIsRunning: worker.turnIsRunning)
     }
 
     /// Focused worker: assignment, then the transcript, then the pending request directly after it.
@@ -242,38 +229,22 @@ struct WorkerTile: View {
                 }
             }
             if let session = prettySession {
-                // Pretty on an ACP-bound worker: the structured transcript only, with the request
-                // as a native form inside it.
-                PrettyACPConsole(worker: worker, session: session, reply: reply)
+                // An ACP-bound worker: the structured transcript only, with the request as a
+                // native form inside it.
+                PrettyACPConsole(worker: worker, session: session, reply: reply, inputRequests: elicitations)
             } else {
-                ConsoleScrollback(worker: worker, density: .regular, horizontalInset: 21,
-                                  terminal: NativeTerminalTarget(worker: worker),
-                                  live: PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.claudeProgress != nil,
-                                               reportedPhase: worker.claudeProgress?.evidence?.phase,
-                                               turnIsRunning: worker.turnIsRunning)) {
-                    if !worker.transcript.isEmpty {
-                        // Structured messages: the transcript takes the room above the request.
-                        TranscriptView(entries: worker.transcript, agentName: worker.name,
-                                       fontSize: TypeRole.focusTerminalSize, inset: 21,
-                                       consoleID: worker.id, density: .regular)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .layoutPriority(1)
-                    } else if worker.output.isEmpty {
-                        Text("… waiting for this worker's first output")
-                            .font(Term.font(13)).foregroundStyle(.inkTermDim)
-                            .padding(.horizontal, 21).padding(.vertical, 8)
-                    } else {
-                        TerminalWell(output: worker.output, workerID: worker.id, style: .transcript, workerName: worker.name,
-                                     fontSize: TypeRole.focusTerminalSize, inset: NSSize(width: 21, height: 4),
-                                     onContentHeight: { transcriptHeight = $0 })
-                            .frame(maxWidth: .infinity, maxHeight: transcriptHeight)
-                            .layoutPriority(1)
-                    }
-                }
+                // A worker without a provider session: Pretty takes the room above the request.
+                ConsoleScrollback(worker: worker, density: .regular, horizontalInset: 21, live: live)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)
                 if let request = worker.request, let reply {
                     RequestPrompt(request: request, reply: reply, density: .focused, inset: 21)
                         .padding(.top, 8)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                // A bound worker whose session Pretty does not draw: the same area after its request.
+                if let elicitations, let panel = ElicitationRequestArea.shown(elicitations) {
+                    ElicitationRequestArea(access: elicitations, panel: panel, inset: 21)
                 }
             }
             // Takes only the room left over. It never sets the transcript's or the request's size.
@@ -288,19 +259,12 @@ struct WorkerTile: View {
         return parent.map { "Assignment · \($0)" } ?? "Assignment"
     }
 
-    /// A tracked local Claude worker's last reported phase, its time and advancing age, in every
-    /// display mode, in its own row above the status line so the footer keeps its actions and
-    /// telemetry. While progress is unknown it offers this worker's read-only source inspector.
-    /// Absent, with no strip, while the molecule draws nothing (a known worker with no report).
     /// Whether the bound Claude adapter exited or is being checked after a service restart, in its
-    /// own row above the progress row, in every display mode. Offers the existing passive routes:
-    /// the read-only terminal window while checking, and the read-only source inspector. The task
-    /// status line below keeps the worker's own state. Absent for a normal worker.
+    /// own row above the progress row. Offers the read-only source inspector. The task status
+    /// line below keeps the worker's own state. Absent for a normal worker.
     @ViewBuilder private var availabilityRow: some View {
         if let statement = worker.availabilityStatement {
-            let target = NativeTerminalTarget(worker: worker)
             ProviderAvailabilityNotice(statement: statement, size: isFocusedVariant ? 11 : 10,
-                                       watchTerminal: { openWindow(id: NativeTerminalScene.id, value: target) },
                                        inspectSource: source?.open)
                 .padding(.horizontal, isFocusedVariant ? 21 : Metric.tileInset).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -309,6 +273,10 @@ struct WorkerTile: View {
         }
     }
 
+    /// A tracked local Claude worker's last reported phase, its time and advancing age, in its own
+    /// row above the status line so the footer keeps its actions and telemetry. While progress is
+    /// unknown it offers this worker's read-only source inspector. Absent, with no strip, while
+    /// the molecule draws nothing (a known worker with no report).
     @ViewBuilder private var progressRow: some View {
         if let track = worker.claudeProgress,
            ClaudeProgressDisplay(track: track, state: worker.state, now: Date()).isVisible {
@@ -340,7 +308,7 @@ struct WorkerTile: View {
     }
 
     /// What happened to the developer's interrupt of this worker's turn, in its own row directly
-    /// above the status line, in every display mode. It replaces the generic `interrupt requested`
+    /// above the status line. It replaces the generic `interrupt requested`
     /// cue. Passive: it offers only the read-only source inspector; stopping stays in the actions.
     @ViewBuilder private var interruptRow: some View {
         if let statement = shownInterruptReceipt {
@@ -869,9 +837,9 @@ extension Array {
 
 // MARK: - CoordinatorConsole
 
-/// The coordinator in the stationary left pane: who it is, its live terminal output and any
+/// The coordinator in the stationary left pane: who it is, its Pretty conversation and any
 /// request waiting inside the run. The assignment the developer gave this run stays out of the
-/// scrollback in every display mode; the title bar's assignment button opens it in a sheet.
+/// scrollback; the title bar's assignment button opens it in a sheet.
 struct CoordinatorConsole: View {
     let coordinator: WorkerPresentation
     let assignment: String
@@ -887,16 +855,13 @@ struct CoordinatorConsole: View {
     /// The coordinator's provider source, when it has one.
     var source: ConsoleSourceAccess? = nil
     /// The coordinator's provider session: status, discovery and reattach, the same panel a
-    /// worker's action list opens. Offered from the display menu, the control this console has.
+    /// worker's action list opens. Offered from the options menu, the control this console has.
     var providerSession: ProviderSessionAccess? = nil
     let openRequest: (RequestPresentation) -> Void
-    /// Laid-out height of the transcript, reported by the terminal well.
-    @State private var transcriptHeight: CGFloat = 160
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
 
+    /// The coordinator's provider session when it has one. Nil draws `ConsoleScrollback`.
     private var prettySession: NativeSession? {
-        guard PrettyACPScope.applies(mode: modes?.mode(for: coordinator.id) ?? .console, session: coordinator.session)
-        else { return nil }
+        guard PrettyACPScope.applies(session: coordinator.session) else { return nil }
         return coordinator.session
     }
 
@@ -906,14 +871,12 @@ struct CoordinatorConsole: View {
             ConsoleTitleBar(title: coordinator.name, client: coordinator.client, host: coordinator.host,
                             platform: coordinator.platform, location: coordinator.location,
                             locationIsBranch: coordinator.locationIsBranch, density: .console) {
-                // The assignment is not in the scrollback in any mode; this opens it.
+                // The assignment is not in the scrollback; this opens it.
                 if CoordinatorAssignmentButton.isOffered(for: assignment) {
                     CoordinatorAssignmentButton(assignment: assignment, startedAt: startedAt)
                 }
-                ConsoleModeTitlebarControl(consoleID: coordinator.id, consoleName: coordinator.name,
-                                           client: coordinator.client, source: source,
-                                           providerSession: providerSession,
-                                           terminal: NativeTerminalTarget(worker: coordinator))
+                ConsoleOptionsControl(consoleName: coordinator.name, client: coordinator.client, source: source,
+                                      providerSession: providerSession)
             }
             if let session = prettySession {
                 prettyScrollback(session: session)
@@ -922,27 +885,11 @@ struct CoordinatorConsole: View {
                 // transcript scrolls in place while the notices stay visible beneath it.
                 VStack(alignment: .leading, spacing: 0) {
                     ConsoleScrollback(worker: coordinator, density: .regular, horizontalInset: 0,
-                                      terminal: NativeTerminalTarget(worker: coordinator),
                                       live: PrettyLive(state: coordinator.state, workerName: coordinator.name,
                                                        turnIsRunning: coordinator.turnIsRunning),
-                                      reportsAsCoordinator: true) {
-                        if !coordinator.transcript.isEmpty {
-                            TranscriptView(entries: coordinator.transcript, agentName: coordinator.name,
-                                           fontSize: 12.5, inset: 0,
-                                           consoleID: coordinator.id, density: .regular)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .layoutPriority(1)
-                        } else if coordinator.output.isEmpty {
-                            Text("… waiting for the coordinator's first output")
-                                .font(Term.font(12.5)).foregroundStyle(.inkTermDim)
-                        } else {
-                            TerminalWell(output: coordinator.output, workerID: coordinator.id, workerName: coordinator.name,
-                                         fontSize: 12.5, inset: NSSize(width: 0, height: 2),
-                                         onContentHeight: { transcriptHeight = $0 })
-                                .frame(maxWidth: .infinity, maxHeight: transcriptHeight)
-                                .layoutPriority(1)
-                        }
-                    }
+                                      reportsAsCoordinator: true)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .layoutPriority(1)
                     if let error = coordinator.error, !error.isEmpty {
                         ConsoleNotice(text: error, state: coordinator.state)
                             .padding(.top, 8)
@@ -986,26 +933,44 @@ struct CoordinatorConsole: View {
                             + (coordinator.hostIsReconnecting ? ", host reconnecting" : ""))
     }
 
-    /// Pretty on an ACP-bound coordinator: the structured console at the
-    /// console's own inset, then the error and the waiting-request notices. Each notice opens its
-    /// request where it is answered; the coordinator holds no reply form.
+    /// The coordinator's own waiting request, found by exact ID among the requests this console
+    /// already routes. Nil when it has none, or when the console has no route for it.
+    static func linkedRequest(own: RequestPresentation?, awaiting: [RequestPresentation]) -> RequestPresentation? {
+        guard let own else { return nil }
+        return awaiting.first { $0.id == own.id }
+    }
+
+    /// The waiting requests that keep a notice: every one the linked block does not draw.
+    static func notices(awaiting: [RequestPresentation], linked: RequestPresentation?) -> [RequestPresentation] {
+        guard let linked else { return awaiting }
+        return awaiting.filter { $0.id != linked.id }
+    }
+
+    /// An ACP-bound coordinator: the structured console at the console's own inset, with the
+    /// coordinator's own waiting request as the linked block, then the error and a notice for
+    /// every other waiting request. The block and each notice open their request where it is
+    /// answered; the coordinator holds no reply form.
     private func prettyScrollback(session: NativeSession) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Stories open each waiting request through the same route as its notice below.
-            PrettyACPConsole(worker: coordinator, session: session, density: .regular, inset: 17,
+        let linked = Self.linkedRequest(own: coordinator.request, awaiting: awaiting)
+        let notices = Self.notices(awaiting: awaiting, linked: linked)
+        return VStack(alignment: .leading, spacing: 0) {
+            // Stories open each waiting request through the same route as its block or notice.
+            PrettyACPConsole(worker: coordinator, session: session,
+                             linkedRequest: linked, openLinkedRequest: linked.map { request in { openRequest(request) } },
+                             density: .regular, inset: 17,
                              stories: .opens(awaiting) { request in openRequest(request) })
             VStack(alignment: .leading, spacing: 8) {
                 if let error = coordinator.error, !error.isEmpty {
                     ConsoleNotice(text: error, state: coordinator.state)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(awaiting) { request in
+                ForEach(notices) { request in
                     AttentionNotice(request: request, detail: detail(for: request)) { openRequest(request) }
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 17)
-            .padding(.vertical, (coordinator.error?.isEmpty == false || !awaiting.isEmpty) ? 8 : 0)
+            .padding(.vertical, (coordinator.error?.isEmpty == false || !notices.isEmpty) ? 8 : 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Term.background)
@@ -1035,19 +1000,15 @@ struct AttentionStack: View {
     /// The asking worker's provider source, when it has one. The stack stays compact: its action
     /// opens the source inspector on that worker's own console.
     var source: ConsoleSourceAccess? = nil
-    /// The conversation's exact height when the stack fills a resizable window of its own: Pretty
-    /// and Terminal both take exactly this much, so the window's room goes to the transcript and
+    /// The conversation's exact height when the stack fills a resizable window of its own: the
+    /// conversation takes exactly this much, so the window's room goes to the transcript and
     /// everything else keeps its size. Nil keeps the compact in-window PiP (92 pt at most).
     var conversationHeight: CGFloat? = nil
-    /// Laid-out height of the context tail, reported by the terminal well.
-    @State private var tailHeight: CGFloat = 44
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
 
-    /// The asking worker's session when the PiP shows `PrettyACPConsole`: Pretty mode on that
-    /// worker's console and an ACP-bound session. The mode follows the worker, as on its tile.
+    /// The asking worker's session when the PiP shows `PrettyACPConsole`: an ACP-bound session,
+    /// as on that worker's tile. Nil draws `ConsoleScrollback`.
     private var prettySession: NativeSession? {
-        guard PrettyACPScope.applies(mode: modes?.mode(for: current.workerID) ?? .console,
-                                     session: current.workerSession) else { return nil }
+        guard PrettyACPScope.applies(session: current.workerSession) else { return nil }
         return current.workerSession
     }
 
@@ -1125,42 +1086,24 @@ struct AttentionStack: View {
                 VStack(spacing: 0) {
                     ConsoleTitleBar(title: current.workerName, client: current.client, host: current.host,
                                     platform: current.platform, lineage: [current.runTitle], density: .pip) {
-                        ConsoleModeTitlebarControl(consoleID: current.workerID, consoleName: current.workerName,
-                                                   client: current.client, source: source,
-                                                   terminal: NativeTerminalTarget(request: current))
+                        ConsoleOptionsControl(consoleName: current.workerName, client: current.client, source: source)
                     }
                     if let session = prettySession {
-                        // Pretty on an ACP-bound worker: the recent part of its current turn and this
+                        // An ACP-bound worker: the recent part of its current turn and this
                         // request's one reply form, at PiP density.
                         PrettyACPConsole(request: current, session: session, reply: reply,
                                          inset: 11, conversationHeight: conversationHeight ?? 92)
                     } else {
-                        // Terminal mode shows the asking worker's live terminal here, with or without
-                        // AG-UI context; its identity follows the request's worker, so rotating the
-                        // stack changes the attachment. With a conversation height the slot keeps that
-                        // height even before there is output, so the stack's size never depends on it.
+                        // A worker without a provider session: its current turn or recent output
+                        // in Pretty. The compact PiP draws it only when there is something to
+                        // read. With a conversation height the region keeps that height even
+                        // before there is output, so the stack's size never depends on it.
                         VStack(spacing: 0) {
-                            NativeTerminalRegion(consoleID: current.workerID, target: NativeTerminalTarget(request: current),
-                                                 hasTranscript: !current.contextEntries.isEmpty || !current.contextTail.isEmpty) {
-                                ConsoleScrollback(request: current, density: .pip,
-                                                  horizontalInset: 8, terminal: NativeTerminalTarget(request: current),
+                            if conversationHeight != nil || !current.contextEntries.isEmpty || !current.contextTail.isEmpty {
+                                ConsoleScrollback(request: current, density: .pip, horizontalInset: 8,
                                                   live: PrettyLive(state: current.workerState, workerName: current.workerName,
-                                                                   turnIsRunning: current.workerTurnIsRunning)) {
-                                    if !current.contextEntries.isEmpty {
-                                        // A recent window of whole entries: a tool result always sits with its call.
-                                        TranscriptView(entries: current.contextEntries, agentName: current.workerName,
-                                                       fontSize: 10.75, inset: 11,
-                                                       consoleID: current.workerID, density: .pip)
-                                            .frame(height: conversationHeight ?? 92)
-                                    } else if !current.contextTail.isEmpty {
-                                        TerminalWell(output: current.contextTail.joined(separator: "\n"),
-                                                     workerID: "pip-\(current.id)", workerName: current.workerName,
-                                                     fontSize: 10.75, inset: NSSize(width: 11, height: 7),
-                                                     onContentHeight: { tailHeight = $0 })
-                                            .frame(height: conversationHeight ?? min(tailHeight, 86))
-                                    }
-                                }
-                                .frame(minHeight: conversationHeight, maxHeight: conversationHeight ?? 92)
+                                                                   turnIsRunning: current.workerTurnIsRunning))
+                                    .frame(minHeight: conversationHeight, maxHeight: conversationHeight ?? 92)
                             }
                         }
                         .frame(height: conversationHeight, alignment: .top)
@@ -1521,11 +1464,16 @@ struct NavigationRail: View {
 
 // MARK: - RunChooser
 
-/// Projects and their runs, newest first, for switching the selected run.
+/// Projects and their runs, newest first, for switching the selected run. A row opens the run's
+/// wall. Where the window can show a run's detail, the row also has Details: its own button
+/// beside the row, never inside it, as on a project's coordinator rows.
 struct RunChooser: View {
     let runs: [RunSummary]
     let selected: String?
     let choose: (String) -> Void
+    /// Shows one run's detail, by the run's ID. Nil for a run the window can't show the detail
+    /// of, and that row has no Details.
+    var details: (String) -> (() -> Void)? = { _ in nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1544,19 +1492,28 @@ struct RunChooser: View {
                                 Text(PathDisplay.abbreviated(path)).font(.caption).foregroundStyle(.inkSecondary)
                                     .lineLimit(1).truncationMode(.middle)
                                 ForEach(projectRuns.reversed()) { run in
-                                    Button { choose(run.id) } label: {
-                                        HStack {
-                                            Image(systemName: run.id == selected ? "checkmark.circle.fill" : "circle")
-                                                .foregroundStyle(run.id == selected ? Palette.working : Palette.secondary)
-                                            Text(run.title).lineLimit(1)
-                                            Spacer()
-                                            StatusLabel(run.status, size: 11)
+                                    HStack(spacing: 8) {
+                                        Button { choose(run.id) } label: {
+                                            HStack {
+                                                Image(systemName: run.id == selected ? "checkmark.circle.fill" : "circle")
+                                                    .foregroundStyle(run.id == selected ? Palette.working : Palette.secondary)
+                                                Text(run.title).lineLimit(1)
+                                                Spacer()
+                                                StatusLabel(run.status, size: 11)
+                                            }
+                                            .padding(.vertical, 4).contentShape(Rectangle())
                                         }
-                                        .padding(.vertical, 4).contentShape(Rectangle())
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("\(run.title), \(run.status.label)")
+                                        .accessibilityAddTraits(run.id == selected ? .isSelected : [])
+                                        if let showDetails = details(run.id) {
+                                            Button("Details", action: showDetails)
+                                                .buttonStyle(ThemeButtonStyle(compact: true))
+                                                .help("Show this run’s record, coordinator and workers on its project’s page")
+                                                .accessibilityLabel("Details of \(run.title)")
+                                                .accessibilityIdentifier("run-chooser-details-\(run.id)")
+                                        }
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("\(run.title), \(run.status.label)")
-                                    .accessibilityAddTraits(run.id == selected ? .isSelected : [])
                                 }
                             }
                             .padding(.vertical, 4)

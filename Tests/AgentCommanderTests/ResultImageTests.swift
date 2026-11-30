@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import AgentCommander
 
 /// Issue #122: a Read of a PNG keeps its image twice in the stored record, as Claude's result part
@@ -54,25 +56,25 @@ import Testing
     @Test func theResultFormAloneIsOneImage() {
         let stored = Self.list(Self.resultPart(Self.encoded(Self.plum)))
         let record = Self.record(result: stored)
-        #expect(record.resultImages == ResultImages(images: [Self.plum], unkept: 0))
+        #expect(record.resultImages == ResultImages(images: [Self.kept(Self.plum)], unkept: []))
 
         let (entry, step) = Self.read(record)
         #expect(step.tag == .image && step.state == .done)
         let source = ActivityResultSource(entry: entry, step: step, record: record)
-        #expect(source.images?.images == [Self.plum])
+        #expect(source.images?.images == [Self.kept(Self.plum)])
         // Source keeps the stored text exactly, for its view and its Copy.
         #expect(source.resultText == stored)
     }
 
     @Test func theContentFormAloneIsOneImage() {
         let record = Self.record(result: nil, content: Self.list(Self.contentPart(Self.encoded(Self.plum))))
-        #expect(record.resultImages == ResultImages(images: [Self.plum], unkept: 0))
-        #expect(Self.record(result: "  ", content: Self.list(Self.contentPart(Self.encoded(Self.plum)))).resultImages?.images == [Self.plum])
+        #expect(record.resultImages == ResultImages(images: [Self.kept(Self.plum)], unkept: []))
+        #expect(Self.record(result: "  ", content: Self.list(Self.contentPart(Self.encoded(Self.plum)))).resultImages?.images == [Self.kept(Self.plum)])
     }
 
     @Test func whitespaceAndURLSafeBase64AreRead() {
         let spaced = " [ " + Self.resultPart(Self.encoded(Self.plum)) + " ]\n"
-        #expect(Self.record(result: spaced).resultImages?.images == [Self.plum])
+        #expect(Self.record(result: spaced).resultImages?.images == [Self.kept(Self.plum)])
         let urlSafe = Self.encoded(Self.plum).replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
         #expect(ResultImages.png(urlSafe) == Self.plum)
     }
@@ -82,22 +84,22 @@ import Testing
     @Test func theSameBytesInBothFormsAreOneThumbnail() {
         let record = Self.record(result: Self.list(Self.resultPart(Self.encoded(Self.plum))),
                                  content: Self.list(Self.contentPart(Self.encoded(Self.plum))))
-        #expect(record.resultImages == ResultImages(images: [Self.plum], unkept: 0))
+        #expect(record.resultImages == ResultImages(images: [Self.kept(Self.plum)], unkept: []))
     }
 
     @Test func distinctImagesAreAllKeptInOrder() {
         let two = Self.record(result: Self.list(Self.resultPart(Self.encoded(Self.plum)), Self.resultPart(Self.encoded(Self.teal))),
                               content: Self.list(Self.contentPart(Self.encoded(Self.plum)), Self.contentPart(Self.encoded(Self.teal))))
-        #expect(two.resultImages == ResultImages(images: [Self.plum, Self.teal], unkept: 0))
+        #expect(two.resultImages == ResultImages(images: [Self.kept(Self.plum), Self.kept(Self.teal)], unkept: []))
         // The two forms disagree at one position: both images are real, and both show.
         let differing = Self.record(result: Self.list(Self.resultPart(Self.encoded(Self.plum))),
                                     content: Self.list(Self.contentPart(Self.encoded(Self.teal))))
-        #expect(differing.resultImages?.images == [Self.plum, Self.teal])
+        #expect(differing.resultImages?.images == [Self.kept(Self.plum), Self.kept(Self.teal)])
     }
 
     @Test func theSameBytesTwiceInOneListAreOneThumbnail() {
         let part = Self.resultPart(Self.encoded(Self.plum))
-        #expect(Self.record(result: Self.list(part, part)).resultImages == ResultImages(images: [Self.plum], unkept: 0))
+        #expect(Self.record(result: Self.list(part, part)).resultImages == ResultImages(images: [Self.kept(Self.plum)], unkept: []))
     }
 
     // MARK: Bytes that are absent or not usable
@@ -114,29 +116,29 @@ import Testing
         ]
         for data in unusable {
             let record = Self.record(result: Self.list(Self.resultPart(data)))
-            #expect(record.resultImages == ResultImages(images: [], unkept: 1), "data: \(data ?? "nil")")
+            #expect(record.resultImages == ResultImages(images: [], unkept: [.png]), "data: \(data ?? "nil")")
             // The line still opens, with its tag, and Source still has the stored text.
             let (entry, step) = Self.read(record)
             #expect(step.tag == .image && step.opens)
             #expect(ActivityResultSource(entry: entry, step: step, record: record).resultText == record.result)
         }
-        #expect(ResultImages.unkeptSentence == "Image (image/png). Commander did not keep it.")
+        #expect(ResultImages.unkeptSentence(.png) == "Image (image/png). Commander did not keep it.")
     }
 
     @Test func theOtherFormSuppliesBytesTheResultLost() {
         let record = Self.record(result: Self.list(Self.resultPart("")),
                                  content: Self.list(Self.contentPart(Self.encoded(Self.plum))))
-        #expect(record.resultImages == ResultImages(images: [Self.plum], unkept: 0))
+        #expect(record.resultImages == ResultImages(images: [Self.kept(Self.plum)], unkept: []))
         // Each position is settled on its own: one kept in either form, one in neither.
         let mixed = Self.record(result: Self.list(Self.resultPart(Self.encoded(Self.plum)), Self.resultPart("")),
                                 content: Self.list(Self.contentPart(""), Self.contentPart("")))
-        #expect(mixed.resultImages == ResultImages(images: [Self.plum], unkept: 1))
+        #expect(mixed.resultImages == ResultImages(images: [Self.kept(Self.plum)], unkept: [.png]))
     }
 
     @Test func aResultCutInsideItsDataKeepsTheDescriptor() {
         let whole = Self.list(Self.resultPart(Self.encoded(Self.plum)))
         let cut = String(whole.prefix(whole.count - 30))
-        #expect(Self.record(result: cut).resultImages == ResultImages(images: [], unkept: 1))
+        #expect(Self.record(result: cut).resultImages == ResultImages(images: [], unkept: [.png]))
     }
 
     // MARK: Limits
@@ -145,15 +147,15 @@ import Testing
         let stored = Self.list(Self.resultPart(Self.encoded(Self.plum)))
         var limits = ResultImages.Limits()
         limits.encodedBytes = 16
-        #expect(ResultImages.read(result: stored, content: nil, limits: limits) == ResultImages(images: [], unkept: 1))
+        #expect(ResultImages.read(result: stored, content: nil, limits: limits) == ResultImages(images: [], unkept: [.png]))
 
         // The header states more pixels than the limit: the bytes never reach a decoder.
         limits = ResultImages.Limits()
         limits.side = 1
-        #expect(ResultImages.read(result: stored, content: nil, limits: limits) == ResultImages(images: [], unkept: 1))
+        #expect(ResultImages.read(result: stored, content: nil, limits: limits) == ResultImages(images: [], unkept: [.png]))
         limits = ResultImages.Limits()
         limits.pixels = 3
-        #expect(ResultImages.read(result: stored, content: nil, limits: limits) == ResultImages(images: [], unkept: 1))
+        #expect(ResultImages.read(result: stored, content: nil, limits: limits) == ResultImages(images: [], unkept: [.png]))
 
         // More text than is considered at all: the record is left to the existing renderers.
         limits = ResultImages.Limits()
@@ -163,7 +165,7 @@ import Testing
         // The budget is shared: the result uses it, and the content is then not read.
         limits.textBytes = stored.utf8.count
         let content = Self.list(Self.contentPart(Self.encoded(Self.teal)))
-        #expect(ResultImages.read(result: stored, content: content, limits: limits).images == [Self.plum])
+        #expect(ResultImages.read(result: stored, content: content, limits: limits).images == [Self.kept(Self.plum)])
 
         // More parts than one list may hold.
         limits = ResultImages.Limits()
@@ -240,7 +242,7 @@ import Testing
             ToolDetailRecord(key: "k0", kind: "tool", name: "Read", result: record.result),
             ToolDetailRecord(key: "k1", kind: "tool", name: "Read", result: "plain"),
         ]])
-        #expect(store.record(worker: "w", key: "k0")?.images == ResultImages(images: [Self.plum], unkept: 0))
+        #expect(store.record(worker: "w", key: "k0")?.images == ResultImages(images: [Self.kept(Self.plum)], unkept: []))
         #expect(store.record(worker: "w", key: "k1")?.images == ResultImages.none)
         #expect(store.record(worker: "w", key: "k1")?.resultImages == nil)
     }
@@ -248,7 +250,135 @@ import Testing
     @MainActor @Test func aKeptImageDecodesToABoundedThumbnail() throws {
         let large = Self.png(side: 400)
         let images = try #require(Self.record(result: Self.list(Self.resultPart(Self.encoded(large)))).resultImages)
-        let thumbnail = try #require(SourceAttachment.thumbnail(of: images.images[0], maxPixel: Int(ResultImageRow.box.width) * 2))
+        let thumbnail = try #require(ResultImages.preview(images.images[0], maxPixel: Int(ResultImageRow.box.width) * 2))
         #expect(thumbnail.size.width == 352 && thumbnail.size.height == 352)
+    }
+
+    // MARK: GIF (#237)
+
+    /// A GIF of the given colours, one frame each, written by ImageIO.
+    static func gif(colours: [CGFloat] = [0.5], side: Int = 2) -> Data {
+        // Empty data when ImageIO cannot write it, which every test that uses it then reports.
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output as CFMutableData, UTType.gif.identifier as CFString,
+                                                                 colours.count, nil) else { return Data() }
+        for red in colours {
+            guard let source = CGImageSourceCreateWithData(png(red: red, side: side) as CFData, nil),
+                  let frame = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return Data() }
+            CGImageDestinationAddImage(destination, frame, nil)
+        }
+        guard CGImageDestinationFinalize(destination) else { return Data() }
+        return output as Data
+    }
+
+    static func kept(_ data: Data, _ format: ResultImages.Format = .png) -> ResultImages.Image {
+        ResultImages.Image(format: format, data: data)
+    }
+
+    static func resultPart(_ data: String?, mediaType: String) -> String {
+        resultPart(data).replacingOccurrences(of: "image/png", with: mediaType)
+    }
+
+    static func contentPart(_ data: String?, mediaType: String) -> String {
+        contentPart(data).replacingOccurrences(of: "image/png", with: mediaType)
+    }
+
+    static let swatchGIF = gif()
+
+    /// Assumes the two stored forms of the real PNG Read (#126) with `image/gif`. A real stock
+    /// Claude ACP 0.109.1 GIF block was observed live (#237, verification/pretty-237/
+    /// native-pretty-only.md); its stored record text was not captured. Both forms, one thumbnail.
+    @Test func aGIFReadInBothFormsIsOneThumbnailNamedAsGIF() throws {
+        let encoded = Self.encoded(Self.swatchGIF)
+        let record = Self.record(result: Self.list(Self.resultPart(encoded, mediaType: "image/gif")),
+                                 content: Self.list(Self.contentPart(encoded, mediaType: "image/gif")))
+        let images = try #require(record.resultImages)
+        #expect(images == ResultImages(images: [Self.kept(Self.swatchGIF, .gif)], unkept: []))
+        #expect(images.images[0].mediaType == "image/gif")
+        // Each form alone is read as well.
+        #expect(Self.record(result: Self.list(Self.resultPart(encoded, mediaType: "image/gif"))).resultImages == images)
+        #expect(Self.record(result: nil, content: Self.list(Self.contentPart(encoded, mediaType: " IMAGE/GIF "))).resultImages == images)
+
+        let (entry, step) = Self.read(record)
+        #expect(step.tag == .image)
+        #expect(ActivityResultSource(entry: entry, step: step, record: record).resultText == record.result)
+        #expect(ResultImages.unkeptSentence(.gif) == "Image (image/gif). Commander did not keep it.")
+    }
+
+    @MainActor @Test func aGIFPreviewIsAStillOfItsFirstFrame() throws {
+        // Two frames of different colours: the preview is the first.
+        let animated = Self.gif(colours: [1.0, 0.0], side: 8)
+        let data = try #require(ResultImages.gif(Self.encoded(animated)))
+        let still = try #require(ResultImages.preview(Self.kept(data, .gif), maxPixel: 352))
+        let bitmap = try #require(still.cgImage(forProposedRect: nil, context: nil, hints: nil).map(NSBitmapImageRep.init))
+        let colour = try #require(bitmap.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceRGB))
+        #expect(colour.redComponent > 0.8, "the first frame is red, got \(colour)")
+    }
+
+    @Test func aMislabelledImageIsNotKeptAndNamesItsStatedType() {
+        // GIF bytes stated as PNG, and PNG bytes stated as GIF: the bytes must be what is stated.
+        let gifAsPNG = Self.record(result: Self.list(Self.resultPart(Self.encoded(Self.swatchGIF))))
+        #expect(gifAsPNG.resultImages == ResultImages(images: [], unkept: [.png]))
+        let pngAsGIF = Self.record(result: Self.list(Self.resultPart(Self.encoded(Self.plum), mediaType: "image/gif")))
+        #expect(pngAsGIF.resultImages == ResultImages(images: [], unkept: [.gif]))
+        #expect(Self.read(pngAsGIF).step.tag == .image)
+        // The result states GIF and holds none; the content's PNG still shows, under its own type.
+        let mixed = Self.record(result: Self.list(Self.resultPart("", mediaType: "image/gif")),
+                                content: Self.list(Self.contentPart(Self.encoded(Self.plum))))
+        #expect(mixed.resultImages == ResultImages(images: [Self.kept(Self.plum)], unkept: []))
+        // A GIF without its trailer is shortened.
+        #expect(ResultImages.gif(Self.encoded(Self.swatchGIF.dropLast())) == nil)
+    }
+
+    @MainActor @Test func thePreviewRejectsBytesOfAnotherFormat() {
+        // Even past the byte check, ImageIO must read the bytes as the stated type.
+        #expect(ResultImages.preview(Self.kept(Self.plum, .gif), maxPixel: 352) == nil)
+        #expect(ResultImages.preview(Self.kept(Self.swatchGIF, .png), maxPixel: 352) == nil)
+        #expect(ResultImages.preview(Self.kept(Self.swatchGIF, .gif), maxPixel: 352) != nil)
+    }
+
+    @MainActor @Test func aGIFOverALimitIsNotDecoded() {
+        let large = Self.gif(side: 64)
+        let stored = Self.list(Self.resultPart(Self.encoded(large), mediaType: "image/gif"))
+        var limits = ResultImages.Limits()
+        limits.side = 63
+        #expect(ResultImages.read(result: stored, content: nil, limits: limits) == ResultImages(images: [], unkept: [.gif]))
+        limits = ResultImages.Limits()
+        limits.pixels = 64 * 64 - 1
+        #expect(ResultImages.read(result: stored, content: nil, limits: limits) == ResultImages(images: [], unkept: [.gif]))
+        // The decoder's own size of the first frame is checked before it decodes.
+        limits = ResultImages.Limits()
+        limits.side = 63
+        #expect(ResultImages.preview(Self.kept(large, .gif), maxPixel: 352, limits: limits) == nil)
+        // A logical screen that understates its first frame. ImageIO would report the 1x1
+        // screen, so the 64x64 frame is rejected before anything reaches the decoder.
+        var understated = [UInt8](large)
+        understated[6] = 1; understated[7] = 0; understated[8] = 1; understated[9] = 0
+        #expect(ResultImages.gif(Data(understated).base64EncodedString()) == nil)
+        #expect(ResultImages.preview(Self.kept(Data(understated), .gif), maxPixel: 352) == nil)
+        // A true one-pixel GIF is still kept and previewed.
+        let onePixel = Self.gif(side: 1)
+        #expect(ResultImages.gif(Self.encoded(onePixel)) == onePixel)
+        #expect(ResultImages.preview(Self.kept(onePixel, .gif), maxPixel: 352) != nil)
+        // A header that states a side over the limit.
+        var oversized = [UInt8](Self.swatchGIF)
+        oversized[6] = 0xFF; oversized[7] = 0xFF
+        #expect(ResultImages.gif(Data(oversized).base64EncodedString()) == nil)
+    }
+
+    @Test func otherImageTypesAndAudioStayWithTheExistingRenderers() {
+        let data = Self.encoded(Self.plum)
+        for type in ["image/jpeg", "image/webp", "image/heic", "image/svg+xml", "image/gif; charset=x", "audio/wav"] {
+            #expect(Self.record(result: Self.list(Self.resultPart(data, mediaType: type))).resultImages == nil, "\(type)")
+            #expect(Self.record(result: nil, content: Self.list(Self.contentPart(data, mediaType: type))).resultImages == nil, "\(type)")
+        }
+        // One unsupported part makes the whole list not the form.
+        let gif = Self.resultPart(Self.encoded(Self.swatchGIF), mediaType: "image/gif")
+        #expect(Self.record(result: Self.list(gif, Self.resultPart(data, mediaType: "image/jpeg"))).resultImages == nil)
+    }
+
+    @Test @MainActor func unkeptPartsGroupByStatedType() {
+        let groups = ResultImageRow.unkeptGroups([.png, .gif, .png])
+        #expect(groups.map(\.format) == [.png, .gif] && groups.map(\.count) == [2, 1])
     }
 }

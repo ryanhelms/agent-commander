@@ -91,6 +91,21 @@ final class CockpitPresentationState {
     }
     /// The network pages' own selections and each row's last result.
     let networkPages = NetworkPagesLiveState()
+
+    /// Opens an approval in Network, Approvals from a link. Nothing is checked here: the page reads
+    /// the approval from the live lists, and says it is looking until they have had time to
+    /// arrive. An approval that was open by its route gives way, and the tray's route is not read.
+    func openApproval(linked id: String, on server: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+        let key = NetworkApprovalReview.id(id, on: server)
+        if case .share(_, .approval) = networkPages.route { networkPages.open(.home) }
+        networkPages.selection.approvalReview.open(key, settled: false)
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.networkPages.selection.approvalReview.selectedID == key,
+                  !self.networkPages.selection.approvalReview.isSettled else { return }
+            self.networkPages.selection.approvalReview.isSettled = true
+        }
+    }
     /// The window's own place, reads and drafts on the Teams pages.
     let teamsPages = TeamsPagesLiveState()
     /// The harness shown in the Harnesses inspector. Nil shows the place's first.
@@ -135,6 +150,31 @@ final class CockpitPresentationState {
             zoomAfterSelection = worker
             selectRun(id)
         }
+    }
+
+    /// The run open on each project's page and how each run there is shown, by the project's key.
+    /// The window keeps it for the launch, so a run's detail is open as it was after its wall.
+    private(set) var projectReviews: [String: NeedsYouReviewState] = [:]
+
+    /// One project's run detail, as its page reads and changes it. A project never shown has
+    /// nothing open, and a change on one project's page leaves every other project's as it was.
+    func projectReview(_ key: String) -> Binding<NeedsYouReviewState> {
+        Binding(get: { self.projectReviews[key] ?? NeedsYouReviewState() },
+                set: { self.projectReviews[key] = $0 })
+    }
+
+    /// Shows a project's overview from a link. A link names the project, not one of its runs, so
+    /// the overview shows with no run's detail open; each run keeps its "Beside" or "Full".
+    func showProject(linked key: String) {
+        if projectReviews[key]?.isOpen == true { projectReviews[key]?.close(rows: []) }
+        showProject(key)
+    }
+
+    /// Shows one run's detail on its project's page, from the run chooser's Details. The run
+    /// opens as it was last shown, "Beside" or "Full". The run's wall is not opened.
+    func showRunDetails(_ runID: String, inProject key: String) {
+        projectReviews[key, default: NeedsYouReviewState()].open(runID)
+        showProject(key)
     }
 
     /// Shows a project's overview, by its row's key.
@@ -227,11 +267,14 @@ final class CockpitPresentationState {
         }
     }
 
-    /// Opens a worker's input-request panel on its console, once the menu that asked for it has
-    /// closed.
-    func presentElicitations(of workerID: String, after delay: Duration = .milliseconds(120)) {
+    /// Opens a worker's input requests in its focused console, once the menu that asked for it has
+    /// closed. With `whileFocused`, only if that worker is still the focused one by then, so a
+    /// reading never starts out of view.
+    func presentElicitations(of workerID: String, after delay: Duration = .milliseconds(120),
+                             whileFocused: Bool = false) {
         Task {
             try? await Task.sleep(for: delay)
+            if whileFocused, zoomedWorkerID != workerID { return }
             elicitationWorkerID = workerID
         }
     }
@@ -480,7 +523,6 @@ struct WorkspaceToolbar: ToolbarContent {
         // Flexible space keeps the breadcrumb leading and pins the service indicator to the trailing
         // edge. Without it the native toolbar packs the indicator directly after the breadcrumb.
         ToolbarSpacer(.flexible, placement: .automatic)
-        ConsoleModeToolbarItem()
         if let accessory {
             ToolbarItem(placement: .primaryAction) { accessory }
         }
@@ -684,6 +726,11 @@ struct CockpitScreen: View {
                 if let key = LiveShell.projectKey(of: ui.shellPlace), !keys.contains(key) { ui.shellPlace = LiveShell.wall }
             }
             .modifier(FolderPathPrompt(ui: ui, open: { openTypedFolder() }))
+            // Input requests are drawn only in the focused worker, so leaving it closes them and
+            // their reading stops. The drafts go with the reading, as when the panel closed.
+            .onChange(of: ui.zoomedWorkerID) { _, focused in
+                ui.elicitationWorkerID = ElicitationAccess.keptOpen(ui.elicitationWorkerID, focused: focused)
+            }
     }
 
     private var reactions: some View {
@@ -820,6 +867,23 @@ struct CockpitScreen: View {
         return { ui.showProject(key) }
     }
 
+    /// A run's Details in the run chooser: its project's page, with the run's detail open. Nil for
+    /// a run no row of the Projects group holds, which is offered no Details.
+    private func chooserDetails(_ runID: String) -> (() -> Void)? {
+        guard shell != nil,
+              let project = Self.detailsProject(of: runID, runs: content.runs, projects: content.projects) else { return nil }
+        let key = project.key
+        return { ui.showRunDetails(runID, inProject: key) }
+    }
+
+    /// The Projects row whose page shows a run's detail: the row that holds the run, as the
+    /// navigation finds it (`ProjectEntry.entry(for:in:)`). Nil for a run that is not listed, or
+    /// where the window has no Projects group (a fixture).
+    static func detailsProject(of runID: String, runs: [RunSummary], projects: [ProjectEntry]) -> ProjectEntry? {
+        guard let run = runs.first(where: { $0.id == runID }) else { return nil }
+        return ProjectEntry.entry(for: run, in: projects)
+    }
+
     /// The project whose overview is showing. Nil on the wall and in the new-run form.
     private var shownProject: ProjectEntry? {
         guard shell != nil else { return nil }
@@ -854,12 +918,14 @@ struct CockpitScreen: View {
                 act(action, in: navigation, shell)
             }
             .popover(isPresented: $ui.showingRunChooser, arrowEdge: .trailing) {
-                RunChooser(runs: content.runs, selected: run?.id) { id in
-                    ui.showingRunChooser = false
-                    ui.composingRun = false
-                    ui.shellPlace = LiveShell.wall
-                    actions.selectRun(id)
-                }
+                RunChooser(runs: content.runs, selected: run?.id,
+                           choose: { id in
+                               ui.showingRunChooser = false
+                               ui.composingRun = false
+                               ui.shellPlace = LiveShell.wall
+                               actions.selectRun(id)
+                           },
+                           details: { id in chooserDetails(id) })
             }
         } toolbarLeading: {
             ShellToolbarTitle(crumbs: shellCrumbs(navigation))
@@ -944,7 +1010,9 @@ struct CockpitScreen: View {
     }
 
     /// A project's overview, from the service's catalog and runs: its folder, the coordinators
-    /// running in it and the runs that ended. A run opens by its exact ID.
+    /// running in it and the runs that ended. A run opens by its exact ID. A run's detail, and
+    /// "Beside" or "Full" for each run, are the window's: they are as they were on return from a
+    /// run's wall or from another place.
     private func projectPage(_ project: ProjectEntry, _ shell: ShellContext) -> some View {
         let runs = content.runs(in: project)
         // A headless host's path is shown as it is: this Mac's home folder says nothing about it.
@@ -953,7 +1021,9 @@ struct CockpitScreen: View {
                            openRun: { run in openRun(run.id) },
                            openWorker: { run, worker in openRun(run.id, worker: worker.id) },
                            startCoordinator: { startComposing(in: project) },
-                           canStart: isOnline)
+                           canStart: isOnline,
+                           showsHostPaths: shell.hosts?.serviceName != nil,
+                           review: ui.projectReview(project.key))
             .id(project.key)
     }
 
@@ -1770,7 +1840,7 @@ struct CockpitScreen: View {
                           reply: variant == .focused ? replyContext : nil, actions: tileActions,
                           menuPresented: menuPresented, source: sourceAccess(worker),
                           providerSession: providerSessionAccess(worker),
-                          elicitations: elicitationAccess(worker))
+                          elicitations: elicitationAccess(worker, focused: variant == .focused))
             .focusable()
             .focusEffectDisabled()
             .focused($paneFocus, equals: worker.id)
@@ -1865,8 +1935,9 @@ struct CockpitScreen: View {
     /// Input-request access for a worker console: a wall tile or the focused worker. Nil for a
     /// worker without a bound session and where the service offers none. The reading is handed
     /// over only when it is this worker's, and every reply and open names this worker; the model
-    /// checks each against the worker's bound session.
-    private func elicitationAccess(_ worker: WorkerPresentation) -> ElicitationAccess? {
+    /// checks each against the worker's bound session. The focused worker draws the requests in
+    /// its request area; a wall tile's action opens that worker first, then the requests there.
+    private func elicitationAccess(_ worker: WorkerPresentation, focused: Bool) -> ElicitationAccess? {
         guard !worker.isCoordinator, let session = worker.session, let intents = actions.elicitations else { return nil }
         let id = worker.id
         let isPresented = Binding(
@@ -1883,8 +1954,21 @@ struct CockpitScreen: View {
             reply: { elicitationID, action in intents.reply(id, elicitationID, action) },
             open: { elicitationID in intents.open(id, elicitationID) },
             copy: { text in copy(text) })
-        return ElicitationAccess(workerID: id, workerName: worker.name, client: worker.client, session: session,
-                                 open: { ui.presentElicitations(of: id) }, panel: panel)
+        let open: () -> Void = focused ? { ui.presentElicitations(of: id) } : {
+            ui.zoomedRemoteWorkerID = nil
+            ui.zoomedWorkerID = id
+            ui.returnFocusWorkerID = id
+            refocus(id)
+            // After the focused console is in place, as the source inspector waits after a reveal,
+            // and only while this worker is still the focused one.
+            ui.presentElicitations(of: id, after: .milliseconds(240), whileFocused: true)
+        }
+        return ElicitationAccess(
+            workerID: id, workerName: worker.name, client: worker.client, session: session, open: open,
+            panel: focused ? panel : nil,
+            unavailable: ElicitationAccess.unavailableReason(
+                isOnline: isOnline, isDisconnected: worker.isDisconnected,
+                agentAllowsControl: ProviderAvailability.allowsControl(worker.providerAvailability)))
     }
 
     // MARK: Intents
@@ -2549,7 +2633,6 @@ struct WorkspaceScreenProbe: NSViewRepresentable {
 /// routes each intent back to the model by run or request ID.
 struct CockpitView: View {
     @Environment(ConsoleModeStore.self) private var consoleModes
-    @Environment(NativeTerminalLedger.self) private var nativeTerminals: NativeTerminalLedger?
     let model: CockpitModel
     /// The network tray's model. The main window reads it and calls its intents; it owns nothing
     /// of the network's.
@@ -2669,8 +2752,7 @@ struct CockpitView: View {
             }
             .onAppear {
                 guard floatingPanel == nil else { return }
-                let controller = FloatingAttentionController(model: model, ui: ui, actions: actions, consoleModes: consoleModes,
-                                                             nativeTerminals: nativeTerminals)
+                let controller = FloatingAttentionController(model: model, ui: ui, actions: actions, consoleModes: consoleModes)
                 controller.start()
                 floatingPanel = controller
             }
@@ -2706,7 +2788,7 @@ struct CockpitView: View {
             case .run(let id):
                 ui.showRun(id, current: model.selectedID, selectRun: { model.select($0) })
             case .project(let id):
-                ui.showProject(id)
+                ui.showProject(linked: id)
             }
         }
     }

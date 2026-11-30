@@ -155,6 +155,7 @@ func (s *screen) recordDetailed(event service.ConsoleEvent, values *service.Tool
 			if pending := &s.events[i]; pending.TextID == event.TextID && pending.TextOp == "replace" && pending.Kind == event.Kind {
 				s.eventBytes += len(event.Text) - len(pending.Text)
 				pending.Text = event.Text
+				pending.ProviderSignal = event.ProviderSignal
 				if s.batches != nil && s.eventBytes >= 48<<10 {
 					s.queueLocked(nil)
 				}
@@ -488,15 +489,17 @@ func (in *toolInput) UnmarshalJSON(data []byte) error {
 }
 
 type streamEvent struct {
-	Type    string          `json:"type"`
-	Subtype string          `json:"subtype"`
-	IsError bool            `json:"is_error"`
-	Result  string          `json:"result"`
-	Errors  []string        `json:"errors"`
-	Message json.RawMessage `json:"message"`
-	Event   json.RawMessage `json:"event"`
-	Session string          `json:"session_id"`
-	Parent  string          `json:"parent_tool_use_id"`
+	Type           string          `json:"type"`
+	Subtype        string          `json:"subtype"`
+	IsError        bool            `json:"is_error"`
+	Result         string          `json:"result"`
+	Errors         []string        `json:"errors"`
+	Message        json.RawMessage `json:"message"`
+	Event          json.RawMessage `json:"event"`
+	Session        string          `json:"session_id"`
+	Parent         string          `json:"parent_tool_use_id"`
+	APIError       json.RawMessage `json:"isApiErrorMessage"`
+	AssistantError json.RawMessage `json:"error"`
 }
 
 func messageBlocks(raw json.RawMessage) []contentBlock {
@@ -603,6 +606,22 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 			s.recordEvent(service.ConsoleEvent{Kind: "text", Text: t.text, TextID: t.key, TextOp: "replace"})
 		}
 	}
+	showModelFailure := func(t claudeText) {
+		if t.text != "" && (!t.printed || t.text != t.streamed) {
+			s.line(t.text)
+		}
+		checkingWorkerStatus = false
+		shownText = append(shownText, t.text)
+		lastAssistant = t.text
+		event := service.ConsoleEvent{
+			Kind: "text", Text: claudeSignalPreview(t.text, true),
+			ProviderSignal: service.ProviderModelAPIError,
+		}
+		if t.key != "" {
+			event.TextID, event.TextOp = t.key, "replace"
+		}
+		s.recordEvent(event)
+	}
 	for scan.Scan() {
 		var e streamEvent
 		if err := json.Unmarshal(scan.Bytes(), &e); err != nil {
@@ -615,16 +634,28 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 			}
 		}
 		switch e.Type {
-		case "system":
-			jobs.task(e.Subtype, scan.Bytes(), s)
+		case "system", "attachment":
+			if e.Type == "system" {
+				jobs.task(e.Subtype, scan.Bytes(), s)
+			}
+			if hook, ok := claudeHookSignal(scan.Bytes()); ok {
+				s.recordEvent(hook)
+			}
 		case "stream_event":
 			partials.observe(e, showText, streamText)
 		case "assistant":
 			blocks := partials.merge(e, messageBlocks(e.Message))
+			apiError := e.claudeAPIError()
+			failureShown := false
 			for _, b := range blocks {
 				switch b.Type {
 				case "text":
-					showText(b.claudeText)
+					if apiError {
+						showModelFailure(b.claudeText)
+						failureShown = true
+					} else {
+						showText(b.claudeText)
+					}
 				case "thinking":
 					claudeThought(scan.Bytes(), b.Thinking, s)
 				case "tool_use":
@@ -668,6 +699,9 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 						CommanderInput: service.CommanderToolInput(name, b.Input.raw)},
 						&service.ToolDetail{Kind: "tool", Input: string(b.Input.raw)})
 				}
+			}
+			if apiError && !failureShown {
+				showModelFailure(claudeText{})
 			}
 		case "user":
 			partials.finish(claudeTextScope{e.Session, e.Parent}, showText)

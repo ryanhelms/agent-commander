@@ -19,7 +19,8 @@ struct PageHeader<Actions: View>: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: Space.l) {
             VStack(alignment: .leading, spacing: Space.s) {
-                Text(kicker).themeType(theme.type.label).foregroundStyle(.theme(\.surface.softInk))
+                Text(PageCrumb.text(kicker, as: theme.style.crumbCase))
+                    .themeType(theme.shell.crumbType).foregroundStyle(.theme(\.shell.crumbInk))
                 Text(title).themeType(theme.pageType.pageTitle).foregroundStyle(.theme(\.color.foreground))
                     .lineLimit(1).accessibilityAddTraits(.isHeader)
                 if let subtitle {
@@ -30,6 +31,32 @@ struct PageHeader<Actions: View>: View {
             Spacer(minLength: Space.m)
             HStack(spacing: 10) { actions }
         }
+    }
+}
+
+/// How a page's crumb is written. Pages hand `PageHeader` one string, most of them in capitals
+/// with " / " between the parts ("TEAMS / WORKSPACES / STUDIO"). A theme that asks for sentence
+/// case gets "Teams › Workspaces › Studio". A part that already has a lower-case letter is a name
+/// the page wrote as it is, and is kept.
+enum PageCrumb {
+    /// Short forms that stay in capitals.
+    static let initialisms: Set<String> = ["ACP", "API", "CLI", "ID", "MCP", "MQTT", "SSH"]
+
+    static func text(_ kicker: String, as style: Theme.Style.CrumbCase) -> String {
+        switch style {
+        case .asGiven: kicker
+        case .sentence: kicker.components(separatedBy: " / ").map(sentence).joined(separator: " › ")
+        }
+    }
+
+    static func sentence(_ part: String) -> String {
+        guard !part.contains(where: \.isLowercase) else { return part }
+        let words = part.split(separator: " ", omittingEmptySubsequences: false).enumerated().map { index, word in
+            if initialisms.contains(String(word)) { return String(word) }
+            let lowered = word.lowercased()
+            return index == 0 ? lowered.prefix(1).uppercased() + lowered.dropFirst() : lowered
+        }
+        return words.joined(separator: " ")
     }
 }
 
@@ -372,7 +399,7 @@ struct PanelTitle: View {
 }
 
 /// Passive console snapshot for an overview tile. It shows a few recent lines and accepts no input;
-/// the worker's live terminal is the TerminalWell on its own tile.
+/// the worker's live conversation is the Pretty console on its own tile.
 struct ConsolePreview: View {
     struct Line: Identifiable, Equatable {
         enum Kind { case label, text, command, quiet, wait, good }

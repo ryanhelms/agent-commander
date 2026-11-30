@@ -772,6 +772,10 @@ enum CommanderActivity {
                 facts.liveOperationStatus = status
             } else if call.tool == .integrate, let id = call.operationID, let status = live.integrations[id] {
                 facts.liveOperationStatus = status
+            } else if let row = NetworkOperationLine.row(for: call, in: live.networkOperations) {
+                // The run's own row by this console's worker and the exact operation ID. The
+                // call's receipt is a snapshot and does not stand for it.
+                facts.liveOperationStatus = row.state.rawValue
             } else if call.tool == .delegate, let id = call.field("id"), let state = live.workers[id] {
                 // The delegated worker's state now, by the exact ID the call returned.
                 facts.liveOperationStatus = state
@@ -802,15 +806,21 @@ struct CommanderLiveState: Equatable {
     var followUps: [String: [String: String]] = [:]
     /// Worker ID → the worker's state as the service writes it.
     var workers: [String: String] = [:]
+    /// Worker ID → operation ID → row, from the run's `network_operations` member: the
+    /// coordinator's rows only (`NetworkOperationLine.records`).
+    var networkOperations: NetworkOperationRecords = [:]
 
-    var isEmpty: Bool { requests.isEmpty && integrations.isEmpty && followUps.isEmpty && workers.isEmpty }
+    var isEmpty: Bool {
+        requests.isEmpty && integrations.isEmpty && followUps.isEmpty && workers.isEmpty && networkOperations.isEmpty
+    }
 
     init(requests: [Question] = [], integrations: [String: String] = [:], followUps: [String: [String: String]] = [:],
-         workers: [String: String] = [:]) {
+         workers: [String: String] = [:], networkOperations: NetworkOperationRecords = [:]) {
         self.requests = Dictionary(requests.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         self.integrations = integrations
         self.followUps = followUps
         self.workers = workers
+        self.networkOperations = networkOperations
     }
 
     init(run: Run) {
@@ -828,6 +838,8 @@ struct CommanderLiveState: Equatable {
         }
         var states: [String: String] = [:]
         for worker in run.workers ?? [] where !worker.state.isEmpty { states[worker.id] = worker.state }
-        self.init(requests: run.requests ?? [], integrations: integrations, followUps: followUps, workers: states)
+        self.init(requests: run.requests ?? [], integrations: integrations, followUps: followUps, workers: states,
+                  networkOperations: NetworkOperationLine.records(run.allFields["network_operations"],
+                                                                  owner: run.coordinatorID))
     }
 }

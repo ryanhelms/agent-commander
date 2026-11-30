@@ -10,7 +10,9 @@ import SwiftUI
 //   MultiplayerPolicyHost      a relay's policy, its members and its devices, for its admin
 // Each draws the tray's own teams composer in `MultiplayerHostFrame` and adds nothing to its
 // styling. Each keeps its draft, what it read, its second press and its refusal in its own state,
-// names its target in every call, and never reads or moves the tray's route. The view that
+// names its target in every call, and never reads or moves the tray's route. The card host is the
+// one exception: a page may keep its waiting release (`releasing`) and close it with Escape
+// itself (`closesWithEscape`), so the page's Back, close and Escape answer Keep first. The view that
 // presents a host closes it from `onCancel`, and from `onFinish` when the result is done; a
 // refusal stays on the host so the person can fix it. A view that is the host's home passes no
 // `onCancel`, and the host then draws no Cancel or Close.
@@ -163,12 +165,22 @@ struct MultiplayerCardHost: View {
     let onFinish: (MultiplayerActionResult) -> Void
     /// The holder and the blocking claim, so the caller can mark that row.
     var onRefused: ((MultiplayerClaimRefusal) -> Void)? = nil
+    /// Release waiting for its second press, kept by the page that draws this host, so the page's
+    /// own Back, close and Escape answer Keep first. Nil keeps it here.
+    var releasing: Binding<Bool>? = nil
+    /// False when the page that draws this host closes it with Escape itself. Close is still drawn.
+    var closesWithEscape = true
     @State private var cards = MultiplayerLoad<[MultiplayerCard]>.loading
     @State private var result = ""
-    @State private var confirmingRelease = false
+    @State private var ownRelease = false
     @State private var refusal: String?
 
     private var found: MultiplayerCard? { cards.value?.first { $0.id == card } }
+
+    private var confirmingRelease: Bool {
+        get { releasing?.wrappedValue ?? ownRelease }
+        nonmutating set { if let releasing { releasing.wrappedValue = newValue } else { ownRelease = newValue } }
+    }
 
     var body: some View {
         let me = model.share.teams.handle(on: server)
@@ -188,9 +200,10 @@ struct MultiplayerCardHost: View {
             }
         } actions: {
             if let onCancel {
-                Button("Close", action: onCancel)
+                // Close answers a waiting release first, as Keep does.
+                Button("Close") { if confirmingRelease { confirmingRelease = false } else { onCancel() } }
                     .buttonStyle(MultiplayerTrayButtonStyle())
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(closesWithEscape ? KeyboardShortcut.cancelAction : nil)
             }
             if let found {
                 switch found.known {
@@ -218,7 +231,9 @@ struct MultiplayerCardHost: View {
         }
         .task(id: "\(server)/\(workspace)/\(card)") {
             result = ""
-            confirmingRelease = false
+            // A page that keeps the release puts it away itself when another card opens; drawn
+            // again for Beside or Full, the card keeps it waiting.
+            if releasing == nil { ownRelease = false }
             await load(showingProgress: true)
             result = found?.result ?? ""
         }

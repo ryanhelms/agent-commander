@@ -25,11 +25,20 @@ struct BackgroundJob: Identifiable, Equatable {
         case question
         /// An integration: `candidate.status` by integration ID.
         case integration
+        /// A network submit: the run's `network_operations` row by operation ID and the worker
+        /// whose console made the call (`NetworkOperationLine`). Never the call's own receipt.
+        case networkOperation
         /// A provider's own child session: a `job` record of kind `agent`, by the tool call ID
         /// that started it (`ProviderJobs`).
         case providerChild
         /// A background shell command: a `job` record of kind `command`. As `providerChild`.
         case command
+        /// An ACP provider child session: the state its `subagent_update` events state, by the
+        /// service's opaque child ID (`ACPChildJobs`). No title, text or error of the child's.
+        case acpChild
+        /// A child session's request Commander's policy declined: one `child_permission` event,
+        /// by its cursor. Always a failure line; it never changes the child's own line.
+        case childPermission
     }
 
     /// Where the state came from. Only `record` may draw a spinner.
@@ -56,6 +65,9 @@ struct BackgroundJob: Identifiable, Equatable {
     var error: String? = nil
     /// The record's own start time, set only where one exists: a delegated worker's first turn.
     var startedAt: Date? = nil
+    /// When the service last observed a network operation's state. A `processing` row spins only
+    /// while this is recent (`NetworkOperationRecord.isFresh`).
+    var observedAt: Date? = nil
     /// The child's open call as its own console words it. Nil when no call is open.
     var liveSentence: ActivitySentence? = nil
     /// The child's reported progress, for a tracked local Claude worker.
@@ -109,11 +121,14 @@ struct BackgroundJob: Identifiable, Equatable {
         case .worker, .stop, .question: return [.strong(name)]
         case .followUp: return [.text("Follow-up to "), .strong(name)]
         case .integration: return [.text("Integration")]
+        case .networkOperation: return NetworkOperationLine.subject(recordID)
         case .providerChild, .command:
             // The provider's own description, as sent. Without one, what the record says it is.
             let title = text ?? ""
             if title.isEmpty { return [.text(kind == .command ? "A background command" : "A child agent")] }
             return [.text(ActivityWords.quote(title))]
+        case .acpChild: return [.text("A child agent")]
+        case .childPermission: return [.text(ACPChildJobs.declinedSentence)]
         }
     }
 
@@ -143,7 +158,9 @@ struct BackgroundJob: Identifiable, Equatable {
             state.lowercased() == "pending"
                 ? (questionOwner.map { "waiting for \($0.phrase)'s answer" } ?? "waiting for your answer")
                 : Self.plain(state)
-        case .followUp, .integration, .providerChild, .command: Self.plain(state)
+        case .followUp, .integration, .providerChild, .command, .childPermission: Self.plain(state)
+        case .acpChild: state.isEmpty ? "state not reported" : Self.plain(state)
+        case .networkOperation: NetworkOperationLine.lastKnownWord(state)
         }
     }
 
@@ -233,6 +250,8 @@ struct BackgroundJob: Identifiable, Equatable {
                 return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": " + Self.plain(state)),
                             tag: ActivityTag(word: "uncertain", tone: .wait))
             }
+        case .networkOperation:
+            return NetworkOperationLine.line(self, now: now)
         case .providerChild, .command:
             // The runner's own state word. A spinner needs a record that says running.
             switch word {
@@ -259,6 +278,34 @@ struct BackgroundJob: Identifiable, Equatable {
             default:
                 return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": " + Self.plain(state)))
             }
+        case .acpChild:
+            // Only what the child's updates stated. No state, `unknown` and `idle` claim nothing
+            // about whether it ran or ended.
+            switch word {
+            case "running":
+                // A spinner needs a state this console observed live (`ACPChildJobs`).
+                guard evidence == .record else {
+                    return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": last known running"))
+                }
+                return Line(rank: .running, mark: .spinner, sentence: sentence(" is working"))
+            case "needs_action":
+                // The child waits on its provider, not on a request the reader can answer here.
+                return Line(rank: .running, mark: .attention, sentence: sentence(" is waiting for action"))
+            case "completed":
+                return Line(rank: .finished, mark: .solid, sentence: sentence(" finished"))
+            case "failed":
+                return Line(rank: .failed, mark: .solid, sentence: sentence(" failed"), tag: .failed)
+            case "stopped":
+                return Line(rank: .finished, mark: .solid, sentence: sentence(" was stopped"), tag: ActivityTag(word: "cancelled"))
+            case "idle":
+                return Line(rank: .lostContact, mark: .hollow, sentence: sentence(" is idle"))
+            case "":
+                return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": state not reported"))
+            default:
+                return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": state unknown"))
+            }
+        case .childPermission:
+            return Line(rank: .failed, mark: .solid, sentence: ActivitySentence(parts: subject), tag: .blocked)
         }
     }
 
@@ -269,6 +316,12 @@ struct BackgroundJob: Identifiable, Equatable {
             let word = state.lowercased()
             if word == "pending" { return true }
             return evidence == .record && Self.deliveryUnknown.contains((text ?? "").lowercased()) && isSinceLastPrompt
+        }
+        if kind == .acpChild && line(connected: true).rank == .lostContact {
+            // A child with no live state claims nothing: it stays until the console's next
+            // prompt, so old ones do not pile up. A declined child permission is a failure and,
+            // like a failed child, stays uncollapsed (spec section G).
+            return isSinceLastPrompt
         }
         return line(connected: true).rank == .finished ? isSinceLastPrompt : true
     }
@@ -353,6 +406,8 @@ enum BackgroundJobs {
         var requests: [Question] = []
         /// Integration ID → `candidate.status`.
         var integrations: [String: String] = [:]
+        /// Worker ID → operation ID → the run's `network_operations` row.
+        var networkOperations: NetworkOperationRecords = [:]
         /// A worker's displayed transcript, for its open call and its latest turn.
         var transcript: (Worker) -> [TranscriptEntry] = { _ in [] }
         /// Who answers a worker's pending question when it is not the developer
@@ -405,6 +460,11 @@ enum BackgroundJobs {
                 var job = BackgroundJob(kind: .integration, recordID: id, state: status)
                 job.isSinceLastPrompt = recent
                 add(job)
+            case .networkSubmit, .networkReceipt:
+                // Only the run's row for this console and this exact operation. A later receipt
+                // call names the same job again and refreshes only whether it is recent.
+                guard let row = NetworkOperationLine.row(for: call, in: records.networkOperations) else { continue }
+                add(NetworkOperationLine.job(row, recent: recent))
             default:
                 continue
             }

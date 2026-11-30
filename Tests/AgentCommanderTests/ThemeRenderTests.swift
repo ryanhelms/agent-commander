@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import AgentCommander
 
-// Headless pictures of the Preferences, Hosts, All agents and History pages in both themes, drawn
+// Headless pictures of the Preferences, Hosts, All agents and History pages in every theme, drawn
 // from the design-preview samples. Skipped unless THEME_RENDER_DIR names a folder for the PNG files:
 //
 //     THEME_RENDER_DIR=design/demos/main-window-1 swift test --filter ThemeRender
@@ -17,7 +17,7 @@ let themeRenderDirectory = ProcessInfo.processInfo.environment["THEME_RENDER_DIR
     static let size = CGSize(width: 1340, height: 1080)
 
     static func fileName(_ page: String, _ theme: Theme) -> String {
-        "\(page)-\(theme.id == .blackGlass ? "black-glass" : "console").png"
+        ShellRenderTests.fileName(page, theme)
     }
 
     static func write(_ page: some View, _ name: String, theme: Theme, to folder: URL) async throws {

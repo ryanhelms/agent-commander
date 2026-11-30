@@ -1454,7 +1454,7 @@ enum ActivityConversation {
                     flush()
                     out.append(.compaction(compaction))
                 } else if let mark = entry.replyAttachment, facts.replyAttachment(mark) != nil {
-                    // A link or a text resource the agent sent as part of its reply: it ends the
+                    // A link, resource or image the agent sent as part of its reply: it ends the
                     // group where it arrived, as prose does.
                     flush()
                     out.append(.entry(entry))
@@ -1590,7 +1590,9 @@ enum ActivityConversation {
                 // A provider notice that does not fold (a warning, an error, or one with no
                 // stated level) stays, where it arrived. Every other entry is left out.
                 // Chosen by the notice's level alone: no title is read or prepared here.
-                if entry.origin?.notice?.folds == false { shown.append(item) }
+                // So does a failed model request and a hook error or block, by its stated type.
+                if entry.origin?.notice?.folds == false || entry.origin?.gap != nil
+                    || entry.providerSignal?.folds == false { shown.append(item) }
             case .plan, .approval, .card, .turnEnd, .formOutcome, .message:
                 break
             }

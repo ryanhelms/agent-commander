@@ -704,6 +704,11 @@ enum ResultShape: Equatable {
             guard let key else { return ResultField.marksCell(rest, of: value.items ?? []) }
             if first == key { return ResultField.marksCell(rest.dropFirst(), of: value[key]?.items ?? []) }
             return selection.remaining.contains(first) && field()
+        case .runRoster where first == "workers":
+            // The worker table tags a shortened string in the columns it shows. Any other field
+            // is tagged only in a card the reader has to open, so the notice still says it.
+            let workers = value["workers"]?.items ?? []
+            return ResultField.marksCell(rest.dropFirst(), of: workers, columns: RosterDrillDown.columns(workers))
         default:
             // The renderer's own properties are drawn without marks; "More fields" has them.
             return selection.remaining.contains(first) && field()
@@ -1050,4 +1055,63 @@ enum SecretValues {
         default: 0
         }
     }
+}
+
+/// A run roster's worker rows and the card each row opens (spec section E, "Run roster": "a row
+/// opens its worker card"). A row is tied to its worker by the exact `id` the status projection
+/// sends (`internal/mcpbridge/server.go`, `projectStatus`), never by its name or its place.
+///
+/// Nothing is inferred. A row whose worker has no `id`, an empty one, or one another row shares
+/// opens nothing. The card holds only the fields that worker's own record holds, plus its
+/// parent's name when exactly one row of the same roster has the parent's ID.
+enum RosterDrillDown {
+    /// The card's fields in the order the Worker card shows them. Every other field of the
+    /// record follows, in the order sent.
+    static let cardOrder = ["name", "role", "parent", "parent_id", "state", "task", "host", "client", "connection",
+                            "worktree", "branch", "created_at", "result", "error", "id"]
+    /// The card's labels: the Worker card's own, and the three the roster adds.
+    static let labels = ResultShapeLabels.workerCard.merging(["parent": "Parent", "parent_id": "Parent ID",
+                                                              "id": "Worker ID"]) { $1 }
+
+    /// The worker table's columns: the result column only when a worker has one.
+    static func columns(_ workers: [OrderedJSON]) -> [String] {
+        ["name", "role", "state", "host", "result"].filter { key in key != "result" || workers.contains { $0[key] != nil } }
+    }
+
+    /// The exact worker ID of each row, in row order. Nil where the row opens nothing.
+    static func rowIDs(_ workers: [OrderedJSON]) -> [String?] {
+        let ids = workers.map { worker -> String? in
+            guard let id = worker["id"]?.string, !id.isEmpty else { return nil }
+            return id
+        }
+        return ids.map { id in id.flatMap { id in ids.filter { $0 == id }.count == 1 ? id : nil } }
+    }
+
+    /// The row whose worker has exactly `id`, when exactly one row has it.
+    static func row(_ id: String, in workers: [OrderedJSON]) -> Int? {
+        rowIDs(workers).firstIndex { $0 == id }
+    }
+
+    /// The card of the row at `index`: its record's fields, with `shortened` holding the paths
+    /// from the roster's `workers` list. Empty when the row opens nothing.
+    static func card(_ index: Int, in workers: [OrderedJSON], shortened: ShortenedPaths = .none) -> [ResultField] {
+        let ids = rowIDs(workers)
+        guard workers.indices.contains(index), ids[index] != nil else { return [] }
+        let record = workers[index]
+        var rows = ResultField.rows(record, shortened: shortened.under(index))
+        // The parent's name, only from the one row of this roster with exactly the parent's ID.
+        if record["parent"] == nil, let parent = record["parent_id"]?.string, !parent.isEmpty, let at = ids.firstIndex(where: { $0 == parent }),
+           let name = workers[at]["name"]?.string, !name.isEmpty {
+            rows.append(ResultField(key: "parent", value: .string(name)))
+        }
+        func rank(_ key: String) -> Int { cardOrder.firstIndex(of: key) ?? cardOrder.count }
+        return rows.enumerated().sorted { a, b in
+            (rank(a.element.key), a.offset) < (rank(b.element.key), b.offset)
+        }.map(\.element)
+    }
+}
+
+/// Labels a renderer gives its own properties, shared by the views that draw the same record.
+enum ResultShapeLabels {
+    static let workerCard = ["name": "Worker", "host": "Runs on", "client": "With", "created_at": "Created"]
 }

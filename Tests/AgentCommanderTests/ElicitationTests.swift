@@ -294,3 +294,9 @@ private func model(_ service: ScriptedService, opened: Opened = Opened()) -> Eli
         #expect(opened.urls == [URL(string: "https://auth.example.com/login?x=1")!])
     }
 }
+
+@Test func theCardSaysWhoAsksInTheRequestFormsWords() {
+    #expect(ElicitationCard.askerTitle(asker: "Lease tests", kind: "Form request") == "Lease tests asks")
+    #expect(ElicitationCard.askerTitle(asker: nil, kind: "Form request") == "Form request")
+    #expect(ElicitationCard.askerTitle(asker: "", kind: "Link request") == "Link request")
+}

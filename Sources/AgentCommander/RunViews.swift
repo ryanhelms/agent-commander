@@ -16,6 +16,9 @@ import SwiftUI
 // coordinator client on this Mac. Worker policy, model choice, remote hosts, disconnect behavior
 // and the delegation card appear only when a capability set declares them. Today only the design
 // fixture does, so those panels are never shown on a live page.
+//
+// The form keeps what is typed for the rest of the launch (NewRunDraftStore): leaving the page and
+// returning shows the same name, task and chosen directory. Starting the run removes the draft.
 
 /// The recorded project a run is started in. The form then shows the project's folder and
 /// offers no other: the folder is the project's, whatever run was open before.
@@ -128,6 +131,9 @@ struct NewRunView: View {
     var signIn: ((String) -> Void)? = nil
     /// The project the form was opened from. Its folder is fixed.
     private let project: NewRunProject?
+    /// The draft the window opened the form with: its defaults, before anything kept is restored.
+    private let opened: NewRunDraft
+    private let drafts: NewRunDraftStore
 
     @State private var title: String
     @State private var path: String
@@ -135,6 +141,8 @@ struct NewRunView: View {
     @State private var key = UUID().uuidString
     @State private var busy = false
     @State private var message: String?
+    /// The form reopened with text kept from earlier in this launch.
+    @State private var isRestored: Bool
     @FocusState private var focus: Field?
 
     init(connection: CockpitModel.Connection, draft: NewRunDraft, projectName: String?,
@@ -142,7 +150,8 @@ struct NewRunView: View {
          create: @escaping @MainActor (_ path: String, _ task: String, _ title: String?, _ operationID: String) async throws -> Void,
          cancel: @escaping () -> Void, signIn: ((String) -> Void)? = nil,
          createInProject: (@MainActor (_ projectID: String, _ task: String, _ title: String?,
-                                       _ operationID: String) async throws -> Void)? = nil) {
+                                       _ operationID: String) async throws -> Void)? = nil,
+         drafts: NewRunDraftStore = .launch) {
         self.signIn = signIn
         self.connection = connection
         self.projectName = draft.project?.name ?? projectName
@@ -151,10 +160,44 @@ struct NewRunView: View {
         self.createInProject = createInProject
         self.cancel = cancel
         project = draft.project
-        _title = State(initialValue: draft.title)
+        opened = draft
+        self.drafts = drafts
+        let kept = drafts.restored(draft, typedDirectoryHost: capabilities.typedDirectoryHost)
+        let fields = kept ?? draft
+        _title = State(initialValue: fields.title)
         // A project's own folder, never the directory of whichever run was open.
-        _path = State(initialValue: draft.project?.path ?? draft.path)
-        _task = State(initialValue: draft.task)
+        _path = State(initialValue: draft.project?.path ?? fields.path)
+        _task = State(initialValue: fields.task)
+        _isRestored = State(initialValue: kept != nil)
+    }
+
+    /// Keeps the fields as they are now, for the next time the form opens in this launch.
+    private func keepDraft() {
+        drafts.keep(title: title, task: task, path: path, opened: opened,
+                    typedDirectoryHost: capabilities.typedDirectoryHost)
+    }
+
+    /// Shows the fields for the draft the window opened the form with: what is kept for it, else
+    /// its defaults. The window can reopen the form for another project while it is on screen.
+    private func load() {
+        let kept = drafts.restored(opened, typedDirectoryHost: capabilities.typedDirectoryHost)
+        let fields = kept ?? opened
+        title = fields.title
+        task = fields.task
+        path = opened.project?.path ?? fields.path
+        isRestored = kept != nil
+        message = nil
+    }
+
+    /// Empties the form back to the defaults it was opened with.
+    private func clearDraft() {
+        title = ""
+        task = ""
+        path = opened.project?.path ?? opened.path
+        isRestored = false
+        message = nil
+        drafts.discard(opened, typedDirectoryHost: capabilities.typedDirectoryHost)
+        if capabilities.showsTaskEditor { focus = .task }
     }
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -194,9 +237,10 @@ struct NewRunView: View {
         } footer: {
             footer
         }
-        .onChange(of: title) { _, _ in key = UUID().uuidString }
-        .onChange(of: task) { _, _ in key = UUID().uuidString }
-        .onChange(of: path) { _, _ in key = UUID().uuidString }
+        .onChange(of: title) { _, _ in key = UUID().uuidString; keepDraft() }
+        .onChange(of: task) { _, _ in key = UUID().uuidString; keepDraft() }
+        .onChange(of: path) { _, _ in key = UUID().uuidString; keepDraft() }
+        .onChange(of: opened) { _, _ in load() }
         .onAppear { if capabilities.showsTaskEditor { focus = .task } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Start a coordinator run")
@@ -490,6 +534,15 @@ struct NewRunView: View {
             } else if let block = capabilities.coordinatorBlock {
                 Label(block, systemImage: "person.crop.circle.badge.exclamationmark")
                     .font(.system(size: 12.5)).foregroundStyle(Palette.attention).lineLimit(2)
+            } else if isRestored {
+                // The form reopened with earlier text: say so, and offer the way back to an empty form.
+                Label("Draft kept from earlier.", systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 12.5)).foregroundStyle(.inkSecondary)
+                Button("Clear draft", action: clearDraft)
+                    .controlSize(.small)
+                    .disabled(busy)
+                    .help("Empty the run name and task")
+                    .accessibilityIdentifier("new-run-clear-draft")
             } else if let note = capabilities.footerNote {
                 Label(note, systemImage: "lock").font(.system(size: 12.5)).foregroundStyle(.inkSecondary)
             }
@@ -531,6 +584,8 @@ struct NewRunView: View {
                 if remembersDirectory, FileManager.default.fileExists(atPath: runPath) {
                     UserDefaults.standard.set(runPath, forKey: "recentProject")
                 }
+                // The run started: the next form opens empty, on the window's defaults.
+                drafts.discard(opened, typedDirectoryHost: capabilities.typedDirectoryHost)
             } catch {
                 message = error.localizedDescription
             }

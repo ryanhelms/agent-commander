@@ -22,7 +22,7 @@ private struct PrettySwapHost: View {
     let box: PrettyEntriesBox
     let output: String
     var body: some View {
-        ConsoleScrollback(consoleID: "c", entries: box.entries, rawOutput: output, density: .regular) { EmptyView() }
+        ConsoleScrollback(consoleID: "c", entries: box.entries, rawOutput: output, density: .regular)
     }
 }
 
@@ -377,11 +377,26 @@ private struct PrettySwapHost: View {
             for (scenario, name) in [(DesignPreviewScenario.coordinatorWall, "cockpit-wall"), (.focusedWorker, "cockpit-focused-worker"),
                                      (.attentionPip, "cockpit-pip")] {
                 let modes = ConsoleModeStore()
-                modes.applyGlobal(.pretty)
                 try await ShellRenderTests.write(DesignPreviewPage(scenario: scenario).environment(modes), name,
                                                  theme: .blackGlass, to: folder)
             }
         }
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("pretty-pip-console.png").path))
+    }
+
+    /// A table in a narrow pane reports the height of its wrapped cells, so the block after it
+    /// starts below its last row instead of covering it (the 32% coordinator pane).
+    @Test func aNarrowTableCountsItsWrappedCellsInItsHeight() {
+        _ = NSApplication.shared
+        let metrics = PrettyMetrics(.regular)
+        let rows: [[AttributedString]] = [["Phase", "Retry", "Evidence"],
+                                          ["Before first chunk", "Safe for idempotent calls", "lease test"],
+                                          ["After first chunk", "Ambiguous", "no test yet"]]
+        func height(_ width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: PrettyTable(rows: rows, hasHeader: true, metrics: metrics).frame(width: width))
+                .fittingSize.height
+        }
+        let wide = height(2000), narrow = height(240)
+        #expect(narrow - wide >= metrics.bodySize, "narrow \(narrow), wide \(wide)")
     }
 }

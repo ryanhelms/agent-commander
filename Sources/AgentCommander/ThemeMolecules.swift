@@ -28,6 +28,10 @@ struct ThemeThumbnail: View {
                 }
             }
             .padding(6)
+            .frame(maxHeight: .infinity)
+            // The content surface, where the theme lifts it off the window.
+            .background(theme.material.opaqueCanvasFill.color,
+                        in: UnevenRoundedRectangle(topLeadingRadius: min(5, theme.shell.canvasRadius / 2), style: .continuous))
         }
         .frame(width: 150, height: 90)
         .background(theme.color.window.color)
@@ -52,8 +56,10 @@ struct ThemeThumbnail: View {
                             in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .padding(3)
         case .opaque:
-            rows.background(theme.color.well.color)
-                .overlay(alignment: .trailing) { Rectangle().fill(theme.color.hair.color).frame(width: 1) }
+            rows.background(theme.shell.navigationFill.color)
+                .overlay(alignment: .trailing) {
+                    Rectangle().fill(theme.color.hair.color).frame(width: theme.shell.navigationRule)
+                }
         }
     }
 
@@ -87,12 +93,16 @@ extension ThemeID {
         switch self {
         case .blackGlass: "Glass navigation, rounded cards and soft depth."
         case .console: "Hairline grids, square corners and monospaced data."
+        case .quiet: "Plain words, soft corners and rules only between rows."
         }
     }
 }
 
 /// One theme as a selectable card.
 struct ThemeChoiceCard: View {
+    /// The least width at which the name, "Selected" and the description sit beside the thumbnail.
+    static let leastWidth: CGFloat = 340
+
     @Environment(\.theme) private var theme
     let option: Theme
     let isSelected: Bool

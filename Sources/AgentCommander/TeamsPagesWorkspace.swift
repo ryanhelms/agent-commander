@@ -9,6 +9,19 @@ import SwiftUI
 // The card page, the claim form, the queue form and the claim, queue and pull request rows are the
 // tray's, used as they are.
 //
+// The open card is read in place with the bar Groups and Knowledge use (`ObjectDetailBar`), chosen
+// per card: Beside, in the page's trailing aside over the board at its full width (`pageAside`,
+// resizable, narrower in a narrow window); or Full, over the page (`ReviewDetailLayout`). Which
+// card is open stays the window's selection (`selection.card`); what is kept here is only how
+// each card is shown and the row the keyboard returns to. `TeamsBoardCompactTable` is the
+// compact list the earlier side-by-side layout drew; the page no longer draws it.
+//
+//   TeamsCardTarget             one card on one workspace's board, by its IDs, with its link (values)
+//   TeamsWorkspaceReviewState   each card's mode and each board's return row (values)
+//   TeamsWorkspaceReviewStore   that state for this launch
+//   TeamsWorkspaceReview        the card a workspace page shows open (values)
+//   TeamsBoardCompactTable      the board's cards in the column beside the open card (organism)
+//   TeamsCardDetail             the open card: bar, the card's inspector, its actions (organism)
 //   TeamsBoardBand, TeamsCombinedBand, TeamsIntegrationBand, TeamsClaimsBand   the bands (organisms)
 //   TeamsWorkspacePage                                                         the page
 
@@ -27,19 +40,227 @@ struct TeamsWorkspaceContext {
     var ownerName: String { isOwner ? "you" : workspace.ownerHandle.isEmpty ? "its owner" : workspace.ownerHandle.multiplayerDisplay }
 }
 
+// MARK: - One card read in place
+
+/// One card on one workspace's board. `workspace` is the workspace's key (`TeamsKey`, server and
+/// ID); the card's key is the selection's (`selection.card`).
+struct TeamsCardTarget: Hashable, Sendable {
+    let workspace: String
+    let id: String
+
+    /// The card's key, as `selection.card` holds it and its mode is kept under.
+    var key: String { TeamsKey.make(id, on: workspace) }
+
+    /// The card a selection names on this workspace's board. Nil for another workspace's card.
+    init?(selection card: String?, in workspace: String) {
+        guard let card, card.hasPrefix(workspace + "/") else { return nil }
+        let id = String(card.dropFirst(workspace.count + 1))
+        guard !id.isEmpty else { return nil }
+        self.init(workspace: workspace, id: id)
+    }
+
+    init(workspace: String, id: String) {
+        self.workspace = workspace
+        self.id = id
+    }
+
+    /// The request that opens it through the window's own router: the workspace by its server and
+    /// its own ID, on the Board, with this card open.
+    var request: CommanderOpenRequest? {
+        guard let parts = TeamsKey.split(workspace) else { return nil }
+        return CommanderOpenRequest(place: TeamsPlace.workspaces, server: parts.server,
+                                    item: .workspace(parts.id, band: .board, card: id))
+    }
+
+    /// Its link, exactly as the codec writes it. Nil when an ID can't be linked.
+    func link() -> String? { request.flatMap { CommanderLinkCodec.url(for: $0)?.absoluteString } }
+
+    /// What the detail says it was asked for while the board doesn't list it: the IDs alone.
+    var facts: [NeedsYouFact] {
+        [NeedsYouFact(label: "Card", value: id, isData: true),
+         NeedsYouFact(label: "Workspace", value: TeamsKey.split(workspace)?.id ?? workspace, isData: true),
+         NeedsYouFact(label: "Server", value: TeamsKey.split(workspace)?.server ?? "", isData: true)]
+    }
+}
+
+/// How each board shows its open card. It says nothing about which card is open: that is the
+/// window's selection (`TeamsPagesSelection.card`).
+struct TeamsWorkspaceReviewState: Equatable, Sendable {
+    /// The mode each card was last shown in, by card key.
+    private(set) var modes: [String: NeedsYouReviewMode] = [:]
+    /// The row the keyboard goes back to, by workspace key: Groups' and Knowledge's own record.
+    private(set) var returns = TeamsDetailReviewState()
+
+    /// A card never opened is shown beside the list, as on Needs you.
+    func mode(for card: TeamsCardTarget) -> NeedsYouReviewMode { modes[card.key] ?? .aside }
+
+    /// Sets the mode of one card only.
+    mutating func setMode(_ mode: NeedsYouReviewMode, for card: TeamsCardTarget) { modes[card.key] = mode }
+
+    func returnTo(on workspace: String) -> NeedsYouReviewState.Return? { returns.returnTo(on: workspace) }
+
+    /// Closes a board's open card and names the row focus returns to: its own card while the
+    /// board lists it, otherwise the first card, otherwise none.
+    mutating func close(_ card: TeamsCardTarget, rows: [String]) {
+        returns.close(row: card.key, on: card.workspace, rows: rows)
+    }
+}
+
+/// That state for this launch, as `TeamsDetailReviewStore` keeps Groups' and Knowledge's: never
+/// written to disk and never sent.
+@Observable @MainActor
+final class TeamsWorkspaceReviewStore {
+    static let launch = TeamsWorkspaceReviewStore()
+
+    var state = TeamsWorkspaceReviewState()
+
+    init() {}
+}
+
+enum TeamsWorkspaceReview {
+    /// The card a workspace page shows open: the selection's, while the Board shows and nothing
+    /// the page draws over or beside the board waits (New card, the edit form, Leave, New
+    /// workspace). Nil while none is.
+    static func card(_ selection: TeamsPagesSelection, in workspace: String) -> TeamsCardTarget? {
+        guard selection.band(of: workspace) == .board else { return nil }
+        switch selection.composer {
+        case .card(let on)? where on == workspace: return nil
+        case .editWorkspace(let on)? where on == workspace: return nil
+        default: break
+        }
+        if selection.confirming == .leaveWorkspace(workspace: workspace) { return nil }
+        guard let open = TeamsDetailReview.subject(selected: selection.card, composer: selection.composer,
+                                                   on: TeamsPlace.workspaces) else { return nil }
+        return TeamsCardTarget(selection: open, in: workspace)
+    }
+
+    /// The board's cards in the order its columns show them: open, claimed, then done.
+    static func rows(_ content: TeamsPagesContent, in workspace: String) -> [TeamsBoardCard] {
+        MultiplayerCard.State.allCases.flatMap { content.boardCards($0, in: workspace) }
+    }
+}
+
+/// The board's cards in the column beside the open card. A row is one button that opens its card;
+/// its menu copies the card's link.
+struct TeamsBoardCompactTable: View {
+    let rows: [TeamsBoardCard]
+    /// The open card's key.
+    let selected: String?
+    var copyLink: ((TeamsBoardCard) -> Void)? = nil
+    let open: (TeamsBoardCard) -> Void
+    @FocusState private var focusedRow: String?
+    @AccessibilityFocusState private var spokenRow: String?
+
+    private static let card = ShellColumn(title: "card")
+    private static let state = ShellColumn(title: "state", width: 92)
+
+    var body: some View {
+        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        ShellTable(columns: [Self.card, Self.state], items: rows, empty: "The board has no cards.") { row in
+            let isSelected = row.key == selected, known = row.card.known
+            TeamsDetailRow(id: row.key, spoken: Self.spoken(row), identifier: "teams-card-row-\(row.card.id)",
+                           isSelected: isSelected, help: "Show this card", copyTitle: "Copy Link to Card", focus: focus,
+                           open: { open(row) }, copyLink: copyLink.map { copy in { copy(row) } }) {
+                ShellCellText(title: row.card.title.multiplayerDisplay, detail: Self.holder(row))
+                    .shellCell(Self.card)
+                MultiplayerStateLabel(lamp: known.lamp, text: known.title, tone: known.tone)
+                    .shellCell(Self.state)
+            }
+            .padding(.vertical, Space.xs)
+            .modifier(NeedsYouRowReveal(id: TeamsDetailReview.reveal("teams-card", row: row.key, isSelected: isSelected,
+                                                                     revealsSelected: true, returnTo: nil)))
+        }
+    }
+
+    /// Who holds it, when someone does.
+    private static func holder(_ row: TeamsBoardCard) -> String? {
+        guard row.card.known == .claimed else { return nil }
+        if row.isMine { return "You hold it" }
+        return row.card.assignee.isEmpty ? nil : "Held by \(row.card.assignee.multiplayerDisplay)"
+    }
+
+    static func spoken(_ row: TeamsBoardCard) -> String {
+        [row.card.title.multiplayerDisplay, row.card.known.title, holder(row)].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// The open card. Its first row is the way back, how it is shown, its link and close; then what
+/// Teams is doing, and the card's own inspector with its actions, as the board drew it beside the
+/// columns. Beside the list or as a full view it is the same organism; only its measure changes.
+struct TeamsCardDetail<Inspector: View>: View {
+    @Environment(\.theme) private var theme
+    let target: TeamsCardTarget
+    let title: String
+    let chrome: TeamsDetailChrome
+    /// The page the full view returns to, as Back names it.
+    let backTitle: String
+    let link: String?
+    /// A confirmation in the card waits for its answer. The bar's Back, close and Escape answer
+    /// Keep first; Keep, then Escape again, goes back. A mode chosen meanwhile keeps it waiting.
+    var holding: (() -> Void)? = nil
+    let pages: TeamsPages
+    @ViewBuilder var inspector: Inspector
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ObjectDetailBar(noun: "card", heading: "Details", shown: chrome.shown, mode: chrome.mode,
+                            offersAside: chrome.offersAside, link: link, backTitle: backTitle,
+                            close: holding ?? chrome.close, setMode: chrome.setMode, copy: chrome.copy)
+                // A key shortcut can keep the action it was first drawn with. The bar is drawn
+                // anew when the hold starts and ends, so Escape always runs the current one.
+                .id(holding != nil)
+            ThemeRule()
+            if let alert = alert {
+                alert.padding(.horizontal, theme.space.sectionInset).padding(.vertical, Space.s)
+                ThemeRule()
+            }
+            ScrollView(.vertical) {
+                inspector
+                    .padding(theme.space.sectionInset)
+                    .frame(maxWidth: chrome.shown == .full ? NeedsYouReviewLayout.measure : .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.surface.panelFill.style)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Details of \(title)")
+        .accessibilityIdentifier("teams-card-detail")
+    }
+
+    /// What Teams is doing now, why its last action failed, or what it last confirmed: the page
+    /// that says it is under the open card.
+    private var alert: ShellAlertBand? {
+        let state = pages.content
+        if let working = state.working { return ShellAlertBand(kind: .progress, text: working) }
+        if let failure = state.failure { return ShellAlertBand(kind: .failure, text: failure, dismiss: { pages.send(.dismissFailure) }) }
+        if let notice = state.notice { return ShellAlertBand(kind: .success, text: notice, dismiss: { pages.send(.dismissNotice) }) }
+        return nil
+    }
+}
+
 // MARK: - Board
 
 /// The board at the page's full width. A chosen card, or the New card form, opens in the page's
-/// trailing aside, over the board, without moving it.
+/// trailing aside, over the board, without moving it. The open card the page reads in place
+/// (`TeamsWorkspacePage`) is drawn there; this band's own aside holds the New card form, and the
+/// open card only while the page holds its review back (the edit form, Leave).
 struct TeamsBoardBand: View {
     let context: TeamsWorkspaceContext
+    /// The card the keyboard goes back to once the open card closes.
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// Puts a link on the pasteboard. Nil offers no card link.
+    var copy: ((String) -> Void)? = nil
 
     /// The width key of the board's aside: the card and the New card form share it.
     static let asideKey = "teams.board.card"
 
     var body: some View {
         let pages = context.pages, state = pages.content, key = context.key
-        let openID = pages.selection.card.flatMap { $0.hasPrefix(key + "/") ? String($0.dropFirst(key.count + 1)) : nil }
+        // The card drawn open: the selection's. While it is read in place it is drawn there once,
+        // and never in this band's aside as well.
+        let openID = TeamsCardTarget(selection: pages.selection.card, in: key)?.id
+        let shownHere = TeamsWorkspaceReview.card(pages.selection, in: key) == nil ? openID : nil
         let composing = pages.selection.composer == .card(workspace: key)
         let total = state.cards[key]?.count ?? 0
         VStack(alignment: .leading, spacing: Space.s) {
@@ -54,34 +275,42 @@ struct TeamsBoardBand: View {
             } else {
                 TeamsBoardColumns(columns: MultiplayerCard.State.allCases.map { ($0, state.boardCards($0, in: key)) },
                                   selected: openID,
-                                  open: { pages.send(.openCard($0.id, workspace: key)) },
+                                  returnTo: returnTo,
+                                  copyLink: copy.map { copy in { row in
+                                      if let link = TeamsCardTarget(workspace: key, id: row.card.id).link() { copy(link) }
+                                  } },
+                                  // The open card's own Complete… changes nothing: its result draft stays.
+                                  open: { card in if card.id != openID { pages.send(.openCard(card.id, workspace: key)) } },
                                   claim: { pages.send(.claimCard($0, workspace: key)) })
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .pageAside(widthKey: Self.asideKey, isPresented: composing || openID != nil,
+        .pageAside(widthKey: Self.asideKey, isPresented: composing || shownHere != nil,
                    label: composing ? "New card" : "Card") {
-            aside(openID: openID, composing: composing)
+            if composing {
+                cardForm
+            } else if let shownHere {
+                cardInspector(shownHere)
+            }
         }
     }
 
-    @ViewBuilder private func aside(openID: String?, composing: Bool) -> some View {
-        let pages = context.pages, state = pages.content, key = context.key
-        if composing {
-            cardForm
-        } else if let openID, let host = pages.host {
+    /// The open card's inspector, as the board draws it in its aside and the detail draws it in
+    /// place. In the detail it has no close mark: the detail's bar closes it.
+    @ViewBuilder func cardInspector(_ openID: String, inDetail: Bool = false) -> some View {
+        let pages = context.pages, key = context.key
+        let close: (() -> Void)? = inDetail ? nil : { pages.send(.openCard(nil, workspace: key)) }
+        if let host = pages.host {
             // The network model's own card host: it reads the card and changes it itself.
-            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
-                             close: { pages.send(.openCard(nil, workspace: key)) }) {
+            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name, close: close) {
                 host(.card(openID, workspace: key))
             }
             .id(openID)
-        } else if let openID, let card = state.card(openID, in: key) {
-            cardInspector(card)
-        } else if openID != nil {
+        } else if let card = pages.content.card(openID, in: key) {
+            cardInspector(card, close: close)
+        } else {
             // The card left the board while it was open.
-            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
-                             close: { pages.send(.openCard(nil, workspace: key)) }) {
+            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name, close: close) {
                 ShellNote(text: "This card is no longer on the board.", lamp: .off)
             }
         }
@@ -110,7 +339,7 @@ struct TeamsBoardBand: View {
         }
     }
 
-    private func cardInspector(_ card: MultiplayerCard) -> some View {
+    private func cardInspector(_ card: MultiplayerCard, close: (() -> Void)?) -> some View {
         let pages = context.pages, key = context.key
         let state = card.known, mine = card.isAssigned(to: context.handle)
         let busy = pages.isRunning("card", TeamsKey.make(card.id, on: key))
@@ -118,7 +347,7 @@ struct TeamsBoardBand: View {
         return NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
                                 state: (state.lamp, state.title, state.tone),
                                 note: state == .claimed && mine ? "Completing it releases your claim." : nil,
-                                close: { pages.send(.openCard(nil, workspace: key)) }) {
+                                close: close) {
             MultiplayerCardPage(card: card, handle: context.handle, result: pages.drafts.cardResult,
                                 confirmingRelease: releasing, isBusy: busy,
                                 onCancelRelease: { pages.send(.cancelConfirmation) }, onConfirmRelease: { pages.send(.confirm) })
@@ -143,6 +372,8 @@ struct TeamsBoardBand: View {
 struct TeamsCombinedBand: View {
     @Environment(\.theme) private var theme
     let context: TeamsWorkspaceContext
+    /// Puts a link on the pasteboard.
+    var copy: (String) -> Void = TeamsDetailReview.copy
 
     private static let member = ShellColumn(title: "member", width: 132)
     private static let worker = ShellColumn(title: "worker")
@@ -219,18 +450,47 @@ struct TeamsCombinedBand: View {
 
     @ViewBuilder private func claimCell(_ row: TeamsCombinedRow) -> some View {
         if let claim = row.claim {
-            HStack(spacing: Space.xs + 2) {
-                MultiplayerBadge(text: claim.kindTitle, symbol: claim.symbol, tone: row.isMine ? .focus : .neutral)
-                Text(title(of: claim)).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
-                    .lineLimit(1).truncationMode(.middle)
-                if row.moreClaims > 0 {
-                    Text("+\(row.moreClaims)").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-                        .help("\(MultiplayerPlural.count(row.moreClaims, "more claim")) held by this worker. See Claims.")
+            // The claim opens its own target in this workspace: its card on the Board, or its row
+            // in Claims.
+            let isCard = claim.kind == MultiplayerClaim.Kind.card.rawValue && context.pages.content.card(claim.key, in: context.key) != nil
+            Button { context.pages.send(.openClaim(claim, workspace: context.key)) } label: {
+                HStack(spacing: Space.xs + 2) {
+                    MultiplayerBadge(text: claim.kindTitle, symbol: claim.symbol, tone: row.isMine ? .focus : .neutral)
+                    Text(title(of: claim)).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
+                        .lineLimit(1).truncationMode(.middle)
+                    if row.moreClaims > 0 {
+                        Text("+\(row.moreClaims)").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                            .help("\(MultiplayerPlural.count(row.moreClaims, "more claim")) held by this worker. See Claims.")
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // The link names what the claim opens, by the codec's own IDs: its card, or this
+            // workspace's Claims. The codec names no single claim.
+            .contextMenu {
+                if let link = Self.link(claim, isCard: isCard, in: context.key) {
+                    Button(isCard ? "Copy Link to Card" : "Copy Link to Claims") { copy(link) }
                 }
             }
+            .help(isCard ? "Opens this card on the Board" : "Shows this claim in Claims")
+            .accessibilityLabel("\(claim.kindTitle) claim \(title(of: claim))")
+            .accessibilityHint(isCard ? "Opens this card on the Board" : "Shows this claim in Claims")
+            .accessibilityIdentifier("teams-combined-claim-\(claim.id)")
         } else {
             ShellCellFigure(text: "–")
         }
+    }
+
+    /// The link a claim cell copies: its card on the Board when the board lists the card, else
+    /// this workspace on Claims. Both are the router's own requests, so the link opens what a
+    /// press opens (`TeamsIntent.openClaim`).
+    static func link(_ claim: MultiplayerClaim, isCard: Bool, in workspace: String) -> String? {
+        if isCard { return TeamsCardTarget(workspace: workspace, id: claim.key).link() }
+        guard let parts = TeamsKey.split(workspace) else { return nil }
+        let request = CommanderOpenRequest(place: TeamsPlace.workspaces, server: parts.server,
+                                           item: .workspace(parts.id, band: .claims))
+        return CommanderLinkCodec.url(for: request)?.absoluteString
     }
 
     /// A card claim is named by its card.
@@ -416,6 +676,9 @@ struct TeamsClaimsBand: View {
                                     .padding(.leading, -Space.m)
                             }
                         }
+                        // The marked claim, which a Combined view link or a refusal names, is
+                        // brought into view.
+                        .modifier(NeedsYouRowReveal(id: pages.selection.conflict == claim.id ? "teams-claim-marked-\(claim.id)" : nil))
                         .accessibilityIdentifier("teams-claim-\(claim.id)")
                 }
         }
@@ -514,50 +777,35 @@ struct TeamsWorkspaceEditForm: View {
 // MARK: - Page
 
 /// Teams, one workspace.
+///
+/// On the Board a card's one action opens it here, chosen per card: Beside, in the page's
+/// trailing aside over the board at its full width; or Full, over the page (`ReviewDetailLayout`).
+/// The card shows the card's own inspector, with its claim, release and complete, each naming the
+/// card it was pressed on. Back, the close mark and Escape close it, and the keyboard returns to
+/// the card's own button on the board. New card is a form in the same aside.
 struct TeamsWorkspacePage: View {
     let place: String
     let pages: TeamsPages
+    /// How each card is shown and where focus returns: the window's, for this launch.
+    var store: TeamsWorkspaceReviewStore = .launch
+    /// Puts a link on the pasteboard.
+    var copy: (String) -> Void = TeamsDetailReview.copy
 
     var body: some View {
-        let state = pages.content
-        if let key = TeamsPlace.workspaceKey(of: place), let found = state.workspace(key) {
+        if let key = TeamsPlace.workspaceKey(of: place), let found = pages.content.workspace(key) {
             let context = TeamsWorkspaceContext(key: key, server: found.server, workspace: found.workspace, pages: pages)
-            let band = pages.selection.band(of: key)
-            TeamsPageScaffold(place: place, pages: pages) {
-                HStack(spacing: Space.s) {
-                    // The owner edits; a member leaves. The relay lets the owner do the first only,
-                    // and refuses an owner who tries to leave.
-                    if context.isOwner {
-                        Button("Edit…") { pages.send(.startEdit(workspace: key)) }.buttonStyle(ThemeButtonStyle())
-                            .disabled(pages.selection.composer == .editWorkspace(key))
-                            .accessibilityLabel("Edit \(context.name)")
-                            .accessibilityIdentifier("teams-edit-workspace")
-                    } else {
-                        Button("Leave…") { pages.send(.askLeave(workspace: key)) }.buttonStyle(ThemeButtonStyle())
-                            .disabled(pages.selection.confirming == .leaveWorkspace(workspace: key) || pages.isRunning("workspace", key))
-                            .accessibilityLabel("Leave \(context.name)")
-                            .accessibilityIdentifier("teams-leave-workspace")
-                    }
-                    newWorkspace
-                }
-            } content: {
-                if pages.selection.composer == .editWorkspace(key) { TeamsWorkspaceEditForm(context: context) }
-                if pages.selection.confirming == .leaveWorkspace(workspace: key) {
-                    TeamsConfirmWell(question: "Leave \(context.name)?",
-                                     consequence: "Your live claims in it end, and it leaves your Teams list. You stay in its group and keep the group’s other workspaces. To come back, the group’s owner removes you from the group and adds you again.",
-                                     keepTitle: "Stay", confirmTitle: "Leave \(context.name)",
-                                     cancel: { pages.send(.cancelConfirmation) }, confirm: { pages.send(.confirm) })
-                        .frame(maxWidth: TeamsLayout.rowPanel, alignment: .leading)
-                }
-                VStack(alignment: .leading, spacing: Space.m) {
-                    TeamsFacts(facts: facts(context))
-                    TeamsBandTabs(cells: cells(context), selection: band, choose: { pages.send(.showBand($0, workspace: key)) })
-                }
-                switch band {
-                case .board: TeamsBoardBand(context: context)
-                case .combined: TeamsCombinedBand(context: context)
-                case .integration: TeamsIntegrationBand(context: context)
-                case .claims: TeamsClaimsBand(context: context)
+            let target = TeamsWorkspaceReview.card(pages.selection, in: key)
+            let rows = TeamsWorkspaceReview.rows(pages.content, in: key)
+            let mode = target.map { store.state.mode(for: $0) }
+            // Only the full view is drawn over the page; Beside is the page's own aside.
+            ReviewDetailLayout(mode: mode == .full ? .full : nil) {
+                page(context, beside: mode == .aside ? target : nil, rows: rows)
+            } list: {
+                EmptyView()
+            } detail: { _, _ in
+                if let target {
+                    detail(target, context: context, rows: rows, chrome: chrome(target, shown: .full, rows: rows))
+                        .id(target.key)
                 }
             }
         } else {
@@ -567,6 +815,97 @@ struct TeamsWorkspacePage: View {
                 ShellLoadNote(text: place == TeamsPlace.workspaces
                               ? "You work in no workspace yet. A workspace is a goal, a repository and a group; its owner adds your group to it."
                               : "This workspace is gone, or you are no longer in its group.")
+            }
+        }
+    }
+
+    /// The open card's bar. The aside fits every window (`PageAsideWidth.room`), so Beside is
+    /// always offered.
+    private func chrome(_ target: TeamsCardTarget, shown: NeedsYouReviewMode, rows: [TeamsBoardCard]) -> TeamsDetailChrome {
+        TeamsDetailChrome(shown: shown, mode: store.state.mode(for: target), offersAside: true,
+                          close: { close(target, rows: rows) },
+                          setMode: { store.state.setMode($0, for: target) }, copy: copy)
+    }
+
+    /// Back, the close mark and Escape: the card's row is named for the keyboard, or the first
+    /// card when the board no longer lists it. Closing puts any confirmation away with it.
+    private func close(_ target: TeamsCardTarget, rows: [TeamsBoardCard]) {
+        store.state.close(target, rows: rows.map(\.key))
+        pages.send(.openCard(nil, workspace: target.workspace))
+    }
+
+    /// The open card: the card's inspector, or what is said while the board doesn't list it.
+    private func detail(_ target: TeamsCardTarget, context: TeamsWorkspaceContext, rows: [TeamsBoardCard],
+                        chrome: TeamsDetailChrome) -> some View {
+        let state = pages.content, key = context.key
+        let card = state.card(target.id, in: key)
+        let releasing = pages.selection.confirming == .releaseCard(card: target.id, workspace: key)
+        return TeamsCardDetail(target: target, title: card?.title.multiplayerDisplay ?? "Card", chrome: chrome,
+                               backTitle: context.name, link: target.link(),
+                               holding: releasing ? { pages.send(.cancelConfirmation) } : nil, pages: pages) {
+            if card != nil || pages.host != nil {
+                TeamsBoardBand(context: context).cardInspector(target.id, inDetail: true)
+            } else if let problem = state.cardProblems[key] {
+                TeamsDetailUnlisted(text: problem, lamp: .error, facts: target.facts)
+            } else if state.readingCards.contains(key) || state.cards[key] == nil {
+                // A link can arrive before the board is read.
+                TeamsDetailUnlisted(text: "Reading the board…", lamp: .waiting, facts: target.facts)
+            } else {
+                TeamsDetailUnlisted(text: "\(context.name) no longer lists this card. It may have been deleted.", facts: target.facts)
+            }
+        }
+    }
+
+    /// The workspace at the page's full width. `beside` is the card shown in the Board's aside,
+    /// nil while none is (none is open, or it is shown full).
+    private func page(_ context: TeamsWorkspaceContext, beside: TeamsCardTarget?, rows: [TeamsBoardCard]) -> some View {
+        let key = context.key
+        let band = pages.selection.band(of: key)
+        return TeamsPageScaffold(place: place, pages: pages) {
+            HStack(spacing: Space.s) {
+                // The owner edits; a member leaves. The relay lets the owner do the first only,
+                // and refuses an owner who tries to leave.
+                if context.isOwner {
+                    Button("Edit…") { pages.send(.startEdit(workspace: key)) }.buttonStyle(ThemeButtonStyle())
+                        .disabled(pages.selection.composer == .editWorkspace(key))
+                        .accessibilityLabel("Edit \(context.name)")
+                        .accessibilityIdentifier("teams-edit-workspace")
+                } else {
+                    Button("Leave…") { pages.send(.askLeave(workspace: key)) }.buttonStyle(ThemeButtonStyle())
+                        .disabled(pages.selection.confirming == .leaveWorkspace(workspace: key) || pages.isRunning("workspace", key))
+                        .accessibilityLabel("Leave \(context.name)")
+                        .accessibilityIdentifier("teams-leave-workspace")
+                }
+                newWorkspace
+            }
+        } content: {
+            if pages.selection.composer == .editWorkspace(key) { TeamsWorkspaceEditForm(context: context) }
+            if pages.selection.confirming == .leaveWorkspace(workspace: key) {
+                TeamsConfirmWell(question: "Leave \(context.name)?",
+                                 consequence: "Your live claims in it end, and it leaves your Teams list. You stay in its group and keep the group’s other workspaces. To come back, the group’s owner removes you from the group and adds you again.",
+                                 keepTitle: "Stay", confirmTitle: "Leave \(context.name)",
+                                 cancel: { pages.send(.cancelConfirmation) }, confirm: { pages.send(.confirm) })
+                    .frame(maxWidth: TeamsLayout.rowPanel, alignment: .leading)
+            }
+            VStack(alignment: .leading, spacing: Space.m) {
+                TeamsFacts(facts: facts(context))
+                TeamsBandTabs(cells: cells(context), selection: band, choose: { pages.send(.showBand($0, workspace: key)) })
+            }
+            switch band {
+            case .board:
+                TeamsBoardBand(context: context, returnTo: store.state.returnTo(on: key), copy: copy)
+                    // The band's own aside holds New card under the same key; the two are never
+                    // shown together (`TeamsWorkspaceReview.card`).
+                    .pageAside(widthKey: TeamsBoardBand.asideKey, isPresented: beside != nil, label: "Card") {
+                        if let beside {
+                            detail(beside, context: context, rows: rows, chrome: chrome(beside, shown: .aside, rows: rows))
+                                .teamsFillsPageAside()
+                                .id(beside.key)
+                        }
+                    }
+            case .combined: TeamsCombinedBand(context: context, copy: copy)
+            case .integration: TeamsIntegrationBand(context: context)
+            case .claims: TeamsClaimsBand(context: context)
             }
         }
     }

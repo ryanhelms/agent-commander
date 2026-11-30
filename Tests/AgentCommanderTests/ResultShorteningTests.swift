@@ -229,10 +229,23 @@ import Testing
         let wide = #"{"rows":[{"name":"a","b":1,"c":2,"d":3,"e":4,"note":"x"},{"name":"b","b":1,"c":2,"d":3,"e":4,"note":""#
             + Self.kept + Self.mark + #""}]}"#
         #expect(Self.open(Self.record(wide, shortened: ["result": ["/rows/1/note"]])).notice == .valuesShortened)
-        // So does a renderer that draws its own properties without tags.
-        let roster = #"{"status":"running","workers":[{"name":"a","state":"working","result":""# + Self.kept + Self.mark + #""}]}"#
+        // A roster's worker table tags a column it shows, and its card the same value.
+        let roster = #"{"status":"running","workers":[{"id":"w-a","name":"a","state":"working","task":"t","result":""#
+            + Self.kept + Self.mark + #""}]}"#
         let run = Self.open(Self.record(roster, shortened: ["result": ["/workers/0/result"]]))
-        #expect(run.selection.shape == .runRoster && run.notice == .valuesShortened)
+        #expect(run.selection.shape == .runRoster && run.notice == .none)
+        let paths = run.payload.shortened.under("workers")
+        #expect(paths.under(0).under("result").isHere)
+        let workers = try #require(run.payload.value?["workers"]?.items)
+        #expect(RosterDrillDown.card(0, in: workers, shortened: paths).first { $0.key == "result" }?.isShortened == true)
+        // A field the table does not show is tagged only in a card the reader must open: the notice says it.
+        let task = #"{"status":"running","workers":[{"id":"w-a","name":"a","state":"working","task":""#
+            + Self.kept + Self.mark + #""}]}"#
+        let hidden = Self.open(Self.record(task, shortened: ["result": ["/workers/0/task"]]))
+        #expect(hidden.selection.shape == .runRoster && hidden.notice == .valuesShortened)
+        // So does a renderer that draws its own properties without tags.
+        let folder = #"{"status":"running","path":""# + Self.kept + Self.mark + #"","workers":[]}"#
+        #expect(Self.open(Self.record(folder, shortened: ["result": ["/path"]])).notice == .valuesShortened)
     }
 
     @Test func pathsFollowTheDataThroughNestingAndWrappers() throws {

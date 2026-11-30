@@ -22,7 +22,9 @@ import Testing
 
     /// Hosts the page, runs `open`, and returns how far the page's column was scrolled: the widest
     /// scroll view whose content is taller than it.
-    static func scrolled(_ view: some View, height: CGFloat = window.height, after open: () -> Void) async throws -> CGFloat {
+    ///   inDetail   read the open detail's own scroll view instead of the page's column
+    static func scrolled(_ view: some View, height: CGFloat = window.height, inDetail: Bool = false,
+                         after open: () -> Void) async throws -> CGFloat {
         _ = NSApplication.shared
         let root = view.frame(width: window.width, height: height)
             .environment(\.theme, .console)
@@ -46,6 +48,15 @@ import Testing
         let page = scrollViews(in: host)
             .filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height }
             .max { $0.frame.width < $1.frame.width }
+        if inDetail {
+            // The detail beside the list scrolls itself, and the page hidden under it stays at its
+            // top: the detail is the overflowing scroll view narrower than the page.
+            let widest = scrollViews(in: host).map(\.frame.width).max() ?? 0
+            let detail = scrollViews(in: host)
+                .filter { $0.frame.width < widest && ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height }
+                .max { $0.frame.width < $1.frame.width }
+            return try #require(detail).contentView.bounds.origin.y
+        }
         let found = try #require(page)
         return found.contentView.bounds.origin.y
     }
@@ -122,14 +133,17 @@ import Testing
             let page = try #require(opened.page)
             #expect(page.contentView.bounds.origin.y == 0, "opening the aside leaves the page where it was")
             #expect(Self.frame(aside, in: host).width < Self.frame(page, in: host).width, "the page keeps its width under the aside")
-            let before = aside.documentView?.frame.height ?? 0
 
             state.network.selection.revoking = "\(row.server)/\(grant.id)"
             try await Self.settle(host)
             let confirming = Self.scrolls(in: host)
             let same = try #require(confirming.aside)
-            #expect(same === aside, "the confirm is drawn in the aside's own scroll view")
-            #expect((same.documentView?.frame.height ?? 0) > before, "the confirm adds to the aside's content")
+            #expect(same === aside, "the confirm is drawn in the same aside")
+            // The open resource scrolls to the confirm below its fold: the aside's own scroll view,
+            // or the detail's inside it when the detail fills the aside and keeps its footer.
+            let asideFrame = Self.frame(same, in: host).insetBy(dx: -1, dy: -1)
+            let inAside = Self.scrollViews(in: host).filter { asideFrame.contains(Self.frame($0, in: host)) }
+            #expect(inAside.contains { $0.contentView.bounds.origin.y > 0 }, "the aside scrolls to the confirm")
             #expect(confirming.page === page)
             #expect(page.contentView.bounds.origin.y == 0, "the page under the aside doesn't scroll to the confirm")
         }

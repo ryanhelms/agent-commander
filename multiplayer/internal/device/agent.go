@@ -81,11 +81,17 @@ type Agent struct {
 	// auditMu guards the current account's outstanding requester audits.
 	auditMu        sync.Mutex
 	requesterAudit *requesterAuditState
-	creds          credentials
-	policy         localPolicy
-	lease          control.Lease
-	loginPending   bool
-	problem        string
+	// The coordinator index lock is never held while taking a journal gate.
+	coordinatorIndexMu          sync.Mutex
+	coordinatorOperations       map[string]bool
+	coordinatorLoadMu           sync.Mutex
+	coordinatorOperationsLoaded bool
+	coordinatorWake             chan struct{}
+	creds                       credentials
+	policy                      localPolicy
+	lease                       control.Lease
+	loginPending                bool
+	problem                     string
 	// access is the membership-request state after a refused sign-in:
 	// "", requestable, pending, approved, denied or full.
 	access      string
@@ -217,8 +223,10 @@ func prepareAgent(ctx context.Context, c Config) (*Agent, error) {
 }
 
 func (a *Agent) start() {
+	a.coordinatorWake = make(chan struct{}, 1)
 	go a.receiveLoop()
 	go a.eventsLoop()
+	go a.coordinatorOperationsLoop()
 }
 
 // loadStartupCredentials can await the owner's OS interaction. An activation
@@ -363,6 +371,12 @@ func (a *Agent) startLogin(handle, invite string) (any, error) {
 	return map[string]bool{"pending": true}, nil
 }
 func (a *Agent) signout(ctx context.Context) error {
+	signedOut := false
+	defer func() {
+		if signedOut {
+			a.expireCoordinatorOperations(a.ctx, identity.Session{})
+		}
+	}()
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
 	a.mu.Lock()
@@ -400,6 +414,7 @@ func (a *Agent) signout(ctx context.Context) error {
 		return e
 	}
 	a.creds = next
+	signedOut = true
 	a.lease = control.Lease{}
 	a.refresh = refreshState{}
 	a.problem = ""

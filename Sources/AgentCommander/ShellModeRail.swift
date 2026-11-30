@@ -23,7 +23,7 @@ struct ShellModeRail: View {
         HStack(spacing: 0) {
             rail(modes)
             if showsContext {
-                ThemeRule(vertical: true)
+                if theme.shell.navigationRule > 0 { ThemeRule(vertical: true) }
                 context(selected)
             }
         }
@@ -62,7 +62,7 @@ struct ShellModeRail: View {
                 if let hot = selected?.hotCount, hot > 0 { ShellCount(text: "\(hot)", isHot: true) }
             }
             .padding(.horizontal, Space.s + 1)
-            .frame(minHeight: ShellLayout.railCell)
+            .frame(minHeight: theme.shell.railCell)
             .padding(.bottom, Space.s)
             ScrollView(.vertical) {
                 ShellPlaceList(sections: navigation.contextSections, omittedTitle: selected?.mode.title, act: act)

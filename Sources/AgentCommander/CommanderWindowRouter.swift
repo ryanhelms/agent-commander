@@ -13,6 +13,7 @@ import SwiftUI
 //                              (`CommanderLink`, Projects.swift) the same way
 //   CommanderOpenRequest.init(page:server:)   the tray's moved pages as requests
 //   CommanderOpenRequest.landingCrumbs        the breadcrumb to where a request lands, for a link's label
+//   CommanderOpenRequest.isLink               the request came from an address (CommanderLinkCodec.swift)
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
 struct CommanderOpenRequest: Equatable, Sendable {
@@ -29,7 +30,10 @@ struct CommanderOpenRequest: Equatable, Sendable {
         /// A workspace, on one of its bands, with a card open. Board when no band is named.
         case workspace(String, band: TeamsBand? = nil, card: String? = nil)
         case host(resource: String)
-        case knowledge(String)
+        /// A knowledge item, read on one version when it is named. The latest when nil.
+        case knowledge(String, version: Int? = nil)
+        /// A friend on People, by their handle on the server. Only shown: a link never shares.
+        case person(handle: String)
         case reputation(resource: String)
         /// A server's own settings on a page that has one per server: Admin's policy.
         case server
@@ -40,17 +44,27 @@ struct CommanderOpenRequest: Equatable, Sendable {
         /// A request of the Needs you inbox, by its inbox ID, opened in its review. It needs no
         /// server and is never checked against a catalog: the page reads it from the live lists.
         case needsYou(request: String)
+        /// A resource a friend offers, by its ID, opened in Directory's detail.
+        case offer(resource: String)
+        /// One of your resources, by its ID, opened in Shared's detail, with one of its grants
+        /// marked when a grant ID is named. A grant is only marked: a link never opens its Revoke.
+        case shared(resource: String, grant: String? = nil)
     }
 
     var place: String
     /// The server the item is on. An item without one can't be found, so its place opens alone.
     var server: String? = nil
     var item: Item? = nil
+    /// The request came from an `agentcommander://` address (`CommanderLinkCodec`). An address can
+    /// arrive on a cold start, before any list is read. Where the item's page can look for it, the
+    /// item is kept whatever the catalog lists and the page says when nothing lists it.
+    var isLink = false
 
-    init(place: String, server: String? = nil, item: Item? = nil) {
+    init(place: String, server: String? = nil, item: Item? = nil, isLink: Bool = false) {
         self.place = place
         self.server = server
         self.item = item
+        self.isLink = isLink
     }
 }
 
@@ -72,9 +86,26 @@ struct CommanderOpenDestination: Equatable {
     var place: String
     var server: String? = nil
     var item: CommanderOpenRequest.Item? = nil
+    /// The item came from an address and is not checked against a catalog: its page looks for it
+    /// in the live lists, and says "Looking", then "Not found", while nothing lists it.
+    var isAwaited = false
 }
 
 extension CommanderOpenRequest {
+    /// The items whose page looks for a linked target itself. A link to one keeps its item on a
+    /// cold start. Every other linked item is checked against the catalog, as a tray request is.
+    static func pageAwaits(_ item: Item) -> Bool {
+        switch item {
+        // People says "Looking", then "Not found", for a person no friend list holds.
+        // Knowledge does the same for an item, and its version, that no library lists yet, and
+        // Hosts for a host no host list holds yet.
+        case .approval, .offer, .shared, .handoff, .thread, .fanout, .person, .knowledge, .host: return true
+        case .audit(let resource): return !resource.isEmpty
+        // A review lands on the wall, which can't look for one: it stays checked.
+        default: return false
+        }
+    }
+
     /// The place and item this request opens, given what exists. An item that is unknown, or has
     /// no server, is dropped and its place opens alone. A workspace is its own place, so an unknown
     /// one opens Teams where the workspaces are listed. A review opens on the page the wall's
@@ -83,6 +114,11 @@ extension CommanderOpenRequest {
         // A Needs you request keeps its item whatever the catalog lists. A link can arrive on a
         // cold start, before any list is read, and the page itself says when nothing lists it.
         if case .needsYou = item { return CommanderOpenDestination(place: LiveShell.needsYou, item: item) }
+        // A linked item its page can look for is kept the same way. Nothing about it is read here,
+        // so a target this person can't see opens exactly as one that doesn't exist.
+        if isLink, let item, let server, Self.pageAwaits(item), catalog.places.contains(place) {
+            return CommanderOpenDestination(place: place, server: server, item: item, isAwaited: true)
+        }
         guard let item, let server, catalog.has(item, server) else { return CommanderOpenDestination(place: place) }
         return destination(of: item, on: server, places: catalog.places)
     }
@@ -283,11 +319,14 @@ extension CommanderOpenCatalog {
             case .workspace(let id, _, _): return teams.workspace(id, on: server) != nil
             case .host(let resource):
                 return teams.myHosts(on: server).contains { $0.id == resource } || teams.friendHosts(on: server).contains { $0.id == resource }
-            case .knowledge(let id): return teams.item(id, on: server) != nil
+            // The item is checked; a named version is the inspector's to find among the versions.
+            case .knowledge(let id, _): return teams.item(id, on: server) != nil
+            case .person(let handle): return model.session(server)?.status?.friends.contains { $0.handle == handle } == true
             case .remoteWorker(let resource):
                 return CommanderOpenDestination.remoteWorker(resource, on: server, among: share.remoteWorkers) != nil
             case .review(let request): return share.live.review(request, on: server) != nil
-            case .thread, .audit, .reputation, .server, .needsYou: return true
+            // Directory and Shared read the resource from their live lists, and say when nothing lists it.
+            case .thread, .audit, .reputation, .server, .needsYou, .offer, .shared: return true
             }
         }
     }
@@ -320,10 +359,14 @@ extension CommanderOpenDestination {
             return
         }
         guard let item, let server else { return }
+        // A linked hand-off, thread, fan-out or audit log is looked for by its page
+        // (NetworkWorkReview.swift). It returns false for any other page's item.
+        if isAwaited, NetworkWorkReviewStore.launch.open(linked: item, on: server) { return }
         let network = LiveNetworkIntents(model: model, state: ui.networkPages, go: { ui.shellPlace = $0 })
         let teams = ui.teamsPages.pages
         switch item {
-        case .approval(let id): ui.networkPages.open(.share(server, .approval(id)))
+        case .approval(let id):
+            if isAwaited { ui.openApproval(linked: id, on: server) } else { ui.networkPages.open(.share(server, .approval(id))) }
         case .handoff(let request): network.openWork(.handoff, request: request, on: server)
         case .thread(let request, let title): network.openThread(request, title: title, on: server)
         case .audit(let resource): network.openAudit(resource, on: server)
@@ -333,8 +376,16 @@ extension CommanderOpenDestination {
             let key = TeamsKey.make(id, on: server)
             if let band { teams.selection.band[key] = band }
             if let card { teams.selection.card = TeamsKey.make(card, on: key) }
+        // A linked host is selected by its row's key whether or not a list holds it yet: Hosts
+        // says "Looking", then "Not found", until one does. Nothing is read or run for it.
         case .host(let resource): teams.selection.host = TeamsKey.make(resource, on: server)
-        case .knowledge(let id): teams.selection.knowledge = TeamsKey.make(id, on: server)
+        case .knowledge(let id, let version):
+            teams.selection = teams.selection.opening(knowledge: TeamsKey.make(id, on: server), version: version)
+        case .person(let handle):
+            // A profile editor would outrank the person in the one inspector, so it gives way.
+            if case .profile = ui.networkPages.route { ui.networkPages.open(.home) }
+            ui.networkPages.selection = PeoplePage.selection(ui.networkPages.selection,
+                                                             choosing: PeopleSelection.key(handle: handle, on: server))
         case .reputation(let resource):
             teams.selection.searchServer = server
             teams.selection.hit = TeamsKey.make(resource, on: server)
@@ -342,6 +393,12 @@ extension CommanderOpenDestination {
         case .remoteWorker(let resource): Self.zoom(ui, toRemoteWorker: resource, on: server, among: model.share.remoteWorkers)
         // The wall has no review view of its own: its review row opens the review on Hand-offs.
         case .review(let request): network.openWork(.review, request: request, on: server)
+        case .offer(let resource):
+            let target = NetworkSharingTarget(kind: .offer, server: server, resource: resource)
+            if isAwaited { ui.networkPages.open(linked: target) } else { ui.networkPages.selection.openSharing(target) }
+        case .shared(let resource, let grant):
+            let target = NetworkSharingTarget(kind: .shared, server: server, resource: resource, grant: grant)
+            if isAwaited { ui.networkPages.open(linked: target) } else { ui.networkPages.selection.openSharing(target) }
         // Shown above: it has no server.
         case .needsYou: break
         }

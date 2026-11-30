@@ -1004,7 +1004,11 @@ func (a *Agent) Handler() http.Handler {
 			var in Submit
 			if e = body(r, &in); e == nil {
 				if in.ID, e = scope(in.ID); e == nil {
-					res, e = a.submit(r.Context(), s, in)
+					owner := &coordinatorOperation{
+						RunID: r.Header.Get("X-Commander-Run"), WorkerID: r.Header.Get("X-Commander-Worker"),
+						OperationID: publicID, SourceID: a.coordinatorSource(s),
+					}
+					res, e = a.submitOwned(r.Context(), s, in, owner)
 				}
 			}
 		case "receipt":

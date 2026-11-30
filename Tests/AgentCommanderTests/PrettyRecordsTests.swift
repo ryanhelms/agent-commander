@@ -49,13 +49,13 @@ import Testing
         let presented = try #require(content.coordinator)
         #expect(!presented.backgroundJobs.isEmpty)
         // Coordinator, wall tile and focused worker draw a worker through this initialiser.
-        let console = ConsoleScrollback(worker: presented, density: .regular) { EmptyView() }
+        let console = ConsoleScrollback(worker: presented, density: .regular)
         #expect(console.pretty.background == presented.backgroundJobs)
         #expect(console.pretty.consoleID == presented.id)
         // The PiP draws the asking worker's recent window with that worker's jobs.
         let request = try #require(content.awaiting.first)
         #expect(!request.workerBackgroundJobs.isEmpty)
-        #expect(ConsoleScrollback(request: request, density: .pip) { EmptyView() }.pretty.background == request.workerBackgroundJobs)
+        #expect(ConsoleScrollback(request: request, density: .pip).pretty.background == request.workerBackgroundJobs)
     }
 
     // MARK: A worker that waits for a reply inside its turn

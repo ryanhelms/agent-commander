@@ -415,8 +415,9 @@ private struct LiveHost: View {
         wire.say("Ready.")
         box.entries = wire.entries
         let size = CGSize(width: 432, height: 400)
+        // Pretty is the only agent transcript (#241): the scrollback takes no terminal view.
         let host = NSHostingView(rootView: ConsoleScrollback(consoleID: "short", entries: box.entries, rawOutput: "",
-                                                             density: .regular) { EmptyView() }
+                                                             density: .regular)
             .frame(width: size.width, height: size.height)
             .background(Color.black)
             .environment(ConsoleModeStore()).environment(ToolDetailStore()))

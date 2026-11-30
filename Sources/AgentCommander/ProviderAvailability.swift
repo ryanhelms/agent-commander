@@ -166,26 +166,22 @@ struct ReservedInputCue: View {
 // MARK: - Molecule
 
 /// The availability strip of one worker, in its own row of the lower status area beside the Claude
-/// progress row, in every display mode. The task status line below it is unchanged.
+/// progress row. The task status line below it is unchanged.
 ///
 ///   exited    `○ Claude adapter exited  [ Inspect source ]`
 ///   checking  `↻ Checking Claude session  Service restarted. Waiting for evidence from the original worker.
-///              [ Watch Terminal in Window… ] [ Inspect source ]`
-///             on one row where it fits; otherwise the label, the wrapped reason, then the actions
-///             (stacked on a narrow tile)
+///              [ Inspect source ]`
+///             on one row where it fits; otherwise the label, the wrapped reason, then the action
 ///
-/// Both actions are the existing passive routes: the standalone read-only terminal window and the
-/// read-only source inspector. Neither sends anything to the worker. Each is drawn only when given.
+/// The action is the read-only source inspector. It sends nothing to the worker, and is drawn
+/// only when given.
 struct ProviderAvailabilityNotice: View {
     let statement: ProviderAvailabilityStatement
     var size: CGFloat = 11
-    /// Opens this worker's standalone read-only terminal window. Offered while checking.
-    var watchTerminal: (() -> Void)? = nil
     /// Opens this worker's read-only source inspector.
     var inspectSource: (() -> Void)? = nil
 
     private var isChecking: Bool { statement.availability == .checking }
-    private var watch: (() -> Void)? { isChecking ? watchTerminal : nil }
 
     var body: some View {
         let gap = size * 0.9
@@ -237,13 +233,6 @@ struct ProviderAvailabilityNotice: View {
 
     @ViewBuilder
     private var actions: some View {
-        if let watch {
-            Button("Watch Terminal in Window…", action: watch)
-                .buttonStyle(TermButtonStyle(ink: Term.text, size: size))
-                .fixedSize()
-                .help("Open \(statement.workerName)'s terminal in a read-only window. Keys and paste are not sent.")
-                .accessibilityLabel("Watch the terminal of \(statement.workerName) in a window")
-        }
         if let inspectSource {
             Button("Inspect source", action: inspectSource)
                 .buttonStyle(TermButtonStyle(ink: Term.text, size: size))

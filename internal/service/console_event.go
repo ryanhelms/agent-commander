@@ -1,5 +1,29 @@
 package service
 
+const (
+	ProviderModelAPIError        = "model_api_error"
+	ProviderHookSystemMessage    = "hook_system_message"
+	ProviderHookNonBlockingError = "hook_non_blocking_error"
+	ProviderHookBlocked          = "hook_blocked"
+)
+
+func (event ConsoleEvent) validProviderSignal() bool {
+	if event.ProviderSignal == "" {
+		return true
+	}
+	if len(event.Text) > 512 || event.ToolID != "" {
+		return false
+	}
+	switch event.ProviderSignal {
+	case ProviderModelAPIError:
+		return event.Kind == "text" || event.Kind == "output"
+	case ProviderHookSystemMessage, ProviderHookNonBlockingError, ProviderHookBlocked:
+		return event.Kind == "output" && event.TextOp == "" && event.TextID == ""
+	default:
+		return false
+	}
+}
+
 // validTextStream accepts an optional addressed text operation. The address
 // is independent of ACP, so a provider never supplies ACP provenance it does
 // not have.
@@ -39,6 +63,19 @@ func (event ConsoleEvent) ToolFailure() string {
 		return "Tool " + event.Phase + "."
 	default:
 		return ""
+	}
+}
+
+// Native form names carry meaning that later ACP progress titles do not.
+func revisedToolName(previous, reported string) string {
+	if reported == "" {
+		return previous
+	}
+	switch previous {
+	case "ExitPlanMode", "AskUserQuestion", "request_user_input":
+		return previous
+	default:
+		return reported
 	}
 }
 

@@ -187,8 +187,10 @@ func (a *Agent) updateRequesterAudit(user, id string, pending bool) {
 func (a *Agent) pollReceipts(ctx context.Context) {
 	s, err := a.getSession(ctx)
 	if err != nil {
+		a.expireCoordinatorOperations(ctx, identity.Session{})
 		return
 	}
+	a.expireCoordinatorOperations(ctx, s)
 	a.auditMu.Lock()
 	if a.requesterAudit == nil || a.requesterAudit.user != s.User {
 		a.requesterAudit = &requesterAuditState{user: s.User, recovering: true, unsettled: make(map[string]bool)}

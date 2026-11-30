@@ -14,6 +14,6 @@ When changing a screen, identify its actual Swift components and compare the ren
 
 Use keyboard navigation, screenshots, and the macOS accessibility tree for accessibility testing and verification. Do not activate or use macOS VoiceOver.
 
-## Console, Terminal, and Pretty
+## Agent transcripts and setup logs
 
-Preserve Console mode rendering and the provider's output in Terminal mode. Limit changes to the Terminal well or frame to those described in the [Quiet theme section](../../DESIGN.md#quiet-theme-two-speeds-approved-target-not-yet-built). Follow the [Pretty transcript section](../../DESIGN.md#pretty-transcript) for the Pretty transcript.
+Render every agent transcript in Pretty. Follow the [Pretty transcript section](../../DESIGN.md#pretty-transcript) for its content and appearance. Keep the existing transcript and console styling across themes. Preserve the existing terminal well for setup, installation, and sign-in logs.

@@ -709,6 +709,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 				if values == nil || values.Key != event.ToolID {
 					values = observedToolDetail(e)
 				}
+				projectACPToolName(&event, values)
 				projectACPToolInput(&event, values, activeTools)
 				if event.Kind == "tool_result" {
 					if values == nil {
@@ -759,10 +760,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 				if request.RequestId == "" || len(request.Choices) == 0 {
 					return "failed", false, errors.New("provider requested an unsupported form of input")
 				}
-				choices := make([]service.QuestionChoice, 0, len(request.Choices))
-				for _, option := range request.Choices {
-					choices = append(choices, service.QuestionChoice{ID: option.Id, Label: option.Label})
-				}
+				choices := acpPermissionChoices(e)
 				var q service.Question
 				if err := a.requestContext(ctx, "POST", path+"/questions", map[string]any{
 					"question": request.Prompt, "choices": choices,
@@ -775,6 +773,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 					continue
 				}
 				s.line(q.ID + " · " + q.Question)
+				recordACPApprovalTool(s, e, false, portableRef)
 				if portableRef != nil {
 					s.recordEvent(service.ConsoleEvent{Kind: "output", Text: "[Provider event: Permission requested] " + q.Question, ACP: portableRef})
 				}

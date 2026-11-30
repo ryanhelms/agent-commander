@@ -423,16 +423,68 @@ struct Question: Decodable, Identifiable, Equatable, Sendable {
 struct QuestionChoice: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let label: String
+    /// The ACP permission option kind, when the service sends one Commander knows. Nil on a
+    /// legacy choice, a free-form question's choice, and an unknown or unreadable kind.
+    var kind: PermissionOptionKind? = nil
 
-    init(id: String, label: String) {
+    init(id: String, label: String, kind: PermissionOptionKind? = nil) {
         self.id = id
         self.label = label
+        self.kind = kind
     }
+
+    /// One reader for every source, so an unknown kind never fails the choice.
+    init(from decoder: Decoder) throws { try self.init(projection: AGUIValue(from: decoder)) }
 
     init(projection value: AGUIValue) throws {
         guard case .object(let fields) = value else { throw AGUIValueError("A choice is not an object") }
-        self.init(id: try fields.string("id"), label: try fields.string("label"))
+        // Matched on the whole wire value. Any other value, or none, reads as no kind.
+        self.init(id: try fields.string("id"), label: try fields.string("label"),
+                  kind: fields["kind"]?.stringValue.flatMap(PermissionOptionKind.init(rawValue:)))
     }
+
+    /// The choices in the order a request form shows them. When every choice names a known kind:
+    /// allow once, allow always, reject once, reject always, with choices of the same kind in the
+    /// provider's order. Otherwise the provider's order, unchanged. The IDs and labels never change.
+    static func presentationOrder(_ choices: [QuestionChoice]) -> [QuestionChoice] {
+        guard !choices.isEmpty, choices.allSatisfy({ $0.kind != nil }) else { return choices }
+        return choices.enumerated()
+            .sorted { ($0.element.kind!.rank, $0.offset) < ($1.element.kind!.rank, $1.offset) }
+            .map(\.element)
+    }
+
+    /// The one choice drawn as primary. When every choice names a kind: the first allow-once
+    /// choice, or none, so an always or reject choice is never the filled button. Otherwise, as
+    /// before kinds, the provider's first choice.
+    static func primaryID(_ choices: [QuestionChoice]) -> String? {
+        guard choices.allSatisfy({ $0.kind != nil }) else { return choices.first?.id }
+        return choices.first { $0.kind == .allowOnce }?.id
+    }
+
+    /// At least one choice also answers later requests of its kind.
+    static func offersAlways(_ choices: [QuestionChoice]) -> Bool {
+        choices.contains { $0.kind?.isAlways == true }
+    }
+}
+
+/// The four ACP permission option kinds, by their exact wire values.
+enum PermissionOptionKind: String, Hashable, Sendable, CaseIterable {
+    case allowOnce = "allow_once"
+    case allowAlways = "allow_always"
+    case rejectOnce = "reject_once"
+    case rejectAlways = "reject_always"
+
+    /// Place in the request form, from section H of the Pretty conversation spec.
+    var rank: Int {
+        switch self {
+        case .allowOnce: 0
+        case .allowAlways: 1
+        case .rejectOnce: 2
+        case .rejectAlways: 3
+        }
+    }
+
+    var isAlways: Bool { self == .allowAlways || self == .rejectAlways }
 }
 
 extension Question {

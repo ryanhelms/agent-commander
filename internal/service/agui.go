@@ -14,8 +14,9 @@ import (
 // Commander multiplexes a workspace through AG-UI state events. Each worker
 // carries its own list of protocol messages and its original console fallback.
 type aguiMessageMetadata struct {
-	ACP        *acpprocessor.Activity   `json:"acp"`
-	ACPSources []*acpprocessor.Activity `json:"acpSources,omitempty"`
+	ACP            *acpprocessor.Activity   `json:"acp,omitempty"`
+	ACPSources     []*acpprocessor.Activity `json:"acpSources,omitempty"`
+	ProviderSignal string                   `json:"providerSignal,omitempty"`
 }
 
 // Folded tool progress and results can each point at different source records.
@@ -31,6 +32,9 @@ func (m *aguiMessage) recordSource(source *acpprocessor.Activity) {
 	meta := m.Metadata
 	previous := meta.ACP
 	meta.ACP = source
+	if previous == nil {
+		return
+	}
 	sameRecord := func(other *acpprocessor.Activity) bool {
 		return other == source || (source.Cursor != "" && other.Source == source.Source && other.Cursor == source.Cursor)
 	}
@@ -47,6 +51,17 @@ func (m *aguiMessage) recordSource(source *acpprocessor.Activity) {
 		}
 	}
 	meta.ACPSources = append(meta.ACPSources, source)
+}
+
+func (m *aguiMessage) recordProviderSignal(item ConsoleEvent) {
+	if item.ProviderSignal == "" || !item.validProviderSignal() {
+		return
+	}
+	if m.Metadata == nil {
+		m.Metadata = &aguiMessageMetadata{}
+	}
+	m.Metadata.ProviderSignal = item.ProviderSignal
+	m.Role = "system"
 }
 
 type aguiMessage struct {
@@ -130,9 +145,11 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 				}
 				previous.Content = &content
 				previous.recordSource(item.ACP)
+				previous.recordProviderSignal(item)
 			} else {
 				message.Content = &item.Text
 				message.recordSource(item.ACP)
+				message.recordProviderSignal(item)
 				addressed[identity] = len(messages)
 				messages = append(messages, message)
 			}
@@ -150,7 +167,7 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 		}
 		switch item.Kind {
 		case "text":
-			if item.Text == "" {
+			if item.Text == "" && item.ProviderSignal == "" {
 				continue
 			}
 			message.Content = &item.Text
@@ -174,9 +191,8 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 			appendToolText(&tool.detail, item.Text)
 			if tool.call >= 0 {
 				messages[tool.call].recordSource(item.ACP)
-				if item.Name != "" {
-					messages[tool.call].ToolCalls[0].Function.Name = item.Name
-				}
+				name := &messages[tool.call].ToolCalls[0].Function.Name
+				*name = revisedToolName(*name, item.Name)
 				continue
 			}
 			tool.call = len(messages)
@@ -206,6 +222,7 @@ func aguiMessages(workerID string, events []ConsoleEvent) []aguiMessage {
 			continue
 		}
 		message.recordSource(item.ACP)
+		message.recordProviderSignal(item)
 		messages = append(messages, message)
 	}
 	for _, tool := range tools {

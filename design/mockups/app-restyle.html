@@ -90,29 +90,38 @@ button{font:inherit;color:inherit;background:none}
 .q .btn{font-size:12.5px;border:1px solid var(--hair);padding:3px 11px;border-radius:7px;color:var(--fg)}
 .q .dim{color:var(--ter)}
 
-/* tiles */
-.tile{padding:0;min-width:0}
-.c .tile{border:1px solid var(--hair)}
-.c .tile header{padding:7px 9px;border-bottom:1px solid var(--hair);display:flex;gap:8px;align-items:baseline;font:600 11.5px var(--mono)}
-.c .tile pre{margin:0;padding:9px;font:11px/1.55 var(--mono);color:#D9DCE3;white-space:pre-wrap}
-.c .tile footer{border-top:1px solid var(--hair);padding:6px 9px;display:flex;justify-content:space-between;font:600 10.5px var(--mono)}
-.q .tile{background:var(--p);border-radius:12px;border:1px solid var(--hair)}
-.q .tile header{padding:10px 14px 4px;display:flex;gap:8px;align-items:baseline;font-weight:600}
-.q .tile .conv{padding:4px 14px 10px;display:flex;flex-direction:column;gap:8px}
-.q .tile .sum{color:var(--sec)}
-.q .tile footer{padding:8px 14px;border-top:1px solid var(--hair);display:flex;justify-content:space-between;color:var(--sec);font-size:12.5px}
-.q .need{border:1px solid rgba(241,197,135,.45);border-radius:9px;padding:8px 12px;background:var(--well)}
-.q .bub{align-self:flex-end;background:rgba(255,255,255,.08);border-radius:12px;padding:6px 12px;max-width:85%}
-.walls{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px}
+/* Agent transcripts: checked-in native Pretty captures (2026-11-23), cropped to the consoles. Never redrawn, never themed.
+   The crops leave out the toolbar's Display menu, which the Pretty-only change removes. */
+.shot{display:block;width:100%;background-repeat:no-repeat;background-color:#090A0D}
+.shot.wall{aspect-ratio:1502/766;background-image:url(../verification/console-modes/all-pretty.jpg);background-size:106.52% auto;background-position:83.67% 98.62%}
+.shot.focused{aspect-ratio:1012/752;background-image:url(../verification/console-modes/pretty-focused.jpg);background-size:158.1% auto;background-position:97.28% 92.64%}
+.shot.pip{aspect-ratio:694/576;background-image:url(../verification/console-modes/pretty-pip.png);background-size:121.61% auto;background-position:50.67% 17.29%;border-radius:4.4%/5.3%}
+.heads{margin-bottom:12px}
+.heads .bar{border-bottom:0}
+.duo{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:1000px){.duo{grid-template-columns:1fr}}
+.frame.bare{border:0}
+.accept{margin:8px 0 0;padding-left:20px;max-width:78ch;font-size:12.5px;color:#B7BAC6}
+.accept li{margin:3px 0}
+.accept b{color:#F5F5F9;font-weight:600}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.c .bar{padding:9px 14px;border-bottom:1px solid var(--hair);font:600 11.5px var(--mono)}
+.c .bar span+span{color:var(--sec);font-weight:500}
+.q .bar{padding:11px 16px;font-size:13px;font-weight:600}
+.q .bar span+span{color:var(--ter);font-weight:400}
+.q .bar small{font:12px var(--mono);color:var(--ter);margin-left:5px}
+.same{padding:0 12px 12px}
+.c .same{padding-top:12px}
 .opt{padding:14px}
 .note{font-size:12.5px;color:#B7BAC6;margin:8px 0 0;max-width:78ch}
-.term{font:12px/1.5 var(--mono);padding:12px 14px;white-space:pre-wrap}
+.note a{color:var(--focus)}
 </style>
 </head>
 <body>
 <main>
 <h1>App restyle toward the conversation language</h1>
-<p class="lede">A proposal, not DESIGN.md. Left is the console theme as it ships; right is the recommended option C. Content is taken from the app's own demo capture of Teams › Workspaces › Relay launch. "After" colours and sizes are proposed values.</p>
+<p class="lede">A proposal, not DESIGN.md. Left is the Console colour theme as it ships; right is the chosen option C, the Quiet theme. Quiet restyles the app around the agent transcripts: navigation, page headers, tables and forms. Every live agent transcript is the Pretty view, and it looks the same in every theme. It appears below as captures of the native app. Page content is taken from the app's own demo capture of Teams › Workspaces › Relay launch. "After" colours and sizes are proposed values.</p>
+<p class="lede">"Console" names two things. The Console colour theme stays, and stays the default. The Console and Terminal transcript views are being removed: Pretty is the only view an agent's transcript uses.</p>
 
 <h2>Main window: before and after</h2>
 <div class="pair">
@@ -158,24 +167,37 @@ button{font:inherit;color:inherit;background:none}
 </div></figure>
 </div>
 
-<h2>Worker wall tile and Needs-you: before and after</h2>
-<div class="pair">
-<figure><figcaption><b>Before.</b> Illustrative content in the console theme's tile.</figcaption>
-<div class="frame c"><div class="walls">
-  <div class="tile"><header>Backoff strategy <span class="chip h">Codex</span></header><pre>$ git diff --stat
- retry/backoff.ts | 42 ++++++
-$ pnpm test backoff
-✓ jitter stays within cap</pre><footer><span class="lamp ok">Working</span><span>14:16:34</span></footer></div>
-  <div class="tile" style="border-color:var(--attention)"><header>Timeout cases <span class="chip h">Codex</span></header><pre>$ pnpm test timeout
-✓ connection can retry
-<span class="wait">? Should the client retry after response body bytes have already been delivered?</span></pre><footer><span class="lamp wait">Needs input</span><span>14:16:28</span></footer></div>
-</div></div></figure>
-<figure><figcaption><b>After, option C.</b> The tile shows the Pretty transcript. Lamp and word, harness chip and the ownership line stay.</figcaption>
-<div class="frame q" style="border-color:rgba(255,255,255,.1);background:#16171B"><div class="walls">
-  <div class="tile"><header>Backoff strategy <span class="chip">Codex</span></header><div class="conv"><div class="sum">Ran 2 commands, edited 2 files ›</div><div>Jitter now stays within the cap. Running the budget tests next.</div></div><footer><span class="lamp ok">Working</span><span>Input: Retry policy</span></footer></div>
-  <div class="tile" style="border-color:rgba(241,197,135,.5)"><header>Timeout cases <span class="chip">Codex</span></header><div class="conv"><div class="sum">Ran 1 command ›</div><div class="need">Should the client retry after response body bytes have already been delivered?</div></div><footer><span class="lamp wait">Needs you</span><span>Input: Failure paths</span></footer></div>
-</div></div></figure>
+<h2>Coordinator and worker wall: Pretty, the same in every theme</h2>
+<div class="pair heads">
+<figure><figcaption><b>Console theme.</b> The heading above the wall as it ships.</figcaption>
+<div class="frame c"><div class="bar"><span>Worker wall 2</span><span>Group by parent</span></div></div></figure>
+<figure><figcaption><b>Quiet theme.</b> Only this heading changes.</figcaption>
+<div class="frame q" style="border-color:rgba(255,255,255,.1)"><div class="bar"><span>Worker wall<small>2</small></span><span>Group by parent</span></div></div></figure>
 </div>
+<figure><figcaption><b>Under both headings.</b> The coordinator and two worker tiles in Pretty. One native capture, the same in Console, Black glass and Quiet.</figcaption>
+<div class="frame"><div class="shot wall" role="img" aria-label="Native capture of the coordinator and the worker tiles Rollout notes and Compatibility, all showing the Pretty transcript. Compatibility shows plain output in an Unformatted output block."></div></div></figure>
+<p class="note">Quiet does not restyle a tile's frame, title bar, status line, controls, type or provider colours, or anything in the Pretty transcript. The same holds for the coordinator and group zoom. The Compatibility tile shows how Pretty draws text it cannot structure: an "Unformatted output" block inside the transcript, with no switch to another view.</p>
+
+<h2>Focused worker and PiP: Pretty, also unchanged</h2>
+<div class="duo">
+<figure><figcaption><b>Focused worker.</b> Pretty with the request and its reply line. Console, Black glass and Quiet.</figcaption>
+<div class="frame"><div class="shot focused" role="img" aria-label="Native capture of the focused worker Rollout notes in Pretty, with its input request and inline reply line"></div></div></figure>
+<figure><figcaption><b>PiP.</b> The same worker's request in Pretty. Console, Black glass and Quiet.</figcaption>
+<div class="frame bare"><div class="shot pip" role="img" aria-label="Native capture of the Needs attention PiP for Rollout notes in Pretty"></div></div></figure>
+</div>
+<p class="note">Captures: <a href="../verification/console-modes/all-pretty.jpg">wall</a>, <a href="../verification/console-modes/pretty-focused.jpg">focused worker</a> and <a href="../verification/console-modes/pretty-pip.png">PiP</a>, checked in on 2026-11-23, when a console could also show Console or Terminal. They are cropped to the Pretty consoles. They are evidence of the Pretty look, not of the finished change. Two things in them are historic: the speech-bubble button in each title bar opened the view choices, and the toolbar's "Display" menu (cropped out) set the view for all consoles. After the change the title-bar button holds the provider accent, Source and Provider Session only. No capture of the finished change exists yet.</p>
+
+<h2>What the finished change must show</h2>
+<ul class="accept">
+<li><b>No view selector.</b> No "Display" menu in the toolbar. No Console, Terminal or Pretty choice on a console, in a menu or in Settings.</li>
+<li><b>No second window.</b> Nothing opens an agent's transcript in a standalone Terminal viewer.</li>
+<li><b>No fall-through.</b> A transcript with nothing structured, or nothing at all, stays in Pretty: plain text as "Unformatted output", an empty one as Pretty's empty state. It never switches to another renderer.</li>
+<li><b>Old histories read.</b> A recorded or reopened session from before the change opens in Pretty with all its text.</li>
+<li><b>Source, Provider Session and controls stay.</b> The Source inspector, record fields, Provider Session, reply, stop, assignment and the provider accent are still reachable from the console.</li>
+<li><b>Plain logs only outside transcripts.</b> A terminal well remains for setup, install and sign-in output. It never shows an agent's transcript.</li>
+<li><b>Providers work as before.</b> The CLI, tmux, API and provider sessions are unchanged. Only what the app draws changes.</li>
+<li><b>Console is still the default colour theme.</b></li>
+</ul>
 
 <h2>Three options, the same row</h2>
 <div class="three">
@@ -183,24 +205,10 @@ $ pnpm test backoff
 <div class="frame c opt"><table style="font:13px var(--sys)"><tr><th style="font:500 12px var(--sys)">Worker</th><th style="font:500 12px var(--sys)">Checks</th></tr><tr><td>relay-worker <span class="lamp ok">Working</span><br><span class="chip">Claude</span></td><td><span class="lamp ok">14 passing</span></td></tr></table></div></figure>
 <figure><figcaption><b>B. Conversation everywhere.</b> No rules or boxes at all, rounded surfaces, hierarchy by ink and space only.</figcaption>
 <div class="frame q opt" style="border-color:transparent"><div style="display:flex;justify-content:space-between;padding:6px 0"><span>relay-worker <span class="lamp ok">Working</span> <span class="chip">Claude</span></span><span class="lamp ok">14 passing</span></div><div style="display:flex;justify-content:space-between;padding:6px 0" class="dim"><span>docs-agent Idle</span><span>none</span></div></div></figure>
-<figure><figcaption><b>C. Two speeds (recommended).</b> Conversation language for reading surfaces; scanned surfaces keep row rules, with B's type and corners.</figcaption>
+<figure><figcaption><b>C. Two speeds (chosen).</b> Conversation language for reading surfaces; scanned surfaces keep row rules, with B's type and corners. Agent transcripts keep their production Pretty look.</figcaption>
 <div class="frame q opt" style="border-color:rgba(255,255,255,.1)"><table><tr><th>Worker</th><th>Checks</th></tr><tr><td>relay-worker <span class="lamp ok">Working</span><br><span class="chip">Claude</span></td><td><span class="lamp ok">14 passing</span></td></tr></table></div></figure>
 </div>
 
-<h2>Terminal mode: what can change</h2>
-<div class="pair">
-<figure><figcaption><b>Today.</b> The provider's own TUI, drawn from a PTY. Illustrative text.</figcaption>
-<div class="frame c"><div class="term" style="background:#090A0D;color:#D9DCE3;padding:6px 8px;font-size:11px">╭──────────────────────────────╮
-│ > make reload SERVICE=1      │
-╰──────────────────────────────╯
-  ⏺ Bash(go test ./...)</div></div></figure>
-<figure><figcaption><b>Possible.</b> Same TUI, same layout. Commander changes only the well: size, padding, default ink and ground, the frame around it.</figcaption>
-<div class="frame q" style="border-color:rgba(255,255,255,.1)"><div class="term" style="background:#101114;color:#DDDEE4;font-size:12.5px;line-height:1.5">╭──────────────────────────────╮
-│ > make reload SERVICE=1      │
-╰──────────────────────────────╯
-  ⏺ Bash(go test ./...)</div></div></figure>
-</div>
-<p class="note">The boxes, glyphs, wording and true-colour inks belong to the provider's TUI. Commander cannot turn them into sentences; Pretty mode is where that happens.</p>
 </main>
 </body>
 </html>

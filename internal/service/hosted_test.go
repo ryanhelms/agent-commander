@@ -357,6 +357,7 @@ func testHostedWorkerAccess(t *testing.T, relayed bool) {
 	}
 	call("GET", base, "wrong-audience", "", 401)
 	call("GET", "/v1/ag-ui/events", "app-a", "", 404)
+	call("POST", networkOperationPath, "app-a", "{}", 404)
 	call("GET", path+"/tool-details", "app-a", "", 404)
 	for _, detail := range claudePrivateDetails(detailMarker) {
 		call("GET", path+"/tool-details?key="+detail.Key, "history-only", "", 404)

@@ -114,7 +114,31 @@ type Activity struct {
 	NoticeSeverity acp.NoticeSeverity `json:"noticeSeverity,omitempty"`
 
 	// PlanIdentity is an opaque reference to a plan in one bound ACP session.
-	PlanIdentity string `json:"planIdentity,omitempty"`
+	PlanIdentity string         `json:"planIdentity,omitempty"`
+	Child        *ChildActivity `json:"child,omitempty"`
+}
+
+// ChildActivity contains no provider IDs or content. An empty State leaves the
+// previous state of this child unchanged.
+type ChildActivity struct {
+	ID    string `json:"id"`
+	State string `json:"state,omitempty"`
+}
+
+func (c *ChildActivity) valid(kind string) bool {
+	if !validOpaqueID(c.ID) {
+		return false
+	}
+	switch kind {
+	case "child_permission":
+		return c.State == "blocked"
+	case "subagent_update":
+		switch c.State {
+		case "", "running", "completed", "failed", "stopped", "needs_action", "unknown", "idle", "unset":
+			return true
+		}
+	}
+	return false
 }
 
 // TokenUsage is the last prompt result's optional usage snapshot. Preserve
@@ -178,7 +202,7 @@ func (a *Activity) Valid() bool {
 		a.PageCursor != "" && (a.Source != "provider" || bounded(a.PageCursor, ProviderCursorLimit) != a.PageCursor) ||
 		bounded(a.MessageID, 256) != a.MessageID ||
 		a.MessageOp != "" && (a.MessageID == "" || (a.MessageOp != "append" && a.MessageOp != "replace")) || bounded(a.ContentType, 32) != a.ContentType ||
-		a.PlanIdentity != "" && !a.validPlanIdentity() ||
+		a.PlanIdentity != "" && !a.validPlanIdentity() || a.Child != nil && !a.Child.valid(a.Kind) ||
 		bounded(a.MIMEType, 128) != a.MIMEType || bounded(a.ModeID, 128) != a.ModeID ||
 		a.ItemCount != nil && *a.ItemCount < 0 ||
 		a.NoticeSeverity != "" && (a.Kind != "notice" || !knownNoticeSeverity(a.NoticeSeverity)) {
@@ -203,10 +227,13 @@ func knownNoticeSeverity(severity acp.NoticeSeverity) bool {
 }
 
 func (a *Activity) validPlanIdentity() bool {
-	return (a.Kind == "plan_update" || a.Kind == "plan_removed") && len(a.PlanIdentity) == 64 &&
-		strings.IndexFunc(a.PlanIdentity, func(r rune) bool {
-			return (r < '0' || r > '9') && (r < 'a' || r > 'f')
-		}) == -1
+	return (a.Kind == "plan_update" || a.Kind == "plan_removed") && validOpaqueID(a.PlanIdentity)
+}
+
+func validOpaqueID(id string) bool {
+	return len(id) == 64 && strings.IndexFunc(id, func(r rune) bool {
+		return (r < '0' || r > '9') && (r < 'a' || r > 'f')
+	}) == -1
 }
 
 const ProviderCursorLimit = 8192

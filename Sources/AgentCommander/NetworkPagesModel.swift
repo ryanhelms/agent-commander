@@ -630,10 +630,14 @@ struct NetworkSharedRow: Identifiable, Equatable {
 
 /// The selections that have no route in the network model.
 struct NetworkPagesSelection: Equatable {
-    /// `server/resource` of the directory entry in the inspector.
-    var directory: String? = nil
-    /// `server/resource` of your resource in the inspector.
-    var shared: String? = nil
+    /// The Directory entry open in its detail, how each entry is shown and the row focus returns
+    /// to (NetworkSharingReview.swift). Keyed by the row's ID, `server/resource`.
+    var directoryReview = NeedsYouReviewState()
+    /// The same for the one of your resources open on Shared.
+    var sharedReview = NeedsYouReviewState()
+    /// The grant a link named on the open resource of Shared, as `server/grant`. It is only marked
+    /// and brought into view: a link never opens its Revoke.
+    var sharedGrant: String? = nil
     /// The server the grant sheet is open on. Nil while it is closed.
     var grant: String? = nil
     /// The artifact waiting for its confirmation, with the checkout chosen for it.
@@ -646,6 +650,27 @@ struct NetworkPagesSelection: Equatable {
     var composer: NetworkComposer? = nil
     /// The grant waiting for its second press before it is revoked, as `server/grant`.
     var revoking: String? = nil
+    /// The approval open in its review on Approvals, how each approval is shown, and what was last
+    /// seen of the open one (NetworkApprovalReview.swift). Keyed as Needs you keys an approval.
+    var approvalReview = NeedsYouReviewState()
+
+    init(directory: String? = nil, shared: String? = nil) {
+        self.directory = directory
+        self.shared = shared
+    }
+
+    /// `server/resource` of the open Directory entry. Setting it opens that entry, or closes the
+    /// detail with no row to return to.
+    var directory: String? {
+        get { directoryReview.selectedID }
+        set { if let newValue { directoryReview.open(newValue) } else { directoryReview.close(rows: []) } }
+    }
+
+    /// `server/resource` of your open resource on Shared.
+    var shared: String? {
+        get { sharedReview.selectedID }
+        set { if let newValue { sharedReview.open(newValue) } else { sharedReview.close(rows: []) } }
+    }
 }
 
 /// A composer the network model hosts for a view outside the tray, with what it is for.

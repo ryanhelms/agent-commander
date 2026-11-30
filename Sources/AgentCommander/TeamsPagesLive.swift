@@ -68,6 +68,40 @@ enum TeamsLiveMapper {
         roster.devices.map { TeamsDevice(id: $0.id, name: $0.title, owner: $0.owner, lastSeen: $0.lastSeen, isOnline: $0.online) }
     }
 
+    /// The version an install confirmation named, found in the versions read again just before
+    /// the action. `listed` is the library's own row for the item.
+    ///
+    /// The action installs the named version or nothing: a newer version that arrived since is
+    /// never installed in its place. A version that is gone, or whose content is no longer what
+    /// was read, is refused. A relay that can't list versions is a gap, not a failure: the
+    /// library's row is installed only while it still is the version and the content confirmed.
+    static func confirmed(_ draft: TeamsInstallDraft, versions: MultiplayerLoad<[MultiplayerKnowledgeItem]>,
+                          listed: MultiplayerKnowledgeItem?, serverName: String) -> Result<MultiplayerKnowledgeItem, TeamsRefusal> {
+        func same(_ a: MultiplayerKnowledgeItem, _ b: MultiplayerKnowledgeItem) -> Bool {
+            a.version == b.version && a.kind == b.kind && a.name == b.name && a.content == b.content
+        }
+        let nothing = "Nothing was installed."
+        guard let asked = draft.reading else {
+            // A caller that named no version acts on the library's row, as before.
+            return listed.map { .success($0) }
+                ?? .failure(TeamsRefusal(reason: "Commander can’t find this item any more. It may have changed on the relay."))
+        }
+        let subject = "version \(asked.version) of \(draft.name)"
+        switch versions {
+        case .loaded(let all):
+            guard let found = all.first(where: { $0.version == asked.version }) else {
+                return .failure(TeamsRefusal(reason: "Couldn’t find \(subject) on \(serverName) any more. \(nothing)"))
+            }
+            return same(found, asked) ? .success(found)
+                : .failure(TeamsRefusal(reason: "\(subject.capitalizedFirst) changed on \(serverName) after you read it. \(nothing) Read it again, then install it."))
+        case .failed(let reason):
+            if let listed, same(listed, asked) { return .success(listed) }
+            return .failure(TeamsRefusal(reason: "Couldn’t read \(subject) again before installing it. \(reason) \(nothing)"))
+        case .loading:
+            return .failure(TeamsRefusal(reason: "Couldn’t read \(subject) again before installing it. \(nothing)"))
+        }
+    }
+
     /// How a run of the merge queue ended, as one result: how many merged, and what stopped the rest.
     static func merge(_ load: MultiplayerLoad<[MultiplayerQueueEntry]>, workspace: String, base: String, on server: String) -> NetworkActionResult {
         switch load {
@@ -86,6 +120,15 @@ enum TeamsLiveMapper {
     }
 }
 
+/// Why an action was not taken, in words the page shows.
+struct TeamsRefusal: Error, Equatable {
+    let reason: String
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
 /// What the live window keeps for the Teams pages.
 @Observable @MainActor
 final class TeamsPagesLiveState {
@@ -100,10 +143,12 @@ final class TeamsPagesLiveState {
     var combined: [String: MultiplayerCombinedView] = [:]
     /// What each server tells a member: how widely its policy lets knowledge travel.
     var me: [String: MultiplayerMe] = [:]
-    /// For a server the person administers: its policy, and its members and devices.
+    /// For a server the person administers: its policy, and its members and devices. Each is its
+    /// own read with its own problem. A failed read keeps the value read before it.
     var policies: [String: MultiplayerRelayPolicy] = [:]
     var rosters: [String: MultiplayerRelayRoster] = [:]
-    var adminProblems: [String: String] = [:]
+    var policyProblems: [String: String] = [:]
+    var rosterProblems: [String: String] = [:]
     var merging: Set<String> = []
 
     // MARK: Content
@@ -130,7 +175,9 @@ final class TeamsPagesLiveState {
                 server.members = TeamsLiveMapper.members(roster)
                 server.devices = TeamsLiveMapper.devices(roster)
             }
-            server.adminProblem = adminProblems[id]
+            server.hasRoster = rosters[id] != nil
+            server.policyProblem = policyProblems[id]
+            server.rosterProblem = rosterProblems[id]
             server.requests = server.isAdmin ? model.requests.waiting[id] : nil
             return server
         }
@@ -166,10 +213,22 @@ final class TeamsPagesLiveState {
         // The lists the model keeps per server, for a window opened before the tray.
         model.share.teams.refresh()
         if let key = TeamsPlace.workspaceKey(of: place) { await readWorkspace(key, model) }
-        if place == TeamsPlace.knowledge, let key = pages.selection.knowledge { await readVersions(key, model) }
+        // Only an item a library lists has its versions read. A link that arrived first waits:
+        // when the item is listed, the page reads again.
+        if place == TeamsPlace.knowledge, let key = pages.selection.knowledge,
+           Self.readsVersions(of: key, listed: { model.share.teams.item($0, on: $1) != nil }) {
+            await readVersions(key, model)
+        }
         if place == TeamsPlace.directory, let key = pages.selection.hit { await readReputation(key, model) }
         if place == TeamsPlace.knowledge { await readMe(model) }
         if place == TeamsPlace.admin, let server = adminServer(model) { await readAdmin(server, model) }
+    }
+
+    /// Whether an open knowledge item's versions are read: only when a saved server's library
+    /// lists it. Nothing is read for an ID a link named on its own, or on a server not saved.
+    nonisolated static func readsVersions(of key: String, listed: (_ id: String, _ server: String) -> Bool) -> Bool {
+        guard let parts = TeamsKey.split(key) else { return false }
+        return listed(parts.id, parts.server)
     }
 
     /// The server the Admin page shows: the one chosen, or the first the person administers.
@@ -185,21 +244,46 @@ final class TeamsPagesLiveState {
         }
     }
 
-    /// Reads a server's policy and its members and devices. The policy form starts from the saved
-    /// policy the first time it is read; after that the draft is the person's own.
+    /// Reads everything Admin shows for a server: its policy, its members and devices, and the
+    /// requests to join. The three run side by side and each ends by itself, so one that fails or
+    /// is slow holds back neither of the others.
     func readAdmin(_ server: String, _ model: MultiplayerModel, resetsDraft: Bool = false) async {
-        let teams = model.share.teams
-        let policy = await teams.loadPolicy(on: server)
-        if let saved = policy.value {
-            if policies[server] == nil || resetsDraft { pages.drafts.policy = MultiplayerPolicyDraft(saved) }
-            policies[server] = saved
-        }
-        let roster = await teams.loadRoster(on: server)
-        if let found = roster.value { rosters[server] = found }
-        adminProblems[server] = policy.failure ?? roster.failure
         // The requests to join are the model's own list, read on the tray's cadence too. A relay
         // that won't list them leaves the band out, with no problem shown.
-        await model.requests.readWaiting(on: server)?.value
+        let requests = model.requests.readWaiting(on: server)
+        async let policy: Void = readPolicy(server, model, resetsDraft: resetsDraft)
+        async let roster: Void = readRoster(server, model)
+        _ = await (policy, roster)
+        await requests?.value
+    }
+
+    /// Reads a server's policy. The policy form starts from the saved policy the first time it is
+    /// read; after that the draft is the person's own. A failed read keeps the policy read before.
+    func readPolicy(_ server: String, _ model: MultiplayerModel, resetsDraft: Bool = false) async {
+        let policy = await model.share.teams.loadPolicy(on: server)
+        if let saved = policy.value {
+            // The draft is the form's, and the form shows one server: the one Admin is on.
+            if (policies[server] == nil || resetsDraft), adminServer(model) == server { pages.drafts.policy = MultiplayerPolicyDraft(saved) }
+            policies[server] = saved
+        }
+        policyProblems[server] = policy.failure
+    }
+
+    /// Reads a server's members and devices. A failed read keeps the lists read before.
+    func readRoster(_ server: String, _ model: MultiplayerModel) async {
+        let roster = await model.share.teams.loadRoster(on: server)
+        if let found = roster.value { rosters[server] = found }
+        rosterProblems[server] = roster.failure
+    }
+
+    /// Reads one of the window's reads again, for a page's Try again.
+    func readAgain(_ read: TeamsRead, _ model: MultiplayerModel) async {
+        switch read {
+        case .versions(let key): await readVersions(key, model)
+        case .reputation(let key): await readReputation(key, model)
+        case .policy(let server): await readPolicy(server, model)
+        case .roster(let server): await readRoster(server, model)
+        }
     }
 
     func readWorkspace(_ key: String, _ model: MultiplayerModel) async {
@@ -225,10 +309,15 @@ final class TeamsPagesLiveState {
         if case .loaded(let view) = await model.share.teams.loadCombinedView(of: parts.id, on: parts.server) { combined[key] = view }
     }
 
-    func readVersions(_ key: String, _ model: MultiplayerModel) async {
-        guard let parts = TeamsKey.split(key) else { return }
+    /// Reads an item's versions. A failed read after a good one keeps the versions already shown,
+    /// so the version being read stays on the page. Returns the read itself.
+    @discardableResult
+    func readVersions(_ key: String, _ model: MultiplayerModel) async -> MultiplayerLoad<[MultiplayerKnowledgeItem]> {
+        guard let parts = TeamsKey.split(key) else { return .failed("Commander can’t find this item any more.") }
         if versions[key]?.value == nil { versions[key] = .loading }
-        versions[key] = await model.share.teams.loadVersions(of: parts.id, on: parts.server)
+        let next = await model.share.teams.loadVersions(of: parts.id, on: parts.server)
+        if next.value != nil || versions[key]?.value == nil { versions[key] = next }
+        return next
     }
 
     func readReputation(_ key: String, _ model: MultiplayerModel) async {
@@ -336,8 +425,16 @@ final class TeamsPagesLiveState {
             if result.isDone, !result.id.isEmpty { pages.selection.knowledge = TeamsKey.make(result.id, on: server) }
             return result
         }
-        actions.installKnowledge = { draft in
-            guard let item = teams.item(draft.item, on: draft.server) else { return gone(draft.item, draft.server, "item") }
+        // The item may have changed since the confirmation was drawn. Its versions are read again
+        // first, and the version the confirmation named is the one installed.
+        actions.installKnowledge = { [self] draft in
+            let fresh = await readVersions(TeamsKey.make(draft.item, on: draft.server), model)
+            let item: MultiplayerKnowledgeItem
+            switch TeamsLiveMapper.confirmed(draft, versions: fresh, listed: teams.item(draft.item, on: draft.server),
+                                             serverName: model.server(draft.server)?.displayName ?? draft.server) {
+            case .success(let found): item = found
+            case .failure(let refusal): return .failed(id: draft.item, server: draft.server, reason: refusal.reason)
+            }
             var destination = ""
             if case .file(let path) = draft.destination { destination = path }
             return NetworkActionResult(await model.installKnowledge(item, on: draft.server, destination: destination))
@@ -351,6 +448,7 @@ final class TeamsPagesLiveState {
             await readReputation(TeamsKey.make(resource, on: server), model)
             return result
         }
+        actions.readAgain = { [self] read in await readAgain(read, model) }
 
         // Admin. The page draws the policy form and the member and device lists itself, so each
         // change is followed by a read of what it changed.
@@ -359,23 +457,26 @@ final class TeamsPagesLiveState {
             let name = model.server(server)?.displayName ?? server
             let result = NetworkActionResult(await model.savePolicy(draft, from: saved, on: server)
                 .result(id: server, server: server, message: "Policy set on \(name)."))
-            if result.isDone { await readAdmin(server, model, resetsDraft: true) }
+            if result.isDone { await readPolicy(server, model, resetsDraft: true) }
             return result
         }
+        // A change to a member or a device reads the lists it changed, and leaves the policy alone.
         actions.setSuspended = { [self] handle, server, suspended in
             let result = NetworkActionResult(await model.setSuspended(suspended, member: handle, on: server))
-            await readAdmin(server, model)
+            await readRoster(server, model)
             return result
         }
         actions.revokeDevice = { [self] device, server in
             let result = NetworkActionResult(await model.revokeDevice(device, on: server))
-            await readAdmin(server, model)
+            await readRoster(server, model)
             return result
         }
         actions.decideRequest = { [self] request, server, approve in
             let result = NetworkActionResult(await model.decideMembershipRequest(request, on: server, approve: approve))
             // An approval is a member the next time they sign in; the lists are read again either way.
-            await readAdmin(server, model)
+            let requests = model.requests.readWaiting(on: server)
+            await readRoster(server, model)
+            await requests?.value
             return result
         }
         return actions
@@ -408,8 +509,17 @@ final class TeamsPagesLiveState {
                                                     onCancel: cancel, onFinish: finish))
             case .card(let card, let key):
                 let parts = TeamsKey.split(key) ?? ("", "")
+                // The page keeps the card's waiting release, as it does for its own inspector, so
+                // the open card's Back, close and Escape answer Keep first. The open card closes
+                // with Escape itself, so the host's Close takes no Escape.
+                let waiting = TeamsConfirmation.releaseCard(card: card, workspace: key)
+                let releasing = Binding<Bool>(get: { [self] in pages.selection.confirming == waiting },
+                                              set: { [self] asked in
+                                                  if asked { pages.selection.confirming = waiting }
+                                                  else if pages.selection.confirming == waiting { pages.selection.confirming = nil }
+                                              })
                 return AnyView(MultiplayerCardHost(model: model, server: parts.server, workspace: parts.id, card: card, scrolls: false,
-                                                   onCancel: cancel, onFinish: finish))
+                                                   onCancel: cancel, onFinish: finish, releasing: releasing, closesWithEscape: false))
             case .queue(let key):
                 let parts = TeamsKey.split(key) ?? ("", "")
                 return AnyView(MultiplayerQueueHost(model: model, server: parts.server, workspace: parts.id, scrolls: false,
@@ -439,9 +549,11 @@ struct LiveTeamsPage: View {
     var body: some View {
         let actions = state.actions(model, share: share, requestAccess: { _, _ in go(NetworkPlace.directory) })
         let pages = state.pages.pages(state.content(model), place: place, through: actions, go: go, host: state.host(model, place: place))
+        // The open item's listed version: when the library lists a newer one, its versions are read again.
+        let listed = state.pages.selection.knowledge.flatMap { pages.content.item($0)?.item.version }
         TeamsPageView(place: place, pages: pages)
             // Reads again when the place or the open row changes.
-            .task(id: [place, state.pages.selection.knowledge ?? "", state.pages.selection.hit ?? "",
+            .task(id: [place, state.pages.selection.knowledge ?? "", listed.map(String.init) ?? "", state.pages.selection.hit ?? "",
                        state.pages.selection.adminServer ?? ""]) {
                 await state.read(place: place, model: model)
             }

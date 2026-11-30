@@ -406,8 +406,14 @@ func TestUpgradeKeepsEveryGrantServable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer host.Close()
-	if _, err := toolregistry.Load(state, host.Tools()...); err != nil {
+	upgraded, err := toolregistry.Load(state, host.Tools()...)
+	if err != nil {
 		t.Fatalf("service would not start after a compatible upgrade: %v", err)
+	}
+	// Verify the upgraded host actually serves the grant. This also waits for
+	// the asynchronous plugin start before the host and its test directory close.
+	if _, err := runTool(t, upgraded.Project(project), "example.hello.echo", 10*time.Second, `{"text":"upgraded"}`); err != nil {
+		t.Fatalf("grant not servable after a compatible upgrade: %v", err)
 	}
 }
 

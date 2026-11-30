@@ -317,6 +317,14 @@ struct MultiplayerRemoteWorkBand: View {
         /// The row leaves the tray for the main window.
         var opensWindow = false
         let open: () -> Void
+        /// Where the row lands in the main window, in the router's words. Nil for a row that
+        /// stays in the tray.
+        var link: MultiplayerWindowLink? = nil
+
+        var hint: String {
+            guard opensWindow else { return "Opens it" }
+            return link?.opensHint ?? "Opens it in Agent Commander and closes this panel."
+        }
     }
 
     let items: [Item]
@@ -359,7 +367,7 @@ struct MultiplayerRemoteWorkBand: View {
                         .multiplayerArriving()
                         .help(item.kind)
                         .accessibilityLabel("\(item.kind): \(item.title), \(item.detail), \(item.state)")
-                        .accessibilityHint(item.opensWindow ? "Opens it in Agent Commander and closes this panel." : "Opens it")
+                        .accessibilityHint(item.hint)
                     }
                     if items.count > Self.preview {
                         Button(showsAll ? "Show fewer" : "Show all \(items.count)") { showsAll.toggle() }
@@ -420,7 +428,9 @@ struct MultiplayerAgentRoster: View {
                             MultiplayerRowVerb(id: "control", title: "Control", isEnabled: count > 0,
                                             hint: count > 0 ? "Hand over control of \(name)" : "Share \(name) before handing over control") { onControl(agent) },
                             MultiplayerRowVerb(id: "audit", title: "Audit", opensWindow: true,
-                                            hint: "Open the audit for \(name) in Agent Commander") { onAudit(agent) },
+                                            hint: MultiplayerWindowLink(page: .audit(resource: agent.item.id), server: agent.server)
+                                                .map { "Open the audit for \(name) in \($0.crumbs.joined(separator: " › ")), in Agent Commander" }
+                                                ?? "Open the audit for \(name) in Agent Commander") { onAudit(agent) },
                         ])
                 }
             }
@@ -1023,6 +1033,8 @@ struct MultiplayerConsultPage: View {
                     MultiplayerBandHeading(title: reply.succeeded ? "Answer" : "No answer yet") {
                         Button("Open thread") { onThread(reply) }
                             .buttonStyle(MultiplayerTrayButtonStyle())
+                            .accessibilityHint(MultiplayerWindowLink(page: .thread(request: reply.request, title: reply.title),
+                                                                     server: nil)?.opensHint ?? "")
                     }
                     if reply.succeeded {
                         MultiplayerWell {

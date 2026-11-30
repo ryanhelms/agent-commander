@@ -207,8 +207,8 @@ struct ToolResult: Equatable {
     }
 }
 
-/// Where a tool call stands. This is the one mapping from a result to a status; the Console and
-/// Pretty transcripts, the focused worker and the PiP all read it through `TranscriptToolRow`.
+/// Where a tool call stands. This is the one mapping from a result to a status; every Pretty
+/// console reads it, on the wall, the focused worker, the coordinator and the PiP.
 enum ToolStatus: Equatable {
     case running, done, failed, declined, cancelled, interrupted
     /// A call with no result whose worker is waiting for the developer's reply to a request. Never
@@ -295,6 +295,10 @@ struct TranscriptEntry: Identifiable, Equatable {
     /// For a result whose call the service did not send: the tool call ID the result names, when
     /// it names one. Stored details are kept under it.
     var toolCallID: String? = nil
+    /// The legacy provider signal the service stated in `metadata.providerSignal`, with or
+    /// without an ACP reference. Nil for every other entry. Pretty draws a failed model request
+    /// and hook messages from it; see `ProviderSignalMark`.
+    var providerSignal: ProviderSignalMark? = nil
 
     /// The key the entry's stored details are kept under: the call's ID.
     var detailKey: String { toolCallID ?? id }
@@ -353,7 +357,15 @@ struct RequestPresentation: Identifiable, Equatable {
     var workerSession: NativeSession? = nil
     /// The explicit choices the service offered. When present, the reply must be the exact ID of
     /// one of them; the service rejects any other answer. Empty for a free-form request.
+    /// In the service's order, which `promptWithoutChoiceList` matches. Surfaces draw
+    /// `orderedChoices`.
     var choices: [QuestionChoice] = []
+    /// The choices in the order every request surface draws them (`QuestionChoice.presentationOrder`).
+    var orderedChoices: [QuestionChoice] { QuestionChoice.presentationOrder(choices) }
+    /// The ID of the one choice drawn as primary (`QuestionChoice.primaryID`).
+    var primaryChoiceID: String? { QuestionChoice.primaryID(choices) }
+    /// A choice also answers later requests of its kind, so the form says so once.
+    var offersAlwaysChoice: Bool { QuestionChoice.offersAlways(choices) }
     /// The asking worker's reported provider usage, as on its tile. Nil without a session.
     var workerTelemetry: ProviderTelemetry? = nil
     /// The asking worker's one tool call that is awaiting this request's approval, resolved from
@@ -769,208 +781,6 @@ extension NSColor {
     }
 }
 
-// MARK: - TerminalWell (atom, AppKit leaf)
-
-/// One opaque, selectable terminal projection. Every surface that shows a worker's output (wall tile,
-/// focused worker, coordinator console, PiP context) uses this view; density is its font size and
-/// inset. It is passive: it never resizes the pane and accepts no terminal input.
-///
-/// Coloring is lexical and works on plain captured text, which stays the supported pipeline:
-///   `14:14:03 CODEX`        speaker line, drawn as `● codex` in cyan with a dim time
-///   `$ command`             cyan
-///   `✓` / `✗` / `? `        green / red / amber result lines
-///   `▸ name …` / `▾ name …` tool row: violet tool name, a `$ command` in cyan, and a trailing
-///                           `✓ done`, `… running` or `✗ failed`
-///   `│ …`                   detail of the tool row above, behind a dim rule
-///   `` `code` ``            inline code in cyan, without the backticks
-/// Tool rows here are styled text and do not open or close. A worker with structured messages is
-/// shown by TranscriptView instead, where tool calls are real disclosure rows.
-struct TerminalWell: NSViewRepresentable {
-    /// `tail` is the dense wall projection. `transcript` is the expanded reading view with a little
-    /// more line height. Both render the same text with the same grammar.
-    enum Style { case tail, transcript }
-
-    let output: String
-    let workerID: String
-    var style: Style = .tail
-    var workerName: String = ""
-    var fontSize: CGFloat = TypeRole.wallTerminalSize
-    var inset: NSSize = NSSize(width: 11, height: 12)
-    /// Reports the laid-out height of the content, so a surface can place something directly after
-    /// a short transcript. The well itself still scrolls when it is given less room than this.
-    var onContentHeight: ((CGFloat) -> Void)? = nil
-
-    @MainActor final class Coordinator: NSObject {
-        var identity = ""
-        var previous = ""
-        var fontSize: CGFloat = 0
-        var onContentHeight: ((CGFloat) -> Void)?
-        weak var textView: NSTextView?
-        private var reported: CGFloat = -1
-
-        @objc func frameChanged(_ notification: Notification) { measure() }
-
-        func measure() {
-            guard onContentHeight != nil, let text = textView,
-                  let container = text.textContainer, let manager = text.layoutManager else { return }
-            manager.ensureLayout(for: container)
-            let height = (manager.usedRect(for: container).height + text.textContainerInset.height * 2).rounded(.up)
-            guard abs(height - reported) > 0.5 else { return }
-            reported = height
-            // Deliver after the current view update so SwiftUI state is not changed mid-layout.
-            Task { @MainActor [weak self] in self?.onContentHeight?(height) }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        guard let text = scroll.documentView as? NSTextView else { return scroll }
-        text.drawsBackground = false
-        text.isEditable = false
-        text.isSelectable = true
-        text.isRichText = false
-        text.textContainerInset = inset
-        text.textContainer?.lineFragmentPadding = 0
-        text.postsFrameChangedNotifications = true
-        context.coordinator.textView = text
-        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.frameChanged(_:)),
-                                               name: NSView.frameDidChangeNotification, object: text)
-        return scroll
-    }
-
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let text = scroll.documentView as? NSTextView else { return }
-        text.setAccessibilityLabel(workerName.isEmpty ? "Console output" : "Console output, \(workerName)")
-        let cache = context.coordinator
-        cache.onContentHeight = onContentHeight
-        let changedPane = cache.identity != workerID
-        guard changedPane || cache.previous != output || cache.fontSize != fontSize else { return }
-        defer { cache.measure() }
-        let following = changedPane || scroll.documentVisibleRect.maxY >= text.bounds.height - 6
-        let savedOrigin = scroll.contentView.bounds.origin
-        let oldSelection = text.selectedRange()
-        text.textStorage?.setAttributedString(Self.styled(output, fontSize: fontSize, style: style))
-        if !changedPane, NSMaxRange(oldSelection) <= text.string.utf16.count {
-            text.setSelectedRange(oldSelection)
-        }
-        if following {
-            text.scrollRangeToVisible(NSRange(location: text.string.utf16.count, length: 0))
-        } else {
-            scroll.contentView.scroll(to: savedOrigin)
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
-        cache.previous = output
-        cache.identity = workerID
-        cache.fontSize = fontSize
-    }
-
-    private static func styled(_ output: String, fontSize: CGFloat, style: Style) -> NSAttributedString {
-        let regular = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        let bold = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .semibold)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = (fontSize * (style == .transcript ? 1.56 : 1.5)).rounded()
-        paragraph.lineBreakMode = .byWordWrapping
-
-        let result = NSMutableAttributedString()
-        func run(_ text: String, _ hex: UInt32, bold isBold: Bool = false) {
-            guard !text.isEmpty else { return }
-            result.append(NSAttributedString(string: text, attributes: [
-                .font: isBold ? bold : regular, .foregroundColor: NSColor(hex: hex), .paragraphStyle: paragraph
-            ]))
-        }
-
-        /// Plain text with `inline code` drawn in cyan.
-        func prose(_ text: String, _ hex: UInt32) {
-            let parts = text.components(separatedBy: "`")
-            guard parts.count >= 3, parts.count % 2 == 1 else { run(text, hex); return }
-            for (index, part) in parts.enumerated() { run(part, index % 2 == 1 ? Term.Hex.cyan : hex) }
-        }
-
-        /// A result or command line, by its first mark.
-        func body(_ text: String) {
-            let trimmed = text.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("$ ") { run(text, Term.Hex.cyan) }
-            else if trimmed.hasPrefix("✓") || trimmed.hasPrefix("✔") { run(text, Term.Hex.green) }
-            else if trimmed.hasPrefix("✗") || trimmed.hasPrefix("✘") { run(text, Term.Hex.red) }
-            else if trimmed.hasPrefix("? ") { run(text, Term.Hex.amber) }
-            else { prose(text, Term.Hex.text) }
-        }
-
-        var afterToolRow = false
-        let lines = output.components(separatedBy: "\n")
-        for (index, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            let indent = String(line.prefix(while: { $0 == " " || $0 == "\t" }))
-
-            if let turn = turnLabel(trimmed) {
-                let isDeveloper = turn.speaker == "YOU"
-                run(isDeveloper ? "❯ " : "● ", isDeveloper ? Term.Hex.dim : Term.Hex.cyan)
-                run(turn.speaker.lowercased(), isDeveloper ? Term.Hex.text : Term.Hex.cyan, bold: true)
-                run("  " + turn.time, Term.Hex.dim)
-                afterToolRow = false
-            } else if trimmed.hasPrefix("▸ ") || trimmed.hasPrefix("▾ ") {
-                toolRow(trimmed, indent: indent, run: run)
-                afterToolRow = true
-            } else if trimmed.hasPrefix("│") {
-                run(indent + "│", Term.Hex.dim)
-                body(String(trimmed.dropFirst()))
-            } else if afterToolRow, indent.count >= 2, !trimmed.isEmpty {
-                // An indented line directly under a tool row is that row's detail.
-                run(line, Term.Hex.dim)
-            } else {
-                body(line)
-                afterToolRow = false
-            }
-            if index < lines.count - 1 { run("\n", Term.Hex.text) }
-        }
-        return result
-    }
-
-    /// `▸ name rest   ✓ done`: dim disclosure mark, violet tool name, the rest, then the state.
-    private static func toolRow(_ trimmed: String, indent: String,
-                                run: (_ text: String, _ hex: UInt32, _ bold: Bool) -> Void) {
-        run(indent + String(trimmed.prefix(2)), Term.Hex.dim, false)
-        var rest = String(trimmed.dropFirst(2))
-        var state: (text: String, hex: UInt32)?
-        for (mark, hex) in [("✓", Term.Hex.green), ("…", Term.Hex.amber), ("✗", Term.Hex.red)] {
-            if let range = rest.range(of: "  \(mark) ", options: .backwards) {
-                state = (String(rest[range.lowerBound...]), hex)
-                rest = String(rest[..<range.lowerBound])
-                break
-            }
-        }
-        let name = String(rest.prefix(while: { $0 != " " }))
-        let detail = String(rest.dropFirst(name.count))
-        run(name, Term.Hex.violet, true)
-        let parts = detail.components(separatedBy: "`")
-        if detail.trimmingCharacters(in: .whitespaces).hasPrefix("$ ") {
-            run(detail, Term.Hex.cyan, false)
-        } else if parts.count >= 3, parts.count % 2 == 1 {
-            // A path or name written as `inline code`.
-            for (index, part) in parts.enumerated() { run(part, index % 2 == 1 ? Term.Hex.cyan : Term.Hex.text, false) }
-        } else {
-            run(detail, Term.Hex.text, false)
-        }
-        if let state { run(state.text, state.hex, false) }
-    }
-
-    /// A line of the form "14:14:03 CODEX" is a turn label: a time and an upper-case speaker.
-    private static func turnLabel(_ line: String) -> (time: String, speaker: String)? {
-        let characters = Array(line)
-        guard characters.count > 9, characters[2] == ":", characters[5] == ":", characters[8] == " " else { return nil }
-        let time = String(characters[0..<8])
-        let speaker = String(characters[9...])
-        guard time.allSatisfy({ $0.isNumber || $0 == ":" }),
-              speaker == speaker.uppercased(), speaker.contains(where: \.isLetter) else { return nil }
-        return (time, speaker)
-    }
-}
-
 // MARK: - Mapping from the service model (feature layer)
 
 extension HostPlatform {
@@ -1049,7 +859,8 @@ extension TranscriptEntry {
                     entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: ""), origin: origin))
                 }
             } else if !text.isEmpty || calls.isEmpty {
-                entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: text), origin: origin))
+                entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: text), origin: origin,
+                                               providerSignal: ProviderSignalMark(message: message)))
             }
             for call in message.toolCalls ?? [] {
                 entries.append(TranscriptEntry(
@@ -1116,6 +927,7 @@ extension RunContent {
         // Who answers each worker's pending input, by the one rule `CockpitModel.pending` reads.
         let routes = Dictionary(workers.map { ($0.id, run.inputRoute(of: $0)) }, uniquingKeysWith: { first, _ in first })
         let records = BackgroundJobs.Records(workers: byID, requests: run.requests ?? [], integrations: live.integrations,
+                                             networkOperations: live.networkOperations,
                                              transcript: { transcript(of: $0) },
                                              questionOwner: { worker in
                                                  routes[worker.id]?.isDeveloper == false ? run.inputOwner(of: worker) : nil

@@ -66,6 +66,10 @@ struct MultiplayerWindowLink: Equatable, Sendable {
 
     /// Where a compact row lands, from the app down: "Agent Commander › Network › Hand-offs".
     var path: String { "Agent Commander › \(crumb)" }
+
+    /// The hint of a tray row whose own words name the item, not the place: "Opens Network ›
+    /// Approvals › this request in Agent Commander and closes this panel."
+    var opensHint: String { "Opens \(crumb) in Agent Commander and closes this panel." }
 }
 
 extension MultiplayerWindowLink {

@@ -166,8 +166,6 @@ struct AttentionPanelStores {
     var compactions: CompactionSummaryStore?
     var replyAttachments: ReplyAttachmentStore?
     var sessionMessages: SessionMessageStore?
-    /// Inline terminal status, shared with the main window so the PiP agrees with the wall.
-    var nativeTerminals: NativeTerminalLedger?
 }
 
 @MainActor
@@ -204,12 +202,11 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     }
 
     /// The live app's panel, fed from the cockpit model.
-    convenience init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions, consoleModes: ConsoleModeStore,
-                     nativeTerminals: NativeTerminalLedger? = nil) {
+    convenience init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions, consoleModes: ConsoleModeStore) {
         self.init(content: { CockpitContent(model: model) }, ui: ui, actions: actions,
                   stores: AttentionPanelStores(consoleModes: consoleModes, toolDetails: model.toolDetails,
                                                compactions: model.compactions, replyAttachments: model.replyAttachments,
-                                               sessionMessages: model.sessionMessages, nativeTerminals: nativeTerminals))
+                                               sessionMessages: model.sessionMessages))
     }
 
     func start() {
@@ -306,7 +303,6 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
             .environment(stores.compactions)
             .environment(stores.replyAttachments)
             .environment(stores.sessionMessages)
-            .environment(stores.nativeTerminals)
             .preferredColorScheme(.dark)
         let host = NSHostingController(rootView: AnyView(root))
         // Only the controller sizes the panel; the hosting view never resizes the window or

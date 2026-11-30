@@ -144,6 +144,7 @@ dl{margin:0}
 .need.late .left{color:var(--failure)}
 .need .outcome{margin-top:10px;min-height:var(--touch);display:flex;align-items:center;gap:8px;padding:0 12px;border:1px solid var(--hair);background:var(--well);border-radius:2px}
 .need .fail{margin-top:8px;font-size:13px;color:var(--failure)}
+.need .outcome .time{margin-left:auto}
 
 /* Trace */
 .trace{font:12.5px/1.45 var(--mono)}
@@ -317,12 +318,51 @@ function api(path,post,body){
 var S={servers:null,approvals:null,activity:null,handoffs:null,watchable:null,err:{},first:true,read:null,names:{}};
 var view='home',timer=null,slow=0,busy=false;
 
-/* Views */
-function show(v){
+/* Views. A new view opens at the top; the list is the one view that is returned to, so it keeps its place. */
+function show(v,keep){
   view=v;['home','watch','unpaired'].forEach(function(id){$(id).hidden=id!==v});
-  $('foot').hidden=v!=='home';window.scrollTo(0,0);
+  $('foot').hidden=v!=='home';if(!keep)window.scrollTo(0,0);
 }
-function unpaired(){stopWatch();clearTimeout(timer);show('unpaired');$('u-title').focus()}
+function unpaired(){stopWatch();clearTimeout(timer);place=null;show('unpaired');$('u-title').focus()}
+
+/* The place in the list. Leaving for a watch view records the scroll offset and the row that was pressed;
+   Back puts that row where it was and gives it focus. It is held in memory only, so a reload, a new
+   session or a watch link opened directly has no place to return to and the list opens at the top. */
+var place=null,from=null;
+if('scrollRestoration' in history)history.scrollRestoration='manual';
+function byKey(k){
+  var all=$('home').querySelectorAll('[data-key]'),i;
+  for(i=0;i<all.length;i++)if(all[i].getAttribute('data-key')===k)return all[i];
+  return null;
+}
+function leaveFor(key,hash){from=key;location.hash=hash}
+function keepPlace(){
+  var el=from&&byKey(from);
+  place={y:window.scrollY,key:from,top:el?el.getBoundingClientRect().top:null};from=null;
+}
+function returnToPlace(p){
+  window.scrollTo(0,p.y);
+  var el=p.key&&byKey(p.key);if(!el)return;
+  if(p.top!=null)window.scrollBy(0,el.getBoundingClientRect().top-p.top);
+  el.focus({preventScroll:true});
+}
+/* A redraw must not move what the person is reading: rows that arrive, leave or change height above the
+   viewport would shift it, and not every phone browser anchors the scroll itself. The first row or band
+   whose top edge is on screen stays where it is; at the very top nothing is held, so arrivals show. */
+function hold(fn){
+  if(view!=='home'||window.scrollY<=0)return fn();
+  var on=[],above=[],H=window.innerHeight,i,t,c;
+  ['.need','.band'].forEach(function(sel){
+    var all=$('home').querySelectorAll(sel);
+    for(i=0;i<all.length;i++){t=all[i].getBoundingClientRect().top;(t>=0&&t<H?on:above).push({el:all[i],top:t})}
+  });
+  on.sort(function(a,b){return a.top-b.top});
+  above=above.filter(function(a){return a.top<0}).sort(function(a,b){return b.top-a.top});
+  c=on.concat(above);fn();
+  for(i=0;i<c.length;i++)if(c[i].el.isConnected){
+    t=c[i].el.getBoundingClientRect().top-c[i].top;if(t)window.scrollBy(0,t);return;
+  }
+}
 
 /* Readouts */
 var lastFig={};
@@ -368,11 +408,24 @@ function decide(a,el,verb){
   pressed.textContent=verb==='approve'?'Approving…':'Denying…';
   el.dataset.held='1';
   api('/api/approvals/'+encodeURIComponent(a.server)+'/'+encodeURIComponent(ap.id)+'/'+verb,true).then(function(){
-    var word=verb==='approve'?'Approved':'Denied';
-    el.querySelector('.verbs').replaceWith(h('div',{class:'outcome'},verb==='approve'?stateLabel('on',word,'working'):stateLabel('error',word,'failure')));
-    el.querySelector('.drain').remove();el.querySelector('.left').textContent='';
+    /* The answered row keeps its place with its outcome until Refresh is pressed, so the list under the
+       thumb doesn't move and the answer can be read back. It no longer counts as waiting. */
+    var word=verb==='approve'?'Approved':'Denied',key=needKey(a),active=document.activeElement;
+    var mine=!(active&&/^button$/i.test(active.tagName)&&!el.contains(active));
+    hold(function(){
+      el.querySelector('.verbs').replaceWith(h('div',{class:'outcome'},
+        verb==='approve'?stateLabel('on',word,'working'):stateLabel('error',word,'failure'),h('span',{class:'time',text:clock(new Date())})));
+      el.querySelector('.drain').remove();el.querySelector('.left').textContent='';
+      el.querySelector('.lamp').className='lamp off';
+      el.classList.remove('late');el.dataset.answered=word;
+      if(S.approvals)S.approvals=S.approvals.filter(function(x){return !x||!x.approval||needKey(x)!==key});
+      render();
+    });
+    /* The pressed button is gone: focus stays on the row, where the outcome now is, unless the person
+       has already moved on to another button. */
+    if(mine){el.setAttribute('tabindex','-1');el.focus({preventScroll:true})}
     $('announce').textContent=word+': '+needTitle(ap)+'.';
-    setTimeout(function(){el.classList.add('leave');setTimeout(function(){delete needEls[needKey(a)];el.remove();refresh()},200)},1100);
+    refresh();
   },function(e){
     if(e.unpaired)return unpaired();
     delete el.dataset.held;btns.forEach(function(b){b.disabled=false});pressed.textContent=was;
@@ -422,17 +475,21 @@ function renderNeeds(){
     if(!needEls[k]){var el=needRow(a);if(!S.first){el.classList.add('arrive');fresh.push(needTitle(a.approval))}needEls[k]=el;host.prepend(el)}
   });
   for(k in needEls)if(!seen[k]&&!needEls[k].dataset.held){needEls[k].remove();delete needEls[k]}
-  var n=Object.keys(needEls).length;
+  var all=Object.keys(needEls).length,n=0;
+  for(k in needEls)if(!needEls[k].dataset.answered)n++;
   c.textContent=n;c.className='count'+(n?' hot':'');
-  if(!n)host.append(h('li',{class:'note'},lamp('on'),h('span',{text:'Nothing is waiting for you.'})));
+  if(!n)host.append(h('li',{class:'note'},lamp('on'),h('span',{text:all?'Nothing else is waiting for you.':'Nothing is waiting for you.'})));
   if(fresh.length)$('announce').textContent=(fresh.length===1?'New approval: ':fresh.length+' new approvals: ')+fresh.join(', ')+'.';
   countdowns();
 }
 
 /* Regions that redraw only when their data changes */
 var sigs={};
-function region(id,sig,build){if(sigs[id]===sig)return;var anim=sigs[id]!==undefined&&!S.first;sigs[id]=sig;var host=$(id);host.textContent='';
-  var n=build();if(anim)n.classList.add('arrive');host.append(n)}
+function region(id,sig,build){if(sigs[id]===sig)return;var anim=sigs[id]!==undefined&&!S.first;sigs[id]=sig;var host=$(id);
+  /* A redraw replaces the rows: the control that had focus gets it back by its key. */
+  var a=document.activeElement,key=a&&host.contains(a)&&a.getAttribute('data-key');host.textContent='';
+  var n=build();if(anim)n.classList.add('arrive');host.append(n);
+  if(key&&(a=byKey(key)))a.focus({preventScroll:true})}
 function handState(s){
   s=s||'unknown';
   if(/^(completed|complete|done)$/.test(s))return stateLabel('on',s,'working');
@@ -458,7 +515,8 @@ function renderHand(){
             x.resource?h('span',{class:'chip'},h('span',{text:x.resource})):null,
             h('span',{class:'time',text:when(x.updatedAt||x.at)})),
           x.resource?h('div',{class:'verbs one'},h('button',{class:'btn',type:'button',text:'Watch','aria-label':'Watch '+x.resource,
-            onclick:function(){location.hash='#watch/'+encodeURIComponent(x.server)+'/'+encodeURIComponent(x.resource)}})):null));
+            'data-key':'hand/'+x.server+'/'+(x.id||x.resource),
+            onclick:function(){leaveFor(this.getAttribute('data-key'),'#watch/'+encodeURIComponent(x.server)+'/'+encodeURIComponent(x.resource))}})):null));
       li.style.setProperty('--sw',swatch(x.server));return li;
     }));
   });
@@ -486,7 +544,8 @@ function renderCan(){
             r.kind?h('span',{class:'badge',text:r.kind}):null,
             r.id&&r.id!==name?h('span',{class:'chip'},h('span',{text:r.id})):null),
           h('div',{class:'verbs one'},h('button',{class:'btn',type:'button',text:'Watch','aria-label':'Watch '+name,
-            onclick:function(){location.hash='#watch/'+encodeURIComponent(x.server)+'/'+encodeURIComponent(r.id)}}))));
+            'data-key':'can/'+x.server+'/'+r.id,
+            onclick:function(){leaveFor(this.getAttribute('data-key'),'#watch/'+encodeURIComponent(x.server)+'/'+encodeURIComponent(r.id))}}))));
       li.style.setProperty('--sw',swatch(x.server));return li;
     }));
   });
@@ -499,7 +558,7 @@ function markSeen(){
   marking=true;btn.disabled=true;btn.textContent='Marking…';fail.hidden=true;
   api('/api/activity/seen',true,{cursor:a.cursor}).then(function(){
     marking=false;if(S.activity)S.activity.unseen=0;
-    $('announce').textContent='Activity marked seen.';render();refresh();
+    $('announce').textContent='Activity marked seen.';hold(render);refresh();
   },function(e){
     marking=false;if(e.unpaired)return unpaired();
     fail.textContent=join("Couldn't mark activity seen",e.message);fail.hidden=false;renderAct();
@@ -554,6 +613,13 @@ function renderLink(offline){
   if(offline)$('alert-text').textContent="Can't reach your Mac: check that this phone is on the tailnet and Remote is on in the tray.";
 }
 function render(){renderStrip();renderNeeds();renderHand();renderCan();renderAct();renderSrv()}
+/* A pressed Refresh also clears the answered rows; the 5 s read leaves them be. */
+function clearAnswered(){
+  hold(function(){
+    for(var k in needEls)if(needEls[k].dataset.answered){needEls[k].remove();delete needEls[k]}
+    renderNeeds();
+  });
+}
 
 /* Polling: overview and activity every 5 s; hand-offs and the watch list every 15 s (each costs the Mac a relay read). */
 function takeOverview(d){S.err.overview=null;S.servers=d.servers||[];S.approvals=d.approvals||[];
@@ -574,7 +640,7 @@ function refresh(force){
     busy=false;$('refresh').classList.remove('turn');
     if(gone)return unpaired();
     if(!offline)S.read=new Date();
-    render();renderLink(offline);if(!offline)S.first=false;
+    hold(function(){render();renderLink(offline)});if(!offline)S.first=false;
     if(!document.hidden&&view==='home')timer=setTimeout(refresh,5000);
   });
 }
@@ -651,6 +717,7 @@ function poll(w){
 }
 function openWatch(server,resource){
   stopWatch();clearTimeout(timer);
+  if(view==='home')keepPlace();
   var w=W={server:server,resource:resource,cursor:'',lines:0,state:'',read:null,open:true,halted:false,misses:0};
   watchHead(w);
   $('w-trace').textContent='';['ro-w-state','ro-w-lines','ro-w-read'].forEach(function(id){delete lastFig[id]});
@@ -667,10 +734,12 @@ function route(){
   if(view==='unpaired')return;
   var m=/^#watch\/([^/]+)\/(.+)$/.exec(location.hash),server,resource;
   if(m){try{server=decodeURIComponent(m[1]);resource=decodeURIComponent(m[2])}catch(e){m=null}}
-  if(m)openWatch(server,resource);else{stopWatch();show('home');refresh()}
+  if(m)return openWatch(server,resource);
+  var back=view==='watch'?place:null;place=null;from=null;
+  stopWatch();show('home',back);if(back)returnToPlace(back);refresh();
 }
 
-$('refresh').addEventListener('click',function(){refresh(true)});
+$('refresh').addEventListener('click',function(){clearAnswered();refresh(true)});
 $('seen').addEventListener('click',markSeen);
 $('back').addEventListener('click',function(){location.hash=''});
 $('recheck').addEventListener('click',function(){view='home';route()});

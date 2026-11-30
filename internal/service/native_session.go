@@ -198,6 +198,7 @@ func (s *service) serveNativeHistoryPage(w http.ResponseWriter, req *http.Reques
 type QuestionChoice struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	Kind  string `json:"kind,omitempty"`
 }
 
 func validateChoices(choices []QuestionChoice) error {

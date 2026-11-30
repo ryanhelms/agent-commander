@@ -1,7 +1,7 @@
 package provider
 
 // Runner side of the tool details the local app reads; see
-// service/tool_details.go. Nothing here changes a console event.
+// service/tool_details.go.
 
 import (
 	"encoding/json"
@@ -103,6 +103,7 @@ func wireToolDetail(body []byte) *service.ToolDetail {
 	var update struct {
 		SessionUpdate, ToolCallID, Title, Kind  string
 		RawInput, RawOutput, Content, Locations json.RawMessage
+		Name                                    json.RawMessage
 	}
 	if json.Unmarshal(body, &update) != nil || update.ToolCallID == "" ||
 		(update.SessionUpdate != "tool_call" && update.SessionUpdate != "tool_call_update") {
@@ -110,6 +111,10 @@ func wireToolDetail(body []byte) *service.ToolDetail {
 	}
 	d := &service.ToolDetail{Kind: "tool", Key: update.ToolCallID, Title: update.Title, ToolKind: update.Kind,
 		Input: jsonValue(update.RawInput), Result: jsonValue(update.RawOutput)}
+	var name string
+	if json.Unmarshal(update.Name, &name) == nil {
+		d.Name = acpNativeFormToolName(name, update.Kind)
+	}
 	if content := jsonValue(update.Content); content != "[]" {
 		d.Content = content
 	}
@@ -121,6 +126,29 @@ func wireToolDetail(body []byte) *service.ToolDetail {
 		}
 	}
 	return d
+}
+
+// Only native forms depend on an identity distinct from the provider's title.
+// Preserve the existing title for every other tool.
+func acpNativeFormToolName(name, kind string) string {
+	switch name {
+	case "ExitPlanMode":
+		if kind == "switch_mode" {
+			return name
+		}
+	case "AskUserQuestion", "request_user_input":
+		return name
+	}
+	return ""
+}
+
+func projectACPToolName(event *service.ConsoleEvent, detail *service.ToolDetail) {
+	if detail != nil && detail.Name != "" && event.ToolID != "" && event.ToolID == detail.Key {
+		event.Name = detail.Name
+		if event.Kind == "tool_update" {
+			event.Kind = "tool_call"
+		}
+	}
 }
 
 // merge adds the provider's values to the timing started for the same event.

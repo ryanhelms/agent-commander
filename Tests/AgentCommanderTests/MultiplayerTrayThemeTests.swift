@@ -21,7 +21,7 @@ import Testing
 
 @MainActor @Suite struct MultiplayerTrayThemeTests {
     @Test func aColourTokenIsTheRoleOfTheThemeItIsDrawnIn() {
-        for theme in [Theme.console, Theme.blackGlass] {
+        for theme in [Theme.console, Theme.blackGlass, Theme.quietTray] {
             #expect(resolved(MultiplayerTheme.hair, in: theme) == resolved(theme.color.hair))
             #expect(resolved(MultiplayerTheme.focus, in: theme) == resolved(theme.color.focus))
             #expect(resolved(MultiplayerTheme.fieldFill, in: theme) == resolved(theme.surface.fieldFill))
@@ -67,8 +67,82 @@ import Testing
         #expect(MultiplayerTheme.groupTitle.font(in: .blackGlass) == Theme.blackGlass.wall.groupTitleType.font)
     }
 
+    // MARK: Quiet, rollout step 6: the type change only
+
+    /// The tray keeps the console theme for Console and Black glass, as it always has.
+    @Test func consoleAndBlackGlassDrawTheTrayInConsoleExactly() {
+        #expect(Theme.tray(for: .console) == .console)
+        #expect(Theme.tray(for: .blackGlass) == .console)
+        #expect(Theme.tray(for: .quiet) == .quietTray)
+    }
+
+    /// With Quiet chosen, every part of the tray's theme but type is console's.
+    @Test func quietChangesOnlyTheTraysType() {
+        let tray = Theme.quietTray, console = Theme.console, quiet = Theme.quiet
+        #expect(tray.type == quiet.type)
+        #expect(tray.pageType.control == quiet.pageType.control)
+        // Grid, colours, shapes, lamps, switches and motion: console's.
+        #expect(tray.id == console.id && tray.name == console.name)
+        #expect(tray.color == console.color && tray.contrast == console.contrast && tray.material == console.material)
+        #expect(tray.surface == console.surface && tray.style == console.style)
+        #expect(tray.radius == console.radius && tray.line == console.line && tray.space == console.space)
+        #expect(tray.shell == console.shell && tray.wall == console.wall && tray.motion == console.motion)
+        #expect(tray.pageType.pageTitle == console.pageType.pageTitle && tray.pageType.meta == console.pageType.meta)
+        #expect(tray.pageType.detailTitle == console.pageType.detailTitle
+            && tray.pageType.sectionTitle == console.pageType.sectionTitle
+            && tray.pageType.groupTitle == console.pageType.groupTitle)
+        // Swapping type back gives console exactly, so nothing else can have moved.
+        let back = Theme(id: tray.id, name: tray.name, color: tray.color, contrast: tray.contrast, material: tray.material,
+                         surface: tray.surface, style: tray.style, radius: tray.radius, line: tray.line,
+                         type: console.type, pageType: console.pageType, space: tray.space, shell: tray.shell,
+                         wall: tray.wall, motion: tray.motion)
+        #expect(back == console)
+        // The type does differ: words in the system face, values in mono 12.
+        #expect(tray.type != console.type)
+        #expect(MultiplayerTheme.label.font(in: tray) == ThemeFont(face: .system, size: 12, weight: .medium).font)
+        #expect(MultiplayerTheme.mono.font(in: tray) == ThemeFont(face: .mono, size: 12).font)
+        #expect(MultiplayerTheme.label.font(in: tray) != MultiplayerTheme.label.font(in: .console))
+        #expect(tray.trayButtonType(large: false, primary: false) == ThemeFont(face: .system, size: 12, weight: .medium).font)
+        #expect(tray.trayButtonType(large: true, primary: true) == ThemeFont(face: .system, size: 13, weight: .semibold).font)
+        // Heights the type sits in are console's.
+        #expect(tray.space.controlHeight == 24 && tray.space.chipHeightMin == 16 && tray.space.tabHeight == 34)
+    }
+
+    /// Quiet's type has no tracking and no capitals, so the tray's labels read in sentence case.
+    @Test func quietTrayTypeIsSentenceCase() {
+        let type = Theme.quietTray.type
+        for role in [type.title, type.name, type.body, type.sub, type.heading, type.state, type.data, type.mono,
+                     type.label, type.fingerprint, type.figure] {
+            #expect(!role.uppercase && role.tracking == 0)
+        }
+    }
+
+    // MARK: Triage rows name the window page through the router's own words
+
+    @Test func anApprovalRowsHintNamesWhereItsRequestLands() throws {
+        let link = try #require(MultiplayerWindowLink(page: .approval("ap-1"), server: "s-home"))
+        let request = try #require(CommanderOpenRequest(page: .approval("ap-1"), server: "s-home"))
+        #expect(link.request == request)
+        #expect(link.crumbs == request.landingCrumbs)
+        let crumb = (request.landingCrumbs + ["this request"]).joined(separator: " › ")
+        #expect(link.opensHint == "Opens \(crumb) in Agent Commander and closes this panel.")
+    }
+
+    @Test func aRemoteWorkRowsHintNamesWhereItLands() throws {
+        for page in [MultiplayerSharePage.handoffDetail(request: "rq-1"), .review(request: "rq-2"), .compare(request: "rq-3")] {
+            #expect(!page.staysInTray)
+            let link = try #require(MultiplayerWindowLink(page: page, server: "s-home"))
+            #expect(link.crumbs == CommanderOpenRequest(page: page, server: "s-home")?.landingCrumbs)
+            let item = MultiplayerRemoteWorkBand.Item(id: "w", title: "t", detail: "d", color: .pink, state: "s", tone: .working,
+                                                      opensWindow: true, open: {}, link: link)
+            #expect(item.hint == link.opensHint)
+        }
+        let stays = MultiplayerRemoteWorkBand.Item(id: "w", title: "t", detail: "d", color: .pink, state: "s", tone: .working, open: {})
+        #expect(stays.hint == "Opens it")
+    }
+
     @Test func theSwitchIsTheThemesOwnFormAndStillSaysItsLabel() async throws {
-        for theme in [Theme.console, Theme.blackGlass] {
+        for theme in [Theme.console, Theme.blackGlass, Theme.quietTray] {
             let toggle = Toggle("Remote access", isOn: .constant(true)).toggleStyle(MultiplayerSwitchStyle())
                 .environment(\.theme, theme)
             let nodes = try await MultiplayerAX.nodes(of: toggle)
