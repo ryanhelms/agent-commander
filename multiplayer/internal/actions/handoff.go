@@ -40,13 +40,15 @@ func renderContext(items []ContextItem) string {
 }
 
 type commanderRun struct {
-	ID      string `json:"id"`
-	Path    string `json:"path"`
-	Client  string `json:"client"`
-	Title   string `json:"title"`
-	Branch  string `json:"branch"`
-	Status  string `json:"status"`
-	Workers []struct {
+	ID                   string `json:"id"`
+	Path                 string `json:"path"`
+	Client               string `json:"client"`
+	Title                string `json:"title"`
+	Branch               string `json:"branch"`
+	Status               string `json:"status"`
+	Coordinator          string `json:"coordinator_id"`
+	WorkspaceDestination string `json:"workspace_handoff_destination,omitempty"`
+	Workers              []struct {
 		ID     string `json:"id"`
 		Name   string `json:"name"`
 		State  string `json:"state"`

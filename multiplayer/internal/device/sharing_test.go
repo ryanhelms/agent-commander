@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -309,5 +310,71 @@ func TestTrayGroupGrantsFollowMembership(t *testing.T) {
 	child.Action = "agent.handoff"
 	if a.needsApproval(child) {
 		t.Fatal("automatic group grant unexpectedly required approval")
+	}
+}
+
+func TestTrayReanchorsOneWorkspaceOfferWithoutReplacingGrants(t *testing.T) {
+	checkout, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"remote", "add", "origin", "https://github.com/studio/fixture.git"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = checkout
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+	socket := filepath.Join("/tmp", "ac-reanchor-"+newID()[:10]+".sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commander := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		id := filepath.Base(req.URL.Path)
+		if req.Method != http.MethodGet || filepath.Dir(req.URL.Path) != "/v1/runs" || (id != "old" && id != "new") {
+			http.NotFound(w, req)
+			return
+		}
+		state := "running"
+		if id == "old" {
+			state = "completed"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"id": id, "path": checkout, "client": "codex", "status": state, "coordinator_id": "coordinator",
+		})
+	})}
+	go commander.Serve(ln)
+	t.Cleanup(func() { commander.Close() })
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /v1/resources/inbox", func(w http.ResponseWriter, req *http.Request) {
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if string(body["workspace"]) != `"workspace"` || body["target"] != nil || body["workspaceAnchors"] != nil {
+			t.Errorf("rebind changed the workspace or exposed local anchors: %s", body)
+		}
+	})
+	relay := httptest.NewServer(mux)
+	t.Cleanup(relay.Close)
+	session := identity.Session{User: "alice", Device: "mac", ExpiresAt: time.Now().UTC().Add(time.Hour)}
+	old := actions.Resource{ID: "inbox", Kind: "agent", Name: "Inbox", Workspace: "workspace", Target: "old"}
+	grant := actions.Grant{Resource: "inbox", Peer: "bob", Action: "agent.handoff", ExpiresAt: session.ExpiresAt}
+	a := &Agent{
+		cfg:  Config{Dir: t.TempDir(), Relay: relay.URL, CommanderSocket: socket},
+		http: relay.Client(), creds: credentials{Session: session},
+		policy: localPolicy{Resources: []actions.Resource{old}, Grants: []actions.Grant{grant}},
+	}
+	if _, why := call(t, a.Handler(), "resource-update", input{ID: "inbox", Target: "new"}); why != "" {
+		t.Fatalf("owner rebind failed: %s", why)
+	}
+	if err := a.loadPolicy(session.User); err != nil {
+		t.Fatal(err)
+	}
+	want := old
+	want.Target, want.WorkspaceAnchors = "new", "old"
+	if !slices.Equal(a.policy.Resources, []actions.Resource{want}) || !slices.Equal(a.policy.Grants, []actions.Grant{grant}) {
+		t.Fatalf("rebind did not persist one offer with its original grant: %#v", a.policy)
 	}
 }
