@@ -314,7 +314,7 @@ Codex, through Computer Use. Verdicts as Codex wrote them. 1.11 and 2.6 stay ope
 | Check | Verdict | Not checked or open |
 |---|---|---|
 | 1.11 | PASS: equal size and mode shortcuts, common sidebar places and built-in toolbar; NOT CHECKED in full: page and approved-capture parity, menu-bar comparison | Only the app menu of the develop build was read: its accessibility tree lists "Quit and Keep Windows" after a plain click; on-screen visibility is unverified. The `a92679f` FAIL below is still open. |
-| 2.6 | **FAIL (native Terminal unavailable)** | Terminal did not attach in either build: "the original dedicated tmux terminal is unavailable". The cause is not established. Also not checked: the full theme, layout and accessibility-setting matrix, pixel parity, and the menu-bar tray. |
+| 2.6 | **FAIL: transcript parity**; PASS on recheck (`37423cd` against `aae4780`): Terminal attach and Terminal under Harbor | Pretty lists each plan step and status, Console and Terminal show only the count, the same in both builds. The earlier attach failure is fixed by #368 on `develop`. Still not checked: the full theme, layout and accessibility-setting matrix, pixel parity, and the menu-bar tray. |
 | 3.9 | PASS | |
 | 6.3 | PASS for local Browse and read-only Updates | Publisher-key wording; release staging, consent, update and rollback. |
 | 6.4, 6.5 | PASS: review before approval, drawer and PiP before approval, Allow, Refuse | The drawer and PiP show the call as text, not as the call card. |
