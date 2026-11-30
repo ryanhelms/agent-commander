@@ -58,6 +58,9 @@ final class CockpitModel {
     let contributions: ContributionMirror
     /// The feed of the one third-party plugin page that shows (PluginPlacePage.swift).
     let pluginPages: PluginPageFeeds
+    /// What the contributed surfaces share: the data sources a figure on screen follows, a press
+    /// sent to a plugin, and a link that waits for the person (ShellContributedPoints.swift).
+    let contributionHost: ContributionHost
     /// What a third-party web panel reads its files and sends its commands with (WebPanelHost.swift).
     let pluginPanels: WebPanelService
     /// What the MQTT Bridge daemon carries, followed only while its panel shows (MQTTBridge.swift).
@@ -118,6 +121,10 @@ final class CockpitModel {
             browse: .live(), adopt: { [plugins] list in plugins.apply(list) })
         contributions = ContributionMirror(cache: .live(), connect: { reader.watchContributions() })
         pluginPages = PluginPageFeeds(api: { reader.pluginPageAPI(plugin: $0, page: $1) })
+        contributionHost = ContributionHost(api: ContributionHost.API(
+            read: { try await reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).read() },
+            events: { reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).events() },
+            command: { try await reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).command($1, $2) }))
         // A panel reaches only the hosts its plugin declared and the person consented to.
         pluginPanels = reader.webPanelService { [plugins] id in
             plugins.plugin(id)?.consented.filter { $0.kind == "network" }.map(\.value) ?? []
@@ -132,6 +139,14 @@ final class CockpitModel {
         // stores it before it answers, so one read now holds it.
         elicitations.formReplied = { [toolDetails] workerID, _ in
             Task { await toolDetails.refresh(worker: workerID, afterInFlight: true) }
+        }
+        // A surface whose text reaches an agent offers only the plugins with a tool granted, and
+        // in use, in the project of the run that shows.
+        contributionHost.granted = { [unowned self] in
+            guard let path = runs.first(where: { $0.id == selectedID })?.path, !path.isEmpty else { return [] }
+            return Set(plugins.plugins.filter { plugin in
+                !plugin.isDisabled && plugin.tools.contains { $0.grants.contains { $0.project == path && $0.active } }
+            }.map(\.id))
         }
         hosts.serviceChanged = { [weak self] in self?.serviceChanged() }
         hosts.serviceInterrupted = { [weak self] in self?.serviceInterrupted(host: $0) }

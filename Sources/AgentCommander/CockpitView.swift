@@ -884,6 +884,8 @@ struct CockpitScreen: View {
         } toolbarTrailing: {
             HStack(spacing: Space.m) {
                 ConnectionIndicator(connection: content.connection, host: shell.hosts?.serviceName)
+                // What plugins add to the toolbar, before the window's own readouts.
+                ContributedToolbarReadouts()
                 shellReadouts(shell, showsPresence: !sidebarHoldsProfile(navigation))
             }
         } canvas: {
@@ -1673,18 +1675,16 @@ struct CockpitScreen: View {
         if let shell {
             let wall = shell.wall
             Group {
-                if !wall.remoteWorkers.isEmpty || !wall.work.isEmpty {
-                    WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now,
-                                   zoom: { worker in
-                                       ui.zoomedWorkerID = nil
-                                       ui.zoomedRemoteWorkerID = worker.id
-                                   },
-                                   openHandoffs: { show(place: NetworkPlace.handoffs) },
-                                   openWork: { item in openWork(item.kind, request: item.request, on: item.server) },
-                                   focus: $remoteFocus)
-                        .padding(.top, Metric.wallRowGap)
-                        .transition(.opacity)
-                }
+                // The band draws nothing, and takes no room, when it has nothing to show.
+                WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now,
+                               zoom: { worker in
+                                   ui.zoomedWorkerID = nil
+                                   ui.zoomedRemoteWorkerID = worker.id
+                               },
+                               openHandoffs: { show(place: NetworkPlace.handoffs) },
+                               openWork: { item in openWork(item.kind, request: item.request, on: item.server) },
+                               focus: $remoteFocus)
+                    .transition(.opacity)
             }
             .animation(theme.motion.animation(theme.motion.standard), value: wall.remoteWorkers.isEmpty && wall.work.isEmpty)
             .onAppear { shell.wallActions.appeared() }
@@ -2681,6 +2681,19 @@ struct CockpitView: View {
             // The window is one more viewer of the network model: it polls while the window shows.
             .onAppear { network.open() }
             .onDisappear { network.close() }
+            // A plugin's link says what it would open and waits here. Only Open opens it.
+            .sheet(item: Binding(get: { model.contributionHost.pendingLink },
+                                 set: { model.contributionHost.pendingLink = $0 })) { link in
+                let registry = model.contributions.registry
+                let handler = registry.thirdPartyIsOffline ? nil : link.handler(in: registry)
+                ContributedLinkSheet(link: link, handler: handler,
+                                     placeTitle: handler.flatMap { registry.thirdPartyPlaceTitle($0.place) },
+                                     open: {
+                                         model.contributionHost.pendingLink = nil
+                                         if let handler { Task { await model.contributionHost.open(handler, item: link.item) } }
+                                     },
+                                     close: { model.contributionHost.pendingLink = nil })
+            }
             // The tray's "Open in Agent Commander" arrives here (CommanderWindowRouter.swift). A
             // request sent while the window was closed is handed over as it reopens.
             .onAppear {
@@ -2691,6 +2704,9 @@ struct CockpitView: View {
                 }, follow: { link in
                     // An agentcommander://run/… or …/project/… link, also one that waited for a cold launch.
                     Self.follow(link, in: ui, model: model)
+                }, ask: { link in
+                    // An agentcommander://plugin/… link waits in a sheet for the person's answer.
+                    model.contributionHost.pendingLink = link
                 })
             }
             .onDisappear {
@@ -2716,9 +2732,10 @@ struct CockpitView: View {
             .onChange(of: model.contributions.registry.thirdPartyPlaces) { old, new in
                 if let next = PluginPlace.afterWithdrawal(of: ui.shellPlace, from: old, to: new) { ui.shellPlace = next }
             }
-            // The plugin list has no stream: it is read when the window opens and when the app
-            // comes forward, because `agentctl plugin` changes it from outside.
-            .task(id: model.serviceGeneration) {
+            // The plugin list has no stream: it is read when the window opens, when the app comes
+            // forward, and when the registry's stream shows another set of plugins, because
+            // `agentctl plugin` changes it from outside.
+            .task(id: ContributorListRead(generation: model.serviceGeneration, contributors: model.contributions.contributors)) {
                 await model.plugins.follow()
                 await model.pluginReleases.read()
             }

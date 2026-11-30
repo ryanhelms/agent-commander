@@ -259,6 +259,9 @@ struct ShellLoadNote: View {
 
 /// One place as a row: its mark, its title and its count. Choosing it emits the place's ID.
 struct ShellPlaceRow: View {
+    /// The contribution registry and its host, for the actions a plugin offers on its own place.
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+    @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
     @Environment(\.theme) private var theme
     @Environment(\.navigationLayout) private var layout
     let item: CommanderNavigation.Item
@@ -304,6 +307,8 @@ struct ShellPlaceRow: View {
         .accessibilityIdentifier("shell-place-\(item.place.id)")
         .contextMenu {
             if item.place.canShare, let share { Button("Share…") { share(item.place.id) } }
+            // What a plugin offers on its own place. A press sends it that place's ID only.
+            ContributedActionItems(subject: .place(item.place.id), registry: contributions?.registry, host: contributionHost)
         }
     }
 }

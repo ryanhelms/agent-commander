@@ -40,6 +40,9 @@ struct AgentCommander: App {
             .environment(model.replyAttachments)
             .environment(model.sessionMessages)
             .environment(nativeTerminals)
+            // The registry and what its contributed surfaces share, for the views that draw them.
+            .environment(model.contributions)
+            .environment(model.contributionHost)
             .appTheme(model.contributions)
             .frame(minWidth: 800, minHeight: 540)
             .preferredColorScheme(.dark)

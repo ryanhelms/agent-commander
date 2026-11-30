@@ -675,7 +675,6 @@ struct ShellWallPage: View {
                                        zoom: { _ in go(NetworkPlace.handoffs) },
                                        openHandoffs: { go(NetworkPlace.handoffs) },
                                        openWork: { item in go(WallLiveWork.place(for: item.kind)) })
-                            .padding(.top, live.remoteWorkers.isEmpty && live.work.isEmpty ? 0 : Metric.wallRowGap)
                     }
                 }
             } floating: {

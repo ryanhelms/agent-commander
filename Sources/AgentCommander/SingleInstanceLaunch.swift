@@ -173,6 +173,7 @@ final class SingleInstanceAppDelegate: NSObject, NSApplicationDelegate {
     ///               with that request in its review
     ///   run         `agentcommander://run/<id>`: the cockpit shows that run's wall
     ///   project     `agentcommander://project/<id>`: the cockpit shows that project
+    ///   plugin      a third-party plugin's link: the window says what it would open and waits
     ///   join        an invite: the network tray opens on its add-server page, filled in from the link
     /// A needs-you, run or project link only navigates. Each goes through the window router, so
     /// one that arrives at a cold launch waits for the cockpit; the window looks a run or a
@@ -181,6 +182,10 @@ final class SingleInstanceAppDelegate: NSObject, NSApplicationDelegate {
     /// network panel. A link with any other host opens nothing.
     func application(_ application: NSApplication, open urls: [URL]) {
         CommanderWindowRouter.shared.open(links: urls)
+        // A plugin's link opens nothing here: the window asks the person first.
+        if let link = urls.lazy.compactMap(ContributedLink.init(url:)).first {
+            CommanderWindowRouter.shared.open(link)
+        }
         let links = CommanderExternalLink.first(in: urls)
         if let request = links.needsYou {
             CommanderWindowRouter.shared.open(CommanderOpenRequest(needsYou: request))

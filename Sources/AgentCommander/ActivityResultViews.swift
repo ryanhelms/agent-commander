@@ -54,6 +54,9 @@ struct ActivityResultSource: Equatable {
     var images: ResultImages? = nil
     /// The typed diff blocks of the stored record's tool content (`ResultChanges.swift`).
     var changes: ResultChanges? = nil
+    /// The plugin tool a `commander_call_tool` call named in its `id`. Nil for any other call. A
+    /// plugin's declared shape is looked up by it (`ResultRenderers.swift`).
+    var extensionTool: String? = nil
 
     /// One call of a line. `record` is the stored full record, once it has been read; `summary`
     /// is the same record without its large values. `hidesSecrets` is the transcript setting as
@@ -82,6 +85,7 @@ struct ActivityResultSource: Equatable {
             if let call = CommanderCall(entry: entry) {
                 tried = call.tool.label
                 triedHidden = tried
+                if call.tool == .callTool { extensionTool = call.argument("id") }
                 liveState = call.facts?.liveOperationStatus ?? call.facts?.liveRequestStatus
             } else {
                 // What was tried, in plain words: the tool's label and its subject.
@@ -715,6 +719,8 @@ struct ResultRecordTable: View {
     var hidesSecrets = false
     /// Columns a renderer names. Nil picks them from the records.
     var columns: [String]? = nil
+    /// Headings a renderer gives its columns in place of the key's sentence case.
+    var labels: [String: String] = [:]
     var limit = 12
     /// The strings the service shortened in `items`, as paths from the list.
     var shortened = ShortenedPaths.none
@@ -729,7 +735,7 @@ struct ResultRecordTable: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 5) {
                 GridRow {
                     ForEach(keys, id: \.self) { key in
-                        Text(verbatim: ResultField.label(key)).font(.system(size: metrics.detailSize - 1, weight: .medium))
+                        Text(verbatim: labels[key] ?? ResultField.label(key)).font(.system(size: metrics.detailSize - 1, weight: .medium))
                             .foregroundStyle(.inkSecondary).lineLimit(1)
                     }
                 }
@@ -891,11 +897,36 @@ struct ActivityResultView: View {
     /// than `hidesSecrets`: the store's answer, which hides until the saved setting is read.
     var hidesChangeText: Bool? = nil
     var copy: (String) -> Void = { _ in }
+    /// The contribution registry, for the shape a plugin declares for its own tool's result.
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
+
+    /// The declared shape of this result, when its tool's plugin declares one and the result fits.
+    static func declared(_ source: ActivityResultSource, payload: ResultPayload, failed: Bool,
+                         registry: ContributionRegistry?) -> (renderer: ResultRenderer, drawing: ResultRenderer.Drawing)? {
+        guard !failed, payload.wrapperError == nil, source.extensionTool != nil,
+              PluginToolRefusal(resultText: source.resultText) == nil,
+              let renderer = ResultRenderer.renderer(for: source.extensionTool, in: registry),
+              let drawing = renderer.drawing(of: payload.value) else { return nil }
+        return (renderer, drawing)
+    }
+
+    /// What is placed and what stays under More fields. A declared shape places its own members.
+    static func selection(_ source: ActivityResultSource, payload: ResultPayload, failed: Bool,
+                          declared: ResultRenderer?) -> ResultShape.Selection {
+        guard let declared, let members = payload.value?.members else {
+            return ResultShape.select(tool: source.name, payload: payload, resultText: source.resultText, failed: failed)
+        }
+        // A key-value shape that names no field shows every member, so none is left over.
+        if declared.shape == .keyValue, declared.fields.isEmpty { return ResultShape.Selection(shape: .generic) }
+        let placed = declared.placed
+        return ResultShape.Selection(shape: .generic, placed: placed, remaining: members.map(\.key).filter { !placed.contains($0) })
+    }
 
     var body: some View {
         let payload = ResultPayload.read(source.resultText, cut: source.resultCut)
         let failed = source.failure != nil
-        let selection = ResultShape.select(tool: source.name, payload: payload, resultText: source.resultText, failed: failed)
+        let declared = Self.declared(source, payload: payload, failed: failed, registry: contributions?.registry)
+        let selection = Self.selection(source, payload: payload, failed: failed, declared: declared?.renderer)
         // An image result is its thumbnails. A failure keeps the failure renderer.
         let images = selection.shape == .failure ? nil : source.images
         // The call's typed diff blocks come from its tool content, so they are drawn whatever the
@@ -913,6 +944,9 @@ struct ActivityResultView: View {
             }
             if let images {
                 ResultImageRow(images: images, metrics: metrics)
+            } else if let declared {
+                DeclaredResultBody(drawing: declared.drawing, renderer: declared.renderer, payload: payload, metrics: metrics,
+                                   hidesSecrets: hidesSecrets, hidesChangeText: hidesChangeText ?? hidesSecrets)
             } else if !replaced, !Self.isAbsentDiff(selection, changes: changes) {
                 typed(selection, payload: payload)
             }

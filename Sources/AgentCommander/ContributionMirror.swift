@@ -17,6 +17,8 @@ import Observation
 //   ContributionMirror     feature model: the registry in force, the one subscription with
 //                          reconnect backoff, and the cache
 //   PluginContributions.thirdParty(in:names:)   a snapshot as the registry's third-party half
+//   ContributorListRead    when the window reads the service's plugin list again: the service
+//                          changed, or the set of contributing plugins did
 //
 // The rules:
 //   1. Every frame replaces the whole third-party half. A frame is never skipped for its
@@ -138,6 +140,16 @@ extension PluginContributions {
         guard let data = try? JSONEncoder().encode(value) else { return nil }
         return try? JSONDecoder().decode(ContractNavPlace.self, from: data)
     }
+}
+
+/// When the window reads the service's plugin list again. The list has no stream of its own; the
+/// registry's stream says when the set of plugins changed, so the list is read then and never on
+/// a timer.
+struct ContributorListRead: Hashable, Sendable {
+    /// The service in use, or its restart.
+    var generation: Int
+    /// `ContributionMirror.contributors`.
+    var contributors: [String]
 }
 
 /// The last third-party snapshot, kept on this Mac for a start without the service. One JSON
@@ -267,6 +279,13 @@ final class ContributionMirror {
             themes = ThemeCatalog(registry: registry)
             layouts = LayoutCatalog(registry: registry)
         }
+    }
+
+    /// The third-party plugins that contribute now, each as its ID and version, sorted. It changes
+    /// when a plugin is installed, updated, enabled, disabled or removed, also from outside the
+    /// app (`agentctl plugin`), and stays the same for any other frame.
+    var contributors: [String] {
+        Set(snapshot.contributions.lazy.filter { !$0.system && !$0.owner.isEmpty }.map { "\($0.owner) \($0.ownerVersion)" }).sorted()
     }
 
     /// Each plugin's name by ID, from the plugin list.

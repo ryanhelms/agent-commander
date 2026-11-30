@@ -664,6 +664,29 @@ A third-party plugin's `nav.places` entry is a place row in the Plugins mode, an
 | Apply confirmation | In the Hand-offs inspector, first under its header. Apply… or Save… on an artifact asks for the checkout, then shows a well with an `attention` edge: the question naming the artifact and the folder ("Apply retry-budget.patch to relay?"), the full path in mono `focus`, one `sub` sentence saying what happens and that nothing is overwritten, then "Don’t apply" and a primary "Apply to relay". Nothing is written before the primary button. The other artifacts' buttons are off while it waits. |
 | Apply outcome | One per artifact applied, under an "Applied" band heading and kept while the hand-off is open: the artifact's name in `data`, a state label (a spinner and "Applying", "Done" in `working`, "Not applied" in `failure`), and the device's sentence under it. |
 
+### What plugins add to the wall, the PiP and the shell (provisional)
+
+Plugin platform items 6.10 and 6.13. Provisional until the pictures are approved. A third-party plugin sends values; Commander draws them with the components below, as plain text, in every theme. No new token: each uses the roles named here. A plugin's text is cut to one line and a bound (64 characters for a title, 16 for a figure, 128 for a detail), and control characters are dropped.
+
+| Component | What it is |
+|---|---|
+| Plugin tile (`WallPluginTile`) | One `wall.tiles` entry: a 10 pt symbol and the title in `sub`, the figure under it in `data` with tabular digits and the entry's tone (`foreground` when neutral), then the detail, or the plugin's name, in `sub`. A tile that names one of its plugin's own places is a button with a chevron and the shell's row hover; any other is text. A figure bound to a data source changes with the standard motion. |
+| Plugin tiles group (`WallPluginTiles`) | Last in the remote band, in a group frame of its own: the puzzle-piece glyph, "From plugins" in the group title role, the count, then up to six tiles in columns of at least 168 pt. With the service unreachable each figure reads "Offline" in `foreground` and the heading says the tiles are not current. The band, with this group, takes no room when it has nothing to draw. |
+| Contributed figure row (`ContributedFigureRow`) | The same entry as one row: 20 pt symbol column, title in `name`, detail in `sub`, the figure right-aligned in `state` and its tone, and a chevron when it opens a place. 28 pt on a page, 24 pt in the PiP. |
+| PiP rows (`ContributedRows`) | `pip.rows`: up to three figure rows under the request's console in the PiP, divided by rules. A row with a target opens that place in the main window; the PiP stays. Nothing is drawn while the service is unreachable. |
+| Toolbar readouts (`ContributedToolbarReadouts`) | `toolbar.readouts`: up to three cells in a readout strip of their own, before the window's readouts, each the existing readout cell (label over figure). A cell with a target opens that place. Offline, the figure reads "Offline". |
+| Plugin actions in a menu (`ContributedActionItems`) | `context.actions`: one native menu item per action, "Title (Plugin name)", after the menu's own items. Offered in the run's actions menu, a worker's actions menu, a place row's context menu (the plugin's own places only) and, in Pretty, the context menu of a result of the plugin's own tool. |
+| Link sheet (`ContributedLinkSheet`) | A 440 pt sheet for an `agentcommander://plugin/…` link: "Open this link?" in `title`, one sentence naming what would open and the plugin, three facts (Plugin, Shows, Sends the plugin), a `sub` line saying nothing has been opened or sent, then Not now (Escape) and Open (Return). A link no enabled plugin handles says so and has Close alone. |
+| Search panel (`ContributedSearchPanel`) | Not placed in the window yet. A provider menu, a search field and Search; one `sub` line saying which plugin the search is sent to; results as rows (title in `name`, detail in `sub`, chevron). |
+| Setup steps (`ContributedOnboardingList`) | Not placed in the window yet. One row per `onboarding.steps` entry: a check in `working` when its completion source says done, else an empty circle; title in `name`, detail in `sub`, "Done" or "To do" in `state`. |
+
+Rules:
+
+- A figure's data source is read only while its surface shows. Reading starts the plugin's process.
+- A press opens only a place of the same plugin, and sends a command only to a page of the same plugin. An action sends the subject's ID and nothing else.
+- A link never opens anything by itself. The window comes forward and shows the sheet; only Open shows the place and sends the item.
+- VoiceOver reads each figure as "title, figure, detail, from plugin".
+
 ### Organisms (in the tray today)
 
 The need row is something waiting on the person: the server's swatch, a title in `name`, one line in `sub`, then the answer. A friend request's line names the server and, when the relay says, how long ago it came ("On home, 5m ago"). A request that can be refused has Decline first and the answer after it as the primary button. Declining a friend request takes one press: it refuses, the sender can ask again, and nothing is deleted.
@@ -1031,6 +1054,36 @@ Not built, all ACP: the Terminal output renderer for tool content, the other con
 **Type and colour.** `body` for prose and sentences; secondary ink for summaries and finished sentences; `failure` ink for a failed or blocked sentence; the terminal face for values. No new colours.
 
 **Components.** Atoms: `ActivityTagView`, `ActivityChevron`, `PrettySpinner`, `PrettyWorkingMark`, `PrettyShimmer` (the modifier `prettyShimmer`), `StatusLamp`, `IDChip`, `PathText`, `ChangeCountsText`. Molecules: `ActivitySentenceText`, `ActivityLine`, `ActivityGroupSummary`, `ActivityFailureLine`, `PrettyReportBlock`, `PrettyLiveLine`, `PrettyThoughtBody`, `PrettyPlanCard`, `PrettyClamp`, `PrettyTurnEndLine`, `PrettyFormOutcomeLine`, `PrettyCompactionDivider`, `ReplyLinkRow`, `ReplyResourceQuote`, `PrettySessionMessage`, `PrettyChoiceCard`, `PrettyPlanDocument`, `PrettyDeliverableCard`, `ResultFieldList`, `ResultRecordTable`, `ResultQuote`, `ResultWell`, `ResultEmptyState`, `ResultTruncationBanner`, `ResultImageRow`, `ResultChangeBlock`, `ResultChangeList`, `SecretValue`, `SecretText`, `ResultDisclosure`, `ResultSourceDisclosure`, `PrettyQueuedMessage`, `PrettyComposer`, `PrettyFormButtonStyle`. Organisms: `ActivityGroupView`, `ActivityResultView`, `PrettyToolCardView`, `TranscriptSettingsSection`. They replace `ActivityStoryCard`, `ActivityStoryHeader`, `ActivityToolDetails`, `PrettyActivityRun`, `PrettyThinkingRow` and `PrettyRunningIndicator`, which are removed. `ActivityMilestoneTimeline`, `ActivityRelationList` and `ActivityActionGroup` stay, inside an opened line. Background work adds the molecules `BackgroundJobLine`, `BackgroundMark`, `PrettyElapsedText` and `PrettyLinkButton`, and the organism `BackgroundStack`; its values are `BackgroundJob` and `BackgroundStackLayout`. The streaming reply is the molecule `PrettyAssistantTurn` with the values `PrettyReveal` and `PrettyRevealPlan` and the feature `PrettyRevealStore`. The honesty rules in `ActivityStory.swift` stay.
+#### Shapes a plugin declares, tool kinds, and plugins in the message box (provisional)
+
+Plugin platform items 6.9 and 6.11. Pretty only: Console and Terminal are unchanged. Provisional until the pictures are approved.
+
+**Shapes a plugin declares.** A plugin maps one of its own tools to a host shape (`transcript.result_renderers`). The opened result of a `commander_call_tool` call that names that tool is then drawn in that shape, with one `detail`-size line under it in secondary ink, "Shape from the plugin Name". Members the shape does not place stay behind "N more fields", and Source is unchanged.
+
+| Shape | Drawn with |
+|---|---|
+| Table | `ResultRecordTable`, with the declared columns and headings |
+| Key-value | `ResultFieldList`, with the declared members and labels |
+| Diff | `ResultChangeList`, comparing the two declared text members under the declared name |
+| Image | `ResultImageRow`: one PNG held in the result as base64, under the existing image bounds, with an optional caption |
+| Link list | `DeclaredLinkList`: a link glyph, the title as `PrettyLinkButton`, the address's host in secondary ink, and a second line. Only an https address is a link; anything else is text. At most 50 rows. |
+| Tree | `DeclaredTree`: rows indented 14 pt per level, a small chevron on a row with children and a dot on a leaf, the title, then the second value in secondary ink. At most 8 levels and 500 rows. |
+
+A failure keeps the failure renderer, a refused call keeps the blocked line, and a result the bindings do not fit keeps the shape Commander picks. The hide-secrets setting masks the same values as in Commander's own shapes. Nothing in a result is run or fetched; a link opens in the browser only on a click.
+
+**Tool kind.** A plugin gives one of its own tools a kind and three sentences (`transcript.tool_kinds`). The call's line then reads, for example, "Searched Jira for **login bug**" in place of "Called extension `acme.jira.search`": the sentence in the line's ink and one argument's text in strong. The line's help keeps "Call extension: tool ID". A closed group counts the call under its kind's phrase. The entry's symbol is not drawn, because an activity line has none.
+
+**Plugins in the message box.** Offered only for a plugin with a tool granted in the run's project.
+
+| Component | What it is |
+|---|---|
+| `ComposerPluginMenu` | A 26 pt puzzle-piece menu button after Add file, with the caption "Add from a plugin" ("Asking the plugin…" while one is asked). Each item is "Source (Plugin name)". |
+| `ComposerChoiceList` | A source's picker, inside the box above the field: a heading "Source, from Plugin" with Close, then one 26 pt row per choice, title and detail, at most six rows before it scrolls. Dashed nothing; a 1 pt border in the list radius. |
+| `ComposerAttachmentChip` | Under the field, like a file chip: glyph, title, size, and a remove button. A press on the chip shows the text that will be sent, in a popover, in the terminal face. |
+| `ComposerSlashList` | Above the field while the draft is one line that starts with a slash: up to six rows, the command in the terminal face, its detail in secondary ink, the plugin's name right-aligned. A press runs the command. |
+
+A message goes out as the developer's text, then each attachment under a line "[Title, added from the plugin Name]". Nothing reaches the agent before Send, and nothing reaches a plugin before the developer chooses a source or a command.
+
 ### Quiet theme, "Two speeds" (approved target, not yet built)
 
 Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/app-restyle.md); [mockup](design/mockups/app-restyle.html). Nothing is in `tokens.json` or Swift. It is a third theme, working name `quiet`, beside Console and Black glass. **Console stays the default until the user decides otherwise** (rollout step 7). Every rule elsewhere in this document still governs Console, Black glass and everything built today. The values below are proposed, and the contrast of the new inks is not measured: measure it in step 1 and adjust before building views.
