@@ -107,7 +107,19 @@ func (b *toolBinding) report(g *toolGeneration) {
 			log.Print(problem)
 		}
 	}
+	// A disabled plugin's grants are kept on purpose; they are not a problem.
+	withdrawn := map[string]bool{}
+	if g.plugins != nil {
+		for _, record := range g.plugins.Disabled {
+			for _, tool := range record.Tools {
+				withdrawn[tool.ID] = true
+			}
+		}
+	}
 	for _, id := range g.registry.UnavailableGrants() {
+		if withdrawn[id] {
+			continue
+		}
 		log.Printf("warning: scoped tool %q is unavailable in this build for one or more projects; its grants are preserved but inactive", id)
 	}
 }

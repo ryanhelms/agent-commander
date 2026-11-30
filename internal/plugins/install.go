@@ -136,6 +136,10 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 		}
 		return false
 	})
+	// An upgrade keeps a disabled plugin disabled.
+	if previous != nil {
+		record.Disabled = previous.Disabled
+	}
 	if err := saveInstalled(stateDir, append(next, record)); err != nil {
 		return Record{}, err
 	}

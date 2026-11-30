@@ -65,6 +65,8 @@ func (p *pluginRoutes) register(mux *routeMux) {
 	mux.handle("POST /v1/plugins/grants", ownerOnly, p.reportErrors(p.grant))
 	mux.handle("POST /v1/plugins/grants/revoke", ownerOnly, p.reportErrors(p.revoke))
 	mux.handle("GET /v1/plugins/{id}/log", ownerOnly, p.reportErrors(p.log))
+	mux.handle("POST /v1/plugins/{id}/enable", ownerOnly, p.reportErrors(p.setEnabled(true)))
+	mux.handle("POST /v1/plugins/{id}/disable", ownerOnly, p.reportErrors(p.setEnabled(false)))
 	mux.handle("GET /v1/plugins/contributions", ownerOnly, p.reportErrors(p.listContributions))
 	mux.handle("GET /v1/plugins/contributions/events", ownerOnly, p.reportErrors(p.streamContributions))
 }
@@ -107,7 +109,10 @@ type PluginView struct {
 	SettingsSchema json.RawMessage `json:"settings_schema,omitempty"`
 	// Problem names why the service refuses the plugin, such as a digest mismatch.
 	Problem string `json:"problem,omitempty"`
-	// Loaded is true when the running service has bound this version.
+	// State is enabled, running, degraded or disabled; see plugins.State.
+	State plugins.State `json:"state"`
+	// Loaded is true when the running service has applied this record as
+	// written: it binds this version, or it has withdrawn a disabled plugin.
 	Loaded bool         `json:"loaded"`
 	Tools  []PluginTool `json:"tools"`
 }
@@ -157,7 +162,7 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 		view := PluginView{
 			ID: r.ID, Version: r.Version, Name: r.Name, Description: r.Description,
 			InstalledAt: r.InstalledAt.UTC().Format("2006-01-02T15:04:05Z"), Digest: r.Digest,
-			SettingsSchema: r.SettingsSchema, Loaded: loaded[r.ID] == r.Version+"\x00"+r.Digest,
+			SettingsSchema: r.SettingsSchema, Loaded: (loaded[r.ID] == r.Version+"\x00"+r.Digest) != r.Disabled,
 			Tools: make([]PluginTool, 0, len(r.Tools)),
 		}
 		if err := r.Verify(p.stateDir); err != nil {
@@ -174,11 +179,12 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 				view.Problem = "plugin " + r.ID + " " + r.Version + " contributions refused: " + strings.Join(refused, "; ")
 			}
 		}
+		view.State = plugins.StateOf(r, view.Problem, p.binding.host.Live(r))
 		pluginsDiffer = pluginsDiffer || !view.Loaded
 		for _, t := range r.Tools {
 			tool := PluginTool{ID: t.ID, Version: t.Version, MCPTool: t.MCPTool, Description: t.Description, Grants: []PluginGrant{}}
 			for _, g := range byTool[t.ID] {
-				active := view.Loaded && t.Version == g.Version && bound[grantKey(g)] == grantValue(g)
+				active := view.Loaded && !r.Disabled && t.Version == g.Version && bound[grantKey(g)] == grantValue(g)
 				tool.Grants = append(tool.Grants, PluginGrant{Project: g.Project, Version: g.Version, Settings: g.Settings, Active: active})
 			}
 			view.Tools = append(view.Tools, tool)
@@ -289,6 +295,25 @@ func (p *pluginRoutes) revoke(w http.ResponseWriter, r *http.Request) error {
 	}
 	p.sync()
 	return p.respond(w)
+}
+
+// setEnabled enables or disables one installed plugin, binds the change and
+// answers with the plugin list. Disabling keeps the plugin's files, data and
+// grants; a coordinator already running keeps the tools it started with.
+func (p *pluginRoutes) setEnabled(enabled bool) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		p.mu.Lock()
+		_, err := plugins.SetEnabled(p.stateDir, r.PathValue("id"), enabled)
+		p.mu.Unlock()
+		if errors.Is(err, plugins.ErrNotInstalled) {
+			return missing("plugin")
+		}
+		if err != nil {
+			return &apiError{http.StatusServiceUnavailable, "update installed plugins: " + err.Error()}
+		}
+		p.sync()
+		return p.respond(w)
+	}
 }
 
 func providesTool(records []plugins.Record, tool string) bool {

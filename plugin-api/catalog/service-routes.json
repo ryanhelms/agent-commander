@@ -291,7 +291,32 @@
         "plugins": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "description": "Go type service.PluginView. state is derived on every response; only disabled is stored. A disabled plugin keeps its grants, but none is active.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "enabled",
+                  "running",
+                  "degraded",
+                  "disabled"
+                ]
+              },
+              "problem": {
+                "type": "string"
+              },
+              "loaded": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "state",
+              "loaded"
+            ]
           }
         },
         "restart_required": {
@@ -1210,6 +1235,50 @@
           ],
           "description": "Go type service.PluginLog; the last 16 KiB of plugin.log."
         }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/enable",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "Enables an installed plugin: the next coordinator binds its granted tools and its contributions are published again. Idempotent; 404 when the plugin is not installed."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/disable",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "Disables an installed plugin: its contributions are withdrawn, the next coordinator binds none of its tools, and its process stops once no running coordinator holds it. Files, data and grants stay. Idempotent; 404 when the plugin is not installed."
       }
     },
     {

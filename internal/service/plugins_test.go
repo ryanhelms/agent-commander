@@ -59,6 +59,7 @@ func TestPluginRoutesServeOnlyTheOwner(t *testing.T) {
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, "/v1/plugins"}, {http.MethodPost, "/v1/plugins/grants"},
 		{http.MethodPost, "/v1/plugins/grants/revoke"}, {http.MethodGet, "/v1/plugins/acme.mqtt/log"},
+		{http.MethodPost, "/v1/plugins/acme.mqtt/enable"}, {http.MethodPost, "/v1/plugins/acme.mqtt/disable"},
 	} {
 		f.call(route.method, route.path, worker.Token, nil, http.StatusForbidden, "")
 	}

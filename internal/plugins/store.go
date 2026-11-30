@@ -51,6 +51,10 @@ type Record struct {
 	Requires        *pluginapi.ManifestV2Requires         `json:"requires,omitempty"`
 	Contributes     *pluginapi.ManifestV2Contributes      `json:"contributes,omitempty"`
 	ExtensionPoints []pluginapi.ManifestV2ExtensionPoints `json:"extension_points,omitempty"`
+	// Disabled withdraws the plugin without removing it: it binds no tools,
+	// contributes nothing and runs no process. A record written before this
+	// field existed is enabled.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // ToolRecord freezes a contributed tool's schema as the plugin reported it.

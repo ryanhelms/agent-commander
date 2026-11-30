@@ -45,7 +45,9 @@ type Host struct {
 // a registry tool for every contributed tool.
 type Set struct {
 	Records []Record
-	Tools   []toolregistry.Tool
+	// Disabled lists the installed plugins this read left out.
+	Disabled []Record
+	Tools    []toolregistry.Tool
 	// Problems lists the plugins this read refused.
 	Problems []error
 	refused  map[string]error
@@ -72,14 +74,24 @@ func Load(stateDir string) (*Host, error) {
 	return host, nil
 }
 
-// Inspect reads installed.json and checks each plugin's files without
-// preparing any tools.
+// Inspect reads installed.json and checks each enabled plugin's files without
+// preparing any tools. A disabled plugin is left out of the set, so nothing
+// built from it binds its tools, publishes its contributions or keeps its
+// process.
 func Inspect(stateDir string) (*Set, error) {
 	installed, err := List(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	set := &Set{Records: installed, refused: map[string]error{}, uses: map[string]bool{}}
+	set := &Set{refused: map[string]error{}, uses: map[string]bool{}}
+	for _, record := range installed {
+		if record.Disabled {
+			set.Disabled = append(set.Disabled, record)
+		} else {
+			set.Records = append(set.Records, record)
+		}
+	}
+	installed = set.Records
 	for _, record := range installed {
 		if err := record.check(stateDir); err != nil {
 			refused := fmt.Errorf("plugin %s %s refused: %w", record.ID, record.Version, err)
@@ -151,6 +163,22 @@ func (h *Host) Running() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.supervisors)
+}
+
+// Live reports whether the process of this plugin version is running.
+func (h *Host) Live(record Record) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	sup := h.supervisors[record.ID+"\x00"+record.Version+"\x00"+record.Digest]
+	h.mu.Unlock()
+	if sup == nil {
+		return false
+	}
+	sup.mu.Lock()
+	defer sup.mu.Unlock()
+	return sup.session != nil
 }
 
 // Done is closed when the host closes.
