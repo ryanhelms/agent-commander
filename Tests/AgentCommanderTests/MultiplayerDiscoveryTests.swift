@@ -235,7 +235,7 @@ enum MultiplayerDiscoveryFixture {
     @Test func onlyATailnetRelayIsOfferedATailnet() {
         // A local-network relay that fails at a LAN address gains nothing from a tailnet.
         let lan = MultiplayerDiscoveredRelay(id: "r-lan", name: "lan", url: "https://lan.local:8443", sources: [.bonjour],
-                                             reachable: false, error: "dial tcp 192.168.8.20:8443: connect: no route to host",
+                                             reachable: false, error: "dial tcp 192.168.0.21:8443: connect: no route to host",
                                              next: .unreachable)
         #expect(!lan.looksLikeTailnet)
         #expect(MultiplayerJoinChecklist(relay: lan, notOnTailnet: true).action == nil)
