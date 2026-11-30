@@ -2,15 +2,17 @@
 
 ## Ownership
 
+Codex does all software engineering tasks. Claude does all UI and design tasks.
+
 Use Claude Opus for every new Commander-managed Claude session and project Claude agent. Leave provider-internal model routing to Claude.
 
-- **Frontend** (native interface design, Swift UI code, mockups and design artifacts): Claude only, never Codex. Use the latest Fable model (currently Fable 5.2). Use the latest Opus model (currently Opus 5.5) only when usage limits prevent Fable. Every frontend task loads the `frontend-design` skill first. Give the frontend agent the relevant original Agent Commander screenshots and component contracts.
-- **Backend** (service, API, MCP, CLI, tmux providers, the Go relay, and backend tests): Codex or Claude.
+- **UI and design** (native interface design, Swift UI code, web interface work, mockups and design artifacts): Claude only, never Codex. Use the latest Fable model (currently Fable 5.2). Use the latest Opus model (currently Opus 5.5) only when usage limits prevent Fable. Every frontend task loads the `frontend-design` skill first. Give the frontend agent the relevant original Agent Commander screenshots and component contracts.
+- **Software engineering** (everything that is not UI or design: the service, API, MCP, CLI, tmux providers, the Go relay, non-UI Swift code, build code, tests and bug fixes): Codex only.
 - **Verification**: Codex independently verifies the running native app through Computer Use, exercises the real workflow, and compares captures with the approved screenshot for each implemented state. Send visual defects back to the frontend agent for correction.
 
 ## Working style
 
-- Run independent pieces in parallel subagents, split between Codex and Claude, whenever the work allows it. Maximize throughput and completed work.
+- Run independent pieces in parallel subagents, assigned by the [ownership rules](#ownership), whenever the work allows it. Maximize throughput and completed work.
 - Ship visible progress quickly. Cover the main path first; don't hold a working increment back to fix every edge case.
 - Build only what the plans describe ([MVP plan](MVP-PLAN.md), the design documents under `design/`). Don't invent functionality that isn't in a plan; propose it first.
 

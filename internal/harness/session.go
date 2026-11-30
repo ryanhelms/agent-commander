@@ -134,11 +134,12 @@ func (s *sessions) open(ctx context.Context, e Entry, purpose string, argv []str
 
 // track records a live session and re-checks its harness when it ends. The caller holds s.mu.
 func (s *sessions) track(ctx context.Context, tmux, name, id, purpose string) (Attachment, error) {
-	raw, err := exec.CommandContext(ctx, tmux, "-N", "-L", s.label, "display-message", "-p", "-t", "="+name+":", "#{session_id} #{socket_path}").Output()
+	// -u preserves Unicode socket paths even when the service runs under a C locale.
+	raw, err := exec.CommandContext(ctx, tmux, "-u", "-N", "-L", s.label, "display-message", "-p", "-t", "="+name+":", "#{session_id} #{socket_path}").Output()
 	if err != nil {
 		return Attachment{}, fmt.Errorf("could not read the %s session: %w", purpose, err)
 	}
-	// tmux rewrites a tab in its output, so the session ID, which has no spaces, comes first.
+	// The session ID has no spaces, so split once to preserve spaces in the socket path.
 	session, socket, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
 	if !filepath.IsAbs(socket) || !tmuxSessionID.MatchString(session) {
 		return Attachment{}, errors.New("tmux returned an unexpected session")

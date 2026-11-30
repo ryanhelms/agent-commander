@@ -327,13 +327,24 @@ func TestLoginSessionIsAdoptedAfterAServiceRestart(t *testing.T) {
 	if err != nil {
 		t.Skip("tmux is not installed")
 	}
+	t.Setenv("LC_ALL", "C")
+	// Keep UNIX socket paths short on macOS.
+	socketDir, err := os.MkdirTemp("/tmp", "ac-café-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	t.Setenv("TMUX_TMPDIR", socketDir)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	defer exec.Command(tmux, "-L", first.label, "kill-server").Run()
+	defer exec.Command(tmux, "-N", "-L", first.label, "kill-server").Run()
 	e := Entry{ID: "fixture", Name: "Fixture"}
 	a, err := first.open(ctx, e, "login", []string{"/bin/echo"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if info, err := os.Stat(a.SocketPath); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatal("login attachment did not preserve the Unicode socket path under LC_ALL=C")
 	}
 	b, err := newSessions(state, env, func(string) {}).open(ctx, e, "login", []string{"/bin/echo"})
 	if err != nil || b != a {
