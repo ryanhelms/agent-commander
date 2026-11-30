@@ -58,7 +58,7 @@ struct PreferenceThemeSection: View {
                 .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
                 .accessibilityIdentifier("theme-missing-note")
         }
-        Label("Consoles, terminals and the pretty view look the same in every theme.", systemImage: "terminal")
+        Label("Consoles look the same in every theme.", systemImage: "terminal")
             .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
         if ThemeChoice.isFixedByLaunchArgument {
             Label("This run was launched with a theme argument, so the theme stays as it is until the app is opened without it.",
