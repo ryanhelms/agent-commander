@@ -197,7 +197,7 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 
 ## Phase 5 stopped at the cockpit screen: re-planning needed (plan only)
 
-Remaining kernel check entries: 374. Item 5.17 ([#330](https://github.com/ryanhelms/agent-commander/issues/330)) stays open. The MQTT entries are a named exception until 3.13 to 3.15 happen; the Harnesses entries are assigned to 5.2 and 5.3.
+Remaining kernel check entries: 420. Item 5.17 ([#330](https://github.com/ryanhelms/agent-commander/issues/330)) stays open. The MQTT entries are a named exception until 3.13 to 3.15 happen; the Harnesses entries are assigned to 5.2 and 5.3.
 
 | Allow-list section | Entries left |
 | --- | --- |
@@ -216,6 +216,8 @@ Remaining kernel check entries: 374. Item 5.17 ([#330](https://github.com/ryanhe
 | 5.14 | 6 |
 | 5.15 | 27 |
 | 5.16 | 33 |
+| Harnesses (assigned to 5.2 and 5.3) | 40 |
+| MQTT (3.14, on hold) | 6 |
 
 Item 5.2 could not move as a plain refactor. `CockpitScreen` (about 1,900 lines) shares focus, the request drawer and stack, key handling and its change reactions between the shell and the wall. Every run component is used by that screen, so moving one would make the screen name a feature. Items 5.4, 5.6 and 5.13 edit the same files. None of the work below has started; the user decides whether it should.
 

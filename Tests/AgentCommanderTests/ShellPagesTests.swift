@@ -36,7 +36,7 @@ import Testing
         let page = { AnyView(EmptyView()) }
         return ShellPageContext(place: place, crumbs: [], title: place, shell: shell, show: { _ in },
                                 cockpit: CockpitPages(wall: page, project: { showsProject ? page() : nil }, needsYou: page,
-                                                      preferences: page, harnesses: page, plugins: page))
+                                                      preferences: page, harnessShown: .constant(nil), plugins: page))
     }
 
     /// Every place the live window can list: the sign-in and problem places, the MQTT panel,
