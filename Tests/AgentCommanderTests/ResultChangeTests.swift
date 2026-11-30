@@ -426,7 +426,7 @@ import Testing
 
     /// The lines of a conversation's groups, with the stored records given by call ID.
     static func groupLines(_ wire: Wire, records: [String: ToolDetailRecord]) -> [ActivityStep] {
-        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(wire.entries, mode: .pretty)),
+        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(wire.entries)),
                                                facts: ActivityFacts(summaries: [:], records: records))
         var lines: [ActivityStep] = []
         for item in items { if case .group(let group) = item { lines += group.lines } }

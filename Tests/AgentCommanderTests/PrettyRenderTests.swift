@@ -22,7 +22,8 @@ private struct PrettySwapHost: View {
     let box: PrettyEntriesBox
     let output: String
     var body: some View {
-        ConsoleScrollback(consoleID: "c", entries: box.entries, rawOutput: output, density: .regular) { EmptyView() }
+        ConsoleHost(ConsoleViewInput(consoleID: "c", name: "Reader", entries: box.entries,
+                                     rawOutput: output, density: .regular))
     }
 }
 
@@ -42,7 +43,7 @@ private struct PrettySwapHost: View {
         box.entries = wire.entries
         let size = CGSize(width: 432, height: 400)
         let host = NSHostingView(rootView: PrettySwapHost(box: box, output: "")
-            .frame(width: size.width, height: size.height).environment(ConsoleModeStore()).environment(ToolDetailStore()))
+            .frame(width: size.width, height: size.height).environment(ConsoleDisclosureStore()).environment(ToolDetailStore()))
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: size.width, height: size.height),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
@@ -84,12 +85,12 @@ private struct PrettySwapHost: View {
     /// A shorter conversation must be in view, not the empty space past its end.
     @Test func aConversationThatReplacesLongUnformattedOutputIsInView() async throws {
         _ = NSApplication.shared
-        let modes = ConsoleModeStore()
+        let disclosures = ConsoleDisclosureStore()
         let box = PrettyEntriesBox()
         let output = (1...400).map { "line \($0) of the terminal output" }.joined(separator: "\n")
         let size = CGSize(width: 432, height: 400)
         let host = NSHostingView(rootView: PrettySwapHost(box: box, output: output)
-            .frame(width: size.width, height: size.height).environment(modes).environment(ToolDetailStore()))
+            .frame(width: size.width, height: size.height).environment(disclosures).environment(ToolDetailStore()))
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: size.width, height: size.height),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
@@ -160,19 +161,19 @@ private struct PrettySwapHost: View {
     static func console(_ entries: [TranscriptEntry], state: TaskState = .completed, density: PrettyDensity,
                         coordinator: Bool = true, open: [String] = [], size: CGSize,
                         details: ToolDetailStore = ToolDetailStore()) -> some View {
-        let modes = ConsoleModeStore()
-        for id in open { modes.toggleTool(console: "c", entry: id) }
+        let disclosures = ConsoleDisclosureStore()
+        for id in open { disclosures.toggleTool(console: "c", entry: id) }
         return PrettyACPConsole(consoleID: "c", name: coordinator ? "Coordinator" : "reader", client: .claude, state: state,
                                 entries: entries, session: session, density: density, isCoordinator: coordinator)
             .frame(width: size.width, height: size.height)
             .background(Palette.panel)
-            .environment(modes)
+            .environment(disclosures)
             .environment(details)
     }
 
     /// The IDs to open so a render shows a group's lines and one typed result.
     static func openIDs(_ entries: [TranscriptEntry]) -> [String] {
-        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty)))
+        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries)))
         var ids: [String] = []
         for item in items {
             if case .group(let group) = item {
@@ -219,7 +220,7 @@ private struct PrettySwapHost: View {
 
     static func kitchenOpenIDs(_ entries: [TranscriptEntry], _ details: ToolDetailStore) -> [String] {
         let facts = ActivityFacts(summaries: details.summaries(worker: "c"))
-        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty)), facts: facts)
+        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries)), facts: facts)
         var ids: [String] = []
         for item in items {
             if case .group(let group) = item { ids += [group.id] + group.lines.map(\.id) + group.failures.map(\.id) }
@@ -236,7 +237,7 @@ private struct PrettySwapHost: View {
         var facts = ActivityFacts(summaries: kitchen.details.summaries(worker: "c"))
         facts.record = { kitchen.details.record(worker: "c", key: $0) }
         let items = ActivityConversation.items(
-            ConversationActivity.items(TranscriptEntry.displayed(kitchen.entries, mode: .pretty)), facts: facts)
+            ConversationActivity.items(TranscriptEntry.displayed(kitchen.entries)), facts: facts)
         let groups = items.compactMap { if case .group(let group) = $0 { group } else { nil } }
         #expect(groups.first?.lines.first?.sentence.plain == "Thought for 1m 52s")
         #expect(items.contains { if case .plan(let plan) = $0 { plan.items?.count == 3 } else { false } })
@@ -321,7 +322,7 @@ private struct PrettySwapHost: View {
 
     @Test func theMockupRunReadsAsTheApprovedSentences() {
         let items = ActivityConversation.items(
-            ConversationActivity.items(TranscriptEntry.displayed(Self.coordinator(), mode: .pretty)), reportsAsCoordinator: true)
+            ConversationActivity.items(TranscriptEntry.displayed(Self.coordinator())), reportsAsCoordinator: true)
         let groups = items.compactMap { if case .group(let group) = $0 { group } else { nil } }
         #expect(groups.count == 2)
         #expect(groups[0].summary.text == "Got 2 results with no recorded call, delegated to reader")
@@ -373,12 +374,11 @@ private struct PrettySwapHost: View {
         try await write(Self.chrome(TranscriptSettingsSection(settings: TranscriptSettings(hideSecrets: true)) { _ in }
                             .padding(Space.xl), size: settings), "settings-transcript", settings)
         // The live cockpit pages, when the preview conversation is asked for.
-        if ConversationFixture.display == .pretty {
+        if ConversationFixture.isRequested {
             for (scenario, name) in [(DesignPreviewScenario.coordinatorWall, "cockpit-wall"), (.focusedWorker, "cockpit-focused-worker"),
                                      (.attentionPip, "cockpit-pip")] {
-                let modes = ConsoleModeStore()
-                modes.applyGlobal(.pretty)
-                try await ShellRenderTests.write(DesignPreviewPage(scenario: scenario).environment(modes), name,
+                let disclosures = ConsoleDisclosureStore()
+                try await ShellRenderTests.write(DesignPreviewPage(scenario: scenario).environment(disclosures), name,
                                                  theme: .blackGlass, to: folder)
             }
         }

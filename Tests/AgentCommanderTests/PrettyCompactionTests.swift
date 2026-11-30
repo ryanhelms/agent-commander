@@ -38,7 +38,7 @@ private func prose(_ sequence: Int, _ text: String, role: String = "assistant") 
 }
 
 private func pretty(_ messages: [AGUIMessage]) -> [PrettyItem] {
-    let entries = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .pretty)
+    let entries = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages))
     return ActivityConversation.items(ConversationActivity.items(entries))
 }
 
@@ -197,13 +197,12 @@ private actor Gate {
         #expect(pretty(cancelled).map(\.id) == ["w:1", "w:2", "w:3#group", "w:5"])
     }
 
-    @Test func consoleAndTerminalKeepTheServicesRow() throws {
+    @Test func prettySummarisesCompactionAndKeepsTheServiceTextInTheRecord() throws {
         let entries = TranscriptEntry.entries(from: try run())
-        for mode in [ConsoleDisplayMode.console, .terminal] {
-            let shown = TranscriptEntry.displayed(entries, mode: mode)
-            #expect(shown.map(\.id) == ["w:1", "w:2", "w:3", "w:4", "w:5"])
-            #expect(shown[3].kind == .other(role: "system", text: "Provider context compaction completed"))
-        }
+        let shown = TranscriptEntry.displayed(entries)
+        #expect(shown.map(\.id) == ["w:1", "w:2", "w:3", "w:4", "w:5"])
+        #expect(shown[3].kind == .other(role: "system", text: "Compaction"))
+        #expect(entries[3].kind == .other(role: "system", text: "Provider context compaction completed"))
     }
 
     @Test func thePiPKeepsARunningOrFailedCompactionAndLeavesAnEarlierBoundaryOut() throws {

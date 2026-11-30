@@ -247,7 +247,7 @@ private let richReply = """
         let half = String(richReply.prefix(richReply.count / 2))
         for text in [half, richReply] {
             let message = AGUIMessage(id: "w:2", role: "assistant", content: text)
-            let shown = TranscriptEntry.displayed(TranscriptEntry.entries(from: [message]), mode: .pretty)
+            let shown = TranscriptEntry.displayed(TranscriptEntry.entries(from: [message]))
             #expect(shown.count == 1)
             guard case .prose(let prose, fromUser: false)? = shown.first?.kind else { Issue.record("not prose"); continue }
             #expect(prose == text)
@@ -294,7 +294,7 @@ private struct LiveHost: View {
         box.entries = [TranscriptEntry(id: "u", kind: .prose("Go.", fromUser: true)), reply(0)]
         let size = CGSize(width: 432, height: 300)
         let host = NSHostingView(rootView: LiveHost(box: box, store: store, turn: turn)
-            .frame(width: size.width, height: size.height).environment(ConsoleModeStore()).environment(ToolDetailStore()))
+            .frame(width: size.width, height: size.height).environment(ConsoleDisclosureStore()).environment(ToolDetailStore()))
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: size.width, height: size.height),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
@@ -367,7 +367,7 @@ private struct LiveHost: View {
                        TranscriptEntry(id: "w:2", kind: .prose(opening, fromUser: false))]
         let size = CGSize(width: 432, height: 300)
         let host = NSHostingView(rootView: LiveHost(box: box, store: store)
-            .frame(width: size.width, height: size.height).environment(ConsoleModeStore()).environment(ToolDetailStore()))
+            .frame(width: size.width, height: size.height).environment(ConsoleDisclosureStore()).environment(ToolDetailStore()))
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: size.width, height: size.height),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host
@@ -415,11 +415,11 @@ private struct LiveHost: View {
         wire.say("Ready.")
         box.entries = wire.entries
         let size = CGSize(width: 432, height: 400)
-        let host = NSHostingView(rootView: ConsoleScrollback(consoleID: "short", entries: box.entries, rawOutput: "",
-                                                             density: .regular) { EmptyView() }
+        let host = NSHostingView(rootView: ConsoleHost(ConsoleViewInput(consoleID: "short", name: "Reader",
+                                                                                entries: box.entries, density: .regular))
             .frame(width: size.width, height: size.height)
             .background(Color.black)
-            .environment(ConsoleModeStore()).environment(ToolDetailStore()))
+            .environment(ConsoleDisclosureStore()).environment(ToolDetailStore()))
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: size.width, height: size.height),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)

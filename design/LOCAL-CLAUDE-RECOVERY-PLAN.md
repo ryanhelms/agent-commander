@@ -10,9 +10,9 @@ Verify with a worker that completes a turn and then loses only its adapter. Its 
 
 ## 2. Recover a surviving turn after the service restarts
 
-Build on the provider availability model from item 1. Let the original authenticated runner report its bound session and current turn when it reconnects. Reconcile only matching worker, session and turn identities. While the service is checking, surface the restart reason beside the existing **Watch Terminal in Window…** and **Inspect source** actions. Enable targeted control once the original turn and input authority are confirmed.
+Build on the provider availability model from item 1. Let the original authenticated runner report its bound session and current turn when it reconnects. Reconcile only matching worker, session and turn identities. While the service is checking, surface the restart reason beside the **Copy terminal command** and **Inspect source** actions (the terminal window this plan first named was removed in issue #371; the strip now copies `agentctl terminal observe <worker id>`). Enable targeted control once the original turn and input authority are confirmed.
 
-Verify by restarting only the isolated service during a silent Claude turn. The original adapter and assignment survive. The cockpit regains eligible control before another Claude update arrives. Also run an absent-runner case and confirm that it remains unresolved without sending a prompt. [Service startup](../internal/service/api.go) · [Native terminal actions](../Sources/AgentCommander/NativeTerminalComponents.swift)
+Verify by restarting only the isolated service during a silent Claude turn. The original adapter and assignment survive. The cockpit regains eligible control before another Claude update arrives. Also run an absent-runner case and confirm that it remains unresolved without sending a prompt. [Service startup](../internal/service/api.go) · [Availability strip](../Sources/AgentCommander/ProviderAvailability.swift)
 
 ## 3. Show what happened to an interrupt
 

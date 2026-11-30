@@ -50,7 +50,7 @@ private func question(_ id: String, _ status: String, answer: String = "", text:
 
 private func items(_ wire: Wire, awaiting: String? = nil, requests: [Question] = []) -> [ConversationItem] {
     let entries = CommanderActivity.annotate(wire.entries, requests: requests)
-    return ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty), awaitingToolID: awaiting)
+    return ConversationActivity.items(TranscriptEntry.displayed(entries), awaitingToolID: awaiting)
 }
 
 private func workflows(_ items: [ConversationItem]) -> [CommanderWorkflow] {
@@ -288,7 +288,7 @@ private func workflows(_ items: [ConversationItem]) -> [CommanderWorkflow] {
         #expect(flow.status == .complete)
         #expect(flow.outcome == "answer “Postgres” · result Use Postgres")
         // Nothing is dropped or repeated: each entry is shown once, itself or inside its workflow.
-        let displayed = TranscriptEntry.displayed(wire.entries, mode: .pretty)
+        let displayed = TranscriptEntry.displayed(wire.entries)
         let flattened = shown.flatMap(\.entries)
         #expect(flattened.count == displayed.count)
         #expect(Set(flattened.map(\.id)) == Set(displayed.map(\.id)))
@@ -456,7 +456,7 @@ private func workflows(_ items: [ConversationItem]) -> [CommanderWorkflow] {
 
         let live = CommanderLiveState(integrations: ["int-1": "integrated"], followUps: ["w-2": ["msg-1": "completed"]])
         let entries = CommanderActivity.annotate(wire.entries, live: live)
-        let shown = workflows(ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty)))
+        let shown = workflows(ConversationActivity.items(TranscriptEntry.displayed(entries)))
         #expect(shown.map(\.status) == [.complete, .complete])
 
         // Another worker's message with the same ID, or a prefix ID, is not this follow-up.

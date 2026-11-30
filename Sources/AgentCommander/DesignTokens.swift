@@ -296,7 +296,4 @@ enum TypeRole {
     static let monoMeta = Font.system(size: 10, design: .monospaced)
     static let monoID = Font.system(size: 11, design: .monospaced)
     static let timestamp = Font.system(size: 10.75, design: .monospaced)
-
-    static let wallTerminalSize: CGFloat = 12.7
-    static let focusTerminalSize: CGFloat = 13
 }

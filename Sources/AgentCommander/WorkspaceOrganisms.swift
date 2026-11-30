@@ -8,7 +8,7 @@ import SwiftUI
 //   AgentConsoleCard      = role + identity + ConsolePreview + ValueTag/StatusLabel
 //   CoordinatorSummary    = run lead + worker tree (built from the production RunContent)
 //   RequestList           = selectable RequestPresentation rows + resolved history
-//   RequestInspector      = WorkerIdentity + question + TerminalWell + LineagePath + RequestReply
+//   RequestInspector      = WorkerIdentity + question + ConsoleHost + LineagePath + RequestReply
 //   RuleInspector         = FilterChip clauses that decide a smart view's membership
 //   CheckoutComparison    = DataTable of identity evidence + Callout + explicit decision
 
@@ -103,12 +103,7 @@ struct AgentConsoleCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .harnessHeaderFill(agent.client)
                 Hairline()
-                // FIXTURE ONLY in Terminal mode: these cards come from design previews, so the
-                // native well draws their sample lines and never starts a terminal.
-                NativeTerminalCardPreview(consoleID: agent.id, workerName: agent.title,
-                                          lines: agent.lines.map(\.text)) {
-                    ConsolePreview(lines: agent.lines)
-                }
+                ConsolePreview(lines: agent.lines)
                 Hairline()
                 HStack {
                     MetaItem(symbol: "arrow.triangle.branch", text: agent.branch, help: "Branch \(agent.branch)")
@@ -342,26 +337,18 @@ struct RequestInspector: View {
             }
             question.padding(.top, 16)
             if let worker {
-                // Drawn for a transcript, or in Terminal mode for a worker whose live terminal will
-                // show, so the bar's terminal status always has its viewport beneath it.
-                let terminal = NativeTerminalTarget(worker: worker)
-                NativeTerminalRegion(consoleID: worker.id, target: terminal,
-                                     hasTranscript: !worker.output.isEmpty || !worker.transcript.isEmpty) {
+                // Always drawn: a worker with nothing to show yet says so through the host.
+                Group {
                     HStack {
                         AgentAvatar(client: worker.client, size: 16, onHarnessHeader: true)
                         Kicker(text: "Recent output")
                         Spacer()
-                        ConsoleModeTitlebarControl(consoleID: worker.id, consoleName: worker.name, client: worker.client,
-                                                   terminal: terminal)
+                        ConsoleTitlebarMenu(consoleName: worker.name, client: worker.client)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 6)
                     .harnessHeaderFill(worker.client)
                     .padding(.top, 18)
-                    ConsoleScrollback(worker: worker, density: .compact, horizontalInset: 8,
-                                      terminal: terminal) {
-                        TerminalWell(output: worker.output, workerID: worker.id, workerName: worker.name,
-                                     fontSize: 12.5, inset: NSSize(width: 14, height: 11))
-                    }
+                    ConsoleHost(worker: worker, density: .compact, horizontalInset: 8)
                         .frame(height: 124)
                         .background(Palette.well, in: RoundedRectangle(cornerRadius: 6))
                         .harnessAccentOutline(worker.client, cornerRadius: 6)

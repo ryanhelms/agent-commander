@@ -161,13 +161,11 @@ enum FloatingPiPGeometry {
 
 /// The shared stores the floating panel's views read, handed over from the window that owns them.
 struct AttentionPanelStores {
-    var consoleModes: ConsoleModeStore?
+    var disclosures: ConsoleDisclosureStore?
     var toolDetails: ToolDetailStore?
     var compactions: CompactionSummaryStore?
     var replyAttachments: ReplyAttachmentStore?
     var sessionMessages: SessionMessageStore?
-    /// Inline terminal status, shared with the main window so the PiP agrees with the wall.
-    var nativeTerminals: NativeTerminalLedger?
     /// The contribution registry and what its surfaces share, for the plugins' rows under a request.
     var contributions: ContributionMirror? = nil
     var contributionHost: ContributionHost? = nil
@@ -207,12 +205,12 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     }
 
     /// The live app's panel, fed from the cockpit model.
-    convenience init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions, consoleModes: ConsoleModeStore,
-                     nativeTerminals: NativeTerminalLedger? = nil) {
+    convenience init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions,
+                     disclosures: ConsoleDisclosureStore) {
         self.init(content: { CockpitContent(model: model) }, ui: ui, actions: actions,
-                  stores: AttentionPanelStores(consoleModes: consoleModes, toolDetails: model.toolDetails,
+                  stores: AttentionPanelStores(disclosures: disclosures, toolDetails: model.toolDetails,
                                                compactions: model.compactions, replyAttachments: model.replyAttachments,
-                                               sessionMessages: model.sessionMessages, nativeTerminals: nativeTerminals,
+                                               sessionMessages: model.sessionMessages,
                                                contributions: model.contributions, contributionHost: model.contributionHost))
     }
 
@@ -305,12 +303,11 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
                                             began: { [weak self] in self?.resizeBegan() },
                                             changed: { [weak self] edges, delta in self?.resizeChanged(edges, by: delta) },
                                             ended: { [weak self] in self?.resizeEnded() }))
-            .environment(stores.consoleModes)
+            .environment(stores.disclosures)
             .environment(stores.toolDetails)
             .environment(stores.compactions)
             .environment(stores.replyAttachments)
             .environment(stores.sessionMessages)
-            .environment(stores.nativeTerminals)
             .environment(stores.contributions)
             .environment(stores.contributionHost)
             .preferredColorScheme(.dark)

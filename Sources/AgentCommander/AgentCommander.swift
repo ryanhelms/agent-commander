@@ -15,9 +15,7 @@ enum AgentCommanderMain {
 struct AgentCommander: App {
     @NSApplicationDelegateAdaptor(SingleInstanceAppDelegate.self) private var appDelegate
     @State private var model = CockpitModel()
-    @State private var consoleModes = ConsoleModeStore()
-    /// Inline native terminal status for every console. Design previews never attach.
-    @State private var nativeTerminals = NativeTerminalLedger.forLaunch()
+    @State private var disclosures = ConsoleDisclosureStore()
     /// Live network panel state, shared by the menu bar item and the review window.
     @State private var network = MultiplayerModel.shared
 
@@ -34,12 +32,11 @@ struct AgentCommander: App {
                     CockpitView(model: model)
                 }
             }
-            .environment(consoleModes)
+            .environment(disclosures)
             .environment(model.toolDetails)
             .environment(model.compactions)
             .environment(model.replyAttachments)
             .environment(model.sessionMessages)
-            .environment(nativeTerminals)
             // The registry and what its contributed surfaces share, for the views that draw them.
             .environment(model.contributions)
             .environment(model.contributionHost)
@@ -60,9 +57,6 @@ struct AgentCommander: App {
                 .environment(model.toolDetails)
                 .singleInstanceAuxiliaryScene()
         }
-
-        // Read-only native terminal for one local worker, opened from its console's display menu.
-        NativeTerminalScene(model: model)
 
         MenuBarExtra {
             MultiplayerPanel(model: network)

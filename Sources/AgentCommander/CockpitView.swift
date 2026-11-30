@@ -487,7 +487,6 @@ struct WorkspaceToolbar: ToolbarContent {
         // Flexible space keeps the breadcrumb leading and pins the service indicator to the trailing
         // edge. Without it the native toolbar packs the indicator directly after the breadcrumb.
         ToolbarSpacer(.flexible, placement: .automatic)
-        ConsoleModeToolbarItem()
         if let accessory {
             ToolbarItem(placement: .primaryAction) { accessory }
         }
@@ -2618,8 +2617,7 @@ struct WorkspaceScreenProbe: NSViewRepresentable {
 /// The production cockpit. It maps the feature model to presentation values on every refresh and
 /// routes each intent back to the model by run or request ID.
 struct CockpitView: View {
-    @Environment(ConsoleModeStore.self) private var consoleModes
-    @Environment(NativeTerminalLedger.self) private var nativeTerminals: NativeTerminalLedger?
+    @Environment(ConsoleDisclosureStore.self) private var disclosures
     let model: CockpitModel
     /// The network tray's model. The main window reads it and calls its intents; it owns nothing
     /// of the network's.
@@ -2781,8 +2779,7 @@ struct CockpitView: View {
             }
             .onAppear {
                 guard floatingPanel == nil else { return }
-                let controller = FloatingAttentionController(model: model, ui: ui, actions: actions, consoleModes: consoleModes,
-                                                             nativeTerminals: nativeTerminals)
+                let controller = FloatingAttentionController(model: model, ui: ui, actions: actions, disclosures: disclosures)
                 controller.start()
                 floatingPanel = controller
             }

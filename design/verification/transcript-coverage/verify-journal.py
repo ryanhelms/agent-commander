@@ -144,9 +144,9 @@ def verify(binary, root, interactive=False):
     confirmed = []
     if not interactive:
         confirmed = json.loads(receipt.read_text())
-        want = sorted(s["worker"] + "/" + mode for s in samples for mode in ("pretty", "console"))
+        want = sorted(s["worker"] + "/pretty" for s in samples)
         if confirmed != want:
-            raise RuntimeError("The native test did not complete all eight selections")
+            raise RuntimeError("The native test did not complete all four selections")
     if any(path.read_bytes() != content for path, content in before.items()):
         raise RuntimeError("A provider journal changed during inspection")
     return {"selections": confirmed, "byteIdentical": {s["worker"]: hashlib.sha256(before[path]).hexdigest()

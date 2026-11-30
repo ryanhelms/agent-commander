@@ -230,7 +230,6 @@ Sources/AgentCommander/FocusedPrettyConsole.swift   agents
 Sources/AgentCommander/FollowUp*.swift              agents
 Sources/AgentCommander/GroupZoom.swift              agents
 Sources/AgentCommander/InterruptReceipt.swift       agents
-Sources/AgentCommander/NativeTerminal*.swift        agents
 Sources/AgentCommander/Pretty*.swift                agents
 Sources/AgentCommander/Projects.swift               agents
 Sources/AgentCommander/Provider*.swift              agents

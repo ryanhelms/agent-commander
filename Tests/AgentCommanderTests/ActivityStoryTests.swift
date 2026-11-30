@@ -13,7 +13,7 @@ private func record(_ id: String, _ status: String, answer: String = "", text: S
 private func stories(_ wire: Wire, requests: [Question] = [], awaiting: String? = nil,
                      scope: ActivityStoryScope = ActivityStoryScope()) -> [ActivityStory] {
     let entries = CommanderActivity.annotate(wire.entries, requests: requests)
-    return ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty), awaitingToolID: awaiting)
+    return ConversationActivity.items(TranscriptEntry.displayed(entries), awaitingToolID: awaiting)
         .compactMap { item -> ActivityStory? in
             switch item {
             case .commander(let flow): ActivityStories.story(for: flow, scope: scope)
@@ -246,7 +246,7 @@ private let receiptID = "q-83202cb42d449a0f52b7981d56ac896a"
         #expect(shown[2].relations.map(\.kind) == [.worker])
         // The run's record by exact ID settles the follow-up.
         let live = CommanderActivity.annotate(wire.entries, live: CommanderLiveState(followUps: ["w-2": ["msg-1": "completed"]]))
-        let settled = ConversationActivity.items(TranscriptEntry.displayed(live, mode: .pretty)).compactMap { item -> ActivityStory? in
+        let settled = ConversationActivity.items(TranscriptEntry.displayed(live)).compactMap { item -> ActivityStory? in
             if case .commander(let flow) = item { ActivityStories.story(for: flow, scope: ActivityStoryScope()) } else { nil }
         }
         #expect(settled.last?.status == .complete)

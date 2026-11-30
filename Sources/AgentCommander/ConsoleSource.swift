@@ -5,17 +5,17 @@ import SwiftUI
 
 // CONSOLE SOURCE INSPECTOR
 // The provider records behind one worker's console, opened from that console and closed again.
-// It is the same composition whichever display mode the console is in, and on every surface:
+// It is the same composition on every surface:
 //
 //   Feature layer   ConsoleSourceModel     one open inspection, its pages and its requests
 //   Values          SourceInspection       what the inspector draws
 //                   ConsoleSourceAccess    what a console needs to offer and host the inspector
-//   Molecules       ConsoleSourceMenuItems the native action, inside the title bar's display menu
+//   Molecules       ConsoleSourceMenuItems the native action, inside the title bar's menu
 //                   SourceRecordRow        one record: its body, and the original record on request
 //   Organism        ConsoleSourceInspector identity, source choice, provenance, records, paging
 //
 // A worker without a provider session has no access value, so none of this is drawn for it and
-// its console shows terminal or Pretty output as before. The inspector reads; it sends nothing to
+// its console still shows its transcript or unstructured output. The inspector reads; it sends nothing to
 // the worker and holds no terminal input, reply field or draft.
 
 // MARK: - Feature model
@@ -306,7 +306,7 @@ enum SourceAttachment {
 
 // MARK: - Molecules
 
-/// The native action that opens a console's source. It sits in the title bar's display menu,
+/// The native action that opens a console's source. It sits in the title bar's menu,
 /// which every console already has, so the title bar itself is unchanged.
 struct ConsoleSourceMenuItems: View {
     let source: ConsoleSourceAccess

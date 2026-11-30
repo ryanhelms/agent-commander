@@ -4,7 +4,7 @@ import SwiftUI
 // ATOMIC LEVEL: Atoms.
 // The smallest usable elements. Native controls (Button, TextField, Menu, Divider) are used directly
 // as atoms wherever they already supply the behavior; the types here add Commander's token styling
-// or a required accessibility contract. `TerminalWell` (Components.swift) is the AppKit atom.
+// or a required accessibility contract.
 
 // MARK: - Surfaces
 

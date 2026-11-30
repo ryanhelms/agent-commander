@@ -38,6 +38,10 @@ private let fixtureWorkers = [
 private let normalWorkers = ["normal", "available", "future", "nulled"]
 
 @Suite @MainActor struct ProviderAvailabilityTests {
+    @Test func copiesTheObserveCommandForTheWorker() {
+        #expect(ProviderAvailabilityNotice.observeCommand(workerID: "w-371") == "agentctl terminal observe w-371")
+    }
+
     // MARK: Projection
 
     @Test func readsOnlyTheTwoContractValues() throws {

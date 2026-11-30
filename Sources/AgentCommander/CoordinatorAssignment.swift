@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // ATOMIC LEVEL: one molecule and one organism.
-// The coordinator shell keeps the run's assignment out of its scrollback in every display mode.
+// The coordinator shell keeps the run's assignment out of its scrollback.
 // `CoordinatorAssignmentButton` sits in the coordinator's ConsoleTitleBar accessory, beside the
 // display menu, and presents `CoordinatorAssignmentSheet` with the assignment as it was given.
 

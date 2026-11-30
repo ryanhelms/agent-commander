@@ -6,16 +6,52 @@ import SwiftUI
 //
 // The service starts the harness's own command in a dedicated tmux session and returns its
 // socket and session (design/HARNESSES.md). This well attaches one tmux client to that session.
-// Unlike the worker viewer (NativeTerminalWell.swift), which only watches, this terminal takes the
-// keyboard: a sign-in asks for a choice, a pasted code or Return. What is typed goes to tmux and
-// from there to the harness; Agent Commander reads none of it and stores nothing.
+// It is the app's only terminal, and it takes the keyboard: a sign-in asks for a choice, a pasted
+// code or Return. What is typed goes to tmux and from there to the harness; Agent Commander reads
+// none of it and stores nothing. A worker's console is never drawn here: every console is drawn
+// by its registered view (ConsoleViews.swift).
 //
-//   Values     HarnessTerminalLaunch   tmux and its literal arguments for one attachment
+//   Values     NativeTerminalLaunch    one process: its executable, literal arguments and environment
+//              NativeTerminalFeed      what the well draws: a process's output, or fixture bytes
+//              HarnessTerminalLaunch   tmux and its literal arguments for one attachment
 //   AppKit     HarnessTerminalView     SwiftTerm's LocalProcessTerminalView in the console's colours
 //   Leaf       HarnessTerminalWell     one attachment; reports when the client exits
 //   Organism   HarnessSessionSheet     title, command, the well, and Close
-//
-// The worker viewer, the console and the pretty view are not changed by anything here.
+
+/// The one process a terminal well runs, with literal arguments: nothing goes through a shell.
+struct NativeTerminalLaunch: Equatable, Sendable {
+    let executable: URL
+    let arguments: [String]
+    let environment: [String]
+
+    /// The app's environment for the service socket settings, without a parent tmux, with a
+    /// terminal type SwiftTerm renders and a UTF-8 locale so tmux draws box characters.
+    /// With a headless host selected, the socket is that host's forwarded one.
+    static func environment(from base: [String: String] = ProcessInfo.processInfo.environment,
+                            endpoint: ServiceEndpoint = .live) -> [String] {
+        var values = endpoint.agentctlEnvironment(from: base)
+        // The app accepts AC_SOCKET as an alias (ServiceClient); agentctl reads only the full name.
+        // Hand agentctl the socket the app itself uses.
+        if values["AGENT_COMMANDER_SOCKET"] == nil, let alias = values["AC_SOCKET"] {
+            values["AGENT_COMMANDER_SOCKET"] = alias
+        }
+        values.removeValue(forKey: "TMUX")
+        values.removeValue(forKey: "TMUX_PANE")
+        values["TERM"] = "xterm-256color"
+        values["COLORTERM"] = "truecolor"
+        if values["LC_ALL"] == nil, values["LC_CTYPE"] == nil, values["LANG"] == nil {
+            values["LANG"] = "en_US.UTF-8"
+        }
+        return values.map { "\($0.key)=\($0.value)" }.sorted()
+    }
+}
+
+/// What a well draws. A fixture feed starts no process and exists only for design previews.
+enum NativeTerminalFeed: Equatable, Sendable {
+    case process(NativeTerminalLaunch)
+    /// FIXTURE ONLY. Bytes written into the well once, as if a terminal had printed them.
+    case fixture(String)
+}
 
 enum HarnessTerminalLaunch {
     /// Where tmux is usually installed, then the folders on PATH.

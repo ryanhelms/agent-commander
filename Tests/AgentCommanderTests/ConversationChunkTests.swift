@@ -53,14 +53,14 @@ private let reply = """
     """
 
 @Suite struct ConversationChunkTests {
-    @Test func aStreamedReplyIsOneTurnInPrettyAndEveryChunkInConsole() throws {
+    @Test func aStreamedReplyJoinsEveryRecordedChunk() throws {
         let tokens = pieces(of: reply, count: 87)
         #expect(tokens.count == 87)
         let prompt = try message(#"{"id":"w:1","role":"user","content":"fix it"}"#)
         let chunks = try tokens.enumerated().map { try chunk($0.offset + 2, $0.element) }
         let entries = TranscriptEntry.entries(from: [prompt] + chunks)
 
-        // Console: the prompt and one entry per chunk, in the order they arrived.
+        // The transcript retains the prompt and one entry per chunk in arrival order.
         #expect(entries.count == 88)
         #expect(entries.map(\.id) == ["w:1"] + chunks.map(\.id))
 
@@ -74,10 +74,7 @@ private let reply = """
         #expect(shown[1].plainText == reply)
     }
 
-    /// The defect Computer Use found: Console drew each token of a reply on its own line
-    /// ("The" / "sw" / "atch" … "C" / "ED" / "AR"). Console now lays out the same joined turn
-    /// Pretty does, and keeps everything else as the service wrote it.
-    @Test func consoleReadsAStreamedReplyAsOneTurnAndKeepsEveryRecord() throws {
+    @Test func prettyJoinsRepliesAndKeepsEveryRecord() throws {
         let tokens = ["The", " sw", "atch", " is", " teal", ",\n", "and", " your", " receipt", " code", " is\n\n",
                       "  C", "ED", "AR", "-", "472", "91", ".", "\n"]
         let replyText = "The swatch is teal,\nand your receipt code is\n\n  CEDAR-47291.\n"
@@ -105,68 +102,56 @@ private let reply = """
             try chunk(29, "\n", turnID: "t2")
         ]
         let entries = TranscriptEntry.entries(from: messages)
-        let console = TranscriptEntry.displayed(entries, mode: .console)
+        let shown = TranscriptEntry.displayed(entries)
 
         // Chronological, one entry per reply, a boundary at the tool, the note and the diagnostic.
-        #expect(console.map(\.id) == [
+        #expect(shown.map(\.id) == [
             "w:1", "call-1", "w:4", "w:5#chunks", "w:24", "w:25#chunks", "w:27", "w:28#chunks"
         ])
         // The reply is the character stream: no token on its own line, every byte as sent.
-        #expect(console[3].kind == .prose(replyText, fromUser: false))
-        #expect(console[3].plainText == replyText)
-        #expect(Array(console[3].plainText.utf8) == Array(replyText.utf8))
-        #expect(console[3].plainText.contains("  CEDAR-47291."))
-        #expect(console[3].sourceIDs == (5...23).map { "w:\($0)" })
-        #expect(console[5].kind == .prose("Done.", fromUser: false))
-        #expect(console[5].sourceIDs == ["w:25", "w:26"])
+        #expect(shown[3].kind == .prose(replyText, fromUser: false))
+        #expect(shown[3].plainText == replyText)
+        #expect(Array(shown[3].plainText.utf8) == Array(replyText.utf8))
+        #expect(shown[3].plainText.contains("  CEDAR-47291."))
+        #expect(shown[3].sourceIDs == (5...23).map { "w:\($0)" })
+        #expect(shown[5].kind == .prose("Done.", fromUser: false))
+        #expect(shown[5].sourceIDs == ["w:25", "w:26"])
 
-        // Console keeps the service's own text for the usage note and the diagnostic, each as
-        // its own entry in place. Nothing is summarised or folded into an activity.
-        #expect(console[2].kind == .other(role: "system", text: usage))
-        #expect(console[4].kind == .other(role: "system", text: stderr))
-        #expect(console[2] == entries.first { $0.id == "w:4" })
-        #expect(console[4] == entries.first { $0.id == "w:24" })
-        // The tool call with its result, the orphan result and the whitespace reply are all there.
-        #expect(console[1].kind == .tool(name: "mcp.commander.commander_result", detail: nil,
-                                         result: ToolResult(output: "ok", error: nil)))
-        #expect(console[6].kind == .other(role: "tool", text: ""))
-        #expect(console[7].kind == .other(role: "assistant", text: " \n"))
-        #expect(console[7].sourceIDs == ["w:28", "w:29"])
-        #expect(console[0] == entries[0])
+        // Pretty summarises operational notes and keeps the original diagnostic and result.
+        #expect(shown[2].kind == .other(role: "system", text: "Context 11.2k of 475k tokens"))
+        #expect(entries.first { $0.id == "w:4" }?.kind == .other(role: "system", text: usage))
+        #expect(shown[4].kind == .other(role: "system", text: stderr))
+        #expect(shown[4] == entries.first { $0.id == "w:24" })
+        #expect(shown[1].kind == .tool(name: "mcp.commander.commander_result", detail: nil,
+                                       result: ToolResult(output: "ok", error: nil)))
+        #expect(shown[6].kind == .other(role: "tool", text: ""))
+        #expect(shown[7].kind == .other(role: "assistant", text: " \n"))
+        #expect(shown[7].sourceIDs == ["w:28", "w:29"])
+        #expect(shown[0] == entries[0])
 
-        // Pretty joins the same runs under the same IDs. Only its policy differs: the note is a summary.
-        let pretty = TranscriptEntry.displayed(entries, mode: .pretty)
-        #expect(pretty.map(\.id) == console.map(\.id))
-        #expect(pretty[3] == console[3])
-        #expect(pretty[2].kind == .other(role: "system", text: "Context 11.2k of 475k tokens"))
-        #expect(pretty == TranscriptEntry.conversation(entries).filter(PrettyContent.isSubstantive))
-        #expect(TranscriptEntry.folded(entries, policy: .console) == console)
-
-        // Every original message is reached from a disclosure, in both modes, each exactly once.
-        for shown in [console, pretty] {
-            let reached = shown.flatMap { ConsoleRecordDetail.messageIDs(entryID: $0.id, in: messages) }
-            #expect(reached.sorted() == messages.map(\.id).sorted())
-            for entry in shown where entry.sourceIDs.count > 1 {
-                #expect(ConsoleRecordDetail.messageIDs(entryID: entry.id, in: messages) == entry.sourceIDs)
-            }
+        // Every original message is reached from a disclosure exactly once.
+        let reached = shown.flatMap { ConsoleRecordDetail.messageIDs(entryID: $0.id, in: messages) }
+        #expect(reached.sorted() == messages.map(\.id).sorted())
+        for entry in shown where entry.sourceIDs.count > 1 {
+            #expect(ConsoleRecordDetail.messageIDs(entryID: entry.id, in: messages) == entry.sourceIDs)
         }
         #expect(ConsoleRecordDetail.messageIDs(entryID: "call-1", in: messages) == ["w:2", "w:3"])
         #expect(ConsoleRecordDetail.messageIDs(entryID: "w:27", in: messages) == ["w:27"])
         #expect(ConsoleRecordDetail.messageIDs(entryID: "w:99", in: messages).isEmpty)
 
         // The grouped inspector lists each chunk whole, with its exact content.
-        let turn = try #require(ConversationChunks.turn(entryID: console[3].id, in: messages))
+        let turn = try #require(ConversationChunks.turn(entryID: shown[3].id, in: messages))
         let sections = ConsoleRecordDetail.turnSections(turn)
         #expect(try AGUIValue(json: sections[0].json)["content"] == .string(replyText))
         #expect(try AGUIValue(json: sections[1].json) == .array(turn.map(\.allFields)))
 
         // The request surface's window (the PiP) joins the same way and never opens inside a reply.
-        let recent = TranscriptEntry.displayed(TranscriptEntry.recent(entries, count: 4), mode: .console)
+        let recent = TranscriptEntry.displayed(TranscriptEntry.recent(entries, count: 4))
         #expect(recent.map(\.id) == ["w:24", "w:25#chunks", "w:27", "w:28#chunks"])
 
         // A transcript with no live chunks is laid out exactly as it was built.
-        let plain = Array(entries.prefix(3))
-        #expect(TranscriptEntry.displayed(plain, mode: .console) == plain)
+        let plain = Array(entries.prefix(2))
+        #expect(TranscriptEntry.displayed(plain) == plain)
     }
 
     @Test func joinedTextKeepsStreamingWhitespaceAndCodeFences() throws {
@@ -174,7 +159,7 @@ private let reply = """
                       "\tlet y = 2\n", "```", "\n\n", "- one\n", "- two  \n", "  ", "indented tail ", " "]
         let entries = TranscriptEntry.entries(from: try tokens.enumerated().map { try chunk($0.offset + 1, $0.element) })
 
-        // Console keeps its trimmed reading of each message. A chunk that is only whitespace
+        // Transcript entries keep a trimmed reading of each message. A chunk that is only whitespace
         // still has an entry, and its exact text is retained.
         #expect(entries.count == tokens.count)
         #expect(entries[2].kind == .prose("is", fromUser: false))
@@ -368,13 +353,11 @@ private let reply = """
         let replyText = "CINNAMONSTART: the harbor light is **green**. CINNAMONEND"
         let entries = TranscriptEntry.entries(from: messages)
 
-        for mode in [ConsoleDisplayMode.pretty, .console] {
-            let shown = TranscriptEntry.displayed(entries, mode: mode)
-            // One reply, then the notes in their own order after it.
-            #expect(shown.map(\.id) == ["w:1", "w:2#chunks", "w:6", "w:7"])
-            #expect(shown[1].plainText == replyText)
-            #expect(shown[1].sourceIDs == ["w:2", "w:3", "w:4", "w:5", "w:8"])
-        }
+        let shown = TranscriptEntry.displayed(entries)
+        // One reply, then the notes in their own order after it.
+        #expect(shown.map(\.id) == ["w:1", "w:2#chunks", "w:6", "w:7"])
+        #expect(shown[1].plainText == replyText)
+        #expect(shown[1].sourceIDs == ["w:2", "w:3", "w:4", "w:5", "w:8"])
 
         // Show all fields reaches every chunk and no note; each note keeps its own record.
         let turn = try #require(ConversationChunks.turn(entryID: "w:2#chunks", in: messages))
@@ -453,14 +436,12 @@ private let reply = """
         ]
         let text = "Ships **maintain a generous offing**."
         let entries = TranscriptEntry.entries(from: messages)
-        for mode in [ConsoleDisplayMode.pretty, .console] {
-            let shown = TranscriptEntry.displayed(entries, mode: mode)
-            #expect(shown.map(\.id) == ["w:1#chunks", "w:2", "w:3"])
-            #expect(shown[0].plainText == text)
-            #expect(shown[0].sourceIDs == ["w:1", "w:4"])
-            // The skip row and its record are exactly as before.
-            #expect(shown[2] == entries[2])
-        }
+        let shown = TranscriptEntry.displayed(entries)
+        #expect(shown.map(\.id) == ["w:1#chunks", "w:2", "w:3"])
+        #expect(shown[0].plainText == text)
+        #expect(shown[0].sourceIDs == ["w:1", "w:4"])
+        // The skip row and its record are exactly as before.
+        #expect(shown[2] == entries[2])
         #expect(ActivityEvent(entry: entries[2])?.tone == .attention)
         #expect(ConversationChunks.turn(entryID: "w:1#chunks", in: messages)?.map(\.id) == ["w:1", "w:4"])
         #expect(ConsoleRecordDetail.messageIDs(entryID: "w:3", in: messages) == ["w:3"])

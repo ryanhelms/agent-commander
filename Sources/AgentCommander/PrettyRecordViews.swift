@@ -187,13 +187,13 @@ struct PrettyChoiceCard: View {
                     }
                 }
             }
-            Text("Answer this in the terminal.").font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
+            Text("Commander can’t answer this question.").font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
         }
         .padding(.horizontal, metrics.lineInset.width).padding(.vertical, metrics.density == .pip ? 6 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay { shape.strokeBorder(Palette.hairline, lineWidth: 1) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Question from the provider. Answer this in the terminal.")
+        .accessibilityLabel("Question from the provider. Commander can’t answer this question.")
     }
 }
 
@@ -289,7 +289,7 @@ struct PrettyToolCardView<Detail: View>: View {
             case .question:
                 let questions = PrettyChoiceQuestion.questions(input: record?.input)
                 if questions.isEmpty {
-                    Text("Answer this in the terminal.").font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
+                    Text("Commander can’t answer this question.").font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
                 } else {
                     PrettyChoiceCard(questions: questions, metrics: metrics)
                 }

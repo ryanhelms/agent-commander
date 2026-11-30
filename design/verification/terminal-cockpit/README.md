@@ -1,5 +1,7 @@
 # Cockpit terminal design review
 
+> **Superseded by issue #371.** The Console and Terminal views and the standalone terminal window are removed; Pretty is the only console view. This entry is kept as the record of what was verified at the time.
+
 Computer Use captured these four views from the rebuilt macOS app in design-preview mode with sample activity paused. The [approved console proof](../../../poc/agui-console/verification/footer-waiting.jpg) supplies the terminal typography, color, prompt and footer treatment. The original concepts supply the layouts.
 
 | View | Original | Native preview | What changed |

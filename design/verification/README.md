@@ -76,6 +76,8 @@ Changing Codex to Mint updated both Codex workers in an isolated service run and
 
 ### Console and Pretty
 
+> **Superseded by issue #371.** The Console and Terminal views and the standalone terminal window are removed; Pretty is the only console view. This entry is kept as the record of what was verified at the time.
+
 Computer Use exercised the native app against an isolated local service with two sample runs. On the wall, selecting Pretty for **Rollout notes** formatted its Markdown heading, list, inline code and fenced command. The adjacent Compatibility worker kept its terminal output. Selecting Pretty for all consoles also formatted the coordinator and applied to the other run when opened. Selecting Console for all restored the terminal views. [Mixed wall](console-modes/mixed-wall.jpg) · [All consoles in Pretty](console-modes/all-pretty.jpg)
 
 The worker kept its mode through zoom, a new streamed message and the floating request panel. A draft typed into its focused reply field survived a mode change and appeared in PiP. Changing the mode in PiP updated the focused worker when reopened. Tool results expanded in Pretty. [Focused worker](console-modes/pretty-focused.jpg) · [Floating request](console-modes/pretty-pip.png)
