@@ -119,18 +119,52 @@ func TestCommanderCorrelationUsesOriginalInputDuringProgress(t *testing.T) {
 }
 
 func TestRunningCommanderPollCanUseScopedIDWithoutVisibleArguments(t *testing.T) {
-	const title = "commander: commander_wait"
-	event := ConsoleEvent{Sequence: 1, Kind: "tool_call", ToolID: "poll", Name: title, Text: "other",
-		CommanderInput: CommanderToolInput(title, json.RawMessage(`{"request_id":"`+activityQID+`","timeout_seconds":45}`))}
-	messages := aguiMessages("worker", []ConsoleEvent{event})
-	var args struct {
-		Detail    string
-		Commander *commanderActivity
+	const flat = `{"request_id":"` + activityQID + `","timeout_seconds":30}`
+	for _, test := range []struct{ title, input string }{
+		{"commander: commander_wait", flat},
+		{"mcp.commander.commander_wait", `{"server":"commander","tool":"commander_wait","arguments":` + flat + `}`},
+	} {
+		t.Run(test.title, func(t *testing.T) {
+			input := CommanderToolInput(test.title, json.RawMessage(test.input))
+			const scoped = `{"request_id":"` + activityQID + `"}`
+			if input != scoped || CommanderToolInput(test.title, json.RawMessage(input)) != scoped {
+				t.Fatalf("unexpected correlation after restricting arguments to the request ID: %q", input)
+			}
+			event := ConsoleEvent{Sequence: 1, Kind: "tool_call", ToolID: "poll", Name: test.title, Text: "other",
+				CommanderInput: input}
+			messages := aguiMessages("worker", []ConsoleEvent{event})
+			var args struct {
+				Detail    string
+				Commander *commanderActivity
+			}
+			if err := json.Unmarshal([]byte(messages[0].ToolCalls[0].Function.Arguments), &args); err != nil {
+				t.Fatal(err)
+			}
+			if args.Detail != event.Text || args.Commander == nil || args.Commander.RequestID != activityQID {
+				t.Fatalf("the active poll lacks its request ID: %+v", args)
+			}
+		})
 	}
-	if err := json.Unmarshal([]byte(messages[0].ToolCalls[0].Function.Arguments), &args); err != nil {
-		t.Fatal(err)
-	}
-	if args.Detail != event.Text || args.Commander == nil || args.Commander.RequestID != activityQID {
-		t.Fatalf("the active poll lacks its request ID: %+v", args)
+}
+
+func TestCommanderToolInputRejectsUnverifiedCodexEnvelope(t *testing.T) {
+	const title = "mcp.commander.commander_wait"
+	const input = `{"server":"commander","tool":"commander_wait","arguments":{"request_id":"` + activityQID + `"}}`
+	for _, test := range []struct{ label, name, input string }{
+		{"lookalike title", "mcp.other.commander_wait", input},
+		{"another title format", "commander: commander_wait", input},
+		{"mismatched server", title, strings.Replace(input, `"server":"commander"`, `"server":"other"`, 1)},
+		{"mismatched tool", title, strings.Replace(input, `"tool":"commander_wait"`, `"tool":"commander_ask"`, 1)},
+		{"invalid ID", title, strings.Replace(input, activityQID, "q-truncated", 1)},
+		{"nested ID", title, strings.Replace(input, `"request_id":"`+activityQID+`"`, `"data":{"request_id":"`+activityQID+`"}`, 1)},
+		{"nested envelope", title, `{"structuredContent":` + input + `}`},
+		{"unidentified envelope", title, `{"arguments":{"request_id":"` + activityQID + `"}}`},
+		{"flat ID from wrong server", title, `{"server":"other","tool":"commander_wait","request_id":"` + activityQID + `"}`},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			if got := CommanderToolInput(test.name, json.RawMessage(test.input)); got != "" {
+				t.Fatalf("unverified envelope contributed correlation: %s", got)
+			}
+		})
 	}
 }

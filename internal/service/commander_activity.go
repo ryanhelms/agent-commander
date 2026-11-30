@@ -103,8 +103,9 @@ func commanderToolName(name string) string {
 // inputs. The original update, including full arguments, is read through the
 // scoped source.
 func CommanderToolInput(name string, raw json.RawMessage) string {
+	tool := commanderToolName(name)
 	var key string
-	switch commanderToolName(name) {
+	switch tool {
 	case "commander_wait", "commander_withdraw_question", "commander_reply", "commander_reconcile_reply":
 		key = "request_id"
 	case "commander_network_submit", "commander_network_receipt":
@@ -112,7 +113,19 @@ func CommanderToolInput(name string, raw json.RawMessage) string {
 	default:
 		return ""
 	}
-	value := decodeCommanderPayload(string(raw)).text(key)
+	var input commanderPayload
+	if name == "mcp.commander."+tool && json.Unmarshal(raw, &input) == nil &&
+		(input["server"] != nil || input["tool"] != nil || input["arguments"] != nil) {
+		// Codex wraps MCP arguments with the reported server and tool. Both
+		// must agree with the call title before the inner ID is projected.
+		if input.text("server") != "commander" || input.text("tool") != tool {
+			return ""
+		}
+		input = input.object("arguments")
+	} else {
+		input = decodeCommanderPayload(string(raw))
+	}
+	value := input.text(key)
 	if key == "request_id" && localCommanderID(value, "q-") == "" ||
 		key == "id" && !networkCommanderID.MatchString(value) {
 		return ""
