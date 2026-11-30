@@ -172,8 +172,8 @@ func releaseCommand(ctx context.Context, stateDir string, args []string, out *js
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "Installed %s %s from %s and pinned key %s. Nothing is granted yet; run agentctl plugin grant TOOL@VERSION --project DIRECTORY.\n",
-			record.ID, record.Version, record.Source.Repository, record.Source.PublisherKey.Fingerprint)
+		fmt.Fprintf(os.Stderr, "Installed %s %s from %s and pinned key %s.%s\n",
+			record.ID, record.Version, record.Source.Repository, record.Source.PublisherKey.Fingerprint, grantHint(record))
 		return out.Encode(record)
 	case "discard":
 		if len(args) != 2 {

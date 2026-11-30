@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agentcommander/internal/hosted"
+	"agentcommander/internal/plugins"
 )
 
 // routeRequest fills a route pattern with the fixture's real run and worker,
@@ -42,7 +43,13 @@ func TestEveryRouteDeclaresAnAuthClass(t *testing.T) {
 			t.Errorf("%s declares no class", route.Pattern)
 		}
 		for _, class := range route.Classes {
-			if class != ClassOwner && class != ClassWorker {
+			switch class {
+			case ClassOwner, ClassWorker:
+			case ClassPlugin:
+				if _, path, _ := strings.Cut(route.Pattern, " "); path != pluginRoutePrefix+"{path...}" || len(route.Classes) != 1 {
+					t.Errorf("%s uses the plugin class outside the contributed routes", route.Pattern)
+				}
+			default:
 				t.Errorf("%s uses %s, which has no authenticator yet", route.Pattern, class)
 			}
 		}
@@ -79,7 +86,7 @@ func TestOwnerIsRefusedOnEveryWorkerOnlyRoute(t *testing.T) {
 	f := newFixture(t)
 	coordinator := f.run()
 	for _, route := range Routes(f.api) {
-		if slices.Contains(route.Classes, ClassOwner) {
+		if slices.Contains(route.Classes, ClassOwner) || slices.Contains(route.Classes, ClassPlugin) {
 			continue
 		}
 		w := httptest.NewRecorder()
@@ -117,11 +124,15 @@ func TestHostedClientsAreAdmittedOnlyOnForwardedRoutes(t *testing.T) {
 func TestRouteRegistrationRequiresAnAuthenticatedClass(t *testing.T) {
 	forwarded := hosted.Routes()[0].Pattern
 	for name, register := range map[string]func(*routeMux){
-		"no class":            func(m *routeMux) { m.handle("GET /v1/x", routeAuth{}, nil) },
-		"device":              func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassDevice}}, nil) },
-		"plugin":              func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassPlugin}}, nil) },
-		"unknown class":       func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{"guest"}}, nil) },
-		"worker, no relation": func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassWorker}}, nil) },
+		"no class": func(m *routeMux) { m.handle("GET /v1/x", routeAuth{}, nil) },
+		"device":   func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassDevice}}, nil) },
+		"plugin":   func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassPlugin}}, nil) },
+		"plugin and owner": func(m *routeMux) {
+			m.handle("GET /v1/plugins/{id}/{path...}", routeAuth{classes: []AuthClass{ClassPlugin, ClassOwner}}, nil)
+		},
+		"plugin on a kernel path": func(m *routeMux) { m.handle("GET /v1/plugins/{id}", pluginClass, nil) },
+		"unknown class":           func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{"guest"}}, nil) },
+		"worker, no relation":     func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassWorker}}, nil) },
 		"relation, no worker": func(m *routeMux) {
 			m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassOwner}, worker: WorkerSelf}, nil)
 		},
@@ -135,5 +146,59 @@ func TestRouteRegistrationRequiresAnAuthenticatedClass(t *testing.T) {
 			}()
 			register(newRouteMux())
 		})
+	}
+}
+
+// A plugin-class route admits the local owner only: a worker token and a
+// hosted client are refused before the request can reach a plugin.
+func TestPluginClassRoutesRefuseBearerAndHostedCallers(t *testing.T) {
+	plugin := 0
+	for _, route := range Routes(newFixture(t).api) {
+		if !slices.Contains(route.Classes, ClassPlugin) {
+			continue
+		}
+		plugin++
+		auth := routeAuth{classes: route.Classes, worker: route.Worker}
+		if admit(auth, route.Hosted, false, false) != nil {
+			t.Errorf("%s refuses the owner", route.Pattern)
+		}
+		for name, refused := range map[string]error{
+			"a worker token":                admit(auth, route.Hosted, true, false),
+			"a hosted client":               admit(auth, route.Hosted, false, true),
+			"a hosted client with a bearer": admit(auth, route.Hosted, true, true),
+		} {
+			if refused == nil {
+				t.Errorf("%s admits %s", route.Pattern, name)
+			}
+		}
+	}
+	if plugin != 5 {
+		t.Fatalf("found %d plugin-class routes, expected one per method", plugin)
+	}
+}
+
+// Every kernel route under /v1/plugins/{id}/ starts with a segment that
+// install refuses in a contributed route, so a plugin can never collide with
+// one. A new kernel route there fails this until it is reserved.
+func TestKernelPluginRoutesUseReservedSegments(t *testing.T) {
+	for _, route := range Routes(newFixture(t).api) {
+		_, path, _ := strings.Cut(route.Pattern, " ")
+		rest, ok := strings.CutPrefix(path, pluginRoutePrefix)
+		if !ok || slices.Contains(route.Classes, ClassPlugin) {
+			continue
+		}
+		first, _, _ := strings.Cut(rest, "/")
+		if !slices.Contains(plugins.ReservedRouteSegments, first) {
+			t.Errorf("%s: add %q to plugins.ReservedRouteSegments", route.Pattern, first)
+		}
+	}
+	for _, route := range Routes(newFixture(t).api) {
+		_, path, _ := strings.Cut(route.Pattern, " ")
+		if rest, ok := strings.CutPrefix(path, "/v1/plugins/"); ok && !strings.HasPrefix(rest, "{id}") {
+			first, _, _ := strings.Cut(rest, "/")
+			if !slices.Contains(plugins.ReservedRouteSegments, first) {
+				t.Errorf("%s: add %q to plugins.ReservedRouteSegments", route.Pattern, first)
+			}
+		}
 	}
 }

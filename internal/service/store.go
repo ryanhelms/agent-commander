@@ -18,6 +18,7 @@ import (
 
 	"agentcommander/internal/acpprocessor"
 	"agentcommander/internal/events"
+	"agentcommander/internal/pluginstate"
 	"agentcommander/internal/worktrees"
 )
 
@@ -159,6 +160,8 @@ type service struct {
 	liveSource          liveSourceStore
 	elicitations        map[string]*activeElicitation
 	details             toolDetailStore
+	pluginState         *pluginstate.Store         // plugin state sections, outside state and its rollback
+	pluginProjections   map[string]json.RawMessage // each plugin's workspace projection section, guarded by mu
 }
 
 func randomID(prefix string) string {

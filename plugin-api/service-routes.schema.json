@@ -109,12 +109,13 @@
             "GET",
             "POST",
             "PUT",
+            "PATCH",
             "DELETE"
           ]
         },
         "path": {
           "type": "string",
-          "pattern": "^/v1(/([a-z0-9-]+|\\{[a-z]+\\}))+$"
+          "pattern": "^/v1(/([a-z0-9-]+|\\{[a-z]+\\}))+(/\\{[a-z]+\\.\\.\\.\\})?$"
         },
         "classes": {
           "description": "The auth classes the route should accept. A route that serves both the owner and a worker lists both.",

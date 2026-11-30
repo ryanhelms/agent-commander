@@ -49,14 +49,16 @@ type Limits struct {
 	Nodes     int
 	// MessageBytes caps a command's args and its result.
 	MessageBytes int
-	// Deadline bounds a render or a command.
+	// RouteBytes caps a contributed route's request body and its result.
+	RouteBytes int
+	// Deadline bounds a render, a command or a route request.
 	Deadline time.Duration
 }
 
 // DefaultLimits is the budget every service uses.
 var DefaultLimits = Limits{
 	UpdateBytes: 64 << 10, Rate: 10, Burst: 20,
-	TreeBytes: 256 << 10, Nodes: 256, MessageBytes: 16 << 10, Deadline: 5 * time.Second,
+	TreeBytes: 256 << 10, Nodes: 256, MessageBytes: 16 << 10, RouteBytes: 256 << 10, Deadline: 5 * time.Second,
 }
 
 // Errors the page methods return, for the service to map to a status.
@@ -110,6 +112,12 @@ func (r Record) principal() Principal {
 
 // Holds reports whether the plugin declared this capabilities.ui entry.
 func (p Principal) Holds(ui string) bool { return slices.Contains(p.UI, ui) }
+
+// needsProcess reports whether the host keeps a supervisor for the record:
+// it contributes tools, renders a page, serves routes or receives events.
+func (r Record) needsProcess() bool {
+	return len(r.Tools) > 0 || r.servesPages() || (len(r.Command) > 0 && len(r.routes()) > 0) || len(r.Subscriptions()) > 0
+}
 
 // servesPages reports whether the plugin's process renders a page.
 func (r Record) servesPages() bool {

@@ -64,7 +64,7 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "Installed %s %s. Nothing is granted yet; run agentctl plugin grant TOOL@VERSION --project DIRECTORY.\n", record.ID, record.Version)
+		fmt.Fprintf(os.Stderr, "Installed %s %s.%s\n", record.ID, record.Version, grantHint(record))
 		return out.Encode(record)
 	case "update", "staged", "consent", "discard", "rollback":
 		return releaseCommand(ctx, stateDir, args, out)
@@ -165,4 +165,13 @@ func parseGrantArgs(args []string) (tool string, version int, project string, se
 	}
 	project, err = filepath.Abs(project)
 	return id, version, project, settings, err
+}
+
+// grantHint says what is left to do for a plugin with tools; a plugin without
+// any has nothing to grant.
+func grantHint(record plugins.Record) string {
+	if len(record.Tools) == 0 {
+		return ""
+	}
+	return " Nothing is granted yet; run agentctl plugin grant TOOL@VERSION --project DIRECTORY."
 }

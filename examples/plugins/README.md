@@ -1,6 +1,6 @@
 # Writing an Agent Commander plugin
 
-A plugin gives Commander's coordinators new read tools. It is a folder with a `plugin.json` manifest and a program that serves [MCP](https://modelcontextprotocol.io) over stdio. Write the program in any language. [hello](hello) is a complete example in plain Node with no dependencies. A plugin can also add only themes and layouts, with no program; [harbor](harbor) is that example. [Design and security model](../../design/PLUGINS.md)
+A plugin gives Commander's coordinators new read tools. It is a folder with a `plugin.json` manifest and a program that serves [MCP](https://modelcontextprotocol.io) over stdio. Write the program in any language. [hello](hello) is a complete example in plain Node with no dependencies. A plugin can also add only themes and layouts, with no program; [harbor](harbor) is that example. [Design and security model](../../design/PLUGINS.md) · [Plugin author guide](../../plugin-api/GUIDE.md): write, test, sign and release a plugin
 
 ## Try the example
 
@@ -57,7 +57,7 @@ The [conformance suite](../../plugin-api/README.md#conformance-suite) checks a p
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | Always `1`. |
+| `schema` | `1` for this table. Schema 2 adds pages, themes, layouts and harnesses; see the [author guide](../../plugin-api/GUIDE.md#2-manifest). |
 | `id` | Dotted lowercase, such as `acme.jira`. Your tool IDs must start with it. |
 | `version` | Your release, such as `1.2.0`. |
 | `name`, `description` | Shown in `agentctl plugin list`. |

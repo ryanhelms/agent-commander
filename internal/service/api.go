@@ -15,6 +15,7 @@ import (
 
 	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/hosted"
+	"agentcommander/internal/pluginstate"
 	"agentcommander/internal/toolregistry"
 	"agentcommander/internal/worktrees"
 )
@@ -58,6 +59,7 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	if err := s.load(stateDir); err != nil {
 		return nil, err
 	}
+	s.pluginState = pluginstate.Open(filepath.Join(stateDir, pluginstate.DirName))
 	// Coordinators that outlived a service restart keep the tools bound now.
 	for coordinator := range s.activeCoordinators() {
 		binding.pin(coordinator)
@@ -135,7 +137,10 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	}
 	mux := newRouteMux()
 	mux.handle("GET /v1/catalog/notices/events", ownerOnly, s.streamCatalogNotices)
-	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools)
+	s.mu.Lock()
+	bus := s.eventBus()
+	s.mu.Unlock()
+	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools, bus)
 	(&harnessRoutes{stateDir: stateDir, launcher: launcher, contributions: pluginRoutes.contributions}).register(mux)
 	pluginRoutes.register(mux)
 	mux.handle("GET /v1/network/coordinator", workerOnly(WorkerCoordinator), s.handleJSON(s.networkCoordinator))

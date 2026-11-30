@@ -1247,3 +1247,37 @@ enum ContractHarnessEntryKind: String, Codable, Equatable, Sendable, CaseIterabl
     case agent
     case runner
 }
+
+/// One request to a route the plugin contributes, sent host to plugin after the host admitted the caller. path is the route's path as the manifest declares it; params holds each {name} segment of the request. The host forwards no headers. The result is any JSON object, which the host returns to the caller with status 200.
+struct ContractRouteRequest: Codable, Equatable, Sendable {
+    var body: ContractJSON?
+    var method: ContractRouteRequestMethod
+    var params: [String: String]?
+    var path: String
+    var query: [String: [String]]?
+
+    enum CodingKeys: String, CodingKey {
+        case body
+        case method
+        case params
+        case path
+        case query
+    }
+}
+
+enum ContractRouteRequestMethod: String, Codable, Equatable, Sendable, CaseIterable {
+    case GET
+    case POST
+    case PUT
+    case PATCH
+    case DELETE
+}
+
+/// One event on a topic the plugin subscribes to, sent host to plugin as a notification. It carries the topic only: the host removes every payload before delivery.
+struct ContractEventMessage: Codable, Equatable, Sendable {
+    var topic: String
+
+    enum CodingKeys: String, CodingKey {
+        case topic
+    }
+}

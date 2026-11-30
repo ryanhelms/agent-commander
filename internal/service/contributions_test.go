@@ -34,7 +34,7 @@ func testPluginRoutes(t *testing.T, dir string) *pluginRoutes {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newPluginRoutes(dir, binding, binding.refresh)
+	return newPluginRoutes(dir, binding, binding.refresh, nil)
 }
 
 func TestContributionRoutesServeOnlyTheOwner(t *testing.T) {

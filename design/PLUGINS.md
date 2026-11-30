@@ -103,7 +103,7 @@ A schema 2 plugin can contribute a `declarative` page that Commander draws with 
 | `GET /v1/plugins/{id}/pages/{page}/events` | Server-sent events: `page` with `{"revision"}` when the tree must be read again, and `data` with one `page-source` per changed source |
 | `POST /v1/plugins/{id}/pages/{page}/commands` | `{"command","args"?}`, sent to the plugin only when the rendered tree names the command; answers `{"result"}` |
 
-These are owner routes, like the rest of this page's. Plugin-class HTTP routes belong to item 3.5.
+These are owner routes, like the rest of this page's. A plugin's own routes under `/v1/plugins/{id}/` and its event subscriptions are in the [contract README](../plugin-api/README.md#routes-and-events).
 
 ## Cockpit Plugins page (increment 2)
 

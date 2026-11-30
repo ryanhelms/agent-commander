@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"agentcommander/internal/hosted"
 )
@@ -20,11 +21,20 @@ const (
 	// ClassWorker is a managed worker's bearer token. The route's relation
 	// says which worker; the handler checks it against the resource.
 	ClassWorker AuthClass = "worker"
-	// ClassDevice and ClassPlugin have no authenticator yet (plan items 7.5
-	// and 3.5). A route cannot register with them until one exists.
+	// ClassDevice has no authenticator yet (plan item 7.5). A route cannot
+	// register with it until one exists.
 	ClassDevice AuthClass = "device"
+	// ClassPlugin is a route a plugin contributes under /v1/plugins/{id}/.
+	// A plugin holds no credential and never calls the service over HTTP; its
+	// pipe is its principal. The gate admits the local owner, as on an owner
+	// route, and the kernel forwards the request to the plugin over its pipe.
+	// Only the kernel's routes under pluginRoutePrefix may use the class, and
+	// never with another class.
 	ClassPlugin AuthClass = "plugin"
 )
+
+// pluginRoutePrefix is where every plugin-class route lives.
+const pluginRoutePrefix = "/v1/plugins/{id}/"
 
 // WorkerRelation says which worker token the worker class means on a route.
 type WorkerRelation string
@@ -43,7 +53,8 @@ type routeAuth struct {
 }
 
 var (
-	ownerOnly = routeAuth{classes: []AuthClass{ClassOwner}}
+	ownerOnly   = routeAuth{classes: []AuthClass{ClassOwner}}
+	pluginClass = routeAuth{classes: []AuthClass{ClassPlugin}}
 )
 
 func workerOnly(relation WorkerRelation) routeAuth {
@@ -95,7 +106,12 @@ func (m *routeMux) handle(pattern string, auth routeAuth, handler http.HandlerFu
 	for _, class := range auth.classes {
 		switch class {
 		case ClassOwner, ClassWorker:
-		case ClassDevice, ClassPlugin:
+		case ClassPlugin:
+			_, path, _ := strings.Cut(pattern, " ")
+			if len(auth.classes) != 1 || !strings.HasPrefix(path, pluginRoutePrefix) {
+				panic(fmt.Sprintf("service route %s: the plugin class is only for routes under %s, alone", pattern, pluginRoutePrefix))
+			}
+		case ClassDevice:
 			panic(fmt.Sprintf("service route %s: the %s class has no authenticator yet", pattern, class))
 		default:
 			panic(fmt.Sprintf("service route %s: unknown auth class %q", pattern, class))
@@ -130,7 +146,9 @@ func (m *routeMux) handle(pattern string, auth routeAuth, handler http.HandlerFu
 
 // admit checks the caller's kind against the route's classes before the
 // handler reads the body or takes the service lock. A worker credential is
-// checked for validity by requestActor, and its relation by the handler.
+// checked for validity by requestActor, and its relation by the handler. A
+// plugin-class route admits the owner only, so a bearer or hosted request
+// never reaches a plugin.
 func admit(auth routeAuth, forwarded, credential, hostedClient bool) error {
 	switch {
 	case hostedClient:
@@ -143,7 +161,7 @@ func admit(auth routeAuth, forwarded, credential, hostedClient bool) error {
 			return denied()
 		}
 	default:
-		if !auth.accepts(ClassOwner) {
+		if !auth.accepts(ClassOwner) && !auth.accepts(ClassPlugin) {
 			return denied()
 		}
 	}

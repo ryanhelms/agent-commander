@@ -109,11 +109,11 @@ func TestFindHarnessRefusesDisabledTamperedAndShared(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Two plugins whose IDs nest both own the same harness ID.
+	// Two plugins whose IDs nest both own the same harness ID. A plugin's bare
+	// ID is never its harness: install refuses it.
 	installHarnessPlugin(t, state, "acme.echo.agent", "acme.echo.agent.x", "#!/bin/sh\n")
-	installHarnessPlugin(t, state, "acme.echo.agent.x", "acme.echo.agent.x", "#!/bin/sh\n")
 	if h, err := FindHarness(state, "acme.echo.agent.x"); err != nil || h.Plugin.ID != "acme.echo.agent" {
-		t.Fatalf("a plugin's bare ID is not a harness: %+v %v", h, err)
+		t.Fatalf("FindHarness under a nested prefix: %+v %v", h, err)
 	}
 	installHarnessPlugin(t, state, "acme.echo.agent.x", "acme.echo.agent.x.y", "#!/bin/sh\n")
 	installHarnessPlugin(t, state, "acme.echo.agent", "acme.echo.agent.x.y", "#!/bin/sh\n")

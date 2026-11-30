@@ -2,6 +2,8 @@
 
 JSON Schema (draft 2020-12) for the [plugin platform](../design/PLUGIN-PLATFORM.md). Go and Swift types are generated from these files; SDK types will be. The host validates a schema 2 `plugin.json` against `manifest-v2.schema.json`, then applies the rules below in [`internal/plugins`](../internal/plugins/schema2.go). Schema 1 keeps its Go validator.
 
+To write, test and release a plugin, follow the [plugin author guide](GUIDE.md).
+
 ```bash
 go test ./plugin-api
 ```
@@ -47,6 +49,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `tray-verbs.schema.json`, `catalog/tray-verbs.json` | The verbs `commander-network tray` serves; `app` marks those the app sends |
 | `page-tree`, `page-node`, `page-action`, `page-data`, `page-tree-node` | The declarative page vocabulary: a tree of host components and the data they draw |
 | `page-request`, `page-render-result`, `page-command`, `page-data-update` | The `agentcommander/page/*` messages |
+| `route-request`, `event-message` | The `agentcommander/route/request` and `agentcommander/event` messages |
 | `page-view`, `page-source` | The page and data frames the owner routes send the app |
 | `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth classes the service enforces at registration, what its handler checks after that (`today`), and where that is still looser than the class (`gap`) |
 
@@ -61,7 +64,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 
 - A third-party contribution ID, tool ID and extension point ID starts with its plugin ID.
 - IDs are unique, and referenced places, pages, modes and data sources exist.
-- A plugin-defined contribution matches its owner's schema, and the owner is in `requires`.
+- A plugin-defined contribution matches its owner's schema, and the owner is in `requires`, unless a system plugin declares the point.
 - Size limits in bytes, and that a package path stays inside the package.
 - Only system plugins use `native` pages and `order` on a mode.
 - `write` tools are refused until plan item 6.4.
@@ -112,6 +115,17 @@ Every node has a `kind`. Data comes inline in `data`, or from the source named b
 
 Data `title`, `detail` and `tone` update a header or callout while it is shown.
 
+## Routes and events
+
+A plugin with a `runtime` contributes routes under `/v1/plugins/{id}/` and subscribes to event topics.
+
+- **Who calls a route.** `auth` is `plugin`: the local owner calls the route, and the host forwards it to the plugin over its pipe. A plugin holds no credential and never calls the service over HTTP. A bearer or relayed request gets 403 before any lookup. Install refuses `owner`, `worker` and `device` on a contributed route for now.
+- **Paths.** A route may not start with a segment the kernel uses under `/v1/plugins/{id}/`: `log`, `enable`, `disable`, `rollback`, `pages`, `contributions`, `grants`, `releases` or `staged`. Two routes with the same method may not match the same request, as `/items/new` and `/items/{item}` would, and a parameter appears once per path.
+- **Request.** `agentcommander/route/request`, host to plugin, with `route-request` params: the method, the path as declared, each `{name}` value, the query, and the body. The body is a JSON object of at most 256 KiB and must match the route's `request_schema`. No header is forwarded.
+- **Response.** The result is a JSON object of at most 256 KiB that matches `response_schema`. The caller receives it with status 200. A JSON-RPC error or an invalid result is 502, and no answer within five seconds is 504. The plugin sets no headers.
+- **Subscriptions.** A `subscribe` entry needs a `capabilities.events` pattern that covers it, and the person's consent to that pattern. The host sends `agentcommander/event` notifications with `event-message` params, the topic only; every payload is removed. A delivery starts the plugin's process if it is not running. A plugin that reads slowly misses events.
+- **Topics.** Only `workspace.changed`, sent after each durable change to the workspace, reaches a plugin today. Other kernel topics stay inside the service. `publish` entries are accepted and not yet delivered.
+
 ## Conformance suite
 
 Run a plugin folder through the suite before you release it:
@@ -142,7 +156,7 @@ The suite copies the folder as install does and runs the copy, with a scratch da
 
 | Part | Plan item |
 | --- | --- |
-| Plugin-class HTTP routes and event subscriptions | 3.5 |
+| Worker- and device-class contributed routes; plugin event publishing; topics with payloads | not planned yet |
 | Pages over the relay (device auth class) | 7.5 |
 | Declarative layout template format | 3.6 |
 | Veto and plugin-to-plugin call capabilities | 6.6, 6.12 |

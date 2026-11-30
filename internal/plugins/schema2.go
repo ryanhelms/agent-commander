@@ -123,6 +123,20 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 	if err := own("extension point", extensionPoints); err != nil {
 		return err
 	}
+	// A harness outside the plugin's namespace would install and never appear.
+	if m.Contributes != nil {
+		for _, raw := range m.Contributes.Extensions[HarnessPoint] {
+			var entry struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(raw, &entry); err != nil {
+				return fmt.Errorf("%s entry: %w", HarnessPoint, err)
+			}
+			if err := CheckHarnessID(m.ID, entry.ID); err != nil {
+				return err
+			}
+		}
+	}
 	c := m.Contributes
 	if c == nil {
 		return nil
@@ -194,7 +208,10 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 			return err
 		}
 	}
-	return nil
+	if err := checkRoutes(c.Routes); err != nil {
+		return err
+	}
+	return checkEvents(m)
 }
 
 func hasSettings(schema json.RawMessage) bool {

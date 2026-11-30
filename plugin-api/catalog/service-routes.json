@@ -1766,6 +1766,125 @@
     },
     {
       "method": "GET",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "json": {
+          "type": "object"
+        },
+        "description": "At most 256 KiB, checked against the route's request_schema when it declares one. The plugin receives it as body, with the declared path, its {name} params and the query. No header is forwarded."
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "json": {
+          "type": "object"
+        },
+        "description": "At most 256 KiB, checked against the route's request_schema when it declares one. The plugin receives it as body, with the declared path, its {name} params and the query. No header is forwarded."
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "json": {
+          "type": "object"
+        },
+        "description": "At most 256 KiB, checked against the route's request_schema when it declares one. The plugin receives it as body, with the declared path, its {name} params and the query. No header is forwarded."
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only for the plugin class: it refuses any Authorization header and any hosted context. The handler forwards the request to the enabled plugin that contributes a matching route, over its pipe with agentcommander/route/request"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object"
+        },
+        "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects",
       "classes": [
         "owner"

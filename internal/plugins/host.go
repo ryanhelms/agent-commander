@@ -122,7 +122,7 @@ func (h *Host) Read() (*Set, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, record := range set.Records {
-		if len(record.Tools) == 0 && !record.servesPages() {
+		if !record.needsProcess() {
 			continue
 		}
 		refused := set.refused[record.ID]

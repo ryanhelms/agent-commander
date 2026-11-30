@@ -12,6 +12,10 @@
 //   - <id>.ask {"method"}: sends the host a request and keeps the reply.
 //   - <id>.status: the open pages, the host's contract API and the last reply.
 //   - <id>.select {"id"}: answers {"selected": id}.
+//
+// It answers agentcommander/route/request for any route with {"request":
+// params, "events": topics}, where topics lists every agentcommander/event
+// it has received, in order.
 package pluginfixture
 
 import (
@@ -39,6 +43,7 @@ type fixture struct {
 	open    []string
 	hostAPI any
 	asked   json.RawMessage
+	events  []string
 }
 
 // ServePages answers on stdin and stdout until stdin closes.
@@ -120,6 +125,12 @@ func (f *fixture) handle(m message) (any, error) {
 	case "agentcommander/page/command":
 		args, _ := params["args"].(map[string]any)
 		return f.command(page, params["command"].(string), args)
+	case "agentcommander/event":
+		topic, _ := params["topic"].(string)
+		f.events = append(f.events, topic)
+		return nil, nil
+	case "agentcommander/route/request":
+		return map[string]any{"request": params, "events": append([]string{}, f.events...)}, nil
 	}
 	return nil, fmt.Errorf("method not found: %s", m.Method)
 }

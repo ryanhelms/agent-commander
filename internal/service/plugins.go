@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"agentcommander/internal/contributions"
+	"agentcommander/internal/events"
 	"agentcommander/internal/plugins"
 )
 
@@ -35,20 +36,32 @@ type pluginRoutes struct {
 	contributed   map[string]bool
 	// github runs gh for release installs; the zero value finds gh on PATH.
 	github plugins.GitHub
+	// events delivers the bus's topics to the plugins that subscribe.
+	events *pluginEvents
 }
 
-func newPluginRoutes(stateDir string, binding *toolBinding, sync func()) *pluginRoutes {
+// newPluginRoutes binds the current plugins and every later load. bus is the
+// service's event bus, which plugin subscriptions read.
+func newPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *events.Bus) *pluginRoutes {
 	p := &pluginRoutes{
 		stateDir: stateDir, binding: binding, sync: sync,
 		contributions: contributions.New(), contributed: map[string]bool{},
+		events: newPluginEvents(bus, binding.host),
 	}
 	if err := registerHarnessesPlugin(p.contributions); err != nil {
 		log.Printf("the Harnesses system plugin did not register: %v", err)
 	}
 	current, _ := binding.state()
-	p.syncContributions(current)
-	binding.onLoad = p.syncContributions
+	p.bind(current)
+	binding.onLoad = p.bind
 	return p
+}
+
+// bind applies one loaded generation: its contributions and its plugins'
+// event subscriptions.
+func (p *pluginRoutes) bind(g *toolGeneration) {
+	p.syncContributions(g)
+	p.events.sync(g)
 }
 
 func grantKey(g plugins.ProjectGrant) string { return g.Project + "\x00" + g.Tool }
@@ -77,6 +90,7 @@ func (p *pluginRoutes) register(mux *routeMux) {
 	mux.handle("GET /v1/plugins/contributions/events", ownerOnly, p.reportErrors(p.streamContributions))
 	p.registerPages(mux)
 	p.registerReleases(mux)
+	p.registerContributed(mux)
 }
 
 func (p *pluginRoutes) reportErrors(next func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {

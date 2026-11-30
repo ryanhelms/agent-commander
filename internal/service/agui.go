@@ -249,7 +249,7 @@ func (s *service) streamConsole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.workspace == nil {
-		s.workspace = &workspaceProjection{}
+		s.workspace = &workspaceProjection{plugins: s.pluginProjectionsCopy()}
 		s.workspace.rebuild(s.state.Runs)
 	}
 	feed := s.workspace

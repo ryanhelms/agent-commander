@@ -767,3 +767,27 @@ const (
 	HarnessEntryKindAgent  HarnessEntryKind = "agent"
 	HarnessEntryKindRunner HarnessEntryKind = "runner"
 )
+
+// RouteRequest: One request to a route the plugin contributes, sent host to plugin after the host admitted the caller. path is the route's path as the manifest declares it; params holds each {name} segment of the request. The host forwards no headers. The result is any JSON object, which the host returns to the caller with status 200.
+type RouteRequest struct {
+	Body   json.RawMessage     `json:"body,omitempty"`
+	Method RouteRequestMethod  `json:"method"`
+	Params map[string]string   `json:"params,omitempty"`
+	Path   string              `json:"path"`
+	Query  map[string][]string `json:"query,omitempty"`
+}
+
+type RouteRequestMethod string
+
+const (
+	RouteRequestMethodGET    RouteRequestMethod = "GET"
+	RouteRequestMethodPOST   RouteRequestMethod = "POST"
+	RouteRequestMethodPUT    RouteRequestMethod = "PUT"
+	RouteRequestMethodPATCH  RouteRequestMethod = "PATCH"
+	RouteRequestMethodDELETE RouteRequestMethod = "DELETE"
+)
+
+// EventMessage: One event on a topic the plugin subscribes to, sent host to plugin as a notification. It carries the topic only: the host removes every payload before delivery.
+type EventMessage struct {
+	Topic string `json:"topic"`
+}

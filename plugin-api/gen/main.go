@@ -59,6 +59,8 @@ var roots = []struct{ file, name string }{
 	{"page-source", "PageSource"},
 	{"page-view", "PageView"},
 	{"harness-entry", "HarnessEntry"},
+	{"route-request", "RouteRequest"},
+	{"event-message", "EventMessage"},
 }
 
 type node = map[string]any
