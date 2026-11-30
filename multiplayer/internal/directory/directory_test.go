@@ -79,7 +79,7 @@ func TestSignAndVerify(t *testing.T) {
 
 func TestPublicIPAndURL(t *testing.T) {
 	for ip, want := range map[string]bool{
-		"8.8.8.8": true, "2606:4700::1111": true, "10.0.0.1": false, "192.168.1.5": false, "127.0.0.1": false,
+		"8.8.8.8": true, "2606:4700::1111": true, "10.0.0.1": false, "192.168.0.5": false, "127.0.0.1": false,
 		"100.64.0.7": false, "169.254.1.1": false, "fd7a:115c:a1e0::1": false, "::1": false, "0.0.0.0": false, "224.0.0.1": false,
 	} {
 		if got := PublicIP(net.ParseIP(ip)); got != want {

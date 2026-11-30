@@ -41,7 +41,7 @@ import Testing
         #expect(MQTTBridge.address(bridgeURL: " http://100.127.255.1:80/ ") == "100.127.255.1:80")
         #expect(MQTTBridge.address(bridgeURL: "http://127.0.0.1:18830") == "127.0.0.1:18830")
         #expect(MQTTBridge.address(bridgeURL: "http://localhost:18830") == "localhost:18830")
-        for refused in ["https://100.64.0.6:18830", "http://192.168.50.99:18830", "http://100.128.0.1:18830",
+        for refused in ["https://100.64.0.6:18830", "http://192.168.0.99:18830", "http://100.128.0.1:18830",
                         "http://100.63.255.255:18830", "http://100.64.0.6", "http://u:p@100.64.0.6:18830",
                         "http://100.64.0.6:18830/api", "http://100.64.0.6:18830?x=1", "http://nick-bms.tail.internal:18830",
                         "http://8.8.8.8:80", "100.64.0.6:18830", "", "http://100.64.0:18830", "http://100.64.0.256:1"] {
@@ -61,7 +61,7 @@ import Testing
                 == MQTTBridge.defaultAddress)
         // A grant the service loaded wins over one written since; an invalid URL is passed over.
         let grants = [PluginGrant(project: "/a", settings: url("http://100.64.0.7:18830"), active: false),
-                      PluginGrant(project: "/c", settings: url("http://192.168.50.99:18830")),
+                      PluginGrant(project: "/c", settings: url("http://192.168.0.99:18830")),
                       PluginGrant(project: "/d", settings: url("http://100.64.0.6:18830"))]
         #expect(MQTTBridge.address(in: [plugin(grants)]) == "100.64.0.6:18830")
         #expect(MQTTBridge.address(in: [plugin(Array(grants.prefix(2)))]) == "100.64.0.7:18830")

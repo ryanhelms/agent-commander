@@ -16,7 +16,7 @@ What each part ran against:
 
 | # | Step | Result | Evidence |
 |---|---|---|---|
-| 1 | `remote-enable` binds only to the tailnet or loopback address | Pass | `03-…json`: `http://100.64.0.1:8780`. `04-listen-sockets.txt`: one listener, `100.64.0.1:8780`. `02-…txt`: `0.0.0.0`, `[::]`, `localhost`, `:8780` and a LAN address are refused. `06-…txt`: nothing answers on `192.168.1.144`, `192.168.64.1` or `127.0.0.1` |
+| 1 | `remote-enable` binds only to the tailnet or loopback address | Pass | `03-…json`: `http://100.64.0.1:8780`. `04-listen-sockets.txt`: one listener, `100.64.0.1:8780`. `02-…txt`: `0.0.0.0`, `[::]`, `localhost`, `:8780` and a LAN address are refused. `06-…txt`: nothing answers on `192.168.0.20`, `192.168.0.30` or `127.0.0.1` |
 | 2 | `remote-devices` reports `pairing` while a code is on offer, and drops it once the code is used | Pass | `05-…json`, `25-remote-devices-after-pair.json`, `37-…json` |
 | 3 | Unpaired: `GET /` is served without a session, with a CSP and no external assets; every API route answers 401; the page shows the pairing steps | Pass | `07-unpaired.txt` (page bytes equal the embedded `index.html`), `10-web-unpaired-dark.jpg`, `11-web-unpaired-light.jpg` |
 | 4 | Pairing through the QR link in a real browser | Pass, with D7 | The QR code in the tray decodes to exactly `pairURL`. Opening it redirected 303 to `/` and showed the overview (`12-…jpg`). `26-pair-cookie-headers.txt`: `HttpOnly; SameSite=Strict`, 30 days. `document.cookie` is empty in the page. The same code a second time and a wrong code both give 403 |
