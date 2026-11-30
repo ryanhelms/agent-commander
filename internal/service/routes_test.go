@@ -49,6 +49,10 @@ func TestEveryRouteDeclaresAnAuthClass(t *testing.T) {
 				if _, path, _ := strings.Cut(route.Pattern, " "); path != pluginRoutePrefix+"{path...}" || len(route.Classes) != 1 {
 					t.Errorf("%s uses the plugin class outside the contributed routes", route.Pattern)
 				}
+			case ClassDevice:
+				if _, path, _ := strings.Cut(route.Pattern, " "); !strings.HasPrefix(path, deviceRoutePrefix) || len(route.Classes) != 1 {
+					t.Errorf("%s uses the device class outside the device routes", route.Pattern)
+				}
 			default:
 				t.Errorf("%s uses %s, which has no authenticator yet", route.Pattern, class)
 			}
@@ -107,11 +111,14 @@ func TestHostedClientsAreAdmittedOnlyOnForwardedRoutes(t *testing.T) {
 	var admitted []string
 	for _, route := range Routes(newFixture(t).api) {
 		auth := routeAuth{classes: route.Classes, worker: route.Worker}
-		if admit(auth, route.Hosted, false, true) == nil {
+		if admit(auth, route.Hosted, false, true, false) == nil {
 			admitted = append(admitted, route.Pattern)
 		}
-		if admit(auth, route.Hosted, true, true) == nil {
+		if admit(auth, route.Hosted, true, true, false) == nil {
 			t.Errorf("%s admits a hosted request that carries a worker credential", route.Pattern)
+		}
+		if admit(auth, route.Hosted, false, true, true) == nil {
+			t.Errorf("%s admits a hosted request that names a device", route.Pattern)
 		}
 	}
 	slices.Sort(forwarded)
@@ -126,7 +133,10 @@ func TestRouteRegistrationRequiresAnAuthenticatedClass(t *testing.T) {
 	for name, register := range map[string]func(*routeMux){
 		"no class": func(m *routeMux) { m.handle("GET /v1/x", routeAuth{}, nil) },
 		"device":   func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassDevice}}, nil) },
-		"plugin":   func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassPlugin}}, nil) },
+		"device and owner": func(m *routeMux) {
+			m.handle("GET /v1/device/x", routeAuth{classes: []AuthClass{ClassDevice, ClassOwner}}, nil)
+		},
+		"plugin": func(m *routeMux) { m.handle("GET /v1/x", routeAuth{classes: []AuthClass{ClassPlugin}}, nil) },
 		"plugin and owner": func(m *routeMux) {
 			m.handle("GET /v1/plugins/{id}/{path...}", routeAuth{classes: []AuthClass{ClassPlugin, ClassOwner}}, nil)
 		},
@@ -159,13 +169,14 @@ func TestPluginClassRoutesRefuseBearerAndHostedCallers(t *testing.T) {
 		}
 		plugin++
 		auth := routeAuth{classes: route.Classes, worker: route.Worker}
-		if admit(auth, route.Hosted, false, false) != nil {
+		if admit(auth, route.Hosted, false, false, false) != nil {
 			t.Errorf("%s refuses the owner", route.Pattern)
 		}
 		for name, refused := range map[string]error{
-			"a worker token":                admit(auth, route.Hosted, true, false),
-			"a hosted client":               admit(auth, route.Hosted, false, true),
-			"a hosted client with a bearer": admit(auth, route.Hosted, true, true),
+			"a worker token":                admit(auth, route.Hosted, true, false, false),
+			"a hosted client":               admit(auth, route.Hosted, false, true, false),
+			"a hosted client with a bearer": admit(auth, route.Hosted, true, true, false),
+			"a device":                      admit(auth, route.Hosted, false, false, true),
 		} {
 			if refused == nil {
 				t.Errorf("%s admits %s", route.Pattern, name)
@@ -199,6 +210,52 @@ func TestKernelPluginRoutesUseReservedSegments(t *testing.T) {
 			if !slices.Contains(plugins.ReservedRouteSegments, first) {
 				t.Errorf("%s: add %q to plugins.ReservedRouteSegments", route.Pattern, first)
 			}
+		}
+	}
+}
+
+// A device request reaches only the device routes, and a device route admits
+// nothing but a device request: the owner, a worker token and a hosted
+// client are all refused there.
+func TestDeviceClassRoutesAdmitOnlyTheDeviceAgent(t *testing.T) {
+	device := 0
+	for _, route := range Routes(newFixture(t).api) {
+		auth := routeAuth{classes: route.Classes, worker: route.Worker}
+		if !slices.Contains(route.Classes, ClassDevice) {
+			if admit(auth, route.Hosted, false, false, true) == nil {
+				t.Errorf("%s admits a device request", route.Pattern)
+			}
+			continue
+		}
+		device++
+		if admit(auth, route.Hosted, false, false, true) != nil {
+			t.Errorf("%s refuses the device agent", route.Pattern)
+		}
+		for name, refused := range map[string]error{
+			"the owner":               admit(auth, route.Hosted, false, false, false),
+			"a worker token":          admit(auth, route.Hosted, true, false, false),
+			"a device with a bearer":  admit(auth, route.Hosted, true, false, true),
+			"a hosted client":         admit(auth, route.Hosted, false, true, false),
+			"a hosted client, device": admit(auth, route.Hosted, false, true, true),
+		} {
+			if refused == nil {
+				t.Errorf("%s admits %s", route.Pattern, name)
+			}
+		}
+	}
+	if device != 3 {
+		t.Fatalf("found %d device-class routes, expected 3", device)
+	}
+	// Through the gate: an owner page route refuses a device header, and a
+	// malformed or repeated device header is refused everywhere.
+	f := newFixture(t)
+	for _, header := range [][]string{{"peer-1"}, {"bad peer"}, {"peer-1", "peer-2"}} {
+		r := httptest.NewRequest(http.MethodGet, "/v1/plugins", nil)
+		r.Header[deviceHeader] = header
+		w := httptest.NewRecorder()
+		f.api.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("GET /v1/plugins with device %v: %d", header, w.Code)
 		}
 	}
 }

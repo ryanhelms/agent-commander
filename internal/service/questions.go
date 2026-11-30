@@ -120,6 +120,10 @@ func (s *service) reply(req *http.Request, actor string) (outcome, error) {
 	if actor != "" && (actor == w.ID || (actor != r.CoordinatorID && actor != w.ParentID)) {
 		return outcome{}, denied()
 	}
+	// Only the local owner approves a write tool call.
+	if err := s.checkToolApprovalReply(req, actor, q); err != nil {
+		return outcome{}, err
+	}
 	var in struct {
 		Answer     string
 		Generation *int

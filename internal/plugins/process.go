@@ -171,6 +171,10 @@ type supervisor struct {
 	idleTimeout  time.Duration
 	// pages holds the plugin's declarative pages; nil for a plugin without.
 	pages *pageHub
+	// host and record route the plugin's calls to other plugins and to its
+	// points' contributions; the record is the caller's identity.
+	host   *Host
+	record Record
 
 	mu      sync.Mutex
 	session *mcp.ClientSession
@@ -189,9 +193,14 @@ func newSupervisor(l launch, verify func() error) *supervisor {
 	return &supervisor{launch: l, verify: verify, startTimeout: defaultStartTimeout, idleTimeout: defaultIdleTimeout}
 }
 
-// handle receives the plugin's agentcommander/* messages. A plugin without
-// pages has no host calls to make.
+// handle receives the plugin's agentcommander/* messages: calls to other
+// plugins and to its points' contributions, then the page methods.
 func (s *supervisor) handle(method string, params json.RawMessage, call bool) (any, error) {
+	if s.host != nil {
+		if out, err, handled := s.host.hostCall(s.record, method, params, call); handled {
+			return out, err
+		}
+	}
 	if s.pages == nil {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "method not found: " + method}
 	}

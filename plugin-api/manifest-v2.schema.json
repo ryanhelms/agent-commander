@@ -128,6 +128,22 @@
             ]
           },
           "uniqueItems": true
+        },
+        "observe": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/hookOperation"
+          },
+          "uniqueItems": true,
+          "description": "Operations the plugin's hooks.operations entries may observe. An observer receives the operation's subject after it ends."
+        },
+        "veto": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/hookOperation"
+          },
+          "uniqueItems": true,
+          "description": "Operations the plugin's hooks.operations entries may block. A veto hook receives the subject before the operation and may refuse it."
         }
       },
       "description": "Shown for consent at install."
@@ -202,6 +218,13 @@
           "items": {
             "$ref": "state-section.schema.json"
           }
+        },
+        "hooks.operations": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "hook-entry.schema.json"
+          }
         }
       },
       "propertyNames": {
@@ -218,13 +241,14 @@
               "routes",
               "events",
               "tools",
-              "state.sections"
+              "state.sections",
+              "hooks.operations"
             ]
           },
           {
             "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
             "not": {
-              "pattern": "^(nav|state)\\."
+              "pattern": "^(nav|state|hooks)\\."
             }
           }
         ]
@@ -259,6 +283,26 @@
           }
         }
       }
+    },
+    "methods": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "common.schema.json#/$defs/dottedId"
+          },
+          "description": {
+            "$ref": "common.schema.json#/$defs/description"
+          }
+        }
+      },
+      "description": "Requests another plugin may send this one through the host with agentcommander/plugins/call. Each name starts with the plugin ID and a dot. A caller names this plugin in requires.plugins."
     },
     "settings_schema": {
       "anyOf": [

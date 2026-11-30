@@ -1,0 +1,19 @@
+{
+  "schema": 2,
+  "id": "acme.guard",
+  "version": "1.0.0",
+  "api": "1",
+  "name": "Guard",
+  "runtime": { "command": ["./acme-guard"] },
+  "capabilities": { "observe": ["run.start"], "veto": ["tool.call", "commit"] },
+  "contributes": {
+    "tools": [
+      { "id": "acme.guard.note_create", "version": 1, "action": "write", "mcp_tool": "create_note", "description": "Create a note. Each call waits for the person's approval in Needs you." }
+    ],
+    "hooks.operations": [
+      { "id": "acme.guard.runs", "operation": "run.start", "mode": "observe" },
+      { "id": "acme.guard.tools", "operation": "tool.call", "mode": "veto", "description": "Blocks write tools outside working hours." },
+      { "id": "acme.guard.commits", "operation": "commit", "mode": "veto" }
+    ]
+  }
+}

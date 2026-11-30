@@ -34,6 +34,8 @@ const pluginUsage = `usage:
   agentctl plugin revoke TOOL [--project DIRECTORY]
                                           Withdraw a tool from one project, or from all
   agentctl plugin remove ID               Uninstall a plugin and withdraw its grants
+  agentctl plugin share-pages ID on|off   Let friends with a Watch grant read the plugin's
+                                          declarative pages, or stop; off by default
   agentctl plugin conformance [--press] DIRECTORY
                                           Run a plugin folder through the conformance suite
 A running service applies each change without a restart: the next coordinator
@@ -68,6 +70,20 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 		return out.Encode(record)
 	case "update", "updates", "staged", "consent", "discard", "rollback":
 		return releaseCommand(ctx, stateDir, args, out)
+	case "share-pages":
+		if len(args) != 3 || (args[2] != "on" && args[2] != "off") {
+			return errors.New("usage: agentctl plugin share-pages ID on|off")
+		}
+		record, err := plugins.SetSharePages(stateDir, args[1], args[2] == "on")
+		if err != nil {
+			return err
+		}
+		if args[2] == "on" {
+			fmt.Fprintf(os.Stderr, "Friends with a Watch grant on any of your shared workers can now read the pages of %s %s.\n", record.ID, record.Version)
+		} else {
+			fmt.Fprintf(os.Stderr, "%s no longer shares its pages. Pages a friend already holds open close within 30 seconds.\n", record.ID)
+		}
+		return nil
 	case "list":
 		if len(args) != 1 {
 			return errors.New("usage: agentctl plugin list")

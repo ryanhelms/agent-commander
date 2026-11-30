@@ -90,6 +90,7 @@ struct ContractManifestV2: Codable, Equatable, Sendable {
     var description: String?
     var extensionPoints: [ContractManifestV2ExtensionPoints]?
     var id: String
+    var methods: [ContractManifestV2Methods]?
     var name: String
     var requires: ContractManifestV2Requires?
     var runtime: ContractManifestV2Runtime?
@@ -104,6 +105,7 @@ struct ContractManifestV2: Codable, Equatable, Sendable {
         case description
         case extensionPoints = "extension_points"
         case id
+        case methods
         case name
         case requires
         case runtime
@@ -117,13 +119,24 @@ struct ContractManifestV2: Codable, Equatable, Sendable {
 struct ContractManifestV2Capabilities: Codable, Equatable, Sendable {
     var events: [String]?
     var network: [String]?
+    var observe: [ContractHookOperation]?
     var ui: [ContractManifestV2CapabilitiesUI]?
+    var veto: [ContractHookOperation]?
 
     enum CodingKeys: String, CodingKey {
         case events
         case network
+        case observe
         case ui
+        case veto
     }
+}
+
+enum ContractHookOperation: String, Codable, Equatable, Sendable, CaseIterable {
+    case runStart = "run.start"
+    case toolCall = "tool.call"
+    case handoff
+    case commit
 }
 
 enum ContractManifestV2CapabilitiesUI: String, Codable, Equatable, Sendable, CaseIterable {
@@ -135,6 +148,7 @@ enum ContractManifestV2CapabilitiesUI: String, Codable, Equatable, Sendable, Cas
 struct ContractManifestV2Contributes: Codable, Equatable, Sendable {
     var commands: [ContractCommand]?
     var events: [ContractEvent]?
+    var hooksOperations: [ContractHookEntry]?
     var layouts: [ContractLayout]?
     var navGroups: [ContractNavGroup]?
     var navModes: [ContractNavMode]?
@@ -147,12 +161,13 @@ struct ContractManifestV2Contributes: Codable, Equatable, Sendable {
     /// The plugin-defined points, by point ID.
     var extensions: [String: [ContractJSON]] = [:]
 
-    private static let known: Set<String> = ["commands", "events", "layouts", "nav.groups", "nav.modes", "nav.places", "pages", "routes", "state.sections", "themes", "tools"]
+    private static let known: Set<String> = ["commands", "events", "hooks.operations", "layouts", "nav.groups", "nav.modes", "nav.places", "pages", "routes", "state.sections", "themes", "tools"]
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: ContractKey.self)
         commands = try values.decodeIfPresent([ContractCommand].self, forKey: ContractKey("commands"))
         events = try values.decodeIfPresent([ContractEvent].self, forKey: ContractKey("events"))
+        hooksOperations = try values.decodeIfPresent([ContractHookEntry].self, forKey: ContractKey("hooks.operations"))
         layouts = try values.decodeIfPresent([ContractLayout].self, forKey: ContractKey("layouts"))
         navGroups = try values.decodeIfPresent([ContractNavGroup].self, forKey: ContractKey("nav.groups"))
         navModes = try values.decodeIfPresent([ContractNavMode].self, forKey: ContractKey("nav.modes"))
@@ -171,6 +186,7 @@ struct ContractManifestV2Contributes: Codable, Equatable, Sendable {
         var values = encoder.container(keyedBy: ContractKey.self)
         try values.encodeIfPresent(commands, forKey: ContractKey("commands"))
         try values.encodeIfPresent(events, forKey: ContractKey("events"))
+        try values.encodeIfPresent(hooksOperations, forKey: ContractKey("hooks.operations"))
         try values.encodeIfPresent(layouts, forKey: ContractKey("layouts"))
         try values.encodeIfPresent(navGroups, forKey: ContractKey("nav.groups"))
         try values.encodeIfPresent(navModes, forKey: ContractKey("nav.modes"))
@@ -195,6 +211,16 @@ struct ContractManifestV2ExtensionPoints: Codable, Equatable, Sendable {
         case id
         case schema
         case version
+    }
+}
+
+struct ContractManifestV2Methods: Codable, Equatable, Sendable {
+    var description: String?
+    var name: String
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case name
     }
 }
 
@@ -1411,4 +1437,89 @@ struct ContractNoticeSubject: Codable, Equatable, Sendable {
         case repository
         case tag
     }
+}
+
+/// One entry of contributes["hooks.operations"], a kernel point. An observe hook hears about an operation after it ends; a veto hook is asked before it and may block it. The host requires the ID to start with the plugin's ID and a dot, a runtime to answer, and a capabilities.observe or capabilities.veto entry, consented at install, for the operation.
+struct ContractHookEntry: Codable, Equatable, Sendable {
+    var description: String?
+    var id: String
+    var mode: ContractHookEntryMode
+    var operation: ContractHookOperation
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case id
+        case mode
+        case operation
+    }
+}
+
+enum ContractHookEntryMode: String, Codable, Equatable, Sendable, CaseIterable {
+    case observe
+    case veto
+}
+
+/// Host to plugin, a request: may this operation go ahead? The plugin answers with a hook-decision before the host's deadline. A late, failed or malformed answer blocks the operation.
+struct ContractHookCheck: Codable, Equatable, Sendable {
+    var hook: String
+    var operation: ContractHookOperation
+    var subject: ContractJSON
+
+    enum CodingKeys: String, CodingKey {
+        case hook
+        case operation
+        case subject
+    }
+}
+
+/// The plugin's answer to a hook check. block needs a reason, which the caller and Needs you show beside the plugin's name.
+struct ContractHookDecision: Codable, Equatable, Sendable {
+    var decision: ContractHookDecisionDecision
+    var reason: String?
+
+    enum CodingKeys: String, CodingKey {
+        case decision
+        case reason
+    }
+}
+
+enum ContractHookDecisionDecision: String, Codable, Equatable, Sendable, CaseIterable {
+    case allow
+    case block
+}
+
+/// Host to plugin, a notification: an operation an observe hook watches has ended. It is sent after the caller has its answer and never delays the operation.
+struct ContractHookObservation: Codable, Equatable, Sendable {
+    var blockedBy: ContractHookObservationBlockedBy?
+    var hook: String
+    var operation: ContractHookOperation
+    var outcome: ContractHookObservationOutcome
+    var subject: ContractJSON
+
+    enum CodingKeys: String, CodingKey {
+        case blockedBy = "blocked_by"
+        case hook
+        case operation
+        case outcome
+        case subject
+    }
+}
+
+struct ContractHookObservationBlockedBy: Codable, Equatable, Sendable {
+    var hook: String
+    var plugin: String
+    var reason: String
+
+    enum CodingKeys: String, CodingKey {
+        case hook
+        case plugin
+        case reason
+    }
+}
+
+enum ContractHookObservationOutcome: String, Codable, Equatable, Sendable, CaseIterable {
+    case completed
+    case failed
+    case blocked
+    case refused
 }

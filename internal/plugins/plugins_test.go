@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 	case "conformance":
 		pluginfixture.ServeConformance()
 		return
+	case "calls":
+		pluginfixture.ServeCalls()
+		return
 	}
 	os.Exit(m.Run())
 }

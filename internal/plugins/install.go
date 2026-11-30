@@ -95,7 +95,7 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 		ID: manifest.ID, Version: manifest.Version, Name: manifest.Name, Description: manifest.Description,
 		Digest: digest, InstalledAt: time.Now().UTC().Truncate(time.Second), Tools: []ToolRecord{},
 		API: manifest.API, Capabilities: manifest.Capabilities, Requires: manifest.Requires,
-		Contributes: manifest.Contributes, ExtensionPoints: manifest.ExtensionPoints,
+		Contributes: manifest.Contributes, ExtensionPoints: manifest.ExtensionPoints, Methods: manifest.Methods,
 	}
 	if hasSettings(manifest.SettingsSchema) {
 		record.SettingsSchema = manifest.SettingsSchema
@@ -313,9 +313,11 @@ func probeTools(ctx context.Context, l launch, contributed []ToolContribution) (
 		if description == "" || len(description) > maxDescription {
 			return nil, fmt.Errorf("tool %q needs a description of at most %d bytes", c.ID, maxDescription)
 		}
-		records = append(records, ToolRecord{
-			ID: c.ID, Version: c.Version, MCPTool: c.MCPTool, Description: description, InputSchema: schema,
-		})
+		record := ToolRecord{ID: c.ID, Version: c.Version, MCPTool: c.MCPTool, Description: description, InputSchema: schema}
+		if c.Action == "write" {
+			record.Action = c.Action
+		}
+		records = append(records, record)
 	}
 	return records, nil
 }

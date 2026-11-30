@@ -21,7 +21,7 @@ const MethodRouteRequest = "agentcommander/route/request"
 // never shadows or collides with a kernel route. The last five are kernel
 // paths beside /v1/plugins/{id}; a dotted plugin ID never equals them, and
 // they are reserved here too so the list names every kernel word.
-var ReservedRouteSegments = []string{"log", "enable", "disable", "rollback", "pages", "contributions", "grants", "releases", "staged", "updates"}
+var ReservedRouteSegments = []string{"log", "enable", "disable", "rollback", "pages", "contributions", "grants", "releases", "staged", "updates", "sharing"}
 
 // Errors a contributed route returns, for the service to map to a status.
 var (

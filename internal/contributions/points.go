@@ -33,6 +33,10 @@ var kernelSchemas = map[string]string{
 	"events":         "event",
 	"tools":          "tool",
 	"state.sections": "state-section",
+	// hooks.operations is the kernel's hooks point (item 6.6). Its key is
+	// dotted, as the design requires of the catalog's one-word rows, so a
+	// manifest carries it beside the plugin-defined points.
+	"hooks.operations": "hook-entry",
 }
 
 // Point is an extension point that a plugin declares for others to
@@ -57,6 +61,11 @@ type Problem struct {
 	// Waiting is true when no plugin has declared the point yet. The entry
 	// is published once its owner declares the point and the entry matches.
 	Waiting bool `json:"waiting,omitempty"`
+	// Needs names the plugin, from the contributor's requires.plugins, that
+	// owns the point and is missing or at a version outside the range. The
+	// Plugins page says so; the entry returns once that plugin is enabled at
+	// a version in range.
+	Needs string `json:"needs,omitempty"`
 }
 
 func (p Problem) String() string {
@@ -65,7 +74,10 @@ func (p Problem) String() string {
 
 // declared is a point in the registry's table.
 type declared struct {
-	owner    string
+	owner string
+	// system is true for a point a system plugin declares. Contributing to
+	// one needs no requires entry.
+	system   bool
 	version  int
 	schema   []byte
 	resolved *jsonschema.Resolved
@@ -73,8 +85,8 @@ type declared struct {
 
 // Declare replaces the extension points owner declares, in one change, and
 // checks every contribution to an added, changed or withdrawn point again.
-// Only a system plugin declares points; third-party points are plan item
-// 6.12. It refuses the whole call, changing
+// A system plugin uses the design's catalog names; a third-party plugin's
+// point starts with its own ID and a dot. It refuses the whole call, changing
 // nothing, when any point is malformed or another owner declared it. It
 // returns the revision after the call; unchanged declarations do not
 // advance it.
@@ -82,12 +94,9 @@ func (r *Registry) Declare(owner Owner, points []Point) (int, error) {
 	if err := checkOwner(owner); err != nil {
 		return r.Revision(), err
 	}
-	if !owner.System {
-		return r.Revision(), fmt.Errorf("%s: only a system plugin declares extension points; third-party extension points are not supported yet", owner.ID)
-	}
 	next := map[string]declared{}
 	for _, p := range points {
-		d, err := compilePoint(owner.ID, p)
+		d, err := compilePoint(owner, p)
 		if err != nil {
 			return r.Revision(), fmt.Errorf("%s: extension point %q: %w", owner.ID, p.ID, err)
 		}
@@ -106,6 +115,9 @@ func (r *Registry) Declare(owner Owner, points []Point) (int, error) {
 	current := r.owners[owner.ID]
 	if current == nil {
 		current = &set{owner: owner}
+	}
+	if current.owner.System && !owner.System {
+		return r.revision, fmt.Errorf("%s is a system plugin", owner.ID)
 	}
 	if current.owner == owner && r.sameDeclarations(current.declares, next) {
 		return r.revision, nil
@@ -135,18 +147,20 @@ func (r *Registry) Problems(ownerID string) []Problem {
 	return nil
 }
 
-func compilePoint(ownerID string, p Point) (declared, error) {
+func compilePoint(owner Owner, p Point) (declared, error) {
 	switch {
 	// System plugins use the design's catalog names, such as wall.tiles.
-	// Third-party points (item 6.12) must also start with their plugin's ID.
+	// Third-party points must also start with their plugin's ID.
 	case !pointPattern.MatchString(p.ID) || len(p.ID) > 64:
 		return declared{}, errors.New("the ID must be a lowercase name of at most 64 characters")
-	case kernelSchemas[p.ID] != "" || strings.HasPrefix(p.ID, "nav.") || strings.HasPrefix(p.ID, "state."):
+	case kernelSchemas[p.ID] != "" || strings.HasPrefix(p.ID, "nav.") || strings.HasPrefix(p.ID, "state.") || strings.HasPrefix(p.ID, "hooks."):
 		return declared{}, errors.New("the kernel owns this name")
 	// A manifest's contributes keys outside the kernel's are dotted, so an
 	// undotted point could never receive a third-party entry.
 	case !strings.Contains(p.ID, "."):
 		return declared{}, errors.New("the ID must be dotted, such as harnesses.entries; single-word names belong to the kernel")
+	case !owner.System && !strings.HasPrefix(p.ID, owner.ID+"."):
+		return declared{}, fmt.Errorf("the ID must start with the plugin ID %q", owner.ID+".")
 	case p.Version < 1:
 		return declared{}, errors.New("the version must be 1 or more")
 	case len(p.Schema) > maxSchemaBytes:
@@ -164,7 +178,7 @@ func compilePoint(ownerID string, p Point) (declared, error) {
 	if err != nil {
 		return declared{}, fmt.Errorf("the schema must be self-contained: %w", err)
 	}
-	return declared{owner: ownerID, version: p.Version, schema: compact.Bytes(), resolved: resolved}, nil
+	return declared{owner: owner.ID, system: owner.System, version: p.Version, schema: compact.Bytes(), resolved: resolved}, nil
 }
 
 // sameDeclarations reports whether next declares exactly the points in ids,
@@ -172,13 +186,18 @@ func compilePoint(ownerID string, p Point) (declared, error) {
 func (r *Registry) sameDeclarations(ids []string, next map[string]declared) bool {
 	return len(ids) == len(next) && !slices.ContainsFunc(ids, func(id string) bool {
 		n, held := next[id]
-		return !held || r.points[id].version != n.version || !bytes.Equal(r.points[id].schema, n.schema)
+		return !held || r.points[id].version != n.version || r.points[id].system != n.system || !bytes.Equal(r.points[id].schema, n.schema)
 	})
 }
 
-// schemaFor returns the schema an entry of point must match, or a reason it
-// cannot be checked. The caller holds r.mu.
-func (r *Registry) schemaFor(point string) (*jsonschema.Resolved, *Problem) {
+// schemaFor returns the schema the set's entries of point must match, or a
+// reason they are held back. The caller holds r.mu.
+//
+// An entry to a point another third-party plugin declared needs that plugin
+// in the contributor's requires.plugins, at a version in its range. An entry
+// waiting for a point that a required plugin would own names that plugin, so
+// the Plugins page can say which plugin is missing.
+func (r *Registry) schemaFor(s *set, point string) (*jsonschema.Resolved, *Problem) {
 	if name := kernelSchemas[point]; name != "" {
 		resolved, err := pluginapi.Schema(name)
 		if err != nil {
@@ -186,10 +205,28 @@ func (r *Registry) schemaFor(point string) (*jsonschema.Resolved, *Problem) {
 		}
 		return resolved, nil
 	}
-	if d, held := r.points[point]; held {
+	d, held := r.points[point]
+	if !held {
+		p := &Problem{Reason: "no plugin declares this extension point", Waiting: true}
+		for _, id := range slices.Sorted(maps.Keys(s.requires)) {
+			if strings.HasPrefix(point, id+".") {
+				p.Needs = id
+				p.Reason = fmt.Sprintf("needs plugin %s %s, which is not enabled", id, s.requires[id])
+			}
+		}
+		return nil, p
+	}
+	if d.system || d.owner == s.owner.ID {
 		return d.resolved, nil
 	}
-	return nil, &Problem{Reason: "no plugin declares this extension point", Waiting: true}
+	want, named := s.requires[d.owner]
+	if !named {
+		return nil, &Problem{Reason: fmt.Sprintf("the point belongs to plugin %s, which requires.plugins does not name", d.owner)}
+	}
+	if have := r.owners[d.owner].owner.Version; !Satisfies(have, want) {
+		return nil, &Problem{Needs: d.owner, Reason: fmt.Sprintf("needs plugin %s %s; version %s is enabled", d.owner, want, have)}
+	}
+	return d.resolved, nil
 }
 
 // check sorts the set's entries into those it publishes and those it holds
@@ -197,7 +234,7 @@ func (r *Registry) schemaFor(point string) (*jsonschema.Resolved, *Problem) {
 func (r *Registry) check(s *set) {
 	s.accepted, s.problems = map[string][]json.RawMessage{}, nil
 	for _, point := range slices.Sorted(maps.Keys(s.byPoint)) {
-		schema, refused := r.schemaFor(point)
+		schema, refused := r.schemaFor(s, point)
 		for i, value := range s.byPoint[point] {
 			if refused == nil {
 				var document any

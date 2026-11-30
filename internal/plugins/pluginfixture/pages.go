@@ -15,7 +15,9 @@
 //
 // It answers agentcommander/route/request for any route with {"request":
 // params, "events": topics}, where topics lists every agentcommander/event
-// it has received, in order.
+// it has received, in order, and each agentcommander/hook/observed as
+// hook:<operation>:<outcome>. It answers agentcommander/hook/check as hook
+// describes.
 package pluginfixture
 
 import (
@@ -26,6 +28,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 )
 
 type message struct {
@@ -131,8 +134,35 @@ func (f *fixture) handle(m message) (any, error) {
 		return nil, nil
 	case "agentcommander/route/request":
 		return map[string]any{"request": params, "events": append([]string{}, f.events...)}, nil
+	case "agentcommander/hook/check":
+		return f.hook(params)
+	case "agentcommander/hook/observed":
+		operation, _ := params["operation"].(string)
+		outcome, _ := params["outcome"].(string)
+		f.events = append(f.events, "hook:"+operation+":"+outcome)
+		return nil, nil
 	}
 	return nil, fmt.Errorf("method not found: %s", m.Method)
+}
+
+// hook answers agentcommander/hook/check by the hook ID's last segment:
+// allow, block (with a reason naming the operation), slow (answers after
+// two seconds), crash (exits) or garbled (an answer outside the contract).
+func (f *fixture) hook(params map[string]any) (any, error) {
+	id, _ := params["hook"].(string)
+	operation, _ := params["operation"].(string)
+	switch id[strings.LastIndex(id, ".")+1:] {
+	case "block":
+		return map[string]any{"decision": "block", "reason": "fixture policy refuses " + operation}, nil
+	case "slow":
+		time.Sleep(2 * time.Second)
+		return map[string]any{"decision": "allow"}, nil
+	case "crash":
+		os.Exit(3)
+	case "garbled":
+		return map[string]any{"decision": "block"}, nil
+	}
+	return map[string]any{"decision": "allow"}, nil
 }
 
 func (f *fixture) render() map[string]any {

@@ -349,6 +349,27 @@
       "read_only": false
     },
     {
+      "verb": "plugin-pages",
+      "case": "pluginPages",
+      "doc": "A friend's declarative plugin pages (item 7.5), under the Watch grant on `resource`. The row's value is `{\"pages\": [{plugin, plugin_name, plugin_version, page, title}]}`.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "plugin-page",
+      "case": "pluginPage",
+      "doc": "One of a friend's declarative plugin pages (`plugin`, `page`) under the Watch grant on `resource`. The row's value is a PageView; read it again to follow it.",
+      "app": true,
+      "read_only": false
+    },
+    {
+      "verb": "plugin-command",
+      "case": "pluginCommand",
+      "doc": "A press on a friend's plugin page (`plugin`, `page`, `command`, args in `payload`). Needs the Watch grant and a current Control hand-over of `resource`. The row's value is `{\"result\": object}`.",
+      "app": true,
+      "read_only": false
+    },
+    {
       "verb": "review-post",
       "case": "reviewPost",
       "app": true,

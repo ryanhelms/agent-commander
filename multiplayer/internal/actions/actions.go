@@ -73,8 +73,12 @@ type Config struct {
 	ReadDesktopBuild func(context.Context, string) (DesktopBuild, error)
 	// WorkspaceMilestone observes newly persisted recipient milestones.
 	WorkspaceMilestone func(child, stage string, deliveredAt, at time.Time)
-	testGitHub         string
-	testPushURL        string
+	// Controlled reports whether the owner has handed control of the
+	// resource to the peer and the hand-over has not ended. A press on a
+	// plugin page needs it.
+	Controlled  func(peer, resource string) bool
+	testGitHub  string
+	testPushURL string
 }
 
 var (

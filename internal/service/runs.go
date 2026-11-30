@@ -48,6 +48,29 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 	return read(r), nil
 }
 
+// runStartHookSubject is what a run.start hook sees: the project, the
+// harness and the task.
+func (s *service) runStartHookSubject(_ *http.Request, body []byte) (HookSubject, bool) {
+	var in struct {
+		Path, Task, Client string
+		ProjectID          string `json:"project_id,omitempty"`
+	}
+	if json.Unmarshal(body, &in) != nil {
+		return HookSubject{}, false
+	}
+	if in.Path == "" && in.ProjectID != "" {
+		s.mu.Lock()
+		if project := s.projectByID(in.ProjectID); project != nil {
+			in.Path = project.Path
+		}
+		s.mu.Unlock()
+	}
+	if in.Client == "" {
+		in.Client = "claude"
+	}
+	return HookSubject{ProjectPath: filepath.Clean(in.Path), Client: in.Client, Task: hookText(in.Task)}, true
+}
+
 func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 	var in struct {
 		Project, Path, Task, Client string

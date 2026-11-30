@@ -76,6 +76,9 @@ type input struct {
 	TestCommand   []string              `json:"testCommand"`
 	Item          json.RawMessage       `json:"item"`
 	Destination   string                `json:"destination"`
+	Plugin        string                `json:"plugin"`
+	Page          string                `json:"page"`
+	Command       string                `json:"command"`
 }
 type trayGrant struct {
 	ID           string    `json:"id"`
@@ -770,7 +773,7 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 		return a.namedTeamRelay(ctx, s, verb, in)
 	case "workspace-combined":
 		return a.combinedWorkspace(ctx, s, in)
-	case "watch", "handover", "handback", "handovers", "review-post", "fanout":
+	case "watch", "handover", "handback", "handovers", "review-post", "fanout", "plugin-pages", "plugin-page", "plugin-command":
 		return a.liveVerb(ctx, s, verb, in)
 	case "send":
 		result, err := a.requesterVerb(ctx, s, verb, in)

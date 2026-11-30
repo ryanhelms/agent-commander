@@ -56,6 +56,7 @@ func consentItems(caps *pluginapi.ManifestV2Capabilities, runtime bool, env []st
 		for _, ui := range caps.UI {
 			items = append(items, ConsentItem{Kind: ConsentUI, Value: string(ui)})
 		}
+		items = append(items, hookItems(caps)...)
 	}
 	return sortItems(items)
 }
@@ -76,7 +77,7 @@ func ManifestConsent(m pluginapi.ManifestV2) []ConsentItem {
 	if m.Runtime != nil {
 		env = m.Runtime.EnvAllow
 	}
-	return consentItems(m.Capabilities, m.Runtime != nil || shipsProgram(m.Contributes), env)
+	return sortItems(append(append(consentItems(m.Capabilities, m.Runtime != nil || shipsProgram(m.Contributes), env), requiresItems(m.Requires)...), writeItems(m.Contributes)...))
 }
 
 // shipsProgram reports a contribution Commander runs even without a runtime:
@@ -90,7 +91,7 @@ func (r Record) Consented() []ConsentItem {
 	if r.Consent != nil {
 		return sortItems(slices.Clone(r.Consent.Capabilities))
 	}
-	return consentItems(r.Capabilities, len(r.Command) > 0 || shipsProgram(r.Contributes), r.EnvAllow)
+	return sortItems(append(append(consentItems(r.Capabilities, len(r.Command) > 0 || shipsProgram(r.Contributes), r.EnvAllow), requiresItems(r.Requires)...), writeItems(r.Contributes)...))
 }
 
 // addedItems returns the items in next that consented does not hold.

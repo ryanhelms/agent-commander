@@ -88,6 +88,27 @@ func (s *service) getWorkspaceHandoff(req *http.Request, actor string) (outcome,
 	return read(s.workspaceHandoffView(record)), nil
 }
 
+// handoffHookSubject is what a handoff hook sees: the hand-off, its
+// workspace, the anchor run's checkout, and the title and text. A hand-off
+// already reserved under this ID is a replay, so it skips the hooks.
+func (s *service) handoffHookSubject(req *http.Request, body []byte) (HookSubject, bool) {
+	var in workspaceHandoffInput
+	if json.Unmarshal(body, &in) != nil {
+		return HookSubject{}, false
+	}
+	id := req.PathValue("handoff")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.WorkspaceHandoffs[id] != nil {
+		return HookSubject{}, false
+	}
+	subject := HookSubject{HandoffID: id, Workspace: in.Workspace, RunID: in.Anchor, Title: hookText(in.Title), Text: hookText(in.Text)}
+	if anchor := s.run(in.Anchor); anchor != nil {
+		subject.ProjectPath = anchor.Path
+	}
+	return subject, true
+}
+
 func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome, error) {
 	id := req.PathValue("handoff")
 	var in workspaceHandoffInput

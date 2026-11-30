@@ -32,6 +32,7 @@ type ManifestV2 struct {
 	Description     string                      `json:"description,omitempty"`
 	ExtensionPoints []ManifestV2ExtensionPoints `json:"extension_points,omitempty"`
 	ID              string                      `json:"id"`
+	Methods         []ManifestV2Methods         `json:"methods,omitempty"`
 	Name            string                      `json:"name"`
 	Requires        *ManifestV2Requires         `json:"requires,omitempty"`
 	Runtime         *ManifestV2Runtime          `json:"runtime,omitempty"`
@@ -44,8 +45,19 @@ type ManifestV2 struct {
 type ManifestV2Capabilities struct {
 	Events  []string                   `json:"events,omitempty"`
 	Network []string                   `json:"network,omitempty"`
+	Observe []HookOperation            `json:"observe,omitempty"`
 	UI      []ManifestV2CapabilitiesUI `json:"ui,omitempty"`
+	Veto    []HookOperation            `json:"veto,omitempty"`
 }
+
+type HookOperation string
+
+const (
+	HookOperationRunStart HookOperation = "run.start"
+	HookOperationToolCall HookOperation = "tool.call"
+	HookOperationHandoff  HookOperation = "handoff"
+	HookOperationCommit   HookOperation = "commit"
+)
 
 type ManifestV2CapabilitiesUI string
 
@@ -56,22 +68,23 @@ const (
 
 // ManifestV2Contributes: Kernel points by name. Any other dotted key is a plugin-defined point, which the host validates against its owner's schema.
 type ManifestV2Contributes struct {
-	Commands      []Command      `json:"commands,omitempty"`
-	Events        []Event        `json:"events,omitempty"`
-	Layouts       []Layout       `json:"layouts,omitempty"`
-	NavGroups     []NavGroup     `json:"nav.groups,omitempty"`
-	NavModes      []NavMode      `json:"nav.modes,omitempty"`
-	NavPlaces     []NavPlace     `json:"nav.places,omitempty"`
-	Pages         []Page         `json:"pages,omitempty"`
-	Routes        []Route        `json:"routes,omitempty"`
-	StateSections []StateSection `json:"state.sections,omitempty"`
-	Themes        []Theme        `json:"themes,omitempty"`
-	Tools         []Tool         `json:"tools,omitempty"`
+	Commands        []Command      `json:"commands,omitempty"`
+	Events          []Event        `json:"events,omitempty"`
+	HooksOperations []HookEntry    `json:"hooks.operations,omitempty"`
+	Layouts         []Layout       `json:"layouts,omitempty"`
+	NavGroups       []NavGroup     `json:"nav.groups,omitempty"`
+	NavModes        []NavMode      `json:"nav.modes,omitempty"`
+	NavPlaces       []NavPlace     `json:"nav.places,omitempty"`
+	Pages           []Page         `json:"pages,omitempty"`
+	Routes          []Route        `json:"routes,omitempty"`
+	StateSections   []StateSection `json:"state.sections,omitempty"`
+	Themes          []Theme        `json:"themes,omitempty"`
+	Tools           []Tool         `json:"tools,omitempty"`
 	// Extensions holds the plugin-defined points, by point ID.
 	Extensions map[string][]json.RawMessage `json:"-"`
 }
 
-var manifestV2ContributesKeys = []string{"commands", "events", "layouts", "nav.groups", "nav.modes", "nav.places", "pages", "routes", "state.sections", "themes", "tools"}
+var manifestV2ContributesKeys = []string{"commands", "events", "hooks.operations", "layouts", "nav.groups", "nav.modes", "nav.places", "pages", "routes", "state.sections", "themes", "tools"}
 
 // UnmarshalJSON keeps every key the contract does not name in Extensions.
 func (v *ManifestV2Contributes) UnmarshalJSON(raw []byte) error {
@@ -124,6 +137,11 @@ type ManifestV2ExtensionPoints struct {
 	ID      string          `json:"id"`
 	Schema  json.RawMessage `json:"schema"`
 	Version int             `json:"version"`
+}
+
+type ManifestV2Methods struct {
+	Description string `json:"description,omitempty"`
+	Name        string `json:"name"`
 }
 
 type ManifestV2Requires struct {
@@ -876,3 +894,62 @@ type NoticeSubject struct {
 	Repository       string `json:"repository,omitempty"`
 	Tag              string `json:"tag,omitempty"`
 }
+
+// HookEntry: One entry of contributes["hooks.operations"], a kernel point. An observe hook hears about an operation after it ends; a veto hook is asked before it and may block it. The host requires the ID to start with the plugin's ID and a dot, a runtime to answer, and a capabilities.observe or capabilities.veto entry, consented at install, for the operation.
+type HookEntry struct {
+	Description string        `json:"description,omitempty"`
+	ID          string        `json:"id"`
+	Mode        HookEntryMode `json:"mode"`
+	Operation   HookOperation `json:"operation"`
+}
+
+type HookEntryMode string
+
+const (
+	HookEntryModeObserve HookEntryMode = "observe"
+	HookEntryModeVeto    HookEntryMode = "veto"
+)
+
+// HookCheck: Host to plugin, a request: may this operation go ahead? The plugin answers with a hook-decision before the host's deadline. A late, failed or malformed answer blocks the operation.
+type HookCheck struct {
+	Hook      string          `json:"hook"`
+	Operation HookOperation   `json:"operation"`
+	Subject   json.RawMessage `json:"subject"`
+}
+
+// HookDecision: The plugin's answer to a hook check. block needs a reason, which the caller and Needs you show beside the plugin's name.
+type HookDecision struct {
+	Decision HookDecisionDecision `json:"decision"`
+	Reason   string               `json:"reason,omitempty"`
+}
+
+type HookDecisionDecision string
+
+const (
+	HookDecisionDecisionAllow HookDecisionDecision = "allow"
+	HookDecisionDecisionBlock HookDecisionDecision = "block"
+)
+
+// HookObservation: Host to plugin, a notification: an operation an observe hook watches has ended. It is sent after the caller has its answer and never delays the operation.
+type HookObservation struct {
+	BlockedBy *HookObservationBlockedBy `json:"blocked_by,omitempty"`
+	Hook      string                    `json:"hook"`
+	Operation HookOperation             `json:"operation"`
+	Outcome   HookObservationOutcome    `json:"outcome"`
+	Subject   json.RawMessage           `json:"subject"`
+}
+
+type HookObservationBlockedBy struct {
+	Hook   string `json:"hook"`
+	Plugin string `json:"plugin"`
+	Reason string `json:"reason"`
+}
+
+type HookObservationOutcome string
+
+const (
+	HookObservationOutcomeCompleted HookObservationOutcome = "completed"
+	HookObservationOutcomeFailed    HookObservationOutcome = "failed"
+	HookObservationOutcomeBlocked   HookObservationOutcome = "blocked"
+	HookObservationOutcomeRefused   HookObservationOutcome = "refused"
+)

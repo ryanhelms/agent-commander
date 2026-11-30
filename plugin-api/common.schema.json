@@ -67,6 +67,15 @@
       ],
       "description": "A host tone, the same set as the app's Tone: the color a value or row is drawn in."
     },
+    "hookOperation": {
+      "enum": [
+        "run.start",
+        "tool.call",
+        "handoff",
+        "commit"
+      ],
+      "description": "An operation a hook may observe or veto. run.start: POST /v1/runs. tool.call: a coordinator's scoped tool call. handoff: a workspace hand-off reaching this Mac. commit: a coding worker's commit in its worktree."
+    },
     "dataId": {
       "type": "string",
       "minLength": 1,

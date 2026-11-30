@@ -158,16 +158,16 @@ func TestDeclareRefusesAMalformedPointWhole(t *testing.T) {
 		points []Point
 		want   string
 	}{
-		"third party":      {mail, []Point{{ID: "acme.mail.kinds", Version: 1, Schema: object}}, "only a system plugin"},
-		"bad owner":        {Owner{ID: "acme", Version: "1", System: true}, nil, "not a plugin ID"},
-		"malformed name":   {inbox, []Point{{ID: "Wall Tiles", Version: 1, Schema: object}}, "lowercase"},
-		"kernel namespace": {Owner{ID: "nav.extra", Version: "1", System: true}, []Point{{ID: "nav.extra.rows", Version: 1, Schema: object}}, "kernel"},
-		"kernel name":      {inbox, []Point{{ID: "themes", Version: 1, Schema: object}}, "kernel"},
-		"single word":      {inbox, []Point{{ID: "harnesses", Version: 1, Schema: object}}, "dotted"},
-		"no version":       {inbox, []Point{{ID: kindsID, Schema: object}}, "version"},
-		"too big":          {inbox, []Point{{ID: kindsID, Version: 1, Schema: big}}, "exceeds"},
-		"not JSON":         {inbox, []Point{{ID: kindsID, Version: 1, Schema: json.RawMessage(`{`)}}, "not JSON"},
-		"not an object":    {inbox, []Point{{ID: kindsID, Version: 1, Schema: json.RawMessage(`{"type":"string"}`)}}, "JSON object"},
+		"third party outside its ID": {mail, []Point{{ID: "acme.inbox.extra", Version: 1, Schema: object}}, "must start with the plugin ID"},
+		"bad owner":                  {Owner{ID: "acme", Version: "1", System: true}, nil, "not a plugin ID"},
+		"malformed name":             {inbox, []Point{{ID: "Wall Tiles", Version: 1, Schema: object}}, "lowercase"},
+		"kernel namespace":           {Owner{ID: "nav.extra", Version: "1", System: true}, []Point{{ID: "nav.extra.rows", Version: 1, Schema: object}}, "kernel"},
+		"kernel name":                {inbox, []Point{{ID: "themes", Version: 1, Schema: object}}, "kernel"},
+		"single word":                {inbox, []Point{{ID: "harnesses", Version: 1, Schema: object}}, "dotted"},
+		"no version":                 {inbox, []Point{{ID: kindsID, Schema: object}}, "version"},
+		"too big":                    {inbox, []Point{{ID: kindsID, Version: 1, Schema: big}}, "exceeds"},
+		"not JSON":                   {inbox, []Point{{ID: kindsID, Version: 1, Schema: json.RawMessage(`{`)}}, "not JSON"},
+		"not an object":              {inbox, []Point{{ID: kindsID, Version: 1, Schema: json.RawMessage(`{"type":"string"}`)}}, "JSON object"},
 		"external ref": {inbox, []Point{{ID: kindsID, Version: 1, Schema: json.RawMessage(
 			`{"type":"object","properties":{"id":{"$ref":"https://example.com/id.schema.json"}}}`)}}, "self-contained"},
 		"repeated":     {inbox, []Point{kinds, kinds}, "twice"},

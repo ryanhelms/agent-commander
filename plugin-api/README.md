@@ -51,6 +51,8 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `page-tree`, `page-node`, `page-action`, `page-data`, `page-tree-node` | The declarative page vocabulary: a tree of host components and the data they draw |
 | `page-request`, `page-render-result`, `page-command`, `page-data-update` | The `agentcommander/page/*` messages |
 | `route-request`, `event-message` | The `agentcommander/route/request` and `agentcommander/event` messages |
+| `hook-entry` | One entry of `hooks.operations`: an observe or veto hook on `run.start`, `tool.call`, `handoff` or `commit` |
+| `hook-check`, `hook-decision`, `hook-observation` | The `agentcommander/hook/check` request and its answer, and the `agentcommander/hook/observed` notification |
 | `page-view`, `page-source` | The page and data frames the owner routes send the app |
 | `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth classes the service enforces at registration, what its handler checks after that (`today`), and where that is still looser than the class (`gap`) |
 
@@ -68,7 +70,8 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 - A plugin-defined contribution matches its owner's schema, and the owner is in `requires`, unless a system plugin declares the point.
 - Size limits in bytes, and that a package path stays inside the package.
 - Only system plugins use `native` pages and `order` on a mode.
-- `write` tools are refused until plan item 6.4.
+- A `write` tool needs schema 2. Each call waits for the local owner's approval in Needs you, and the tool is a consent item.
+- A `hooks.operations` entry starts with its plugin ID, needs a `runtime`, and needs its operation in `capabilities.observe` or `capabilities.veto` for its mode. A manifest has at most 16 hooks.
 - A theme's token file matches `theme-tokens.schema.json`. Install refuses a file that misses a role and names each missing role, such as `color.live`. A token file is at most 32 KiB, and a manifest has at most 16 themes. A manifest leaves a theme's `tokens` out; the contribution snapshot fills it with the file's contents.
 - A declarative page declares `capabilities.ui` `page` and a panel `panel`; a declarative page without a `source` file has a `runtime`; a static tree file matches `page-tree.schema.json` at install. Every node's `source` is one its page declares.
 - A layout names a host `template` or a `template_file`. The file matches `layout-arrangement.schema.json` (provisional) and is at most 4 KiB; a manifest has at most 16 layouts with a file. Install also refuses a file that names a part twice, puts `mode-rail` in a column with other parts, has no list column or two, has no place list or both, uses `mode-places` or `mode-title` without `mode-rail`, or sets `folds_groups` without `all-places`. A manifest leaves a layout's `arrangement` out; the contribution snapshot fills it with the file's contents.
@@ -121,11 +124,38 @@ Data `title`, `detail` and `tone` update a header or callout while it is shown.
 A plugin with a `runtime` contributes routes under `/v1/plugins/{id}/` and subscribes to event topics.
 
 - **Who calls a route.** `auth` is `plugin`: the local owner calls the route, and the host forwards it to the plugin over its pipe. A plugin holds no credential and never calls the service over HTTP. A bearer or relayed request gets 403 before any lookup. Install refuses `owner`, `worker` and `device` on a contributed route for now.
-- **Paths.** A route may not start with a segment the kernel uses under `/v1/plugins/{id}/`: `log`, `enable`, `disable`, `rollback`, `pages`, `contributions`, `grants`, `releases`, `staged` or `updates`. Two routes with the same method may not match the same request, as `/items/new` and `/items/{item}` would, and a parameter appears once per path.
+- **Paths.** A route may not start with a segment the kernel uses under `/v1/plugins/{id}/`: `log`, `enable`, `disable`, `rollback`, `pages`, `contributions`, `grants`, `releases`, `staged`, `updates` or `sharing`. Two routes with the same method may not match the same request, as `/items/new` and `/items/{item}` would, and a parameter appears once per path.
 - **Request.** `agentcommander/route/request`, host to plugin, with `route-request` params: the method, the path as declared, each `{name}` value, the query, and the body. The body is a JSON object of at most 256 KiB and must match the route's `request_schema`. No header is forwarded.
 - **Response.** The result is a JSON object of at most 256 KiB that matches `response_schema`. The caller receives it with status 200. A JSON-RPC error or an invalid result is 502, and no answer within five seconds is 504. The plugin sets no headers.
 - **Subscriptions.** A `subscribe` entry needs a `capabilities.events` pattern that covers it, and the person's consent to that pattern. The host sends `agentcommander/event` notifications with `event-message` params, the topic only; every payload is removed. A delivery starts the plugin's process if it is not running. A plugin that reads slowly misses events.
 - **Topics.** Only `workspace.changed`, sent after each durable change to the workspace, reaches a plugin today. Other kernel topics stay inside the service. `publish` entries are accepted and not yet delivered.
+
+## Write tools and hooks
+
+- **Write tools.** A `tools` entry with `action: write` waits for the local owner on every call. The call becomes a `tool_approval` request in its run, shown in Needs you with the choices `allow` and `deny`. Only the owner's reply counts, and it approves that one call: the same tool, version, project and arguments. After five minutes without an answer, when the agent stops waiting, or after a service restart, the call does not run. A call that did not run returns `{"refused": {"by", "reason", ...}}` as its result.
+- **Hooks.** A `hooks.operations` entry observes or vetoes `run.start`, `tool.call`, `handoff` or `commit`. A veto hook receives `agentcommander/hook/check` (`hook-check`) before the operation and answers `hook-decision`: `allow`, or `block` with a reason the caller and Needs you show beside the plugin's name. An observe hook receives `agentcommander/hook/observed` (`hook-observation`) after the operation ends.
+- **Deadline.** A veto hook has five seconds, including a process start. A late answer, a crashed process or an answer outside `hook-decision` blocks the operation. The person may allow it once or disable the hook. A missed deadline stops the plugin's process, as for any contract call.
+- **Subject.** A hook receives what the operation acts on: run start's project, harness and task; a tool call's tool and arguments; a hand-off's title and text; a commit's message and paths. Text is cut to 4 KiB. The capabilities `observe` and `veto` show this at consent.
+- **What a hook cannot block.** Disabling or removing a plugin, and disabling a hook, are never hooked.
+
+## Extension points and calls between plugins
+
+A plugin declares `extension_points`, each ID starting with its plugin ID. Another plugin contributes by using the ID as a `contributes` key and naming the owner in `requires.plugins` with a version range.
+
+- **Ranges.** `*`, an exact `1.2.3`, `^1.2`, `~1.2` or `>=1.2.3`, on dotted numbers. A `-` or `+` suffix on the installed version is ignored. Install refuses any other form and a plugin that requires itself.
+- **Consent.** Each `requires.plugins` entry is a consent item, kind `requires`, value the plugin ID.
+- **Publishing.** An entry is published while the owner is enabled at a version in range and the entry matches the owner's schema. Otherwise the Plugins page names the entry and why: the owner is disabled, not installed, refused or at another version, or `requires.plugins` does not name it. The entry returns when the owner does.
+- **Reading.** The owner calls `agentcommander/extensions/list` (plugin to host, request, no params) and gets `{"revision", "contributions"}` with the published entries of its own points. A running owner receives `agentcommander/extensions/changed` (`{"revision"}`) after each registry change.
+- **Methods.** A plugin with a `runtime` lists the requests it answers in `methods`, each name starting with its plugin ID.
+- **Calling.** The caller sends `agentcommander/plugins/call` with `{"method", "params"?, "parent"?}`. The host forwards it to the declaring plugin as `agentcommander/plugins/handle` with `{"call", "method", "caller": {"id", "version"}, "depth", "params"?}` and returns its result. The host sets `caller` from the pipe the call came on.
+- **Refusals.** A call is refused with `-32003` when `requires.plugins` does not name the callee, the callee's version is out of range, or the person did not consent; `-32601` when no enabled plugin declares the method; `-32600` for a plugin's own method; and `-32004` when it breaks a bound. A callee that errs, misses the deadline or is down gives `-32005`.
+- **Bounds.** Params and result are each at most 16 KiB. A call has five seconds. A nested call passes the call ID it is answering as `parent`, inherits that deadline and may be at most 4 calls deep. Each plugin has at most 4 calls in flight, which also bounds a chain whose plugins leave `parent` out.
+
+## Declarative pages over the relay
+
+A friend's Commander can read a declarative page through the relay (plan item 7.5). The request is a variant of the `agent.watch` device action on one of the owner's shared workers, so it needs the friend's current Watch grant on that worker. A press also needs the owner's current Control hand-over of that worker. The owner's device checks both before each request and asks its service on the device-class routes, `/v1/device/plugins/…`. They serve declarative pages only, at most 128 KiB, with fixed error words. Web panels, native pages and plugin routes never travel.
+
+Nothing is shared until the owner turns on sharing for a plugin on this device: `POST /v1/plugins/{id}/sharing` with `{"share_pages": true}` or `agentctl plugin share-pages ID on`. The plugin list's `share_pages` shows the choice. An unshared plugin is absent from the list and its pages are refused by ID. An update that asks for more consent or is signed by another key, and a remove, turn sharing off. A shared plugin's pages are visible to every friend with a Watch grant on any one of the owner's shared workers.
 
 ## Conformance suite
 

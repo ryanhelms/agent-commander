@@ -518,6 +518,7 @@ func (a *Agent) localConfig(s identity.Session) actions.Config {
 	cfg.ReceivedRequest = func(peer, resource, request string) bool {
 		return a.receivedRequest(s.User, peer, resource, request)
 	}
+	cfg.Controlled = func(peer, resource string) bool { return a.controlled(peer, resource) }
 	if a.cfg.configureActions != nil {
 		return a.cfg.configureActions(cfg)
 	}

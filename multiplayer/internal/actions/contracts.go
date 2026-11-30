@@ -67,8 +67,8 @@ var registry, registryErr = register(
 	},
 	descriptor{
 		kind: "agent", name: "agent.watch", recoverable: true, run: watchHandler,
-		description:   "Read the shared worker's live transcript after a cursor. Returns one history page and the worker's state.",
-		payloadSchema: closedObject + `,"properties":{"after":{"type":"string","maxLength":4096}}}`,
+		description:   "Read the shared worker's live transcript after a cursor. Returns one history page and the worker's state. Instead of after, pages lists the owner's declarative plugin pages and page reads one, or presses one of its commands under a current Control hand-over.",
+		payloadSchema: closedObject + `,"properties":{"after":{"type":"string","maxLength":4096},` + pageProperties + `}}`,
 	},
 	descriptor{
 		kind: "agent", name: "agent.suggest", recoverable: true, run: agentHandler,

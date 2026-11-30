@@ -114,9 +114,11 @@ func (r Record) principal() Principal {
 func (p Principal) Holds(ui string) bool { return slices.Contains(p.UI, ui) }
 
 // needsProcess reports whether the host keeps a supervisor for the record:
-// it contributes tools, renders a page, serves routes or receives events.
+// it contributes tools, renders a page, serves routes, receives events,
+// answers methods, owns extension points or calls other plugins.
 func (r Record) needsProcess() bool {
-	return len(r.Tools) > 0 || r.servesPages() || (len(r.Command) > 0 && len(r.routes()) > 0) || len(r.Subscriptions()) > 0
+	return len(r.Tools) > 0 || r.servesPages() || len(r.Subscriptions()) > 0 || len(r.Hooks()) > 0 ||
+		(len(r.Command) > 0 && (len(r.routes()) > 0 || len(r.Methods) > 0 || len(r.ExtensionPoints) > 0 || len(r.requires()) > 0))
 }
 
 // servesPages reports whether the plugin's process renders a page.

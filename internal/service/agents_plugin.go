@@ -107,7 +107,7 @@ func (s *service) registerAgentRoutes(mux *routeMux) {
 	mux.handle("POST /v1/workers/{worker}/live-source/batch", workerOnly(WorkerSelf), s.handleJSONLimit(s.recordLiveSourceBatch, 2<<20))
 	mux.handle("POST /v1/requests/{qid}/reconcile", ownerOrWorker(WorkerSupervisor), s.reconcileSSHReply)
 	mux.handle("POST /v1/runs/{run}/integrations", ownerOrWorker(WorkerCoordinator), s.handle(s.beginIntegration))
-	mux.handle("POST /v1/workers/{worker}/coding/commit", workerOnly(WorkerSelf), s.handle(s.codingCommit))
+	mux.handle("POST /v1/workers/{worker}/coding/commit", workerOnly(WorkerSelf), s.hooked(hookCommit, 1<<20, s.commitHookSubject, s.handle(s.codingCommit)))
 	mux.handle("POST /v1/workers/{worker}/messages", ownerOrWorker(WorkerSupervisor), s.handlePreparedJSON(func(req *http.Request, actor string) (outcome, error) {
 		return s.applyEndpoint(req, actor, s.sendWorkerMessage)
 	}, 1<<20, s.prepareWorkerPrompt))
@@ -153,7 +153,7 @@ func (s *service) registerAgentRoutes(mux *routeMux) {
 	} {
 		handler := s.handle(r.op)
 		if pattern == "POST /v1/runs" {
-			handler = s.bindingTools(handler)
+			handler = s.bindingTools(s.hooked(hookRunStart, 1<<20, s.runStartHookSubject, handler))
 		}
 		mux.handle(pattern, r.auth, handler)
 	}

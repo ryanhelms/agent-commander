@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -40,6 +41,8 @@ type pluginRoutes struct {
 	events *pluginEvents
 	// bus wakes the notice stream after a release or update change.
 	bus *events.Bus
+	// device holds the pages remote peers read open for a while.
+	device deviceHolds
 }
 
 // newPluginRoutes binds the current plugins and every later load. bus is the
@@ -52,6 +55,9 @@ func newPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *ev
 	}
 	if err := registerHarnessesPlugin(p.contributions); err != nil {
 		log.Printf("the Harnesses system plugin did not register: %v", err)
+	}
+	if binding.host != nil {
+		binding.host.SetExtensions(p.contributions.Snapshot)
 	}
 	current, _ := binding.state()
 	p.bind(current)
@@ -91,6 +97,7 @@ func (p *pluginRoutes) register(mux *routeMux) {
 	mux.handle("GET /v1/plugins/contributions", ownerOnly, p.reportErrors(p.listContributions))
 	mux.handle("GET /v1/plugins/contributions/events", ownerOnly, p.reportErrors(p.streamContributions))
 	p.registerPages(mux)
+	p.registerDevice(mux)
 	p.registerReleases(mux)
 	p.registerContributed(mux)
 }
@@ -146,6 +153,9 @@ type PluginView struct {
 	Consented []plugins.ConsentItem `json:"consented_capabilities"`
 	// PreviousVersion is the version a rollback returns to, if one is kept.
 	PreviousVersion string `json:"previous_version,omitempty"`
+	// SharePages is the owner's choice on this device to let friends with a
+	// Watch grant read the plugin's declarative pages. Off by default.
+	SharePages bool `json:"share_pages"`
 }
 
 // PluginList is the body of GET /v1/plugins and of every grant change.
@@ -196,6 +206,7 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 			InstalledAt: r.InstalledAt.UTC().Format("2006-01-02T15:04:05Z"), Digest: r.Digest,
 			SettingsSchema: r.SettingsSchema, Loaded: (loaded[r.ID] == r.Version+"\x00"+r.Digest) != r.Disabled,
 			Tools: make([]PluginTool, 0, len(r.Tools)), Source: r.Source, Consented: r.Consented(),
+			SharePages: plugins.SharesPages(p.stateDir, r),
 		}
 		if r.Previous != nil {
 			view.PreviousVersion = r.Previous.Version
@@ -206,7 +217,9 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 		if view.Problem == "" {
 			var refused []string
 			for _, problem := range p.contributions.Problems(r.ID) {
-				if !problem.Waiting {
+				if problem.Needs != "" {
+					refused = append(refused, problem.Point+" entry "+strconv.Itoa(problem.Entry)+" is disabled: "+neededPlugin(records, problem))
+				} else if !problem.Waiting {
 					refused = append(refused, problem.String())
 				}
 			}
@@ -236,6 +249,24 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 	// one, the plugins the service started with stay until it restarts.
 	list.RestartRequired = p.binding.host == nil && pluginsDiffer
 	return list, nil
+}
+
+// neededPlugin says why a plugin that a contributor requires does not hold
+// the point: it is not installed, disabled, refused or at another version.
+func neededPlugin(records []plugins.Record, problem contributions.Problem) string {
+	if !problem.Waiting {
+		return problem.Reason
+	}
+	for _, r := range records {
+		if r.ID != problem.Needs {
+			continue
+		}
+		if r.Disabled {
+			return "it needs plugin " + r.ID + ", which is disabled"
+		}
+		return "it needs plugin " + r.ID + ", which is refused or does not declare the point"
+	}
+	return "it needs plugin " + problem.Needs + ", which is not installed"
 }
 
 func installed(records []plugins.Record, id string) bool {

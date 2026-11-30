@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -21,8 +23,13 @@ const (
 	// ClassWorker is a managed worker's bearer token. The route's relation
 	// says which worker; the handler checks it against the resource.
 	ClassWorker AuthClass = "worker"
-	// ClassDevice has no authenticator yet (plan item 7.5). A route cannot
-	// register with it until one exists.
+	// ClassDevice is the device agent asking for a remote peer, on the
+	// owner socket with the deviceHeader naming that peer and no
+	// Authorization header. The socket's file permissions authenticate the
+	// device agent, as they do the owner; the class confines it. The device
+	// agent checks the peer's current Watch or Control grant before each
+	// request, and a device request reaches only device routes, which live
+	// under deviceRoutePrefix alone and serve only what may leave this Mac.
 	ClassDevice AuthClass = "device"
 	// ClassPlugin is a route a plugin contributes under /v1/plugins/{id}/.
 	// A plugin holds no credential and never calls the service over HTTP; its
@@ -35,6 +42,23 @@ const (
 
 // pluginRoutePrefix is where every plugin-class route lives.
 const pluginRoutePrefix = "/v1/plugins/{id}/"
+
+// deviceRoutePrefix is where every device-class route lives.
+const deviceRoutePrefix = "/v1/device/"
+
+// deviceHeader names the remote peer a device-class request acts for.
+const deviceHeader = "Agent-Commander-Device"
+
+// devicePeer matches the device agent's peer identifiers.
+var devicePeer = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$`)
+
+type deviceKey struct{}
+
+// deviceFrom returns the remote peer of a device-class request, or "".
+func deviceFrom(ctx context.Context) string {
+	peer, _ := ctx.Value(deviceKey{}).(string)
+	return peer
+}
 
 // WorkerRelation says which worker token the worker class means on a route.
 type WorkerRelation string
@@ -112,7 +136,10 @@ func (m *routeMux) handle(pattern string, auth routeAuth, handler http.HandlerFu
 				panic(fmt.Sprintf("service route %s: the plugin class is only for routes under %s, alone", pattern, pluginRoutePrefix))
 			}
 		case ClassDevice:
-			panic(fmt.Sprintf("service route %s: the %s class has no authenticator yet", pattern, class))
+			_, path, _ := strings.Cut(pattern, " ")
+			if len(auth.classes) != 1 || !strings.HasPrefix(path, deviceRoutePrefix) {
+				panic(fmt.Sprintf("service route %s: the device class is only for routes under %s, alone", pattern, deviceRoutePrefix))
+			}
 		default:
 			panic(fmt.Sprintf("service route %s: unknown auth class %q", pattern, class))
 		}
@@ -136,9 +163,17 @@ func (m *routeMux) handle(pattern string, auth routeAuth, handler http.HandlerFu
 	m.routes = append(m.routes, Route{Pattern: pattern, Classes: slices.Clone(auth.classes), Worker: auth.worker, Hosted: forwarded})
 	m.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		_, credential := r.Header["Authorization"]
-		if err := admit(auth, forwarded, credential, hosted.From(r.Context()) != nil); err != nil {
+		peers, device := r.Header[deviceHeader]
+		if device && (len(peers) != 1 || !devicePeer.MatchString(peers[0])) {
+			respondError(w, denied())
+			return
+		}
+		if err := admit(auth, forwarded, credential, hosted.From(r.Context()) != nil, device); err != nil {
 			respondError(w, err)
 			return
+		}
+		if device {
+			r = r.WithContext(context.WithValue(r.Context(), deviceKey{}, peers[0]))
 		}
 		handler(w, r)
 	})
@@ -148,16 +183,21 @@ func (m *routeMux) handle(pattern string, auth routeAuth, handler http.HandlerFu
 // handler reads the body or takes the service lock. A worker credential is
 // checked for validity by requestActor, and its relation by the handler. A
 // plugin-class route admits the owner only, so a bearer or hosted request
-// never reaches a plugin.
-func admit(auth routeAuth, forwarded, credential, hostedClient bool) error {
+// never reaches a plugin. A device request reaches device routes only, and
+// a device route admits nothing else.
+func admit(auth routeAuth, forwarded, credential, hostedClient, device bool) error {
 	switch {
 	case hostedClient:
 		// The gateway strips the bearer, so a hosted request never carries one.
-		if credential || !forwarded {
+		if credential || device || !forwarded {
 			return denied()
 		}
 	case credential:
-		if !auth.accepts(ClassWorker) {
+		if device || !auth.accepts(ClassWorker) {
+			return denied()
+		}
+	case device:
+		if !auth.accepts(ClassDevice) {
 			return denied()
 		}
 	default:

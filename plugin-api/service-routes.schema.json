@@ -27,9 +27,10 @@
   },
   "$defs": {
     "principal": {
-      "description": "A caller as the handler can tell it apart today. owner: the local socket with no Authorization header, which includes the cockpit, the CLI and runner processes. worker-self: the worker token of the worker in the path. worker-supervisor: the token of the target's parent or its run's coordinator. worker-coordinator: the token of the run's coordinator. worker-project: any worker token whose run has the same project path. hosted: an OAuth client through the hosted gateway, which reaches the handler with no Authorization header. any: no check.",
+      "description": "A caller as the handler can tell it apart today. owner: the local socket with no Authorization header, which includes the cockpit, the CLI and runner processes. worker-self: the worker token of the worker in the path. worker-supervisor: the token of the target's parent or its run's coordinator. worker-coordinator: the token of the run's coordinator. worker-project: any worker token whose run has the same project path. hosted: an OAuth client through the hosted gateway, which reaches the handler with no Authorization header. device: the device agent on the owner socket with an Agent-Commander-Device header naming the remote peer, after it checked the peer's grant. any: no check.",
       "enum": [
         "owner",
+        "device",
         "worker-self",
         "worker-supervisor",
         "worker-coordinator",

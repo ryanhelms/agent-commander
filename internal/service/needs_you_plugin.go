@@ -10,6 +10,8 @@ package service
 // registerNeedsYouRoutes adds the Needs you system plugin's routes to the
 // service mux, each with the auth class and body limit it had in the API core.
 func (s *service) registerNeedsYouRoutes(mux *routeMux) {
+	// A write tool call waits in Needs you for the owner (item 6.4).
+	s.approveWrite = s.awaitToolApproval
 	mux.handle("GET /v1/workers/{worker}/control", workerOnly(WorkerSelf), s.waitWorkerControl)
 	mux.handle("POST /v1/workers/{worker}/elicitations/await", workerOnly(WorkerSelf), s.awaitElicitation)
 	mux.handle("GET /v1/workers/{worker}/elicitations", ownerOnly, s.handleJSON(s.listElicitations))

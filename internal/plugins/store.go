@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"agentcommander/internal/toolregistry"
 	pluginapi "agentcommander/plugin-api"
 )
 
@@ -51,6 +52,8 @@ type Record struct {
 	Requires        *pluginapi.ManifestV2Requires         `json:"requires,omitempty"`
 	Contributes     *pluginapi.ManifestV2Contributes      `json:"contributes,omitempty"`
 	ExtensionPoints []pluginapi.ManifestV2ExtensionPoints `json:"extension_points,omitempty"`
+	// Methods are the requests other plugins may send it through the host.
+	Methods []pluginapi.ManifestV2Methods `json:"methods,omitempty"`
 	// Disabled withdraws the plugin without removing it: it binds no tools,
 	// contributes nothing and runs no process. A record written before this
 	// field existed is enabled.
@@ -72,6 +75,10 @@ type ToolRecord struct {
 	MCPTool     string          `json:"mcp_tool"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"input_schema"`
+	// Action is write for a write tool and absent for a read tool. A build
+	// older than write tools refuses an installed.json that holds one, so it
+	// can never bind a write tool as a read tool without approval.
+	Action toolregistry.Action `json:"action,omitempty"`
 }
 
 // installedSchema is the installed.json format this build writes. Schema 1 is
@@ -144,7 +151,13 @@ func saveInstalled(stateDir string, records []Record) error {
 	if err := backUpOlderInstalled(path); err != nil {
 		return fmt.Errorf("back up %s before upgrading its format: %w", installedName, err)
 	}
-	return writePrivate(path, append(raw, '\n'))
+	if err := writePrivate(path, append(raw, '\n')); err != nil {
+		return err
+	}
+	// A removed plugin, or a version that asks for more, loses page sharing.
+	// SharesPages checks the same, so a failure here shares nothing more.
+	_ = pruneSharing(stateDir, records)
+	return nil
 }
 
 // backUpOlderInstalled keeps a copy of a file written in an older format, such

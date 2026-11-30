@@ -64,6 +64,10 @@ var roots = []struct{ file, name string }{
 	{"event-message", "EventMessage"},
 	{"plugin-index", "PluginIndex"},
 	{"notice", "Notice"},
+	{"hook-entry", "HookEntry"},
+	{"hook-check", "HookCheck"},
+	{"hook-decision", "HookDecision"},
+	{"hook-observation", "HookObservation"},
 }
 
 type node = map[string]any

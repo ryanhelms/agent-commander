@@ -201,7 +201,7 @@ A plugin declares `extension_points`, each with an ID under its own namespace, a
 
 - The host validates every contribution against the owner's schema and stores it in the registry.
 - The owner reads its contributions with `agentcommander/extensions/list` and gets a change notification.
-- Plugins never connect to each other. A call between plugins is a host-routed request that the callee declared and the caller holds a capability for.
+- Plugins never connect to each other. A call between plugins is a host-routed request that the callee declared in its manifest's `methods` and the caller names the callee for in `requires`, with the person's consent. The host sets the caller's identity and bounds each call's size, time and depth.
 - Removing an owner disables its contributors' entries for that point and says so on the Plugins page.
 
 System plugins use the same mechanism. Teams publishes `teams.workspace_tools`; Needs you publishes `needs_you.request_kinds`.

@@ -10,7 +10,9 @@
 // publishes only entries that match. The registry keeps the rest, with the
 // reason, and Problems reports them; the owner's other entries stay
 // published. An entry for a point nobody has declared waits, and is
-// published once a system plugin declares that point.
+// published once a plugin declares that point. An entry for a point another
+// third-party plugin owns also needs that plugin in the contributor's
+// requires.plugins, at a version in range.
 package contributions
 
 import (
@@ -56,6 +58,8 @@ type set struct {
 	byPoint map[string][]json.RawMessage
 	// declares lists the points the owner declared, sorted.
 	declares []string
+	// requires is the owner's requires.plugins: plugin ID to version range.
+	requires map[string]string
 	// accepted holds the entries that match their point's schema; problems
 	// lists the others.
 	accepted map[string][]json.RawMessage
@@ -76,10 +80,28 @@ func New() *Registry {
 // its point's schema is not a refusal of the call: Put keeps it out of the
 // snapshot and Problems reports it.
 func (r *Registry) Put(owner Owner, byPoint map[string][]json.RawMessage) (int, error) {
+	return r.PutRequiring(owner, byPoint, nil)
+}
+
+// PutRequiring is Put for a plugin that names other plugins in its
+// manifest's requires.plugins, as plugin ID to version range. An entry for a
+// point another third-party plugin declared is published only while that
+// plugin is named here and registered at a version in range; Problems
+// reports the entry otherwise. A range the host cannot read refuses the call.
+func (r *Registry) PutRequiring(owner Owner, byPoint map[string][]json.RawMessage, requires map[string]string) (int, error) {
 	next, err := normalize(owner, byPoint)
 	if err != nil {
 		return r.Revision(), err
 	}
+	for id, want := range requires {
+		if !ownerPattern.MatchString(id) || id == owner.ID {
+			return r.Revision(), fmt.Errorf("%s: requires.plugins names %q, which is not another plugin's ID", owner.ID, id)
+		}
+		if err := CheckRange(want); err != nil {
+			return r.Revision(), fmt.Errorf("%s: requires.plugins %s: %w", owner.ID, id, err)
+		}
+	}
+	requires = maps.Clone(requires)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	current := r.owners[owner.ID]
@@ -88,14 +110,22 @@ func (r *Registry) Put(owner Owner, byPoint map[string][]json.RawMessage) (int, 
 		return r.revision, nil
 	case current == nil:
 		current = &set{owner: owner}
-	case len(current.declares) > 0 && !owner.System:
+	case current.owner.System && !owner.System:
 		return r.revision, fmt.Errorf("%s is a system plugin", owner.ID)
-	case current.owner == owner && equal(current.byPoint, next):
+	case current.owner == owner && equal(current.byPoint, next) && maps.Equal(current.requires, requires):
 		return r.revision, nil
 	}
-	current.owner, current.byPoint = owner, next
+	versionChanged := current.owner.Version != owner.Version
+	current.owner, current.byPoint, current.requires = owner, next, requires
 	r.check(current)
 	r.store(current)
+	if versionChanged && len(current.declares) > 0 {
+		// A new version of a point's owner can move contributors into or out
+		// of their requires ranges.
+		for _, other := range r.owners {
+			r.check(other)
+		}
+	}
 	r.changed()
 	return r.revision, nil
 }

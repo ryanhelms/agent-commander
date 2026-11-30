@@ -1,0 +1,9 @@
+{
+  "schema": 2,
+  "id": "acme.guard",
+  "version": "1.0.0",
+  "api": "1",
+  "name": "Guard",
+  "runtime": { "command": ["./acme-guard"] },
+  "capabilities": { "veto": ["plugin.disable"] }
+}

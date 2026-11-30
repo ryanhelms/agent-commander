@@ -123,6 +123,19 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 	if err := own("extension point", extensionPoints); err != nil {
 		return err
 	}
+	var methods []string
+	for _, method := range m.Methods {
+		methods = append(methods, method.Name)
+	}
+	if err := own("method", methods); err != nil {
+		return err
+	}
+	if len(m.Methods) > 0 && m.Runtime == nil {
+		return errors.New("methods need a runtime to answer them")
+	}
+	if err := checkRequires(m); err != nil {
+		return err
+	}
 	// A harness outside the plugin's namespace would install and never appear.
 	if m.Contributes != nil {
 		for _, raw := range m.Contributes.Extensions[HarnessPoint] {
@@ -194,9 +207,6 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 	}
 	mcpNames := map[string]bool{}
 	for _, v := range c.Tools {
-		if v.Action != pluginapi.ToolActionRead {
-			return fmt.Errorf("tool %q: only the read action is supported", v.ID)
-		}
 		if v.ID == m.ID || len(v.Description) > maxDescription {
 			return fmt.Errorf("tool id %q must start with %q and have a short description", v.ID, m.ID+".")
 		}
@@ -212,6 +222,9 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 		}
 	}
 	if err := checkRoutes(c.Routes); err != nil {
+		return err
+	}
+	if err := checkHookEntries(m); err != nil {
 		return err
 	}
 	return checkEvents(m)

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"time"
@@ -26,6 +27,39 @@ type Integration struct {
 	Revisions []string            `json:"revisions"`
 	Target    worktrees.Checkout  `json:"target"`
 	Candidate worktrees.Candidate `json:"candidate"`
+}
+
+// commitHookSubject is what a commit hook sees: the worker, its run, its
+// worktree (or the run's checkout), the message and the files. It skips the
+// hooks for a caller that is not the worker in the path, which codingCommit
+// refuses.
+func (s *service) commitHookSubject(req *http.Request, body []byte) (HookSubject, bool) {
+	var input struct {
+		Files   []string
+		Message string
+	}
+	if json.Unmarshal(body, &input) != nil {
+		return HookSubject{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	actor, err := s.requestActor(req)
+	if err != nil || actor == "" || actor != req.PathValue("worker") {
+		return HookSubject{}, false
+	}
+	run, worker := s.worker(actor)
+	if run == nil {
+		return HookSubject{}, false
+	}
+	path := run.Path
+	if worker.Coding != nil {
+		path = worker.Coding.Path
+	}
+	files := slices.Clone(input.Files)
+	if len(files) > 1000 {
+		files = files[:1000]
+	}
+	return HookSubject{RunID: run.ID, WorkerID: worker.ID, ProjectPath: path, Message: hookText(input.Message), Files: files}, true
 }
 
 func (s *service) codingCommit(req *http.Request, actor string) (outcome, error) {

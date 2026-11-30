@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"agentcommander/internal/toolregistry"
+	pluginapi "agentcommander/plugin-api"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -37,6 +38,16 @@ type Host struct {
 	supervisors map[string]*supervisor // by plugin ID, version and digest
 	closed      bool
 	done        chan struct{}
+	// callees are the plugins the latest read bound with a process, by ID:
+	// the plugins a call can reach. extensions reads the registry snapshot.
+	callees    map[string]callee
+	extensions func() pluginapi.ContributionSnapshot
+
+	// callMu guards the calls between plugins the host is forwarding.
+	callMu   sync.Mutex
+	calls    map[string]callFrame
+	outbound map[string]int
+	nextCall int
 
 	first *Set
 	// Problems lists the plugins the first read refused, such as one whose
@@ -121,6 +132,8 @@ func (h *Host) Read() (*Set, error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	callees := map[string]callee{}
+	defer func() { h.callees = callees }()
 	for _, record := range set.Records {
 		if !record.needsProcess() {
 			continue
@@ -134,6 +147,7 @@ func (h *Host) Read() (*Set, error) {
 		}
 		if sup == nil {
 			sup = newSupervisor(record.launch(h.stateDir), func() error { return record.check(h.stateDir) })
+			sup.host, sup.record = h, record
 			if record.servesPages() {
 				sup.pages = newPageHub(record.principal(), h.limits, h.now, h.logf)
 			}
@@ -144,6 +158,9 @@ func (h *Host) Read() (*Set, error) {
 			}
 		}
 		set.uses[key] = true
+		if refused == nil && len(record.Command) > 0 {
+			callees[record.ID] = callee{record: record, sup: sup}
+		}
 		for _, tool := range record.Tools {
 			set.Tools = append(set.Tools, h.registryTool(record, tool, sup, refused))
 		}
@@ -248,11 +265,12 @@ func (r Record) check(stateDir string) error {
 func (h *Host) registryTool(record Record, tool ToolRecord, sup *supervisor, refused error) toolregistry.Tool {
 	return toolregistry.Tool{
 		Descriptor: toolregistry.Descriptor{
-			ID: tool.ID, Version: tool.Version, Action: toolregistry.Read,
+			ID: tool.ID, Version: tool.Version, Action: tool.toolAction(),
 			Description: tool.Description, InputSchema: tool.InputSchema,
 		},
 		Bind: func(raw json.RawMessage) (toolregistry.Handler, error) {
-			if refused != nil {
+			// A write tool the person did not consent to stays unavailable.
+			if refused != nil || (tool.toolAction() == toolregistry.Write && !record.writeConsented(tool.ID)) {
 				return func(context.Context, toolregistry.Scope, map[string]any) (json.RawMessage, error) {
 					return nil, toolregistry.ErrUnavailable
 				}, nil

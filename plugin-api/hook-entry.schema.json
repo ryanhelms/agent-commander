@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/hook-entry.schema.json",
+  "title": "hooks.operations entry",
+  "description": "One entry of contributes[\"hooks.operations\"], a kernel point. An observe hook hears about an operation after it ends; a veto hook is asked before it and may block it. The host requires the ID to start with the plugin's ID and a dot, a runtime to answer, and a capabilities.observe or capabilities.veto entry, consented at install, for the operation.",
+  "type": "object",
+  "required": [
+    "id",
+    "operation",
+    "mode"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/dottedId"
+    },
+    "operation": {
+      "$ref": "common.schema.json#/$defs/hookOperation"
+    },
+    "mode": {
+      "enum": [
+        "observe",
+        "veto"
+      ]
+    },
+    "description": {
+      "$ref": "common.schema.json#/$defs/description",
+      "description": "What the hook checks, shown beside a block and on the Plugins page."
+    }
+  }
+}

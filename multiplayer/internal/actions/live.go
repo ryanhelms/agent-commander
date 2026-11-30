@@ -9,12 +9,23 @@ import (
 	"time"
 )
 
-func watchHandler(ctx context.Context, cfg Config, r Resource, req Request, _ string, _ bool) (json.RawMessage, error) {
+func watchHandler(ctx context.Context, cfg Config, r Resource, req Request, _ string, recoverOnly bool) (json.RawMessage, error) {
 	var in struct {
 		After string `json:"after"`
+		// Pages and Page read the owner's declarative plugin pages under the
+		// same Watch grant; see pluginPage. An owner device older than this
+		// field refuses them as invalid.
+		Pages *struct{}    `json:"pages,omitempty"`
+		Page  *pageRequest `json:"page,omitempty"`
 	}
 	if strict(req.Payload, &in) != nil || !identifier.MatchString(r.Target) {
 		return nil, ErrInvalid
+	}
+	if in.Pages != nil || in.Page != nil {
+		if in.After != "" || (in.Pages != nil) == (in.Page != nil) {
+			return nil, ErrInvalid
+		}
+		return pluginPage(ctx, cfg, req, in.Page, recoverOnly)
 	}
 	client, e := commanderClient(cfg.CommanderSocket)
 	if e != nil {

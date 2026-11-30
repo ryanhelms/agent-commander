@@ -149,6 +149,43 @@
               "label"
             ]
           }
+        },
+        "kind": {
+          "enum": [
+            "tool_approval"
+          ],
+          "description": "Absent for a question or a provider permission. tool_approval: a write tool call waiting for the local owner, with the choices allow and deny. Only the owner's reply counts: a worker token or a hosted client is refused with 403."
+        },
+        "tool_call": {
+          "type": "object",
+          "description": "Go type service.ToolCallApproval: the exact call a tool_approval request approves.",
+          "properties": {
+            "tool": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            },
+            "description": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            },
+            "arguments": {
+              "type": "object"
+            },
+            "digest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool",
+            "version",
+            "project",
+            "arguments",
+            "digest"
+          ]
         }
       },
       "required": [
@@ -323,6 +360,10 @@
               "previous_version": {
                 "type": "string",
                 "description": "The version POST /v1/plugins/{id}/rollback returns to."
+              },
+              "share_pages": {
+                "type": "boolean",
+                "description": "The owner's choice on this device to share the plugin's declarative pages with friends who hold a Watch grant on any shared worker. Off by default; set with POST /v1/plugins/{id}/sharing."
               }
             },
             "required": [
@@ -553,7 +594,10 @@
             "env",
             "network",
             "events",
-            "ui"
+            "ui",
+            "write",
+            "observe",
+            "veto"
           ]
         },
         "value": {
@@ -563,7 +607,7 @@
       "required": [
         "kind"
       ],
-      "description": "Go type plugins.ConsentItem: one thing a person consents to. process: the plugin runs a process. env: it may read the named environment variable. network, events, ui: the manifest's capabilities entries."
+      "description": "Go type plugins.ConsentItem: one thing a person consents to. process: the plugin runs a process. env: it may read the named environment variable. network, events, ui: the manifest's capabilities entries. write: the plugin may offer the named write tool; each call still waits for approval. observe, veto: the manifest's capabilities.observe and capabilities.veto operations."
     },
     "ReleaseSource": {
       "type": "object",
@@ -794,6 +838,133 @@
       "required": [
         "updates"
       ]
+    },
+    "HookBlock": {
+      "type": "object",
+      "description": "Go type service.HookBlock: one operation a hook blocked.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "operation": {
+          "enum": [
+            "run.start",
+            "tool.call",
+            "handoff",
+            "commit"
+          ]
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "plugin_version": {
+          "type": "string"
+        },
+        "hook": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "failure": {
+          "enum": [
+            "timeout",
+            "unavailable",
+            "invalid"
+          ],
+          "description": "Absent when the hook answered block. Present when it gave no usable answer, which blocks the operation too (fail closed)."
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "worker_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "allow_once",
+              "disable_hook"
+            ]
+          },
+          "description": "allow_once and disable_hook for a failure; empty for a hook's own block."
+        },
+        "allowed_once": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "operation",
+        "plugin",
+        "plugin_version",
+        "hook",
+        "reason",
+        "actions"
+      ]
+    },
+    "HookList": {
+      "type": "object",
+      "description": "Go type service.HookList.",
+      "properties": {
+        "hooks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "plugin": {
+                "type": "string"
+              },
+              "plugin_version": {
+                "type": "string"
+              },
+              "operation": {
+                "enum": [
+                  "run.start",
+                  "tool.call",
+                  "handoff",
+                  "commit"
+                ]
+              },
+              "mode": {
+                "enum": [
+                  "observe",
+                  "veto"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "disabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "plugin",
+              "plugin_version",
+              "operation",
+              "mode",
+              "disabled"
+            ]
+          }
+        }
+      },
+      "required": [
+        "hooks"
+      ]
     }
   },
   "routes": [
@@ -1003,7 +1174,7 @@
           "owner",
           "hosted"
         ],
-        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; a hosted caller must hold the worker's input generation; then reply()"
+        "check": "routeMux.handle admits the owner, and a hosted client because the gateway forwards this route; it refuses any Authorization header; a hosted caller must hold the worker's input generation; then reply(); checkToolApprovalReply: a tool_approval request accepts the local owner only, never a worker token or a hosted client, and only while its call still waits"
       },
       "gap": "The design has no class for hosted clients yet. A hosted client reaches the handler with no Authorization header under the owner class, on the gateway's routes only; the gateway's scopes and per-worker grant separate it from the owner.",
       "request": {
@@ -1470,7 +1641,8 @@
       "response": {
         "json": {
           "$ref": "#/$defs/WorkspaceHandoffStatus"
-        }
+        },
+        "description": "A veto hook on this operation may refuse it with 403 and {\"error\", \"blocked\": HookBlock}, naming the plugin, hook and reason."
       }
     },
     {
@@ -1963,6 +2135,161 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/sharing",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header, a device request and any hosted context; the hosted gateway does not forward the route and the handler refuses a hosted context again"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "share_pages": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "share_pages"
+          ]
+        },
+        "description": "Turn on or off sharing the plugin's declarative pages with friends who hold a Watch grant on any of the owner's shared workers. Off by default. An update that asks for more consent or is signed by another key, and a remove, turn it off. Turning it off ends held reads."
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PluginList"
+        },
+        "description": "The plugin list, as GET /v1/plugins; each plugin's share_pages is the current choice."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/plugins/pages",
+      "classes": [
+        "device"
+      ],
+      "today": {
+        "accepts": [
+          "device"
+        ],
+        "check": "routeMux.handle admits only the device class: the owner socket with one Agent-Commander-Device header naming the peer and no Authorization header or hosted context. The device agent checks the peer's current grant on its side before each request. Only a plugin whose share_pages the owner turned on is listed or served."
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "required": [
+            "pages"
+          ],
+          "properties": {
+            "pages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "plugin",
+                  "plugin_name",
+                  "plugin_version",
+                  "page",
+                  "title"
+                ],
+                "properties": {
+                  "plugin": {
+                    "type": "string"
+                  },
+                  "plugin_name": {
+                    "type": "string"
+                  },
+                  "plugin_version": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "The declarative pages of every enabled plugin that declares capabilities.ui \"page\". Web panels and native pages are never listed."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/plugins/{id}/pages/{page}",
+      "classes": [
+        "device"
+      ],
+      "today": {
+        "accepts": [
+          "device"
+        ],
+        "check": "routeMux.handle admits only the device class: the owner socket with one Agent-Commander-Device header naming the peer and no Authorization header or hosted context. The device agent checks the peer's current grant on its side before each request. Only a plugin whose share_pages the owner turned on is listed or served."
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PageView"
+        },
+        "description": "The page as GET /v1/plugins/{id}/pages/{page} serves it, at most 128 KiB, or 413. The read holds the page open for 30 seconds so the plugin keeps its data current; each read renews it. Errors are fixed words: page not found (404, also for a disabled, refused or missing plugin and a web panel), the plugin did not answer in time (504), the plugin could not answer and the plugin is unavailable (502)."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/plugins/{id}/pages/{page}/commands",
+      "classes": [
+        "device"
+      ],
+      "today": {
+        "accepts": [
+          "device"
+        ],
+        "check": "routeMux.handle admits only the device class: the owner socket with one Agent-Commander-Device header naming the peer and no Authorization header or hosted context. The device agent checks the peer's current grant on its side before each request. Only a plugin whose share_pages the owner turned on is listed or served. A press needs the peer's Watch grant and a current Control hand-over; the device agent checks both."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "result"
+          ]
+        },
+        "description": "As POST /v1/plugins/{id}/pages/{page}/commands, with the device route's fixed error words; an unknown command is 400 the page names no such command."
+      }
+    },
+    {
       "method": "GET",
       "path": "/v1/plugins/{id}/{path...}",
       "classes": [
@@ -2198,7 +2525,7 @@
           "owner",
           "worker-supervisor"
         ],
-        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; reply: the owner answers any question; a token must be the asker's parent or the run's coordinator, never the asker"
+        "check": "routeMux.handle admits the owner or a worker credential and refuses any hosted context; reply: the owner answers any question; a token must be the asker's parent or the run's coordinator, never the asker; checkToolApprovalReply: a tool_approval request accepts the local owner only, never a worker token or a hosted client, and only while its call still waits"
       },
       "request": {
         "json": {
@@ -2315,7 +2642,8 @@
       "response": {
         "json": {
           "$ref": "#/$defs/Run"
-        }
+        },
+        "description": "A veto hook on this operation may refuse it with 403 and {\"error\", \"blocked\": HookBlock}, naming the plugin, hook and reason."
       }
     },
     {
@@ -2536,7 +2864,7 @@
         }
       },
       "response": {
-        "opaque": "The tool's result, at most 64 KiB; its shape belongs to the tool."
+        "opaque": "The tool's result, at most 64 KiB; its shape belongs to the tool. A call that did not run answers 200 with {\"refused\": {\"by\", \"reason\", \"request\", \"plugin\", \"hook\", \"block\", \"failure\"}} (service.ToolRefusal): by is person, expired, cancelled, hook or commander. A write tool's call waits up to five minutes for the local owner's reply to its tool_approval request; a veto hook is asked first."
       }
     },
     {
@@ -2623,7 +2951,8 @@
           "required": [
             "revision"
           ]
-        }
+        },
+        "description": "A veto hook on this operation may refuse it with 403 and {\"error\", \"blocked\": HookBlock}, naming the plugin, hook and reason."
       }
     },
     {
@@ -4064,6 +4393,127 @@
           "type": "object",
           "description": "Either one service.ToolDetail (with ?key) or {revision, records, retained_keys}."
         }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hooks",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HookList"
+        },
+        "description": "The bound plugins' consented hooks, by operation, with whether the person disabled each."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/hooks/blocks",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "blocks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/HookBlock"
+              }
+            }
+          },
+          "required": [
+            "blocks"
+          ]
+        },
+        "description": "The last 64 blocked operations, newest first. Volatile: a restart forgets them. The workspace feed's commander.hooks section carries the same list."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hooks/blocks/{block}/allow-once",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HookBlock"
+        },
+        "description": "Lets the next identical operation pass the failed hook once, within ten minutes. Only a failure can be allowed once; 409 for a hook's own block or a second allow, 404 for an unknown block."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hooks/{hook}/disable",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HookList"
+        },
+        "description": "Disables a hook by ID in plugins/hooks.json, whether or not its plugin is installed. Not hooked, and no plugin method reaches it. Idempotent."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/hooks/{hook}/enable",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/HookList"
+        },
+        "description": "Enables a disabled hook again. Idempotent."
       }
     }
   ]

@@ -113,9 +113,10 @@ func TestSchemaTwoRefusals(t *testing.T) {
 		"/properties/version":       base(func(m map[string]any) { m["version"] = "data" }),
 		"not a file in the package": base(func(map[string]any) {}),
 		"missing properties":        base(func(m map[string]any) { delete(m, "name") }),
-		"only the read action": base(func(m map[string]any) {
+		// Write tools install since item 6.4; a hook still needs its capability.
+		"declare capabilities.veto": base(func(m map[string]any) {
 			m["runtime"] = map[string]any{"command": []any{"node"}}
-			points("tools", map[string]any{"id": "acme.paper.w", "version": 1, "action": "write", "mcp_tool": "w"})(m)
+			points("hooks.operations", map[string]any{"id": "acme.paper.h", "operation": "commit", "mode": "veto"})(m)
 		}),
 		"must stay inside": base(func(m map[string]any) { m["runtime"] = map[string]any{"command": []any{"a/../../b"}} }),
 	} {

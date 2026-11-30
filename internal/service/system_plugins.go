@@ -15,7 +15,10 @@ import (
 // startSystemPlugins runs each system plugin's start-up on the loaded state,
 // before any route serves. It reports whether durable state changed.
 func (s *service) startSystemPlugins(stateDir string) (bool, error) {
-	return s.startAgents(stateDir)
+	// No open request can run a write tool that waited before a restart.
+	retired := s.retireToolApprovals()
+	dirty, err := s.startAgents(stateDir)
+	return dirty || retired, err
 }
 
 // resumeSystemPlugins runs after the state that startSystemPlugins changed

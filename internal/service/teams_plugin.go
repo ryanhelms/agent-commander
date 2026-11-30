@@ -10,5 +10,5 @@ package service
 // mux, each with the auth class and wrappers it had in the API core.
 func (s *service) registerTeamRoutes(mux *routeMux) {
 	mux.handle("GET /v1/network/workspace-handoffs/{handoff}", ownerOnly, s.handle(s.getWorkspaceHandoff))
-	mux.handle("POST /v1/network/workspace-handoffs/{handoff}", ownerOnly, s.bindingTools(s.handle(s.postWorkspaceHandoff)))
+	mux.handle("POST /v1/network/workspace-handoffs/{handoff}", ownerOnly, s.bindingTools(s.hooked(hookHandoff, 1<<20, s.handoffHookSubject, s.handle(s.postWorkspaceHandoff))))
 }

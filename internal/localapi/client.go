@@ -87,6 +87,15 @@ func (c *Client) WaitWorkerControl(ctx context.Context, path string) (json.RawMe
 	return c.exchange(&client, ctx, http.MethodGet, path, nil, nil)
 }
 
+// CallScopedTool posts a scoped tool call. The service may hold a write
+// tool's call until the local owner answers, so the client sets no timeout;
+// the service bounds the wait, and ctx ending cancels the call.
+func (c *Client) CallScopedTool(ctx context.Context, path string, input any) (json.RawMessage, error) {
+	client := *c.http
+	client.Timeout = 0
+	return c.exchange(&client, ctx, http.MethodPost, path, input, nil)
+}
+
 // AwaitElicitation lets the service hold the addressed interaction until the
 // user resolves it, the caller cancels it, or the service deadline expires.
 func (c *Client) AwaitElicitation(ctx context.Context, path string, input any) (json.RawMessage, error) {

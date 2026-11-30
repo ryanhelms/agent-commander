@@ -96,6 +96,11 @@ type Question struct {
 	Choices  []QuestionChoice `json:"choices,omitempty"`
 	// The normalized console tool ID supplied by this provider permission.
 	ProviderToolCallID string `json:"provider_tool_call_id,omitempty"`
+	// Kind is absent for a question or a provider permission, and
+	// tool_approval for a write tool call waiting for the local owner.
+	Kind string `json:"kind,omitempty"`
+	// ToolCall is the exact call a tool_approval request approves.
+	ToolCall *ToolCallApproval `json:"tool_call,omitempty"`
 }
 
 type Run struct {
@@ -162,6 +167,9 @@ type service struct {
 	details             toolDetailStore
 	pluginState         *pluginstate.Store         // plugin state sections, outside state and its rollback
 	pluginProjections   map[string]json.RawMessage // each plugin's workspace projection section, guarded by mu
+	toolApprovals       map[string]string          // live write tool approvals: question ID to call digest, guarded by mu
+	approveWrite        writeApprover              // asks the owner about a write tool call; set by the Needs you plugin
+	hooks               *hookRunner                // the hooks point's observe and veto hooks
 }
 
 func randomID(prefix string) string {

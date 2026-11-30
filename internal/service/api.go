@@ -52,6 +52,7 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 		return nil, err
 	}
 	s := &service{launcher: launcher, tools: binding, consoleInstance: randomID("console-")}
+	s.hooks = newHookRunner(s, stateDir, binding)
 	if err := s.load(stateDir); err != nil {
 		return nil, err
 	}
@@ -78,6 +79,7 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	(&noticeRoutes{stateDir: stateDir, bus: bus}).register(mux)
 	s.registerSystemPluginRoutes(mux, stateDir, launcher, pluginRoutes.contributions)
 	pluginRoutes.register(mux)
+	s.registerHookRoutes(mux)
 	mux.handle("GET /v1/runs/{run}/workers/{worker}/tools", workerOnly(WorkerCoordinator), s.listScopedTools)
 	mux.handle("POST /v1/runs/{run}/workers/{worker}/tools/calls", workerOnly(WorkerCoordinator), s.callScopedTool)
 	mux.handle("GET /v1/health", ownerOnly, func(w http.ResponseWriter, r *http.Request) {
