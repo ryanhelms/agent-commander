@@ -307,14 +307,33 @@ These items rest on 5.2 and 5.13, which stopped at the cockpit screen. They were
 
 ## Visual checks so far
 
-Codex, through Computer Use, on build `a92679f` with `develop` at `c0a30c1` as the baseline. Verdicts as Codex wrote them. Nothing built after `a92679f` is covered.
+Codex, through Computer Use. Verdicts as Codex wrote them. 1.11 and 2.6 stay open.
+
+### On `007a7e4`, `develop` at `da9c561` as the baseline
+
+| Check | Verdict | Not checked or open |
+|---|---|---|
+| 1.11 | NOT CHECKED in full | Equal window size, sidebar and toolbar parity, mode shortcuts, the item-by-item menu comparison, and "Quit and Keep Windows" with and without Option. The `a92679f` FAIL below is still open. |
+| 2.6 | **FAIL (native Terminal unavailable)** | Terminal did not attach in either build: "the original dedicated tmux terminal is unavailable". The cause is not established. Also not checked: the full theme, layout and accessibility-setting matrix, pixel parity, and the menu-bar tray. |
+| 3.9 | PASS | |
+| 6.3 | PASS for local Browse and read-only Updates | Publisher-key wording; release staging, consent, update and rollback. |
+| 6.4, 6.5 | PASS: review before approval, drawer and PiP before approval, Allow, Refuse | The drawer and PiP show the call as text, not as the call card. |
+| 6.6 | PASS: inspector and log, Allow once and Disable hook; NOT CHECKED: operation retries | Same-run retries, single use, and a fresh start with the hook disabled. |
+| 6.7 | PASS | |
+| 6.8 | PASS: panel and bridge, boundaries; NOT CHECKED: theme change and declared-host fetch | A refused undeclared command only says "The plugin didn't answer the command." |
+| 6.9 | PASS | |
+| 6.10 | PASS: PiP queue and navigation; NOT CHECKED: wall tiles, PiP lifetime | The test data has no worker, so there was no wall. |
+| 6.11 | PASS: run, result and place actions; NOT CHECKED: worker action, attachment, slash commands | The test data has no worker or message box. |
+| 6.13, 7.4 | NOT CHECKED | The pass had not reached them. |
+
+### On `a92679f`, `develop` at `c0a30c1` as the baseline
 
 | Check | Verdict | Open points |
 |---|---|---|
 | 1.11 | **FAIL**: unexpected app-menu differences | About, Hide, Quit and Help names differ; "Quit and Keep Windows" appears only in the branch build. The cause is not confirmed. Open. |
-| 2.6 | **FAIL**: main window passed, transcript coverage incomplete | Console, Terminal, Pretty, the tray and PiP need a run with data and a pending request. Open. |
-| 3.9 | PASS | The Installed list needed Refresh to show a new plugin; fixed afterwards, not rechecked. |
-| 4.7 | PASS for Harnesses | A signed release install was not checked. |
+| 2.6 | **FAIL**: main window passed, transcript coverage incomplete | Superseded by the `007a7e4` result above. |
+| 3.9 | PASS | The Installed list needed Refresh; fixed, and passed on `007a7e4`. |
+| 4.7 | PASS for Harnesses | A signed release install was not checked. Not repeated. |
 
 Both builds also differ from some approved captures (Preferences, New run). That predates this work.
 
