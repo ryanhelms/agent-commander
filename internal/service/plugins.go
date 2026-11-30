@@ -69,6 +69,7 @@ func (p *pluginRoutes) register(mux *routeMux) {
 	mux.handle("POST /v1/plugins/{id}/disable", ownerOnly, p.reportErrors(p.setEnabled(false)))
 	mux.handle("GET /v1/plugins/contributions", ownerOnly, p.reportErrors(p.listContributions))
 	mux.handle("GET /v1/plugins/contributions/events", ownerOnly, p.reportErrors(p.streamContributions))
+	p.registerPages(mux)
 }
 
 func (p *pluginRoutes) reportErrors(next func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {

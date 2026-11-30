@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-source.schema.json",
+  "title": "Page data source",
+  "description": "One data source as the service holds it: in GET /v1/plugins/{id}/pages/{page} and as each data frame of its event stream.",
+  "type": "object",
+  "required": [
+    "source",
+    "revision",
+    "dropped"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Counts the accepted values; 0 before the first."
+    },
+    "dropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Updates the service dropped for this source: over the size or rate budget, or not valid page data."
+    },
+    "value": {
+      "$ref": "page-data.schema.json"
+    }
+  }
+}

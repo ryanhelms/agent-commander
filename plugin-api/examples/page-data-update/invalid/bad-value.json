@@ -1,0 +1,6 @@
+{
+  "source": "acme.mqtt.messages",
+  "value": {
+    "items": "m1"
+  }
+}

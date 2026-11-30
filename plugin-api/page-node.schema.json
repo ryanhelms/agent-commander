@@ -1,0 +1,345 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-node.schema.json",
+  "title": "Page node",
+  "description": "One host component of a declarative page. kind names the component; the fields each kind reads are listed in plugin-api/README.md. data holds inline data; source names a data source whose current value replaces data.",
+  "type": "object",
+  "required": [
+    "kind"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "enum": [
+        "page_header",
+        "data_table",
+        "fact_column",
+        "callout",
+        "setting_row",
+        "filter_chips",
+        "schema_form",
+        "tree",
+        "live_list",
+        "inspector",
+        "log_tail",
+        "aside"
+      ]
+    },
+    "id": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "kicker": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "\\S"
+    },
+    "subtitle": {
+      "type": "string",
+      "maxLength": 512
+    },
+    "detail": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "An SF Symbols name."
+    },
+    "tone": {
+      "$ref": "common.schema.json#/$defs/tone"
+    },
+    "empty": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "What the component says while it has no data."
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "$ref": "page-action.schema.json"
+      },
+      "description": "page_header: the buttons at its trailing edge."
+    },
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "weight": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 10
+          }
+        }
+      },
+      "description": "data_table: one header per row cell."
+    },
+    "control": {
+      "type": "object",
+      "required": [
+        "type",
+        "command"
+      ],
+      "additionalProperties": false,
+      "description": "setting_row: the control at its trailing edge. A change sends command with args {\"value\": the new value}.",
+      "properties": {
+        "type": {
+          "enum": [
+            "toggle",
+            "button",
+            "menu"
+          ]
+        },
+        "command": {
+          "$ref": "common.schema.json#/$defs/localId"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      }
+    },
+    "chips": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "description": "filter_chips: each chip and its options. A choice sends command with args {\"chip\": id, \"option\": text}.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "options"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/localId"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "symbol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "An SF Symbols name."
+          },
+          "options": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        }
+      }
+    },
+    "schema": {
+      "$ref": "common.schema.json#/$defs/objectSchema",
+      "description": "schema_form: the form's fields."
+    },
+    "submit": {
+      "$ref": "page-action.schema.json",
+      "description": "schema_form: the submit button. The press sends its command with args {\"value\": the form's values}."
+    },
+    "command": {
+      "$ref": "common.schema.json#/$defs/localId",
+      "description": "data_table, live_list, tree: what selecting a row, item or node sends, with args {\"id\": its id}. filter_chips: what a choice sends."
+    },
+    "format": {
+      "enum": [
+        "plain",
+        "json"
+      ],
+      "description": "inspector, log_tail: how text and lines are shown."
+    },
+    "source": {
+      "$ref": "common.schema.json#/$defs/localId",
+      "description": "A data source the page declares in its pages entry."
+    },
+    "data": {
+      "$ref": "page-data.schema.json"
+    },
+    "children": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "$ref": "page-node.schema.json"
+      },
+      "description": "aside: the nodes the aside holds."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "page_header"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "title"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "data_table"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "columns"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "callout"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "title"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "setting_row"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "title",
+          "control"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "filter_chips"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "chips",
+          "command"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "schema_form"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "schema",
+          "submit"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "aside"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "required": [
+          "children"
+        ]
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "properties": {
+            "kind": {
+              "const": "aside"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "children": false
+        }
+      }
+    }
+  ]
+}

@@ -56,6 +56,22 @@
       "maxLength": 128,
       "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*(\\.\\*)?$",
       "description": "A topic, or a prefix ending in .*"
+    },
+    "tone": {
+      "enum": [
+        "working",
+        "attention",
+        "failure",
+        "focus",
+        "neutral"
+      ],
+      "description": "A host tone, the same set as the app's Tone: the color a value or row is drawn in."
+    },
+    "dataId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "An ID inside a data value, such as a table row or a tree node. It may hold any text, such as an MQTT topic."
     }
   }
 }

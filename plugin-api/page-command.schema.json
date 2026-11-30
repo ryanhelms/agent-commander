@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-command.schema.json",
+  "title": "agentcommander/page/command params",
+  "description": "A press on a page, sent host to plugin. command is one the rendered tree names. The result is any JSON object, which the host returns to the app.",
+  "type": "object",
+  "required": [
+    "page",
+    "command"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "page": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "command": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "args": {
+      "type": "object"
+    }
+  }
+}

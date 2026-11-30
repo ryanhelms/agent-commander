@@ -88,6 +88,23 @@ Each tool uses `Bind`. Binding validates the grant's settings and warms the plug
 
 A plugin whose installed files no longer match its digest is reported when the service loads it, and `agentctl plugin list` shows it as a problem. Its tools stay registered so existing grants still load and other tools keep working, but every call returns `scoped tool unavailable` until the plugin is reinstalled.
 
+## Declarative pages
+
+A schema 2 plugin can contribute a `declarative` page that Commander draws with its own components. [Issue #292](https://github.com/ryanhelms/agent-commander/issues/292) · [Protocol and vocabulary](../plugin-api/README.md#declarative-pages)
+
+- The page tree comes from a static file in the package, or from the plugin through `agentcommander/page/render`. These `agentcommander/*` messages share the plugin's stdio pipe with MCP; the service routes them past the MCP SDK and matches its own requests by ID.
+- The plugin pushes data with `agentcommander/page/data` notifications. The service keeps each source's last value, and drops an update over 64 KiB, over 10 a second per source (bursts of 20), for a source no page declares, or outside the vocabulary. It counts each drop and logs it at most once a second per source.
+- The plugin calls the host only over its pipe, as its principal: its ID, version and declared capabilities. It holds no token. A call outside the contract or its capabilities is refused and logged.
+- While the app follows a page, the plugin's process stays up and receives `page/open`; `page/close` follows when the last viewer leaves. A restarted process clears the page's data and raises its `revision`.
+
+| Route | Does |
+| --- | --- |
+| `GET /v1/plugins/{id}/pages/{page}` | The tree and each declared source (`page-view.schema.json`). Renders on first read and after `page/changed` or a restart |
+| `GET /v1/plugins/{id}/pages/{page}/events` | Server-sent events: `page` with `{"revision"}` when the tree must be read again, and `data` with one `page-source` per changed source |
+| `POST /v1/plugins/{id}/pages/{page}/commands` | `{"command","args"?}`, sent to the plugin only when the rendered tree names the command; answers `{"result"}` |
+
+These are owner routes, like the rest of this page's. Plugin-class HTTP routes belong to item 3.5.
+
 ## Cockpit Plugins page (increment 2)
 
 The cockpit's **Plugins** mode lists installed plugins, their problems and their per-project grants, grants and revokes tools, and shows the tail of `plugin.log`. It talks to owner-only service routes ([`internal/service/plugins.go`](../internal/service/plugins.go)). A request that carries a bearer credential or arrives through the hosted relay is refused with 403, as for the harness routes. [Issue #180](https://github.com/ryanhelms/agent-commander/issues/180)

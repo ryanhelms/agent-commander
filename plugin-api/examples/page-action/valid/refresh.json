@@ -1,0 +1,7 @@
+{
+  "label": "Refresh",
+  "command": "acme.mqtt.refresh",
+  "args": {
+    "all": true
+  }
+}

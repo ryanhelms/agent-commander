@@ -472,6 +472,53 @@
       "required": [
         "id"
       ]
+    },
+    "PageView": {
+      "type": "object",
+      "description": "Go type pluginapi.PageView, the contract's page-view.schema.json: the rendered tree and each source the page declares. 404 when the plugin is not installed or enabled, or has no such declarative page; 409 when its files fail the digest check or it lacks capabilities.ui page; 502 when the plugin's render fails or does not match the page vocabulary; 504 when it misses the five-second deadline.",
+      "properties": {
+        "plugin": {
+          "type": "string"
+        },
+        "page": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "tree": {
+          "type": "object"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer"
+              },
+              "dropped": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "source",
+              "revision",
+              "dropped"
+            ]
+          }
+        }
+      },
+      "required": [
+        "plugin",
+        "page",
+        "revision",
+        "tree",
+        "sources"
+      ]
     }
   },
   "routes": [
@@ -1320,6 +1367,90 @@
       "response": {
         "stream": "text/event-stream",
         "description": "Each data frame is a ContributionSnapshot: one on connection, then one after each registry change. A reconnect receives the current snapshot."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/pages/{page}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "$ref": "#/$defs/PageView"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/plugins/{id}/pages/{page}/events",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "stream": "text/event-stream",
+        "description": "An event: page frame carries {\"revision\"}: on connection and whenever the tree must be read again with GET /v1/plugins/{id}/pages/{page}. An event: data frame carries one PageSource (page-source.schema.json): every declared source on connection, then each source whose value or dropped count changed. While a stream is open the plugin's process stays up and the plugin receives agentcommander/page/open."
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/plugins/{id}/pages/{page}/commands",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle admits the owner only: it refuses any Authorization header and any hosted context"
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "result"
+          ],
+          "description": "result is the plugin's answer to agentcommander/page/command. 400 when the rendered tree names no such command or args is not an object; otherwise the page statuses."
+        }
       }
     },
     {

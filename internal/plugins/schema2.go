@@ -141,7 +141,18 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 		if v.Kind == pluginapi.PageKindNative {
 			return fmt.Errorf("page %q: only system plugins provide native pages", v.ID)
 		}
+		ui := pluginapi.ManifestV2CapabilitiesUIPage
+		if v.Kind == pluginapi.PageKindPanel {
+			ui = pluginapi.ManifestV2CapabilitiesUIPanel
+		}
+		if m.Capabilities == nil || !slices.Contains(m.Capabilities.UI, ui) {
+			return fmt.Errorf("page %q: declare capabilities.ui %q", v.ID, ui)
+		}
+		if v.Kind == pluginapi.PageKindDeclarative && v.Source == "" && m.Runtime == nil {
+			return fmt.Errorf("page %q has no source file, so it needs a runtime to render it", v.ID)
+		}
 		ids["pages"] = append(ids["pages"], v.ID)
+		ids["page sources"] = append(ids["page sources"], v.Sources...)
 	}
 	for _, v := range c.NavPlaces {
 		if !slices.Contains(ids["pages"], v.Page) {

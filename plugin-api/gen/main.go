@@ -47,6 +47,17 @@ var roots = []struct{ file, name string }{
 	{"state-section", "StateSection"},
 	{"contribution", "Contribution"},
 	{"contribution-snapshot", "ContributionSnapshot"},
+	{"page-action", "PageAction"},
+	{"page-tree-node", "PageTreeNode"},
+	{"page-data", "PageData"},
+	{"page-node", "PageNode"},
+	{"page-tree", "PageTree"},
+	{"page-request", "PageRequest"},
+	{"page-render-result", "PageRenderResult"},
+	{"page-command", "PageCommand"},
+	{"page-data-update", "PageDataUpdate"},
+	{"page-source", "PageSource"},
+	{"page-view", "PageView"},
 }
 
 type node = map[string]any
@@ -91,6 +102,8 @@ type model struct {
 	files map[string]node
 	decls []*decl
 	named map[string]bool
+	// shared holds the enums a $ref names, by reference.
+	shared map[string]typ
 }
 
 func (m *model) load(file string) (node, error) {
@@ -146,6 +159,18 @@ func (m *model) typeOf(file, name string, n node) (typ, error) {
 		// A referenced object is a free-form schema, so only its scalars matter.
 		if root["type"] == "object" {
 			return typ{kind: rawKind}, nil
+		}
+		// A shared enum is one type, named after its definition.
+		if _, ok := root["enum"]; ok {
+			key := target + "#" + pointer
+			if t, ok := m.shared[key]; ok {
+				return t, nil
+			}
+			t, err := m.typeOf(target, goName(pointer[strings.LastIndex(pointer, "/")+1:]), root)
+			if err == nil {
+				m.shared[key] = t
+			}
+			return t, err
 		}
 		return m.typeOf(target, name, root)
 	}
@@ -242,7 +267,7 @@ func (m *model) object(file, name string, n node) error {
 }
 
 func build(dir string) (*model, error) {
-	m := &model{dir: dir, files: map[string]node{}, named: map[string]bool{}}
+	m := &model{dir: dir, files: map[string]node{}, named: map[string]bool{}, shared: map[string]typ{}}
 	for _, root := range roots {
 		file := root.file + ".schema.json"
 		n, err := m.load(file)

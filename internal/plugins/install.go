@@ -88,6 +88,9 @@ func Install(ctx context.Context, stateDir, src string, opts InstallOptions) (Re
 	if err := checkAppearance(manifest, pkg); err != nil {
 		return Record{}, err
 	}
+	if err := checkStaticPages(manifest, pkg); err != nil {
+		return Record{}, err
+	}
 	// A plugin with no runtime has nothing to start.
 	if runtime := manifest.Runtime; runtime != nil {
 		record.Command, record.EnvAllow = runtime.Command, runtime.EnvAllow
@@ -246,7 +249,7 @@ func parseGrant(raw json.RawMessage) (int, json.RawMessage, error) {
 func probeTools(ctx context.Context, l launch, contributed []ToolContribution) ([]ToolRecord, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaultStartTimeout)
 	defer cancel()
-	session, err := l.connect(ctx)
+	session, _, err := l.connect(ctx, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-view.schema.json",
+  "title": "Rendered page",
+  "description": "The body of GET /v1/plugins/{id}/pages/{page}: the tree the plugin rendered and the current value of each source the page declares.",
+  "type": "object",
+  "required": [
+    "plugin",
+    "version",
+    "page",
+    "title",
+    "revision",
+    "tree",
+    "sources"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "plugin": {
+      "$ref": "common.schema.json#/$defs/dottedId"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "page": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "title": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Changes when the tree must be read again: the plugin said it changed, or its process restarted."
+    },
+    "tree": {
+      "$ref": "page-tree.schema.json"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "page-source.schema.json"
+      }
+    }
+  }
+}

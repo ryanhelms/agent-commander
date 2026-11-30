@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-action.schema.json",
+  "title": "Page action",
+  "description": "A press the host draws as a button. It sends command, with args, to the plugin through agentcommander/page/command.",
+  "type": "object",
+  "required": [
+    "label",
+    "command"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "label": {
+      "$ref": "common.schema.json#/$defs/title"
+    },
+    "command": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "symbol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "An SF Symbols name."
+    },
+    "args": {
+      "type": "object",
+      "description": "Sent as the command's args, unchanged."
+    }
+  }
+}

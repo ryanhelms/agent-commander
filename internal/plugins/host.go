@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"agentcommander/internal/toolregistry"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -27,6 +28,10 @@ const maxResultBytes = 1 << 20
 // the process of every plugin version an earlier read already started.
 type Host struct {
 	stateDir string
+	// limits, now and logf govern declarative pages; tests replace them.
+	limits Limits
+	now    func() time.Time
+	logf   func(string, ...any)
 
 	mu          sync.Mutex
 	supervisors map[string]*supervisor // by plugin ID, version and digest
@@ -61,7 +66,10 @@ func (s *Set) Refused(id string) bool { return s != nil && s.refused[id] != nil 
 
 // NewHost returns a host that has read nothing yet.
 func NewHost(stateDir string) *Host {
-	return &Host{stateDir: stateDir, supervisors: map[string]*supervisor{}, done: make(chan struct{})}
+	return &Host{
+		stateDir: stateDir, supervisors: map[string]*supervisor{}, done: make(chan struct{}),
+		limits: DefaultLimits, now: time.Now, logf: defaultLogf,
+	}
 }
 
 // Load reads installed.json once and prepares a registry tool for every
@@ -114,14 +122,21 @@ func (h *Host) Read() (*Set, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, record := range set.Records {
-		if len(record.Tools) == 0 {
+		if len(record.Tools) == 0 && !record.servesPages() {
 			continue
 		}
 		refused := set.refused[record.ID]
 		key := record.ID + "\x00" + record.Version + "\x00" + record.Digest
 		sup := h.supervisors[key]
+		if sup == nil && refused != nil && len(record.Tools) == 0 {
+			// A refused plugin with only pages has nothing to keep registered.
+			continue
+		}
 		if sup == nil {
 			sup = newSupervisor(record.launch(h.stateDir), func() error { return record.check(h.stateDir) })
+			if record.servesPages() {
+				sup.pages = newPageHub(record.principal(), h.limits, h.now, h.logf)
+			}
 			if h.closed {
 				sup.close()
 			} else {

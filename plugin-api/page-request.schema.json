@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-request.schema.json",
+  "title": "Page request",
+  "description": "Params of agentcommander/page/render, page/open and page/close (host to plugin), and of page/changed (plugin to host).",
+  "type": "object",
+  "required": [
+    "page"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "page": {
+      "$ref": "common.schema.json#/$defs/localId"
+    }
+  }
+}

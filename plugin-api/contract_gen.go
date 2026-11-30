@@ -172,14 +172,15 @@ type NavPlaceCount struct {
 	Source string `json:"source"`
 }
 
-// Page: One entry of contributes["pages"]. The declarative page vocabulary is a later schema (plan item 3.1).
+// Page: One entry of contributes["pages"]. A declarative page's tree uses the page vocabulary (page-tree.schema.json).
 type Page struct {
-	Entry  string   `json:"entry,omitempty"`
-	ID     string   `json:"id"`
-	Kind   PageKind `json:"kind"`
-	Source string   `json:"source,omitempty"`
-	Title  string   `json:"title"`
-	View   string   `json:"view,omitempty"`
+	Entry   string   `json:"entry,omitempty"`
+	ID      string   `json:"id"`
+	Kind    PageKind `json:"kind"`
+	Source  string   `json:"source,omitempty"`
+	Sources []string `json:"sources,omitempty"`
+	Title   string   `json:"title"`
+	View    string   `json:"view,omitempty"`
 }
 
 type PageKind string
@@ -537,4 +538,197 @@ type Contribution struct {
 type ContributionSnapshot struct {
 	Contributions []Contribution `json:"contributions"`
 	Revision      int            `json:"revision"`
+}
+
+// PageAction: A press the host draws as a button. It sends command, with args, to the plugin through agentcommander/page/command.
+type PageAction struct {
+	Args    json.RawMessage `json:"args,omitempty"`
+	Command string          `json:"command"`
+	Label   string          `json:"label"`
+	Symbol  string          `json:"symbol,omitempty"`
+}
+
+// PageTreeNode: One node of a tree component's nodes, with its children.
+type PageTreeNode struct {
+	Children []PageTreeNode `json:"children,omitempty"`
+	Count    *int           `json:"count,omitempty"`
+	Detail   string         `json:"detail,omitempty"`
+	ID       string         `json:"id"`
+	Title    string         `json:"title"`
+	Tone     Tone           `json:"tone,omitempty"`
+}
+
+type Tone string
+
+const (
+	ToneWorking   Tone = "working"
+	ToneAttention Tone = "attention"
+	ToneFailure   Tone = "failure"
+	ToneFocus     Tone = "focus"
+	ToneNeutral   Tone = "neutral"
+)
+
+// PageData: The data a component draws: inline in a node's data, or the value of the data source the node names. Each kind reads its own fields: data_table rows, fact_column facts, tree nodes, live_list items, log_tail lines, inspector fields and text, setting_row and schema_form value, filter_chips value (option by chip ID); title, detail and tone update a page_header or callout; selection marks a row, item or node.
+type PageData struct {
+	Detail    string           `json:"detail,omitempty"`
+	Facts     []PageDataFacts  `json:"facts,omitempty"`
+	Fields    []PageDataFields `json:"fields,omitempty"`
+	Items     []PageDataItems  `json:"items,omitempty"`
+	Lines     []string         `json:"lines,omitempty"`
+	Nodes     []PageTreeNode   `json:"nodes,omitempty"`
+	Rows      []PageDataRows   `json:"rows,omitempty"`
+	Selection string           `json:"selection,omitempty"`
+	Text      string           `json:"text,omitempty"`
+	Title     string           `json:"title,omitempty"`
+	Tone      Tone             `json:"tone,omitempty"`
+	Value     json.RawMessage  `json:"value,omitempty"`
+}
+
+type PageDataFacts struct {
+	Label string `json:"label"`
+	Tone  Tone   `json:"tone,omitempty"`
+	Value string `json:"value"`
+}
+
+type PageDataFields struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+type PageDataItems struct {
+	Detail string `json:"detail,omitempty"`
+	ID     string `json:"id"`
+	Time   string `json:"time,omitempty"`
+	Title  string `json:"title"`
+	Tone   Tone   `json:"tone,omitempty"`
+}
+
+type PageDataRows struct {
+	Cells []string `json:"cells"`
+	ID    string   `json:"id"`
+	Tone  Tone     `json:"tone,omitempty"`
+}
+
+// PageNode: One host component of a declarative page. kind names the component; the fields each kind reads are listed in plugin-api/README.md. data holds inline data; source names a data source whose current value replaces data.
+type PageNode struct {
+	Actions  []PageAction      `json:"actions,omitempty"`
+	Children []PageNode        `json:"children,omitempty"`
+	Chips    []PageNodeChips   `json:"chips,omitempty"`
+	Columns  []PageNodeColumns `json:"columns,omitempty"`
+	Command  string            `json:"command,omitempty"`
+	Control  *PageNodeControl  `json:"control,omitempty"`
+	Data     *PageData         `json:"data,omitempty"`
+	Detail   string            `json:"detail,omitempty"`
+	Empty    string            `json:"empty,omitempty"`
+	Format   PageNodeFormat    `json:"format,omitempty"`
+	ID       string            `json:"id,omitempty"`
+	Kicker   string            `json:"kicker,omitempty"`
+	Kind     PageNodeKind      `json:"kind"`
+	Schema   json.RawMessage   `json:"schema,omitempty"`
+	Source   string            `json:"source,omitempty"`
+	Submit   *PageAction       `json:"submit,omitempty"`
+	Subtitle string            `json:"subtitle,omitempty"`
+	Symbol   string            `json:"symbol,omitempty"`
+	Title    string            `json:"title,omitempty"`
+	Tone     Tone              `json:"tone,omitempty"`
+}
+
+type PageNodeChips struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Options []string `json:"options"`
+	Symbol  string   `json:"symbol,omitempty"`
+}
+
+type PageNodeColumns struct {
+	Title  string   `json:"title"`
+	Weight *float64 `json:"weight,omitempty"`
+}
+
+// PageNodeControl: setting_row: the control at its trailing edge. A change sends command with args {"value": the new value}.
+type PageNodeControl struct {
+	Command string              `json:"command"`
+	Label   string              `json:"label,omitempty"`
+	Options []string            `json:"options,omitempty"`
+	Type    PageNodeControlType `json:"type"`
+}
+
+type PageNodeControlType string
+
+const (
+	PageNodeControlTypeToggle PageNodeControlType = "toggle"
+	PageNodeControlTypeButton PageNodeControlType = "button"
+	PageNodeControlTypeMenu   PageNodeControlType = "menu"
+)
+
+type PageNodeFormat string
+
+const (
+	PageNodeFormatPlain PageNodeFormat = "plain"
+	PageNodeFormatJson  PageNodeFormat = "json"
+)
+
+type PageNodeKind string
+
+const (
+	PageNodeKindPageHeader  PageNodeKind = "page_header"
+	PageNodeKindDataTable   PageNodeKind = "data_table"
+	PageNodeKindFactColumn  PageNodeKind = "fact_column"
+	PageNodeKindCallout     PageNodeKind = "callout"
+	PageNodeKindSettingRow  PageNodeKind = "setting_row"
+	PageNodeKindFilterChips PageNodeKind = "filter_chips"
+	PageNodeKindSchemaForm  PageNodeKind = "schema_form"
+	PageNodeKindTree        PageNodeKind = "tree"
+	PageNodeKindLiveList    PageNodeKind = "live_list"
+	PageNodeKindInspector   PageNodeKind = "inspector"
+	PageNodeKindLogTail     PageNodeKind = "log_tail"
+	PageNodeKindAside       PageNodeKind = "aside"
+)
+
+// PageTree: A declarative page: the nodes Commander draws, top to bottom. A static pages entry's source file holds one.
+type PageTree struct {
+	Nodes []PageNode `json:"nodes"`
+	Title string     `json:"title,omitempty"`
+}
+
+// PageRequest: Params of agentcommander/page/render, page/open and page/close (host to plugin), and of page/changed (plugin to host).
+type PageRequest struct {
+	Page string `json:"page"`
+}
+
+type PageRenderResult struct {
+	Data map[string]PageData `json:"data,omitempty"`
+	Tree PageTree            `json:"tree"`
+}
+
+// PageCommand: A press on a page, sent host to plugin. command is one the rendered tree names. The result is any JSON object, which the host returns to the app.
+type PageCommand struct {
+	Args    json.RawMessage `json:"args,omitempty"`
+	Command string          `json:"command"`
+	Page    string          `json:"page"`
+}
+
+// PageDataUpdate: A notification, plugin to host: the new value of one data source. It replaces the source's value. The host drops an update over its size or rate budget and logs it.
+type PageDataUpdate struct {
+	Source string   `json:"source"`
+	Value  PageData `json:"value"`
+}
+
+// PageSource: One data source as the service holds it: in GET /v1/plugins/{id}/pages/{page} and as each data frame of its event stream.
+type PageSource struct {
+	Dropped  int       `json:"dropped"`
+	Revision int       `json:"revision"`
+	Source   string    `json:"source"`
+	Value    *PageData `json:"value,omitempty"`
+}
+
+// PageView: The body of GET /v1/plugins/{id}/pages/{page}: the tree the plugin rendered and the current value of each source the page declares.
+type PageView struct {
+	Page     string       `json:"page"`
+	Plugin   string       `json:"plugin"`
+	Revision int          `json:"revision"`
+	Sources  []PageSource `json:"sources"`
+	Title    string       `json:"title"`
+	Tree     PageTree     `json:"tree"`
+	Version  string       `json:"version"`
 }

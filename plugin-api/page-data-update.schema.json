@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/page-data-update.schema.json",
+  "title": "agentcommander/page/data params",
+  "description": "A notification, plugin to host: the new value of one data source. It replaces the source's value. The host drops an update over its size or rate budget and logs it.",
+  "type": "object",
+  "required": [
+    "source",
+    "value"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "$ref": "common.schema.json#/$defs/localId"
+    },
+    "value": {
+      "$ref": "page-data.schema.json"
+    }
+  }
+}

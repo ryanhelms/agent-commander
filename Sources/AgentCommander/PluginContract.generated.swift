@@ -285,12 +285,13 @@ struct ContractNavPlaceCount: Codable, Equatable, Sendable {
     }
 }
 
-/// One entry of contributes["pages"]. The declarative page vocabulary is a later schema (plan item 3.1).
+/// One entry of contributes["pages"]. A declarative page's tree uses the page vocabulary (page-tree.schema.json).
 struct ContractPage: Codable, Equatable, Sendable {
     var entry: String?
     var id: String
     var kind: ContractPageKind
     var source: String?
+    var sources: [String]?
     var title: String
     var view: String?
 
@@ -299,6 +300,7 @@ struct ContractPage: Codable, Equatable, Sendable {
         case id
         case kind
         case source
+        case sources
         case title
         case view
     }
@@ -869,5 +871,330 @@ struct ContractContributionSnapshot: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case contributions
         case revision
+    }
+}
+
+/// A press the host draws as a button. It sends command, with args, to the plugin through agentcommander/page/command.
+struct ContractPageAction: Codable, Equatable, Sendable {
+    var args: ContractJSON?
+    var command: String
+    var label: String
+    var symbol: String?
+
+    enum CodingKeys: String, CodingKey {
+        case args
+        case command
+        case label
+        case symbol
+    }
+}
+
+/// One node of a tree component's nodes, with its children.
+struct ContractPageTreeNode: Codable, Equatable, Sendable {
+    var children: [ContractPageTreeNode]?
+    var count: Int?
+    var detail: String?
+    var id: String
+    var title: String
+    var tone: ContractTone?
+
+    enum CodingKeys: String, CodingKey {
+        case children
+        case count
+        case detail
+        case id
+        case title
+        case tone
+    }
+}
+
+enum ContractTone: String, Codable, Equatable, Sendable, CaseIterable {
+    case working
+    case attention
+    case failure
+    case focus
+    case neutral
+}
+
+/// The data a component draws: inline in a node's data, or the value of the data source the node names. Each kind reads its own fields: data_table rows, fact_column facts, tree nodes, live_list items, log_tail lines, inspector fields and text, setting_row and schema_form value, filter_chips value (option by chip ID); title, detail and tone update a page_header or callout; selection marks a row, item or node.
+struct ContractPageData: Codable, Equatable, Sendable {
+    var detail: String?
+    var facts: [ContractPageDataFacts]?
+    var fields: [ContractPageDataFields]?
+    var items: [ContractPageDataItems]?
+    var lines: [String]?
+    var nodes: [ContractPageTreeNode]?
+    var rows: [ContractPageDataRows]?
+    var selection: String?
+    var text: String?
+    var title: String?
+    var tone: ContractTone?
+    var value: ContractJSON?
+
+    enum CodingKeys: String, CodingKey {
+        case detail
+        case facts
+        case fields
+        case items
+        case lines
+        case nodes
+        case rows
+        case selection
+        case text
+        case title
+        case tone
+        case value
+    }
+}
+
+struct ContractPageDataFacts: Codable, Equatable, Sendable {
+    var label: String
+    var tone: ContractTone?
+    var value: String
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case tone
+        case value
+    }
+}
+
+struct ContractPageDataFields: Codable, Equatable, Sendable {
+    var label: String
+    var value: String
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case value
+    }
+}
+
+struct ContractPageDataItems: Codable, Equatable, Sendable {
+    var detail: String?
+    var id: String
+    var time: String?
+    var title: String
+    var tone: ContractTone?
+
+    enum CodingKeys: String, CodingKey {
+        case detail
+        case id
+        case time
+        case title
+        case tone
+    }
+}
+
+struct ContractPageDataRows: Codable, Equatable, Sendable {
+    var cells: [String]
+    var id: String
+    var tone: ContractTone?
+
+    enum CodingKeys: String, CodingKey {
+        case cells
+        case id
+        case tone
+    }
+}
+
+/// One host component of a declarative page. kind names the component; the fields each kind reads are listed in plugin-api/README.md. data holds inline data; source names a data source whose current value replaces data.
+struct ContractPageNode: Codable, Equatable, Sendable {
+    var actions: [ContractPageAction]?
+    var children: [ContractPageNode]?
+    var chips: [ContractPageNodeChips]?
+    var columns: [ContractPageNodeColumns]?
+    var command: String?
+    var control: ContractPageNodeControl?
+    var data: ContractPageData?
+    var detail: String?
+    var empty: String?
+    var format: ContractPageNodeFormat?
+    var id: String?
+    var kicker: String?
+    var kind: ContractPageNodeKind
+    var schema: ContractJSON?
+    var source: String?
+    var submit: ContractPageAction?
+    var subtitle: String?
+    var symbol: String?
+    var title: String?
+    var tone: ContractTone?
+
+    enum CodingKeys: String, CodingKey {
+        case actions
+        case children
+        case chips
+        case columns
+        case command
+        case control
+        case data
+        case detail
+        case empty
+        case format
+        case id
+        case kicker
+        case kind
+        case schema
+        case source
+        case submit
+        case subtitle
+        case symbol
+        case title
+        case tone
+    }
+}
+
+struct ContractPageNodeChips: Codable, Equatable, Sendable {
+    var id: String
+    var name: String
+    var options: [String]
+    var symbol: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case options
+        case symbol
+    }
+}
+
+struct ContractPageNodeColumns: Codable, Equatable, Sendable {
+    var title: String
+    var weight: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case weight
+    }
+}
+
+/// setting_row: the control at its trailing edge. A change sends command with args {"value": the new value}.
+struct ContractPageNodeControl: Codable, Equatable, Sendable {
+    var command: String
+    var label: String?
+    var options: [String]?
+    var type: ContractPageNodeControlType
+
+    enum CodingKeys: String, CodingKey {
+        case command
+        case label
+        case options
+        case type
+    }
+}
+
+enum ContractPageNodeControlType: String, Codable, Equatable, Sendable, CaseIterable {
+    case toggle
+    case button
+    case menu
+}
+
+enum ContractPageNodeFormat: String, Codable, Equatable, Sendable, CaseIterable {
+    case plain
+    case json
+}
+
+enum ContractPageNodeKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case pageHeader = "page_header"
+    case dataTable = "data_table"
+    case factColumn = "fact_column"
+    case callout
+    case settingRow = "setting_row"
+    case filterChips = "filter_chips"
+    case schemaForm = "schema_form"
+    case tree
+    case liveList = "live_list"
+    case inspector
+    case logTail = "log_tail"
+    case aside
+}
+
+/// A declarative page: the nodes Commander draws, top to bottom. A static pages entry's source file holds one.
+struct ContractPageTree: Codable, Equatable, Sendable {
+    var nodes: [ContractPageNode]
+    var title: String?
+
+    enum CodingKeys: String, CodingKey {
+        case nodes
+        case title
+    }
+}
+
+/// Params of agentcommander/page/render, page/open and page/close (host to plugin), and of page/changed (plugin to host).
+struct ContractPageRequest: Codable, Equatable, Sendable {
+    var page: String
+
+    enum CodingKeys: String, CodingKey {
+        case page
+    }
+}
+
+struct ContractPageRenderResult: Codable, Equatable, Sendable {
+    var data: [String: ContractPageData]?
+    var tree: ContractPageTree
+
+    enum CodingKeys: String, CodingKey {
+        case data
+        case tree
+    }
+}
+
+/// A press on a page, sent host to plugin. command is one the rendered tree names. The result is any JSON object, which the host returns to the app.
+struct ContractPageCommand: Codable, Equatable, Sendable {
+    var args: ContractJSON?
+    var command: String
+    var page: String
+
+    enum CodingKeys: String, CodingKey {
+        case args
+        case command
+        case page
+    }
+}
+
+/// A notification, plugin to host: the new value of one data source. It replaces the source's value. The host drops an update over its size or rate budget and logs it.
+struct ContractPageDataUpdate: Codable, Equatable, Sendable {
+    var source: String
+    var value: ContractPageData
+
+    enum CodingKeys: String, CodingKey {
+        case source
+        case value
+    }
+}
+
+/// One data source as the service holds it: in GET /v1/plugins/{id}/pages/{page} and as each data frame of its event stream.
+struct ContractPageSource: Codable, Equatable, Sendable {
+    var dropped: Int
+    var revision: Int
+    var source: String
+    var value: ContractPageData?
+
+    enum CodingKeys: String, CodingKey {
+        case dropped
+        case revision
+        case source
+        case value
+    }
+}
+
+/// The body of GET /v1/plugins/{id}/pages/{page}: the tree the plugin rendered and the current value of each source the page declares.
+struct ContractPageView: Codable, Equatable, Sendable {
+    var page: String
+    var plugin: String
+    var revision: Int
+    var sources: [ContractPageSource]
+    var title: String
+    var tree: ContractPageTree
+    var version: String
+
+    enum CodingKeys: String, CodingKey {
+        case page
+        case plugin
+        case revision
+        case sources
+        case title
+        case tree
+        case version
     }
 }

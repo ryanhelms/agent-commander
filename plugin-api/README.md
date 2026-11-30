@@ -45,6 +45,9 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `contribution.schema.json`, `contribution-snapshot.schema.json` | One registry entry, and the snapshot `GET /v1/plugins/contributions` and its event stream carry |
 | `mcp-tools.schema.json`, `catalog/mcp-tools.json` | The `mcpbridge` tools and the roles that get each. `make generate` rewrites the catalog |
 | `tray-verbs.schema.json`, `catalog/tray-verbs.json` | The verbs `commander-network tray` serves; `app` marks those the app sends |
+| `page-tree`, `page-node`, `page-action`, `page-data`, `page-tree-node` | The declarative page vocabulary: a tree of host components and the data they draw |
+| `page-request`, `page-render-result`, `page-command`, `page-data-update` | The `agentcommander/page/*` messages |
+| `page-view`, `page-source` | The page and data frames the owner routes send the app |
 | `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth classes the service enforces at registration, what its handler checks after that (`today`), and where that is still looser than the class (`gap`) |
 
 ## Changing the contract
@@ -63,12 +66,57 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 - Only system plugins use `native` pages and `order` on a mode.
 - `write` tools are refused until plan item 6.4.
 - A theme's token file matches `theme-tokens.schema.json`. Install refuses a file that misses a role and names each missing role, such as `color.live`. A token file is at most 32 KiB, and a manifest has at most 16 themes. A manifest leaves a theme's `tokens` out; the contribution snapshot fills it with the file's contents.
+- A declarative page declares `capabilities.ui` `page` and a panel `panel`; a declarative page without a `source` file has a `runtime`; a static tree file matches `page-tree.schema.json` at install. Every node's `source` is one its page declares.
 - A layout names a host `template`. A `template_file` is refused until plan item 3.6 defines its format.
+
+## Declarative pages
+
+A `declarative` pages entry is drawn by Commander from a page tree (`page-tree.schema.json`). The tree is a static `source` file in the package, checked at install, or the plugin renders it. Either way the plugin declares `capabilities.ui: ["page"]` and lists the data sources the page binds in the entry's `sources`; each source ID starts with the plugin ID. A page without a `source` file needs a `runtime`.
+
+### Messages on the MCP pipe
+
+The messages share the plugin's stdio connection with MCP. The host advertises `"experimental": {"agentcommander": {"api": "1"}}` in `initialize`.
+
+| Method | Direction | Kind | Params | Result |
+| --- | --- | --- | --- | --- |
+| `agentcommander/page/render` | host to plugin | request | `page-request` | `page-render-result`: the tree, and the current value of sources it binds |
+| `agentcommander/page/command` | host to plugin | request | `page-command` | any JSON object |
+| `agentcommander/page/open`, `page/close` | host to plugin | notification | `page-request` | — |
+| `agentcommander/page/data` | plugin to host | notification | `page-data-update` | — |
+| `agentcommander/page/changed` | plugin to host | notification | `page-request` | — |
+
+- **Principal.** The pipe is the plugin's identity; it holds no credential. A call from the plugin acts as the plugin, limited to what its manifest declared. A method that does not exist is refused with `-32601`, a notification sent as a request with `-32600`, and a method whose capability the plugin lacks with `-32003`. Each refusal is logged.
+- **Commands.** The host sends only a command the rendered tree names: an action's, a control's, a submit's or a node's `command`. Args are at most 16 KiB.
+- **Data.** A `page/data` value replaces the source's value. The host keeps the last value of each source for the app.
+- **Budget.** An update is dropped when its params exceed 64 KiB, when its source has no token left (10 a second, bursts of 20, per source), when no page declares the source, or when the value is not valid `page-data`. Each drop is counted in the source's `dropped` and written to the service log, at most one line per source a second, with a count of the lines held back.
+- **Limits.** A render result or static tree is at most 256 KiB and 256 nodes; an aside holds no aside. Render and command each have five seconds. A process restart clears the data and raises the page's `revision`.
+
+### Components
+
+Every node has a `kind`. Data comes inline in `data`, or from the source named by `source`. Once the source has a value, that value replaces `data` whole: a field it leaves out is empty, never the inline one. The service may leave out an empty array, so read a missing `items` as no items. Until the source's first value, `data` draws.
+
+| `kind` | Reads | A press sends |
+| --- | --- | --- |
+| `page_header` | `kicker`, `title`, `subtitle`, `actions` | each action's `command` with its `args` |
+| `data_table` | `columns`, data `rows`, `selection`, `empty` | `command` with `{"id"}` of the row |
+| `fact_column` | data `facts`, drawn as a strip of label and value columns | — |
+| `callout` | `symbol`, `title`, `detail`, `tone` | — |
+| `setting_row` | `title`, `detail`, `control` (`toggle`, `button` or `menu` with `options`), data `value` | the control's `command` with `{"value"}` |
+| `filter_chips` | `chips`, data `value` (option by chip ID) | `command` with `{"chip", "option"}` |
+| `schema_form` | `schema`, `submit`, data `value` | the submit's `command` with `{"value"}` of the form |
+| `tree` | data `nodes` (`page-tree-node`), `selection` | `command` with `{"id"}` of the node |
+| `live_list` | data `items`, `selection`, `empty` | `command` with `{"id"}` of the item |
+| `inspector` | data `fields` and `text`, `format` | — |
+| `log_tail` | data `lines`, `format` | — |
+| `aside` | `title`, `children` | — |
+
+Data `title`, `detail` and `tone` update a header or callout while it is shown.
 
 ## Not here yet
 
 | Part | Plan item |
 | --- | --- |
-| `agentcommander/*` messages and the declarative page vocabulary | 3.1 |
+| Plugin-class HTTP routes and event subscriptions | 3.5 |
+| Pages over the relay (device auth class) | 7.5 |
 | Declarative layout template format | 3.6 |
 | Veto and plugin-to-plugin call capabilities | 6.6, 6.12 |
