@@ -30,7 +30,8 @@ enum AgentClient: Equatable {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .mcp: "MCP client"
-        case .other(let name): name.isEmpty ? "Agent" : name
+        // A plugin's harness is named by its ID in a run; it is shown by its own name.
+        case .other(let name): name.isEmpty ? "Agent" : ContributedHarnessNames.shared.name(for: name) ?? name
         }
     }
 }
@@ -609,6 +610,18 @@ struct CockpitContent {
     }
 }
 
+/// A run to start with a named harness: in a recorded project, or else in a directory.
+struct RunHarnessStart: Equatable, Sendable {
+    /// The harness ID, sent as the run's `client`.
+    let harness: String
+    /// The directory. Used when `projectID` is nil.
+    let path: String
+    var projectID: String? = nil
+    let task: String
+    var title: String? = nil
+    let operationID: String
+}
+
 /// Targeted intents emitted by the cockpit. Each names its run or request by stable ID.
 struct CockpitActions {
     var selectRun: @MainActor (String) -> Void
@@ -621,6 +634,10 @@ struct CockpitActions {
     /// Nil where no service records projects; the form then sends the directory.
     var createRunInProject: (@MainActor (_ projectID: String, _ task: String, _ title: String?,
                                          _ operationID: String) async throws -> Void)? = nil
+    /// Starts a run with a harness other than Claude Code: a plugin's harness, named by its ID.
+    /// It names a recorded project by ID, or else a directory. Nil where no service starts one;
+    /// the form then offers Claude Code alone.
+    var createRunWithHarness: (@MainActor (_ run: RunHarnessStart) async throws -> Void)? = nil
     /// Records a folder as a project of the service in use. A refusal leaves its reason in the
     /// notice. Nil where nothing records projects, and Open folder is then not offered.
     var openProject: (@MainActor (_ path: String) async -> ProjectOpenOutcome)? = nil

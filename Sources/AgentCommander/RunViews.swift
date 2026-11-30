@@ -68,6 +68,8 @@ struct RunSetupCapabilities {
         var reason: String? = nil
         /// The harness has a sign-in command the app can open, and isn't signed in.
         var canSignIn = true
+        /// The ID of the plugin that contributes it. Nil for a harness Agent Commander knows itself.
+        var plugin: String? = nil
     }
 
     /// The harness the coordinator runs in. POST /v1/runs starts Claude Code.
@@ -108,6 +110,23 @@ struct RunSetupCapabilities {
         return coordinator.reason ?? "\(coordinator.name) is \(coordinator.state.lowercased()). Sign in to start a run."
     }
 
+    /// The harnesses the person can start the run with: Claude Code, and each plugin's harness
+    /// that is ready. A plugin's harness starts only from this form, never from a coordinator.
+    var startChoices: [RunHarness] {
+        (harnesses ?? []).filter { $0.id == Self.coordinatorHarness || ($0.plugin != nil && $0.isReady) }
+    }
+
+    /// Why a run can't start with the chosen harness now. Claude Code keeps `coordinatorBlock`.
+    /// A plugin's harness that is gone or no longer ready says so, and names its plugin.
+    func startBlock(harness id: String) -> String? {
+        guard id != Self.coordinatorHarness else { return coordinatorBlock }
+        guard let harness = harnesses?.first(where: { $0.id == id }) else {
+            return "That plugin’s harness is no longer available. Choose another harness."
+        }
+        if harness.isReady { return nil }
+        return harness.reason ?? "\(harness.name) can’t start a run: \(harness.state.lowercased()). Check its plugin in Plugins."
+    }
+
     /// True when several coordinators, models or hosts can be chosen, so values show a chevron.
     var offersChoices: Bool { coordinatorModel != nil }
     var hasWorkerPolicy: Bool { !allowedClients.isEmpty || allowedModels != nil || workerLimit != nil }
@@ -126,8 +145,13 @@ struct NewRunView: View {
     let cancel: () -> Void
     /// Opens a harness's own sign-in. Nil leaves the gate without a button.
     var signIn: ((String) -> Void)? = nil
+    /// Starts the run with a plugin's harness. Nil offers Claude Code alone: a plugin's harness is
+    /// then listed with its state and can't be chosen.
+    var createWithHarness: (@MainActor (RunHarnessStart) async throws -> Void)? = nil
     /// The project the form was opened from. Its folder is fixed.
     private let project: NewRunProject?
+    /// The harness the run starts with. Claude Code until the person chooses a plugin's harness.
+    @State private var harnessID = RunSetupCapabilities.coordinatorHarness
 
     @State private var title: String
     @State private var path: String
@@ -142,8 +166,10 @@ struct NewRunView: View {
          create: @escaping @MainActor (_ path: String, _ task: String, _ title: String?, _ operationID: String) async throws -> Void,
          cancel: @escaping () -> Void, signIn: ((String) -> Void)? = nil,
          createInProject: (@MainActor (_ projectID: String, _ task: String, _ title: String?,
-                                       _ operationID: String) async throws -> Void)? = nil) {
+                                       _ operationID: String) async throws -> Void)? = nil,
+         createWithHarness: (@MainActor (RunHarnessStart) async throws -> Void)? = nil) {
         self.signIn = signIn
+        self.createWithHarness = createWithHarness
         self.connection = connection
         self.projectName = draft.project?.name ?? projectName
         self.capabilities = capabilities
@@ -167,7 +193,36 @@ struct NewRunView: View {
         return ProjectFolderPicker.typed(path)
     }
     private var canStart: Bool {
-        runPath != nil && !trimmedTask.isEmpty && isOnline && !busy && capabilities.coordinatorBlock == nil
+        runPath != nil && !trimmedTask.isEmpty && isOnline && !busy && startBlock == nil
+    }
+
+    /// The harnesses the person can choose between. Empty unless a plugin's harness is ready and
+    /// the form can start one, so the form without plugins is the one it always was.
+    private var startChoices: [RunSetupCapabilities.RunHarness] {
+        guard createWithHarness != nil else { return [] }
+        let choices = capabilities.startChoices
+        // A chosen plugin's harness that stopped being ready leaves Claude Code to go back to.
+        return choices.contains { $0.plugin != nil } || harnessID != RunSetupCapabilities.coordinatorHarness ? choices : []
+    }
+    /// The chosen harness, while it can still be chosen. A plugin's harness that left the list or
+    /// stopped being ready stays chosen and holds the run back with its reason.
+    private var chosenHarness: RunSetupCapabilities.RunHarness? {
+        capabilities.harnesses?.first { $0.id == harnessID }
+    }
+    private var startBlock: String? { capabilities.startBlock(harness: harnessID) }
+    private var coordinatorName: String {
+        harnessID == RunSetupCapabilities.coordinatorHarness ? "Claude Code" : chosenHarness?.name ?? "Claude Code"
+    }
+
+    /// What a harness does in this run, for its gate row.
+    private func role(of harness: RunSetupCapabilities.RunHarness) -> String {
+        if let plugin = harness.plugin {
+            return harness.id == harnessID ? "Coordinator · from the plugin \(plugin)" : "From the plugin \(plugin)"
+        }
+        if harness.id == RunSetupCapabilities.coordinatorHarness {
+            return harnessID == harness.id ? "Coordinator" : "Not chosen"
+        }
+        return "Workers"
     }
 
     /// A path as the form shows it. A headless host's path is shown as it is: this Mac's home
@@ -256,9 +311,12 @@ struct NewRunView: View {
                 LabeledField(label: "Harnesses") {
                     VStack(spacing: 7) {
                         ForEach(harnesses) { harness in
-                            RunHarnessGateRow(harness: harness,
-                                              role: harness.id == RunSetupCapabilities.coordinatorHarness ? "Coordinator" : "Workers",
-                                              signIn: signIn.map { open in { open(harness.id) } })
+                            let canChoose = startChoices.contains { $0.id == harness.id }
+                            RunHarnessGateRow(harness: harness, role: role(of: harness),
+                                              signIn: signIn.map { open in { open(harness.id) } },
+                                              isChosen: !startChoices.isEmpty && (canChoose || harness.id == harnessID)
+                                                  ? harness.id == harnessID : nil,
+                                              choose: canChoose && !busy ? { harnessID = harness.id } : nil)
                         }
                         if harnesses.isEmpty {
                             StaticField(symbol: "exclamationmark.triangle", value: "No harness is turned on. Turn one on in Harnesses.")
@@ -390,7 +448,7 @@ struct NewRunView: View {
         return [
             .init(key: "Project", value: project?.name ?? (path.isEmpty ? "Not chosen" : URL(filePath: path).lastPathComponent)),
             .init(key: "Directory", value: path.isEmpty ? "Not chosen" : shown(path), monospaced: true),
-            .init(key: "Coordinator", value: "Claude Code"),
+            .init(key: "Coordinator", value: coordinatorName),
             .init(key: "Host", value: capabilities.localHostName)
         ]
     }
@@ -487,7 +545,7 @@ struct NewRunView: View {
             } else if !isOnline {
                 Label("The local service is offline. Reconnect to start a run.", systemImage: "bolt.slash")
                     .font(.system(size: 12.5)).foregroundStyle(Palette.attention)
-            } else if let block = capabilities.coordinatorBlock {
+            } else if let block = startBlock {
                 Label(block, systemImage: "person.crop.circle.badge.exclamationmark")
                     .font(.system(size: 12.5)).foregroundStyle(Palette.attention).lineLimit(2)
             } else if let note = capabilities.footerNote {
@@ -504,7 +562,7 @@ struct NewRunView: View {
             .buttonStyle(CapsuleButtonStyle(prominent: true))
             .keyboardShortcut(.return, modifiers: [.command])
             .disabled(!canStart)
-            .help(canStart ? "Start run (⌘↩)" : capabilities.coordinatorBlock ?? "Choose a directory and enter a task")
+            .help(canStart ? "Start run (⌘↩)" : startBlock ?? "Choose a directory and enter a task")
         }
     }
 
@@ -519,9 +577,15 @@ struct NewRunView: View {
         // A recorded project is named by its ID, and the service uses the folder it recorded.
         let projectID = createInProject == nil ? nil : project?.id
         let remembersDirectory = project == nil && capabilities.typedDirectoryHost == nil
+        let harness = harnessID
         Task {
             do {
-                if let projectID, let createInProject {
+                if harness != RunSetupCapabilities.coordinatorHarness {
+                    // A plugin's harness. `canStart` holds the run back when the form can't start one.
+                    guard let createWithHarness else { throw ServiceError.rejected("This service can’t start a run with a plugin’s harness.") }
+                    try await createWithHarness(RunHarnessStart(harness: harness, path: runPath, projectID: projectID, task: runTask,
+                                                                title: runTitle, operationID: runKey))
+                } else if let projectID, let createInProject {
                     try await createInProject(projectID, runTask, runTitle, runKey)
                 } else {
                     try await create(runPath, runTask, runTitle, runKey)
@@ -549,17 +613,49 @@ struct NewRunView: View {
 /// One harness in the run form: its name, what it does in the run, and whether a run can use it
 /// now. A harness that isn't ready is dimmed, says why in the attention role, and offers its own
 /// sign-in. It follows the live harness list, so it turns back on as soon as the sign-in lands.
+/// Where the run can start with more than one harness, the row is one choice of them: a radio
+/// mark leads it, and pressing the row chooses it. A plugin's harness says which plugin it is from.
 struct RunHarnessGateRow: View {
     let harness: RunSetupCapabilities.RunHarness
     let role: String
     var signIn: (() -> Void)? = nil
+    /// Whether the run starts with this harness. Nil where the row is not a choice.
+    var isChosen: Bool? = nil
+    /// Chooses this harness for the run. Nil where it can't be chosen.
+    var choose: (() -> Void)? = nil
 
     var body: some View {
+        if let choose, isChosen == false {
+            Button(action: choose) { row }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(harness.name), \(role.lowercased()), \(harness.reason ?? harness.state.lowercased())")
+                .accessibilityHint("Starts the run with \(harness.name)")
+                .accessibilityIdentifier("run-harness-choose-\(harness.id)")
+        } else {
+            row
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(harness.name), \(role.lowercased()), \(harness.reason ?? harness.state.lowercased())")
+                .accessibilityAddTraits(isChosen == true ? .isSelected : [])
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 10) {
-            Image(systemName: "terminal").font(.system(size: 13)).foregroundStyle(.inkSecondary)
+            if let isChosen {
+                Image(systemName: isChosen ? "largecircle.fill.circle" : "circle").font(.system(size: 13))
+                    .foregroundStyle(isChosen ? Palette.focus : Palette.secondary)
+                    .accessibilityHidden(true)
+            }
+            if harness.plugin != nil {
+                // The plugin's harness wears its own accent, as it does on the wall.
+                AgentAvatar(client: AgentClient(harness.id), size: 18)
+            } else {
+                Image(systemName: "terminal").font(.system(size: 13)).foregroundStyle(.inkSecondary)
+            }
             Text(harness.name).font(TypeRole.body)
                 .foregroundStyle(harness.isReady ? Palette.foreground : Palette.secondary).lineLimit(1)
-            Text(role).font(TypeRole.caption).foregroundStyle(.inkSecondary).lineLimit(1).fixedSize()
+            Text(role).font(TypeRole.caption).foregroundStyle(.inkSecondary).lineLimit(1).truncationMode(.middle)
+                .layoutPriority(-1)
             Spacer(minLength: 8)
             Label(harness.isReady ? harness.state : harness.reason ?? harness.state,
                   systemImage: harness.isReady ? "checkmark.circle.fill" : "exclamationmark.circle")
@@ -572,9 +668,8 @@ struct RunHarnessGateRow: View {
                     .accessibilityIdentifier("run-harness-sign-in-\(harness.id)")
             }
         }
-        .fieldBox()
-        .help(harness.reason ?? "")
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(harness.name), \(role.lowercased()), \(harness.reason ?? harness.state.lowercased())")
+        .fieldBox(focused: isChosen == true)
+        .contentShape(Rectangle())
+        .help(harness.reason ?? (harness.plugin.map { "\(harness.name) is contributed by the plugin \($0)." } ?? ""))
     }
 }

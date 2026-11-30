@@ -759,23 +759,31 @@ actor ServiceClient {
         ContributionStream.connect(socket: socket)
     }
 
-    func create(path: String, task: String, title: String? = nil, operationID: String) throws -> Run {
-        var fields = ["project": URL(filePath: path).lastPathComponent, "path": path, "task": task, "client": "claude"]
-        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { fields["title"] = title }
+    /// `client` is the harness the run starts with: Claude Code, or the ID of a plugin's harness.
+    func create(path: String, task: String, title: String? = nil, client: String = "claude", operationID: String) throws -> Run {
+        let fields = Self.runFields(path: path, task: task, title: title, client: client)
         return try Run(projection: AGUIValue(json: request("/v1/runs", fields: fields, operationID: operationID)))
     }
 
     /// Starts a run in a recorded project. The request names the project and no path: the
     /// service uses the folder it recorded.
-    func create(projectID: String, task: String, title: String? = nil, operationID: String) throws -> Run {
-        let fields = Self.runFields(projectID: projectID, task: task, title: title)
+    func create(projectID: String, task: String, title: String? = nil, client: String = "claude", operationID: String) throws -> Run {
+        let fields = Self.runFields(projectID: projectID, task: task, title: title, client: client)
         return try Run(projection: AGUIValue(json: request("/v1/runs", fields: fields, operationID: operationID)))
+    }
+
+    /// The body of a run started in a directory: the project's name, the path, the task, the
+    /// client and an optional title.
+    nonisolated static func runFields(path: String, task: String, title: String?, client: String = "claude") -> [String: String] {
+        var fields = ["project": URL(filePath: path).lastPathComponent, "path": path, "task": task, "client": client]
+        if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { fields["title"] = title }
+        return fields
     }
 
     /// The body of a run started in a recorded project: `project_id`, the task, the client and an
     /// optional title. It never carries `path` or `project`.
-    nonisolated static func runFields(projectID: String, task: String, title: String?) -> [String: String] {
-        var fields = ["project_id": projectID, "task": task, "client": "claude"]
+    nonisolated static func runFields(projectID: String, task: String, title: String?, client: String = "claude") -> [String: String] {
+        var fields = ["project_id": projectID, "task": task, "client": client]
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { fields["title"] = title }
         return fields
     }
@@ -1120,6 +1128,38 @@ actor ServiceClient {
     /// Enables or disables a plugin. The body is empty; the answer is the whole list.
     nonisolated func setPluginEnabled(_ id: String, _ enabled: Bool) async throws -> PluginInventory {
         try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/\(enabled ? "enable" : "disable")", timeout: 10))
+    }
+
+    // MARK: Plugin releases. Owner socket only.
+
+    /// The releases staged for consent. A service without the route refuses with its HTTP status
+    /// (`ServiceStatusError`), which the release feed reads as "no such feature".
+    nonisolated func stagedPluginReleases() async throws -> [PluginStagedRelease] {
+        try PluginReleaseSnapshot.decodeList(try await pluginCall("GET", "/staged", timeout: 10, reportsStatus: true))
+    }
+
+    /// Downloads, verifies and stages a GitHub release through the service's gh. Nothing from the
+    /// plugin runs. The download can take a while, so the call waits up to five minutes.
+    nonisolated func stagePluginRelease(_ ref: PluginReleaseRef) async throws -> PluginStagedRelease {
+        try PluginReleaseSnapshot.decodeStaged(try await pluginCall("POST", "/releases", body: PluginReleaseSnapshot.stageBody(ref), timeout: 300))
+    }
+
+    /// Records the person's consent and installs the staged release. The body carries the key
+    /// fingerprint and digest the sheet showed. The install starts the plugin once to read its
+    /// tools, so the call waits a little longer.
+    nonisolated func consentPluginRelease(_ consent: PluginConsent) async throws -> PluginInventory {
+        try PluginSnapshot.decode(try await pluginCall("POST", "/staged/\(Self.percentEncoded(consent.pluginID))/consent",
+                                                       body: PluginReleaseSnapshot.consentBody(consent), timeout: 60))
+    }
+
+    nonisolated func discardPluginRelease(_ id: String) async throws -> [PluginStagedRelease] {
+        try PluginReleaseSnapshot.decodeList(try await pluginCall("POST", "/staged/\(Self.percentEncoded(id))/discard", timeout: 10,
+                                                                  reportsStatus: true))
+    }
+
+    /// Returns a plugin to its kept previous version. 409 says none is kept.
+    nonisolated func rollbackPlugin(_ id: String) async throws -> PluginInventory {
+        try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/rollback", timeout: 30, reportsStatus: true))
     }
 
     // MARK: Plugin pages (plugin-api/README.md "Declarative pages")

@@ -51,6 +51,8 @@ final class CockpitModel {
     let harnesses: HarnessFeed
     /// The installed tool plugins and their grants, read on their own calls (Plugins.swift).
     let plugins: PluginFeed
+    /// Installing a plugin from a GitHub release: what is staged, consent and rollback.
+    let pluginReleases: PluginReleaseFeed
     /// The service's contribution registry, mirrored on its own subscription, with the last
     /// third-party snapshot kept for a start without the service (ContributionMirror.swift).
     let contributions: ContributionMirror
@@ -99,6 +101,13 @@ final class CockpitModel {
             revoke: { try await reader.revokePluginTool($0, project: $1) },
             log: { try await reader.pluginLog($0) },
             setEnabled: { try await reader.setPluginEnabled($0, $1) }))
+        // A consent or a rollback answers with the whole plugin list, which the plugin feed takes.
+        pluginReleases = PluginReleaseFeed(api: PluginReleaseAPI(
+            staged: { try await reader.stagedPluginReleases() },
+            stage: { try await reader.stagePluginRelease($0) },
+            consent: { try await reader.consentPluginRelease($0) },
+            discard: { try await reader.discardPluginRelease($0) },
+            rollback: { try await reader.rollbackPlugin($0) }), adopt: { [plugins] list in plugins.apply(list) })
         contributions = ContributionMirror(cache: .live(), connect: { reader.watchContributions() })
         pluginPages = PluginPageFeeds(api: { reader.pluginPageAPI(plugin: $0, page: $1) })
         // A harness that was signed in and no longer is: tell the person outside the window too.
@@ -417,16 +426,16 @@ final class CockpitModel {
         }
     }
 
-    func create(path: String, task: String, title: String? = nil, operationID: String) async throws {
-        let run = try await api.create(path: path, task: task, title: title, operationID: operationID)
+    func create(path: String, task: String, title: String? = nil, client: String = "claude", operationID: String) async throws {
+        let run = try await api.create(path: path, task: task, title: title, client: client, operationID: operationID)
         if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
         select(run.id)
         if usingLegacyService { await refresh() }
     }
 
     /// Starts a run in a recorded project. The service takes the folder from its own record.
-    func create(projectID: String, task: String, title: String? = nil, operationID: String) async throws {
-        let run = try await api.create(projectID: projectID, task: task, title: title, operationID: operationID)
+    func create(projectID: String, task: String, title: String? = nil, client: String = "claude", operationID: String) async throws {
+        let run = try await api.create(projectID: projectID, task: task, title: title, client: client, operationID: operationID)
         if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
         select(run.id)
         if usingLegacyService { await refresh() }

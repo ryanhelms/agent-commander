@@ -903,6 +903,14 @@ struct CockpitScreen: View {
                              set: { if $0 == nil { shell.plugins?.actions.closeGrant() } })) { draft in
             PluginGrantSheet(draft: draft, projects: pluginsContext(shell).projects, actions: shell.plugins?.actions ?? PluginActions())
         }
+        // A staged release's consent. Escape and Not now put it away and leave the release staged.
+        .sheet(item: Binding(get: { shell.plugins?.releases.review },
+                             set: { if $0 == nil { shell.plugins?.releases.actions.close() } })) { release in
+            let releases = shell.plugins?.releases ?? PluginReleasesContext()
+            PluginConsentSheet(release: release, isBusy: releases.busy.contains(release.id), failure: releases.consentFailure,
+                               actions: releases.actions)
+                .environment(\.theme, theme)
+        }
         .sheet(item: Binding(get: { shell.harnesses?.session },
                              set: { if $0 == nil { shell.harnesses?.actions.endSession(nil, nil) } })) { session in
             HarnessSessionSheet(session: session) { code, line in shell.harnesses?.actions.endSession(code, line) }
@@ -1339,7 +1347,13 @@ struct CockpitScreen: View {
                        // Cancel returns to where the form was opened: the wall, or the project.
                        cancel: { ui.composingRun = false },
                        signIn: shell?.harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
-                       createInProject: createInProject)
+                       createInProject: createInProject,
+                       createWithHarness: actions.createRunWithHarness.map { create in
+                           { run in
+                               try await create(run)
+                               showStartedRun()
+                           }
+                       })
         } else if let run = run {
             // The coordinator is the same view with the worker region open or closed, so the first
             // worker arriving, or the last one leaving, changes its width and nothing else.
@@ -2651,7 +2665,7 @@ struct CockpitView: View {
                                               use: { model.hosts.use($0) },
                                               refresh: { await model.hosts.refresh() }),
                                           harnesses: HarnessesContext(feed: model.harnesses),
-                                          plugins: PluginsContext(feed: model.plugins),
+                                          plugins: PluginsContext(feed: model.plugins, releases: model.pluginReleases),
                                           mqtt: MQTTContext(feed: model.mqtt,
                                                             openWebUI: { [address = model.mqtt.address] in
                                                                 _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))
@@ -2698,7 +2712,10 @@ struct CockpitView: View {
             }
             // The plugin list has no stream: it is read when the window opens and when the app
             // comes forward, because `agentctl plugin` changes it from outside.
-            .task(id: model.serviceGeneration) { await model.plugins.follow() }
+            .task(id: model.serviceGeneration) {
+                await model.plugins.follow()
+                await model.pluginReleases.read()
+            }
             // The MQTT Bridge is followed only while its panel shows, and again for each chosen topic
             // and each bridge. The bridge is the one the plugin's grants name in `bridge_url`.
             .task(id: MQTTFollow(isShown: ui.shellPlace == PluginPlace.mqtt, filter: model.mqtt.filter,
@@ -2711,6 +2728,8 @@ struct CockpitView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 model.harnesses.refreshOnActivation()
                 model.plugins.refreshOnActivation()
+                // `agentctl plugin install owner/repo` stages outside the app.
+                Task { await model.pluginReleases.read() }
                 // A folder opened from Terminal while the app was behind shows when it comes forward.
                 model.refreshProjectsOnActivation()
             }
@@ -2814,6 +2833,14 @@ struct CockpitView: View {
             // A run in a recorded project names the project. The service supplies its folder.
             createRunInProject: { projectID, task, title, key in
                 try await model.create(projectID: projectID, task: task, title: title, operationID: key)
+            },
+            // A plugin's harness: the same two routes, with the harness ID as the client.
+            createRunWithHarness: { run in
+                if let projectID = run.projectID {
+                    try await model.create(projectID: projectID, task: run.task, title: run.title, client: run.harness, operationID: run.operationID)
+                } else {
+                    try await model.create(path: run.path, task: run.task, title: run.title, client: run.harness, operationID: run.operationID)
+                }
             },
             openProject: { path in
                 if let project = await model.openProject(path: path) { return .opened(project) }

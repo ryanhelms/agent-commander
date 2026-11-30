@@ -133,6 +133,16 @@ struct Plugin: Identifiable, Equatable, Sendable {
     /// disable routes.
     var lifecycle: PluginLifecycle? = nil
     var tools: [PluginTool] = []
+    /// The GitHub release this version came from, with the pinned publisher key. Nil for a plugin
+    /// installed from a local folder.
+    var source: PluginReleaseSource? = nil
+    /// What the person consented to for the installed version.
+    var consented: [PluginConsentItem] = []
+    /// The version a rollback returns to. Empty when none is kept.
+    var previousVersion = ""
+
+    /// A rollback has somewhere to go.
+    var canRollBack: Bool { !previousVersion.isEmpty }
 
     /// The service refuses the plugin. A disabled plugin is off, not refused: it leaves Problems
     /// and its count, and comes back if it is enabled while the problem stands.
@@ -471,6 +481,9 @@ enum PluginSnapshot {
         let loaded: Bool?
         let state: String?
         let tools: [ToolWire]?
+        let source: PluginReleaseSnapshot.SourceWire?
+        let consented_capabilities: [PluginReleaseSnapshot.ItemWire]?
+        let previous_version: String?
     }
 
     private struct ToolWire: Decodable {
@@ -513,6 +526,9 @@ enum PluginSnapshot {
             // A state this build doesn't know is read as none: the page then offers no switch
             // and claims nothing about it.
             plugin.lifecycle = wire.state.flatMap(PluginLifecycle.init(rawValue:))
+            plugin.source = wire.source?.source
+            plugin.consented = (wire.consented_capabilities ?? []).compactMap(\.item)
+            plugin.previousVersion = wire.previous_version ?? ""
             plugin.tools = (wire.tools ?? []).compactMap { tool -> PluginTool? in
                 guard let id = tool.id, !id.isEmpty else { return nil }
                 let grants = (tool.grants ?? []).compactMap { grant -> PluginGrant? in
@@ -827,12 +843,15 @@ struct PluginsContext {
     var draft: PluginGrantDraft? = nil
     /// The checkouts the cockpit knows, offered first in the grant form.
     var projects: [PluginProject] = []
+    /// Installing from a GitHub release. Unavailable where nothing reports it, which hides it.
+    var releases = PluginReleasesContext()
     var actions = PluginActions()
 
     init() {}
 
     /// Reads the feed. Every property read here is observed by the view that calls it.
-    @MainActor init(feed: PluginFeed, projects: [PluginProject] = []) {
+    @MainActor init(feed: PluginFeed, projects: [PluginProject] = [], releases: PluginReleaseFeed? = nil) {
+        if let releases { self.releases = PluginReleasesContext(feed: releases) }
         plugins = feed.plugins
         restartRequired = feed.restartRequired
         loadError = feed.loadError
@@ -845,7 +864,10 @@ struct PluginsContext {
         draft = feed.draft
         self.projects = PluginProject.choices(known: projects, plugins: feed.plugins)
         actions = PluginActions(
-            refresh: { await feed.refresh(showing: $0) },
+            refresh: {
+                await feed.refresh(showing: $0)
+                await releases?.read()
+            },
             retry: { feed.retry() },
             readLog: { await feed.readLog($0) },
             openGrant: { plugin, tool, project in feed.openGrant(pluginID: plugin, toolID: tool, project: project) },
@@ -933,6 +955,20 @@ enum PluginFixture {
                        grants: [PluginGrant(project: "/Users/me/Developer/beacon", active: false)])
         ]
         return [mqtt, jira, hello]
+    }
+
+    /// The same plugins as a service with the release routes reports them: the Jira plugin came
+    /// from a GitHub release, has a pinned publisher key and keeps its previous version.
+    static var releasePlugins: [Plugin] {
+        var plugins = self.plugins
+        plugins[1].source = PluginReleaseSource(repository: "acme/commander-jira", tag: "v1.2.0",
+                                                asset: "acme-jira-1.2.0-darwin-arm64.tar.gz",
+                                                assetSHA256: "8e73d9146a0c5b219f2c41d07a3be8c15d0e6a7714bb02f3c4a9e1d55f0b6c2a",
+                                                keyFingerprint: PluginReleaseFixture.jiraKey)
+        plugins[1].consented = [PluginConsentItem(kind: "env", value: "JIRA_TOKEN"), PluginConsentItem(kind: "network", value: "*.atlassian.net"),
+                                PluginConsentItem(kind: "process"), PluginConsentItem(kind: "ui", value: "page")]
+        plugins[1].previousVersion = "1.1.0"
+        return plugins
     }
 
     /// The same plugins as a service without live binding reports them: no `state`, a plugin that

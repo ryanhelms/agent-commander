@@ -3,7 +3,8 @@ import SwiftUI
 // The Harnesses mode's page: the harnesses this Mac can run, and the chosen one's install,
 // sign-in, adapter and settings (design/HARNESSES.md, DESIGN.md "Harnesses page").
 //
-//   Molecule   HarnessRow        a harness in a list: mark, name, who makes it, version, state
+//   Molecules  HarnessRow        a harness in a list: mark, name, who makes it, version, state
+//              HarnessAccentLine a plugin harness's accent: the swatch, its value and what was done to it
 //   Organisms  HarnessList       one place's harnesses on a panel; choosing a row shows it
 //              HarnessDetail     the inspector: install, sign-in, ACP, settings, and the one action
 //   Page       HarnessesPage     WorkspacePage: header, then NetworkSplit(list | detail)
@@ -17,6 +18,51 @@ enum HarnessLayout {
     static let listMinimum: CGFloat = 392
     static let versionColumn: CGFloat = 76
     static let stateColumn: CGFloat = 136
+
+    /// The side of a row's mark: the icon tile's 31 pt, scaled as the tile scales it.
+    static func mark(_ theme: Theme) -> CGFloat { (31 * theme.space.rowIcon / Theme.blackGlass.space.rowIcon).rounded() }
+}
+
+/// A plugin harness's accent in the inspector: a swatch of the colour in use, its value in mono,
+/// and one sentence when it is not the colour the plugin asked for. The plugin's colour is
+/// untrusted, so the swatch is never the only sign: the value and the sentence say the same.
+struct HarnessAccentLine: View {
+    /// The colour the plugin's entry asks for.
+    let asked: HarnessAccent
+    /// The colour the harness is shown with.
+    let shown: HarnessAccent
+    let standing: HarnessAccentStore.ContributedStanding
+    @Environment(\.theme) private var theme
+
+    /// What was done to the accent, as one sentence. Nil when it is used as asked.
+    static func note(_ standing: HarnessAccentStore.ContributedStanding, asked: HarnessAccent) -> String? {
+        switch standing {
+        case .asIs: nil
+        case .lightened: "The plugin asks for \(asked.text). Agent Commander lightened it so it stays legible on dark surfaces."
+        case .replaced: "The plugin asks for \(asked.text), which is too close to another harness’s colour or the attention colour. Agent Commander chose this one instead."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.s) {
+                Text("Accent").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                Spacer(minLength: Space.s)
+                RoundedRectangle(cornerRadius: min(Radius.avatar, theme.radius.chip), style: .continuous)
+                    .fill(shown.color)
+                    .overlay { RoundedRectangle(cornerRadius: min(Radius.avatar, theme.radius.chip), style: .continuous).strokeBorder(.theme(\.surface.markEdge)) }
+                    .frame(width: 14, height: 14)
+                    .accessibilityHidden(true)
+                Text(shown.text).themeType(theme.type.mono).foregroundStyle(.theme(\.color.foreground)).textSelection(.enabled)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Accent \(shown.text)")
+            if let note = Self.note(standing, asked: asked) {
+                Text(note).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 }
 
 // MARK: - Molecule
@@ -31,12 +77,18 @@ struct HarnessRow: View {
     var body: some View {
         let state = harness.state
         HStack(spacing: Space.m + 1) {
-            IconTile(symbol: harness.symbol, tone: isSelected && harness.auth.state == .signedIn ? .working : .neutral, size: 31)
+            if harness.isContributed {
+                // A plugin's harness wears its own accent, on the mark the wall uses for it.
+                AgentAvatar(client: AgentClient(harness.id), size: HarnessLayout.mark(theme))
+            } else {
+                IconTile(symbol: harness.symbol, tone: isSelected && harness.auth.state == .signedIn ? .working : .neutral, size: 31)
+            }
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(spacing: Space.s) {
                     Text(harness.name).themeType(theme.type.name)
                         .foregroundStyle(.theme(harness.installed ? \.color.foreground : \.surface.softInk))
                         .lineLimit(1).truncationMode(.middle)
+                    if harness.isContributed { MultiplayerBadge(text: "Plugin", symbol: "puzzlepiece.extension") }
                     if harness.managed { MultiplayerBadge(text: "Runs", symbol: "play.fill", tone: .focus) }
                     if harness.cantRun { MultiplayerBadge(text: "Blocked", symbol: "exclamationmark.triangle.fill", tone: .attention) }
                     if harness.installed, !harness.settings.enabled { MultiplayerBadge(text: "Off") }
@@ -103,11 +155,24 @@ struct HarnessDetail: View {
     let harness: Harness
     var isBusy = false
     var failure: String? = nil
+    /// The accent every listed plugin's harness asks for. Two that ask for one colour are told
+    /// apart by ID, so the inspector needs the others to say what became of this one.
+    var accents: [(id: String, accent: HarnessAccent)] = []
     let actions: HarnessActions
     @Environment(\.theme) private var theme
 
     /// The footer's one line.
     static func note(for harness: Harness) -> String {
+        // A plugin's harness has no install or sign-in command: its plugin ships only the adapter.
+        if let contribution = harness.contribution {
+            guard harness.installed else {
+                return harness.website.isEmpty ? "Install \(harness.name) yourself. The plugin \(contribution.plugin) ships no install command."
+                                               : "Install it from \(harness.website). The plugin \(contribution.plugin) ships no install command."
+            }
+            return harness.adapterIsReady
+                ? "From the plugin \(contribution.plugin). Its adapter handles sign-in; Agent Commander doesn’t read it."
+                : "From the plugin \(contribution.plugin). Reinstall or update the plugin to restore its adapter."
+        }
         guard harness.installed else {
             if harness.install.available { return "Install runs \(harness.name)’s own command in a terminal here." }
             return harness.website.isEmpty ? "Agent Commander has no install command for it." : "Install it from \(harness.website)."
@@ -154,7 +219,28 @@ struct HarnessDetail: View {
                         line("Command", harness.install.display, mono: true)
                     }
                 }
-                if harness.installed {
+                if let contribution = harness.contribution {
+                    band("Plugin") {
+                        line("ID", contribution.plugin, mono: true)
+                        if !contribution.version.isEmpty { line("Version", contribution.version, mono: true) }
+                        if let asked = contribution.accent {
+                            let vetted = HarnessAccentStore.vetAll(accents)[harness.id] ?? HarnessAccentStore.vet(asked, taken: HarnessAccentStore.protectedAccents)
+                            // A person's own choice for this harness comes first; then what the vetting gave.
+                            let client = AgentClient(harness.id)
+                            let chosen = HarnessAccentStore.shared.overrideHex(for: client).map(HarnessAccent.init)
+                            HarnessAccentLine(asked: asked,
+                                              shown: chosen ?? vetted.accent ?? HarnessAccentStore.shared.defaultAccent(for: client),
+                                              standing: vetted.standing)
+                        }
+                        sentence("The name, maker and accent are the plugin’s own. Runs with it start only from New run on this Mac.")
+                    }
+                }
+                if harness.installed, harness.isContributed {
+                    band("Sign-in") {
+                        line("State", harness.auth.state == .notRequired ? "No sign-in needed" : "Handled by the plugin’s adapter")
+                        if !harness.auth.detail.isEmpty { sentence(harness.auth.detail) }
+                    }
+                } else if harness.installed {
                     band("Sign-in") {
                         line("State", state.title)
                         if !harness.auth.account.isEmpty { line("Account", harness.auth.account) }
@@ -300,7 +386,9 @@ struct HarnessesPage: View {
                 } inspector: {
                     if let harness {
                         HarnessDetail(harness: harness, isBusy: context.busy.contains(harness.id),
-                                      failure: context.failures[harness.id], actions: context.actions)
+                                      failure: context.failures[harness.id],
+                                      accents: context.harnesses.compactMap { item in item.contribution?.accent.map { (id: item.id, accent: $0) } },
+                                      actions: context.actions)
                     } else {
                         NetworkInspectorNote(text: "Choose a harness to see its install, sign-in and settings.")
                     }

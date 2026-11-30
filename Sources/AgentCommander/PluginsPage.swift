@@ -9,6 +9,7 @@ import SwiftUI
 //              PluginGrantRow      one checkout a tool is granted to, with its settings and verbs
 //              PluginToolBlock     a tool: its name, what it does, its grants, and Grant
 //              PluginSettingField  one settings field with the control for its kind
+//              (install from GitHub, staged releases, consent and rollback: PluginInstallViews.swift)
 //   Organisms  PluginList          one place's plugins on a panel; choosing a row shows it
 //              PluginDetail        the inspector: problem, plugin, tools and grants, log
 //              PluginGrantSheet    a grant: the checkout and the settings form or JSON editor
@@ -367,6 +368,8 @@ struct PluginDetail: View {
     var failure: String? = nil
     var log = PluginLogState()
     var restartRequired = false
+    /// Installing from a release. Where it is unavailable the inspector shows no source band.
+    var releases = PluginReleasesContext()
     let actions: PluginActions
     /// Opens the plugin's own panel. Nil for a plugin without one.
     var openPanel: (() -> Void)? = nil
@@ -431,6 +434,13 @@ struct PluginDetail: View {
                             .buttonStyle(ThemeButtonStyle())
                             .accessibilityIdentifier("plugin-open-panel")
                     }
+                }
+                // Where the version came from, its pinned key, and the way back. Only a service
+                // with the release routes reports them.
+                if releases.isAvailable, plugin.source != nil || plugin.canRollBack {
+                    PluginSourceBand(plugin: plugin, isRollingBack: releases.rollingBack.contains(plugin.id),
+                                     failure: releases.failures[plugin.id],
+                                     rollback: { releases.actions.rollback(plugin.id) })
                 }
                 MultiplayerBand {
                     VStack(alignment: .leading, spacing: Space.m) {
@@ -717,6 +727,11 @@ struct PluginsPage: View {
                             tone: .failure)
                         .accessibilityIdentifier("plugins-load-error")
                 }
+                // Install from a GitHub release, and the releases that wait for consent. Hidden
+                // against a service without the release routes.
+                if context.releases.isAvailable, place == PluginPlace.installed {
+                    PluginInstallPanel(releases: context.releases)
+                }
                 NetworkSplit {
                     PluginList(title: PluginPlace.title(place), plugins: listed, empty: PluginPlace.emptyNote(place),
                                shown: plugin?.id, switching: context.switching, show: { shown = $0 },
@@ -725,7 +740,7 @@ struct PluginsPage: View {
                     if let plugin {
                         PluginDetail(plugin: plugin, busy: context.busy, failure: context.failures[plugin.id],
                                      log: context.logs[plugin.id] ?? PluginLogState(), restartRequired: context.restartRequired,
-                                     actions: context.actions,
+                                     releases: context.releases, actions: context.actions,
                                      openPanel: plugin.id == MQTTBridge.pluginID && openPanel != nil ? { openPanel?(PluginPlace.mqtt) } : nil)
                             // The log is read for the plugin on screen, once each time it is chosen.
                             .task(id: plugin.id) { await context.actions.readLog(plugin.id) }

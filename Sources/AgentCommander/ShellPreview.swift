@@ -257,12 +257,15 @@ final class ShellPreviewState {
     /// How long an outcome stays before its row leaves.
     var outcomeDwell: Duration = .milliseconds(2400)
     /// The sample harnesses behind the Harnesses mode, and the one in its inspector.
-    let harnesses = HarnessFixture.feed()
+    var harnesses = HarnessFixture.feed()
     var harnessShown: String?
     /// The sample plugins behind the Plugins mode, the one in its inspector, and the sample broker
     /// behind the MQTT panel.
     var plugins = PluginFixture.feed()
     var pluginShown: String?
+    /// Installing from a GitHub release. The sample service has no release routes unless a
+    /// scenario gives it some, so the other Plugins scenarios look as they did.
+    var pluginReleases = PluginReleaseFeed(fixture: [], support: .unknown)
     var mqtt = MQTTFixture.feed()
     /// The sample declarative page, and whether the navigation lists its place. Only the
     /// declarative-page scenarios list it: no plugin is installed for it.
@@ -296,6 +299,16 @@ final class ShellPreviewState {
         case .pluginsGrant:
             pluginShown = "acme.jira"
             plugins.draft = PluginFixture.invalidDraft
+        case .pluginsInstall, .pluginsConsent:
+            pluginShown = "acme.jira"
+            plugins = PluginFeed(fixture: PluginFixture.releasePlugins,
+                                 logs: [MQTTBridge.pluginID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
+            pluginReleases = PluginReleaseFixture.feed(reviewing: scenario == .pluginsConsent ? "acme.jira" : nil)
+        case .harnessesPlugin:
+            harnesses = HarnessFixture.feedWithPlugin()
+            harnessShown = "acme.plant.agent"
+            // The sample plugin's harnesses get their names and accents, as the live feed gives them.
+            HarnessFeed.publishToApp(harnesses.harnesses)
         case .pluginsMQTTOffline: mqtt = MQTTFixture.offline()
         case .pluginsPage: listsPluginPage = true
         case .pluginsPageStale:
@@ -565,12 +578,16 @@ struct ShellPreviewCanvas: View {
             PluginPlacePage(target: PluginPageFixture.target, crumbs: navigation.crumbs,
                             isOffline: state.pluginPageIsOffline, feed: state.pluginPage)
         case let place where PluginPlace.hasPage(place):
-            let plugins = PluginsContext(feed: state.plugins, projects: PluginFixture.projects)
+            let plugins = PluginsContext(feed: state.plugins, projects: PluginFixture.projects, releases: state.pluginReleases)
             PluginsPage(place: place, crumbs: navigation.crumbs, context: plugins,
                         shown: Binding(get: { state.pluginShown }, set: { state.pluginShown = $0 }),
                         openPanel: { act(.select($0)) })
                 .sheet(item: Binding(get: { plugins.draft }, set: { if $0 == nil { plugins.actions.closeGrant() } })) { draft in
                     PluginGrantSheet(draft: draft, projects: plugins.projects, actions: plugins.actions)
+                }
+                .sheet(item: Binding(get: { plugins.releases.review }, set: { if $0 == nil { plugins.releases.actions.close() } })) { release in
+                    PluginConsentSheet(release: release, isBusy: plugins.releases.busy.contains(release.id),
+                                       failure: plugins.releases.consentFailure, actions: plugins.releases.actions)
                 }
         default:
             ShellPlaceholderPage(crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",

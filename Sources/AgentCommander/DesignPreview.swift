@@ -110,11 +110,17 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     // The Harnesses mode, in sidebar B (HarnessesPage.swift), from HarnessFixture.
     case harnesses = "harnesses"
     case harnessesAvailable = "harnesses-available"
+    // A third-party plugin's harness in the list, with its own name and accent.
+    case harnessesPlugin = "harnesses-plugin"
 
     // The Plugins mode, in sidebar B (PluginsPage.swift, MQTTPanel.swift), from PluginFixture and MQTTFixture.
     case plugins = "plugins"
     case pluginsProblem = "plugins-problem"
     case pluginsGrant = "plugins-grant"
+    // Install from a GitHub release (PluginInstallViews.swift), from PluginReleaseFixture: the
+    // install field with two staged releases, and the consent sheet over it. Provisional.
+    case pluginsInstall = "plugins-install"
+    case pluginsConsent = "plugins-consent"
     case pluginsMQTT = "plugins-mqtt"
     case pluginsMQTTOffline = "plugins-mqtt-offline"
     // A third-party plugin's declarative page (PluginPageViews.swift), from PluginPageFixture: one
@@ -127,7 +133,7 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     /// The Plugins place a scenario opens on.
     var pluginPlace: String? {
         switch self {
-        case .plugins, .pluginsGrant: PluginPlace.installed
+        case .plugins, .pluginsGrant, .pluginsInstall, .pluginsConsent: PluginPlace.installed
         case .pluginsProblem: PluginPlace.problems
         case .pluginsMQTT, .pluginsMQTTOffline: PluginPlace.mqtt
         case .pluginsPage, .pluginsPageStale, .pluginsPageOffline: PluginPageFixture.place
@@ -138,7 +144,7 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     /// The Harnesses place a scenario opens on.
     var harnessPlace: String? {
         switch self {
-        case .harnesses: HarnessPlace.installed
+        case .harnesses, .harnessesPlugin: HarnessPlace.installed
         case .harnessesAvailable: HarnessPlace.available
         default: nil
         }
@@ -337,6 +343,15 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .harnessesAvailable:
             Info(title: "Harnesses · Available", group: "Main window redesign", crumbs: ["Harnesses", "Available"], active: "Available",
                  summary: "Harnesses that aren’t installed yet, each with its own install command.")
+        case .harnessesPlugin:
+            Info(title: "Harnesses · From a plugin", group: "Main window redesign", crumbs: ["Harnesses", "Installed"], active: "Installed",
+                 summary: "A harness a third-party plugin contributes, with its own name and accent.")
+        case .pluginsInstall:
+            Info(title: "Plugins · Install from GitHub", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
+                 summary: "The install field, two releases waiting for consent, and a plugin’s source with the way back. Provisional.")
+        case .pluginsConsent:
+            Info(title: "Plugins · Consent", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
+                 summary: "The consent sheet: source, publisher key and every capability an update asks for. Provisional.")
         case .plugins:
             Info(title: "Plugins · Installed", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
                  summary: "The installed tool plugins, with the chosen one’s tools, grants per project and log.")
@@ -914,8 +929,8 @@ struct PreviewCanvas: View {
              .shellA, .shellB, .shellC, .needsYou, .needsYouReview, .networkServers, .networkDirectory, .networkApprovals, .networkHandoffs,
              .networkThreads, .networkAudit, .networkFanout, .networkShared, .people,
              .teamsWorkspace, .teamsBoard, .teamsGroups, .teamsHosts, .teamsKnowledge, .teamsDirectory, .teamsAdmin,
-             .harnesses, .harnessesAvailable,
-             .plugins, .pluginsProblem, .pluginsGrant, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline:
+             .harnesses, .harnessesAvailable, .harnessesPlugin,
+             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline:
             // Drawn by CockpitScreen or ShellPreviewPage in DesignPreviewPage.
             EmptyView()
         }
