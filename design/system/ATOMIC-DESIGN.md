@@ -56,6 +56,15 @@ The redesigned main-window shell (increment 2, design previews only) follows the
 
 The three sidebars take one `CommanderNavigation` and emit `CommanderNavigationAction`s, so a page never depends on which sidebar is showing.
 
+The live window's `CommanderNavigation` is assembled from contributions ([plugin platform](../PLUGIN-PLATFORM.md), item 1.6). These are values only; no component changed.
+
+| Level | Contribution values | File |
+| --- | --- | --- |
+| Values | `NavigationContribution` (one plugin's modes, groups and places), `PluginContributions`, `ShellNavigationState` (the live state system plugins read), the `CommanderSystemPlugin` protocol, `ContributionRegistry`, and the merge `CommanderNavigation.init(contributions:selection:)` with its ordering rule | `ShellContributions.swift` |
+| Values | `SystemPlugins.all`: Agents, Needs you, Hosts, Network, People, Teams, Harnesses, Plugins and Settings, each giving its own modes, groups and places | `ShellSystemPlugins.swift` |
+
+System modes carry an explicit order, so their ⌘-numbers never move. A third-party place lands in the Plugins mode, in a section named after its plugin.
+
 The Needs you review opens one request where it is listed, beside the list or as a full view. Compared with the [Attention queue](../concepts/index.html#attention-queue) and [Attention side panel](../concepts/index.html#attention-panel) concepts it keeps their order (request, worker, question, context, then the reply at the foot) and draws it in the console language of the Needs you page. It adds Scope and Identity as labelled lines, the choice of Beside or Full per request, and Copy link.
 
 | Level | Review components | File |

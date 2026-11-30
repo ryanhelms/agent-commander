@@ -1,0 +1,277 @@
+import Foundation
+
+// ATOMIC LEVEL: Values (main-window shell, the app half of the contribution registry).
+// The navigation is assembled from what plugins contribute. A system plugin is compiled in and
+// contributes from the live state; a third-party plugin's contribution is a value read from its
+// manifest. One function merges them into the `CommanderNavigation` the templates draw.
+//
+//   NavigationContribution   one plugin's nav.modes, nav.groups and nav.places, plus the pinned
+//                            inbox and the profile a system plugin may supply
+//   PluginContributions      everything one plugin contributes, by plugin ID
+//   CommanderSystemPlugin    a compiled-in plugin: its ID, its name and its contributions
+//   ShellNavigationState     the live state system plugins read, as values
+//   ContributionRegistry     the system plugins and the third-party contributions in force
+//   CommanderNavigation.init(contributions:selection:)   the merge and its ordering rule
+//
+// The ordering rule:
+//   1. Only system plugins place modes and groups. Modes run by `order`, then by registration;
+//      trailing modes come last. Explicit orders keep each mode's ⌘-number where it is.
+//   2. Inside a mode, groups run by `order`, then by registration. Inside a group, places do too.
+//      A group without a place is left out.
+//   3. A third-party place lands in the mode that hosts plugin places (Plugins), after that
+//      mode's own sections, in a section named after its plugin. Plugins run by name, then by ID.
+//   4. An ID is taken once. System plugins claim theirs first; a later duplicate is left out, and
+//      so is a third-party place whose ID doesn't start with its plugin's ID.
+
+/// One plugin's `nav.modes`, `nav.groups` and `nav.places`.
+struct NavigationContribution: Equatable, Sendable {
+    /// A cell of the mode rail.
+    struct Mode: Equatable, Sendable {
+        let id: String
+        var title: String
+        var symbol: String
+        /// Position on the rail. A mode without one follows those that have one.
+        var order: Int? = nil
+        /// Pinned to the foot of the rail.
+        var isTrailing = false
+        /// Third-party places land in this mode, one section per plugin.
+        var hostsPluginPlaces = false
+    }
+
+    /// A titled section of a mode's context list.
+    struct Group: Equatable, Sendable {
+        let id: String
+        var title: String
+        /// The mode the group sits in.
+        var mode: String
+        var order: Int? = nil
+        var isCollapsible = false
+    }
+
+    /// A place and where it sits.
+    struct Place: Equatable, Sendable {
+        var place: CommanderPlace
+        /// The group the place sits in. A third-party place names none.
+        var group: String? = nil
+        var order: Int? = nil
+    }
+
+    var modes: [Mode] = []
+    var groups: [Group] = []
+    var places: [Place] = []
+    /// The combined inbox, from the system plugin that owns it.
+    var inbox: CommanderInbox? = nil
+    /// The person at this Mac, from the system plugin that owns the profile row.
+    var profile: CommanderProfile? = nil
+}
+
+extension NavigationContribution {
+    /// A whole mode as one contribution: the mode, its sections as groups, and the listed places
+    /// in the order the sections name them.
+    init(mode: CommanderMode, order: Int? = nil, places: [CommanderPlace], hostsPluginPlaces: Bool = false) {
+        modes = [Mode(id: mode.id, title: mode.title, symbol: mode.symbol, order: order,
+                      isTrailing: mode.isTrailing, hostsPluginPlaces: hostsPluginPlaces)]
+        groups = mode.sections.map { Group(id: $0.id, title: $0.title, mode: mode.id, isCollapsible: $0.isCollapsible) }
+        self.places = mode.sections.flatMap { section in
+            section.placeIDs.compactMap { id in
+                places.first { $0.id == id }.map { Place(place: $0, group: section.id) }
+            }
+        }
+    }
+
+    /// A manifest's `nav.places`. The count stays at zero until its data source is bound.
+    init(contract places: [ContractNavPlace]) {
+        self.places = places.map { entry in
+            var mark = CommanderPlace.Mark.symbol("puzzlepiece.extension")
+            if case .object(let fields) = entry.mark {
+                if case .string(let symbol) = fields["symbol"] { mark = .symbol(symbol) }
+                if case .string(let letter) = fields["letter"] { mark = .letter(letter) }
+            }
+            var place = CommanderPlace(id: entry.id, title: entry.title, mark: mark, isDetail: entry.detail ?? false)
+            if let noun = entry.count?.noun { place.countNoun = noun }
+            return Place(place: place, order: entry.order)
+        }
+    }
+}
+
+/// Everything one plugin contributes. Pages, commands and themes join the navigation here as
+/// they move onto the registry.
+struct PluginContributions: Identifiable, Equatable, Sendable {
+    enum Source: Equatable, Sendable {
+        /// Compiled in and always on.
+        case system
+        /// Installed, out of process. Its places land in the Plugins mode.
+        case thirdParty
+    }
+
+    /// The plugin's ID.
+    let id: String
+    /// The plugin's name, which titles its section.
+    var name: String
+    var source: Source
+    var navigation = NavigationContribution()
+}
+
+extension PluginContributions {
+    /// What a third-party manifest contributes to the app.
+    init(manifest: ContractManifestV2) {
+        self.init(id: manifest.id, name: manifest.name, source: .thirdParty,
+                  navigation: NavigationContribution(contract: manifest.contributes?.navPlaces ?? []))
+    }
+}
+
+/// The live state system plugins read to build their contributions. Counts, hot state, and the
+/// project and workspace places all come from here, so they follow the models that own them.
+struct ShellNavigationState {
+    var runCount = 0
+    /// The Projects group, one entry per place.
+    var projects: [ProjectEntry] = []
+    var needsYou = 0
+    var network = ShellNetwork()
+    /// The local service answers. New run and Open folder are off without it.
+    var isOnline = true
+    var canOpenFolder = false
+    var showsHosts = false
+    /// The headless host in use, shown as the Hosts row's figure.
+    var serviceHost: String? = nil
+    var harnesses = HarnessTally()
+    var plugins = PluginTally()
+}
+
+/// A plugin compiled into the app. It is always on, and its contributions follow the live state.
+protocol CommanderSystemPlugin: Sendable {
+    /// The plugin's ID, under the `commander.` namespace.
+    var id: String { get }
+    var name: String { get }
+    /// The modes, groups and places the plugin contributes now.
+    func navigation(_ state: ShellNavigationState) -> NavigationContribution
+}
+
+extension CommanderSystemPlugin {
+    /// A plugin without a place contributes none.
+    func navigation(_ state: ShellNavigationState) -> NavigationContribution { NavigationContribution() }
+
+    func contributions(_ state: ShellNavigationState) -> PluginContributions {
+        PluginContributions(id: id, name: name, source: .system, navigation: navigation(state))
+    }
+}
+
+/// The app's half of the contribution registry: the system plugins compiled in, and the
+/// third-party contributions in force. System plugins draw with the service offline.
+struct ContributionRegistry: Sendable {
+    private(set) var systemPlugins: [any CommanderSystemPlugin] = []
+    private(set) var thirdParty: [PluginContributions] = []
+    /// Goes up by one each time a contribution is added or removed.
+    private(set) var revision = 0
+
+    init(system plugins: [any CommanderSystemPlugin] = []) {
+        for plugin in plugins { register(plugin) }
+        revision = 0
+    }
+
+    /// Adds a system plugin. A plugin whose ID is already registered is left out.
+    mutating func register(_ plugin: any CommanderSystemPlugin) {
+        guard !systemPlugins.contains(where: { $0.id == plugin.id }) else { return }
+        systemPlugins.append(plugin)
+        revision += 1
+    }
+
+    /// Adds a third-party plugin's contributions, or replaces the ones it had. A system plugin's
+    /// ID can't be taken, and nothing installed this way is treated as a system plugin.
+    mutating func install(_ contributions: PluginContributions) {
+        guard !systemPlugins.contains(where: { $0.id == contributions.id }) else { return }
+        var contributions = contributions
+        contributions.source = .thirdParty
+        if let index = thirdParty.firstIndex(where: { $0.id == contributions.id }) {
+            guard thirdParty[index] != contributions else { return }
+            thirdParty[index] = contributions
+        } else {
+            thirdParty.append(contributions)
+        }
+        revision += 1
+    }
+
+    /// Withdraws a third-party plugin's contributions. System plugins have no off switch.
+    mutating func remove(_ pluginID: String) {
+        guard let index = thirdParty.firstIndex(where: { $0.id == pluginID }) else { return }
+        thirdParty.remove(at: index)
+        revision += 1
+    }
+
+    /// Every plugin's contributions now: system plugins in registration order, then third parties.
+    func contributions(_ state: ShellNavigationState) -> [PluginContributions] {
+        systemPlugins.map { $0.contributions(state) } + thirdParty
+    }
+
+    /// The navigation assembled from every contribution.
+    func navigation(_ state: ShellNavigationState, selection: String) -> CommanderNavigation {
+        CommanderNavigation(contributions: contributions(state), selection: selection)
+    }
+}
+
+extension CommanderNavigation {
+    /// Merges contributions into one navigation, by the ordering rule at the top of this file.
+    init(contributions: [PluginContributions], selection: String) {
+        let system = contributions.filter { $0.source == .system }
+
+        var modeIDs = Set<String>()
+        let ranked = Self.ordered(system.flatMap(\.navigation.modes).filter { modeIDs.insert($0.id).inserted }, by: \.order)
+        let rail = ranked.filter { !$0.isTrailing } + ranked.filter(\.isTrailing)
+
+        var groupIDs = Set<String>()
+        let groups = Self.ordered(system.flatMap(\.navigation.groups).filter {
+            modeIDs.contains($0.mode) && groupIDs.insert($0.id).inserted
+        }, by: \.order)
+
+        var placeIDs = Set<String>()
+        let placed = Self.ordered(system.flatMap(\.navigation.places).filter { entry in
+            guard let group = entry.group, groupIDs.contains(group) else { return false }
+            return placeIDs.insert(entry.place.id).inserted
+        }, by: \.order)
+
+        // One section per third-party plugin, for the mode that hosts them.
+        let host = rail.first(where: \.hostsPluginPlaces)?.id
+        var pluginSections: [(group: CommanderPlaceGroup, places: [CommanderPlace])] = []
+        if host != nil {
+            let plugins = contributions.filter { $0.source == .thirdParty }.sorted {
+                let byName = $0.name.localizedCaseInsensitiveCompare($1.name)
+                return byName == .orderedSame ? $0.id < $1.id : byName == .orderedAscending
+            }
+            for plugin in plugins {
+                let own = Self.ordered(plugin.navigation.places.filter {
+                    $0.place.id.hasPrefix(plugin.id + ".") && placeIDs.insert($0.place.id).inserted
+                }, by: \.order).map(\.place)
+                guard !own.isEmpty else { continue }
+                pluginSections.append((CommanderPlaceGroup(id: "plugin:\(plugin.id)", title: plugin.name, placeIDs: own.map(\.id)), own))
+            }
+        }
+
+        var places: [CommanderPlace] = []
+        let modes = rail.map { mode -> CommanderMode in
+            var sections = groups.filter { $0.mode == mode.id }.compactMap { group -> CommanderPlaceGroup? in
+                let members = placed.filter { $0.group == group.id }.map(\.place)
+                guard !members.isEmpty else { return nil }
+                places += members
+                return CommanderPlaceGroup(id: group.id, title: group.title, placeIDs: members.map(\.id),
+                                           isCollapsible: group.isCollapsible)
+            }
+            if mode.id == host {
+                sections += pluginSections.map(\.group)
+                places += pluginSections.flatMap(\.places)
+            }
+            return CommanderMode(id: mode.id, title: mode.title, symbol: mode.symbol, sections: sections,
+                                 isTrailing: mode.isTrailing)
+        }
+
+        self.init(places: places, inbox: system.lazy.compactMap(\.navigation.inbox).first, groups: [], modes: modes,
+                  footer: [], profile: system.lazy.compactMap(\.navigation.profile).first, selection: selection)
+    }
+
+    /// The entries by `order`, those without one last. Entries that tie keep the order they came in.
+    private static func ordered<Entry>(_ entries: [Entry], by order: (Entry) -> Int?) -> [Entry] {
+        entries.enumerated().sorted {
+            let (a, b) = (order($0.element) ?? .max, order($1.element) ?? .max)
+            return a != b ? a < b : $0.offset < $1.offset
+        }.map(\.element)
+    }
+}
