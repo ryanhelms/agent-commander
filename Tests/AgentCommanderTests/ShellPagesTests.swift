@@ -129,7 +129,8 @@ import Testing
         #expect(ids.count == SystemPlugins.all.flatMap(\.pages).count, "no system page is left out")
         for plugin in SystemPlugins.all {
             #expect(plugin.pages.allSatisfy { $0.id.hasPrefix(plugin.id + ".") }, "\(plugin.id)")
-            #expect(!plugin.pages.isEmpty, "\(plugin.id) registers its page")
+            // Appearance contributes themes and draws no page of its own.
+            #expect(!plugin.pages.isEmpty || !plugin.themes.isEmpty, "\(plugin.id) registers its page")
         }
 
         var registry = ContributionRegistry.system

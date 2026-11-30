@@ -46,7 +46,7 @@ let themeRenderDirectory = ProcessInfo.processInfo.environment["THEME_RENDER_DIR
         let folder = URL(fileURLWithPath: try #require(themeRenderDirectory), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         _ = NSApplication.shared
-        for id in ThemeID.allCases {
+        for id in ThemeID.builtIn {
             let theme = Theme.named(id)
             try await Self.write(
                 PreferencesPage(projectName: "Relay", retention: "30 days",

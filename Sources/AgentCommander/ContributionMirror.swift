@@ -24,7 +24,8 @@ import Observation
 //   2. Only entries with `system: false` reach the app's registry and the cache. A system
 //      plugin's Swift half is compiled in.
 //   3. `nav.places` entries become places. Every other point is carried on its plugin's
-//      `points`, for the items that apply themes, pages and commands.
+//      `points`. `themes` entries become the theme catalog (ThemeContributions.swift); pages and
+//      commands wait for the items that apply them.
 //   4. A lost connection keeps the last third-party half and marks it offline. The next frame
 //      clears the mark.
 
@@ -228,6 +229,10 @@ final class ContributionMirror {
 
     /// The contributions in force. The navigation and the pages are built from this value.
     private(set) var registry: ContributionRegistry
+    /// The themes registered now: the system themes, then the third-party half's. Written only
+    /// when a theme is added, removed or changed. A cached third-party theme is here from the
+    /// start, and stays while the service is offline.
+    private(set) var themes: ThemeCatalog
     /// The service's whole registry as last sent, system entries included, for the items that
     /// read other points. From the cache it holds third-party entries only.
     private(set) var snapshot = ContractContributionSnapshot(contributions: [], revision: 0)
@@ -246,6 +251,7 @@ final class ContributionMirror {
     init(system: ContributionRegistry = .system, cache: ContributionCache? = nil, connect: Connect? = nil,
          pause: @escaping Pause = AdapterUpdateFeed.sleep) {
         registry = system
+        themes = ThemeCatalog(registry: system)
         self.cache = cache
         self.connect = connect
         self.pause = pause
@@ -254,6 +260,7 @@ final class ContributionMirror {
             names = stored.names
             snapshot = stored.snapshot
             registry.replaceThirdParty(PluginContributions.thirdParty(in: stored.snapshot, names: stored.names))
+            themes = ThemeCatalog(registry: registry)
         }
     }
 
@@ -333,7 +340,11 @@ final class ContributionMirror {
         var next = registry
         next.replaceThirdParty(PluginContributions.thirdParty(in: snapshot, names: names))
         if let offline { next.thirdPartyIsOffline = offline }
-        if next.revision != registry.revision || next.thirdPartyIsOffline != registry.thirdPartyIsOffline { registry = next }
+        let changed = next.revision != registry.revision
+        if changed || next.thirdPartyIsOffline != registry.thirdPartyIsOffline { registry = next }
+        guard changed else { return }
+        let catalog = ThemeCatalog(registry: next)
+        if catalog != themes { themes = catalog }
     }
 
     /// Writes the third-party part when it differs from what the file holds.

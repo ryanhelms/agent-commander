@@ -7,7 +7,8 @@ import Testing
 //   1. Both themes in ThemeTokens.swift hold exactly the values of design/system/tokens.json "themes".
 //   2. The console theme's base roles are DESIGN.md section 2.
 //   3. The console, the terminal and the pretty view never read a Theme, nor a component that does.
-//   4. The choice persists under `appearance.theme` and falls back to black glass.
+//   4. The choice persists under `appearance.theme`, and a choice that names no registered theme
+//      draws Console. ThemeContributionsTests covers themes as contributions.
 
 @Suite struct ThemeTests {
     static let root = URL(fileURLWithPath: #filePath)
@@ -125,7 +126,7 @@ import Testing
 
     // MARK: Tests
 
-    @Test(arguments: ThemeID.allCases) func themeMatchesTokensFile(_ id: ThemeID) throws {
+    @Test(arguments: ThemeID.builtIn) func themeMatchesTokensFile(_ id: ThemeID) throws {
         let expected = try Self.tokens(ofJSON: try #require(try Self.themesJSON()[id.rawValue] as? [String: Any]))
         let actual = Self.tokens(of: .named(id))
         #expect(Set(actual.keys) == Set(expected.keys),
@@ -141,7 +142,7 @@ import Testing
         #expect(themes["default"] as? String == ThemeChoice.fallback.rawValue)
         #expect(themes["default"] as? String == "console")
         #expect(themes["storageKey"] as? String == ThemeChoice.key)
-        #expect(Set(ThemeID.allCases.map(\.rawValue)).isSubset(of: Set(themes.keys)))
+        #expect(Set(ThemeID.builtIn.map(\.rawValue)).isSubset(of: Set(themes.keys)))
     }
 
     @Test func bothThemesDefineTheSameRoles() {
@@ -197,7 +198,7 @@ import Testing
     }
 
     @Test func increaseContrastSwapsSecondaryInkAndOutlines() {
-        for id in ThemeID.allCases {
+        for id in ThemeID.builtIn {
             var environment = EnvironmentValues()
             environment.theme = .named(id)
             let theme = environment.theme
@@ -225,8 +226,10 @@ import Testing
         #expect(ThemeChoice.stored(in: defaults) == .blackGlass)
         ThemeChoice.select(.console, in: defaults)
         #expect(ThemeChoice.stored(in: defaults) == .console)
+        // A choice that names no registered theme is kept as it is and draws Console.
         defaults.set("no-such-theme", forKey: ThemeChoice.key)
-        #expect(ThemeChoice.stored(in: defaults) == .console)
+        #expect(ThemeChoice.stored(in: defaults) == ThemeID(rawValue: "no-such-theme"))
+        #expect(ThemeCatalog.system.theme(for: ThemeChoice.stored(in: defaults)) == .console)
         // A view outside the app's theme root still reads black glass.
         #expect(EnvironmentValues().theme == .blackGlass)
     }

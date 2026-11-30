@@ -10,8 +10,8 @@ import Foundation
 //   NavigationContribution   one plugin's nav.modes, nav.groups and nav.places, plus the pinned
 //                            inbox and the profile a system plugin may supply
 //   PluginContributions      everything one plugin contributes, by plugin ID
-//   CommanderSystemPlugin    a compiled-in plugin: its ID, its name, its navigation, its pages
-//                            and its commands
+//   CommanderSystemPlugin    a compiled-in plugin: its ID, its name, its navigation, its pages,
+//                            its commands and its themes
 //   ShellNavigationState     the live state system plugins read, as values
 //   ContributionRegistry     the system plugins and the third-party contributions in force. The
 //                            third-party half mirrors the service's registry (ContributionMirror.swift)
@@ -119,8 +119,9 @@ struct PluginContributions: Identifiable, Equatable, Sendable {
     var navigation = NavigationContribution()
     /// The plugin's version, as the service's registry names it. Empty for a system plugin.
     var version = ""
-    /// What the plugin contributes to the points the app doesn't apply yet (themes, pages,
-    /// commands and the rest), by point, in the order the service sent them.
+    /// What the plugin contributes to every point but `nav.places`, by point, in the order the
+    /// service sent them. Themes are applied from here (ThemeContributions.swift); pages,
+    /// commands and the rest are carried until their items apply them.
     var points: [String: [ContractJSON]] = [:]
 }
 
@@ -161,6 +162,8 @@ protocol CommanderSystemPlugin: Sendable {
     var pages: [PageContribution] { get }
     /// The commands the plugin names, each with its default key (CockpitShortcuts.swift).
     var commands: [CockpitShortcut] { get }
+    /// The themes the plugin offers, in the order Preferences lists them (ThemeContributions.swift).
+    var themes: [ThemeContribution] { get }
 }
 
 extension CommanderSystemPlugin {
@@ -170,6 +173,8 @@ extension CommanderSystemPlugin {
     var pages: [PageContribution] { [] }
     /// A plugin without a command names none.
     var commands: [CockpitShortcut] { [] }
+    /// A plugin without a theme offers none.
+    var themes: [ThemeContribution] { [] }
 
     func contributions(_ state: ShellNavigationState) -> PluginContributions {
         PluginContributions(id: id, name: name, source: .system, navigation: navigation(state))

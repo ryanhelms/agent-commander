@@ -57,7 +57,7 @@ let shellRenderDirectory = ProcessInfo.processInfo.environment["SHELL_RENDER_DIR
         let folder = URL(fileURLWithPath: try #require(shellRenderDirectory), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         _ = NSApplication.shared
-        for id in ThemeID.allCases {
+        for id in ThemeID.builtIn {
             let theme = Theme.named(id)
             try await Self.write(Self.shell(.shellA, place: "all-agents"), "shell-a", theme: theme, to: folder)
             try await Self.write(Self.shell(.shellB, place: "network.servers"), "shell-b", theme: theme, to: folder)
@@ -100,7 +100,7 @@ let shellRenderDirectory = ProcessInfo.processInfo.environment["SHELL_RENDER_DIR
         let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SHELL_RENDER_WALL"]), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         _ = NSApplication.shared
-        for id in ThemeID.allCases {
+        for id in ThemeID.builtIn {
             try await Self.write(Self.shell(.shellA, place: "runs"), "shell-wall", theme: .named(id), to: folder)
         }
     }

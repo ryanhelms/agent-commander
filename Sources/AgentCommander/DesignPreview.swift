@@ -760,7 +760,7 @@ struct PreviewGalleryControl: View {
                 }
                 Divider()
                 Picker("Theme", selection: themeID) {
-                    ForEach(ThemeID.allCases) { id in Text(Theme.named(id).name).tag(id) }
+                    ForEach(ThemeID.builtIn) { id in Text(Theme.named(id).name).tag(id) }
                 }
                 .pickerStyle(.inline)
                 if store.scenario.isCockpit {
@@ -789,7 +789,7 @@ struct PreviewGalleryControl: View {
                 .accessibilityIdentifier("preview-gallery-next")
                 .id("preview-gallery-next")
             Button {
-                let all = ThemeID.allCases
+                let all = ThemeID.builtIn
                 let index = all.firstIndex(of: themeID.wrappedValue) ?? 0
                 themeID.wrappedValue = all[(index + 1) % all.count]
             } label: { Image(systemName: "circle.lefthalf.filled") }

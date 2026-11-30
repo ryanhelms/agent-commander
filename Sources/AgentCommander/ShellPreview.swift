@@ -427,7 +427,7 @@ struct ShellPreviewSwitcher: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Sidebar concept")
                 .accessibilityIdentifier("shell-concept")
-            ShellSegments(options: ThemeID.allCases.map { (value: $0, title: Theme.named($0).name, help: "\(Theme.named($0).name) theme") },
+            ShellSegments(options: ThemeID.builtIn.map { (value: $0, title: Theme.named($0).name, help: "\(Theme.named($0).name) theme") },
                           selection: theme.id, choose: chooseTheme)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Theme")

@@ -29,15 +29,17 @@ A named Swift type earns its place through a shared behavior, a meaningful platf
 
 ### The theme layer
 
-Foundations come in two themes, black glass and console, with the same roles (`themes` in [tokens.json](tokens.json), `Theme` in `ThemeTokens.swift`). A component outside the console, terminal and pretty view reads its values from `@Environment(\.theme)` and never asks which theme is active.
+Foundations come in themes with the same roles. Black glass and console are built in (`themes` in [tokens.json](tokens.json), `Theme` in `ThemeTokens.swift`) and are contributions of the Appearance system plugin. A third-party theme is a token file with those roles, read into a `Theme` from the contribution mirror (`ThemeContributions.swift`). `ThemeCatalog` lists the registered themes and gives the theme for a stored choice, Console when the chosen theme is not registered. The window root puts the theme in `\.theme` and the registered themes with the stored choice in `\.themeOffer`. A component outside the console, terminal and pretty view reads its values from `@Environment(\.theme)` and never asks which theme is active.
 
 | Level | Theme-aware components | File |
 | --- | --- | --- |
-| Foundations | `Theme`, `ThemeInk`, `themeType` | `ThemeTokens.swift`, `ThemeEnvironment.swift` |
+| Foundations | `Theme`, `ThemeInk`, `themeType`, `ThemeContribution`, `ThemeCatalog`, `ThemeOffer` | `ThemeTokens.swift`, `ThemeEnvironment.swift`, `ThemeContributions.swift` |
 | Atoms | `ThemeRule`, `themePanel`, `themeField`, `ThemeHeading`, `ThemeStatus`, `ThemeButtonStyle`, `themeSwitch`, `ThemeCanvas` | `ThemeAtoms.swift` |
 | Molecules | `ThemeThumbnail`, `ThemeChoiceCard`, `ChoiceMark`, and the workspace molecules (`PageHeader`, `IconTile`, `FilterChip`, `SelectionCard`, `Callout`, `SettingRow`, `FactColumn`, `MenuField` and others) | `ThemeMolecules.swift`, `WorkspaceMolecules.swift` |
 | Organisms | `DataTable`, `PresentationChoiceCard`, `TranscriptInspector` | `WorkspaceOrganisms.swift`, `SetupPages.swift`, `DelegationPages.swift` |
 | Templates | `WorkspacePage`, `TaskSheet`, and the window material in `CockpitShell` | `Templates.swift` |
+
+`ThemeChoiceCard` receives a `ThemeContribution`: it draws `ThemeThumbnail` in that theme's own tokens, the theme's name and the contribution's describing line, and emits one choose action. `PreferencesPage` lists the cards from `\.themeOffer`, two to a row, and never reads the registry or user defaults itself.
 | Templates | `PageAsidePanel`, presented by `View.pageAside(widthKey:isPresented:label:content:)`: a trailing aside over a page, with its own scroll and a width kept per key (`PageAsideWidth`). `WorkspacePage` hosts it (`pageAsideHost`), so a band inside the scrolled column presents it over the visible page. Used by the Board card and New card, Integration's Add a branch (queue workspaces), Claim, Knowledge, Server, Add server, Directory, Approvals, Shared and People. People has two keys: one for its requests, profile, grant sheet and composers, and one for Activity. `View.pageAsideOpener(widthKey:id:isOpen:open:)` marks the button that opens an aside (Board card, Server row through `ShellTableRow.opener`, Add server) and sets its identifier; the host's `PageAsideReturns` hands it the keyboard when the aside closes. | `PageAside.swift` |
 | Organisms | `NetworkComposerPanel`: the open network composer (the model's host in a `NetworkInspector`, keyed by composer so a draft stays with its target). `NetworkPageScaffold` places it above the bands by default; a page that passes `showsComposerInline: false` places it in its page aside instead (Directory, People). It never shows Add server. | `NetworkPageMolecules.swift` |
 | Pages | Preferences, Hosts, All agents, Search history | `SetupPages.swift`, `WorkspacePages.swift`, `DelegationPages.swift` |

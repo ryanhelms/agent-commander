@@ -16,14 +16,16 @@ extension EnvironmentValues {
     }
 }
 
-/// The person's theme choice, kept in user defaults under `appearance.theme`. Console until they
-/// choose; black glass stays on offer in Preferences.
+/// The person's theme choice, kept in user defaults under `appearance.theme` as the theme's ID.
+/// Console until they choose. The stored ID is never rewritten when its theme is not registered:
+/// the catalog draws the built-in default meanwhile, and the theme is back when its plugin is.
 enum ThemeChoice {
     static let key = "appearance.theme"
     static let fallback = ThemeID.console
 
+    /// The chosen ID, whether or not a theme is registered under it now.
     static func id(for stored: String?) -> ThemeID {
-        stored.flatMap(ThemeID.init(rawValue:)) ?? fallback
+        stored.flatMap { $0.isEmpty ? nil : ThemeID(rawValue: $0) } ?? fallback
     }
 
     static func stored(in defaults: UserDefaults = .standard) -> ThemeID {
@@ -42,18 +44,45 @@ enum ThemeChoice {
     }
 }
 
-/// Puts the chosen theme in the environment and follows the choice while the app runs.
+/// The themes on offer and the person's choice among them, for the view that lets them choose.
+struct ThemeOffer: Equatable, Sendable {
+    var options: [ThemeContribution] = ThemeCatalog.system.options
+    /// The stored choice. It may name a theme that is not registered now.
+    var choice = ThemeChoice.fallback
+
+    /// The chosen theme is not registered, so the built-in default is drawn in its place.
+    var choiceIsMissing: Bool { !options.contains { $0.id == choice } }
+}
+
+private struct ThemeOfferKey: EnvironmentKey {
+    static let defaultValue = ThemeOffer()
+}
+
+extension EnvironmentValues {
+    /// The registered themes and the stored choice. The system themes unless a root sets more.
+    var themeOffer: ThemeOffer {
+        get { self[ThemeOfferKey.self] }
+        set { self[ThemeOfferKey.self] = newValue }
+    }
+}
+
+/// Puts the chosen theme in the environment and follows the choice and the registered themes
+/// while the app runs. Without a mirror only the system themes are on offer.
 struct AppThemeRoot: ViewModifier {
+    let mirror: ContributionMirror?
     @AppStorage(ThemeChoice.key) private var stored = ThemeChoice.fallback.rawValue
 
     func body(content: Content) -> some View {
-        content.environment(\.theme, .named(ThemeChoice.id(for: stored)))
+        let catalog = mirror?.themes ?? .system
+        let choice = ThemeChoice.id(for: stored)
+        content.environment(\.theme, catalog.theme(for: choice))
+            .environment(\.themeOffer, ThemeOffer(options: catalog.options, choice: choice))
     }
 }
 
 extension View {
-    /// Applies the persisted theme choice to everything below.
-    func appTheme() -> some View { modifier(AppThemeRoot()) }
+    /// Applies the persisted theme choice to everything below, from the themes the mirror holds.
+    func appTheme(_ mirror: ContributionMirror? = nil) -> some View { modifier(AppThemeRoot(mirror: mirror)) }
 }
 
 // MARK: - Inks

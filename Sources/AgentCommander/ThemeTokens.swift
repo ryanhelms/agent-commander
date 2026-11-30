@@ -2,9 +2,11 @@ import SwiftUI
 
 // ATOMIC LEVEL: Foundations (theme layer).
 // A `Theme` is one complete set of the roles that components read: colour, surface, material,
-// type, radius, line, spacing and motion. The two themes mirror design/system/tokens.json
+// type, radius, line, spacing and motion. The two built-in themes mirror design/system/tokens.json
 // "themes": `blackGlass` holds today's main-window values and `console` holds DESIGN.md section 2.
-// ThemeTests compares every value here with that file.
+// ThemeTests compares every value here with that file. The Appearance system plugin contributes
+// both, and a third-party plugin contributes a theme as a token file with the same roles
+// (ThemeContributions.swift).
 //
 // The console, the terminal and the pretty view never read a Theme. They keep `Palette`, `Term`
 // and `TypeRole` from DesignTokens.swift, so a theme switch leaves them as they are.
@@ -70,10 +72,20 @@ struct ThemeShadow: Equatable, Sendable {
     let y: CGFloat
 }
 
-enum ThemeID: String, CaseIterable, Identifiable, Sendable {
-    case blackGlass, console
+/// A theme's ID. The set is open: the built-in themes keep the IDs below, and a third-party
+/// theme has the ID its plugin contributes it under, which starts with the plugin's ID.
+struct ThemeID: RawRepresentable, Hashable, Identifiable, Sendable {
+    let rawValue: String
+
+    init(rawValue: String) { self.rawValue = rawValue }
 
     var id: String { rawValue }
+
+    static let blackGlass = ThemeID(rawValue: "blackGlass")
+    static let console = ThemeID(rawValue: "console")
+
+    /// The themes compiled into the app, which draw without the service.
+    static let builtIn: [ThemeID] = [.blackGlass, .console]
 }
 
 // MARK: - Theme
@@ -203,15 +215,13 @@ struct Theme: Equatable, Sendable {
     let wall: Wall
     let motion: Motion
 
+    /// The built-in theme with this ID. Any other ID gives Console, the built-in default.
     static func named(_ id: ThemeID) -> Theme {
-        switch id {
-        case .blackGlass: .blackGlass
-        case .console: .console
-        }
+        id == .blackGlass ? .blackGlass : .console
     }
 }
 
-// MARK: - The two themes
+// MARK: - The two built-in themes
 
 private func ink(_ hex: UInt32, _ opacity: Double = 1) -> ThemeColor { ThemeColor(hex: hex, opacity: opacity) }
 private func system(_ size: CGFloat, _ weight: ThemeFont.Weight = .regular, tracking: CGFloat = 0, uppercase: Bool = false) -> ThemeFont {

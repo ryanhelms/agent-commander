@@ -1356,8 +1356,9 @@ struct PreferencesPage: View {
     let showsSystemAppearance: Bool
     let presentation: AttentionPresentation
     let choosePresentation: (AttentionPresentation) -> Void
-    /// The themes on offer. The current one comes from the environment.
-    let themes: [Theme]
+    /// The themes on offer. Nil lists whatever is registered (`\.themeOffer`). The current one
+    /// comes from the environment.
+    let themes: [ThemeContribution]?
     let chooseTheme: (ThemeID) -> Void
     /// The presentations on offer. The live window offers the ones the cockpit can show.
     var presentations = AttentionPresentation.allCases
@@ -1367,6 +1368,7 @@ struct PreferencesPage: View {
     var openAppSettings: (() -> Void)? = nil
 
     @Environment(\.theme) private var theme
+    @Environment(\.themeOffer) private var themeOffer
     @Environment(\.usesOpaqueSurfaces) private var opaqueSurfaces
     @Environment(\.usesStrongContrast) private var strongContrast
     @State private var recording = true
@@ -1374,7 +1376,7 @@ struct PreferencesPage: View {
 
     init(projectName: String, retention: String, retentionOptions: [String], showsSystemAppearance: Bool,
          presentation: AttentionPresentation, choosePresentation: @escaping (AttentionPresentation) -> Void,
-         themes: [Theme] = ThemeID.allCases.map(Theme.named), chooseTheme: @escaping (ThemeID) -> Void = { _ in },
+         themes: [ThemeContribution]? = nil, chooseTheme: @escaping (ThemeID) -> Void = { _ in },
          presentations: [AttentionPresentation] = AttentionPresentation.allCases, showsRecording: Bool = true,
          openAppSettings: (() -> Void)? = nil) {
         self.presentations = presentations
@@ -1404,10 +1406,12 @@ struct PreferencesPage: View {
         } content: {
             if showsSystemAppearance { systemAppearance }
             heading("Appearance", "Theme", note: "This Mac", symbol: "desktopcomputer")
-            HStack(alignment: .top, spacing: 14) {
-                ForEach(themes, id: \.id) { option in
-                    ThemeChoiceCard(option: option, isSelected: option.id == theme.id) { chooseTheme(option.id) }
-                }
+            themeChoices
+            if themes == nil, themeOffer.choiceIsMissing, !ThemeChoice.isFixedByLaunchArgument {
+                Label("The theme you chose isn’t installed now, so Commander shows \(theme.name). Your choice returns when its plugin does.",
+                      systemImage: "paintbrush")
+                    .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
+                    .accessibilityIdentifier("theme-missing-note")
             }
             Label("Consoles, terminals and the pretty view look the same in every theme.", systemImage: "terminal")
                 .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
@@ -1426,6 +1430,22 @@ struct PreferencesPage: View {
             if showsRecording { recordingSection }
         }
         .animation(theme.motion.animation(theme.motion.standard), value: theme.id)
+    }
+
+    /// One card per registered theme, two to a row. A last card on its own keeps a column's width.
+    private var themeChoices: some View {
+        let options = themes ?? themeOffer.options
+        let rows = stride(from: 0, to: options.count, by: 2).map { Array(options[$0..<min($0 + 2, options.count)]) }
+        return VStack(spacing: 14) {
+            ForEach(rows, id: \.first?.id) { row in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(row) { option in
+                        ThemeChoiceCard(option: option, isSelected: option.id == theme.id) { chooseTheme(option.id) }
+                    }
+                    if row.count == 1, options.count > 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var recordingSection: some View {

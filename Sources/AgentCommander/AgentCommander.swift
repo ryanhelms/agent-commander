@@ -40,7 +40,7 @@ struct AgentCommander: App {
             .environment(model.replyAttachments)
             .environment(model.sessionMessages)
             .environment(nativeTerminals)
-            .appTheme()
+            .appTheme(model.contributions)
             .frame(minWidth: 800, minHeight: 540)
             .preferredColorScheme(.dark)
             .singleInstanceCockpitScene()

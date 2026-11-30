@@ -13,16 +13,17 @@ import Foundation
 //   Teams                the Teams mode: the workspaces, then the team tools
 //   Harnesses, Plugins   their modes; Plugins also hosts third-party places
 //   Settings             the Settings mode, at the foot of the rail
+//   Appearance           no place: the Black glass and Console themes
 //
 // A mode's `order` fixes its cell on the rail, so its ⌘-number never moves.
 // Each plugin's pages are registered in ShellPages.swift and its commands, with their default
-// keys, in CockpitShortcuts.swift.
+// keys, in CockpitShortcuts.swift. Themes merge by the rules in ThemeContributions.swift.
 
 enum SystemPlugins {
     static let all: [any CommanderSystemPlugin] = [
         AgentsSystemPlugin(), NeedsYouSystemPlugin(), HostsSystemPlugin(), NetworkSystemPlugin(),
         PeopleSystemPlugin(), TeamsSystemPlugin(), HarnessesSystemPlugin(), PluginsSystemPlugin(),
-        SettingsSystemPlugin()
+        SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
 
     /// The Agents mode's first section. Needs you and Hosts place a row in it.
@@ -183,5 +184,17 @@ struct SettingsSystemPlugin: CommanderSystemPlugin {
             CommanderPlaceGroup(id: LiveShell.settings, title: "Settings", placeIDs: [place.id])
         ], isTrailing: true)
         return NavigationContribution(mode: mode, places: [place])
+    }
+}
+
+/// The built-in themes, as the tokens in ThemeTokens.swift hold them. Preferences lists them
+/// first, and they draw with the service stopped.
+struct AppearanceSystemPlugin: CommanderSystemPlugin {
+    let id = "commander.appearance"
+    let name = "Appearance"
+
+    var themes: [ThemeContribution] {
+        [ThemeContribution(theme: .blackGlass, detail: "Glass navigation, rounded cards and soft depth."),
+         ThemeContribution(theme: .console, detail: "Hairline grids, square corners and monospaced data.")]
     }
 }
