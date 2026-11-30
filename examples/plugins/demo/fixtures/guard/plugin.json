@@ -1,0 +1,41 @@
+{
+  "schema": 2,
+  "id": "qa.guard",
+  "version": "1.0.0",
+  "api": "1",
+  "name": "QA guard",
+  "description": "QA fixture for items 6.4, 6.6 and 6.7: a write tool that waits for approval in Needs you, veto hooks that block marked run starts and tool calls, and an observe hook. Its page lists every hook message it received.",
+  "runtime": { "command": ["node", "server.mjs"] },
+  "capabilities": {
+    "ui": ["page"],
+    "observe": ["run.start"],
+    "veto": ["run.start", "tool.call"]
+  },
+  "contributes": {
+    "tools": [
+      {
+        "id": "qa.guard.note_write",
+        "version": 1,
+        "action": "write",
+        "mcp_tool": "write_note",
+        "description": "Write a short note into the QA guard plugin's own data folder. Each call waits for the person's approval in Needs you."
+      }
+    ],
+    "hooks.operations": [
+      { "id": "qa.guard.block_runs", "operation": "run.start", "mode": "veto", "description": "Blocks a run whose task contains [qa:block-run]; answers [qa:slow-run] too late." },
+      { "id": "qa.guard.block_tools", "operation": "tool.call", "mode": "veto", "description": "Blocks a qa.guard.note_write call whose title contains BLOCK; answers arguments containing SLOW too late." },
+      { "id": "qa.guard.watch_runs", "operation": "run.start", "mode": "observe", "description": "Records each run start's outcome on the QA guard page." }
+    ],
+    "pages": [
+      {
+        "id": "qa.guard.log_page",
+        "title": "QA guard log",
+        "kind": "declarative",
+        "sources": ["qa.guard.figures", "qa.guard.events"]
+      }
+    ],
+    "nav.places": [
+      { "id": "qa.guard.place", "title": "QA guard log", "mark": { "symbol": "shield.lefthalf.filled" }, "page": "qa.guard.log_page" }
+    ]
+  }
+}

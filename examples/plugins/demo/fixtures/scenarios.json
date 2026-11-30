@@ -1,0 +1,116 @@
+{
+  "render": [
+    {
+      "think": "The QA surfaces plugin is granted here. I'll call each of its tools so Pretty draws every declared shape."
+    },
+    {
+      "say": "Calling each QA surfaces tool once."
+    },
+    {
+      "call": {
+        "id": "qa.surfaces.search",
+        "version": 1,
+        "arguments": {
+          "query": "open"
+        }
+      }
+    },
+    {
+      "call": {
+        "id": "qa.surfaces.links",
+        "version": 1,
+        "arguments": {
+          "issue": "QA-101"
+        }
+      }
+    },
+    {
+      "call": {
+        "id": "qa.surfaces.facts",
+        "version": 1,
+        "arguments": {
+          "issue": "QA-102"
+        }
+      }
+    },
+    {
+      "call": {
+        "id": "qa.surfaces.revision",
+        "version": 1,
+        "arguments": {
+          "issue": "QA-101"
+        }
+      }
+    },
+    {
+      "call": {
+        "id": "qa.surfaces.components",
+        "version": 1,
+        "arguments": {}
+      }
+    },
+    {
+      "call": {
+        "id": "qa.surfaces.badge",
+        "version": 1,
+        "arguments": {}
+      }
+    },
+    {
+      "say": "Done: a table, a link list, a key-value list, a diff, a tree and an image, one per tool."
+    }
+  ],
+  "write": [
+    {
+      "say": "I'll write a note with the QA guard write tool. Commander holds the call until you approve it."
+    },
+    {
+      "call": {
+        "id": "qa.guard.note_write",
+        "version": 1,
+        "arguments": {
+          "title": "QA approval note",
+          "text": "Written after the owner approved this exact call in Needs you."
+        }
+      }
+    },
+    {
+      "say": "The write call has returned; its result is above."
+    }
+  ],
+  "block-tool": [
+    {
+      "say": "I'll write a note whose title QA guard's veto hook refuses."
+    },
+    {
+      "call": {
+        "id": "qa.guard.note_write",
+        "version": 1,
+        "arguments": {
+          "title": "BLOCK this note",
+          "text": "QA guard's tool.call veto refuses any title containing BLOCK."
+        }
+      }
+    },
+    {
+      "say": "The call came back refused; the reason is above."
+    }
+  ],
+  "slow-hook": [
+    {
+      "say": "I'll search QA issues with a query QA guard answers too late, so Commander blocks the call itself."
+    },
+    {
+      "call": {
+        "id": "qa.surfaces.search",
+        "version": 1,
+        "arguments": {
+          "query": "SLOW path"
+        }
+      }
+    },
+    {
+      "say": "The search came back; its result is above."
+    }
+  ]
+}
