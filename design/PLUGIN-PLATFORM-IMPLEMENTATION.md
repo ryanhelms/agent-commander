@@ -178,6 +178,10 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 | 3.10, 3.11, 3.12, 6.2 | The user authorized creating public repositories `agent-commander-sdk-go`, `agent-commander-sdk-node`, `agent-commander-plugin-template` and `agent-commander-plugin-index`, under this repository's owner. Create each only when its content is ready and passes conformance. Before the first push, check every file for secrets, personal data, internal host names, local paths and code beyond the contract and SDK, and confirm with the user. They use the MIT license, named in each README and in package metadata; that does not license this repository. |
 | 3.13, 3.14, 3.15 | Left undone: `adag.mqtt` lives in another repository, and delegating to it needs the user's word. |
 | 3.2, 3.6, 4.6, 6.3, 6.7, 6.8, 6.10, 7.4 | The mockup is committed and built on as provisional; each goes in the demo for the user's approval. |
+| 1.2 | Decided during the build: `/v1/health` is an owner route and refuses a worker token. `agentctl start` probes without one. |
+| 1.5 | Decided during the build: `installed`, `consented` and `removed` cannot occur yet, `loaded` means the record is applied as written, and `degraded` does not cover a crashed process. A build older than this one cannot read an `installed.json` that holds a disabled plugin. |
+| 1.10 | Decided during the build, open to the user's review: each plugin row has an enable switch, the list's minimum width rises from 392 to 445 pt, a load error gets its own callout, and an unknown state keeps the older wording. |
+| 2.2 | Decided during the build: a layout with `template_file` is refused until 3.6; a theme token file is limited to 32 KiB and a manifest to 16 themes. |
 | L.1 to L.4 | Out of this build. |
 | 7.1, 7.7 | Verify across two machines. The user authorized using a machine on their private network. Prefer a lab or idle one; install only under a user account in its own directory; do not stop or change services already running there; remove what was installed. This repository is public, so describe the machine generically, such as "a Linux lab host", never by name or address. |
 
