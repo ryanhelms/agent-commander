@@ -54,6 +54,8 @@ final class CockpitModel {
     /// The service's contribution registry, mirrored on its own subscription, with the last
     /// third-party snapshot kept for a start without the service (ContributionMirror.swift).
     let contributions: ContributionMirror
+    /// The feed of the one third-party plugin page that shows (PluginPlacePage.swift).
+    let pluginPages: PluginPageFeeds
     /// What the MQTT Bridge daemon carries, followed only while its panel shows (MQTTBridge.swift).
     let mqtt = MQTTBridgeFeed()
     /// The provider session of the one worker whose panel is open, and the developer's reattach.
@@ -98,6 +100,7 @@ final class CockpitModel {
             log: { try await reader.pluginLog($0) },
             setEnabled: { try await reader.setPluginEnabled($0, $1) }))
         contributions = ContributionMirror(cache: .live(), connect: { reader.watchContributions() })
+        pluginPages = PluginPageFeeds(api: { reader.pluginPageAPI(plugin: $0, page: $1) })
         // A harness that was signed in and no longer is: tell the person outside the window too.
         if let notifier = MultiplayerUserNotifier.forThisProcess() {
             harnesses.notify = { alert in

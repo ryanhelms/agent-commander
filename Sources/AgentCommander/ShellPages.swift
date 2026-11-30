@@ -17,17 +17,22 @@ import SwiftUI
 //   2. A page ID is taken once, and it starts with its plugin's ID.
 //   3. A builder that returns nil has nothing to draw now (the Hosts page without a host list,
 //      the MQTT panel without its bridge), and the next page that draws the place is asked.
-//   4. A place no page draws shows the placeholder. For a third-party place it names the plugin,
-//      and says the service is offline while it is.
+//   4. A third-party place is drawn by the page its `nav.places` entry names, when that page is
+//      one of the same plugin's `pages` entries and is declarative: the kernel's renderer
+//      (PluginPlacePage.swift). It is asked only when no system page draws the place, so a
+//      plugin never draws a system place.
+//   5. A place no page draws shows the placeholder. For a third-party place it names the plugin
+//      and says why: the service is offline, the page is a web panel, or the manifest names no
+//      such page.
 //
 // View identity. Each builder returns a different view type, and SwiftUI keeps a page's state
 // while the type inside `AnyView` stays the same. So state is kept and dropped exactly where the
 // `if`/`else` chain this replaces kept and dropped it: kept between two places of one page
 // (Servers and People are both the network page), dropped when another page takes over.
 //
-// A third-party page (a declarative page or a web panel) is not built yet. It joins in
-// `pages(for:)`: a place a plugin declares a page for gets the kernel's renderer as its builder,
-// after the system pages, and `PageContribution` needs no change for it.
+// A third-party declarative page joins in `pages(for:)`: the kernel's renderer is its builder,
+// and `PageContribution` needs no change for it. A web panel is not built yet (plan item 6.8)
+// and keeps the placeholder.
 
 /// One page of the main window.
 struct PageContribution: Identifiable, Sendable {
@@ -79,7 +84,7 @@ struct PageContribution: Identifiable, Sendable {
 }
 
 extension ContributionRegistry {
-    /// Every page, by the resolution rule at the top of this file.
+    /// Every system page, by the resolution rule at the top of this file.
     var pages: [PageContribution] {
         var taken = Set<String>()
         return systemPlugins.flatMap { plugin in
@@ -89,7 +94,17 @@ extension ContributionRegistry {
 
     /// The pages that draw a place, in the order to try them.
     func pages(for place: String) -> [PageContribution] {
-        pages.filter { $0.draws(place) }
+        let system = pages.filter { $0.draws(place) }
+        guard system.isEmpty, let target = thirdPartyPage(for: place), target.kind == .declarative else { return system }
+        let isOffline = thirdPartyIsOffline
+        return [PageContribution(target.page, places: [place]) { context in
+            context.shell.pluginPages.map { pages in
+                AnyView(PluginPlacePage(target: target, crumbs: context.crumbs, isOffline: isOffline,
+                                        generation: pages.generation, feed: pages.feed(target))
+                    // Another plugin's page starts with its own state.
+                    .id(target.identity))
+            }
+        }]
     }
 
     /// The page for the context's place, with the ID of the page that drew it. A place without a
@@ -98,8 +113,7 @@ extension ContributionRegistry {
         for page in pages(for: context.place) {
             if let view = page.build(context) { return (page.id, view) }
         }
-        // A third-party place: its page is drawn by the kernel's renderer once that exists
-        // (plan items 3.2 and 3.3). Until then it says whose it is, and that it is offline.
+        // A third-party place without a page the app can draw says whose it is, and why.
         if let note = thirdPartyNote(for: context.place) {
             return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title, note: note)))
         }
@@ -118,7 +132,16 @@ extension ContributionRegistry {
         if thirdPartyIsOffline {
             return "The Agent Commander service isn’t running, so \(plugin.name) can’t show this page. It comes back when the service does."
         }
-        return "\(plugin.name) contributes this place. Plugin pages can’t be shown in this version of Agent Commander yet."
+        switch thirdPartyPage(for: place)?.kind {
+        case nil:
+            return "\(plugin.name) contributes this place, but its manifest names no page for it. Reinstall or update the plugin."
+        case .declarative?:
+            return "\(plugin.name) contributes this place. Its page can’t be shown in this window."
+        case .panel?:
+            return "\(plugin.name) contributes this place as a web panel. Web panels can’t be shown in this version of Agent Commander yet."
+        case .native?:
+            return "\(plugin.name) contributes this place as a native page, which only a built-in plugin can draw."
+        }
     }
 }
 

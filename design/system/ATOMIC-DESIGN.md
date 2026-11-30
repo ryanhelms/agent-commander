@@ -140,6 +140,8 @@ The atoms in `Atoms.swift` stay on the black-glass tokens because the console su
 | Organisms (plugin pages) | New: `PluginPageTree`, `PluginPageLiveList`, `PluginPageInspector` (on `MultiplayerSummaryLine` and `MultiplayerOutputWell`). On existing components: `PluginPageFacts` (`ShellReadoutStrip`), `PluginPageTable` (`ShellTableRow`), `PluginPageSettings` (`SettingRow`), `PluginPageChips` (`FilterChip`), `PluginPageForm` (`PluginSettingField`), `PluginPageLog` (`MultiplayerOutputWell`), `PluginPageAside` (`NetworkInspector`). `PluginPageNode` draws one node with the component for its kind and turns its action into a press. | `PluginPageViews.swift` |
 | Pages (plugin pages) | `DeclarativePage`, on `WorkspacePage` with `PageHeader`, `Callout` and `NetworkSplit` | `PluginPageViews.swift` |
 | Preview only (plugin pages) | `PluginPageFixture`: one page with a node of every kind, behind the `plugins-page` scenarios | `PluginPageFixture.swift` |
+| Values and feature model (third-party places) | `PluginPlaceTarget` (what a third-party place opens: the plugin, its page and the page's kind), `ContributionRegistry.thirdPartyPage(for:)`, `isSystemPlace(_:)` and `thirdPartyPlaces`, `PluginPlace.afterWithdrawal(of:from:to:)` (where the window goes when its place is withdrawn), `PluginPageFeeds` (the feed of the one plugin page that shows) and `PluginPagesContext` (what the page router reads) | `PluginPlacePage.swift`, `ShellContributions.swift` |
+| Pages (third-party places) | `PluginPlacePage`: `DeclarativePage` bound to the feed of the place that shows. It follows the feed while it is on screen and says when the service is down. No new component. | `PluginPlacePage.swift` |
 
 ## Native composition and ownership
 

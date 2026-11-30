@@ -2656,7 +2656,9 @@ struct CockpitView: View {
                                                             openWebUI: { [address = model.mqtt.address] in
                                                                 _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))
                                                             }),
-                                          registry: model.contributions.registry))
+                                          registry: model.contributions.registry,
+                                          pluginPages: PluginPagesContext(feeds: model.pluginPages,
+                                                                          generation: model.serviceGeneration)))
             // Both subscriptions start again when the service changes, on the new socket.
             .task(id: model.serviceGeneration) { await model.follow() }
             // The window is one more viewer of the network model: it polls while the window shows.
@@ -2688,6 +2690,11 @@ struct CockpitView: View {
             .task(id: model.serviceGeneration) { await model.contributions.follow() }
             .onChange(of: ContributionMirror.names(of: model.plugins.plugins), initial: true) { _, names in
                 model.contributions.use(names: names)
+            }
+            // A third-party place leaves when its plugin is disabled or removed. A window on it
+            // goes to Installed, where the plugin's switch is.
+            .onChange(of: model.contributions.registry.thirdPartyPlaces) { old, new in
+                if let next = PluginPlace.afterWithdrawal(of: ui.shellPlace, from: old, to: new) { ui.shellPlace = next }
             }
             // The plugin list has no stream: it is read when the window opens and when the app
             // comes forward, because `agentctl plugin` changes it from outside.

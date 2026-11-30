@@ -165,6 +165,8 @@ struct ShellContext {
     /// The contributions in force: the system plugins, and the third-party half as the service's
     /// registry last sent it (ContributionMirror.swift). The navigation and the pages come from it.
     var registry: ContributionRegistry = .system
+    /// The feed of a third-party place's page (PluginPlacePage.swift). Nil leaves the placeholder.
+    var pluginPages: PluginPagesContext? = nil
 }
 
 enum LiveShell {

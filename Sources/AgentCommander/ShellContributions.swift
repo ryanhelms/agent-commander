@@ -25,7 +25,9 @@ import Foundation
 //   3. A third-party place lands in the mode that hosts plugin places (Plugins), after that
 //      mode's own sections, in a section named after its plugin. Plugins run by name, then by ID.
 //   4. An ID is taken once. System plugins claim theirs first; a later duplicate is left out, and
-//      so is a third-party place whose ID doesn't start with its plugin's ID.
+//      so is a third-party place whose ID doesn't start with its plugin's ID. A place ID a system
+//      page draws, or that names a system action, is reserved whether or not it is listed now
+//      (Problems is listed only while a plugin is refused), and no third party takes it.
 //   5. While the service can't be reached, a third-party place stays where it is and its figure
 //      reads "Offline". System places are compiled in and never carry it.
 //   6. A list sidebar draws the same sections in the same order, one group per section of every
@@ -64,6 +66,9 @@ struct NavigationContribution: Equatable, Sendable {
         /// The group the place sits in. A third-party place names none.
         var group: String? = nil
         var order: Int? = nil
+        /// The page a third-party place opens, by the ID of one of its plugin's `pages` entries
+        /// (PluginPlacePage.swift). A system place's page is registered in ShellPages.swift.
+        var page: String? = nil
     }
 
     var modes: [Mode] = []
@@ -99,7 +104,7 @@ extension NavigationContribution {
             }
             var place = CommanderPlace(id: entry.id, title: entry.title, mark: mark, isDetail: entry.detail ?? false)
             if let noun = entry.count?.noun { place.countNoun = noun }
-            return Place(place: place, order: entry.order)
+            return Place(place: place, order: entry.order, page: entry.page)
         }
     }
 }
@@ -125,8 +130,8 @@ struct PluginContributions: Identifiable, Equatable, Sendable {
     var version = ""
     /// What the plugin contributes to every point but `nav.places`, by point, in the order the
     /// service sent them. Themes and layouts are applied from here (ThemeContributions.swift,
-    /// LayoutContributions.swift); pages, commands and the rest are carried until their items
-    /// apply them.
+    /// LayoutContributions.swift) and a place's page is found here (PluginPlacePage.swift);
+    /// commands and the rest are carried until their items apply them.
     var points: [String: [ContractJSON]] = [:]
 }
 
@@ -247,9 +252,24 @@ struct ContributionRegistry: Sendable {
         for plugin in contributions { install(plugin) }
     }
 
+    /// True for a place ID no third party may take: one a system page draws, or a system action.
+    /// It holds while the place isn't listed, so a plugin can't sit where Problems will return.
+    func isSystemPlace(_ place: String) -> Bool {
+        place == LiveShell.openFolder || place == LiveShell.newRun
+            || systemPlugins.contains { plugin in plugin.pages.contains { $0.draws(place) } }
+    }
+
+    /// Every place the third-party half lists now. A place that leaves this set was withdrawn.
+    var thirdPartyPlaces: Set<String> {
+        Set(thirdParty.flatMap { plugin in
+            plugin.navigation.places.map(\.place.id).filter { $0.hasPrefix(plugin.id + ".") && !isSystemPlace($0) }
+        })
+    }
+
     /// The third-party plugin that contributes a place, by rule 4 of the ordering rule.
     func thirdPartyOwner(of place: String) -> PluginContributions? {
-        thirdParty.first { plugin in
+        guard !isSystemPlace(place) else { return nil }
+        return thirdParty.first { plugin in
             place.hasPrefix(plugin.id + ".") && plugin.navigation.places.contains { $0.place.id == place }
         }
     }
@@ -257,8 +277,9 @@ struct ContributionRegistry: Sendable {
     /// Every plugin's contributions now: system plugins in registration order, then third parties.
     func contributions(_ state: ShellNavigationState) -> [PluginContributions] {
         systemPlugins.map { $0.contributions(state) } + thirdParty.map { plugin in
-            guard thirdPartyIsOffline else { return plugin }
             var plugin = plugin
+            plugin.navigation.places.removeAll { isSystemPlace($0.place.id) }
+            guard thirdPartyIsOffline else { return plugin }
             for index in plugin.navigation.places.indices {
                 plugin.navigation.places[index].place.figure = Self.offlineFigure
                 plugin.navigation.places[index].place.isHot = false

@@ -25,8 +25,8 @@ import Observation
 //      plugin's Swift half is compiled in.
 //   3. `nav.places` entries become places. Every other point is carried on its plugin's
 //      `points`. `themes` entries become the theme catalog (ThemeContributions.swift) and
-//      `layouts` entries the layout catalog (LayoutContributions.swift); pages and commands wait
-//      for the items that apply them.
+//      `layouts` entries the layout catalog (LayoutContributions.swift), and a place
+//      opens its `pages` entry (PluginPlacePage.swift); commands wait for the item that applies them.
 //   4. A lost connection keeps the last third-party half and marks it offline. The next frame
 //      clears the mark.
 

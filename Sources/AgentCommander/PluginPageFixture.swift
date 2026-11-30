@@ -9,8 +9,11 @@ enum PluginPageFixture {
     static let plugin = "example.plant"
     static let pluginName = "Plant Monitor"
     static let page = "example.plant.line"
-    /// The preview's place for the page. Item 3.3 gives a real page its place from the registry.
-    static let place = "plugins.page.example.plant.line"
+    /// The preview's place for the page, inside the plugin's namespace as the registry requires.
+    static let place = "example.plant.line1"
+    /// What the place opens, as the registry resolves a real one (PluginPlacePage.swift).
+    static let target = PluginPlaceTarget(place: place, plugin: plugin, pluginName: pluginName, page: page,
+                                          title: "Line 1", kind: .declarative)
 
     private static func source(_ name: String) -> String { "\(plugin).\(name)" }
     private static func command(_ name: String) -> String { "\(plugin).\(name)" }
@@ -208,6 +211,11 @@ enum PluginPageFixture {
         PluginPageFeed(fixture: view, pluginName: pluginName, link: .stale,
                        failure: PluginPageFeed.sentence(for: ServiceStatusError(status: 504, message: "the plugin did not answer in time"),
                                                         plugin: pluginName))
+    }
+
+    /// The page opened while the service is down: nothing was read.
+    @MainActor static func unread() -> PluginPageFeed {
+        PluginPageFeed(fixture: nil, pluginName: pluginName, link: .connecting)
     }
 
     /// A page that can't be shown: its plugin is disabled.
