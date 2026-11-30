@@ -43,7 +43,7 @@ func TestBonjourService(t *testing.T) {
 	if s.Name != "Nick's Relay" || s.Port != 8443 || s.TXT["pin"] != pin || s.TXT["v"] != "1" || s.TXT["mode"] != "host" || s.TXT["name"] != s.Name {
 		t.Fatalf("service: %+v", s)
 	}
-	if s, skip = BonjourService(cfg, cert, &net.TCPAddr{IP: net.ParseIP("192.168.8.155"), Port: 443}); skip != "" || s.Port != 443 {
+	if s, skip = BonjourService(cfg, cert, &net.TCPAddr{IP: net.ParseIP("192.168.0.55"), Port: 443}); skip != "" || s.Port != 443 {
 		t.Fatalf("LAN address: %+v %q", s, skip)
 	}
 	for _, ip := range []string{"100.64.0.7", "fd7a:115c:a1e0::7", "127.0.0.1", "::1"} {

@@ -10,6 +10,6 @@ listen=localhost:8780
 listen=:8780
 {"error":"the remote view listens only on a tailnet or loopback address","ok":false}
 
-listen=192.168.1.10:8780
+listen=192.168.0.10:8780
 {"error":"the remote view listens only on a tailnet or loopback address","ok":false}
 

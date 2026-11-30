@@ -152,7 +152,7 @@ Each increment ends with a working slice verified on this Mac and a second Mac o
 - Discovery never trusts a pin on its own outside the tailnet check. A LAN or directory pin is a hint shown next to the fingerprint.
 - Bonjour and directory entries are untrusted input: length-limit and sanitize names before showing them.
 - Membership requests are rate limited and reveal nothing about who is already a member.
-- The production Headscale at `https://adag.bytedesk.ai` is only used, never changed. Tagging nodes and setting ACLs stay with its operator.
+- The production Headscale at `https://headscale.example.com` is only used, never changed. Tagging nodes and setting ACLs stay with its operator.
 
 ## Out of scope
 

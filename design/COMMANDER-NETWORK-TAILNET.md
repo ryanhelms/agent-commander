@@ -12,7 +12,7 @@ Let a relay and the devices that use it meet on a Headscale or Tailscale network
 
 - The relay still terminates TLS itself, with device client certificates. Clients still pin its SPKI. The tailnet is an extra layer, not a replacement for the relay's own authentication.
 - Sign-in still goes through the relay's OIDC issuer.
-- The production Headscale (`https://adag.bytedesk.ai`, MagicDNS suffix `tail.internal`) is only ever used, never changed, by Commander. Keys, users, tags and policy there are the operator's to manage.
+- The production Headscale (`https://headscale.example.com`, MagicDNS suffix `tail.internal`) is only ever used, never changed, by Commander. Keys, users, tags and policy there are the operator's to manage.
 
 ## Relay side: a Tailscale sidecar in Docker mode
 
@@ -20,7 +20,7 @@ Let a relay and the devices that use it meet on a Headscale or Tailscale network
 
 ```sh
 dist/commander-relay deploy docker ops@server \
-  --tailnet-login-server https://adag.bytedesk.ai \
+  --tailnet-login-server https://headscale.example.com \
   --tailnet-auth-key-file ~/relay.key \
   --tailnet-hostname agent-relay \
   --issuer https://accounts.google.com --client-id "$CLIENT_ID" --admin you@example.org
