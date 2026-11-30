@@ -313,7 +313,7 @@ Codex, through Computer Use. Verdicts as Codex wrote them. 1.11 and 2.6 stay ope
 
 | Check | Verdict | Not checked or open |
 |---|---|---|
-| 1.11 | NOT CHECKED in full | Equal window size, sidebar and toolbar parity, mode shortcuts, the item-by-item menu comparison, and "Quit and Keep Windows" with and without Option. The `a92679f` FAIL below is still open. |
+| 1.11 | PASS: equal size and mode shortcuts, common sidebar places and built-in toolbar; NOT CHECKED in full: page and approved-capture parity, menu-bar comparison | Only the app menu of the develop build was read: its accessibility tree lists "Quit and Keep Windows" after a plain click; on-screen visibility is unverified. The `a92679f` FAIL below is still open. |
 | 2.6 | **FAIL (native Terminal unavailable)** | Terminal did not attach in either build: "the original dedicated tmux terminal is unavailable". The cause is not established. Also not checked: the full theme, layout and accessibility-setting matrix, pixel parity, and the menu-bar tray. |
 | 3.9 | PASS | |
 | 6.3 | PASS for local Browse and read-only Updates | Publisher-key wording; release staging, consent, update and rollback. |
@@ -324,7 +324,8 @@ Codex, through Computer Use. Verdicts as Codex wrote them. 1.11 and 2.6 stay ope
 | 6.9 | PASS | |
 | 6.10 | PASS: PiP queue and navigation; NOT CHECKED: wall tiles, PiP lifetime | The test data has no worker, so there was no wall. |
 | 6.11 | PASS: run, result and place actions; NOT CHECKED: worker action, attachment, slash commands | The test data has no worker or message box. |
-| 6.13, 7.4 | NOT CHECKED | The pass had not reached them. |
+| 6.13 | **FAIL: toolbar readouts**; PASS: local URL handlers; NOT CHECKED: search provider and onboarding | The contributed "QA sync" and "QA build" readouts were absent from the toolbar. |
+| 7.4 | PASS: inspector; NOT CHECKED: service field and recipient view | The recipient view needs a relay and a second account or machine. |
 
 ### On `a92679f`, `develop` at `c0a30c1` as the baseline
 
