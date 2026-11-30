@@ -98,6 +98,9 @@ The cockpit's **Plugins** mode lists installed plugins, their problems and their
 | `POST /v1/plugins/grants` | `{"tool","version","project","settings"?}` through `plugins.Grant`, so the version, the project directory and the settings are checked exactly as `agentctl plugin grant` checks them |
 | `POST /v1/plugins/grants/revoke` | `{"tool","project"}` through `plugins.Revoke`. Only tools an installed plugin provides; compiled tool grants are not the page's to change |
 | `GET /v1/plugins/{id}/log` | The last 16 KiB of `plugin.log`, starting at a line boundary |
+| `POST /v1/plugins/{id}/enable`, `/disable` | No body. Enables or disables the plugin and answers with the list. Each plugin carries `state`: `enabled`, `running`, `degraded` or `disabled` |
+
+The page shows each change as applied when the route answers, and never asks for a restart against a service with live binding. It puts a switch at the end of each plugin's row for enable and disable. Because a running coordinator keeps the tools it started with, the page's sentences name the next coordinator. Against a service that sends no `state`, it offers no switch and keeps the restart wording, with the restart note only while `restart_required` is true. [Issue #284](https://github.com/ryanhelms/agent-commander/issues/284)
 
 Grant changes return the same body as the list, after the service has bound the change. Each grant carries `active`, true when the service has bound it as written, and each plugin carries `loaded`, true when the service has bound that version and digest. `load_error` appears when the files on disk are not bound, such as a grant for a checkout that is gone; the service keeps its previous binding. `restart_required` is false, because plugins and grants bind live. It is true only for a service built without live plugin binding, as tests build it, when its installed plugins have changed.
 

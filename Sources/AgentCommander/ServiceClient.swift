@@ -1117,6 +1117,11 @@ actor ServiceClient {
         try PluginSnapshot.decodeLog(try await pluginCall("GET", "/\(Self.percentEncoded(id))/log", timeout: 10))
     }
 
+    /// Enables or disables a plugin. The body is empty; the answer is the whole list.
+    nonisolated func setPluginEnabled(_ id: String, _ enabled: Bool) async throws -> PluginInventory {
+        try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/\(enabled ? "enable" : "disable")", timeout: 10))
+    }
+
     /// One plugin request, off the request queue and cancellable. No bearer credential is sent:
     /// the routes are the owner's and refuse an Authorization header.
     private nonisolated func pluginCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int) async throws -> Data {

@@ -9,9 +9,12 @@ import SwiftUI
 //                  PluginLog            the end of a plugin's plugin.log
 //                  PluginProject        a checkout a tool can be granted to
 //                  PluginGrantDraft     the grant being written: tool, project and settings
+//                  PluginLifecycle      where the service says a plugin is: enabled, running, degraded, disabled
+//                  PluginApplies        when a change to a plugin's grants reaches agents
+//                  PluginGrantStanding  whether the service uses a grant as it is written
 //                  PluginTally          the counts the navigation shows
 //                  PluginPlace          the mode's places and how the plugins fall into them
-//   Reading        PluginSnapshot       reads `{"restart_required":…,"plugins":[…]}` and a log
+//   Reading        PluginSnapshot       reads `{"restart_required":…,"load_error":…,"plugins":[…]}` and a log
 //   Feature model  PluginFeed           every call to /v1/plugins, the open grant and the logs
 //   For the page   PluginsContext       the feed's state as values, and its intents (PluginActions)
 //
@@ -26,12 +29,82 @@ struct PluginGrant: Identifiable, Equatable, Sendable {
     var version = 1
     /// The grant's settings. Nil when it carries none.
     var settings: AGUIValue? = nil
-    /// The running service loaded this grant as it is written. False until the next restart.
+    /// The running service bound this grant as it is written, so the next coordinator in the
+    /// project can call the tool. False for every grant of a disabled plugin.
     var active = true
 
     var id: String { project }
     /// The checkout's folder name.
     var projectName: String { PluginProject.name(of: project) }
+}
+
+/// Where an installed plugin is in its lifecycle, as the service reports it in `state`.
+enum PluginLifecycle: String, Equatable, Sendable {
+    /// Its tools are bound; no process runs.
+    case enabled
+    /// Enabled, with a live plugin process.
+    case running
+    /// Enabled, but the service refuses the plugin or some of its contributions.
+    case degraded
+    /// Nothing is bound and nothing runs. Its files, data, log and grants are kept.
+    case disabled
+}
+
+/// When a change to a plugin's grants reaches agents.
+enum PluginApplies: Equatable, Sendable {
+    /// The service binds it at once. The next coordinator has it; a running one keeps its tools.
+    case live
+    /// The plugin is disabled: the change is saved and waits for Enable.
+    case whenEnabled
+    /// An older service, which loads plugins and grants only when it starts.
+    case atRestart
+
+    /// The grant sheet's one line.
+    var sentence: String {
+        switch self {
+        case .live: "Applies to the next coordinator in the project."
+        case .whenEnabled: "Saved now. In use once the plugin is enabled."
+        case .atRestart: "Applies when the service restarts."
+        }
+    }
+}
+
+/// Whether the service uses a grant as it is written.
+enum PluginGrantStanding: Equatable, Sendable {
+    case applied
+    /// Kept, and not in use while its plugin is disabled.
+    case disabled
+    /// An older service loads it when it next starts.
+    case atRestart
+    /// A live service has not bound it: its plugin is refused, or the files on disk did not load.
+    case notApplied
+
+    init(_ grant: PluginGrant, applies: PluginApplies) {
+        switch applies {
+        case .whenEnabled: self = .disabled
+        case .live: self = grant.active ? .applied : .notApplied
+        case .atRestart: self = grant.active ? .applied : .atRestart
+        }
+    }
+
+    /// The badge beside the project's name. A disabled plugin says it once, above its tools.
+    var badge: (text: String, symbol: String)? {
+        switch self {
+        case .applied, .disabled: nil
+        case .atRestart: ("At restart", "arrow.clockwise")
+        case .notApplied: ("Not applied", "exclamationmark.triangle")
+        }
+    }
+
+    /// What VoiceOver adds after the project.
+    var spoken: String {
+        switch self {
+        case .applied: ""
+        case .disabled: ", not in use while the plugin is disabled"
+        case .atRestart: ", applies at the next restart"
+        case .notApplied: ", not applied by the service"
+        }
+    }
 }
 
 struct PluginTool: Identifiable, Equatable, Sendable {
@@ -53,20 +126,44 @@ struct Plugin: Identifiable, Equatable, Sendable {
     var problem = ""
     /// The JSON Schema a grant's settings must match. Nil when grants carry no settings.
     var settingsSchema: AGUIValue? = nil
-    /// The running service loaded this version. False when it was installed or changed since.
+    /// The running service applied this record as written: it binds this version, or it has
+    /// withdrawn a disabled plugin.
     var loaded = true
+    /// The service's `state`. Nil from an older service, which sends none and has no enable or
+    /// disable routes.
+    var lifecycle: PluginLifecycle? = nil
     var tools: [PluginTool] = []
 
-    var hasProblem: Bool { !problem.isEmpty }
+    /// The service refuses the plugin. A disabled plugin is off, not refused: it leaves Problems
+    /// and its count, and comes back if it is enabled while the problem stands.
+    var hasProblem: Bool { !problem.isEmpty && !isDisabled }
+    var isDisabled: Bool { lifecycle == .disabled }
+    /// The service can enable and disable this plugin.
+    var canSetEnabled: Bool { lifecycle != nil }
     var grantCount: Int { tools.reduce(0) { $0 + $1.grants.count } }
-    /// Grants written but not yet loaded by the running service.
-    var pendingGrantCount: Int { tools.reduce(0) { $0 + $1.grants.filter { !$0.active }.count } }
+    /// Grants written that the service does not use yet. A disabled plugin's grants are kept on
+    /// purpose, so none of them counts.
+    var pendingGrantCount: Int { isDisabled ? 0 : tools.reduce(0) { $0 + $1.grants.filter { !$0.active }.count } }
 
-    /// The state as the row and the inspector say it.
+    /// When a change to this plugin's grants reaches agents. `restartRequired` is the list's own
+    /// flag: a service that sets it loads plugins only when it starts.
+    func applies(restartRequired: Bool) -> PluginApplies {
+        if lifecycle == nil || restartRequired { return .atRestart }
+        return isDisabled ? .whenEnabled : .live
+    }
+
+    /// The state as the row and the inspector say it. Disabled comes first, as the service puts
+    /// it; then a refusal. A service that sends no `state` keeps the words of its own time.
     var state: (title: String, tone: Tone, lamp: MultiplayerLamp.Kind, symbol: String) {
+        if isDisabled { return ("Disabled", .neutral, .off, "pause.circle.fill") }
         if hasProblem { return ("Refused", .failure, .error, "exclamationmark.octagon.fill") }
-        if !loaded { return ("Loads at restart", .attention, .busy, "arrow.clockwise.circle.fill") }
-        return ("Loaded", .working, .on, "checkmark.circle.fill")
+        guard let lifecycle else {
+            if !loaded { return ("Loads at restart", .attention, .busy, "arrow.clockwise.circle.fill") }
+            return ("Loaded", .working, .on, "checkmark.circle.fill")
+        }
+        if !loaded { return ("Not applied", .attention, .busy, "exclamationmark.triangle.fill") }
+        if lifecycle == .running { return ("Running", .working, .on, "play.circle.fill") }
+        return ("Enabled", .working, .on, "checkmark.circle.fill")
     }
 
     /// "adag.mqtt · 3 tools".
@@ -151,6 +248,8 @@ struct PluginGrantDraft: Identifiable, Equatable, Sendable {
     let isEdit: Bool
     /// The settings fields. Nil when the plugin's grants carry no settings.
     let schema: PluginSettingsSchema?
+    /// When the grant reaches agents, for the sheet's one line.
+    let applies: PluginApplies
     var editor: Editor = .form
     /// What the form holds, by field name.
     var values = PluginSettingsInput()
@@ -167,7 +266,8 @@ struct PluginGrantDraft: Identifiable, Equatable, Sendable {
     var title: String { isEdit ? "Edit grant" : "Grant tool" }
     var hasProblems: Bool { !problems.isEmpty || projectProblem != nil }
 
-    init(plugin: Plugin, tool: PluginTool, grant: PluginGrant? = nil) {
+    init(plugin: Plugin, tool: PluginTool, grant: PluginGrant? = nil, restartRequired: Bool = false) {
+        applies = plugin.applies(restartRequired: restartRequired)
         pluginID = plugin.id
         pluginName = plugin.name
         toolID = tool.id
@@ -334,15 +434,28 @@ enum PluginPlace {
 
 // MARK: - Reading
 
-/// What `GET /v1/plugins` and both grant routes answer.
+/// What `GET /v1/plugins`, both grant routes, and enable and disable answer.
 struct PluginInventory: Equatable, Sendable {
+    /// True only from a service that loads plugins when it starts, when they changed since.
     var restartRequired = false
+    /// Why the files on disk are not bound. The service keeps what it bound before.
+    var loadError = ""
     var plugins: [Plugin] = []
+
+    /// The load error as the page says it: the service's own reason as a sentence, then what the
+    /// service still does.
+    static func loadErrorDetail(_ reason: String) -> String {
+        var reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        reason = reason.prefix(1).uppercased() + reason.dropFirst()
+        if let last = reason.last, !".!?".contains(last) { reason += "." }
+        return "\(reason) It keeps the plugins and grants it applied before.".trimmingCharacters(in: .whitespaces)
+    }
 }
 
 enum PluginSnapshot {
     private struct Envelope: Decodable {
         let restart_required: Bool?
+        let load_error: String?
         let plugins: [PluginWire]?
     }
 
@@ -356,6 +469,7 @@ enum PluginSnapshot {
         let problem: String?
         let settings_schema: AGUIValue?
         let loaded: Bool?
+        let state: String?
         let tools: [ToolWire]?
     }
 
@@ -396,6 +510,9 @@ enum PluginSnapshot {
             // `null` and a schema that is not an object both mean "no settings".
             if let schema = wire.settings_schema, schema.objectValue != nil { plugin.settingsSchema = schema }
             plugin.loaded = wire.loaded ?? true
+            // A state this build doesn't know is read as none: the page then offers no switch
+            // and claims nothing about it.
+            plugin.lifecycle = wire.state.flatMap(PluginLifecycle.init(rawValue:))
             plugin.tools = (wire.tools ?? []).compactMap { tool -> PluginTool? in
                 guard let id = tool.id, !id.isEmpty else { return nil }
                 let grants = (tool.grants ?? []).compactMap { grant -> PluginGrant? in
@@ -409,7 +526,7 @@ enum PluginSnapshot {
             }
             return plugin
         }
-        return PluginInventory(restartRequired: envelope.restart_required ?? false, plugins: plugins)
+        return PluginInventory(restartRequired: envelope.restart_required ?? false, loadError: envelope.load_error ?? "", plugins: plugins)
     }
 
     static func decodeLog(_ data: Data) throws -> PluginLog {
@@ -437,11 +554,15 @@ struct PluginAPI: Sendable {
     var grant: @Sendable (_ tool: String, _ version: Int, _ project: String, _ settings: AGUIValue?) async throws -> PluginInventory
     var revoke: @Sendable (_ tool: String, _ project: String) async throws -> PluginInventory
     var log: @Sendable (_ pluginID: String) async throws -> PluginLog
+    /// Enables or disables a plugin. The service answers with the whole list, already bound.
+    var setEnabled: @Sendable (_ pluginID: String, _ enabled: Bool) async throws -> PluginInventory = { _, _ in
+        throw ServiceError.rejected("this service can’t enable or disable plugins")
+    }
 }
 
 /// The installed plugins and their grants, with every call the Plugins mode makes. The service
 /// has no plugin stream: the list is read when the window opens, when the app comes forward,
-/// on Refresh, and it is replaced by the answer of every grant and revoke.
+/// on Refresh, and it is replaced by the answer of every grant, revoke, enable and disable.
 @Observable @MainActor
 final class PluginFeed {
     enum Link: Equatable {
@@ -455,10 +576,13 @@ final class PluginFeed {
 
     private(set) var plugins: [Plugin] = []
     private(set) var restartRequired = false
+    private(set) var loadError = ""
     private(set) var link: Link = .connecting
     private(set) var isRefreshing = false
     /// Grants with a revoke in flight, as `PluginFeed.key`.
     private(set) var busy = Set<String>()
+    /// Plugins with an enable or disable in flight, each with what was asked for.
+    private(set) var switching: [String: Bool] = [:]
     /// Why the last call for a plugin didn't go through, by plugin ID.
     private(set) var failures: [String: String] = [:]
     /// Each plugin's log, once asked for.
@@ -525,6 +649,7 @@ final class PluginFeed {
     func apply(_ list: PluginInventory) {
         plugins = list.plugins
         restartRequired = list.restartRequired
+        loadError = list.loadError
         link = .live
         let known = Set(plugins.map(\.id))
         failures = failures.filter { known.contains($0.key) }
@@ -568,7 +693,8 @@ final class PluginFeed {
     /// Opens the grant sheet for a tool: a new grant, or an existing one's settings.
     func openGrant(pluginID: String, toolID: String, project: String? = nil) {
         guard let plugin = plugin(pluginID), let tool = plugin.tools.first(where: { $0.id == toolID }) else { return }
-        draft = PluginGrantDraft(plugin: plugin, tool: tool, grant: project.flatMap { path in tool.grants.first { $0.project == path } })
+        draft = PluginGrantDraft(plugin: plugin, tool: tool, grant: project.flatMap { path in tool.grants.first { $0.project == path } },
+                                 restartRequired: restartRequired)
     }
 
     func closeGrant() {
@@ -610,7 +736,6 @@ final class PluginFeed {
         guard !busy.contains(key) else { return }
         guard let api else {
             edit(pluginID, toolID) { $0.grants.removeAll { $0.project == project } }
-            restartRequired = true
             return
         }
         busy.insert(key)
@@ -623,12 +748,46 @@ final class PluginFeed {
         }
     }
 
+    // MARK: Enable and disable
+
+    /// Enables or disables a plugin. The answer is the whole list with the change already bound,
+    /// so the row, its grants and the tally change together. A plugin already as asked is left
+    /// alone.
+    func setEnabled(_ enabled: Bool, pluginID: String) async {
+        guard switching[pluginID] == nil, let plugin = plugin(pluginID), plugin.canSetEnabled,
+              plugin.isDisabled == enabled else { return }
+        guard let api else {
+            // A fixture has no service: it flips its own record, as a live service would.
+            setFixtureEnabled(enabled, pluginID)
+            return
+        }
+        switching[pluginID] = enabled
+        failures[pluginID] = nil
+        defer { switching[pluginID] = nil }
+        do {
+            apply(try await api.setEnabled(pluginID, enabled))
+        } catch {
+            failures[pluginID] = HarnessFeed.sentence(enabled ? "Couldn’t enable the plugin." : "Couldn’t disable the plugin.", error)
+        }
+    }
+
+    private func setFixtureEnabled(_ enabled: Bool, _ pluginID: String) {
+        guard let index = plugins.firstIndex(where: { $0.id == pluginID }) else { return }
+        let refused = !plugins[index].problem.isEmpty
+        let usable = enabled && !refused
+        plugins[index].lifecycle = !enabled ? .disabled : refused ? .degraded : .enabled
+        for tool in plugins[index].tools.indices {
+            for grant in plugins[index].tools[tool].grants.indices { plugins[index].tools[tool].grants[grant].active = usable }
+        }
+    }
+
+    /// A fixture answers as the service the list came from would: bound at once when its plugins
+    /// carry a state, and waiting for a restart when they don't.
     private func placeFixtureGrant(_ draft: PluginGrantDraft, _ settings: AGUIValue?) {
         edit(draft.pluginID, draft.toolID) { tool in
-            let grant = PluginGrant(project: draft.project, version: draft.toolVersion, settings: settings, active: false)
+            let grant = PluginGrant(project: draft.project, version: draft.toolVersion, settings: settings, active: draft.applies == .live)
             if let index = tool.grants.firstIndex(where: { $0.project == draft.project }) { tool.grants[index] = grant } else { tool.grants.append(grant) }
         }
-        restartRequired = true
     }
 
     private func edit(_ pluginID: String, _ toolID: String, _ change: (inout PluginTool) -> Void) {
@@ -650,15 +809,19 @@ struct PluginActions {
     var saveGrant: @MainActor () -> Void = {}
     var closeGrant: @MainActor () -> Void = {}
     var revoke: @MainActor (_ pluginID: String, _ toolID: String, _ project: String) -> Void = { _, _, _ in }
+    var setEnabled: @MainActor (_ enabled: Bool, _ pluginID: String) -> Void = { _, _ in }
 }
 
 /// The feed's state as the window shows it, and its intents.
 struct PluginsContext {
     var plugins: [Plugin] = []
     var restartRequired = false
+    var loadError = ""
     var link: PluginFeed.Link = .live
     var isRefreshing = false
     var busy = Set<String>()
+    /// Plugins with an enable or disable in flight, each with what was asked for.
+    var switching: [String: Bool] = [:]
     var failures: [String: String] = [:]
     var logs: [String: PluginLogState] = [:]
     var draft: PluginGrantDraft? = nil
@@ -672,9 +835,11 @@ struct PluginsContext {
     @MainActor init(feed: PluginFeed, projects: [PluginProject] = []) {
         plugins = feed.plugins
         restartRequired = feed.restartRequired
+        loadError = feed.loadError
         link = feed.link
         isRefreshing = feed.isRefreshing
         busy = feed.busy
+        switching = feed.switching
         failures = feed.failures
         logs = feed.logs
         draft = feed.draft
@@ -687,7 +852,8 @@ struct PluginsContext {
             editDraft: { draft in if feed.draft?.isSaving != true { feed.draft = draft } },
             saveGrant: { Task { await feed.saveGrant() } },
             closeGrant: { feed.closeGrant() },
-            revoke: { plugin, tool, project in Task { await feed.revoke(pluginID: plugin, toolID: tool, project: project) } })
+            revoke: { plugin, tool, project in Task { await feed.revoke(pluginID: plugin, toolID: tool, project: project) } },
+            setEnabled: { enabled, plugin in Task { await feed.setEnabled(enabled, pluginID: plugin) } })
     }
 
     var tally: PluginTally { PluginTally(plugins) }
@@ -729,11 +895,12 @@ enum PluginFixture {
         mqtt.installedAt = now.addingTimeInterval(-3 * 3600)
         mqtt.digest = "sha256:9f2c41d07a3be8c15d0e6a7714bb02f3c4a9e1d55f0b6c2a8e73d9146a0c5b21"
         mqtt.settingsSchema = mqttSchema
+        mqtt.lifecycle = .running
         mqtt.tools = [
             PluginTool(id: "adag.mqtt.list_topics", version: 1, mcpTool: "list_topics",
                        description: "List the topics the bridge has seen, with a count and the last message of each.",
                        grants: [PluginGrant(project: "/Users/me/Developer/relay", settings: ["topics": ["plant/#"]]),
-                                PluginGrant(project: "/Users/me/Developer/beacon", active: false)]),
+                                PluginGrant(project: "/Users/me/Developer/beacon")]),
             PluginTool(id: "adag.mqtt.read_messages", version: 1, mcpTool: "read_messages",
                        description: "Read recent messages that match a topic filter.",
                        grants: [PluginGrant(project: "/Users/me/Developer/relay", settings: ["topics": ["plant/#"]])]),
@@ -747,6 +914,7 @@ enum PluginFixture {
         jira.installedAt = now.addingTimeInterval(-9 * 86_400)
         jira.digest = "sha256:41c8e0aa9d1f5b7e2c36a8804f1d7e92b05c6d3a1e4f7b8c9d0a2b3c4d5e6f70"
         jira.settingsSchema = jiraSchema
+        jira.lifecycle = .enabled
         jira.tools = [
             PluginTool(id: "acme.jira.get_issue", version: 1, mcpTool: "get_issue", description: "Read one issue by its key.",
                        grants: [PluginGrant(project: "/Users/me/Developer/relay", settings: ["site": "acme", "max_results": 25])]),
@@ -758,12 +926,23 @@ enum PluginFixture {
         hello.description = "The example plugin from examples/plugins/hello."
         hello.installedAt = now.addingTimeInterval(-40 * 86_400)
         hello.digest = "sha256:c07d2f9b6e5a4c3d2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a29181706"
+        hello.lifecycle = .degraded
         hello.problem = "plugin example.hello 0.3.1 refused: installed files do not match digest sha256:c07d2f9b6e5a (server.mjs changed). Reinstall it with agentctl plugin install."
         hello.tools = [
             PluginTool(id: "example.hello.greet", version: 1, mcpTool: "greet", description: "Say hello to a name.",
-                       grants: [PluginGrant(project: "/Users/me/Developer/beacon")])
+                       grants: [PluginGrant(project: "/Users/me/Developer/beacon", active: false)])
         ]
         return [mqtt, jira, hello]
+    }
+
+    /// The same plugins as a service without live binding reports them: no `state`, a plugin that
+    /// loads at the next restart and a grant that waits for one.
+    static var legacyPlugins: [Plugin] {
+        var plugins = self.plugins
+        for index in plugins.indices { plugins[index].lifecycle = nil }
+        plugins[0].tools[0].grants[1].active = false
+        plugins[1].loaded = false
+        return plugins
     }
 
     static let log = PluginLog(
@@ -783,7 +962,7 @@ enum PluginFixture {
                            PluginProject(path: "/Users/me/Developer/beacon", name: "Beacon")]
 
     @MainActor static func feed() -> PluginFeed {
-        PluginFeed(fixture: plugins, restartRequired: true, logs: [MQTTBridge.pluginID: log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
+        PluginFeed(fixture: plugins, logs: [MQTTBridge.pluginID: log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
     }
 
     /// The grant sheet as it stands after a Save the schema refused: a Jira grant with a site

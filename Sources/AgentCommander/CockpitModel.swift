@@ -95,7 +95,8 @@ final class CockpitModel {
             list: { try await reader.plugins() },
             grant: { try await reader.grantPluginTool($0, version: $1, project: $2, settings: $3) },
             revoke: { try await reader.revokePluginTool($0, project: $1) },
-            log: { try await reader.pluginLog($0) }))
+            log: { try await reader.pluginLog($0) },
+            setEnabled: { try await reader.setPluginEnabled($0, $1) }))
         contributions = ContributionMirror(cache: .live(), connect: { reader.watchContributions() })
         // A harness that was signed in and no longer is: tell the person outside the window too.
         if let notifier = MultiplayerUserNotifier.forThisProcess() {

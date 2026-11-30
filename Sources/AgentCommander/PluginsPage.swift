@@ -5,13 +5,14 @@ import SwiftUI
 // grants per project and log (design/PLUGINS.md, DESIGN.md "Plugins page").
 //
 //   Molecules  PluginRow           a plugin in a list: mark, name, ID and tool count, version, state
+//              PluginEnableSwitch  the switch that enables or disables a plugin, at the row's end
 //              PluginGrantRow      one checkout a tool is granted to, with its settings and verbs
 //              PluginToolBlock     a tool: its name, what it does, its grants, and Grant
 //              PluginSettingField  one settings field with the control for its kind
 //   Organisms  PluginList          one place's plugins on a panel; choosing a row shows it
 //              PluginDetail        the inspector: problem, plugin, tools and grants, log
 //              PluginGrantSheet    a grant: the checkout and the settings form or JSON editor
-//   Page       PluginsPage         WorkspacePage: header, restart note, NetworkSplit(list | detail)
+//   Page       PluginsPage         WorkspacePage: header, the service's notes, NetworkSplit(list | detail)
 //
 // The page takes a `PluginsContext` (values and intents) and the place it filters by. The feed
 // (Plugins.swift) owns every call. The window presents the grant sheet.
@@ -21,6 +22,12 @@ enum PluginLayout {
     static let listMinimum: CGFloat = 392
     static let versionColumn: CGFloat = 76
     static let stateColumn: CGFloat = 136
+    /// The enable switch at a row's end, and the gap before it.
+    static let switchColumn: CGFloat = 40
+    static let rowInset: CGFloat = Space.l - 1
+    static let rowSpacing: CGFloat = Space.m + 1
+    /// The least a list takes once its rows carry the switch.
+    static let listMinimumWithSwitch: CGFloat = listMinimum + switchColumn + rowSpacing
     static let sheetWidth: CGFloat = 560
 }
 
@@ -31,16 +38,18 @@ enum PluginLayout {
 struct PluginRow: View {
     let plugin: Plugin
     var isSelected = false
+    /// Room kept clear at the trailing edge for the list's enable switch. Zero keeps none.
+    var switchColumn: CGFloat = 0
     @Environment(\.theme) private var theme
 
     var body: some View {
         let state = plugin.state
-        HStack(spacing: Space.m + 1) {
+        HStack(spacing: PluginLayout.rowSpacing) {
             IconTile(symbol: "puzzlepiece.extension", tone: plugin.hasProblem ? .failure : isSelected ? .working : .neutral, size: 31)
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(spacing: Space.s) {
                     Text(plugin.name).themeType(theme.type.name)
-                        .foregroundStyle(.theme(plugin.hasProblem ? \.surface.softInk : \.color.foreground))
+                        .foregroundStyle(.theme(plugin.hasProblem || plugin.isDisabled ? \.surface.softInk : \.color.foreground))
                         .lineLimit(1).truncationMode(.middle)
                     if plugin.grantCount > 0 {
                         MultiplayerBadge(text: Plugin.count(plugin.grantCount, "grant"), tone: plugin.pendingGrantCount > 0 ? .attention : .neutral)
@@ -57,8 +66,9 @@ struct PluginRow: View {
                 .frame(width: PluginLayout.versionColumn, alignment: .trailing)
             ThemeStatus(text: state.title, tone: state.tone, symbol: state.symbol)
                 .frame(width: PluginLayout.stateColumn, alignment: .trailing)
+            if switchColumn > 0 { Color.clear.frame(width: switchColumn, height: 1) }
         }
-        .padding(.horizontal, Space.l - 1)
+        .padding(.horizontal, PluginLayout.rowInset)
         .frame(maxWidth: .infinity, minHeight: theme.space.rowHeight + 24, alignment: .leading)
         .background {
             if isSelected { Color.clear.selectionCard(true) }
@@ -67,10 +77,41 @@ struct PluginRow: View {
     }
 }
 
+/// The switch that enables or disables one plugin. While the call runs it shows what was asked for
+/// and takes no input; the row's state label changes only when the service answers.
+struct PluginEnableSwitch: View {
+    let plugin: Plugin
+    /// What an enable or disable in flight asked for. Nil when none runs.
+    var asked: Bool? = nil
+    let set: (Bool) -> Void
+
+    /// What the switch does next, for its tooltip.
+    static func hint(for plugin: Plugin) -> String {
+        plugin.isDisabled
+            ? "Enable \(plugin.name). The next coordinator gets its granted tools."
+            : "Disable \(plugin.name). The next coordinator starts without its tools; its grants are kept."
+    }
+
+    var body: some View {
+        Toggle("\(plugin.name) enabled", isOn: Binding(get: { asked ?? !plugin.isDisabled }, set: { set($0) }))
+            .labelsHidden()
+            .themeSwitch()
+            .controlSize(.small)
+            .disabled(asked != nil)
+            .help(Self.hint(for: plugin))
+            .accessibilityLabel("\(plugin.name) enabled")
+            .accessibilityHint(Self.hint(for: plugin))
+            .accessibilityIdentifier("plugin-enabled-\(plugin.id)")
+    }
+}
+
 /// One checkout a tool is granted to: its name over its path, the settings it carries, and the
 /// verbs. Revoke asks once more in place before it is sent.
 struct PluginGrantRow: View {
     let grant: PluginGrant
+    /// When a change to the grant reaches agents: at once, once its plugin is enabled, or at a
+    /// restart of an older service.
+    var applies: PluginApplies = .live
     /// The plugin's grants carry settings, so the grant can be edited.
     var canEdit = true
     var isBusy = false
@@ -79,13 +120,25 @@ struct PluginGrantRow: View {
     @State private var isConfirming = false
     @Environment(\.theme) private var theme
 
-    /// What revoking changes. A loaded grant stays until the service restarts. A grant that waits
-    /// for a restart (new, or edited since the service started) never reaches agents as written.
-    static func revokeNote(for grant: PluginGrant) -> String {
-        grant.active
-            ? "Agents in \(grant.projectName) keep this tool until the service restarts, then lose it."
-            : "Agents in \(grant.projectName) won’t have this tool after the next restart."
+    /// What revoking changes. A live service withdraws the tool from the next coordinator, and a
+    /// running coordinator keeps the tools it started with. An older service keeps a loaded grant
+    /// until it restarts.
+    static func revokeNote(for grant: PluginGrant, applies: PluginApplies = .live) -> String {
+        switch PluginGrantStanding(grant, applies: applies) {
+        case .applied where applies == .atRestart:
+            "Agents in \(grant.projectName) keep this tool until the service restarts, then lose it."
+        case .applied:
+            "The next coordinator in \(grant.projectName) starts without this tool. A running coordinator keeps it."
+        case .atRestart:
+            "Agents in \(grant.projectName) won’t have this tool after the next restart."
+        case .disabled:
+            "\(grant.projectName) loses this grant. Enabling the plugin won’t bring it back."
+        case .notApplied:
+            "\(grant.projectName) loses this grant. The service is not using it now."
+        }
     }
+
+    private var standing: PluginGrantStanding { PluginGrantStanding(grant, applies: applies) }
 
     private var verbs: [MultiplayerRowVerb] {
         if isConfirming {
@@ -110,20 +163,20 @@ struct PluginGrantRow: View {
                     HStack(spacing: Space.s) {
                         Text(grant.projectName).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
                             .lineLimit(1).truncationMode(.middle)
-                        if !grant.active { MultiplayerBadge(text: "At restart", symbol: "arrow.clockwise", tone: .attention) }
+                        if let badge = standing.badge { MultiplayerBadge(text: badge.text, symbol: badge.symbol, tone: .attention) }
                     }
                     Text(grant.project).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
                         .lineLimit(1).truncationMode(.head).help(grant.project)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isStaticText)
-                .accessibilityLabel("\(grant.projectName), \(grant.project)\(grant.active ? "" : ", applies at the next restart")")
+                .accessibilityLabel("\(grant.projectName), \(grant.project)\(standing.spoken)")
                 Spacer(minLength: Space.s)
                 if isBusy { MultiplayerSpinner() }
                 MultiplayerVerbStrip(verbs: verbs)
             }
             if isConfirming {
-                Text(Self.revokeNote(for: grant))
+                Text(Self.revokeNote(for: grant, applies: applies))
                     .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
                     .fixedSize(horizontal: false, vertical: true)
             } else if let settings = grant.settings {
@@ -141,6 +194,7 @@ struct PluginGrantRow: View {
 /// to, and the action that grants it to another.
 struct PluginToolBlock: View {
     let tool: PluginTool
+    var applies: PluginApplies = .live
     var canEdit = true
     /// The plugin is refused, so a new grant would do nothing until it is reinstalled.
     var isRefused = false
@@ -176,7 +230,7 @@ struct PluginToolBlock: View {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(tool.grants) { item in
                         MultiplayerWell(edge: MultiplayerTheme.hair) {
-                            PluginGrantRow(grant: item, canEdit: canEdit,
+                            PluginGrantRow(grant: item, applies: applies, canEdit: canEdit,
                                            isBusy: busy.contains(PluginFeed.key(tool: tool.id, project: item.project)),
                                            edit: { edit(item.project) }, revoke: { revoke(item.project) })
                         }
@@ -256,10 +310,18 @@ struct PluginList: View {
     let plugins: [Plugin]
     let empty: (text: String, lamp: MultiplayerLamp.Kind)
     let shown: String?
+    /// Plugins with an enable or disable in flight, each with what was asked for.
+    var switching: [String: Bool] = [:]
     let show: (String) -> Void
+    var setEnabled: (_ enabled: Bool, _ pluginID: String) -> Void = { _, _ in }
     @Environment(\.theme) private var theme
 
+    /// Rows carry the switch when the service can enable and disable. Every row then keeps the
+    /// column, so versions and states stay in line.
+    private var hasSwitches: Bool { plugins.contains(where: \.canSetEnabled) }
+
     var body: some View {
+        let switchColumn = hasSwitches ? PluginLayout.switchColumn : 0
         VStack(alignment: .leading, spacing: Space.s) {
             ShellBandHeading(title: title, count: "\(plugins.count)")
                 .padding(.horizontal, Space.l - 1).padding(.top, Space.xs)
@@ -268,17 +330,30 @@ struct PluginList: View {
             }
             ForEach(plugins) { plugin in
                 Button { show(plugin.id) } label: {
-                    PluginRow(plugin: plugin, isSelected: plugin.id == shown)
+                    PluginRow(plugin: plugin, isSelected: plugin.id == shown, switchColumn: switchColumn)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(plugin.spoken)
                 .accessibilityHint("Shows this plugin in the inspector")
                 .accessibilityAddTraits(plugin.id == shown ? .isSelected : [])
                 .accessibilityIdentifier("plugin-row-\(plugin.id)")
+                // The switch sits over the row's end, beside the row's button and not inside it,
+                // so each is its own control. Using it also shows the plugin, where the
+                // consequence and any refusal are said.
+                .overlay(alignment: .trailing) {
+                    if plugin.canSetEnabled {
+                        PluginEnableSwitch(plugin: plugin, asked: switching[plugin.id]) { enabled in
+                            show(plugin.id)
+                            setEnabled(enabled, plugin.id)
+                        }
+                        .frame(width: PluginLayout.switchColumn, alignment: .trailing)
+                        .padding(.trailing, PluginLayout.rowInset)
+                    }
+                }
             }
         }
         .padding(10)
-        .frame(minWidth: PluginLayout.listMinimum, alignment: .leading)
+        .frame(minWidth: hasSwitches ? PluginLayout.listMinimumWithSwitch : PluginLayout.listMinimum, alignment: .leading)
         .themePanel()
         .animation(theme.motion.animation(theme.motion.standard), value: plugins.map(\.id))
     }
@@ -299,13 +374,29 @@ struct PluginDetail: View {
 
     /// The footer's one line.
     static func note(for plugin: Plugin, restartRequired: Bool) -> String {
+        if plugin.isDisabled { return "Enable it to give its granted tools to the next coordinator." }
         if plugin.hasProblem { return "Reinstall it with agentctl plugin install. Its grants are kept." }
-        if restartRequired || !plugin.loaded || plugin.pendingGrantCount > 0 { return "Changes apply when the service restarts." }
-        return "Grants apply when the service restarts."
+        switch plugin.applies(restartRequired: restartRequired) {
+        case .atRestart: return "Changes apply when the service restarts."
+        case .live, .whenEnabled: return "Changes apply to the next coordinator. A running one keeps its tools."
+        }
+    }
+
+    /// What the Plugin band says about a plugin the service has withdrawn or not applied. Nil
+    /// when there is nothing to add.
+    static func standingNote(for plugin: Plugin) -> String? {
+        if plugin.isDisabled {
+            return "Disabled. The next coordinator starts without its tools, and a running coordinator keeps the tools it started with. Its grants, data and log are kept."
+        }
+        guard !plugin.loaded, !plugin.hasProblem else { return nil }
+        return plugin.lifecycle == nil
+            ? "Installed or changed since the service started. It loads at the next restart."
+            : "The service has not applied this version. It keeps what it bound before."
     }
 
     var body: some View {
         let state = plugin.state
+        let applies = plugin.applies(restartRequired: restartRequired)
         NetworkInspector(title: plugin.name, serverName: plugin.id,
                          state: (lamp: state.lamp, text: state.title, tone: state.tone),
                          note: Self.note(for: plugin, restartRequired: restartRequired)) {
@@ -334,9 +425,7 @@ struct PluginDetail: View {
                     }
                     if !plugin.digest.isEmpty { line("Digest", plugin.shortDigest, mono: true, help: plugin.digest) }
                     line("Settings", plugin.settingsSchema == nil ? "None" : "Per project")
-                    if !plugin.loaded, !plugin.hasProblem {
-                        sentence("Installed or changed since the service started. It loads at the next restart.")
-                    }
+                    if let standing = Self.standingNote(for: plugin) { sentence(standing) }
                     if let openPanel {
                         Button(action: openPanel) { Label("Open MQTT panel", systemImage: "dot.radiowaves.left.and.right") }
                             .buttonStyle(ThemeButtonStyle())
@@ -347,9 +436,11 @@ struct PluginDetail: View {
                     VStack(alignment: .leading, spacing: Space.m) {
                         ShellBandHeading(title: "Tools", count: "\(plugin.tools.count)")
                         if plugin.tools.isEmpty { sentence("This plugin contributes no tools.") }
+                        if plugin.isDisabled, plugin.grantCount > 0 { sentence("These grants are kept and not in use while the plugin is disabled.") }
                         ForEach(Array(plugin.tools.enumerated()), id: \.element.id) { index, tool in
                             if index > 0 { ThemeRule() }
-                            PluginToolBlock(tool: tool, canEdit: plugin.settingsSchema != nil, isRefused: plugin.hasProblem, busy: busy,
+                            PluginToolBlock(tool: tool, applies: applies, canEdit: plugin.settingsSchema != nil,
+                                            isRefused: plugin.hasProblem, busy: busy,
                                             grant: { actions.openGrant(plugin.id, tool.id, nil) },
                                             edit: { actions.openGrant(plugin.id, tool.id, $0) },
                                             revoke: { actions.revoke(plugin.id, tool.id, $0) })
@@ -459,7 +550,7 @@ struct PluginGrantSheet: View {
                     .accessibilityIdentifier("plugin-grant-server-error")
             }
             HStack(spacing: Space.s) {
-                Text(draft.hasProblems ? "Fix what is marked, then save again." : "Applies when the service restarts.")
+                Text(draft.hasProblems ? "Fix what is marked, then save again." : draft.applies.sentence)
                     .themeType(theme.type.sub).foregroundStyle(.theme(draft.hasProblems ? \.color.failure : \.color.secondary))
                     .lineLimit(2)
                 Spacer(minLength: Space.s)
@@ -613,15 +704,23 @@ struct PluginsPage: View {
             } else if context.isLoading {
                 ShellNote(text: "Reading the plugins on this Mac…", lamp: .waiting).themePanel()
             } else {
+                // Only a service without live binding asks for a restart. A live one never does.
                 if context.restartRequired {
                     Callout(symbol: "arrow.clockwise.circle", title: "Restart the service to apply",
-                            detail: "Grants and plugin changes are saved, but the running service still uses what it read when it started. Rows marked “At restart” take effect then.",
+                            detail: "This service loads plugins only when it starts. Plugin changes are saved, and rows marked “Loads at restart” or “At restart” take effect then.",
                             tone: .attention)
                         .accessibilityIdentifier("plugins-restart-note")
                 }
+                if !context.loadError.isEmpty {
+                    Callout(symbol: "exclamationmark.triangle", title: "The service couldn’t apply the plugin files",
+                            detail: PluginInventory.loadErrorDetail(context.loadError),
+                            tone: .failure)
+                        .accessibilityIdentifier("plugins-load-error")
+                }
                 NetworkSplit {
                     PluginList(title: PluginPlace.title(place), plugins: listed, empty: PluginPlace.emptyNote(place),
-                               shown: plugin?.id) { shown = $0 }
+                               shown: plugin?.id, switching: context.switching, show: { shown = $0 },
+                               setEnabled: context.actions.setEnabled)
                 } inspector: {
                     if let plugin {
                         PluginDetail(plugin: plugin, busy: context.busy, failure: context.failures[plugin.id],

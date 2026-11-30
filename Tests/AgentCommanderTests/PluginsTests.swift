@@ -107,10 +107,141 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
     }
 
     @Test func revokeSaysWhatTheRunningServiceStillHas() {
-        let loaded = PluginGrantRow.revokeNote(for: PluginGrant(project: "/Users/me/Developer/relay", active: true))
-        let waiting = PluginGrantRow.revokeNote(for: PluginGrant(project: "/Users/me/Developer/beacon", active: false))
-        #expect(loaded == "Agents in relay keep this tool until the service restarts, then lose it.")
-        #expect(waiting == "Agents in beacon won’t have this tool after the next restart.")
+        let relay = PluginGrant(project: "/Users/me/Developer/relay", active: true)
+        let beacon = PluginGrant(project: "/Users/me/Developer/beacon", active: false)
+        // A live service: the next coordinator loses the tool, a running one keeps it.
+        #expect(PluginGrantRow.revokeNote(for: relay) == "The next coordinator in relay starts without this tool. A running coordinator keeps it.")
+        #expect(PluginGrantRow.revokeNote(for: beacon) == "beacon loses this grant. The service is not using it now.")
+        #expect(PluginGrantRow.revokeNote(for: beacon, applies: .whenEnabled) == "beacon loses this grant. Enabling the plugin won’t bring it back.")
+        // An older service still says what a restart changes.
+        #expect(PluginGrantRow.revokeNote(for: relay, applies: .atRestart) == "Agents in relay keep this tool until the service restarts, then lose it.")
+        #expect(PluginGrantRow.revokeNote(for: beacon, applies: .atRestart) == "Agents in beacon won’t have this tool after the next restart.")
+    }
+
+    // MARK: Live changes, enable and disable
+
+    static let liveBody = """
+    {"restart_required": false, "load_error": "tool-grants.json: project /gone is not a directory",
+     "plugins": [
+      {"id": "a.running", "state": "running", "loaded": true,
+       "tools": [{"id":"a.running.t","version":1,"grants":[{"project":"/p/relay","version":1,"active":true}]}]},
+      {"id": "b.enabled", "state": "enabled", "loaded": true},
+      {"id": "c.degraded", "state": "degraded", "loaded": true, "problem": "plugin c.degraded 1.0 refused: digest"},
+      {"id": "d.disabled", "state": "disabled", "loaded": true, "problem": "plugin d.disabled 1.0 refused: digest",
+       "tools": [{"id":"d.disabled.t","version":1,"grants":[{"project":"/p/relay","version":1,"active":false}]}]},
+      {"id": "e.unbound", "state": "enabled", "loaded": false},
+      {"id": "f.future", "state": "consented", "loaded": true}
+     ]}
+    """
+
+    @Test func readsEachPluginsStateAndTheLoadError() throws {
+        let list = try PluginSnapshot.decode(Data(Self.liveBody.utf8))
+        #expect(!list.restartRequired && list.loadError == "tool-grants.json: project /gone is not a directory")
+        #expect(PluginInventory.loadErrorDetail(list.loadError)
+                == "Tool-grants.json: project /gone is not a directory. It keeps the plugins and grants it applied before.")
+        #expect(list.plugins.map(\.lifecycle) == [.running, .enabled, .degraded, .disabled, .enabled, nil])
+        #expect(list.plugins.map(\.state.title) == ["Running", "Enabled", "Refused", "Disabled", "Not applied", "Loaded"])
+        #expect(list.plugins.map(\.state.tone) == [.working, .working, .failure, .neutral, .attention, .working])
+        // A state this build doesn't know offers no switch. Every known one does.
+        #expect(list.plugins.map(\.canSetEnabled) == [true, true, true, true, true, false])
+        // A disabled plugin is off, not refused: it leaves Problems and the refused count, and
+        // its kept grants don't wait for anything.
+        let disabled = list.plugins[3]
+        #expect(disabled.isDisabled && !disabled.hasProblem && disabled.grantCount == 1 && disabled.pendingGrantCount == 0)
+        #expect(PluginTally(list.plugins).problems == 1)
+        #expect(PluginPlace.plugins(list.plugins, in: PluginPlace.problems).map(\.id) == ["c.degraded"])
+        #expect(disabled.spoken == "d.disabled, d.disabled, Disabled, version unknown, 1 tool, 1 grant")
+    }
+
+    @Test func thePageSaysWhenAChangeApplies() {
+        let plugins = PluginFixture.plugins
+        let (mqtt, hello) = (plugins[0], plugins[2])
+        var off = mqtt
+        off.lifecycle = .disabled
+        #expect(mqtt.applies(restartRequired: false) == .live && off.applies(restartRequired: false) == .whenEnabled)
+        // A service that asks for a restart, or sends no state, loads at restart.
+        #expect(mqtt.applies(restartRequired: true) == .atRestart)
+        #expect(PluginFixture.legacyPlugins[0].applies(restartRequired: false) == .atRestart)
+        #expect(PluginApplies.live.sentence == "Applies to the next coordinator in the project.")
+        #expect(PluginApplies.whenEnabled.sentence == "Saved now. In use once the plugin is enabled.")
+        #expect(PluginApplies.atRestart.sentence == "Applies when the service restarts.")
+        #expect(PluginGrantDraft(plugin: mqtt, tool: mqtt.tools[0]).applies == .live)
+        #expect(PluginGrantDraft(plugin: off, tool: off.tools[0]).applies == .whenEnabled)
+        #expect(PluginGrantDraft(plugin: mqtt, tool: mqtt.tools[0], restartRequired: true).applies == .atRestart)
+
+        // A grant's badge: none when it is in use or its plugin is disabled.
+        let (bound, unbound) = (PluginGrant(project: "/p", active: true), PluginGrant(project: "/p", active: false))
+        #expect(PluginGrantStanding(bound, applies: .live) == .applied && PluginGrantStanding(bound, applies: .atRestart) == .applied)
+        #expect(PluginGrantStanding(unbound, applies: .live).badge?.text == "Not applied")
+        #expect(PluginGrantStanding(unbound, applies: .atRestart).badge?.text == "At restart")
+        #expect(PluginGrantStanding(unbound, applies: .whenEnabled) == .disabled && PluginGrantStanding.disabled.badge == nil)
+        #expect(PluginGrantStanding.disabled.spoken == ", not in use while the plugin is disabled" && PluginGrantStanding.applied.spoken.isEmpty)
+
+        // The inspector's lines.
+        #expect(PluginDetail.note(for: mqtt, restartRequired: false) == "Changes apply to the next coordinator. A running one keeps its tools.")
+        #expect(PluginDetail.note(for: mqtt, restartRequired: true) == "Changes apply when the service restarts.")
+        #expect(PluginDetail.note(for: off, restartRequired: false) == "Enable it to give its granted tools to the next coordinator.")
+        #expect(PluginDetail.note(for: hello, restartRequired: false) == "Reinstall it with agentctl plugin install. Its grants are kept.")
+        #expect(PluginDetail.standingNote(for: mqtt) == nil && PluginDetail.standingNote(for: hello) == nil)
+        #expect(PluginDetail.standingNote(for: off)?.hasPrefix("Disabled. The next coordinator starts without its tools") == true)
+        var unapplied = mqtt
+        unapplied.loaded = false
+        #expect(PluginDetail.standingNote(for: unapplied) == "The service has not applied this version. It keeps what it bound before.")
+        // An older service keeps its own words.
+        let legacy = PluginFixture.legacyPlugins
+        #expect(legacy.map(\.state.title) == ["Loaded", "Loads at restart", "Refused"] && legacy.allSatisfy { !$0.canSetEnabled })
+        #expect(legacy[0].pendingGrantCount == 1)
+        #expect(PluginDetail.standingNote(for: legacy[1]) == "Installed or changed since the service started. It loads at the next restart.")
+        #expect(PluginDetail.note(for: legacy[0], restartRequired: false) == "Changes apply when the service restarts.")
+        #expect(PluginEnableSwitch.hint(for: mqtt) == "Disable MQTT Bridge. The next coordinator starts without its tools; its grants are kept.")
+        #expect(PluginEnableSwitch.hint(for: off) == "Enable MQTT Bridge. The next coordinator gets its granted tools.")
+    }
+
+    @Test func disablingAndEnablingShowWhatTheServiceAnswered() async {
+        final class Asked: @unchecked Sendable {
+            var calls: [(id: String, enabled: Bool)] = []
+            var refuse: String?
+        }
+        let asked = Asked()
+        var disabled = PluginFixture.plugins
+        disabled[0].lifecycle = .disabled
+        for tool in disabled[0].tools.indices {
+            for grant in disabled[0].tools[tool].grants.indices { disabled[0].tools[tool].grants[grant].active = false }
+        }
+        let off = disabled
+        let feed = PluginFeed(api: PluginAPI(
+            list: { PluginInventory(plugins: PluginFixture.plugins + [Plugin(id: "old.one", name: "Old")]) },
+            grant: { _, _, _, _ in PluginInventory() },
+            revoke: { _, _ in PluginInventory() },
+            log: { _ in PluginLog() },
+            setEnabled: { id, enabled in
+                if let refuse = asked.refuse { throw ServiceError.rejected(refuse) }
+                asked.calls.append((id, enabled))
+                return PluginInventory(plugins: enabled ? PluginFixture.plugins : off)
+            }))
+        await feed.follow()
+        #expect(feed.plugin(MQTTBridge.pluginID)?.state.title == "Running")
+        // Already enabled, unknown, or from a service without the routes: nothing is sent.
+        await feed.setEnabled(true, pluginID: MQTTBridge.pluginID)
+        await feed.setEnabled(false, pluginID: "missing")
+        await feed.setEnabled(false, pluginID: "old.one")
+        #expect(asked.calls.isEmpty)
+        // A refusal leaves the plugin as it was and says why.
+        asked.refuse = "update installed plugins: permission denied"
+        await feed.setEnabled(false, pluginID: MQTTBridge.pluginID)
+        #expect(feed.failures[MQTTBridge.pluginID] == "Couldn’t disable the plugin. Update installed plugins: permission denied.")
+        #expect(feed.plugin(MQTTBridge.pluginID)?.isDisabled == false && feed.switching.isEmpty)
+        asked.refuse = nil
+        // Disable: the answer is the list, so the state, the grants and the context change at once.
+        await feed.setEnabled(false, pluginID: MQTTBridge.pluginID)
+        #expect(asked.calls.count == 1 && asked.calls[0] == (MQTTBridge.pluginID, false))
+        let mqtt = feed.plugin(MQTTBridge.pluginID)
+        #expect(mqtt?.state.title == "Disabled" && mqtt?.grantCount == 3 && mqtt?.tools[0].grants.allSatisfy { !$0.active } == true)
+        #expect(feed.failures[MQTTBridge.pluginID] == nil && feed.switching.isEmpty && !feed.restartRequired)
+        #expect(PluginsContext(feed: feed).plugins.first?.isDisabled == true)
+        await feed.setEnabled(true, pluginID: MQTTBridge.pluginID)
+        #expect(asked.calls.count == 2 && asked.calls[1] == (MQTTBridge.pluginID, true))
+        #expect(feed.plugin(MQTTBridge.pluginID)?.state.title == "Running")
     }
 
     // MARK: Settings schema
@@ -324,13 +455,14 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
 
     @Test func aFixtureFeedChangesItsOwnList() async {
         let feed = PluginFixture.feed()
-        #expect(feed.restartRequired && feed.logs[MQTTBridge.pluginID]?.log?.isEmpty == false)
+        #expect(!feed.restartRequired && feed.logs[MQTTBridge.pluginID]?.log?.isEmpty == false)
         feed.openGrant(pluginID: MQTTBridge.pluginID, toolID: "adag.mqtt.broker_status")
         feed.draft?.project = "/Users/me/Developer/relay"
         feed.draft?.values.text["topics"] = "plant/#"
         await feed.saveGrant()
         let grant = feed.plugin(MQTTBridge.pluginID)?.tools[2].grants.first
-        #expect(feed.draft == nil && grant?.settings == ["topics": ["plant/#"]] && grant?.active == false)
+        // The fixture is a live service: the grant is in use at once and nothing asks for a restart.
+        #expect(feed.draft == nil && grant?.settings == ["topics": ["plant/#"]] && grant?.active == true && !feed.restartRequired)
         await feed.revoke(pluginID: MQTTBridge.pluginID, toolID: "adag.mqtt.broker_status", project: "/Users/me/Developer/relay")
         #expect(feed.plugin(MQTTBridge.pluginID)?.tools[2].grants.isEmpty == true)
         // Opening an existing grant edits it in place.
@@ -338,6 +470,19 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
         #expect(feed.draft?.isEdit == true && feed.draft?.values.text["topics"] == "plant/#")
         let context = PluginsContext(feed: feed, projects: PluginFixture.projects)
         #expect(context.draft?.id == feed.draft?.id && context.projects.map(\.name) == ["Relay", "Beacon"] && !context.isUnavailable)
+        // Disable keeps the grants and puts them out of use; a grant written meanwhile waits for
+        // Enable; Enable brings them all back.
+        await feed.setEnabled(false, pluginID: MQTTBridge.pluginID)
+        #expect(feed.plugin(MQTTBridge.pluginID)?.state.title == "Disabled" && feed.plugin(MQTTBridge.pluginID)?.grantCount == 3)
+        #expect(feed.plugin(MQTTBridge.pluginID)?.tools.flatMap(\.grants).contains(where: \.active) == false)
+        await feed.setEnabled(true, pluginID: MQTTBridge.pluginID)
+        #expect(feed.plugin(MQTTBridge.pluginID)?.state.title == "Enabled")
+        #expect(feed.plugin(MQTTBridge.pluginID)?.tools.flatMap(\.grants).allSatisfy(\.active) == true)
+        // A refused plugin can be put away, and is refused again when it comes back.
+        await feed.setEnabled(false, pluginID: "example.hello")
+        #expect(feed.tally.problems == 0 && feed.plugin("example.hello")?.state.title == "Disabled")
+        await feed.setEnabled(true, pluginID: "example.hello")
+        #expect(feed.tally.problems == 1 && feed.plugin("example.hello")?.state.title == "Refused")
     }
 
     @Test func theScenariosOpenOnTheirPlaces() {
