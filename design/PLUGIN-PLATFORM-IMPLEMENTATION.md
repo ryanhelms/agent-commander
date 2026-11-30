@@ -206,6 +206,8 @@ To return to a build that reads only schema 1:
 
 A release install stages into `plugins/.releases/`, which an older build ignores; delete it after returning. A plugin installed from a release keeps its `source`, `consent` and `previous` fields only in schema 2, so the restored schema 1 file does not list it.
 
+Update checks are saved in `plugins/.updates.json`, which an older build ignores; deleting it only forgets the last check.
+
 Other state: `tool-grants.json` keeps its format, and an older build skips a grant for a tool it does not have. The service's run state keeps its format. `app/plugin-contributions.json` is a new cache that an older build ignores.
 
 Plugin state sections live in `plugin-state/` in the data folder, outside `state.json`, and an older build ignores the folder. When a build carries an older version of a plugin than the one that last wrote a section, it keeps that section unread and never overwrites it. Before a newer version first writes a section, it keeps the older value as `<section file>.v<N>.bak`. To give a returned build the value it wrote, copy that backup over the section file. Deleting `plugin-state/` resets every plugin's sections.
