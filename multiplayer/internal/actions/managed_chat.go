@@ -20,7 +20,7 @@ func ValidateManagedChatAnchor(ctx context.Context, socket, workspace, anchor st
 		return err
 	}
 	defer client.CloseIdleConnections()
-	run, err := readWorkspaceAnchor(ctx, client, anchor)
+	run, err := readRunView(ctx, client, anchor, "?view=workspace-anchor&feature=managed-chat")
 	if err != nil {
 		return err
 	}
