@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -9,9 +10,9 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-function client(t, socket, channel) {
+function client(t, socket, channel, nodeArgs = []) {
   const script = fileURLToPath(new URL('./mcp.mjs', import.meta.url));
-  const process = spawn(globalThis.process.execPath, [script, ...(channel ? ['--channel'] : [])], {
+  const process = spawn(globalThis.process.execPath, [...nodeArgs, script, ...(channel ? ['--channel'] : [])], {
     env: { ...globalThis.process.env, AC_CHAT_SOCKET: socket },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
@@ -273,6 +274,63 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
   send(timeoutResponse, { messages: [] });
   assert.deepEqual(JSON.parse((await timeout).content[0].text).messages, []);
   assert.equal((await receiver.receive()).params.meta.message_id, 'late-reply');
+});
+
+test('an upload deadline returns a resume cursor before the client times out', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ac-chat-upload-deadline-'));
+  const socket = join(dir, 'mcp.sock');
+  const received = [];
+  const stalled = new Set();
+  const binding = randomUUID();
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    let data = { token: binding, handle: 'ryan', peer: 'nicc' };
+    if (req.url === '/chat/file-part') {
+      const { id, file } = JSON.parse(Buffer.concat(chunks).toString());
+      received.push({ id, index: file.index, sha256: file.sha256 });
+      const stopAt = id === 'slow-first' ? 0 : 1;
+      if (file.index === stopAt && !stalled.has(id)) {
+        stalled.add(id);
+        return;
+      }
+      data = { messageId: 'same-message-' + id };
+    }
+    res.end(JSON.stringify({ ok: true, data }));
+  });
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const shortenTimeout = 'const timeout = AbortSignal.timeout.bind(AbortSignal);' +
+    'AbortSignal.timeout = ms => timeout(ms === 35000 ? 400 : ms);';
+  const sender = client(t, socket, false, ['--import', 'data:text/javascript,' + encodeURIComponent(shortenTimeout)]);
+  await sender.call('tools/call', { name: 'ac_chat_setup', arguments: { as: 'ryan', allowFrom: 'nicc' } });
+  const text = 'x'.repeat(33 * 1024);
+  for (const [id, cursor] of [['slow-first', 0], ['slow-last', 1]]) {
+    const send = args => sender.call('tools/call', {
+      name: 'ac_chat_send', arguments: { to: 'nicc', id, text, ...args },
+    }).then(result => {
+      assert.equal(result.isError, undefined);
+      return JSON.parse(result.content[0].text);
+    });
+    const partial = await send({});
+    assert.equal(partial.complete, false);
+    assert.match(partial.interruption, /batch time limit/);
+    assert.equal(partial.nextPart, cursor);
+    assert.equal(partial.id, id);
+    if (cursor === 0) assert.equal(partial.messageId, undefined);
+    const finished = await send({ fromPart: cursor, sha256: partial.attachment.sha256 });
+    assert.equal(finished.complete, true);
+    assert.equal(finished.nextPart, 2);
+    assert.equal(finished.messageId, 'same-message-' + id);
+    const parts = received.filter(part => part.id === id);
+    assert.deepEqual(parts.map(part => part.index), cursor === 0 ? [0, 0, 1] : [0, 1, 1]);
+    assert.ok(parts.every(part => part.sha256 === partial.attachment.sha256));
+  }
 });
 
 test('large files and oversized text travel as assembled attachments', { timeout: 10000 }, async t => {

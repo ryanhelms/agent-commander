@@ -18,6 +18,7 @@ let activeChannel;
 
 // Large transfers go through the daemon's durable file assembly in 32 KiB raw parts.
 const partBytes = 32 * 1024;
+const uploadBatchTimeout = 35_000;
 const managedAttachmentBytes = 64 * 1024;
 // Avoid rehashing an unchanged file for each bounded upload batch.
 const sourceDigests = new Map();
@@ -177,13 +178,13 @@ async function withFileFallback(send, fallback, allowed) {
   }
 }
 
-function daemon(verb, body, token) {
+function daemon(verb, body, token, signal = controller.signal) {
   return new Promise((resolve, reject) => {
     const headers = { 'Content-Type': 'application/json' };
     if (server) headers['X-Commander-Server'] = server;
     if (token) headers.Authorization = 'Bearer ' + token;
     const req = request({
-      socketPath, path: '/chat/' + verb, method: 'POST', headers, signal: controller.signal,
+      socketPath, path: '/chat/' + verb, method: 'POST', headers, signal,
     }, res => {
       const chunks = [];
       let size = 0;
@@ -334,15 +335,15 @@ async function fileDigest(handle, stamp) {
   return digest;
 }
 
-async function submitFilePart(body, current) {
+async function submitFilePart(body, current, signal) {
   for (let attempt = 0; ; attempt++) {
     if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
     try {
-      return await daemon('file-part', body, current.token);
+      return await daemon('file-part', body, current.token, signal);
     } catch (error) {
       const transient = /relay HTTP (429|502|503|504):|AC Chat timed out/.test(error.message);
       if (!transient || attempt >= 4) throw error;
-      await delay(150 * 2 ** attempt + Math.random() * 75, undefined, { signal: controller.signal });
+      await delay(150 * 2 ** attempt + Math.random() * 75, undefined, { signal });
     }
   }
 }
@@ -356,13 +357,16 @@ async function sendParts(to, id, file, readPart, {
   if (fromPart >= count) throw new Error('AC Chat start part is beyond the file.');
   const end = Math.min(count, fromPart + partLimit);
   const current = binding;
+  const deadline = AbortSignal.timeout(uploadBatchTimeout);
+  const signal = AbortSignal.any([controller.signal, deadline]);
   let nextPart = fromPart;
   let result;
   let interruption;
   const submit = async index => {
+    signal.throwIfAborted();
     const data = (await readPart(index)).toString('base64');
     return submitFilePart({ to, id, ...(replyTo && { replyTo }), ...(attempt && { attempt }),
-      file: { ...file, index, data, ...(expectReply && { expectReply }) } }, current);
+      file: { ...file, index, data, ...(expectReply && { expectReply }) } }, current, signal);
   };
   while (nextPart < end) {
     // Submit the final part after all earlier submissions have succeeded.
@@ -381,9 +385,11 @@ async function sendParts(to, id, file, readPart, {
     // A later part in this window can reach the relay before a part that
     // failed. Replay from the first gap with the original stable IDs.
     result = outcomes.findLast(outcome => outcome.status === 'fulfilled')?.value ?? result;
-    if (!result) throw outcomes[failed].reason;
+    const failure = outcomes[failed].reason;
+    const timedOut = deadline.aborted && (failure === deadline.reason || failure.cause === deadline.reason);
+    if (!result && !timedOut) throw failure;
     nextPart += failed;
-    interruption = outcomes[failed].reason.message;
+    interruption = timedOut ? 'AC Chat upload paused at the batch time limit.' : failure.message;
     break;
   }
   return {
