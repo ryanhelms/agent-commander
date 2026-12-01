@@ -88,10 +88,10 @@ struct HarnessRow: View {
                     Text(harness.name).themeType(theme.type.name)
                         .foregroundStyle(.theme(harness.installed ? \.color.foreground : \.surface.softInk))
                         .lineLimit(1).truncationMode(.middle)
-                    if harness.isContributed { MultiplayerBadge(text: "Plugin", symbol: "puzzlepiece.extension") }
-                    if harness.managed { MultiplayerBadge(text: "Runs", symbol: "play.fill", tone: .focus) }
-                    if harness.cantRun { MultiplayerBadge(text: "Blocked", symbol: "exclamationmark.triangle.fill", tone: .attention) }
-                    if harness.installed, !harness.settings.enabled { MultiplayerBadge(text: "Off") }
+                    if harness.isContributed { ThemeBadge(text: "Plugin", symbol: "puzzlepiece.extension") }
+                    if harness.managed { ThemeBadge(text: "Runs", symbol: "play.fill", tone: .focus) }
+                    if harness.cantRun { ThemeBadge(text: "Blocked", symbol: "exclamationmark.triangle.fill", tone: .attention) }
+                    if harness.installed, !harness.settings.enabled { ThemeBadge(text: "Off") }
                 }
                 Text(harness.kindLine).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
             }
@@ -119,7 +119,7 @@ struct HarnessRow: View {
 struct HarnessList: View {
     let title: String
     let harnesses: [Harness]
-    let empty: (text: String, lamp: MultiplayerLamp.Kind)
+    let empty: (text: String, lamp: ThemeLamp.Kind)
     let shown: String?
     let show: (String) -> Void
     @Environment(\.theme) private var theme
@@ -283,7 +283,7 @@ struct HarnessDetail: View {
                         if !harness.models.isEmpty {
                             VStack(alignment: .leading, spacing: Space.xs) {
                                 ThemeHeading(text: "Default model")
-                                MultiplayerMenuField(label: "Default model for \(harness.name)", placeholder: "Harness default",
+                                ThemeMenuField(label: "Default model for \(harness.name)", placeholder: "Harness default",
                                                      options: [(value: "", title: "Harness default")] + harness.models.map { (value: $0, title: $0) },
                                                      selection: Binding(get: { harness.settings.defaultModel },
                                                                         set: { actions.setDefaultModel($0, harness.id) }))
@@ -322,7 +322,7 @@ struct HarnessDetail: View {
     }
 
     private func band(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 ThemeHeading(text: title).accessibilityAddTraits(.isHeader)
                 content()
@@ -331,7 +331,7 @@ struct HarnessDetail: View {
     }
 
     private func line(_ label: String, _ value: String, mono: Bool = false, time: Bool = false) -> some View {
-        MultiplayerSummaryLine(label: label, value: value, monospaced: mono, isTime: time)
+        ThemeSummaryLine(label: label, value: value, monospaced: mono, isTime: time)
             .textSelection(.enabled)
             .help(mono ? value : "")
     }

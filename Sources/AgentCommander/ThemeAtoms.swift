@@ -106,7 +106,7 @@ struct ThemeStatus: View {
         HStack(spacing: 6) {
             switch theme.style.statusMark {
             case .lamp:
-                MultiplayerLamp(kind: lamp)
+                ThemeLamp(kind: lamp)
             case .dot:
                 if differentiate && symbol != "circle.fill" {
                     Image(systemName: symbol).font(.system(size: theme.type.state.size - 1, weight: .semibold))
@@ -123,7 +123,7 @@ struct ThemeStatus: View {
         .accessibilityLabel(text)
     }
 
-    private var lamp: MultiplayerLamp.Kind {
+    private var lamp: ThemeLamp.Kind {
         switch tone {
         case .working: .on
         case .attention: .busy
@@ -163,7 +163,7 @@ struct ThemeSwitch: ViewModifier {
     func body(content: Content) -> some View {
         switch theme.style.switchShape {
         case .native: content.toggleStyle(.switch).tint(theme.surface.switchTint.color)
-        case .square: content.toggleStyle(MultiplayerSwitchStyle())
+        case .square: content.toggleStyle(ThemeSwitchStyle())
         }
     }
 }

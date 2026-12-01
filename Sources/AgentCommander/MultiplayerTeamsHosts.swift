@@ -21,8 +21,8 @@ private struct MultiplayerTeamsHostLine: View {
     let text: String
 
     var body: some View {
-        MultiplayerBand {
-            Text(text).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+        ThemeBand{
+            Text(text).font(ThemeRole.sub).foregroundStyle(.inkSecondary)
         }
     }
 }
@@ -179,7 +179,7 @@ struct MultiplayerCardHost: View {
                                     onCancelRelease: { confirmingRelease = false },
                                     onConfirmRelease: { move(found, to: .open) })
             } else if cards.value == nil {
-                MultiplayerBand {
+                ThemeBand{
                     MultiplayerLoadNote(loading: "Reading the card…", failure: cards.failure,
                                         onRetry: { Task { await load(showingProgress: true) } })
                 }

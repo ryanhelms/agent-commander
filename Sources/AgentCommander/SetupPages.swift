@@ -394,7 +394,7 @@ struct HostListRow: View {
                 HStack(spacing: Space.s) {
                     Text(name).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
                         .lineLimit(1).truncationMode(.middle)
-                    if let badge { MultiplayerBadge(text: badge, symbol: "checkmark", tone: .working) }
+                    if let badge { ThemeBadge(text: badge, symbol: "checkmark", tone: .working) }
                 }
                 Text(kind).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                     .lineLimit(1)

@@ -353,14 +353,14 @@ struct MultiplayerOpenInWindowRow: View {
                 HStack(spacing: Space.s) {
                     Image(systemName: "macwindow")
                         .font(.system(size: 12))
-                        .foregroundStyle(MultiplayerTheme.focus)
+                        .foregroundStyle(ThemeRole.focus)
                         .frame(width: 20)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Open in Agent Commander")
-                            .font(MultiplayerTheme.name)
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(ThemeRole.name)
+                            .foregroundStyle(ThemeRole.foreground)
                         Text(link.crumb)
-                            .font(MultiplayerTheme.fingerprint)
+                            .font(ThemeRole.fingerprint)
                             .foregroundStyle(.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -372,9 +372,9 @@ struct MultiplayerOpenInWindowRow: View {
             .accessibilityLabel(link.label)
             .accessibilityHint(link.hint)
             .help("\(link.label): \(link.crumb)")
-            Rectangle().fill(MultiplayerTheme.hair).frame(height: theme.line.hairline)
+            Rectangle().fill(ThemeRole.hair).frame(height: theme.line.hairline)
         }
-        .background(MultiplayerTheme.footerFill)
+        .background(ThemeRole.footerFill)
     }
 }
 
@@ -393,10 +393,10 @@ struct MultiplayerWindowLinkRow: View {
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(shortcut.title)
-                        .font(MultiplayerTheme.name)
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .font(ThemeRole.name)
+                        .foregroundStyle(ThemeRole.foreground)
                     Text(shortcut.link.path)
-                        .font(MultiplayerTheme.fingerprint)
+                        .font(ThemeRole.fingerprint)
                         .foregroundStyle(.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -404,8 +404,8 @@ struct MultiplayerWindowLinkRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let figure = shortcut.figure {
                     Text(figure)
-                        .font(MultiplayerTheme.heading.monospacedDigit())
-                        .foregroundStyle(shortcut.isHot ? MultiplayerTheme.attention : MultiplayerTheme.foreground)
+                        .font(ThemeRole.heading.monospacedDigit())
+                        .foregroundStyle(shortcut.isHot ? ThemeRole.attention : ThemeRole.foreground)
                         .multiplayerTicking(shortcut.count)
                 }
             }
@@ -466,7 +466,7 @@ private struct MultiplayerOpenInWindowStyle: ButtonStyle {
                 label
                 Image(systemName: "arrow.up.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(hovering || isPressed ? AnyShapeStyle(MultiplayerTheme.focus) : AnyShapeStyle(.inkSecondary))
+                    .foregroundStyle(hovering || isPressed ? AnyShapeStyle(ThemeRole.focus) : AnyShapeStyle(.inkSecondary))
                     .offset(x: lean, y: -lean)
                     .opacity(isPressed && !reduceMotion ? 0 : 1)
                     .accessibilityHidden(true)

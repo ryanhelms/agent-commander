@@ -168,7 +168,7 @@ struct Plugin: Identifiable, Equatable, Sendable {
 
     /// The state as the row and the inspector say it. Disabled comes first, as the service puts
     /// it; then a refusal. A service that sends no `state` keeps the words of its own time.
-    var state: (title: String, tone: Tone, lamp: MultiplayerLamp.Kind, symbol: String) {
+    var state: (title: String, tone: Tone, lamp: ThemeLamp.Kind, symbol: String) {
         if isDisabled { return ("Disabled", .neutral, .off, "pause.circle.fill") }
         if hasProblem { return ("Refused", .failure, .error, "exclamationmark.octagon.fill") }
         guard let lifecycle else {
@@ -459,7 +459,7 @@ enum PluginPlace {
     }
 
     /// What an empty place says.
-    static func emptyNote(_ place: String) -> (text: String, lamp: MultiplayerLamp.Kind) {
+    static func emptyNote(_ place: String) -> (text: String, lamp: ThemeLamp.Kind) {
         switch place {
         case problems: ("Every installed plugin passed its check.", .on)
         default: ("No plugin is installed yet. Install one with agentctl plugin install <directory>.", .off)

@@ -126,7 +126,7 @@ enum MultiplayerHostListingState: Equatable, Sendable {
         }
     }
 
-    var lamp: MultiplayerLamp.Kind {
+    var lamp: ThemeLamp.Kind {
         switch self {
         case .off, .waitsForRelay: .off
         case .checking: .waiting
@@ -277,7 +277,7 @@ struct MultiplayerHostSummary: Equatable, Sendable {
         }
     }
 
-    var lamp: MultiplayerLamp.Kind {
+    var lamp: ThemeLamp.Kind {
         switch phase {
         case .running: .on
         case .starting, .stopping, .checking: .waiting
@@ -691,15 +691,15 @@ struct MultiplayerHostingPage: View {
 
     var body: some View {
         if let failure = host.failure {
-            MultiplayerBand {
+            ThemeBand{
                 MultiplayerBanner(kind: .failure, message: failure, onDismiss: onDismissFailure)
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 Text("Run a relay on this Mac")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .foregroundStyle(ThemeRole.foreground)
                     .accessibilityAddTraits(.isHeader)
                 Text("One relay process runs under launchd with its own bundled PostgreSQL and embedded NATS. Nothing else to install, and no Docker. It keeps running after you quit Commander or log in again.")
                     .font(.system(size: 12))
@@ -707,14 +707,14 @@ struct MultiplayerHostingPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerStateLabel(lamp: host.lamp, text: host.title, tone: host.tone, pulses: host.phase == .running)
                 status
             }
         }
         if host.phase == .running || host.phase == .starting {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     step(1, savedServer == nil
                          ? "Add this relay here with Add server. It made its own certificate, so check the fingerprint above matches before you save."
@@ -747,17 +747,17 @@ struct MultiplayerHostingPage: View {
     /// client start from what this Mac suggests.
     @ViewBuilder private var setupForm: some View {
         line("Enter your email and press Start hosting. You become the relay’s first admin, and friends sign in with Google.")
-        MultiplayerField(label: "Your email", hint: "Only you can change who joins until you add other admins.",
+        ThemeLabeledField(label: "Your email", hint: "Only you can change who joins until you add other admins.",
                          problem: setup.adminProblem) {
-            MultiplayerTextField(label: "Your email", placeholder: "you@example.com", text: $setup.admin)
+            ThemeTextField(label: "Your email", placeholder: "you@example.com", text: $setup.admin)
         }
-        MultiplayerField(label: "Relay name", hint: "Friends see this name when they add the server.") {
-            MultiplayerTextField(label: "Relay name", placeholder: host.suggestion?.name ?? "My relay", text: $setup.name)
+        ThemeLabeledField(label: "Relay name", hint: "Friends see this name when they add the server.") {
+            ThemeTextField(label: "Relay name", placeholder: host.suggestion?.name ?? "My relay", text: $setup.name)
         }
         if host.needsClientID {
-            MultiplayerField(label: "Google sign-in client ID",
+            ThemeLabeledField(label: "Google sign-in client ID",
                              hint: "This Mac has no Google Desktop client yet. Paste the client ID your relay admin gave you.") {
-                MultiplayerTextField(label: "Google sign-in client ID", placeholder: "….apps.googleusercontent.com",
+                ThemeTextField(label: "Google sign-in client ID", placeholder: "….apps.googleusercontent.com",
                                      text: $setup.clientID, monospaced: true)
             }
         }
@@ -770,8 +770,8 @@ struct MultiplayerHostingPage: View {
         if !host.url.isEmpty {
             field("Address") {
                 Text(host.url)
-                    .font(MultiplayerTheme.mono)
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .font(ThemeRole.mono)
+                    .foregroundStyle(ThemeRole.foreground)
                     .textSelection(.enabled)
                     .accessibilityLabel("Address \(host.url)")
             }
@@ -786,7 +786,7 @@ struct MultiplayerHostingPage: View {
     private func field<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(MultiplayerTheme.label)
+                .font(ThemeRole.label)
                 .foregroundStyle(.inkSecondary)
                 .accessibilityHidden(true)
             value()
@@ -795,7 +795,7 @@ struct MultiplayerHostingPage: View {
 
     private func line(_ text: String) -> some View {
         Text(text)
-            .font(MultiplayerTheme.sub)
+            .font(ThemeRole.sub)
             .foregroundStyle(.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -805,7 +805,7 @@ struct MultiplayerHostingPage: View {
             MultiplayerStepMark(number: number, passed: passed)
             Text(text)
                 .font(.system(size: 12))
-                .foregroundStyle(MultiplayerTheme.foreground)
+                .foregroundStyle(ThemeRole.foreground)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -834,17 +834,17 @@ struct MultiplayerHostListingBand: View {
 
     var body: some View {
         let state = host.listingState
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: Space.s) {
                     Text("List publicly")
-                        .font(MultiplayerTheme.name)
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .font(ThemeRole.name)
+                        .foregroundStyle(ThemeRole.foreground)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityHidden(true)
                     if isChanging { MultiplayerSpinner() }
                     Toggle("List publicly", isOn: Binding(get: { isOn }, set: onSet))
-                        .toggleStyle(MultiplayerSwitchStyle())
+                        .toggleStyle(ThemeSwitchStyle())
                         .disabled(isChanging)
                         .accessibilityHint("Adds this relay to the public directory, or takes it off")
                 }
@@ -852,10 +852,10 @@ struct MultiplayerHostListingBand: View {
                 line("Lists this relay’s name, address, fingerprint and how it admits people at \(host.directoryName), so people off your network can find it. The directory never sees accounts or members.")
                 if isOn {
                     if showsField {
-                        MultiplayerField(label: "Public address",
+                        ThemeLabeledField(label: "Public address",
                                          hint: "The https address people outside your network reach this relay at.",
                                          problem: draft.addressProblem) {
-                            MultiplayerTextField(label: "Public address", placeholder: "https://relay.example.org", text: $draft.address,
+                            ThemeTextField(label: "Public address", placeholder: "https://relay.example.org", text: $draft.address,
                                                  monospaced: true)
                                 .disabled(isChanging)
                                 .onSubmit { if canList { onList() } }
@@ -890,8 +890,8 @@ struct MultiplayerHostListingBand: View {
                 }
                 if let failure {
                     Text(failure)
-                        .font(MultiplayerTheme.sub)
-                        .foregroundStyle(MultiplayerTheme.failure)
+                        .font(ThemeRole.sub)
+                        .foregroundStyle(ThemeRole.failure)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
@@ -902,12 +902,12 @@ struct MultiplayerHostListingBand: View {
     private func value(_ label: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(MultiplayerTheme.label)
+                .font(ThemeRole.label)
                 .foregroundStyle(.inkSecondary)
                 .accessibilityHidden(true)
             Text(text.multiplayerDisplay)
-                .font(MultiplayerTheme.mono)
-                .foregroundStyle(MultiplayerTheme.foreground)
+                .font(ThemeRole.mono)
+                .foregroundStyle(ThemeRole.foreground)
                 .textSelection(.enabled)
                 .accessibilityLabel("\(label) \(text)")
         }
@@ -915,7 +915,7 @@ struct MultiplayerHostListingBand: View {
 
     private func line(_ text: String) -> some View {
         Text(text)
-            .font(MultiplayerTheme.sub)
+            .font(ThemeRole.sub)
             .foregroundStyle(.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }

@@ -3,7 +3,7 @@ import SwiftUI
 
 // ATOMIC LEVEL: Atoms and molecules for the network panel.
 // They reuse the cockpit's atoms (IconTile, Hairline, SymbolButton, FieldBox), native controls and
-// the tray's token layer (MultiplayerTheme), so a server's page reads as part of the tray. Each takes values and emits a targeted action; none reads the
+// the tray's token layer (ThemeRole), so a server's page reads as part of the tray. Each takes values and emits a targeted action; none reads the
 // model or calls the helper. Helper-supplied text is drawn through `multiplayerDisplay`.
 
 enum MultiplayerLayout {
@@ -13,7 +13,6 @@ enum MultiplayerLayout {
     static let sectionGap: CGFloat = 18
     /// tokens.json layout.minimumHandoffButtonHeight.
     static let controlHeight: CGFloat = 28
-    static let fieldHeight: CGFloat = 30
     static let rowIcon: CGFloat = 28
 
     /// The scrolling body stays on the main display with room for the menu bar, header and footer.
@@ -27,59 +26,10 @@ enum MultiplayerLayout {
     }
 }
 
-// MARK: - Atoms
-
-/// Native single-line text field in the cockpit's field box.
-struct MultiplayerTextField: View {
-    let label: String
-    let placeholder: String
-    @Binding var text: String
-    var monospaced = false
-    var isFocused = false
-
-    @Environment(\.theme) private var theme
-    var body: some View {
-        TextField(placeholder, text: $text)
-            .textFieldStyle(.plain)
-            .font(monospaced ? .system(size: 13, design: .monospaced) : MultiplayerTheme.name.font(in: theme))
-            .foregroundStyle(MultiplayerTheme.foreground)
-            .autocorrectionDisabled()
-            .multiplayerFieldBox(focused: isFocused)
-            .accessibilityLabel(label)
-    }
-}
+// The text field (`ThemeTextField`), the labelled field (`ThemeLabeledField`) and the summary
+// line (`ThemeSummaryLine`) are in ThemeVocabulary.swift.
 
 // MARK: - Molecules
-
-/// A labeled control with its hint, or its validation problem in place of the hint.
-struct MultiplayerField<Control: View>: View {
-    let label: String
-    var hint: String? = nil
-    var problem: String? = nil
-    @ViewBuilder var control: Control
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label)
-                .font(MultiplayerTheme.sub)
-                .foregroundStyle(.inkSecondary)
-                .accessibilityHidden(true)
-            control
-            if let problem {
-                Label(problem, systemImage: "exclamationmark.circle")
-                    .font(MultiplayerTheme.sub)
-                    .foregroundStyle(MultiplayerTheme.failure)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let hint {
-                Text(hint)
-                    .font(MultiplayerTheme.sub)
-                    .foregroundStyle(.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
 
 /// An identity with its mark, a caption and one trailing action. Shared by every list in the panel.
 struct MultiplayerRow<Trailing: View>: View {
@@ -96,13 +46,13 @@ struct MultiplayerRow<Trailing: View>: View {
             MultiplayerMark(symbol: symbol, tone: tone)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title.multiplayerDisplay)
-                    .font(monospacedTitle ? .system(size: 12.5, weight: .medium, design: .monospaced) : MultiplayerTheme.name.font(in: theme))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .font(monospacedTitle ? .system(size: 12.5, weight: .medium, design: .monospaced) : ThemeRole.name.font(in: theme))
+                    .foregroundStyle(ThemeRole.foreground)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if let caption {
                     Text(caption)
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                         .lineLimit(2)
                 }
@@ -139,7 +89,7 @@ struct MultiplayerRows<Item: Identifiable, Row: View>: View {
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+                    if index > 0 { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                     row(item)
                 }
             }
@@ -164,7 +114,7 @@ struct MultiplayerSection<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerBandHeading(title: title, count: count.flatMap { $0 > 0 ? "\($0)" : nil }) {
                     if let action {
@@ -197,7 +147,7 @@ struct MultiplayerBanner: View {
             icon.frame(width: 16, height: 16)
             Text(message)
                 .font(.system(size: 12))
-                .foregroundStyle(MultiplayerTheme.foreground)
+                .foregroundStyle(ThemeRole.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
@@ -227,11 +177,11 @@ struct MultiplayerBanner: View {
         case .progress:
             MultiplayerSpinner()
         case .success:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(MultiplayerTheme.working).accessibilityHidden(true)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(ThemeRole.working).accessibilityHidden(true)
         case .attention:
-            Image(systemName: "hourglass").foregroundStyle(MultiplayerTheme.attention).accessibilityHidden(true)
+            Image(systemName: "hourglass").foregroundStyle(ThemeRole.attention).accessibilityHidden(true)
         case .failure:
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MultiplayerTheme.failure).accessibilityHidden(true)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(ThemeRole.failure).accessibilityHidden(true)
         }
     }
 
@@ -251,7 +201,7 @@ struct MultiplayerBanner: View {
         case .progress: Palette.chrome
         case .success: Palette.workingFill
         case .attention: Palette.attentionFill
-        case .failure: MultiplayerTheme.failure.opacity(0.10)
+        case .failure: ThemeRole.failure.opacity(0.10)
         }
     }
 
@@ -260,7 +210,7 @@ struct MultiplayerBanner: View {
         case .progress: Palette.hairline
         case .success: Palette.workingEdge
         case .attention: Palette.attentionSoftEdge
-        case .failure: MultiplayerTheme.failure.opacity(0.45)
+        case .failure: ThemeRole.failure.opacity(0.45)
         }
     }
 }
@@ -276,12 +226,12 @@ struct MultiplayerCapabilityNote: View {
         HStack(alignment: .top, spacing: Space.s) {
             Image(systemName: MultiplayerCapability.symbol(capability))
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(MultiplayerTheme.attention)
+                .foregroundStyle(ThemeRole.attention)
                 .frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
                 Text(MultiplayerCapability.title(capability))
-                    .font(MultiplayerTheme.heading)
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .font(ThemeRole.heading)
+                    .foregroundStyle(ThemeRole.foreground)
                 Text(MultiplayerCapability.explanation(capability, resource: resourceName.multiplayerDisplay))
                     .font(.system(size: 12))
                     .foregroundStyle(.inkSecondary)
@@ -296,33 +246,6 @@ struct MultiplayerCapabilityNote: View {
     }
 }
 
-/// A labeled value in a confirmation summary.
-struct MultiplayerSummaryLine: View {
-    let label: String
-    let value: String
-    var monospaced = false
-    /// The value is a time: drawn in the `fingerprint` face, as every time is.
-    var isTime = false
-
-    @Environment(\.theme) private var theme
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.m) {
-            Text(label)
-                .font(MultiplayerTheme.sub)
-                .foregroundStyle(.inkSecondary)
-                .frame(width: 72, alignment: .leading)
-            Text(value.multiplayerDisplay)
-                .font(isTime ? MultiplayerTheme.fingerprint.monospacedDigit().font(in: theme)
-                      : monospaced ? .system(size: 13, weight: .medium, design: .monospaced) : MultiplayerTheme.name.font(in: theme))
-                .foregroundStyle(MultiplayerTheme.foreground)
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// One hand-off milestone in a summary: the summary line's label column, then a lamp and the
 /// time it was reached, or a lamp and the word for why there is no time.
 struct MultiplayerMilestoneLine: View {
@@ -333,18 +256,18 @@ struct MultiplayerMilestoneLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.m) {
             Text(milestone.stage.title)
-                .font(MultiplayerTheme.sub)
+                .font(ThemeRole.sub)
                 .foregroundStyle(.inkSecondary)
                 .frame(width: 72, alignment: .leading)
             HStack(alignment: .center, spacing: 5) {
-                MultiplayerLamp(kind: milestone.lamp)
+                ThemeLamp(kind: milestone.lamp)
                 if case .reached(let at) = milestone.outcome {
                     Text(MultiplayerActivityRow.time(at, now: now))
-                        .font(MultiplayerTheme.fingerprint.monospacedDigit().font(in: theme))
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .font(ThemeRole.fingerprint.monospacedDigit().font(in: theme))
+                        .foregroundStyle(ThemeRole.foreground)
                 } else {
                     Text(milestone.word)
-                        .font(MultiplayerTheme.state)
+                        .font(ThemeRole.state)
                         .foregroundStyle(milestone.tone == .neutral ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(milestone.tone.color))
                 }
             }

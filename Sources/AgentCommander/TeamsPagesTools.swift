@@ -41,11 +41,11 @@ struct TeamsGroupsPage: View {
                             ShellCellText(title: row.group.name.multiplayerDisplay,
                                           detail: row.isOwner ? "You decide who is in it" : "Owned by \(row.group.owner.multiplayerDisplay)")
                                 .shellCell(Self.name)
-                            MultiplayerBadge(text: row.isOwner ? "Owner" : "Member", tone: row.isOwner ? .focus : .neutral)
+                            ThemeBadge(text: row.isOwner ? "Owner" : "Member", tone: row.isOwner ? .focus : .neutral)
                                 .shellCell(Self.role)
                             HStack(spacing: Space.xs) {
                                 ForEach(row.group.members.prefix(4), id: \.self) { member in
-                                    MultiplayerAvatar(image: nil, name: member.multiplayerDisplay, size: 20)
+                                    ThemeAvatar(image: nil, name: member.multiplayerDisplay, size: 20)
                                 }
                                 ShellCellFigure(text: "\(row.group.members.count)")
                             }
@@ -68,17 +68,17 @@ struct TeamsGroupsPage: View {
             NetworkInspector(title: "New group", serverID: server, serverName: state.serverName(server),
                              note: "You own it and add friends to it.", close: { pages.send(.closeComposer) }) {
                 TeamsFormBand(refusal: state.refusal) {
-                    MultiplayerBand {
+                    ThemeBand{
                         VStack(alignment: .leading, spacing: Space.m) {
                             if state.servers.count > 1 {
-                                MultiplayerField(label: "Server") {
-                                    MultiplayerMenuField(label: "Server", placeholder: "Choose a server",
+                                ThemeLabeledField(label: "Server") {
+                                    ThemeMenuField(label: "Server", placeholder: "Choose a server",
                                                          options: state.servers.map { ($0.id, $0.name) },
                                                          selection: Binding(get: { server }, set: { pages.send(.newGroup(server: $0)) }))
                                 }
                             }
-                            MultiplayerField(label: "Name", hint: "Members see this name.") {
-                                MultiplayerTextField(label: "Group name", placeholder: "Relay crew", text: pages.drafts.groupName)
+                            ThemeLabeledField(label: "Name", hint: "Members see this name.") {
+                                ThemeTextField(label: "Group name", placeholder: "Relay crew", text: pages.drafts.groupName)
                                     .onSubmit { pages.send(.createGroup) }
                             }
                         }
@@ -98,7 +98,7 @@ struct TeamsGroupsPage: View {
                              close: { pages.send(.openGroup(nil)) }) {
                 if pages.selection.confirming == .deleteGroup(key) {
                     // The window's own second press: the tray's reads "Its 1 member lose".
-                    MultiplayerBand {
+                    ThemeBand{
                         MultiplayerInlineConfirm(message: Self.deleteQuestion(found.group),
                                                  keepTitle: "Keep group", confirmTitle: "Delete group", isBusy: busy,
                                                  onCancel: { pages.send(.cancelConfirmation) }, onConfirm: { pages.send(.confirm) })
@@ -259,24 +259,24 @@ struct TeamsHostsPage: View {
         } else if let key = pages.selection.host, let found = state.host(key) {
             NetworkInspector(title: found.host.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
                              note: MultiplayerPlural.count(found.host.grants, "grant"), close: { pages.send(.openHost(nil)) }) {
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: 2) {
                         MultiplayerBandHeading(title: "Enrolled commands", count: "\(found.host.commands.count)") { EmptyView() }
                         ForEach(Array(found.host.commands.enumerated()), id: \.element.id) { index, command in
                             if index > 0 { ThemeRule() }
                             HStack(spacing: Space.s) {
-                                Text(command.name.multiplayerDisplay).font(MultiplayerTheme.data).foregroundStyle(MultiplayerTheme.foreground)
+                                Text(command.name.multiplayerDisplay).font(ThemeRole.data).foregroundStyle(ThemeRole.foreground)
                                     .lineLimit(1).textSelection(.enabled)
                                 Spacer(minLength: Space.s)
-                                if !command.environment.isEmpty { MultiplayerBadge(text: command.environment.multiplayerDisplay) }
-                                MultiplayerBadge(text: command.allowArgs ? "Takes arguments" : "Fixed arguments",
+                                if !command.environment.isEmpty { ThemeBadge(text: command.environment.multiplayerDisplay) }
+                                ThemeBadge(text: command.allowArgs ? "Takes arguments" : "Fixed arguments",
                                                  tone: command.allowArgs ? .attention : .neutral)
                             }
                             .frame(minHeight: 30)
                             .accessibilityElement(children: .combine)
                         }
                         Text("Each is a fixed argument array with a working directory. A friend with a grant chooses one by name.")
-                            .font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
+                            .font(ThemeRole.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
                             .padding(.top, Space.s)
                     }
                 }
@@ -385,7 +385,7 @@ struct TeamsKnowledgePage: View {
                              state: running ? (.waiting, "Installing", .neutral) : result.map { $0.isDone ? (.on, "Done", .working) : (.error, "Not installed", .failure) },
                              note: result?.rowText, close: { pages.send(.openKnowledge(nil)) }) {
                 if let installing {
-                    MultiplayerBand {
+                    ThemeBand{
                         TeamsConfirmWell(question: installing.question, target: installing.shownDestination,
                                          consequence: installing.consequence, keepTitle: installing.keepTitle,
                                          confirmTitle: installing.confirmTitle,
@@ -501,7 +501,7 @@ struct TeamsDirectoryPage: View {
                             HStack(spacing: Space.s) {
                                 ForEach(result.handles, id: \.self) { handle in
                                     HStack(spacing: Space.xs + 2) {
-                                        MultiplayerAvatar(image: nil, name: handle.multiplayerDisplay, size: 20)
+                                        ThemeAvatar(image: nil, name: handle.multiplayerDisplay, size: 20)
                                         ShellCellFigure(text: handle.multiplayerDisplay)
                                     }
                                     .accessibilityElement(children: .ignore)
@@ -585,26 +585,26 @@ struct TeamsPolicyForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.m) {
                     MultiplayerBandHeading(title: "Knowledge") { EmptyView() }
                     MultiplayerChoice(label: "Shared by default with", options: MultiplayerKnowledgeScope.allCases, title: \.title,
                                       selection: $draft.knowledgeDefault)
-                    MultiplayerField(label: "Widest scope allowed", hint: "Nobody can share knowledge more widely than this.",
+                    ThemeLabeledField(label: "Widest scope allowed", hint: "Nobody can share knowledge more widely than this.",
                                      problem: draft.scopeProblem) {
                         MultiplayerSegments(label: "Widest scope allowed", options: MultiplayerKnowledgeScope.allCases, title: \.title,
                                             selection: $draft.knowledgeWidest)
                     }
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.m) {
                     MultiplayerBandHeading(title: "Reputation and directory") { EmptyView() }
                     MultiplayerChoice(label: "Reputation is visible to", options: MultiplayerReputationVisibility.allCases, title: \.title,
                                       selection: $draft.reputationVisibility, note: draft.reputationVisibility.explanation)
                     MultiplayerSettingRow(label: "Directory search") {
                         HStack(spacing: Space.s) {
-                            Toggle("Directory search", isOn: $draft.directory).toggleStyle(MultiplayerSwitchStyle())
+                            Toggle("Directory search", isOn: $draft.directory).toggleStyle(ThemeSwitchStyle())
                             MultiplayerStateLabel(lamp: draft.directory ? .on : .off, text: draft.directory ? "On" : "Off",
                                                   tone: draft.directory ? .working : .neutral)
                                 .accessibilityHidden(true)
@@ -612,14 +612,14 @@ struct TeamsPolicyForm: View {
                     }
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     MultiplayerBandHeading(title: "Limits") { EmptyView() }
                     number("Longest grant", unit: "days", text: $draft.maxGrantDays, field: .grantDays, problem: draft.grantDaysProblem)
                     number("Largest token budget", unit: "tokens", text: $draft.maxBudgetTokens, field: .budget, problem: draft.budgetProblem)
                     number("Keep records for", unit: "days", text: $draft.retentionDays, field: .retention, problem: draft.retentionProblem)
                     Text("0 means no limit for grants and budgets. With a budget limit, every grant must set a budget.")
-                        .font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
+                        .font(ThemeRole.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -630,15 +630,15 @@ struct TeamsPolicyForm: View {
         VStack(alignment: .leading, spacing: 3) {
             MultiplayerSettingRow(label: label) {
                 HStack(spacing: Space.s) {
-                    MultiplayerTextField(label: label, placeholder: "0", text: text, monospaced: true, isFocused: focus == field)
+                    ThemeTextField(label: label, placeholder: "0", text: text, monospaced: true, isFocused: focus == field)
                         .focused($focus, equals: field)
                         .frame(width: 120)
-                    Text(unit).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).accessibilityHidden(true)
+                    Text(unit).font(ThemeRole.sub).foregroundStyle(.inkSecondary).accessibilityHidden(true)
                 }
             }
             if let problem {
-                Label(problem, systemImage: "exclamationmark.circle").font(MultiplayerTheme.sub)
-                    .foregroundStyle(MultiplayerTheme.failure).fixedSize(horizontal: false, vertical: true)
+                Label(problem, systemImage: "exclamationmark.circle").font(ThemeRole.sub)
+                    .foregroundStyle(ThemeRole.failure).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -722,14 +722,14 @@ struct TeamsAdminPage: View {
         return NetworkInspector(title: "Members and devices", serverID: server.id, serverName: server.name,
                                 note: "Each of these asks first and names who or what it cuts off.") {
             if let requests = server.requests { requestsBand(requests, server: server) }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
                     MultiplayerBandHeading(title: "Members", count: "\(members.count)") { EmptyView() }
                     if let problem = server.adminProblem {
-                        Text(problem).font(MultiplayerTheme.sub).foregroundStyle(MultiplayerTheme.failure)
+                        Text(problem).font(ThemeRole.sub).foregroundStyle(ThemeRole.failure)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if members.isEmpty {
-                        Text("No member is listed.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                        Text("No member is listed.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     }
                     ForEach(Array(members.enumerated()), id: \.element.id) { index, row in
                         if index > 0 { ThemeRule() }
@@ -737,11 +737,11 @@ struct TeamsAdminPage: View {
                     }
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
                     MultiplayerBandHeading(title: "Devices", count: "\(server.devices.count)") { EmptyView() }
                     if server.devices.isEmpty {
-                        Text("No device is signed in.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                        Text("No device is signed in.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     }
                     ForEach(Array(server.devices.enumerated()), id: \.element.id) { index, device in
                         if index > 0 { ThemeRule() }
@@ -755,24 +755,24 @@ struct TeamsAdminPage: View {
     /// People this relay turned away at sign-in who asked to be let in. Each is answered where it
     /// is listed; an approval admits the person the next time they sign in.
     private func requestsBand(_ requests: [MultiplayerMembershipRequest], server: TeamsPagesContent.Server) -> some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerBandHeading(title: "Membership requests", count: "\(requests.count)") { EmptyView() }
                 if requests.isEmpty {
-                    Text("No one is waiting to join.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                    Text("No one is waiting to join.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                 }
                 ForEach(Array(requests.enumerated()), id: \.element.id) { index, request in
                     if index > 0 { ThemeRule() }
                     let key = TeamsKey.make(request.id, on: server.id)
                     let result = pages.result("request", key)
-                    MultiplayerNeedRow(color: MultiplayerTheme.swatch(for: server.id), title: request.shownEmail,
+                    MultiplayerNeedRow(color: ThemeRole.swatch(for: server.id), title: request.shownEmail,
                                        detail: Self.detail(request, now: pages.content.now),
                                        declineTitle: "Deny", onDecline: { pages.send(.decideRequest(request.id, server: server.id, approve: false)) },
                                        actionTitle: "Approve", isBusy: pages.isRunning("request", key) || pages.content.isBusy,
                                        action: { pages.send(.decideRequest(request.id, server: server.id, approve: true)) })
                         .accessibilityIdentifier("teams-request-\(request.id)")
                     if let text = result?.rowText, result?.isDone == false {
-                        Text(text).font(MultiplayerTheme.sub).foregroundStyle(MultiplayerTheme.failure)
+                        Text(text).font(ThemeRole.sub).foregroundStyle(ThemeRole.failure)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.leading, 28)
                     }
@@ -785,17 +785,17 @@ struct TeamsAdminPage: View {
         let member = row.member, name = member.canModerate ? member.handle.multiplayerDisplay : "No handle yet"
         let confirming = pages.selection.confirming == .suspend(handle: member.handle, server: server.id)
         HStack(spacing: Space.s) {
-            MultiplayerAvatar(image: nil, name: name, size: 24)
+            ThemeAvatar(image: nil, name: name, size: 24)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Space.xs + 2) {
-                    Text(name).font(MultiplayerTheme.name).foregroundStyle(MultiplayerTheme.foreground).lineLimit(1)
-                    if row.isYou { MultiplayerBadge(text: "You") }
-                    if member.isAdmin { MultiplayerBadge(text: "Admin", tone: .focus) }
+                    Text(name).font(ThemeRole.name).foregroundStyle(ThemeRole.foreground).lineLimit(1)
+                    if row.isYou { ThemeBadge(text: "You") }
+                    if member.isAdmin { ThemeBadge(text: "Admin", tone: .focus) }
                 }
                 MultiplayerStateLabel(lamp: member.isSuspended ? .error : .on, text: member.isSuspended ? "Suspended" : "Active",
                                       tone: member.isSuspended ? .failure : .working)
                 if let text = row.result?.rowText, row.result?.isDone == false {
-                    Text(text).font(MultiplayerTheme.sub).foregroundStyle(MultiplayerTheme.failure)
+                    Text(text).font(ThemeRole.sub).foregroundStyle(ThemeRole.failure)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -807,7 +807,7 @@ struct TeamsAdminPage: View {
                 MultiplayerSpinner().accessibilityLabel("In progress")
             } else if !member.canModerate {
                 // Suspending names a member by handle, and this one hasn't chosen one.
-                Text("Can’t be suspended yet").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                Text("Can’t be suspended yet").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
             } else if member.isSuspended {
                 Button("Unsuspend") { pages.send(.unsuspend(member.handle, server: server.id)) }
                     .buttonStyle(MultiplayerTrayButtonStyle())
@@ -835,9 +835,9 @@ struct TeamsAdminPage: View {
         HStack(spacing: Space.s) {
             MultiplayerMark(symbol: "laptopcomputer", size: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(MultiplayerTheme.name).foregroundStyle(MultiplayerTheme.foreground).lineLimit(1)
+                Text(name).font(ThemeRole.name).foregroundStyle(ThemeRole.foreground).lineLimit(1)
                 Text(Self.detail(device, now: pages.content.now))
-                    .font(MultiplayerTheme.fingerprint).foregroundStyle(.inkSecondary).lineLimit(1).truncationMode(.middle)
+                    .font(ThemeRole.fingerprint).foregroundStyle(.inkSecondary).lineLimit(1).truncationMode(.middle)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: Space.s)

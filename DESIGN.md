@@ -11,7 +11,8 @@ Sources of truth in code:
 | What | Where |
 |---|---|
 | Base colour tokens | `design/system/tokens.json`, `Palette` in `DesignTokens.swift` |
-| Tray role tokens | `MultiplayerTheme` in `MultiplayerTrayComponents.swift`: each token names a role of `Theme` and resolves it where it is drawn |
+| Role tokens | `ThemeRole` in `ThemeRoles.swift`: each token names a role of `Theme` and resolves it where it is drawn |
+| Shared vocabulary | `ThemeVocabulary.swift`: the lamp, avatar, badge, switch, field, text area, well, band, labelled field, menu field, summary line and output well that the shell, the page renderer and the tray draw |
 | Skin atoms, molecules, motion | `MultiplayerSkin.swift` |
 | Tray layout constants | `MultiplayerLayout` in `MultiplayerComponents.swift` |
 | Open-in-window row and its opener | `MultiplayerOpenInWindow.swift` |
@@ -97,7 +98,7 @@ Black glass draws the same components through its own tokens: the sidebar floats
 
 ### Tray roles
 
-A tray component names a role through `MultiplayerTheme`, or reads `@Environment(\.theme)` for a shape or a size. Neither holds a value: each resolves the role in the theme of the view it is drawn in. In console every role below has the value the tray always drew.
+A tray component names a role through `ThemeRole`, or reads `@Environment(\.theme)` for a shape or a size. Neither holds a value: each resolves the role in the theme of the view it is drawn in. In console every role below has the value the tray always drew.
 
 | Tray part | Theme role |
 |---|---|
@@ -119,7 +120,7 @@ A tray component names a role through `MultiplayerTheme`, or reads `@Environment
 
 Increase Contrast swaps the rule and outline roles for `strongBorder`, as it does in the main window.
 
-Not mapped, because no theme role has their console value: the banner's and the capability note's fills (base palette), the server and harness swatches, and the QR code's ink. `MultiplayerTheme.Motion` keeps the console pace for code that animates outside a view.
+Not mapped, because no theme role has their console value: the banner's and the capability note's fills (base palette), the server and harness swatches, and the QR code's ink. Motion is a value of the theme, not a role token. A view reads `theme.motion` (`Theme.Motion` in `ThemeTokens.swift`): the paces `fast`, `standard`, `slow` and `pulse`, the distance `travel`, and the curve, with `animation(_:)` giving the eased animation for a pace. Code that animates outside a view, such as a model's `withAnimation`, cannot read the environment. It uses `ThemeRole.Motion`, which holds the console theme's values under the same names, with `ease(_:)` (declared with the tray's motion modifiers in `MultiplayerSkin.swift`).
 
 ### Wall
 

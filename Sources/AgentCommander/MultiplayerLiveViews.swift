@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 // ATOMIC LEVEL: Molecules and organisms for live work (design/COMMANDER-NETWORK-INCREMENT-4.md).
-// They are drawn with the tray's skin (MultiplayerSkin, MultiplayerTheme): hairline grids, corners
+// They are drawn with the tray's skin (MultiplayerSkin, ThemeRole): hairline grids, corners
 // of two points or less, monospace for data, a lamp and a word for every state. Motion comes only
-// from MultiplayerTheme.Motion: trace lines arrive by sliding in under a fade, a countdown ticks,
+// from ThemeRole.Motion: trace lines arrive by sliding in under a fade, a countdown ticks,
 // a live lamp beats, and all of it stands still with Reduce Motion.
 //   Atoms:      MultiplayerSignedBadge, MultiplayerHolderBadge, MultiplayerReadOnlyBadge
 //   Molecules:  MultiplayerVerbStrip, MultiplayerTraceRow, MultiplayerCountdown,
@@ -38,18 +38,18 @@ struct MultiplayerVerbStrip: View {
         let shape = theme.trayControl
         HStack(spacing: 0) {
             ForEach(Array(verbs.enumerated()), id: \.element.id) { index, verb in
-                if index > 0 { Rectangle().fill(MultiplayerTheme.border).frame(width: 1) }
+                if index > 0 { Rectangle().fill(ThemeRole.border).frame(width: 1) }
                 Button(action: verb.action) {
                     HStack(spacing: 4) {
                         Text(verb.title)
                             .font(.system(size: 11, weight: verb.isPrimary ? .semibold : .medium, design: .monospaced))
-                            .foregroundStyle(verb.isPrimary ? MultiplayerTheme.onAccent : MultiplayerTheme.foreground)
+                            .foregroundStyle(verb.isPrimary ? ThemeRole.onAccent : ThemeRole.foreground)
                             .lineLimit(1)
                         if verb.opensWindow { MultiplayerLeavesTrayMark() }
                     }
                         .padding(.horizontal, 9)
                         .frame(minHeight: 22)
-                        .background(verb.isPrimary ? MultiplayerTheme.focus : Color.clear)
+                        .background(verb.isPrimary ? ThemeRole.focus : Color.clear)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(MultiplayerRowButtonStyle())
@@ -61,14 +61,14 @@ struct MultiplayerVerbStrip: View {
         }
         .fixedSize()
         .clipShape(shape)
-        .overlay { shape.strokeBorder(MultiplayerTheme.border) }
+        .overlay { shape.strokeBorder(ThemeRole.border) }
     }
 }
 
 /// A result that came sealed from a device whose key this Mac has pinned.
 struct MultiplayerSignedBadge: View {
     var body: some View {
-        MultiplayerBadge(text: "Signed", symbol: "checkmark.seal.fill", tone: .working)
+        ThemeBadge(text: "Signed", symbol: "checkmark.seal.fill", tone: .working)
             .help("Signed by the owner’s device and checked against the key this Mac pinned for it.")
             .accessibilityLabel("Signed by the owner’s pinned device")
     }
@@ -79,7 +79,7 @@ struct MultiplayerHolderBadge: View {
     let who: String
 
     var body: some View {
-        MultiplayerBadge(text: "\(who) has control", symbol: "hand.raised.fill", tone: .attention)
+        ThemeBadge(text: "\(who) has control", symbol: "hand.raised.fill", tone: .attention)
             .accessibilityLabel("\(who) has control")
     }
 }
@@ -87,7 +87,7 @@ struct MultiplayerHolderBadge: View {
 /// Marks a watch view the viewer cannot steer.
 struct MultiplayerReadOnlyBadge: View {
     var body: some View {
-        MultiplayerBadge(text: "Read-only", symbol: "eye", tone: .neutral)
+        ThemeBadge(text: "Read-only", symbol: "eye", tone: .neutral)
             .help("You can read this worker’s output. Nothing you type reaches it.")
             .accessibilityLabel("Read-only")
     }
@@ -99,9 +99,9 @@ struct MultiplayerTraceRow: View {
 
     private var color: Color {
         switch event.kind {
-        case .message: MultiplayerTheme.foreground
-        case .tool: MultiplayerTheme.focus
-        case .status: MultiplayerTheme.attention
+        case .message: ThemeRole.foreground
+        case .tool: ThemeRole.focus
+        case .status: ThemeRole.attention
         }
     }
 
@@ -116,15 +116,15 @@ struct MultiplayerTraceRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(Self.time(event.at))
-                .font(MultiplayerTheme.fingerprint.monospacedDigit())
+                .font(ThemeRole.fingerprint.monospacedDigit())
                 .foregroundStyle(.inkSecondary)
             Text(event.tag)
-                .font(MultiplayerTheme.label)
+                .font(ThemeRole.label)
                 .foregroundStyle(color)
                 .frame(width: (theme.type.label.size * 2.5).rounded(.up), alignment: .leading)
             Text(event.text)
-                .font(event.kind == .message ? .system(size: 12) : MultiplayerTheme.mono.font(in: theme))
-                .foregroundStyle(event.kind == .status ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.foreground))
+                .font(event.kind == .message ? .system(size: 12) : ThemeRole.mono.font(in: theme))
+                .foregroundStyle(event.kind == .status ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(ThemeRole.foreground))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -132,7 +132,7 @@ struct MultiplayerTraceRow: View {
         .padding(.vertical, 5)
         .padding(.leading, 8)
         .overlay(alignment: .leading) { Rectangle().fill(color.opacity(event.kind == .message ? 0.35 : 0.9)).frame(width: 2) }
-        .overlay(alignment: .bottom) { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
         // One static text per line, so assistive apps get a role with the label.
         .accessibilityRepresentation {
             Text("\(event.kindTitle): \(event.text)")
@@ -178,14 +178,14 @@ struct MultiplayerCountdown: View {
 
     private func figure(at instant: Date) -> some View {
             let left = max(until.timeIntervalSince(instant), 0)
-            let color = left <= 0 ? MultiplayerTheme.secondary : left < 300 ? MultiplayerTheme.attention : MultiplayerTheme.working
+            let color = left <= 0 ? ThemeRole.secondary : left < 300 ? ThemeRole.attention : ThemeRole.working
             let text = MultiplayerHandover.clock(left)
             return VStack(alignment: .trailing, spacing: 3) {
                 Text(text)
-                    .font(MultiplayerTheme.figure.monospacedDigit())
+                    .font(ThemeRole.figure.monospacedDigit())
                     .foregroundStyle(color)
                     .multiplayerTicking(text)
-                Rectangle().fill(MultiplayerTheme.hair)
+                Rectangle().fill(ThemeRole.hair)
                     .frame(width: Self.lineWidth, height: 2)
                     .overlay(alignment: .leading) {
                         Rectangle().fill(color)
@@ -235,7 +235,7 @@ struct MultiplayerHolderRow: View {
             HStack(spacing: 5) {
                 if let color { MultiplayerSwatch(color: color) }
                 Text(serverName.map { "\(resourceName) on \($0)" } ?? resourceName)
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -264,11 +264,11 @@ struct MultiplayerFindingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                MultiplayerBadge(text: finding.severityTitle, tone: finding.isImportant ? .attention : .neutral)
+                ThemeBadge(text: finding.severityTitle, tone: finding.isImportant ? .attention : .neutral)
                 if !finding.file.isEmpty {
                     Text(finding.location)
-                        .font(MultiplayerTheme.mono)
-                        .foregroundStyle(MultiplayerTheme.focus)
+                        .font(ThemeRole.mono)
+                        .foregroundStyle(ThemeRole.focus)
                         .lineLimit(1)
                         .truncationMode(.head)
                         .textSelection(.enabled)
@@ -277,7 +277,7 @@ struct MultiplayerFindingRow: View {
             }
             Text(finding.text)
                 .font(.system(size: 12))
-                .foregroundStyle(MultiplayerTheme.foreground)
+                .foregroundStyle(ThemeRole.foreground)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
@@ -285,9 +285,9 @@ struct MultiplayerFindingRow: View {
         .padding(.leading, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .leading) {
-            Rectangle().fill(finding.isImportant ? MultiplayerTheme.attention : MultiplayerTheme.border).frame(width: 2)
+            Rectangle().fill(finding.isImportant ? ThemeRole.attention : ThemeRole.border).frame(width: 2)
         }
-        .overlay(alignment: .bottom) { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
         .accessibilityRepresentation {
             Text("\(finding.severityTitle), \(finding.file.isEmpty ? "no file" : finding.location). \(finding.text)")
         }
@@ -296,15 +296,15 @@ struct MultiplayerFindingRow: View {
 
 private func liveState(_ title: String, _ tone: Tone) -> some View {
     Text(title)
-        .font(MultiplayerTheme.state)
+        .font(ThemeRole.state)
         .foregroundStyle(tone == .neutral ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(tone.color))
         .lineLimit(1)
 }
 
 private func liveNote(_ text: String, failure: Bool = false) -> some View {
     Text(text)
-        .font(MultiplayerTheme.sub)
-        .foregroundStyle(failure ? AnyShapeStyle(MultiplayerTheme.failure) : AnyShapeStyle(.inkSecondary))
+        .font(ThemeRole.sub)
+        .foregroundStyle(failure ? AnyShapeStyle(ThemeRole.failure) : AnyShapeStyle(.inkSecondary))
         .fixedSize(horizontal: false, vertical: true)
 }
 
@@ -322,13 +322,13 @@ struct MultiplayerControlBand: View {
 
     var body: some View {
         if !items.isEmpty {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
                     MultiplayerBandHeading(title: "Control handed over", count: "\(items.count)")
                     ForEach(items) { item in
                         MultiplayerHolderRow(handover: item.item, resourceName: resourceName(item).multiplayerDisplay,
                                              serverName: serverName(item.server),
-                                             color: MultiplayerTheme.swatch(for: item.server), now: now, isBusy: isBusy,
+                                             color: ThemeRole.swatch(for: item.server), now: now, isBusy: isBusy,
                                              onOpen: { onOpen(item) }, onTakeBack: { onTakeBack(item) })
                             .multiplayerArriving()
                     }
@@ -350,14 +350,14 @@ struct MultiplayerControlPage: View {
     let onTakeBack: (MultiplayerHandover) -> Void
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerBandHeading(title: "Who has control")
                 if holders.isEmpty {
                     HStack(spacing: Space.s) {
-                        MultiplayerLamp(kind: .off).frame(width: 20)
+                        ThemeLamp(kind: .off).frame(width: 20)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("You have control").font(MultiplayerTheme.name).foregroundStyle(MultiplayerTheme.foreground)
+                            Text("You have control").font(ThemeRole.name).foregroundStyle(ThemeRole.foreground)
                             liveNote("Friends’ prompts and suggestions to \(resourceName) wait for you, as each grant says.")
                         }
                     }
@@ -372,7 +372,7 @@ struct MultiplayerControlPage: View {
             .multiplayerStreaming(holders.map(\.id))
         }
         // A band with a mono heading, like "Who has control" above it.
-        MultiplayerBand {
+        ThemeBand{
           VStack(alignment: .leading, spacing: Space.m) {
             VStack(alignment: .leading, spacing: 4) {
                 MultiplayerBandHeading(title: "Hand over control")
@@ -384,8 +384,8 @@ struct MultiplayerControlPage: View {
             if candidates.isEmpty {
                 liveNote("No friend can prompt or suggest to \(resourceName) yet. Share it with Consult or Suggest first.")
             } else {
-                MultiplayerField(label: "Friend") {
-                    MultiplayerMenuField(label: "Friend", placeholder: "Choose a friend",
+                ThemeLabeledField(label: "Friend") {
+                    ThemeMenuField(label: "Friend", placeholder: "Choose a friend",
                                          options: candidates.map { (value: $0, title: $0.multiplayerDisplay) },
                                          selection: $draft.handle)
                 }
@@ -418,13 +418,13 @@ struct MultiplayerWatchView: View {
     private var isLive: Bool { watch.phase == .live }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             HStack(alignment: .top, spacing: Space.s) {
                 MultiplayerMark(symbol: "terminal", tone: isLive ? .working : .neutral, size: 28)
                 VStack(alignment: .leading, spacing: 4) {
                     Text((entry?.name ?? watch.resource).multiplayerDisplay)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .foregroundStyle(ThemeRole.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .accessibilityAddTraits(.isHeader)
@@ -432,7 +432,7 @@ struct MultiplayerWatchView: View {
                     HStack(spacing: 5) {
                         MultiplayerSwatch(color: color)
                         Text("\(entry?.owner.multiplayerDisplay ?? "A friend") on \(serverName)")
-                            .font(MultiplayerTheme.sub)
+                            .font(ThemeRole.sub)
                             .foregroundStyle(.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -456,13 +456,13 @@ struct MultiplayerWatchView: View {
                                spoken: "Last read at \(watch.lastAt.map { $0.formatted(date: .omitted, time: .standard) } ?? "never")"),
         ])
         .fixedSize(horizontal: false, vertical: true)
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 0) {
                 MultiplayerBandHeading(title: "Trace") {
                     if watch.phase.isPolling {
                         HStack(spacing: 5) {
                             MultiplayerSpinner(size: 10)
-                            Text("every \(interval) s").font(MultiplayerTheme.label).foregroundStyle(.inkSecondary)
+                            Text("every \(interval) s").font(ThemeRole.label).foregroundStyle(.inkSecondary)
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityAddTraits(.isStaticText)
@@ -478,18 +478,18 @@ struct MultiplayerWatchView: View {
             .multiplayerStreaming(watch.total)
         }
         if allowsSuggestion, entry?.canSuggest == true {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
-                    MultiplayerField(label: "Suggest a message",
+                    ThemeLabeledField(label: "Suggest a message",
                                      hint: "\(entry?.owner.multiplayerDisplay ?? "The owner") approves each suggestion before the worker sees it. You get the worker’s answer.") {
-                        MultiplayerTextArea(label: "Suggestion", text: $suggestion, lines: 2)
+                        ThemeTextArea(label: "Suggestion", text: $suggestion, lines: 2)
                     }
                     if let reply {
                         if reply.succeeded {
-                            MultiplayerWell(edge: MultiplayerTheme.working.opacity(0.45)) {
+                            ThemeWell(edge: ThemeRole.working.opacity(0.45)) {
                                 Text(reply.value?.readable ?? "")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(MultiplayerTheme.foreground)
+                                    .foregroundStyle(ThemeRole.foreground)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
                             }
@@ -532,7 +532,7 @@ struct MultiplayerWatchView: View {
 
     private var stateTitle: String { watch.stateTitle }
     private var stateTone: Tone { watch.stateTone }
-    private var lamp: MultiplayerLamp.Kind { watch.lamp }
+    private var lamp: ThemeLamp.Kind { watch.lamp }
 }
 
 extension MultiplayerWatchState {
@@ -561,7 +561,7 @@ extension MultiplayerWatchState {
     }
 
     /// The lamp beside the worker's state. A worker waiting for input shows the open arc.
-    var lamp: MultiplayerLamp.Kind {
+    var lamp: ThemeLamp.Kind {
         switch phase {
         case .connecting, .waiting: .waiting
         case .stopped, .failed: .error
@@ -587,28 +587,28 @@ struct MultiplayerReviewComposer: View {
     var body: some View {
         MultiplayerEditorTemplate(title: "Ask \(name) for a review",
                                   intro: "The worker reads the change on your friend’s Mac and answers with a summary and findings. Nothing is posted anywhere until you choose to.") {
-            MultiplayerField(label: "Title") {
-                MultiplayerTextField(label: "Title", placeholder: "What the change does", text: $draft.title, isFocused: focused)
+            ThemeLabeledField(label: "Title") {
+                ThemeTextField(label: "Title", placeholder: "What the change does", text: $draft.title, isFocused: focused)
                     .focused($focused)
             }
-            MultiplayerField(label: "Pull request", hint: draft.diff == nil ? "Give a pull request, a diff, or both." : nil) {
-                MultiplayerTextField(label: "Pull request URL", placeholder: "https://github.com/owner/repo/pull/12",
+            ThemeLabeledField(label: "Pull request", hint: draft.diff == nil ? "Give a pull request, a diff, or both." : nil) {
+                ThemeTextField(label: "Pull request URL", placeholder: "https://github.com/owner/repo/pull/12",
                                      text: $draft.pr, monospaced: true)
             }
-            MultiplayerField(label: "Diff", hint: draft.diff == nil ? "One text file of up to 96 KiB. Drop it here or choose it." : nil,
+            ThemeLabeledField(label: "Diff", hint: draft.diff == nil ? "One text file of up to 96 KiB. Drop it here or choose it." : nil,
                              problem: attachProblem) {
                 VStack(alignment: .leading, spacing: 4) {
                     if let diff = draft.diff {
                         HStack(spacing: Space.s) {
                             Image(systemName: "plusminus").font(.system(size: 11)).foregroundStyle(.inkSecondary)
                             Text(diff.name.multiplayerDisplay)
-                                .font(MultiplayerTheme.mono)
-                                .foregroundStyle(MultiplayerTheme.foreground)
+                                .font(ThemeRole.mono)
+                                .foregroundStyle(ThemeRole.foreground)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             Spacer(minLength: Space.s)
                             Text(MultiplayerContextBundle.size(diff.bytes))
-                                .font(MultiplayerTheme.sub.monospacedDigit())
+                                .font(ThemeRole.sub.monospacedDigit())
                                 .foregroundStyle(.inkSecondary)
                             SymbolButton(symbol: "xmark", label: "Remove \(diff.name.multiplayerDisplay)", action: onDetach)
                                 .foregroundStyle(.inkSecondary)
@@ -625,8 +625,8 @@ struct MultiplayerReviewComposer: View {
                     return !files.isEmpty
                 }
             }
-            MultiplayerField(label: "Instructions", hint: "Optional. What to look at first.", problem: draft.problem) {
-                MultiplayerTextArea(label: "Instructions", text: $draft.instructions, lines: 3)
+            ThemeLabeledField(label: "Instructions", hint: "Optional. What to look at first.", problem: draft.problem) {
+                ThemeTextArea(label: "Instructions", text: $draft.instructions, lines: 3)
             }
         }
         .onAppear { focused = true }
@@ -665,7 +665,7 @@ struct MultiplayerReviewPage: View {
                     guard isOn else { return }
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(30))
-                        withAnimation(reduceMotion ? nil : MultiplayerTheme.Motion.ease()) {
+                        withAnimation(reduceMotion ? nil : ThemeRole.Motion.ease()) {
                             proxy.scrollTo(Self.confirmation, anchor: .bottom)
                         }
                     }
@@ -675,24 +675,24 @@ struct MultiplayerReviewPage: View {
     }
 
     @ViewBuilder private var bands: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     Text(row.title.isEmpty ? "Untitled review" : row.title.multiplayerDisplay)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .foregroundStyle(ThemeRole.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
                     liveState(review == nil ? MultiplayerRequestState.title(row.status) : "Reviewed",
                               review == nil ? MultiplayerRequestState.tone(row.status) : .working)
                 }
-                MultiplayerSummaryLine(label: "Reviewer", value: target)
-                MultiplayerSummaryLine(label: "Sent", value: MultiplayerActivityRow.time(row.at, now: now), monospaced: true)
+                ThemeSummaryLine(label: "Reviewer", value: target)
+                ThemeSummaryLine(label: "Sent", value: MultiplayerActivityRow.time(row.at, now: now), monospaced: true)
                 if review != nil {
                     HStack(spacing: 6) {
                         MultiplayerSignedBadge()
-                        if posted != nil { MultiplayerBadge(text: "Posted", symbol: "arrow.up.right", tone: .focus) }
+                        if posted != nil { ThemeBadge(text: "Posted", symbol: "arrow.up.right", tone: .focus) }
                     }
                 } else if let refusal = row.refusal {
                     liveNote(refusal, failure: MultiplayerRequestState.tone(row.status) == .failure)
@@ -700,19 +700,19 @@ struct MultiplayerReviewPage: View {
             }
         }
         if let review {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     MultiplayerBandHeading(title: "Summary")
-                    MultiplayerWell {
+                    ThemeWell {
                         Text(review.summary)
                             .font(.system(size: 12))
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .foregroundStyle(ThemeRole.foreground)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 0) {
                     MultiplayerBandHeading(title: "Findings", count: review.findings.isEmpty ? nil : "\(review.findings.count)") {
                         if !review.findings.isEmpty { liveState(review.tally, review.important > 0 ? .attention : .neutral) }
@@ -723,24 +723,24 @@ struct MultiplayerReviewPage: View {
                     ForEach(review.findings) { MultiplayerFindingRow(finding: $0) }
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     MultiplayerBandHeading(title: "Post to a pull request")
-                    MultiplayerField(label: "Pull request",
+                    ThemeLabeledField(label: "Pull request",
                                      hint: "Posts the summary and \(count(review)) as one review comment, from your GitHub login, through gh on this Mac.") {
-                        MultiplayerTextField(label: "Pull request URL", placeholder: "https://github.com/owner/repo/pull/12",
+                        ThemeTextField(label: "Pull request URL", placeholder: "https://github.com/owner/repo/pull/12",
                                              text: $link, monospaced: true)
                             .disabled(confirming || isBusy)
                     }
                     if confirming {
-                        MultiplayerWell(edge: MultiplayerTheme.attention.opacity(0.6)) {
+                        ThemeWell(edge: ThemeRole.attention.opacity(0.6)) {
                             VStack(alignment: .leading, spacing: Space.s) {
                                 Text("Post this review to the pull request?")
-                                    .font(MultiplayerTheme.name)
-                                    .foregroundStyle(MultiplayerTheme.foreground)
+                                    .font(ThemeRole.name)
+                                    .foregroundStyle(ThemeRole.foreground)
                                 Text(link.trimmingCharacters(in: .whitespacesAndNewlines).multiplayerDisplay)
-                                    .font(MultiplayerTheme.mono)
-                                    .foregroundStyle(MultiplayerTheme.focus)
+                                    .font(ThemeRole.mono)
+                                    .foregroundStyle(ThemeRole.focus)
                                     .fixedSize(horizontal: false, vertical: true)
                                 liveNote("Everyone who can see the pull request sees it, under your name. A posted comment can’t be taken back from here.")
                                 HStack(spacing: Space.s) {
@@ -783,7 +783,7 @@ struct MultiplayerFanoutComposer: View {
     var body: some View {
         MultiplayerEditorTemplate(title: "Send one prompt to several workers",
                                   intro: "Each worker answers by itself on its owner’s Mac. You then compare the answers side by side and mark the one you’ll use.") {
-            MultiplayerField(label: "Workers",
+            ThemeLabeledField(label: "Workers",
                              hint: draft.targets.count < 2 ? "Choose at least 2." : "\(draft.targets.count) chosen. Each uses one of your granted uses.") {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(targets) { entry in
@@ -792,14 +792,14 @@ struct MultiplayerFanoutComposer: View {
                             HStack(spacing: Space.s) {
                                 Image(systemName: isOn ? "checkmark.square.fill" : "square")
                                     .font(.system(size: 14))
-                                    .foregroundStyle(isOn ? MultiplayerTheme.focus : MultiplayerTheme.border)
+                                    .foregroundStyle(isOn ? ThemeRole.focus : ThemeRole.border)
                                     .frame(width: 20)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.name.multiplayerDisplay)
-                                        .font(MultiplayerTheme.name)
-                                        .foregroundStyle(MultiplayerTheme.foreground)
+                                        .font(ThemeRole.name)
+                                        .foregroundStyle(ThemeRole.foreground)
                                         .lineLimit(1)
-                                    Text(entry.owner.multiplayerDisplay).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                                    Text(entry.owner.multiplayerDisplay).font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 if let chip = entry.capabilities, chip.headline != nil { MultiplayerAgentChip(capabilities: chip) }
@@ -814,8 +814,8 @@ struct MultiplayerFanoutComposer: View {
                     }
                 }
             }
-            MultiplayerField(label: "Prompt", problem: draft.problem) {
-                MultiplayerTextArea(label: "Prompt", text: $draft.prompt, lines: 5)
+            ThemeLabeledField(label: "Prompt", problem: draft.problem) {
+                ThemeTextArea(label: "Prompt", text: $draft.prompt, lines: 5)
             }
         }
     }
@@ -844,12 +844,12 @@ struct MultiplayerComparePage: View {
 
     @Environment(\.theme) private var theme
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     Text(fanout.title.isEmpty ? "Untitled fan-out" : fanout.title.multiplayerDisplay)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .foregroundStyle(ThemeRole.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
@@ -857,8 +857,8 @@ struct MultiplayerComparePage: View {
                         .multiplayerTicking(fanout.answered)
                 }
                 HStack(spacing: 6) {
-                    (Text("\(columns.count) workers, sent ").font(MultiplayerTheme.sub.font(in: theme))
-                        + Text(MultiplayerActivityRow.time(fanout.at, now: now)).font(MultiplayerTheme.fingerprint.font(in: theme)))
+                    (Text("\(columns.count) workers, sent ").font(ThemeRole.sub.font(in: theme))
+                        + Text(MultiplayerActivityRow.time(fanout.at, now: now)).font(ThemeRole.fingerprint.font(in: theme)))
                         .foregroundStyle(.inkSecondary)
                     Spacer(minLength: 0)
                     if fanout.answered > 0 { MultiplayerSignedBadge() }
@@ -866,7 +866,7 @@ struct MultiplayerComparePage: View {
             }
         }
         if columns.isEmpty {
-            MultiplayerBand { liveNote("Commander no longer has this fan-out’s targets. Send it again to compare.") }
+            ThemeBand{ liveNote("Commander no longer has this fan-out’s targets. Send it again to compare.") }
         } else if columns.count <= 2 {
             grid(width: nil)
         } else {
@@ -880,16 +880,16 @@ struct MultiplayerComparePage: View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
-                    if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(width: 1) }
+                    if index > 0 { Rectangle().fill(ThemeRole.hair).frame(width: 1) }
                     cell(column)
                         .frame(width: width)
                         .frame(maxWidth: width == nil ? .infinity : nil, maxHeight: .infinity, alignment: .top)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            Rectangle().fill(MultiplayerTheme.hair).frame(height: 1)
+            Rectangle().fill(ThemeRole.hair).frame(height: 1)
         }
-        .animation(MultiplayerTheme.Motion.ease(), value: winner)
+        .animation(ThemeRole.Motion.ease(), value: winner)
     }
 
     private func cell(_ column: Column) -> some View {
@@ -899,12 +899,12 @@ struct MultiplayerComparePage: View {
         return VStack(alignment: .leading, spacing: Space.s) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(column.name.multiplayerDisplay)
-                    .font(MultiplayerTheme.name)
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .font(ThemeRole.name)
+                    .foregroundStyle(ThemeRole.foreground)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(column.owner.multiplayerDisplay)
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
                     .lineLimit(1)
                 if let chip = column.capabilities, chip.headline != nil { MultiplayerAgentChip(capabilities: chip) }
@@ -913,11 +913,11 @@ struct MultiplayerComparePage: View {
                     .padding(.top, 2)
             }
             .accessibilityElement(children: .combine)
-            Rectangle().fill(MultiplayerTheme.hair).frame(height: 1)
+            Rectangle().fill(ThemeRole.hair).frame(height: 1)
             if child.succeeded {
                 Text(child.answer)
                     .font(.system(size: 12))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .foregroundStyle(ThemeRole.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -949,9 +949,9 @@ struct MultiplayerComparePage: View {
         .padding(.horizontal, 12)
         .padding(.top, 12)
         .padding(.bottom, 10)
-        .background(isWinner ? MultiplayerTheme.selection.opacity(0.35) : Color.clear)
+        .background(isWinner ? ThemeRole.selection.opacity(0.35) : Color.clear)
         .overlay(alignment: .top) {
-            Rectangle().fill(isWinner ? MultiplayerTheme.focus : Color.clear).frame(height: 2)
+            Rectangle().fill(isWinner ? ThemeRole.focus : Color.clear).frame(height: 2)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(column.name.multiplayerDisplay), \(column.owner.multiplayerDisplay)\(isWinner ? ", winner" : "")")

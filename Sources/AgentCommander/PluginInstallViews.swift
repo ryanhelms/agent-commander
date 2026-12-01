@@ -42,7 +42,7 @@ struct PluginCapabilityRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     Text(item.title).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
                         .fixedSize(horizontal: false, vertical: true)
-                    if isNew { MultiplayerBadge(text: "New", tone: .attention) }
+                    if isNew { ThemeBadge(text: "New", tone: .attention) }
                 }
                 Text(item.detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                     .fixedSize(horizontal: false, vertical: true)
@@ -65,7 +65,7 @@ struct PluginFingerprint: View {
 
     var body: some View {
         let grouped = PluginReleaseSource.groupedFingerprint(fingerprint)
-        MultiplayerWell(edge: MultiplayerTheme.hair) {
+        ThemeWell(edge: ThemeRole.hair) {
             VStack(alignment: .leading, spacing: 3) {
                 if !grouped.scheme.isEmpty {
                     Text(grouped.scheme).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
@@ -119,7 +119,7 @@ struct PluginStagedRow: View {
                     HStack(spacing: Space.s) {
                         Text(release.shownName).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
                             .lineLimit(1).truncationMode(.middle)
-                        MultiplayerBadge(text: release.isInstalled ? "\(release.installedVersion) → \(release.shownVersion)" : release.shownVersion)
+                        ThemeBadge(text: release.isInstalled ? "\(release.installedVersion) → \(release.shownVersion)" : release.shownVersion)
                     }
                     Text(release.rowLine).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                         .lineLimit(1).truncationMode(.middle)
@@ -181,7 +181,7 @@ struct PluginRollbackLine: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack(alignment: .center, spacing: Space.s) {
-                MultiplayerSummaryLine(label: "Previous version", value: plugin.previousVersion, monospaced: true)
+                ThemeSummaryLine(label: "Previous version", value: plugin.previousVersion, monospaced: true)
                 if isBusy { MultiplayerSpinner() }
                 MultiplayerVerbStrip(verbs: verbs)
             }
@@ -213,9 +213,9 @@ struct PluginInstallPanel: View {
         VStack(alignment: .leading, spacing: Space.s) {
             ShellBandHeading(title: "Install from GitHub")
                 .padding(.horizontal, Space.l - 1).padding(.top, Space.xs)
-            MultiplayerField(label: "Release", hint: Self.hint, problem: releases.sourceProblem) {
+            ThemeLabeledField(label: "Release", hint: Self.hint, problem: releases.sourceProblem) {
                 HStack(spacing: Space.s) {
-                    MultiplayerTextField(label: "GitHub release, as owner/repo or owner/repo@tag", placeholder: "owner/repo or owner/repo@tag",
+                    ThemeTextField(label: "GitHub release, as owner/repo or owner/repo@tag", placeholder: "owner/repo or owner/repo@tag",
                                          text: source, monospaced: true)
                         .frame(maxWidth: PluginInstallLayout.fieldWidth)
                         .disabled(releases.isStaging)
@@ -275,16 +275,16 @@ struct PluginSourceBand: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 ThemeHeading(text: "Source").accessibilityAddTraits(.isHeader)
                 if let source = plugin.source {
-                    MultiplayerSummaryLine(label: "Repository", value: source.address, monospaced: true).textSelection(.enabled)
-                    if !source.tag.isEmpty { MultiplayerSummaryLine(label: "Release", value: source.tag, monospaced: true) }
+                    ThemeSummaryLine(label: "Repository", value: source.address, monospaced: true).textSelection(.enabled)
+                    if !source.tag.isEmpty { ThemeSummaryLine(label: "Release", value: source.tag, monospaced: true) }
                     if !source.keyFingerprint.isEmpty {
                         HStack(spacing: Space.s) {
                             Text("Publisher key").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-                            MultiplayerBadge(text: "Pinned", symbol: "pin.fill")
+                            ThemeBadge(text: "Pinned", symbol: "pin.fill")
                         }
                         PluginFingerprint(fingerprint: source.keyFingerprint)
                         sentence("An update signed by another key is refused.")
@@ -468,7 +468,7 @@ struct PluginConsentSheet: View {
     @ViewBuilder private var reasons: some View {
         let callouts = Self.callouts(for: release)
         if !callouts.isEmpty {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(Array(callouts.enumerated()), id: \.offset) { _, callout in
                         Callout(symbol: callout.symbol, title: callout.title, detail: callout.detail, tone: callout.tone)
@@ -480,7 +480,7 @@ struct PluginConsentSheet: View {
     }
 
     private var source: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 ThemeHeading(text: "Source").accessibilityAddTraits(.isHeader)
                 if !release.shownDescription.isEmpty {
@@ -499,13 +499,13 @@ struct PluginConsentSheet: View {
     }
 
     private var key: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     ThemeHeading(text: "Publisher key").accessibilityAddTraits(.isHeader)
                     switch release.keyStatus {
-                    case .new: MultiplayerBadge(text: "New key", symbol: "exclamationmark.triangle", tone: .attention)
-                    case .pinned: MultiplayerBadge(text: "Pinned key", symbol: "pin.fill", tone: .working)
+                    case .new: ThemeBadge(text: "New key", symbol: "exclamationmark.triangle", tone: .attention)
+                    case .pinned: ThemeBadge(text: "Pinned key", symbol: "pin.fill", tone: .working)
                     }
                 }
                 PluginFingerprint(fingerprint: release.source.keyFingerprint)
@@ -516,7 +516,7 @@ struct PluginConsentSheet: View {
     }
 
     private var capabilities: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
                 ShellBandHeading(title: "Asks for", count: Self.asksCount(for: release))
                 if release.capabilities.isEmpty {
@@ -568,7 +568,7 @@ struct PluginConsentSheet: View {
     }
 
     private func line(_ label: String, _ value: String) -> some View {
-        MultiplayerSummaryLine(label: label, value: value, monospaced: true).textSelection(.enabled).help(value)
+        ThemeSummaryLine(label: label, value: value, monospaced: true).textSelection(.enabled).help(value)
     }
 
     /// A long value shown whole on its own lines, never cut: the digest consent names.

@@ -411,11 +411,11 @@ import Testing
         // The copy cell's focus ring, drawn as it is with keyboard focus on it.
         let chips = VStack(alignment: .leading, spacing: Space.s) {
             MultiplayerCopyChip(label: "address", value: "http://100.64.0.7:8780", showsFocus: true, onCopy: { _ in })
-            MultiplayerCopyChip(label: "code", value: "ABCD 2345", font: MultiplayerTheme.figure, height: 28, showsFocus: true, onCopy: { _ in })
+            MultiplayerCopyChip(label: "code", value: "ABCD 2345", font: ThemeRole.figure, height: 28, showsFocus: true, onCopy: { _ in })
             MultiplayerCopyChip(label: "link", value: "http://100.64.0.7:8780/pair?code=ABCD2345", onCopy: { _ in })
         }
         .padding(14)
-        .background(MultiplayerTheme.panel)
+        .background(ThemeRole.panel)
         try await Self.write(chips, size: CGSize(width: 372, height: 120), "remote-copy-chip-focus", to: folder)
 
         // The tray pages the increment 4 fixes changed.
@@ -435,7 +435,7 @@ import Testing
         live.beginZoomWatch(worker.resource, on: worker.server)
         _ = await MultiplayerLiveFixture.eventually { live.zoomWatch.total > 0 }
         let zoom = RemoteWorkerZoom(worker: worker, watch: live.zoomWatch, entry: model.share.entry(worker.resource, on: worker.server),
-                                    color: MultiplayerTheme.swatch(for: worker.server), interval: 2, now: model.currentDate(),
+                                    color: ThemeRole.swatch(for: worker.server), interval: 2, now: model.currentDate(),
                                     onRetry: {}, onOpenTray: {})
             .padding(17)
             .background(Palette.window)
@@ -444,7 +444,7 @@ import Testing
         var unshared = worker
         unshared.canWatch = false
         let closed = RemoteWorkerZoom(worker: unshared, watch: MultiplayerWatchState(), entry: nil,
-                                      color: MultiplayerTheme.swatch(for: worker.server), interval: 2, now: model.currentDate(),
+                                      color: ThemeRole.swatch(for: worker.server), interval: 2, now: model.currentDate(),
                                       onRetry: {}, onOpenTray: {})
             .padding(17)
             .background(Palette.window)

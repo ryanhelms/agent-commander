@@ -37,7 +37,7 @@ struct PeopleRequestTable: View {
                             + NetworkSpoken.suffix(NetworkSpoken.clock(waiting: row.waiting, expiresIn: nil)),
                           hint: "Shows the request", select: select.map { select in { select(row) } }, trailing: Self.verbs) {
                 HStack(spacing: Space.s) {
-                    MultiplayerAvatar(image: nil, name: row.who, size: 22)
+                    ThemeAvatar(image: nil, name: row.who, size: 22)
                     ShellCellText(title: row.who,
                                   detail: row.result?.rowText ?? "Friends can see your presence and ask for access.",
                                   detailTone: row.result?.rowTone ?? .neutral)
@@ -79,7 +79,7 @@ struct PeopleGrid: View {
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                 if index > 0 { ThemeRule() }
                 HStack(spacing: Space.s) {
-                    MultiplayerSwatch(color: MultiplayerTheme.swatch(for: group.server.id))
+                    MultiplayerSwatch(color: ThemeRole.swatch(for: group.server.id))
                     Text(group.server.displayName).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
                     Text(group.caption).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
                     Spacer(minLength: 0)

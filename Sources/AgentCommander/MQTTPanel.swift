@@ -112,7 +112,7 @@ struct MQTTMessageRow: View {
             HStack(spacing: Space.xs + 1) {
                 Text(message.topic).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
                     .lineLimit(1).truncationMode(.head)
-                if message.retain { MultiplayerBadge(text: "Retained") }
+                if message.retain { ThemeBadge(text: "Retained") }
             }
             .shellCell(columns[1])
             Text(message.preview).themeType(theme.type.mono)
@@ -141,7 +141,7 @@ struct MQTTSourceRow: View {
         let columns = MQTTLayout.sourceColumns
         ShellTableRow(isSelected: isSelected, spoken: spoken, hint: "Shows this source's topics", select: select) {
             HStack(spacing: Space.s) {
-                MultiplayerLamp(kind: source.connected ? .on : .error)
+                ThemeLamp(kind: source.connected ? .on : .error)
                 Text(source.name).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
             }
             .help(source.connected ? "Connected" : (source.lastError.isEmpty ? "Not connected" : "Not connected: \(source.lastError)"))
@@ -246,7 +246,7 @@ struct MQTTMessageList: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var state: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone) {
+    private var state: (lamp: ThemeLamp.Kind, text: String, tone: Tone) {
         if link == .offline { return (.error, "Offline", .failure) }
         if link == .connecting { return (.waiting, "Connecting", .neutral) }
         if isPaused { return (.busy, heldCount > 0 ? "Paused · \(heldCount) new" : "Paused", .attention) }
@@ -309,7 +309,7 @@ struct MQTTPayloadInspector: View {
                          serverName: message.topic,
                          note: "Read only. Publish from the bridge’s web UI.") {
             VStack(alignment: .leading, spacing: 0) {
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: Space.s) {
                         ThemeHeading(text: "Message").accessibilityAddTraits(.isHeader)
                         line("Topic", message.topic, mono: true)
@@ -323,7 +323,7 @@ struct MQTTPayloadInspector: View {
                         line("Sequence", "\(message.seq)", mono: true)
                     }
                 }
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: Space.s) {
                         HStack(spacing: Space.s) {
                             ThemeHeading(text: "Payload").accessibilityAddTraits(.isHeader)
@@ -337,7 +337,7 @@ struct MQTTPayloadInspector: View {
                         if message.size == 0 {
                             Text("The payload is empty.").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                         } else {
-                            MultiplayerOutputWell(text: payload.text(form), lines: 18)
+                            ThemeOutputWell(text: payload.text(form), lines: 18)
                                 .accessibilityLabel("Payload as \(form.title)")
                                 .accessibilityIdentifier("mqtt-payload")
                         }
@@ -360,7 +360,7 @@ struct MQTTPayloadInspector: View {
     }
 
     private func line(_ label: String, _ value: String, mono: Bool = false, time: Bool = false) -> some View {
-        MultiplayerSummaryLine(label: label, value: value, monospaced: mono, isTime: time)
+        ThemeSummaryLine(label: label, value: value, monospaced: mono, isTime: time)
             .textSelection(.enabled)
             .help(mono ? value : "")
     }
