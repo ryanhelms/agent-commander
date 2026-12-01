@@ -337,13 +337,22 @@ actor ServiceClient {
                  expecting expected: ServiceEndpoint.Selection? = nil) throws -> Data {
         let socket = try expected.map { try checkedSocket(expecting: $0) } ?? self.socket
         let body = try fields.map { try JSONEncoder().encode($0) }
+        if let expected {
+            return try send(path: path, body: body, operationID: operationID, expecting: expected)
+        }
         return try Self.send(socket: socket, path: path, body: body, operationID: operationID)
     }
 
     func request(_ path: String, body: Data, operationID: String? = nil, reportsStatus: Bool = false,
                  expecting expected: ServiceEndpoint.Selection) throws -> Data {
-        try Self.send(socket: checkedSocket(expecting: expected), path: path, body: body,
-                      operationID: operationID, reportsStatus: reportsStatus)
+        try send(path: path, body: body, operationID: operationID, reportsStatus: reportsStatus, expecting: expected)
+    }
+
+    /// Validates the captured selection at process launch, including for callers off the actor queue.
+    nonisolated func send(path: String, body: Data?, operationID: String? = nil, reportsStatus: Bool = false,
+                          expecting expected: ServiceEndpoint.Selection) throws -> Data {
+        try Self.send(socket: expected.socket, path: path, body: body, operationID: operationID,
+                      reportsStatus: reportsStatus, launch: { try endpoint.launch($0, expecting: expected) })
     }
 
     /// One request over the owner socket. `transfer`, when given, lets the caller end it early.
@@ -351,6 +360,13 @@ actor ServiceClient {
     static func send(socket: String, path: String, body: Data?, operationID: String?,
                       timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false,
                       method: String? = nil) throws -> Data {
+        try send(socket: socket, path: path, body: body, operationID: operationID, timeout: timeout,
+                 transfer: transfer, reportsStatus: reportsStatus, method: method, launch: { try $0.run() })
+    }
+
+    private static func send(socket: String, path: String, body: Data?, operationID: String?,
+                             timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false,
+                             method: String? = nil, launch: (Process) throws -> Void) throws -> Data {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/curl")
         var args = ["--disable", "--silent", "--show-error", "--max-time", String(timeout), "--noproxy", "*",
@@ -366,7 +382,7 @@ actor ServiceClient {
         let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        try process.run()
+        try launch(process)
         transfer?.started(process)
         if let body {
             try input.fileHandleForWriting.write(contentsOf: body)

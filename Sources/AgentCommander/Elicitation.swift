@@ -904,7 +904,10 @@ extension ElicitationModel {
         ElicitationModel(
             service: Service(
                 list: { workerID in try await reader.elicitations(workerID) },
-                reply: { workerID, id, body in try await reader.replyToElicitation(workerID, id: id, body: body) }),
+                reply: { workerID, id, body in
+                    let selection = reader.endpointSelection
+                    try await reader.replyToElicitation(workerID, id: id, body: body, expecting: selection)
+                }),
             openExternally: { url in _ = NSWorkspace.shared.open(url) })
     }
 }
@@ -1556,12 +1559,12 @@ extension ServiceClient {
     /// Sends the owner's decision on one request. `body` is the whole JSON request from
     /// `ElicitationReply.body`. A refusal carries its status, so a 404 or 409 reads as withdrawn.
     /// Off the request queue and off the main actor; it is not cancelled with the panel.
-    @MainActor func replyToElicitation(_ workerID: String, id: String, body: Data) async throws {
+    @MainActor func replyToElicitation(_ workerID: String, id: String, body: Data,
+                                      expecting selection: ServiceEndpoint.Selection) async throws {
         try Task.checkCancellation()
-        let socket = socket
         let path = Self.elicitationReplyPath(workerID, id: id)
         _ = try await Task.detached(priority: .userInitiated) {
-            try Self.send(socket: socket, path: path, body: body, operationID: nil, reportsStatus: true)
+            try self.send(path: path, body: body, reportsStatus: true, expecting: selection)
         }.value
     }
 

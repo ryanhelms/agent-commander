@@ -333,6 +333,47 @@ private final class RecordingSocket: @unchecked Sendable {
         await #expect(throws: ServiceError.self) { try await client.startService(expecting: endpoint.selection) }
     }
 
+    @Test(arguments: [false, true])
+    func elicitationReplyDispatchRejectsAStaleSelection(returnToOriginal: Bool) async {
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/dev/null/local.sock"])
+        let client = ServiceClient(endpoint: endpoint)
+        let selection = client.endpointSelection
+        endpoint.select(.init(destination: "fixture", socket: "/dev/null/remote.sock"))
+        if returnToOriginal {
+            endpoint.select(nil)
+            #expect(client.endpointSelection.socket == selection.socket)
+        }
+
+        let body = ElicitationReply.body(action: .decline, content: nil)
+        await #expect(throws: CancellationError.self) {
+            try await client.replyToElicitation("w-1", id: "e-1", body: body, expecting: selection)
+        }
+    }
+
+    @Test func elicitationReplyDispatchUsesTheUnchangedSelectionAndReportsRefusals() async throws {
+        let remote = try RecordingSocket { line in
+            if line.contains("/withdrawn/reply") {
+                let body = #"{"error":"Withdrawn"}"#
+                return "HTTP/1.1 409 Conflict\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+            }
+            return Self.ok("{}")
+        }
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/dev/null/local.sock"])
+        let host = ServiceEndpoint.Remote(destination: "fixture", socket: remote.path)
+        endpoint.select(host)
+        let client = ServiceClient(endpoint: endpoint)
+        let selection = client.endpointSelection
+        endpoint.select(host)
+
+        let body = ElicitationReply.body(action: .decline, content: nil)
+        try await client.replyToElicitation("w 1", id: "e/2", body: body, expecting: selection)
+        await #expect(throws: ServiceStatusError(status: 409, message: "Withdrawn")) {
+            try await client.replyToElicitation("w 1", id: "withdrawn", body: body, expecting: selection)
+        }
+        #expect(remote.requests == ["POST /v1/workers/w%201/elicitations/e%2F2/reply HTTP/1.1",
+                                    "POST /v1/workers/w%201/elicitations/withdrawn/reply HTTP/1.1"])
+    }
+
     // MARK: A dropped connection and the event streams
 
     /// A script standing in for `agentctl host connect`: it says `ready`, then stays quiet.
