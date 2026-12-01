@@ -10,6 +10,8 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +33,7 @@ type chatInput struct {
 	Anchor         string                `json:"anchor,omitempty"`
 	File           *actions.ChatFilePart `json:"file,omitempty"`
 	FromPart       int64                 `json:"fromPart,omitempty"`
+	Attempt        int                   `json:"attempt,omitempty"`
 	PartCount      int                   `json:"partCount,omitempty"`
 	Offset         int64                 `json:"offset,omitempty"`
 	AnswerMessages bool                  `json:"answerMessages,omitempty"`
@@ -170,10 +173,10 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	if err != nil {
 		return nil, err
 	}
-	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, raw)
+	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, "", raw)
 }
 
-func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID string, raw json.RawMessage) (any, error) {
+func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage) (any, error) {
 	var catalog struct {
 		Resources []control.Resource
 		Directory []control.DirectoryResource
@@ -194,7 +197,13 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 	if destination == "" {
 		return nil, a.chatGrantError(ctx, s, binding, action, catalog.Directory)
 	}
-	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{{destination, action, raw}}})
+	target := Target{destination, action, raw}
+	if previousOperation != "" {
+		if err := a.authorizeChatFileRetry(ctx, s, binding, previousOperation, target); err != nil {
+			return nil, err
+		}
+	}
+	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}})
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +326,7 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 	case "send":
 		return a.sendChat(ctx, s, binding, in, "")
 	case "file-part":
-		if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) || in.File == nil {
+		if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) || in.File == nil || in.Attempt < 0 {
 			return nil, actions.ErrInvalid
 		}
 		part := *in.File
@@ -338,8 +347,12 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		if err != nil {
 			return nil, err
 		}
-		operation := chatFileOperation(part.MessageID, part.Index)
-		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, raw)
+		operation := chatFileOperation(part.MessageID, part.Index, in.Attempt)
+		var previous string
+		if in.Attempt > 0 {
+			previous = chatFileOperation(part.MessageID, part.Index, in.Attempt-1)
+		}
+		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw)
 	case "file-status":
 		return a.chatFileStatus(ctx, s, binding, in)
 	case "read-file":
@@ -374,47 +387,112 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 	}
 }
 
-func chatFileOperation(messageID string, index int64) string {
-	return key(messageID + "\x00" + strconv.FormatInt(index, 10))
+func chatFileOperation(messageID string, index int64, attempt int) string {
+	original := messageID + "\x00" + strconv.FormatInt(index, 10)
+	if attempt == 0 {
+		return key(original)
+	}
+	return key(original + "\x00" + strconv.Itoa(attempt))
+}
+
+func (a *Agent) authorizeChatFileRetry(ctx context.Context, s identity.Session, binding chatBinding, previousOperation string, target Target) error {
+	path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(previousOperation)+".json")
+	record, err := readSendRecord(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("The previous AC Chat file attempt was not submitted")
+	}
+	if err != nil {
+		return err
+	}
+	intent, err := json.Marshal(Submit{ID: previousOperation, Targets: []Target{target}})
+	if err != nil {
+		return err
+	}
+	if record.Digest != key(string(intent)) {
+		return errors.New("An AC Chat file retry must use the original bytes and recipient")
+	}
+	row, err := a.chatFileDelivery(ctx, s, binding, previousOperation)
+	if err != nil {
+		return err
+	}
+	status, _ := row["status"].(string)
+	if !retryableChatFile(status) {
+		return errors.New("Only expired or uncertain AC Chat file parts can be resubmitted")
+	}
+	return nil
+}
+
+func retryableChatFile(status string) bool {
+	return status == "expired" || status == "uncertain"
+}
+
+func (a *Agent) chatFileDelivery(ctx context.Context, s identity.Session, binding chatBinding, operation string) (map[string]any, error) {
+	result, err := a.receipt(ctx, s, operation)
+	if errors.Is(err, errUnknownSubmission) {
+		return map[string]any{"status": "unsubmitted"}, nil
+	}
+	if err != nil {
+		var refusal statusError
+		// A submission may have been journaled locally without reaching the
+		// relay. Its sealed deadline still prevents that attempt from delivering.
+		if errors.As(err, &refusal) && refusal.code == http.StatusNotFound {
+			path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(operation)+".json")
+			record, readErr := readSendRecord(path)
+			if readErr == nil && len(record.Wire.Children) == 1 {
+				child := record.Wire.Children[0]
+				a.mu.Lock()
+				peer := a.policy.Pins[child.Device]
+				a.mu.Unlock()
+				if child.Action == actions.ChatFileAction && peer.User == binding.peer {
+					status := "unconfirmed"
+					if !child.ExpiresAt.After(time.Now()) {
+						status = "expired"
+					}
+					return map[string]any{"status": status}, nil
+				}
+			}
+		}
+		return nil, err
+	}
+	rows := allRows(result)
+	if len(rows) != 1 || rows[0]["action"] != actions.ChatFileAction || rows[0]["peer"] != binding.peer {
+		return nil, actions.ErrDenied
+	}
+	return rows[0], nil
 }
 
 func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding chatBinding, in chatInput) (any, error) {
 	messageID, decodeErr := hex.DecodeString(in.MessageID)
 	const maxPage = 32
 	if decodeErr != nil || len(messageID) != 32 || in.FromPart < 0 || in.FromPart > math.MaxInt64-maxPage ||
-		in.PartCount < 1 || in.PartCount > maxPage {
+		in.PartCount < 1 || in.PartCount > maxPage || in.Attempt < 0 {
 		return nil, actions.ErrInvalid
 	}
 	type partStatus struct {
 		Index      int64                   `json:"index"`
 		Status     string                  `json:"status"`
+		Retryable  bool                    `json:"retryable,omitempty"`
 		Attachment *actions.ChatAttachment `json:"attachment,omitempty"`
 	}
 	parts := make([]partStatus, 0, in.PartCount)
 	for index := in.FromPart; index < in.FromPart+int64(in.PartCount); index++ {
-		receipt, err := a.receipt(ctx, s, chatFileOperation(in.MessageID, index))
-		part := partStatus{Index: index, Status: "unsubmitted"}
-		switch {
-		case errors.Is(err, errUnknownSubmission):
-		case err != nil:
+		row, err := a.chatFileDelivery(ctx, s, binding, chatFileOperation(in.MessageID, index, in.Attempt))
+		if err != nil {
 			return nil, err
-		default:
-			rows := allRows(receipt)
-			if len(rows) != 1 || rows[0]["action"] != actions.ChatFileAction || rows[0]["peer"] != binding.peer {
-				return nil, actions.ErrDenied
+		}
+		part := partStatus{Index: index}
+		part.Status, _ = row["status"].(string)
+		part.Retryable = retryableChatFile(part.Status)
+		if part.Status == "completed" {
+			value, _ := json.Marshal(row["result"])
+			var proof struct {
+				MessageID  string
+				Attachment *actions.ChatAttachment
 			}
-			part.Status, _ = rows[0]["status"].(string)
-			if part.Status == "completed" {
-				value, _ := json.Marshal(rows[0]["result"])
-				var proof struct {
-					MessageID  string
-					Attachment *actions.ChatAttachment
-				}
-				if json.Unmarshal(value, &proof) != nil || proof.MessageID != in.MessageID {
-					part.Status = "unverified"
-				} else {
-					part.Attachment = proof.Attachment
-				}
+			if json.Unmarshal(value, &proof) != nil || proof.MessageID != in.MessageID {
+				part.Status = "unverified"
+			} else {
+				part.Attachment = proof.Attachment
 			}
 		}
 		parts = append(parts, part)
@@ -422,7 +500,7 @@ func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding 
 	if _, err := a.activeChat(s, binding.token); err != nil {
 		return nil, err
 	}
-	return map[string]any{"messageId": in.MessageID, "parts": parts, "nextPart": in.FromPart + int64(in.PartCount)}, nil
+	return map[string]any{"messageId": in.MessageID, "parts": parts, "attempt": in.Attempt, "nextPart": in.FromPart + int64(in.PartCount)}, nil
 }
 
 func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {

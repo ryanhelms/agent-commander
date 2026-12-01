@@ -41,12 +41,12 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Set deliveryOnly for updates that should not trigger an automatic reply. Reuse the same id when retrying this exact note.', {
     to: string, text: string, id: string, deliveryOnly: { type: 'boolean' },
   }, ['to', 'text']),
-  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256.', {
-    to: string, path: string, name: string, id: string, sha256: string, fromPart: offset,
+  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Use replyTo with the incoming inbox item ID to send an attachment as a reply.', {
+    to: string, path: string, name: string, id: string, sha256: string, replyTo: string, fromPart: offset, attempt: offset,
     partLimit: { type: 'integer', minimum: 1, maximum: 1024 },
   }, ['to', 'path']),
   tool('ac_chat_file_status', 'Check outgoing file-part receipts using the messageId returned by send. An attachment in a completed result confirms that the peer verified and published the whole file. Omit partCount to check one part.', {
-    messageId: string, fromPart: offset, partCount: { type: 'integer', minimum: 1, maximum: 32 },
+    messageId: string, fromPart: offset, attempt: offset, partCount: { type: 'integer', minimum: 1, maximum: 32 },
   }, ['messageId']),
   tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and verified against the inbox digest. Supply sha256 to verify an older peer. Without path, returns paged text starting at offset. Set binary to get one base64 page.', {
     messageId: string, path: string, sha256: string, offset, binary: { type: 'boolean' }, maxBytes: { type: 'integer', minimum: 4, maximum: 1024 * 1024 },
@@ -247,7 +247,7 @@ async function submitFilePart(body, current) {
 
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
 // replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
-async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimit = Infinity) {
+async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimit = Infinity, attempt = 0) {
   const count = Math.max(1, Math.ceil(file.size / partBytes));
   if (fromPart >= count) throw new Error('AC Chat start part is beyond the file.');
   const nextPart = Math.min(count, fromPart + partLimit);
@@ -255,17 +255,17 @@ async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimi
   let result;
   for (let index = fromPart; index < nextPart; index++) {
     const data = (await readPart(index)).toString('base64');
-    result = await submitFilePart({ to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } }, current);
+    result = await submitFilePart({ to, id, ...(replyTo && { replyTo }), ...(attempt && { attempt }), file: { ...file, index, data } }, current);
   }
-  return { ...result, id, parts: count, nextPart, complete: nextPart === count, deliveryVerified: false, attachment: file };
+  return { ...result, id, attempt, parts: count, nextPart, complete: attempt === 0 && nextPart === count, deliveryVerified: false, attachment: file };
 }
 
 async function sendFile(args) {
   const info = await stat(args.path);
   if (!info.isFile()) throw new Error('ac_chat_send_file needs a regular file.');
   if (args.sha256 && !/^[a-f0-9]{64}$/.test(args.sha256)) throw new Error('Expected a lowercase SHA-256 digest.');
-  if ((args.fromPart ?? 0) > 0 && (!args.id || !args.sha256)) {
-    throw new Error('Resume with the id and SHA-256 returned by the previous upload.');
+  if (((args.fromPart ?? 0) > 0 || (args.attempt ?? 0) > 0) && (!args.id || !args.sha256)) {
+    throw new Error('Resume or retry with the id and SHA-256 returned by the previous upload.');
   }
   const { size, sha256 } = args.sha256 ? { size: info.size, sha256: args.sha256 } : await fileDigest(args.path);
   const name = args.name ?? basename(args.path);
@@ -275,7 +275,7 @@ async function sendFile(args) {
     return await sendParts(args.to, args.id ?? 'file-' + sha256.slice(0, 56), { name, size, sha256 }, async index => {
       const { bytesRead } = await handle.read(buffer, 0, partBytes, index * partBytes);
       return buffer.subarray(0, bytesRead);
-    }, undefined, args.fromPart, args.partLimit);
+    }, args.replyTo, args.fromPart, args.partLimit, args.attempt);
   } finally {
     await handle.close();
   }

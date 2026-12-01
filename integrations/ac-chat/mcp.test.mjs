@@ -176,9 +176,16 @@ test('large files and oversized text travel as assembled attachments', { timeout
       assert.equal(req.headers.authorization, 'Bearer private-ryan');
       assert.equal(input.fromPart, 2);
       assert.equal(input.partCount, 1);
-      data = { messageId: input.messageId, nextPart: 3, parts: [{ index: 2, status: 'completed',
+      assert.equal(input.attempt, 1);
+      data = { messageId: input.messageId, nextPart: 3, attempt: 1, parts: [{ index: 2, status: 'completed',
         attachment: { name: 'sample.bin', size: 90100, sha256: 'f'.repeat(64) } }] };
     } else if (req.url === '/chat/file-part') {
+      if (input.attempt) {
+        assert.equal(input.attempt, 1);
+        assert.equal(input.file.index, 2);
+        res.end(JSON.stringify({ ok: true, data: { messageId: 'logical-' + input.id } }));
+        return;
+      }
       const replying = req.headers.authorization === 'Bearer private-nicc';
       assert.equal(req.headers.authorization, replying ? 'Bearer private-nicc' : 'Bearer private-ryan');
       assert.equal(input.to, replying ? 'ryan' : 'nicc');
@@ -334,6 +341,11 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(replied.largeText, true);
   assert.equal(replied.parts, Math.ceil(Buffer.byteLength(longReply) / 32768));
   assert.deepEqual([...new Set(replyParts)], [textItem]);
+  const attachmentReply = JSON.parse((await receiver.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: { to: 'ryan', path: source, id: 'binary-reply', replyTo: textItem },
+  })).content[0].text);
+  assert.equal(attachmentReply.parts, 4);
+  assert.deepEqual([...new Set(replyParts)], [textItem]);
 
   // Text that fits the 4096-byte JSON limit stays inline; escapes count toward that limit.
   await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'x'.repeat(4094) } });
@@ -341,12 +353,18 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(JSON.parse(escaped.content[0].text).largeText, true);
   assert.deepEqual(inlineSends, ['x'.repeat(4094)]);
   const outgoing = await sender.call('tools/call', {
-    name: 'ac_chat_file_status', arguments: { messageId: 'f'.repeat(64), fromPart: 2 },
+    name: 'ac_chat_file_status', arguments: { messageId: 'f'.repeat(64), fromPart: 2, attempt: 1 },
   });
   const proof = JSON.parse(outgoing.content[0].text);
+  assert.equal(proof.attempt, 1);
   assert.equal(proof.nextPart, 3);
+  const attempted = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: { to: 'nicc', path: source, id: initial.id, sha256: digest,
+      fromPart: 2, partLimit: 1, attempt: 1 },
+  })).content[0].text);
+  assert.equal(attempted.attempt, 1);
+  assert.equal(attempted.messageId, sent.messageId);
   assert.equal(proof.parts[0].attachment.sha256, 'f'.repeat(64));
-
 });
 
 test('grant failures are explained and text falls back to files only when chat.file is granted', { timeout: 10000 }, async t => {

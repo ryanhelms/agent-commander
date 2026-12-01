@@ -410,4 +410,77 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if len(interactiveInbox.Messages) != 1 || interactiveInbox.Messages[0].MessageID != interactiveNote.MessageID {
 		t.Fatalf("reopened mailbox did not receive: %+v", interactiveInbox)
 	}
+
+	// An expired submission can be replaced without changing the logical file
+	// or weakening the current grant. Hold the receiver offline during setup.
+	nick.agent.Close()
+	retryBytes := []byte("One file, even after the relay attempt expires.")
+	retryDigest := sha256.Sum256(retryBytes)
+	retryPart := &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{
+		Name: "retried.txt", Size: int64(len(retryBytes)), SHA256: hex.EncodeToString(retryDigest[:]),
+	}, Data: retryBytes}
+	retryInput := chatInput{To: nick.handle, ID: "expired-file-part", File: retryPart}
+	var firstAttempt struct {
+		MessageID  string
+		Submission struct{ ID string }
+	}
+	must(ryan, "file-part", managedSender.Token, retryInput, &firstAttempt)
+	retryInput.Attempt = 1
+	if errText = call(ryan, "file-part", managedSender.Token, retryInput, nil); !strings.Contains(errText, "Only expired or uncertain") {
+		t.Fatalf("a pending part was allowed a new relay operation: %q", errText)
+	}
+	tag, err := db.Exec(ctx, `UPDATE mp_children SET status='expired' WHERE parent=$1 AND status='pending'`, firstAttempt.Submission.ID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("could not expire exactly one test submission: %v", err)
+	}
+	var beforeRetry struct {
+		Parts []struct {
+			Status    string
+			Retryable bool
+		}
+	}
+	must(ryan, "file-status", managedSender.Token, chatInput{MessageID: firstAttempt.MessageID, PartCount: 1}, &beforeRetry)
+	if len(beforeRetry.Parts) != 1 || !beforeRetry.Parts[0].Retryable || beforeRetry.Parts[0].Status != "expired" {
+		t.Fatalf("expired part was not identified for retry: %+v", beforeRetry)
+	}
+	altered := *retryPart
+	altered.Data = bytes.Clone(retryBytes)
+	altered.Data[0] ^= 1
+	retryInput.File = &altered
+	if errText = call(ryan, "file-part", managedSender.Token, retryInput, nil); !strings.Contains(errText, "original bytes and recipient") {
+		t.Fatalf("a retry accepted changed content: %q", errText)
+	}
+	retryInput.File = retryPart
+	retried, duplicate := firstAttempt, firstAttempt
+	must(ryan, "file-part", managedSender.Token, retryInput, &retried)
+	must(ryan, "file-part", managedSender.Token, retryInput, &duplicate)
+	if retried.MessageID != firstAttempt.MessageID || retried.Submission.ID == firstAttempt.Submission.ID || duplicate != retried {
+		t.Fatalf("retry did not preserve the logical file and its new stable operation: %+v %+v", retried, duplicate)
+	}
+	nick.agent, err = New(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nick.agent.Close)
+	nick.api = nick.agent.Handler()
+	nick.waitOnline(t, ctx)
+	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &reopened)
+	var retryInbox inbox
+	must(nick, "wait", reopened.Token, chatInput{After: interactiveInbox.Messages[0].ID, WaitSeconds: 10}, &retryInbox)
+	if len(retryInbox.Messages) != 1 || retryInbox.Messages[0].MessageID != firstAttempt.MessageID ||
+		retryInbox.Messages[0].Attachment == nil || *retryInbox.Messages[0].Attachment != retryPart.ChatAttachment {
+		t.Fatalf("restarted peer did not receive exactly one attachment: %+v", retryInbox)
+	}
+	var retryProof transferStatus
+	retryDeadline := time.Now().Add(5 * time.Second)
+	for {
+		must(ryan, "file-status", managedSender.Token, chatInput{MessageID: retried.MessageID, PartCount: 1, Attempt: 1}, &retryProof)
+		if len(retryProof.Parts) == 1 && retryProof.Parts[0].Attachment != nil && *retryProof.Parts[0].Attachment == retryPart.ChatAttachment {
+			break
+		}
+		if time.Now().After(retryDeadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatalf("retried attachment lacked a signed publication receipt: %+v", retryProof)
+		}
+	}
+
 }
