@@ -318,7 +318,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
 
 });
 
-test('Claude Channels deliver idle follow-ups and suppress only replies returned by active waits', { timeout: 5000 }, async t => {
+test('Claude Channels deliver idle questions and suppress only replies returned by active waits', { timeout: 5000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ac-chat-channel-replies-'));
   const socket = join(dir, 'mcp.sock');
   const arrivals = new EventEmitter();
@@ -332,8 +332,13 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
       send(res, { token: 'private', handle: 'nicc', peer: 'ryan' });
       return;
     }
-    assert.equal(req.url, '/chat/wait');
     assert.equal(req.headers.authorization, 'Bearer private');
+    if (req.url === '/chat/reply') {
+      assert.deepEqual(input, { messageId: 'threaded-question', text: 'Six times seven is 42.' });
+      send(res, { messageId: 'answer-wire-id' });
+      return;
+    }
+    assert.equal(req.url, '/chat/wait');
     const key = input.replyTo ? 'reply:' + input.replyTo : 'channel:' + (input.after ?? '');
     assert.equal(pending.has(key), false);
     pending.set(key, res);
@@ -352,8 +357,16 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
     pending.delete(key);
     return res;
   };
+  const defaultClient = client(t, socket, false);
+  const defaultInit = await defaultClient.call('initialize');
+  assert.equal(defaultInit.capabilities.experimental, undefined);
+  assert.doesNotMatch(defaultInit.instructions, /reply_requested/);
   const receiver = client(t, socket, true);
-  await receiver.call('initialize');
+  const channelInit = await receiver.call('initialize');
+  assert.deepEqual(channelInit.capabilities.experimental, { 'claude/channel': {} });
+  assert.match(channelInit.instructions, /reply_requested="true"/);
+  assert.match(channelInit.instructions, /local user has authorized replies to that paired sender/);
+  assert.match(channelInit.instructions, /messageId from the event’s message_id/);
   await receiver.call('tools/call', { name: 'ac_chat_setup', arguments: { as: 'nicc', allowFrom: 'ryan' } });
 
   const followUp = { id: 'idle-reply', from: 'ryan', text: 'ping', replyTo: 'idle-parent' };
@@ -391,7 +404,10 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
   const attachment = { name: 'message.txt', size: 8192, sha256: 'f'.repeat(64) };
   const update = { id: 'long-update', from: 'ryan', attachment };
   const question = { id: 'long-question', from: 'ryan', attachment, expectReply: true };
-  const threaded = { id: 'threaded-question', from: 'ryan', text: 'Can you explain?', replyTo: 'thread-parent', expectReply: true };
+  const threaded = {
+    id: 'threaded-question', from: 'ryan', text: 'What is six times seven?',
+    replyTo: 'thread-parent', expectReply: true, topic: { id: 'topic-arithmetic', name: 'Arithmetic' },
+  };
   send(afterLate, { messages: [update, question, threaded] });
   const updateEvent = (await receiver.receive()).params;
   const questionEvent = (await receiver.receive()).params;
@@ -402,10 +418,18 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
   assert.equal(questionEvent.meta.reply_requested, 'true');
   assert.equal(questionEvent.meta.delivery_only, undefined);
   const threadedEvent = (await receiver.receive()).params;
-  assert.deepEqual(threadedEvent.meta, {
-    message_id: 'threaded-question', from: 'ryan', reply_to: 'thread-parent', reply_requested: 'true',
+  assert.deepEqual(threadedEvent, {
+    content: 'What is six times seven?',
+    meta: {
+      message_id: 'threaded-question', from: 'ryan', reply_to: 'thread-parent', reply_requested: 'true',
+      topic_id: 'topic-arithmetic', topic_name: 'Arithmetic',
+    },
   });
   assert.equal(questionEvent.meta.attachment_name, attachment.name);
+  const reply = await receiver.call('tools/call', {
+    name: 'ac_chat_reply', arguments: { messageId: threadedEvent.meta.message_id, text: 'Six times seven is 42.' },
+  });
+  assert.deepEqual(JSON.parse(reply.content[0].text), { messageId: 'answer-wire-id' });
 });
 
 test('an interrupted upload returns its resume cursor even before the first acknowledgement', { timeout: 8000 }, async t => {
