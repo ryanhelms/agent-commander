@@ -26,7 +26,7 @@ type darwinStatusWatcher struct {
 	stream   C.FSEventStreamRef
 	streamID uintptr
 	keychain *keychainStatusSubscription
-	vnodes   map[credentialVnodeIdentity]credentialVnode
+	vnodes   map[vnodeIdentity]watchedVnode
 
 	signalMu sync.Mutex // native callbacks never need mu
 	changes  chan struct{}
@@ -56,24 +56,13 @@ func (w *darwinStatusWatcher) SetPaths(directories []string) error {
 	var stream C.FSEventStreamRef
 	var id uintptr
 	if len(directories) > 0 {
-		paths := C.harness_status_paths()
-		if paths == 0 {
-			return errors.New("allocate harness FSEvents paths")
+		paths, err := newFSEventPaths(directories)
+		if err != nil {
+			return err
 		}
 		defer C.CFRelease(C.CFTypeRef(paths))
-		for _, directory := range directories {
-			if strings.ContainsRune(directory, 0) {
-				return errors.New("harness FSEvents path contains NUL")
-			}
-			path := C.CString(directory)
-			added := C.harness_status_append_path(paths, path)
-			C.free(unsafe.Pointer(path))
-			if added == 0 {
-				return errors.New("encode harness FSEvents path")
-			}
-		}
 		id = registerStatusCallback(func() { w.signal(false) })
-		stream = C.harness_status_create_stream(C.CFArrayRef(paths), C.uintptr_t(id))
+		stream = C.harness_status_create_stream(paths, C.uintptr_t(id))
 		if stream == nil {
 			statusCallbacks.Delete(id)
 			return errors.New("create harness FSEvents stream")
@@ -92,6 +81,45 @@ func (w *darwinStatusWatcher) SetPaths(directories []string) error {
 	w.paths = slices.Clone(directories)
 	w.stream, w.streamID = stream, id
 	return nil
+}
+
+func newFSEventPaths(directories []string) (C.CFArrayRef, error) {
+	paths := C.harness_status_paths()
+	if paths == 0 {
+		return 0, errors.New("allocate harness FSEvents paths")
+	}
+	for _, directory := range directories {
+		if strings.ContainsRune(directory, 0) {
+			C.CFRelease(C.CFTypeRef(paths))
+			return 0, errors.New("harness FSEvents path contains NUL")
+		}
+		path := C.CString(directory)
+		added := C.harness_status_append_path(paths, path)
+		C.free(unsafe.Pointer(path))
+		if added == 0 {
+			C.CFRelease(C.CFTypeRef(paths))
+			return 0, errors.New("encode harness FSEvents path")
+		}
+	}
+	return C.CFArrayRef(paths), nil
+}
+
+// Compare with the paths on the actual native stream, rather than the Go copy.
+func (w *darwinStatusWatcher) fseventPathsMatch(directories []string) bool {
+	if w.stream == nil {
+		return len(directories) == 0
+	}
+	actual := C.FSEventStreamCopyPathsBeingWatched(w.stream)
+	if actual == 0 {
+		return false
+	}
+	defer C.CFRelease(C.CFTypeRef(actual))
+	expected, err := newFSEventPaths(directories)
+	if err != nil {
+		return false
+	}
+	defer C.CFRelease(C.CFTypeRef(expected))
+	return C.CFEqual(C.CFTypeRef(actual), C.CFTypeRef(expected)) != 0
 }
 
 func (w *darwinStatusWatcher) stopStream() {

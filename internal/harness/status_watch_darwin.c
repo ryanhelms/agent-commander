@@ -121,7 +121,7 @@ int harness_status_vnode_start(const char *path, Boolean directory, uintptr_t id
     *inode = (uint64_t)info.st_ino;
     *result = vnode;
     dispatch_activate(vnode->source);
-    // The monitor scans after SetCredentials returns. Arm the kernel source
+    // The monitor scans after SetVnodePaths returns. Arm the kernel source
     // first so a change during the scan is observed.
     dispatch_semaphore_wait(vnode->lifecycle, DISPATCH_TIME_FOREVER);
     return 0;

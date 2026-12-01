@@ -74,7 +74,80 @@ func TestDarwinStatusWatcherKeychainRegistrationLifecycle(t *testing.T) {
 	}
 }
 
-func TestDarwinStatusWatcherFSEvents(t *testing.T) {
+func TestDarwinStatusWatcherFSEventsLifecycle(t *testing.T) {
+	watcher := &darwinStatusWatcher{changes: make(chan struct{}, 1)}
+	t.Cleanup(watcher.Close)
+	canonicalTempDir := func() string {
+		t.Helper()
+		// FSEvents reports canonical paths even if registration used an alias.
+		directory, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return directory
+	}
+	first, second := []string{canonicalTempDir()}, []string{canonicalTempDir(), canonicalTempDir()}
+
+	before := nextStatusCallbackID.Load()
+	err := watcher.SetPaths(first)
+	if errors.Is(err, errStatusFSEventsUnavailable) {
+		if _, found := statusCallbacks.Load(uintptr(before + 1)); found || watcher.stream != nil {
+			t.Fatal("failed FSEvents startup retained the callback or stream")
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalID := watcher.streamID
+	if err := watcher.SetPaths(first); err != nil || watcher.streamID != originalID || !watcher.fseventPathsMatch(first) {
+		t.Fatalf("unchanged paths did not retain the native stream: %v", err)
+	}
+	if err := watcher.SetPaths([]string{"/invalid\x00directory"}); err == nil {
+		t.Fatal("accepted a path containing NUL")
+	}
+	if watcher.streamID != originalID || !watcher.fseventPathsMatch(first) {
+		t.Fatal("failed path update displaced the active stream")
+	}
+	if err := watcher.SetPaths(second); err != nil || !watcher.fseventPathsMatch(second) {
+		t.Fatalf("replacement paths did not reach the native stream: %v", err)
+	}
+	if _, found := statusCallbacks.Load(originalID); found || watcher.streamID == originalID {
+		t.Fatal("replacement paths did not retire the previous stream")
+	}
+	replacementID := watcher.streamID
+	callback, found := statusCallbacks.Load(replacementID)
+	if !found {
+		t.Fatal("replacement stream has no registered callback")
+	}
+	callback.(func())()
+	select {
+	case <-watcher.Changes():
+	default:
+		t.Fatal("registered callback did not wake the watcher")
+	}
+	if watcher.TakeKeychainChange() {
+		t.Fatal("FSEvents callback marked the Keychain dirty")
+	}
+	if err := watcher.SetPaths(nil); err != nil || watcher.stream != nil || watcher.streamID != 0 {
+		t.Fatalf("empty paths did not release the stream: %v", err)
+	}
+	if _, found := statusCallbacks.Load(replacementID); found {
+		t.Fatal("empty paths left the retired callback registered")
+	}
+	if err := watcher.SetPaths(first); err != nil {
+		t.Fatal(err)
+	}
+	reopenedID := watcher.streamID
+	watcher.Close()
+	if _, found := statusCallbacks.Load(reopenedID); found || watcher.stream != nil || watcher.streamID != 0 {
+		t.Fatal("Close did not release the native stream and callback")
+	}
+}
+
+func TestDarwinStatusWatcherFSEventsDaemonDelivery(t *testing.T) {
+	if os.Getenv("AGENT_COMMANDER_FSEVENTS_DIAGNOSTIC") != "1" {
+		t.Skip("set AGENT_COMMANDER_FSEVENTS_DIAGNOSTIC=1 to check host daemon delivery")
+	}
 	watcher := &darwinStatusWatcher{changes: make(chan struct{}, 1)}
 	t.Cleanup(watcher.Close)
 
@@ -112,49 +185,15 @@ func TestDarwinStatusWatcherFSEvents(t *testing.T) {
 	}
 
 	first, second := newFile(), newFile()
-	before := nextStatusCallbackID.Load()
-	err := watcher.SetPaths([]string{filepath.Dir(first)})
-	if errors.Is(err, errStatusFSEventsUnavailable) {
-		if _, found := statusCallbacks.Load(uintptr(before + 1)); found || watcher.stream != nil {
-			t.Fatal("failed FSEvents startup retained the callback or stream")
-		}
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	originalID := watcher.streamID
 	setPath(first)
-	if watcher.streamID != originalID {
-		t.Fatal("unchanged paths replaced the stream")
-	}
-	if err := watcher.SetPaths([]string{"/invalid\x00directory"}); err == nil {
-		t.Fatal("accepted a path containing NUL")
-	}
-	if watcher.streamID != originalID {
-		t.Fatal("failed path update displaced the active stream")
-	}
 	changeFile(first)
 
 	setPath(second)
-	if _, found := statusCallbacks.Load(originalID); found || watcher.streamID == originalID {
-		t.Fatal("replacement paths did not retire the previous stream")
-	}
 	select {
 	case <-watcher.Changes():
 	default:
 	}
 	changeFile(second)
-	if err := watcher.SetPaths(nil); err != nil {
-		t.Fatal(err)
-	}
-	if watcher.stream != nil {
-		t.Fatal("empty paths did not release the stream")
-	}
-	setPath(first)
-	watcher.Close()
-	if watcher.stream != nil {
-		t.Fatal("Close did not release the stream")
-	}
 }
 
 func TestDarwinCredentialVnodeSignalsInPlaceWrite(t *testing.T) {
@@ -170,8 +209,8 @@ func TestDarwinCredentialVnodeSignalsInPlaceWrite(t *testing.T) {
 	}
 	// Subscribe to only the file. Its directory cannot report an in-place
 	// content change, and neither FSEvents nor Keychain is attached.
-	watcher.vnodes = make(map[credentialVnodeIdentity]credentialVnode)
-	if err := watcher.followCredentialVnode(watcher.vnodes, file, info); err != nil {
+	watcher.vnodes = make(map[vnodeIdentity]watchedVnode)
+	if err := watcher.followVnode(watcher.vnodes, file, info); err != nil {
 		t.Fatal(err)
 	}
 	if len(watcher.vnodes) != 1 {
@@ -191,14 +230,14 @@ func TestDarwinCredentialVnodeRebindsAfterParentAndFileReplacement(t *testing.T)
 	bind := func(count int) {
 		t.Helper()
 		// Duplicate spellings of the same vnode share the same subscription.
-		if err := watcher.SetCredentials([]string{file, file}, nil); err != nil {
+		if err := watcher.SetVnodePaths([]string{file, file}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if len(watcher.vnodes) != count || watcher.stream != nil || watcher.keychain != nil {
 			t.Fatalf("wanted %d vnode watches and no other native subscriptions, got %d", count, len(watcher.vnodes))
 		}
 		select {
-		case <-watcher.Changes(): // SetCredentials also requests a reconciliation after a rebind.
+		case <-watcher.Changes(): // SetVnodePaths also requests a reconciliation after a rebind.
 		default:
 		}
 	}
@@ -209,7 +248,7 @@ func TestDarwinCredentialVnodeRebindsAfterParentAndFileReplacement(t *testing.T)
 			t.Fatal(err)
 		}
 		stat := info.Sys().(*syscall.Stat_t)
-		id := watcher.vnodes[credentialVnodeIdentity{device: uint64(stat.Dev), inode: stat.Ino}].id
+		id := watcher.vnodes[vnodeIdentity{device: uint64(stat.Dev), inode: stat.Ino}].id
 		if id == 0 {
 			t.Fatal("the current credential inode is not watched")
 		}
@@ -266,9 +305,89 @@ func TestDarwinCredentialVnodeRebindsAfterParentAndFileReplacement(t *testing.T)
 	}
 }
 
-type credentialVnodeOnlyWatcher struct{ *darwinStatusWatcher }
+type vnodeOnlyWatcher struct{ *darwinStatusWatcher }
 
-func (credentialVnodeOnlyWatcher) SetPaths([]string) error { return nil }
+func (vnodeOnlyWatcher) SetPaths([]string) error { return nil }
+
+func TestDarwinVnodeTracksHarnessExecutableInPath(t *testing.T) {
+	f := newFixture(t)
+	executable := filepath.Join(f.bin, "qwen")
+	m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "qwen")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	m.newWatcher = func() (statusChangeWatcher, error) {
+		return vnodeOnlyWatcher{&darwinStatusWatcher{changes: make(chan struct{}, 1)}}, nil
+	}
+	first, updates := monitorSubscription(t, m)
+	assertInstalled := func(status Status, installed bool) {
+		t.Helper()
+		if status.Installed != installed || installed && status.Executable != executable || !installed && status.Executable != "" {
+			t.Fatalf("expected installed=%t at %q, got %+v", installed, executable, status)
+		}
+	}
+	change := func(installed bool, action func() error) {
+		t.Helper()
+		f.advance(time.Minute)
+		if err := action(); err != nil {
+			t.Fatal(err)
+		}
+		assertInstalled(receiveMonitorValue(t, updates)[0], installed)
+	}
+
+	assertInstalled(first[0], false)
+	change(true, func() error { return os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700) })
+	change(false, func() error { return os.Chmod(executable, 0o600) })
+	change(true, func() error { return os.Chmod(executable, 0o700) })
+	change(false, func() error { return os.RemoveAll(f.bin) })
+	change(true, func() error {
+		if err := os.Mkdir(f.bin, 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700)
+	})
+	change(false, func() error { return os.Remove(executable) })
+}
+
+func TestDarwinVnodeTracksConfiguredExecutableOverrides(t *testing.T) {
+	f := newFixture(t)
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "custom-claude")
+	adapter := filepath.Join(dir, "custom-claude-acp")
+	f.vars["AGENT_COMMANDER_CLAUDE"] = executable
+	f.vars["AGENT_COMMANDER_CLAUDE_ACP"] = adapter
+	m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "claude")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	m.newWatcher = func() (statusChangeWatcher, error) {
+		return vnodeOnlyWatcher{&darwinStatusWatcher{changes: make(chan struct{}, 1)}}, nil
+	}
+	first, updates := monitorSubscription(t, m)
+	assertInstalled := func(status Status, wantExecutable, wantAdapter bool) {
+		t.Helper()
+		if status.Installed != wantExecutable || status.ACP.Installed != wantAdapter {
+			t.Fatalf("expected executable=%t adapter=%t, got %+v", wantExecutable, wantAdapter, status)
+		}
+	}
+	change := func(wantExecutable, wantAdapter bool, action func() error) {
+		t.Helper()
+		f.advance(time.Minute)
+		if err := action(); err != nil {
+			t.Fatal(err)
+		}
+		assertInstalled(receiveMonitorValue(t, updates)[0], wantExecutable, wantAdapter)
+	}
+
+	assertInstalled(first[0], false, false)
+	change(true, false, func() error { return os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700) })
+	change(true, true, func() error { return os.WriteFile(adapter, []byte("#!/bin/sh\n"), 0o700) })
+	change(true, false, func() error { return os.Chmod(adapter, 0o600) })
+	change(true, true, func() error { return os.Chmod(adapter, 0o700) })
+	change(false, true, func() error { return os.Remove(executable) })
+}
 
 func TestDarwinCredentialVnodeFindsNewPrivateCodexProfile(t *testing.T) {
 	for _, test := range []struct {
@@ -298,7 +417,7 @@ func TestDarwinCredentialVnodeFindsNewPrivateCodexProfile(t *testing.T) {
 			}
 			t.Cleanup(m.Close)
 			m.newWatcher = func() (statusChangeWatcher, error) {
-				return credentialVnodeOnlyWatcher{&darwinStatusWatcher{changes: make(chan struct{}, 1)}}, nil
+				return vnodeOnlyWatcher{&darwinStatusWatcher{changes: make(chan struct{}, 1)}}, nil
 			}
 			first, updates := monitorSubscription(t, m)
 			if first[0].Auth.State != Unknown {

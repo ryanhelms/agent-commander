@@ -17,53 +17,53 @@ import (
 	"unsafe"
 )
 
-type credentialVnodeIdentity struct {
+type vnodeIdentity struct {
 	device uint64
 	inode  uint64
 }
 
-type credentialVnode struct {
+type watchedVnode struct {
 	source *C.harness_status_vnode
 	id     uintptr
 }
 
-func (v credentialVnode) close() {
+func (v watchedVnode) close() {
 	statusCallbacks.Delete(v.id)
 	C.harness_status_vnode_stop(v.source)
 }
 
-// SetCredentials retains native watches by inode, because a credential and
+// SetVnodePaths retains native watches by inode, because a dependency and
 // its enclosing directory can both be replaced without changing their names.
 // Their events use the same coalesced wakeup as FSEvents.
-func (w *darwinStatusWatcher) SetCredentials(files, directories []string) error {
+func (w *darwinStatusWatcher) SetVnodePaths(files, directories []string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
 		return errors.New("harness status watcher is closed")
 	}
 
-	next := make(map[credentialVnodeIdentity]credentialVnode)
+	next := make(map[vnodeIdentity]watchedVnode)
 	var problems []error
 	follow := func(path string, directory bool) {
 		if !filepath.IsAbs(path) {
 			return
 		}
-		dir, parentInfo, err := credentialParent(path)
+		dir, parentInfo, err := vnodeParent(path)
 		if err != nil {
 			problems = append(problems, err)
 			return
 		}
-		// Watch a parent even if the credential is missing. Its native write
+		// Watch a parent even if the dependency is missing. Its native write
 		// event follows creates, removes and atomic replacements.
-		if err := w.followCredentialVnode(next, dir, parentInfo); err != nil {
+		if err := w.followVnode(next, dir, parentInfo); err != nil {
 			problems = append(problems, err)
 		}
 		info, err := os.Stat(path)
 		if err == nil && (directory && info.IsDir() || !directory && info.Mode().IsRegular()) {
-			if err := w.followCredentialVnode(next, path, info); err != nil {
+			if err := w.followVnode(next, path, info); err != nil {
 				problems = append(problems, err)
 			}
-		} else if err != nil && !missingCredentialVnode(err) {
+		} else if err != nil && !missingVnodePath(err) {
 			problems = append(problems, err)
 		}
 	}
@@ -90,13 +90,13 @@ func (w *darwinStatusWatcher) SetCredentials(files, directories []string) error 
 	return errors.Join(problems...)
 }
 
-func credentialParent(file string) (string, os.FileInfo, error) {
+func vnodeParent(file string) (string, os.FileInfo, error) {
 	for path := filepath.Dir(file); ; path = filepath.Dir(path) {
 		info, err := os.Stat(path)
 		if err == nil && info.IsDir() {
 			return path, info, nil
 		}
-		if err != nil && !missingCredentialVnode(err) {
+		if err != nil && !missingVnodePath(err) {
 			return "", nil, err
 		}
 		if filepath.Dir(path) == path {
@@ -105,13 +105,13 @@ func credentialParent(file string) (string, os.FileInfo, error) {
 	}
 }
 
-func missingCredentialVnode(err error) bool {
+func missingVnodePath(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-func (w *darwinStatusWatcher) followCredentialVnode(next map[credentialVnodeIdentity]credentialVnode, path string, info os.FileInfo) error {
+func (w *darwinStatusWatcher) followVnode(next map[vnodeIdentity]watchedVnode, path string, info os.FileInfo) error {
 	stat := info.Sys().(*syscall.Stat_t)
-	key := credentialVnodeIdentity{device: uint64(stat.Dev), inode: stat.Ino}
+	key := vnodeIdentity{device: uint64(stat.Dev), inode: stat.Ino}
 	if _, found := next[key]; found {
 		return nil
 	}
@@ -133,7 +133,7 @@ func (w *darwinStatusWatcher) followCredentialVnode(next map[credentialVnodeIden
 	if status != 0 {
 		statusCallbacks.Delete(id)
 		err := syscall.Errno(status)
-		if missingCredentialVnode(err) {
+		if missingVnodePath(err) {
 			// The parent may have disappeared while being opened. A fresh
 			// lookup will select the closest remaining ancestor.
 			w.signal(false)
@@ -144,8 +144,8 @@ func (w *darwinStatusWatcher) followCredentialVnode(next map[credentialVnodeIden
 
 	// Bind the identity from fstat of the descriptor, not the path lookup
 	// above, which may already be stale after an atomic rename.
-	opened := credentialVnodeIdentity{device: uint64(device), inode: uint64(inode)}
-	vnode := credentialVnode{source: source, id: id}
+	opened := vnodeIdentity{device: uint64(device), inode: uint64(inode)}
+	vnode := watchedVnode{source: source, id: id}
 	if _, found := next[opened]; found {
 		vnode.close()
 	} else if current, found := w.vnodes[opened]; found {

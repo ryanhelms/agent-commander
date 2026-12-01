@@ -608,20 +608,15 @@ func (m *Monitor) watch() {
 	var changes <-chan struct{}
 	var ticks <-chan time.Time
 	var paths []string
-	credentialWatcher, _ := watcher.(credentialChangeWatcher)
+	vnodeWatcher, _ := watcher.(vnodeChangeWatcher)
 	setPaths := func() {
 		if watcher == nil {
 			return
 		}
-		if credentialWatcher != nil {
-			var files, directories []string
-			for _, entry := range m.all() {
-				credentials, profiles := m.env.managedCredentialPaths(entry)
-				files = append(files, credentials...)
-				directories = append(directories, profiles...)
-			}
-			if err := credentialWatcher.SetCredentials(files, directories); err != nil {
-				log.Printf("harness status watcher: cannot follow managed credentials: %v", err)
+		if vnodeWatcher != nil {
+			files, directories := m.vnodePaths()
+			if err := vnodeWatcher.SetVnodePaths(files, directories); err != nil {
+				log.Printf("harness status watcher: cannot set native path watches: %v", err)
 			}
 		}
 		next := m.watchDirectories()
@@ -754,6 +749,22 @@ func (m *Monitor) scheduleChanges() time.Time {
 		m.Recheck(id)
 	}
 	return next
+}
+
+// vnodePaths covers known executables and managed credentials directly. The
+// wider FSEvents stream still follows paths declared by other catalog entries.
+func (m *Monitor) vnodePaths() (files, directories []string) {
+	searchDirs := unique(m.env.SearchDirs())
+	for _, dir := range searchDirs {
+		directories = appendAbsoluteWatchPath(directories, dir)
+	}
+	for _, entry := range m.all() {
+		credentials, profiles := m.env.managedCredentialPaths(entry)
+		files = append(files, credentials...)
+		directories = append(directories, profiles...)
+		files = m.env.appendExecutableWatchPaths(files, entry, searchDirs)
+	}
+	return unique(files), unique(directories)
 }
 
 // Watch directories, not the inode of a credential file that a CLI may

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -325,6 +326,40 @@ func (e Env) watchPaths(entry Entry) (paths, profileFiles, profileRoots []string
 		}
 	}
 	return unique(paths), unique(profileFiles), unique(profileRoots)
+}
+
+// appendExecutableWatchPaths follows overrides even when they are missing,
+// and the known names that already exist on PATH. A file can become runnable
+// with chmod, which does not change its directory.
+func (e Env) appendExecutableWatchPaths(files []string, entry Entry, searchDirs []string) []string {
+	binaries := slices.Clone(entry.Binaries)
+	if override := nativeOverride[entry.ID]; override != "" {
+		if path, configured := e.configuredExecutable(entry.ID, override, entry.ID == "codex"); configured {
+			files = appendAbsoluteWatchPath(files, path)
+			binaries = nil
+		}
+	}
+	if c := entry.Contribution; c != nil {
+		files = appendAbsoluteWatchPath(files, c.Adapter)
+	} else if entry.ACPAdapter != "" {
+		if path, configured := e.configuredExecutable(entry.ACPAdapter, acpOverride[entry.ACPAdapter], true); configured {
+			files = appendAbsoluteWatchPath(files, path)
+		} else {
+			binaries = append(binaries, entry.ACPAdapter)
+		}
+	}
+	for _, dir := range searchDirs {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		for _, name := range binaries {
+			path := filepath.Join(dir, name)
+			if info, err := os.Lstat(path); err == nil && (info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0) {
+				files = appendAbsoluteWatchPath(files, path)
+			}
+		}
+	}
+	return files
 }
 
 func (e Env) managedCredentialPaths(entry Entry) (files, directories []string) {
