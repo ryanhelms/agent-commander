@@ -18,6 +18,10 @@ var (
 
 const workspaceHandoffTextLimit = 116 << 10
 
+// ManagedChatReplyMaxBytes leaves enough room for even a fully escaped
+// reply inside the device helper's bounded workspace-handoff response.
+const ManagedChatReplyMaxBytes = 8 << 10
+
 type workspaceHandoffInput struct {
 	Workspace    string    `json:"workspace"`
 	Anchor       string    `json:"anchor"`
@@ -276,8 +280,7 @@ func (s *service) finishWorkspaceHandoff(ctx context.Context, id string, worker 
 	}
 	if h.ChatReply {
 		reply := strings.TrimSpace(worker.Result)
-		encoded, _ := json.Marshal(reply)
-		if reply == "" || len(encoded) > 4096 {
+		if reply == "" || len(reply) > ManagedChatReplyMaxBytes {
 			h.State, h.Failure = "failed", "chat_reply_missing_or_too_large"
 			return
 		}

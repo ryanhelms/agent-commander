@@ -529,6 +529,20 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if len(renewedAnswer.Messages) != 1 || renewedAnswer.Messages[0].Text != "42" {
 		t.Fatalf("renewed receiver did not reply: %+v", renewedAnswer)
 	}
+	var multibyteQuestion struct{ MessageID string }
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, ID: "managed-multibyte-answer",
+		Text: "Reply with the multibyte sample."}, &multibyteQuestion)
+	var multibyteReply inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: multibyteQuestion.MessageID, WaitSeconds: 10}, &multibyteReply)
+	if len(multibyteReply.Messages) != 1 || multibyteReply.Messages[0].Attachment == nil ||
+		multibyteReply.Messages[0].ReplyTo != multibyteQuestion.MessageID {
+		t.Fatalf("managed multibyte attachment reply missing: %+v", multibyteReply)
+	}
+	var multibyteBody struct{ Data []byte }
+	must(ryan, "read-file", managedSender.Token, chatInput{MessageID: multibyteReply.Messages[0].ID}, &multibyteBody)
+	if string(multibyteBody.Data) != strings.Repeat("🌐", 1300) {
+		t.Fatalf("managed multibyte reply changed: received %d bytes", len(multibyteBody.Data))
+	}
 	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
 	nickSession, err = nick.agent.getSession(ctx)
 	if err != nil {

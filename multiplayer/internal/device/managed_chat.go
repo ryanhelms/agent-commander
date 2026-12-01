@@ -2,6 +2,8 @@ package device
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
@@ -245,6 +247,19 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 		return terminal
 	}
 	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
-	_, err = a.sendChat(probe, s, binding, chatInput{To: receiver.PeerHandle, Text: answer, ID: "reply-" + note.ID}, note.MessageID)
+	input := chatInput{To: receiver.PeerHandle, ID: "reply-" + note.ID}
+	if actions.ChatInlineTextFits(answer) {
+		input.Text = answer
+		_, err = a.sendChat(probe, s, binding, input, note.MessageID)
+	} else {
+		data := []byte(answer)
+		digest := sha256.Sum256(data)
+		input.ReplyTo = note.ID
+		input.File = &actions.ChatFilePart{
+			ChatAttachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
+			Data:           data,
+		}
+		_, err = a.chatOperation(probe, s, binding, "file-part", input)
+	}
 	return err == nil
 }

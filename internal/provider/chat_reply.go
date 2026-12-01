@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"agentcommander/internal/service"
 )
 
 // A peer message is sent to a fresh text-only provider turn. The process receives
@@ -80,8 +82,7 @@ func runChatReply(ctx context.Context, j job, jobDir string) (string, error) {
 		return "", err
 	}
 	reply := strings.TrimSpace(text)
-	encoded, _ := json.Marshal(reply)
-	if reply == "" || len(encoded) > 4096 {
+	if reply == "" || len(reply) > service.ManagedChatReplyMaxBytes {
 		return "", errors.New("the reply was empty or exceeded the AC Chat limit")
 	}
 	return reply, nil

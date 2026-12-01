@@ -18,9 +18,13 @@ type ChatPayload struct {
 }
 
 func (p ChatPayload) Valid() bool {
-	encoded, _ := json.Marshal(p.Text)
-	return strings.TrimSpace(p.Text) != "" && len(encoded) <= 4096 &&
-		identifier.MatchString(p.MessageID) && (p.ReplyTo == "" || identifier.MatchString(p.ReplyTo))
+	return ChatInlineTextFits(p.Text) && identifier.MatchString(p.MessageID) &&
+		(p.ReplyTo == "" || identifier.MatchString(p.ReplyTo))
+}
+
+func ChatInlineTextFits(text string) bool {
+	encoded, _ := json.Marshal(text)
+	return strings.TrimSpace(text) != "" && len(encoded) <= 4096
 }
 
 func chatPath(cfg Config, resource string) string {
