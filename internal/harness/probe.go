@@ -351,17 +351,10 @@ func Check(ctx context.Context, env Env, entry Entry, settings Settings) Status 
 	s := Status{ID: entry.ID, Name: entry.Name, Vendor: entry.Vendor, Kind: entry.Kind, Group: entry.Group,
 		Website: entry.Website, Managed: entry.Managed, Verified: entry.Verified, Models: entry.Models,
 		Settings: settings, CheckedAt: env.Now().UTC()}
-	s.Executable = env.executable(entry)
-	s.Installed = s.Executable != ""
-	if !s.Installed && nativeOverride[entry.ID] == "" {
-		for _, app := range entry.Apps {
-			if _, err := os.Stat(app); err == nil {
-				s.Installed = true
-				break
-			}
-		}
+	s.Executable, s.Installed = env.installation(entry)
+	if !s.Installed {
+		s.Install = installAction(env, entry)
 	}
-	s.Install = installAction(env, entry)
 	if s.Executable != "" && entry.Login != nil && !env.needsProfile(entry) {
 		s.Login = Action{Available: true, Display: strings.TrimSpace(filepath.Base(s.Executable) + " " + strings.Join(entry.Login, " "))}
 	}
@@ -374,6 +367,21 @@ func Check(ctx context.Context, env Env, entry Entry, settings Settings) Status 
 	}
 	s.Auth = authState(ctx, env, entry, s)
 	return s
+}
+
+// installation recognizes both command-line binaries and catalog application bundles.
+func (e Env) installation(entry Entry) (executable string, installed bool) {
+	if executable = e.executable(entry); executable != "" {
+		return executable, true
+	}
+	if nativeOverride[entry.ID] == "" {
+		for _, app := range entry.Apps {
+			if _, err := os.Stat(app); err == nil {
+				return "", true
+			}
+		}
+	}
+	return "", false
 }
 
 func (e Env) run(ctx context.Context, entry Entry, argv []string) ([]byte, int, error) {
@@ -395,6 +403,11 @@ func (e Env) run(ctx context.Context, entry Entry, argv []string) ([]byte, int, 
 }
 
 func installAction(env Env, entry Entry) Action {
+	if override := nativeOverride[entry.ID]; override != "" {
+		if _, configured := env.configuredExecutable(entry.ID, override, entry.ID == "codex"); configured {
+			return Action{}
+		}
+	}
 	if entry.InstallScript != "" {
 		return Action{Available: env.lookPath("bash") != "" || env.lookPath("sh") != "", Display: entry.InstallScript}
 	}

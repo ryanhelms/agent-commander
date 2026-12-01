@@ -63,7 +63,7 @@ func harnessError(err error) error {
 	switch {
 	case errors.Is(err, harness.ErrUnknown):
 		return missing("harness")
-	case errors.Is(err, harness.ErrNoCommand):
+	case errors.Is(err, harness.ErrNoCommand), errors.Is(err, harness.ErrAlreadyInstalled):
 		return conflict(err.Error())
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return &apiError{http.StatusServiceUnavailable, "the harness check did not finish in time"}

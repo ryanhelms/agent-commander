@@ -25,6 +25,9 @@ type Attachment struct {
 // ErrNoCommand reports a harness without a login or install command.
 var ErrNoCommand = errors.New("this harness has no command for that")
 
+// ErrAlreadyInstalled reports a request to install a harness that is already present.
+var ErrAlreadyInstalled = errors.New("this harness is already installed")
+
 type sessions struct {
 	env     Env
 	label   string
@@ -86,6 +89,9 @@ func (m *Monitor) Install(ctx context.Context, id string) (Attachment, error) {
 	// A plugin's harness never runs a command Commander did not ship.
 	if e.Contribution != nil {
 		return Attachment{}, ErrNoCommand
+	}
+	if _, installed := m.env.installation(e); installed {
+		return Attachment{}, ErrAlreadyInstalled
 	}
 	install := installAction(m.env, e)
 	if !install.Available {
