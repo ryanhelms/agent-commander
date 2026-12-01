@@ -128,6 +128,9 @@ type Manager struct {
 	coordinatorOutboxWake chan struct{}
 	coordinatorOutboxStop context.CancelFunc
 	coordinatorOutboxDone chan struct{}
+
+	// automaticFriendChatClient is the owner's device-wide preference, guarded by mu.
+	automaticFriendChatClient string
 }
 
 func (m *Manager) listPath() string { return filepath.Join(m.cfg.Dir, "servers.json") }
@@ -156,6 +159,9 @@ func NewManager(ctx context.Context, c ManagerConfig) (*Manager, error) {
 	}
 	m := &Manager{cfg: c, ctx: ctx, agents: map[string]*Agent{}, activations: map[string]*serverActivation{},
 		problems: map[string]error{}, certChanged: map[string]bool{}, discovery: discovery}
+	if err := m.loadAutomaticFriendChat(); err != nil {
+		return nil, err
+	}
 	b, e := os.ReadFile(m.listPath())
 	switch {
 	case e == nil:
@@ -966,8 +972,19 @@ func (m *Manager) Handler() http.Handler {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		a.Handler().ServeHTTP(w, r)
 	})
+	mux.HandleFunc("POST /chat/bind-friends", m.bindAutomaticFriendChat)
+	mux.HandleFunc("POST /chat/unbind-friends", m.unbindAutomaticFriendChat)
 	mux.HandleFunc("POST /chat/{verb}", func(w http.ResponseWriter, r *http.Request) {
-		a, err := m.coordinatorAgent(r.Header.Get("X-Commander-Server"), r.PathValue("verb") != "wait")
+		server, operation := r.Header.Get("X-Commander-Server"), r.PathValue("verb")
+		if server == "" && operation == "connect-managed" {
+			var err error
+			server, err = m.automaticFriendChatServer(w, r)
+			if err != nil {
+				reply(w, nil, err)
+				return
+			}
+		}
+		a, err := m.coordinatorAgent(server, operation != "wait")
 		if err != nil {
 			reply(w, nil, err)
 			return

@@ -826,6 +826,9 @@ func (a *Agent) finish(ctx context.Context, s identity.Session, l control.Lease,
 		started := time.Now()
 		cfg := a.localConfig(s)
 		useChatFileDebit(cfg.Grants, c, p.chatFileDebit)
+		if grant, allowed := a.friendChatGrant(s, c); allowed {
+			cfg.Grants = append(cfg.Grants, grant)
+		}
 		result, actionErr = actions.Execute(task, cfg, actions.Request{ID: c.ID, Peer: c.Sender, Group: c.GrantGroup, Resource: c.Resource, Action: c.Action, Payload: p.payload, Deadline: c.ExpiresAt})
 		if c.Action == "agent.handoff" {
 			a.traceHandoff("recipient", "local_delivery", c.ID, c.Parent, started, time.Now(), actionErr == nil)
@@ -904,6 +907,7 @@ func (a *Agent) syncWorkspaceHandoffs(ctx context.Context, who identity.Session,
 		})
 		a.renewChatPairing(ctx, session)
 		a.advertiseChatTopics(ctx, session)
+		a.syncAutomaticFriendChat(ctx, session, lease)
 		a.syncManagedChat(ctx, session, lease)
 		if !wait(ctx, 500*time.Millisecond) {
 			return

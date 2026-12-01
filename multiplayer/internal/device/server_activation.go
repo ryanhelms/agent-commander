@@ -169,6 +169,7 @@ func (m *Manager) activate(ctx context.Context, s Server, attempt *serverActivat
 		return
 	}
 	m.agents[s.ID] = a
+	a.setAutomaticFriendChat(m.automaticFriendChatClient)
 	a.start()
 }
 
