@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agentcommander.network/hostkit"
 	"agentcommander/internal/service"
 )
 
@@ -63,6 +64,10 @@ func runChatReply(ctx context.Context, j job, jobDir string) (string, error) {
 			"--permission-mode", "dontAsk", "--disable-slash-commands", "--no-session-persistence",
 			"--output-format", "json", "--system-prompt", chatReplyInstructions)
 	}
+	var diagnostics codexThrottleDiagnostic
+	if j.Worker.Client == "codex" {
+		cmd.Stderr = &diagnostics
+	}
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(j.Worker.Task)
 	stdout, err := cmd.StdoutPipe()
@@ -78,6 +83,9 @@ func runChatReply(ctx context.Context, j job, jobDir string) (string, error) {
 		_ = cmd.Process.Kill()
 	}
 	waitErr := cmd.Wait()
+	if waitErr != nil && diagnostics.throttled {
+		return "", errors.New(hostkit.ChatProviderThrottled)
+	}
 	if readErr != nil || waitErr != nil || len(output) > outputLimit {
 		return "", errors.New("the provider did not complete the text-only reply")
 	}
@@ -144,4 +152,28 @@ func codexChatReply(output []byte) (string, error) {
 		return "", errors.New("Codex did not finish the text-only turn")
 	}
 	return answer, nil
+}
+
+// Keep only a bounded provider diagnostic line and expose the outcome code.
+type codexThrottleDiagnostic struct {
+	line      [2048]byte
+	n         int
+	throttled bool
+}
+
+func (d *codexThrottleDiagnostic) Write(data []byte) (int, error) {
+	for _, b := range data {
+		if b == '\n' {
+			fragment := d.line[:d.n]
+			d.throttled = d.throttled || bytes.Contains(fragment, []byte("codex_core::responses_retry:")) &&
+				bytes.Contains(fragment, []byte("429 Too Many Requests"))
+			d.n = 0
+			continue
+		}
+		if d.n < len(d.line) {
+			d.line[d.n] = b
+			d.n++
+		}
+	}
+	return len(data), nil
 }

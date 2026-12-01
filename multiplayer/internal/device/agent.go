@@ -44,9 +44,10 @@ type Config struct {
 	OnPinMismatch       func()
 	GoogleDesktopConfig string
 	// Log receives the network log's events. Nil discards them.
-	Log                  *slog.Logger
-	configureActions     func(actions.Config) actions.Config
-	onStartupCredentials func(bool)
+	Log                   *slog.Logger
+	managedChatRetryDelay time.Duration
+	configureActions      func(actions.Config) actions.Config
+	onStartupCredentials  func(bool)
 	// clock and sleep replace the system clock and wake-aware waits in tests.
 	clock clock
 	sleep func(context.Context, time.Duration) bool

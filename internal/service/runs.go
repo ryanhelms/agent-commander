@@ -1,6 +1,8 @@
 package service
 
 import (
+	"agentcommander.network/hostkit"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -359,6 +361,12 @@ func (s *service) workerState(req *http.Request, actor string) (outcome, error) 
 			s.acceptWorkspaceHandoff(r.InitialWorkspaceHandoffID, w)
 		} else if ended(in.State) {
 			s.finishWorkspaceHandoff(req.Context(), r.InitialWorkspaceHandoffID, w, in.State, "")
+			if in.State == "failed" && in.Error == hostkit.ChatProviderThrottled {
+				if handoff := s.state.WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; handoff != nil && handoff.Worker == w.ID && handoff.ChatReply && handoff.State == "failed" {
+					handoff.Failure = hostkit.ChatProviderThrottled
+				}
+			}
+
 			if in.State == "failed" {
 				s.failWorkspaceHandoff(r.InitialWorkspaceHandoffID, w, "coordinator_failed")
 			}

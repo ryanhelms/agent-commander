@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"agentcommander.network/hostkit"
 	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/control"
 	"agentcommander.network/pilot/internal/devicekeys"
@@ -147,6 +148,13 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		}
 		if in.ChatReply && (in.Text == "What is six times seven?" || strings.HasSuffix(in.Text, "\n\nFollow-up question:\nWhat is six times seven?")) {
 			observed["state"], observed["reply"] = "completed", "42"
+		}
+		if in.ChatReply && in.Text == "Rate-limit this fixture question." {
+			if strings.HasSuffix(id, "-retry") {
+				observed["state"], observed["reply"] = "completed", "42"
+			} else {
+				observed["state"], observed["failure"] = "failed", hostkit.ChatProviderThrottled
+			}
 		}
 		if in.ChatReply && in.Text == "Reply with the multibyte sample." {
 			observed["state"], observed["reply"] = "completed", strings.Repeat("🌐", 1300)
