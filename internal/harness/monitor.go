@@ -174,10 +174,10 @@ func (m *Monitor) settingsFor(id string) Settings {
 	return Settings{Enabled: true}
 }
 
-// Enabled reports the saved preference for a resolved harness ID without
+// LaunchSettings returns the saved settings for a resolved harness ID without
 // starting the monitor or querying the provider.
-func (m *Monitor) Enabled(id string) bool {
-	return m.settingsFor(id).Enabled
+func (m *Monitor) LaunchSettings(id string) Settings {
+	return m.settingsFor(id)
 }
 
 func (m *Monitor) checkAll() {
@@ -235,6 +235,20 @@ func (m *Monitor) checkOne(e Entry) {
 			next.RunBlocker = err.Error()
 		}
 	}
+	m.publishEntry(next, &e)
+	if e.ID == "codex" && e.Managed && next.Auth.State == SignedIn {
+		m.checkCodexAccount(e, next)
+	}
+}
+
+// Publish sign-in first. This optional query supplies metadata to the same
+// owner stream, and a newer sign-in probe supersedes its result.
+func (m *Monitor) checkCodexAccount(e Entry, next Status) {
+	account, plan := queryCodexAccount(m.ctx, m.env, next.Executable, m.env.profileHome(e))
+	if account == "" && plan == "" {
+		return
+	}
+	next.Auth.Account, next.Auth.Plan = account, plan
 	m.publishEntry(next, &e)
 }
 

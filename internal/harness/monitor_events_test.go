@@ -344,3 +344,90 @@ func TestMonitorStatusPartialWatcherFailurePreservesFilesystemEvents(t *testing.
 		t.Fatalf("partial watcher did not publish filesystem change: %+v", updated)
 	}
 }
+
+func TestMonitorPublishesCodexSignInBeforeOptionalAccount(t *testing.T) {
+	f := newFixture(t)
+	profile := filepath.Join(f.home, "coordinator")
+	if err := os.Mkdir(profile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	f.codes["codex login status"] = 1
+	script := `#!/bin/sh
+IFS= read -r initialize || exit 1
+printf '%s\n' '{"id":0,"result":{"userAgent":"fixture"}}'
+IFS= read -r initialized || exit 1
+IFS= read -r account || exit 1
+while [ ! -f allow-account ]; do /bin/sleep .01; done
+printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@example.test","planType":"plus"}}}'
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "codex"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := eventMonitor(t, f.env, entry(t, "codex"))
+	first, changes := monitorSubscription(t, m)
+	if first[0].Auth.State != SignedOut {
+		t.Fatalf("initial auth = %+v", first[0].Auth)
+	}
+
+	f.mu.Lock()
+	f.codes["codex login status"] = 0
+	f.mu.Unlock()
+	f.advance(time.Minute)
+	m.Recheck("codex")
+	if auth := receiveMonitorValue(t, changes)[0].Auth; auth.State != SignedIn || auth.Account != "" {
+		t.Fatalf("sign-in waited on or carried premature account metadata: %+v", auth)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "allow-account"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if auth := receiveMonitorValue(t, changes)[0].Auth; auth.State != SignedIn ||
+		auth.Account != "fixture@example.test" || auth.Plan != "plus" {
+		t.Fatalf("enriched auth = %+v", auth)
+	}
+
+	f.mu.Lock()
+	f.codes["codex login status"] = 1
+	f.mu.Unlock()
+	f.advance(time.Minute)
+	m.Recheck("codex")
+	if auth := receiveMonitorValue(t, changes)[0].Auth; auth.State != SignedOut ||
+		auth.Account != "" || auth.Plan != "" {
+		t.Fatalf("signed-out auth = %+v", auth)
+	}
+
+	// An explicit refresh can finish while an older account request is
+	// pending. The old account result must not revive a signed-out status.
+	if err := os.Remove(filepath.Join(profile, "allow-account")); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.codes["codex login status"] = 0
+	f.mu.Unlock()
+	f.advance(time.Minute)
+	older := make(chan error, 1)
+	go func() {
+		_, err := m.Check(t.Context(), "codex")
+		older <- err
+	}()
+	if auth := receiveMonitorValue(t, changes)[0].Auth; auth.State != SignedIn {
+		t.Fatalf("second sign-in = %+v", auth)
+	}
+	f.mu.Lock()
+	f.codes["codex login status"] = 1
+	f.mu.Unlock()
+	f.advance(time.Minute)
+	if newer, err := m.Check(t.Context(), "codex"); err != nil || newer.Auth.State != SignedOut {
+		t.Fatalf("newer sign-out = %+v, %v", newer.Auth, err)
+	}
+	if auth := receiveMonitorValue(t, changes)[0].Auth; auth.State != SignedOut {
+		t.Fatalf("newer sign-out frame = %+v", auth)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "allow-account"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := receiveMonitorValue(t, older); err != nil {
+		t.Fatal(err)
+	}
+	expectNoMonitorFrame(t, changes)
+}

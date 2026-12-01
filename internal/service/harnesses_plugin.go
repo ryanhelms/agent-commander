@@ -102,15 +102,19 @@ func (s *service) registerHarnessRoutes(mux *routeMux, stateDir string, launcher
 
 // Load settings during launch preparation, outside the service mutex. The
 // returned gate only reads memory so admission can recheck after preparation.
-func (h *harnessRoutes) prepareLaunchGate(id string) func() error {
+func (h *harnessRoutes) prepareLaunchGate(id string) func() (string, error) {
 	monitor, err := h.get()
-	return func() error {
+	return func() (string, error) {
 		if err != nil {
-			return &apiError{http.StatusServiceUnavailable, "harness launch settings are unavailable"}
+			return "", &apiError{http.StatusServiceUnavailable, "harness launch settings are unavailable"}
 		}
-		if !monitor.Enabled(id) {
-			return conflict(fmt.Sprintf("harness %q is disabled for new runs", id))
+		settings := monitor.LaunchSettings(id)
+		if !settings.Enabled {
+			return "", conflict(fmt.Sprintf("harness %q is disabled for new runs", id))
 		}
-		return nil
+		if id == "claude" || id == "codex" {
+			return settings.DefaultModel, nil
+		}
+		return "", nil
 	}
 }

@@ -143,7 +143,7 @@ func (m managedCodex) config(j job) (runtime.Config, error) {
 	bridge := codexBridgeConfig{
 		Executable: m.Executable, Profile: m.Profile,
 		Policy: codexPolicy{Checkout: checkout, Server: servers["commander"], Tools: toolNames, Instructions: instructions,
-			Coding: coding, ResumeThread: resumeThread},
+			Coding: coding, ResumeThread: resumeThread, Model: j.localDefaultModel()},
 	}
 	if err := bridge.validate(); err != nil {
 		return runtime.Config{}, err

@@ -116,6 +116,27 @@ func TestPromptAndCredentialsStayOutOfArgv(t *testing.T) {
 	}
 }
 
+func TestManagedLegacyClaudeModelScope(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		spec service.LaunchSpec
+		want string
+	}{
+		{"selected model", service.LaunchSpec{DefaultModel: "sonnet"}, "sonnet"},
+		{"resume existing run", service.LaunchSpec{DefaultModel: "sonnet", Reattach: &service.ReattachSpec{}}, "opus"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, err := agentCommand(t.Context(), job{Worker: tc.spec, Claude: "/bin/echo"}, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if at := slices.Index(cmd.Args, "--model"); at < 0 || at+1 >= len(cmd.Args) || cmd.Args[at+1] != tc.want {
+				t.Fatalf("legacy Claude command selected wrong model; want %q", tc.want)
+			}
+		})
+	}
+}
+
 func TestManagedClaudeModelScope(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -124,11 +145,17 @@ func TestManagedClaudeModelScope(t *testing.T) {
 	}{
 		{"Claude coordinator", job{Harness: "claude", Worker: service.LaunchSpec{Role: "coordinator"}}, "opus"},
 		{"Claude worker", job{Harness: "claude", Worker: service.LaunchSpec{Role: "worker"}}, "opus"},
-		{"SSH worker", job{Harness: "claude", SSH: &sshProfile{}}, "opus"},
+		{"Claude coordinator selection", job{Harness: "claude", Worker: service.LaunchSpec{Role: "coordinator", DefaultModel: "sonnet"}}, "sonnet"},
+		{"Claude worker selection", job{Harness: "claude", Worker: service.LaunchSpec{Role: "worker", DefaultModel: "haiku"}}, "haiku"},
+		{"Claude resume", job{Harness: "claude", Worker: service.LaunchSpec{DefaultModel: "sonnet", Reattach: &service.ReattachSpec{}}}, "opus"},
+		{"SSH worker", job{Harness: "claude", SSH: &sshProfile{}, Worker: service.LaunchSpec{DefaultModel: "sonnet"}}, "opus"},
 		{"persistent SSH worker", job{Harness: "claude", SSH: &sshProfile{Persistent: true}}, "opus"},
 		{"Codex", job{Harness: "codex", Codex: &managedCodex{}}, ""},
-		{"registered ACP", job{RegisteredACP: &acpProfile{Command: "/custom/claude-agent-acp"}}, ""},
-		{"builtin", job{Harness: "claude", BuiltinInstance: "local-builtin:claude@1"}, ""},
+		{"Codex selection", job{Harness: "codex", Codex: &managedCodex{}, Worker: service.LaunchSpec{DefaultModel: "gpt-5.5"}}, "gpt-5.5"},
+		{"Codex resume", job{Harness: "codex", Codex: &managedCodex{}, Worker: service.LaunchSpec{DefaultModel: "gpt-5.5", Reattach: &service.ReattachSpec{}}}, ""},
+		{"Codex chat reply", job{Harness: "codex", Codex: &managedCodex{}, Worker: service.LaunchSpec{DefaultModel: "gpt-5.5", ChatReplyOnly: true}}, ""},
+		{"registered ACP", job{RegisteredACP: &acpProfile{Command: "/custom/claude-agent-acp"}, Worker: service.LaunchSpec{DefaultModel: "sonnet"}}, ""},
+		{"builtin", job{Harness: "claude", BuiltinInstance: "local-builtin:claude@1", Worker: service.LaunchSpec{DefaultModel: "sonnet"}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := acpOpenRequest(tc.job, "worker-instance", "/workspace")

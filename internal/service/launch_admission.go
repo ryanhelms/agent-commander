@@ -21,7 +21,8 @@ type launchPreparation struct {
 	projectPath          string
 	source, isolated     *worktrees.Checkout
 	err                  error
-	harnessGate          func() error
+	harnessGate          func() (string, error)
+	defaultModel         string
 	legacy               *legacySessionProof
 	legacySpec           LaunchSpec
 }
@@ -47,8 +48,12 @@ func (s *service) prepareLaunch(ctx context.Context, input launchPrerequisites) 
 			return launchPreparation{}, conflict("launch changed during verification")
 		}
 		if prepared.harnessGate != nil {
-			if err := prepared.harnessGate(); err != nil {
+			model, err := prepared.harnessGate()
+			if err != nil {
 				return launchPreparation{}, err
+			}
+			if !input.chatReplyOnly {
+				prepared.defaultModel = model
 			}
 		}
 		return prepared, prepared.err

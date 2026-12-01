@@ -82,17 +82,22 @@ func TestHarnessAdmissionDoesNotGateOriginalSessionReattachment(t *testing.T) {
 		"provider_binding": strings.Repeat("ab", 32), "peer_capabilities": SessionCapabilities{CanResume: true},
 	}, 200, "")
 	f.call("POST", path+"/state", coordinator.Token, map[string]string{"state": "completed"}, 200, "")
-	setHarnessEnabled(f, "codex", false)
+	setHarnessSettings(f, "codex", false, "gpt-5.5")
 	f.call("POST", path+"/reattach", "", reattachRequest{Generation: 1}, 202, "resume")
 	resumed := f.launched()
-	if resumed.ID != coordinator.ID || resumed.Reattach == nil || resumed.Reattach.Ref != ref {
+	if resumed.ID != coordinator.ID || resumed.Reattach == nil || resumed.Reattach.Ref != ref || resumed.DefaultModel != "" {
 		t.Fatalf("reattachment did not keep the original provider binding: %+v", resumed.Reattach)
 	}
 }
 
 func setHarnessEnabled(f *fixture, id string, enabled bool) {
 	f.t.Helper()
-	f.call("PUT", "/v1/harnesses/"+id+"/settings", "", map[string]bool{"enabled": enabled}, 200, "")
+	setHarnessSettings(f, id, enabled, "")
+}
+
+func setHarnessSettings(f *fixture, id string, enabled bool, model string) {
+	f.t.Helper()
+	f.call("PUT", "/v1/harnesses/"+id+"/settings", "", map[string]any{"enabled": enabled, "default_model": model}, 200, "")
 }
 
 func expectHarnessDisabled(f *fixture, endpoint, token string, input any, key, id string) {
@@ -121,9 +126,11 @@ func TestHarnessAdmissionUsesCurrentSettingsAndSurvivesRestart(t *testing.T) {
 	expectHarnessDisabled(f, "/v1/runs", "", alias, "alias", "claude")
 	f.call("POST", "/v1/runs", "", input, 200, "accepted")
 	f.call("GET", "/v1/runs/"+first.RunID, "", nil, 200, "")
-	setHarnessEnabled(f, "claude", true)
+	setHarnessSettings(f, "claude", true, "sonnet")
 	f.call("POST", "/v1/runs", "", input, 201, "new")
-	f.launched()
+	if spec := f.launched(); spec.DefaultModel != "sonnet" {
+		t.Fatalf("coordinator default model = %q", spec.DefaultModel)
+	}
 	setHarnessEnabled(f, "claude", false)
 
 	restarted, err := New(f.dir, launcher)
@@ -132,6 +139,11 @@ func TestHarnessAdmissionUsesCurrentSettingsAndSurvivesRestart(t *testing.T) {
 	}
 	f.api = restarted
 	expectHarnessDisabled(f, "/v1/runs", "", alias, "cold", "claude")
+	setHarnessSettings(f, "claude", true, "haiku")
+	f.call("POST", "/v1/runs", "", alias, 201, "restarted")
+	if spec := f.launched(); spec.DefaultModel != "haiku" {
+		t.Fatalf("restarted coordinator default model = %q", spec.DefaultModel)
+	}
 }
 
 func TestHarnessAdmissionCoversDelegationAndNewHandoffOnly(t *testing.T) {
@@ -141,12 +153,17 @@ func TestHarnessAdmissionCoversDelegationAndNewHandoffOnly(t *testing.T) {
 	delegatePath := "/v1/runs/" + anchor.RunID + "/workers"
 	assignment := map[string]string{"name": "worker", "task": "review"}
 	expectHarnessDisabled(f, delegatePath, anchor.Token, assignment, "new-worker", "codex")
-	setHarnessEnabled(f, "claude", false)
+	setHarnessSettings(f, "codex", true, "gpt-5.5")
+	f.call("POST", delegatePath, anchor.Token, assignment, 201, "new-worker")
+	if spec := f.launched(); spec.DefaultModel != "gpt-5.5" {
+		t.Fatalf("delegated worker default model = %q", spec.DefaultModel)
+	}
+	setHarnessSettings(f, "claude", false, "sonnet")
 	assignment["client"] = "claude"
 	assignment["host"] = "lab"
 	f.call("POST", delegatePath, anchor.Token, assignment, 201, "separate-host")
 	remote := f.launched()
-	if remote.Host != "lab" || remote.Worktree != "/fixture/remote-project" {
+	if remote.Host != "lab" || remote.Worktree != "/fixture/remote-project" || remote.DefaultModel != "" {
 		t.Fatalf("remote placement was not retained: %s %s", remote.Host, remote.Worktree)
 	}
 	path := "/v1/workers/" + anchor.ID
@@ -169,14 +186,23 @@ func TestHarnessAdmissionCoversDelegationAndNewHandoffOnly(t *testing.T) {
 	handoff.Anchor = chatAnchor.RunID
 	expectHarnessDisabled(f, route+"fresh-chat", "", handoff, "", "codex")
 	f.call("GET", route+"fresh-chat", "", nil, 404, "")
+	setHarnessSettings(f, "codex", true, "gpt-5.5")
+	f.call("POST", route+"fresh-chat", "", handoff, 202, "")
+	if spec := f.launched(); !spec.ChatReplyOnly || spec.DefaultModel != "" {
+		t.Fatalf("reply-only handoff got workspace launch options: chat=%t model=%q", spec.ChatReplyOnly, spec.DefaultModel)
+	}
 
-	setHarnessEnabled(f, "codex", true)
 	completed := f.run()
 	f.call("POST", "/v1/workers/"+completed.ID+"/state", completed.Token, map[string]string{"state": "completed"}, 200, "")
 	setHarnessEnabled(f, "codex", false)
 	handoff.Anchor, handoff.Workspace, handoff.ChatReply = completed.RunID, "new-workspace", false
 	expectHarnessDisabled(f, route+"fresh-handoff", "", handoff, "", "codex")
 	f.call("GET", route+"fresh-handoff", "", nil, 404, "")
+	setHarnessSettings(f, "codex", true, "gpt-5.5")
+	f.call("POST", route+"fresh-handoff", "", handoff, 202, "")
+	if spec := f.launched(); !spec.WorkspaceCoordinator || spec.DefaultModel != "gpt-5.5" {
+		t.Fatalf("workspace handoff launch options: coordinator=%t model=%q", spec.WorkspaceCoordinator, spec.DefaultModel)
+	}
 }
 
 func TestHarnessAdmissionRechecksAfterAConcurrentToggle(t *testing.T) {

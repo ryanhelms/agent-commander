@@ -17,6 +17,7 @@ type codexPolicy struct {
 	Instructions string
 	Coding       *codexCodingBinding
 	ResumeThread string
+	Model        string `json:",omitempty"`
 }
 
 type codexRPC struct {
@@ -52,6 +53,11 @@ func (p codexPolicy) apply(r *codexRPC, threadID string) error {
 			return err
 		}
 		r.Params = codexFields(r.Params, "threadId", "input", "clientUserMessageId", "effort")
+		// Codex ACP sends its selected model on every turn. Use the model
+		// captured by Commander at launch to confine the override to that choice.
+		if p.Model != "" {
+			r.Params["model"] = rpcValue(p.Model)
+		}
 		r.Params["approvalPolicy"] = rpcValue("never")
 		r.Params["approvalsReviewer"] = rpcValue("user")
 		// Coding turns inherit the attested thread settings. Selecting the same
@@ -90,6 +96,9 @@ func (p codexPolicy) sessionRequest(r *codexRPC, resume bool) error {
 		fields = append(fields, "threadId", "excludeTurns")
 	}
 	r.Params = codexFields(r.Params, fields...)
+	if !resume && p.Model != "" {
+		r.Params["model"] = rpcValue(p.Model)
+	}
 	r.Params["cwd"] = rpcValue(p.Checkout)
 	r.Params["approvalPolicy"] = rpcValue("never")
 	r.Params["approvalsReviewer"] = rpcValue("user")

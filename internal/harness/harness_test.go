@@ -257,7 +257,7 @@ func TestHarnessEnabledChangesOnlyAfterDurableWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	if !m.Enabled("claude") || f.callCount() != 0 {
+	if !m.LaunchSettings("claude").Enabled || f.callCount() != 0 {
 		t.Fatal("missing settings must default to enabled without starting probes")
 	}
 	if err := os.Mkdir(m.settingsPath, 0700); err != nil {
@@ -266,7 +266,7 @@ func TestHarnessEnabledChangesOnlyAfterDurableWrite(t *testing.T) {
 	if _, err := m.UpdateSettings(t.Context(), "claude", Settings{Enabled: false}); err == nil {
 		t.Fatal("the directory at the settings path should prevent saving")
 	}
-	if !m.Enabled("claude") {
+	if !m.LaunchSettings("claude").Enabled {
 		t.Fatal("an unsuccessful write disabled the harness in memory")
 	}
 }

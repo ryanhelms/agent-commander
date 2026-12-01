@@ -394,8 +394,21 @@ func acpOpenRequest(j job, instance, cwd string) *model.OpenRequest {
 	req := &model.OpenRequest{HarnessInstance: instance, WorkingDirectory: cwd}
 	if h := runningHarness(j); h != nil {
 		req.Model = h.model
+		if selected := j.localDefaultModel(); selected != "" {
+			req.Model = selected
+		}
 	}
 	return req
+}
+
+// localDefaultModel is the owner preference captured for this managed launch.
+// Distinct providers and resumed runs keep their existing launch policy.
+func (j job) localDefaultModel() string {
+	if j.Worker.Reattach != nil || j.Worker.ChatReplyOnly || j.FocusedProof ||
+		j.SSH != nil || remoteLaunch(j.Worker) || j.RegisteredACP != nil || j.BuiltinInstance != "" {
+		return ""
+	}
+	return j.Worker.DefaultModel
 }
 
 func acpPromptRequest(ref *model.SessionRef, turnID, text string, parts []service.PromptPart) *model.SendRequest {

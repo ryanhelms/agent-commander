@@ -26,7 +26,7 @@ Every route refuses an `Authorization` header and hosted callers, like the other
 | `POST /v1/harnesses/{id}/install` | Starts the install command the same way and returns a terminal attachment. |
 | `PUT /v1/harnesses/{id}/settings` | Body `{"enabled": bool, "default_model": "…"}`. Returns the harness. |
 
-The local service checks the saved Enable setting before creating a managed run or worker with a Harnesses entry. A disabled entry refuses a new launch. Existing sessions can continue or reattach, and the owner can still sign in or change the setting. A separate host applies its own settings.
+The local service checks the saved Enable setting before creating a managed run or worker with a Harnesses entry. A disabled entry refuses a new launch. Existing sessions can continue or reattach, and the owner can still sign in or change the setting. A separate host applies its own settings. The saved default model applies to fresh local managed Claude and Codex runs and workers. Resumed sessions continue under their provider's resume policy.
 
 A list frame and `GET /v1/harnesses` share this shape:
 
@@ -92,6 +92,8 @@ The session ends when the command exits. The service re-checks the harness then,
 On macOS, the service subscribes to FSEvents for credentials, configured harness paths, and installation directories. A Keychain change wakes the monitor to re-read Claude Code's item modification date. That query reads only attributes. The monitor compares the current fingerprints and rechecks the harnesses they affect.
 
 A one-shot deadline handles the next stored token expiry or an event deferred during the minimum interval between probes. The same status stream also carries changes after a login or install session ends and when the cockpit asks for an activation check. Headless builds retain periodic file comparisons.
+
+For a signed-in managed Codex profile, the service reads the optional ChatGPT email and plan through the local Codex App Server. The status stream publishes sign-in before that bounded metadata read. The next signed-out frame clears those fields. The request asks Codex to use its current account information and leaves token refresh to Codex.
 
 ## Catalog
 

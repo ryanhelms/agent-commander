@@ -15,17 +15,19 @@ import (
 
 func TestManagedClaudeModelNegotiation(t *testing.T) {
 	for _, tc := range []struct {
-		mode    string
-		wantErr string
+		mode          string
+		selectedModel string
+		wantErr       string
 	}{
-		{"config-option", ""},
-		{"already-opus", ""},
-		{"legacy-method", ""},
-		{"unsupported-option", "model unavailable"},
-		{"missing-both-methods", "method unavailable"},
+		{"config-option", "", ""},
+		{"selected-sonnet", "sonnet", ""},
+		{"already-opus", "", ""},
+		{"legacy-method", "", ""},
+		{"unsupported-option", "", "model unavailable"},
+		{"missing-both-methods", "", "method unavailable"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			j := job{Harness: "claude", Adapter: os.Args[0], Executable: "/bin/echo", Worker: service.LaunchSpec{Path: t.TempDir()}}
+			j := job{Harness: "claude", Adapter: os.Args[0], Executable: "/bin/echo", Worker: service.LaunchSpec{Path: t.TempDir(), DefaultModel: tc.selectedModel}}
 			cfg, err := planningConfig(j)
 			if err != nil {
 				t.Fatal(err)
@@ -42,7 +44,7 @@ func TestManagedClaudeModelNegotiation(t *testing.T) {
 			session, err := agentacp.New(rt).Open(ctx, acpOpenRequest(j, cfg.HarnessInstance, j.Worker.Path))
 			if tc.wantErr == "" {
 				if err != nil || session.GetSession().GetRef().GetSessionId() != "selected" {
-					t.Fatalf("open after Opus selection: %v", err)
+					t.Fatalf("open after model selection: %v", err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) || session.GetSession() != nil {
 				t.Fatalf("rejected model selection: got %v, want %q", err, tc.wantErr)
@@ -74,20 +76,25 @@ func TestClaudeModelWirePeer(t *testing.T) {
 		case "session/new":
 			result := map[string]any{"sessionId": "selected"}
 			switch mode {
-			case "config-option", "unsupported-option":
+			case "config-option", "selected-sonnet", "unsupported-option":
 				result["configOptions"] = claudeFixtureOptions("other")
 			case "already-opus":
 				result["configOptions"] = claudeFixtureOptions("opus")
 			}
 			response["result"] = result
 		case "session/set_config_option":
-			if mode != "config-option" && mode != "unsupported-option" || req.Params["configId"] != "provider-model" || req.Params["value"] != "opus" || req.Params["sessionId"] != "selected" {
+			want := "opus"
+			if mode == "selected-sonnet" {
+				want = "sonnet"
+			}
+			if mode != "config-option" && mode != "selected-sonnet" && mode != "unsupported-option" ||
+				req.Params["configId"] != "provider-model" || req.Params["value"] != want || req.Params["sessionId"] != "selected" {
 				os.Exit(2)
 			}
 			if mode == "unsupported-option" {
 				response["error"] = map[string]any{"code": -32602, "message": "model unavailable"}
 			} else {
-				response["result"] = map[string]any{"configOptions": claudeFixtureOptions("opus")}
+				response["result"] = map[string]any{"configOptions": claudeFixtureOptions(want)}
 			}
 		case "session/set_model":
 			if mode != "legacy-method" && mode != "missing-both-methods" || req.Params["modelId"] != "opus" || req.Params["sessionId"] != "selected" {
@@ -111,6 +118,6 @@ func claudeFixtureOptions(current string) []map[string]any {
 	return []map[string]any{{
 		"id": "provider-model", "name": "Model", "type": "select",
 		"category": "model", "currentValue": current,
-		"options": []map[string]string{{"value": "other", "name": "Other"}, {"value": "opus", "name": "Opus"}},
+		"options": []map[string]string{{"value": "other", "name": "Other"}, {"value": "opus", "name": "Opus"}, {"value": "sonnet", "name": "Sonnet"}},
 	}}
 }
