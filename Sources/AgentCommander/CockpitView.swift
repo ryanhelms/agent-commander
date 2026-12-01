@@ -577,8 +577,9 @@ struct CockpitScreen: View {
     @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
     @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
     /// The window's keyboard focus: its one holder (ShellWindowFocus.swift). This is the only
-    /// focus state for the workspace and what is drawn over it, and its value is the leaf that
-    /// has the keyboard: a pane, a reply or a remote tile. A plugin's views bind a scope of
+    /// focus state for the workspace, what is drawn over it and the Needs you page, and its value
+    /// is the leaf that has the keyboard: a pane, a reply, a remote tile, or a Needs you row or
+    /// review reply field. A plugin's views bind a scope of
     /// `focus`, under the plugin's ID. The pane the keyboard returns to is ordinary state
     /// (`ui.returnFocusWorkerID`, `ui.lastPaneFocusID`), kept by `focusMoved`.
     @FocusState private var focusLeaf: WindowFocusTarget?
@@ -981,6 +982,8 @@ struct CockpitScreen: View {
                                                  openFromInbox(id, shell)
                                              }
                                          },
+                                         // The inbox's rows and review reply bind this window's focus.
+                                         focus: focus,
                                          review: needsYouReview(shell)))
             },
             // What the Preferences page reads: the window's choices, and the way to change them.

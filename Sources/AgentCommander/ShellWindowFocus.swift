@@ -12,6 +12,8 @@ import SwiftUI
 //                       focus state: scopes, and focus set after the views settle
 //   WindowFocusScope    one plugin's leaves of one kind, read and set by the plugin's own key
 //   View.focused        binds a view to a scope's key
+//   WindowFocusHolder   a holder for a view drawn alone, outside any window shell (a preview, a
+//                       render or a test); never made inside a window that has a holder
 //
 // The holder's value is always the leaf itself. A worker's pane holds that worker's reply field,
 // and while the field has the keyboard the value is the field's leaf, never the pane's. Which
@@ -107,5 +109,23 @@ extension View {
     /// Binds this view's keyboard focus to one key of a plugin's scope in the window.
     func focused(_ scope: WindowFocusScope, equals key: String) -> some View {
         focused(scope.state, equals: scope.target(key))
+    }
+}
+
+/// The holder for a view that is drawn alone: a preview page, a render or a test, where no
+/// window shell hands a `WindowFocus` down. A view that binds scopes makes one only when it was
+/// given no `WindowFocus`, so a window that has a holder never gets a second one.
+struct WindowFocusHolder<Content: View>: View {
+    @FocusState private var leaf: WindowFocusTarget?
+    private let content: (WindowFocus) -> Content
+
+    init(@ViewBuilder content: @escaping (WindowFocus) -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        // Read here, so what is drawn from the leaf (a field's focused edge) follows it.
+        let _ = leaf
+        content(WindowFocus($leaf))
     }
 }
