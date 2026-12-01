@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -243,11 +242,8 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	if expires.After(receiver.ExpiresAt) {
 		expires = receiver.ExpiresAt
 	}
-	if chatMessageID(note.ReplyTo) {
-		prior, err := readChatSent(filepath.Join(a.chatSentDir(s, receiver.Peer), "items", note.ReplyTo+".json"))
-		if err == nil && prior.MessageID == note.ReplyTo && prior.Text != "" {
-			text = "Previous AC Chat message from this mailbox (context only):\n" + prior.Text + "\n\nFollow-up question:\n" + text
-		}
+	if prior := a.priorChatText(s, receiver.Peer, note.ReplyTo); prior != "" {
+		text = "Previous AC Chat message from this mailbox (context only):\n" + prior + "\n\nFollow-up question:\n" + text
 	}
 	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
 		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
@@ -264,6 +260,7 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	data := []byte(answer)
 	digest := sha256.Sum256(data)
 	input.ReplyTo = note.ID
+	input.managedFileReply = true
 	input.File = &actions.ChatFilePart{
 		ChatAttachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
 		Data:           data,

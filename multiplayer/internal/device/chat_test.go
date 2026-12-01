@@ -582,6 +582,38 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if string(multibyteBody.Data) != strings.Repeat("🌐", 1300) {
 		t.Fatalf("managed multibyte reply changed: received %d bytes", len(multibyteBody.Data))
 	}
+	// A file-backed answer supplies context even after the receiving device
+	// helper restarts. The ordinary sent history exposes just its metadata.
+	nick.agent.Close()
+	nick.agent, err = New(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nick.agent.Close)
+	nick.api = nick.agent.Handler()
+	nick.waitOnline(t, ctx)
+	var managedHistory struct{ Messages []chatSentRecord }
+	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &exportBinding)
+	must(nick, "sent", exportBinding.Token, chatInput{Limit: 8}, &managedHistory)
+	var recordedFile bool
+	for _, record := range managedHistory.Messages {
+		if record.MessageID == multibyteReply.Messages[0].MessageID {
+			recordedFile = record.Text == "" && record.Attachment != nil &&
+				*record.Attachment == *multibyteReply.Messages[0].Attachment
+		}
+	}
+	if !recordedFile {
+		t.Fatal("the file reply was missing or exposed its body in sent history")
+	}
+	var fileAnswerQuestion struct{ MessageID string }
+	must(ryan, "reply", managedSender.Token, chatInput{MessageID: multibyteReply.Messages[0].ID,
+		Text: "How many globes were in that reply?", ExpectReply: true}, &fileAnswerQuestion)
+	var fileAnswerFollowUp inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: fileAnswerQuestion.MessageID, WaitSeconds: 10}, &fileAnswerFollowUp)
+	if len(fileAnswerFollowUp.Messages) != 1 || fileAnswerFollowUp.Messages[0].Text != "1300" ||
+		fileAnswerFollowUp.Messages[0].ExpectReply {
+		t.Fatalf("threaded follow-up lost the retained UTF-8 answer: %+v", fileAnswerFollowUp)
+	}
 	ryanSession, err := ryan.agent.getSession(ctx)
 	if err != nil {
 		t.Fatal(err)

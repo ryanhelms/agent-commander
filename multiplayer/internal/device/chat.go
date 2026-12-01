@@ -30,6 +30,7 @@ type chatBinding struct {
 }
 
 type chatInput struct {
+	managedFileReply      bool                  // owner-local receiver only
 	As                    string                `json:"as,omitempty"`
 	Anchor                string                `json:"anchor,omitempty"`
 	File                  *actions.ChatFilePart `json:"file,omitempty"`
@@ -181,10 +182,10 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	if err != nil {
 		return nil, err
 	}
-	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, "", raw)
+	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, "", raw, nil)
 }
 
-func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage) (any, error) {
+func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage, managedReply []byte) (any, error) {
 	var catalog struct {
 		Resources []control.Resource
 		Directory []control.DirectoryResource
@@ -218,6 +219,7 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 	if err != nil {
 		return nil, err
 	}
+	sent.managedReply = managedReply
 	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}, chat: &sent})
 	if err != nil {
 		return nil, err
@@ -362,7 +364,11 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		if in.Attempt > 0 {
 			previous = chatFileOperation(part.MessageID, part.Index, in.Attempt-1)
 		}
-		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw)
+		var managedReply []byte
+		if in.managedFileReply {
+			managedReply = part.Data
+		}
+		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw, managedReply)
 	case "message-status":
 		return a.chatMessageStatus(ctx, s, binding, in.MessageID)
 	case "file-status":

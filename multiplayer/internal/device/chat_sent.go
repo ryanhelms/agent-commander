@@ -2,14 +2,17 @@ package device
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/identity"
@@ -32,8 +35,9 @@ type chatSentRecord struct {
 }
 
 type chatSentIntent struct {
-	peer    string
-	content chatSentContent
+	peer         string
+	content      chatSentContent
+	managedReply []byte
 }
 
 func sentChatIntent(peer, action string, payload json.RawMessage) (chatSentIntent, error) {
@@ -79,10 +83,44 @@ func chatSentKey(record chatSentRecord) string {
 	return record.AttemptedAt.UTC().Format(chatSentTimestamp) + "-" + record.MessageID
 }
 
+func matchesManagedFileReply(attachment *actions.ChatAttachment, reply []byte) bool {
+	if attachment == nil || len(reply) == 0 || len(reply) > actions.ManagedChatTextLimit ||
+		attachment.Size != int64(len(reply)) || !utf8.Valid(reply) {
+		return false
+	}
+	digest := sha256.Sum256(reply)
+	return attachment.SHA256 == hex.EncodeToString(digest[:])
+}
+
+func (a *Agent) priorChatText(s identity.Session, peer, messageID string) string {
+	if !chatMessageID(messageID) {
+		return ""
+	}
+	path := filepath.Join(a.chatSentDir(s, peer), "items", messageID)
+	record, err := readChatSent(path + ".json")
+	if err != nil || record.MessageID != messageID {
+		return ""
+	}
+	if record.Attachment == nil {
+		return record.Text
+	}
+	body, err := os.Open(path + ".reply.txt")
+	if err != nil {
+		return ""
+	}
+	defer body.Close()
+	reply, err := io.ReadAll(io.LimitReader(body, actions.ManagedChatTextLimit+1))
+	if err != nil || !matchesManagedFileReply(record.Attachment, reply) {
+		return ""
+	}
+	return string(reply)
+}
+
 func (a *Agent) storeChatSent(ctx context.Context, s identity.Session, intent chatSentIntent) error {
 	dir := a.chatSentDir(s, intent.peer)
 	items, index := filepath.Join(dir, "items"), filepath.Join(dir, "index")
-	path := filepath.Join(items, intent.content.MessageID+".json")
+	base := filepath.Join(items, intent.content.MessageID)
+	path := base + ".json"
 	unlock, err := a.lockSubmission(ctx, path)
 	if err != nil {
 		return err
@@ -106,6 +144,19 @@ func (a *Agent) storeChatSent(ctx context.Context, s identity.Session, intent ch
 		}
 	default:
 		return err
+	}
+	// Retain generated file replies locally before posting them. The indexed
+	// sent record remains compatible with older helpers and exposes metadata.
+	if len(intent.managedReply) > 0 {
+		if !matchesManagedFileReply(record.Attachment, intent.managedReply) {
+			return actions.ErrInvalid
+		}
+		if err := writePrivateFile(base+".reply.txt", func(w io.Writer) error {
+			_, err := w.Write(intent.managedReply)
+			return err
+		}); err != nil {
+			return err
+		}
 	}
 	// A restart between the two writes can leave a record without its
 	// marker. Finish the index before this submission can reach the relay.
