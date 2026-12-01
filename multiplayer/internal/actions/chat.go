@@ -62,6 +62,7 @@ func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 	path := chatPath(cfg, resource)
 	deadline := time.NewTimer(time.Duration(waitSeconds) * time.Second)
 	defer deadline.Stop()
+	checkArchive := replyTo != "" && after == ""
 	for {
 		wake, release := coordinatorInboxWakes.subscribe(path)
 		box, err := readMailbox(path)
@@ -86,6 +87,17 @@ func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 			}
 			message := chatNoteView(cfg, note, true)
 			result.Messages = append(result.Messages, message)
+		}
+		if checkArchive && box.Truncated && len(result.Messages) == 0 {
+			checkArchive = false
+			note, found, err := archivedChatReply(ctx, path, peer, replyTo)
+			if err != nil {
+				release()
+				return result, err
+			}
+			if found {
+				result.Messages = append(result.Messages, chatNoteView(cfg, note, true))
+			}
 		}
 		if waitSeconds == 0 || len(result.Messages) > 0 {
 			release()

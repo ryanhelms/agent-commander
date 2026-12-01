@@ -21,7 +21,7 @@ func TestChatHistoryRetainsFilesAndPagesByPairedPeer(t *testing.T) {
 	sum := sha256.Sum256(body)
 	attachment := ChatFilePart{ChatAttachment: ChatAttachment{
 		Name: "first.bin", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body)),
-	}, MessageID: "original-file", Data: body}
+	}, MessageID: "original-file", ReplyTo: "request-file", Data: body}
 	raw, _ := json.Marshal(attachment)
 	if _, err := chatFilePart(t.Context(), cfg, Resource{ID: resource}, Request{Peer: peer, Payload: raw}, "", false); err != nil {
 		t.Fatal(err)
@@ -72,6 +72,19 @@ func TestChatHistoryRetainsFilesAndPagesByPairedPeer(t *testing.T) {
 		t.Fatalf("another peer’s cursor was accepted: %v", err)
 	}
 	fileID := seen[len(seen)-1].ID
+	reply, err := ChatInbox(t.Context(), cfg, resource, peer, "", "request-file", 0)
+	if err != nil || len(reply.Messages) != 1 || reply.Messages[0].ID != fileID || reply.Messages[0].Attachment == nil {
+		t.Fatalf("correlated wait lost the archived attachment: %+v %v", reply, err)
+	}
+	for _, scope := range []struct {
+		peer  string
+		after string
+	}{{"former-peer", ""}, {peer, live.Messages[0].ID}} {
+		reply, err := ChatInbox(t.Context(), cfg, resource, scope.peer, scope.after, "request-file", 0)
+		if err != nil || len(reply.Messages) != 0 {
+			t.Fatalf("correlated wait crossed its peer or live cursor: %+v %v", reply, err)
+		}
+	}
 	result, err := ReadChatFile(t.Context(), cfg, resource, peer, fileID, 0)
 	if err != nil || !bytes.Equal(result.(map[string]any)["data"].([]byte), body) {
 		t.Fatalf("archived attachment was not readable: %+v %v", result, err)
