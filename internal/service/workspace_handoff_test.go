@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -311,10 +312,23 @@ func TestWorkspaceHandoffRejectsExpiredClaimAndReleasesInbox(t *testing.T) {
 	f.call("POST", "/v1/network/workspace-handoffs/following", "", in, 202, "")
 }
 
+type directReplyLauncher struct{ recorder }
+
+func (directReplyLauncher) CheckClient(string) error {
+	return errors.New("the fixture has no ACP adapter")
+}
+
+func (directReplyLauncher) CheckChatReplyClient(string) error { return nil }
+
 func TestWorkspaceHandoffChatReplyStartsSeparateTextOnlyTurn(t *testing.T) {
 	f := newFixture(t)
 	f.call("POST", "/v1/runs", "", map[string]string{"path": f.dir, "client": "claude", "task": "Anchor"}, 201, "")
 	anchor := f.launched()
+	var err error
+	f.api, err = New(f.dir, directReplyLauncher{f.p})
+	if err != nil {
+		t.Fatal(err)
+	}
 	route := "/v1/network/workspace-handoffs/chat-question"
 	input := workspaceHandoffInput{Workspace: "chat-test", Anchor: anchor.RunID, Title: "AC Chat reply",
 		Text: "Previous AC Chat message from this mailbox (context only):\n" + strings.Repeat("<", ManagedChatReplyMaxBytes) +

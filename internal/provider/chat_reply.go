@@ -19,6 +19,23 @@ import (
 // no Commander tools or project working directory.
 const chatReplyInstructions = "Answer this AC Chat message from the text alone. You have no tools or local project context. Give a concise plain-text answer of at most 1500 characters. If the question needs unavailable context, say so briefly."
 
+// CheckChatReplyClient preflights the same direct CLI and profile that
+// runChatReply uses. A text-only reply does not create an ACP session.
+func (l *Local) CheckChatReplyClient(client string) error {
+	_, legacy, err := runtimeSelection()
+	if err != nil {
+		return err
+	}
+	if client == "codex" && legacy {
+		return errors.New("managed Codex is unavailable in the legacy runtime")
+	}
+	plan, err := l.planLaunch(service.LaunchSpec{Client: client, ChatReplyOnly: true})
+	if err == nil && plan.codex != nil {
+		err = plan.codex.checkLogin()
+	}
+	return err
+}
+
 func runChatReply(ctx context.Context, j job, jobDir string) (string, error) {
 	dir, err := os.MkdirTemp(jobDir, "reply-")
 	if err != nil {

@@ -209,7 +209,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 				"code": "workspace_auto_start_disabled", "error": "workspace coordinator auto-start is disabled",
 			}, code: http.StatusConflict}, nil
 		}
-		prepared, err := s.prepareLaunch(req.Context(), launchPrerequisites{path: anchor.Path, client: anchor.Client})
+		prepared, err := s.prepareLaunch(req.Context(), launchPrerequisites{path: anchor.Path, client: anchor.Client, chatReplyOnly: in.ChatReply})
 		if err != nil {
 			return outcome{}, err
 		}

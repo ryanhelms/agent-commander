@@ -143,6 +143,39 @@ func TestManagedCodexAvailabilityUsesDedicatedProfileLogin(t *testing.T) {
 	}
 }
 
+func TestChatReplyAdmissionUsesTheDirectCodexCLI(t *testing.T) {
+	profile := t.TempDir()
+	if err := os.Chmod(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n[ \"$1\" = login ] && [ \"$2\" = status ] && [ -f \"$CODEX_HOME/signed-in\" ]\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENT_COMMANDER_RUNTIME", "acp")
+	t.Setenv("AGENT_COMMANDER_FOCUSED_PROOF", "")
+	t.Setenv("AGENT_COMMANDER_CODEX_PROFILE", profile)
+	t.Setenv("AGENT_COMMANDER_CODEX", binary)
+	t.Setenv("AGENT_COMMANDER_CODEX_ACP", filepath.Join(t.TempDir(), "missing-codex-acp"))
+	launcher := &Local{}
+	if err := launcher.CheckChatReplyClient("codex"); err == nil || !strings.Contains(err.Error(), "signed out") {
+		t.Fatalf("reply admission did not require a signed-in profile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(profile, "signed-in"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := launcher.CheckChatReplyClient("codex"); err != nil {
+		t.Fatalf("signed-in direct CLI could not answer without ACP: %v", err)
+	}
+	if err := launcher.CheckClient("codex"); err == nil {
+		t.Fatal("regular coordinator admission accepted a missing ACP adapter")
+	}
+	t.Setenv("AGENT_COMMANDER_RUNTIME", "legacy")
+	if err := launcher.CheckChatReplyClient("codex"); err == nil {
+		t.Fatal("direct Codex reply was admitted in legacy runtime mode")
+	}
+}
+
 func TestManagedCodexRemovesInheritedAdapterOverrides(t *testing.T) {
 	profile := t.TempDir()
 	if err := os.Chmod(profile, 0700); err != nil {
