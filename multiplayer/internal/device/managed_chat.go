@@ -161,7 +161,7 @@ func (a *Agent) connectManagedChat(ctx context.Context, s identity.Session, hand
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "receiveMode": mode, "keepPaired": receiver.PairingID != "", "fileExport": true, "threadedQuestions": true}, nil
+		"after": binding.after, "receiveMode": mode, "keepPaired": receiver.PairingID != "", "fileExport": true, "threadedQuestions": true, "distinctReplies": true}, nil
 }
 
 func (a *Agent) managedChatInbox(ctx context.Context, s identity.Session, handle, after string) (any, error) {

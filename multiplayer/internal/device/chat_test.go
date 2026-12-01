@@ -886,6 +886,64 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		t.Fatalf("the attachment did not correlate to the follow-up: %+v", followupFile)
 	}
 
+	// Independent children can share a parent even when their bytes match.
+	// A retry, including from an older client using the legacy path, keeps
+	// its original operation and appears only once.
+	parent := archiveReply.Messages[0]
+	children := map[string]bool{followup.MessageID: false}
+	for _, template := range []chatInput{
+		{MessageID: parent.ID, Text: "Separate note"},
+		{ID: "sibling-file", To: nick.handle, ReplyTo: parent.ID, File: replyPart},
+	} {
+		verb := "reply"
+		if template.File != nil {
+			verb = "file-part"
+		}
+		for i := range 2 {
+			child := template
+			child.ReplyID = fmt.Sprintf("%s-%d", verb, i)
+			var first, replay struct{ MessageID string }
+			must(ryan, verb, managedSender.Token, child, &first)
+			must(ryan, verb, managedSender.Token, child, &replay)
+			if _, exists := children[first.MessageID]; exists || first.MessageID == "" || first != replay {
+				t.Fatalf("reply identity collided or changed on retry: %s", verb)
+			}
+			children[first.MessageID] = child.File != nil
+		}
+	}
+	conflicting := chatInput{MessageID: parent.ID, ReplyID: "reply-0", Text: "Different content with the same identity"}
+	if err := call(ryan, "reply", managedSender.Token, conflicting, nil); err == "" {
+		t.Fatal("a changed reply reused an existing reply identity")
+	}
+	crossRoute := chatInput{ID: "sibling-file", To: nick.handle, ReplyTo: parent.ID, ReplyID: "reply-0", File: replyPart}
+	if err := call(ryan, "file-part", managedSender.Token, crossRoute, nil); err == "" {
+		t.Fatal("the same logical reply crossed routes with a different payload")
+	}
+	must(ryan, "reply", managedSender.Token, chatInput{
+		MessageID: parent.ID, Text: "Thanks. Please keep this in the same thread.",
+	}, &resend)
+	if resend.MessageID != followup.MessageID {
+		t.Fatal("legacy replies changed identity")
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var siblings inbox
+		must(nick, "wait", nickSender.Token, chatInput{ReplyTo: parent.MessageID}, &siblings)
+		seen := map[string]bool{}
+		for _, note := range siblings.Messages {
+			isFile, exists := children[note.MessageID]
+			if !exists || seen[note.MessageID] || (note.Attachment != nil) != isFile || note.ReplyTo != parent.MessageID {
+				t.Fatalf("incorrect sibling reply: %+v", note)
+			}
+			seen[note.MessageID] = true
+		}
+		if len(seen) == len(children) {
+			break
+		}
+		if time.Now().After(deadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatalf("not all distinct replies arrived: received %d of %d", len(seen), len(children))
+		}
+	}
+
 	// With the receiver offline, queue a full file batch before a short note.
 	// Open a private relay lease without starting the receive loop, so the
 	// first batch proves the note can advance while the upload keeps moving.

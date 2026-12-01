@@ -80,7 +80,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
     const input = JSON.parse(Buffer.concat(buffers));
     let data;
     if (req.url === '/chat/bind') {
-      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom, threadedQuestions: true };
+      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom, threadedQuestions: true, distinctReplies: true };
     } else if (req.url === '/chat/bind-managed') {
       assert.deepEqual(input, { as: 'nicc', allowFrom: 'ryan', anchor: 'pilot-run', answerMessages: true, answerTextAttachments: true, keepPaired: true });
       assert.equal(req.headers.authorization, undefined);
@@ -136,7 +136,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
         assert.equal(input.expectReply, undefined);
         data = { messageId: 'response' };
       } else {
-        assert.deepEqual(input, { messageId: 'inbox-note', text: 'Can you explain?', expectReply: true });
+        assert.deepEqual(input, { messageId: 'inbox-note', text: 'Can you explain?', expectReply: true, replyId: 'separate-question' });
         data = { messageId: 'question-in-thread' };
       }
     } else if (req.headers.authorization === 'Bearer private-ryan' && input.after?.startsWith('burst-')) {
@@ -202,9 +202,9 @@ test('existing chats bind locally, get a channel notification and correlate a re
   const reply = await receiver.call('tools/call', { name: 'ac_chat_reply', arguments: { messageId: 'inbox-note', text: 'pong' } });
   assert.equal(JSON.parse(reply.content[0].text).messageId, 'response');
   const threaded = await receiver.call('tools/call', {
-    name: 'ac_chat_reply', arguments: { messageId: 'inbox-note', text: 'Can you explain?', expectReply: true },
+    name: 'ac_chat_reply', arguments: { messageId: 'inbox-note', text: 'Can you explain?', expectReply: true, replyId: 'separate-question' },
   });
-  assert.equal(JSON.parse(threaded.content[0].text).messageId, 'question-in-thread');
+  assert.deepEqual(JSON.parse(threaded.content[0].text), { messageId: 'question-in-thread', replyId: 'separate-question' });
 
   const result = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { replyTo: 'request' } });
   assert.equal(JSON.parse(result.content[0].text).messages[0].text, 'pong');
@@ -494,7 +494,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
     const input = JSON.parse(Buffer.concat(buffers));
     let data;
     if (req.url === '/chat/bind') {
-      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom };
+      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom, distinctReplies: true };
     } else if (req.url === '/chat/file-status') {
       assert.equal(req.headers.authorization, 'Bearer private-ryan');
       assert.equal(input.fromPart, 2);
@@ -512,7 +512,10 @@ test('large files and oversized text travel as assembled attachments', { timeout
       const replying = req.headers.authorization === 'Bearer private-nicc';
       assert.equal(req.headers.authorization, replying ? 'Bearer private-nicc' : 'Bearer private-ryan');
       assert.equal(input.to, replying ? 'ryan' : 'nicc');
-      if (replying) replyParts.push(input.replyTo);
+      if (replying) {
+        assert.equal(input.replyId, input.id);
+        replyParts.push(input.replyTo);
+      }
       else assert.equal(input.replyTo, undefined);
       const { name, size, sha256, index, data: part } = input.file;
       if (input.id === 'parallel-test-upload') {
@@ -786,23 +789,25 @@ test('large files and oversized text travel as assembled attachments', { timeout
   // A long reply goes through file parts with top-level replyTo set to the inbox item ID.
   const longReply = 'answer line\n'.repeat(5000);
   const replyStart = JSON.parse((await receiver.call('tools/call', {
-    name: 'ac_chat_reply', arguments: { messageId: textItem, text: longReply, partLimit: 1 },
+    name: 'ac_chat_reply', arguments: { messageId: textItem, text: longReply, replyId: 'long-child', partLimit: 1 },
   })).content[0].text);
   assert.equal(replyStart.complete, false);
   assert.equal(replyStart.nextPart, 1);
   const replied = JSON.parse((await receiver.call('tools/call', {
-    name: 'ac_chat_reply', arguments: { messageId: textItem, text: longReply, fromPart: replyStart.nextPart,
+    name: 'ac_chat_reply', arguments: { messageId: textItem, text: longReply, replyId: replyStart.replyId, fromPart: replyStart.nextPart,
       sha256: replyStart.attachment.sha256 },
   })).content[0].text);
   assert.equal(replied.complete, true);
   assert.equal(replied.messageId, replyStart.messageId);
+  assert.equal(replyStart.replyId, 'long-child');
   assert.equal(replied.largeText, true);
   assert.equal(replied.parts, Math.ceil(Buffer.byteLength(longReply) / 32768));
   assert.deepEqual([...new Set(replyParts)], [textItem]);
   const attachmentReply = JSON.parse((await receiver.call('tools/call', {
-    name: 'ac_chat_send_file', arguments: { to: 'ryan', path: source, id: 'binary-reply', replyTo: textItem },
+    name: 'ac_chat_send_file', arguments: { to: 'ryan', path: source, replyId: 'binary-reply', replyTo: textItem },
   })).content[0].text);
   assert.equal(attachmentReply.parts, 4);
+  assert.notEqual(attachmentReply.messageId, replied.messageId);
   assert.deepEqual([...new Set(replyParts)], [textItem]);
 
   // Text that fits the 4096-byte JSON limit stays inline; escapes count toward that limit.

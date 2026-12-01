@@ -56,6 +56,7 @@ type chatInput struct {
 	WaitSeconds           int                   `json:"waitSeconds,omitempty"`
 	MessageID             string                `json:"messageId,omitempty"`
 	ReplyTo               string                `json:"replyTo,omitempty"`
+	ReplyID               string                `json:"replyId,omitempty"`
 }
 
 var errChatBinding = errors.New("bind this AC Chat session first")
@@ -162,7 +163,7 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true}, nil
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
@@ -173,6 +174,9 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	if replyTo != "" {
 		// A reply belongs to the retained inbox item, even after a rebind.
 		messageID = key(binding.resource + "\x00" + in.ID)
+	}
+	if in.ReplyID != "" {
+		messageID = explicitChatReplyID(binding, in.MessageID, in.ReplyID)
 	}
 	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo, DeliveryOnly: in.DeliveryOnly, ExpectReply: in.ExpectReply}
 	if !payload.Valid() {
@@ -333,11 +337,23 @@ func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding
 	return note.MessageID, nil
 }
 
+// The incoming inbox item identifies the parent, while a caller-supplied
+// reply ID identifies one child. Both inline and file routes use that child.
+func explicitChatReplyID(binding chatBinding, parent, replyID string) string {
+	return key(binding.resource + "\x00" + binding.peer + "\x00manual-reply\x00" + parent + "\x00" + replyID)
+}
+
 func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding chatBinding, operation string, in chatInput) (any, error) {
 	switch operation {
 	case "send":
+		if in.ReplyID != "" {
+			return nil, actions.ErrInvalid
+		}
 		return a.sendChat(ctx, s, binding, in, "")
 	case "file-part":
+		if in.ReplyID != "" && (!idPattern.MatchString(in.ReplyID) || in.ReplyTo == "") {
+			return nil, actions.ErrInvalid
+		}
 		if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) || in.File == nil || in.Attempt < 0 {
 			return nil, actions.ErrInvalid
 		}
@@ -351,6 +367,9 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 			}
 			part.ReplyTo = replyTo
 			part.MessageID = key(binding.resource + "\x00reply-file\x00" + in.ReplyTo)
+			if in.ReplyID != "" {
+				part.MessageID = explicitChatReplyID(binding, in.ReplyTo, in.ReplyID)
+			}
 		}
 		if !part.Valid() {
 			return nil, actions.ErrInvalid
@@ -410,6 +429,9 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		}
 		return map[string]any{"messages": notes, "truncated": result.Truncated}, nil
 	case "reply":
+		if in.ReplyID != "" && !idPattern.MatchString(in.ReplyID) {
+			return nil, actions.ErrInvalid
+		}
 		replyTo, err := a.chatReplyTarget(ctx, s, binding, in.MessageID)
 		if err != nil {
 			return nil, err

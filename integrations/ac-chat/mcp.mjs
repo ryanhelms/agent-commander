@@ -59,8 +59,8 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Set deliveryOnly for updates without an automatic reply. Set expectReply to mark long text for automatic processing by an opted-in peer. Reuse the same id when retrying this exact note. For oversized text, partLimit bounds the upload and nextPart, id and SHA-256 let you resume.', {
     to: string, text: string, id: string, deliveryOnly: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'text']),
-  tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Use replyTo with the incoming inbox item ID to send an attachment as a reply. Use expectReply for a UTF-8 file you want the peer to answer.', {
-    to: string, path: string, name: string, id: string, replyTo: string, expectReply: { type: 'boolean' }, ...partControls,
+  tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Use replyTo with the incoming inbox item ID to send an attachment as a reply. Use a fresh replyId for each separate attachment reply and reuse it for retries. Use expectReply for a UTF-8 file you want the peer to answer.', {
+    to: string, path: string, name: string, id: string, replyTo: string, replyId: string, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'path']),
   tool('ac_chat_message_status', 'Check an outgoing inline message or reply using its messageId. A verified receipt means the peer stored it in their inbox. Optionally wait up to 10 seconds. Use file status for attachments and oversized text.', {
     messageId: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
@@ -80,8 +80,8 @@ const tools = [
   tool('ac_chat_history', 'Read this paired peer’s received messages, newest first, including older notes and files. Pass nextBefore from a result as before to read the next older page.', {
     before: string, limit: { type: 'integer', minimum: 1, maximum: 32 },
   }, []),
-  tool('ac_chat_reply', 'Reply to the inbox item ID of an incoming note from the allowed peer. Set expectReply for an explicit question in the same thread. For oversized text, partLimit bounds the upload and nextPart and SHA-256 let you resume.', {
-    messageId: string, text: string, expectReply: { type: 'boolean' }, ...partControls,
+  tool('ac_chat_reply', 'Reply to the inbox item ID of an incoming note from the allowed peer. Use a fresh replyId for each separate reply and reuse it for retries. Set expectReply for an explicit question in the same thread. For oversized text, partLimit bounds the upload and nextPart and SHA-256 let you resume.', {
+    messageId: string, text: string, replyId: string, expectReply: { type: 'boolean' }, ...partControls,
   }, ['messageId', 'text']),
 ];
 
@@ -385,7 +385,7 @@ async function submitFilePart(body, current, signal) {
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
 // replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
 async function sendParts(to, id, file, readPart, {
-  replyTo, fromPart = 0, partLimit = Infinity, attempt = 0, expectReply = false, parallelParts = 1,
+  replyTo, replyId, fromPart = 0, partLimit = Infinity, attempt = 0, expectReply = false, parallelParts = 1,
 } = {}) {
   const count = Math.max(1, Math.ceil(file.size / partBytes));
   if (fromPart >= count) throw new Error('AC Chat start part is beyond the file.');
@@ -399,7 +399,7 @@ async function sendParts(to, id, file, readPart, {
   const submit = async index => {
     signal.throwIfAborted();
     const data = (await readPart(index)).toString('base64');
-    return submitFilePart({ to, id, ...(replyTo && { replyTo }), ...(attempt && { attempt }),
+    return submitFilePart({ to, id, ...(replyTo && { replyTo }), ...(replyId && { replyId }), ...(attempt && { attempt }),
       file: { ...file, index, data, ...(expectReply && { expectReply }) } }, current, signal);
   };
   while (nextPart < end) {
@@ -427,18 +427,27 @@ async function sendParts(to, id, file, readPart, {
     break;
   }
   return {
-    ...result, id, attempt, parts: count, nextPart, complete: attempt === 0 && nextPart === count,
+    ...result, id, ...(replyId && { replyId }), attempt, parts: count, nextPart, complete: attempt === 0 && nextPart === count,
     deliveryVerified: false, attachment: file, ...(interruption !== undefined && { interruption }),
     ...(expectReply && { expectReply, automaticReply: file.size <= managedAttachmentBytes ? 'requires-peer-opt-in' : 'inbox-only-size' }),
   };
 }
 
+function checkReplyId(replyId, replyTo) {
+  if (replyId === undefined) return;
+  if (!replyTo || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(replyId)) {
+    throw new Error('Provide a stable AC Chat replyId and an incoming inbox item ID.');
+  }
+  if (!binding.distinctReplies) throw new Error('Separate replies to one item need the updated network helper.');
+}
+
 async function sendFile(args) {
+  checkReplyId(args.replyId, args.replyTo);
   if (args.replyTo && args.expectReply && !binding.threadedQuestions) {
     throw new Error('A question in the same AC Chat thread needs the updated network helper.');
   }
   if (args.sha256 && !/^[a-f0-9]{64}$/.test(args.sha256)) throw new Error('Expected a lowercase SHA-256 digest.');
-  if (((args.fromPart ?? 0) > 0 || (args.attempt ?? 0) > 0) && (!args.id || !args.sha256)) {
+  if (((args.fromPart ?? 0) > 0 || (args.attempt ?? 0) > 0) && (!(args.id || args.replyId) || !args.sha256)) {
     throw new Error('Resume or retry with the id and SHA-256 returned by the previous upload.');
   }
   // Read and hash the same opened file. Opening a non-regular path cannot block the bridge.
@@ -455,7 +464,7 @@ async function sendFile(args) {
     }
 
     const name = args.name ?? basename(args.path);
-    const id = args.id ?? (args.replyTo ? 'file-' + sha256.slice(0, 56) : randomUUID());
+    const id = args.replyId ?? args.id ?? (args.replyTo ? 'file-' + sha256.slice(0, 56) : randomUUID());
     return await sendParts(args.to, id, { name, size, sha256 }, async index => {
       const position = index * partBytes;
       const buffer = Buffer.allocUnsafe(Math.min(partBytes, size - position));
@@ -467,7 +476,7 @@ async function sendFile(args) {
       }
       await checkFileSource(handle, stamp);
       return buffer;
-    }, { replyTo: args.replyTo, fromPart: args.fromPart, partLimit: args.partLimit, attempt: args.attempt,
+    }, { replyTo: args.replyTo, replyId: args.replyId, fromPart: args.fromPart, partLimit: args.partLimit, attempt: args.attempt,
       expectReply: args.expectReply, parallelParts: args.parallelParts ?? maxParallelParts });
   } finally {
     await handle.close();
@@ -475,7 +484,7 @@ async function sendFile(args) {
 }
 
 async function sendLargeText(to, text, id, {
-  replyTo, expectReply, sha256: expected, fromPart = 0, partLimit, attempt = 0, parallelParts,
+  replyTo, replyId, expectReply, sha256: expected, fromPart = 0, partLimit, attempt = 0, parallelParts,
 } = {}) {
   if (!Number.isSafeInteger(fromPart) || fromPart < 0 || !Number.isSafeInteger(attempt) || attempt < 0 ||
       (partLimit !== undefined && (!Number.isSafeInteger(partLimit) || partLimit < 1 || partLimit > maxPartLimit))) {
@@ -490,10 +499,10 @@ async function sendLargeText(to, text, id, {
     throw new Error('The text does not match the original AC Chat attachment SHA-256.');
   }
   const file = { name: 'message.txt', size: bytes.length, sha256 };
-  const transferID = id ?? (replyTo ? 'reply-' + sha256.slice(0, 56) : randomUUID());
+  const transferID = replyId ?? id ?? (replyTo ? 'reply-' + sha256.slice(0, 56) : randomUUID());
   const result = await sendParts(to, transferID, file,
     async index => bytes.subarray(index * partBytes, (index + 1) * partBytes),
-    { replyTo, expectReply, fromPart, partLimit, attempt, parallelParts });
+    { replyTo, replyId, expectReply, fromPart, partLimit, attempt, parallelParts });
   return { ...result, largeText: true };
 }
 
@@ -623,6 +632,7 @@ async function call(name, input) {
       handle: binding.handle,
       peer: binding.peer,
       keepPaired: next.keepPaired === true,
+      ...(next.distinctReplies && { distinctReplies: true }),
       receiveMode: channel ? 'claude-code-channel' : 'tool-wait',
       ...(channel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
@@ -640,6 +650,7 @@ async function call(name, input) {
     const useChannel = channel && next.receiveMode === 'tool-wait';
     if (useChannel) channelTask = next;
     return { handle: next.handle, peer: next.peer, keepPaired: next.keepPaired === true,
+      ...(next.distinctReplies && { distinctReplies: true }),
       receiveMode: useChannel ? 'claude-code-channel' : next.receiveMode,
       ...(useChannel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
@@ -693,13 +704,17 @@ async function call(name, input) {
       () => sendLargeText(send.to, send.text, 'text-' + createHash('sha256').update(id).digest('hex')),
       send.deliveryOnly === true);
   }
-  const { expectReply, ...reply } = note;
+  const { expectReply, replyId, ...reply } = note;
+  checkReplyId(replyId, reply.messageId);
   if (expectReply && !binding.threadedQuestions) {
     throw new Error('A question in the same AC Chat thread needs the updated network helper.');
   }
-  const asFile = () => sendLargeText(binding.peer, reply.text, undefined, { ...transfer, replyTo: reply.messageId, expectReply });
+  const asFile = () => sendLargeText(binding.peer, reply.text, undefined, { ...transfer, replyTo: reply.messageId, replyId, expectReply });
   if (oversized) return asFile();
-  return withFileFallback(() => daemon('reply', { ...reply, ...(expectReply && { expectReply }) }, binding.token), asFile, true);
+  return withFileFallback(async () => ({
+    ...await daemon('reply', { ...reply, ...(replyId && { replyId }), ...(expectReply && { expectReply }) }, binding.token),
+    ...(replyId && { replyId }),
+  }), asFile, true);
 }
 
 async function handle(line) {
