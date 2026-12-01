@@ -74,7 +74,7 @@ const tools = [
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use the original sent message ID as replyTo. Omit after to start with the earliest retained reply, including archived replies. To continue, pass any returned nextAfter as after, keeping replyTo if set. Without replyTo, after reads beyond the last inbox item. The truncated flag describes mailbox history coverage; matching inline reply texts are complete. Report a history gap separately when the user asks about completeness or no reply was found. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, []),
-  tool('ac_chat_sent', 'Read outgoing messages recorded locally for this paired peer, newest first. A record is a send attempt; use message or file status to verify delivery. Earlier pilot sends may have no local copy. Pass nextBefore as before to continue.', {
+  tool('ac_chat_sent', 'Read outgoing messages recorded locally for this paired peer, newest first. A record is a send attempt; use message or file status to verify delivery. File records can include upload.id, upload.replyTo and upload.replyId for resuming the same file after closing a chat. Use the original file and attachment.sha256. Earlier pilot sends may have no local copy. Pass nextBefore as before to continue.', {
     before: string, limit: { type: 'integer', minimum: 1, maximum: 32 },
   }, []),
   tool('ac_chat_history', 'Read this paired peer’s received messages, newest first, including older notes and files. Pass nextBefore from a result as before to read the next older page.', {

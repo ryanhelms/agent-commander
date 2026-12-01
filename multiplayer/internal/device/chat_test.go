@@ -308,6 +308,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	must(ryan, "connect-managed", "", chatInput{As: ryan.handle}, &managedSender)
 	last := (len(contents) - 1) / partSize
 	var transfer struct{ MessageID string }
+	uploadID := "long-note"
 	type transferStatus struct {
 		Parts []struct {
 			Index      int64
@@ -318,13 +319,29 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	for progress := 0; progress <= last; progress++ {
 		index := (progress + last) % (last + 1)
 		part := &actions.ChatFilePart{ChatAttachment: attachment, Index: int64(index), Data: contents[index*partSize : min((index+1)*partSize, len(contents))]}
-		must(ryan, "file-part", managedSender.Token, chatInput{To: nick.handle, ID: "long-note", File: part}, &transfer)
 		if progress == 0 {
+			// The next chat has no tool result from the initial submission.
+			must(ryan, "file-part", managedSender.Token, chatInput{To: nick.handle, ID: uploadID, File: part}, nil)
+			uploadID = ""
+			must(ryan, "connect-managed", "", chatInput{As: ryan.handle}, &managedSender)
+			must(ryan, "sent", managedSender.Token, chatInput{Limit: 1}, &sentNotes)
+			if len(sentNotes.Messages) != 1 || sentNotes.Messages[0].Upload == nil ||
+				sentNotes.Messages[0].Attachment == nil || *sentNotes.Messages[0].Attachment != attachment {
+				t.Fatalf("fresh binding could not recover the upload: %+v", sentNotes)
+			}
+			transfer.MessageID = sentNotes.Messages[0].MessageID
+			uploadID = sentNotes.Messages[0].Upload.ID
 			var before transferStatus
 			must(ryan, "file-status", managedSender.Token, chatInput{MessageID: transfer.MessageID, PartCount: 1}, &before)
 			if len(before.Parts) != 1 || before.Parts[0].Status != "unsubmitted" || before.Parts[0].Attachment != nil {
 				t.Fatalf("missing part appeared delivered: %+v", before)
 			}
+			continue
+		}
+		var resumed struct{ MessageID string }
+		must(ryan, "file-part", managedSender.Token, chatInput{To: nick.handle, ID: uploadID, File: part}, &resumed)
+		if resumed != transfer {
+			t.Fatal("resuming from sent history used a different logical upload")
 		}
 	}
 	if err := call(ryan, "message-status", managedSender.Token, chatInput{
@@ -993,6 +1010,15 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 				t.Fatalf("reply identity collided or changed on retry: %s", verb)
 			}
 			children[first.MessageID] = child.File != nil
+			if child.File != nil {
+				var sent outbox
+				must(ryan, "sent", managedSender.Token, chatInput{Limit: 1}, &sent)
+				expected := chatUpload{ID: child.ID, ReplyTo: child.ReplyTo, ReplyID: child.ReplyID}
+				if len(sent.Messages) != 1 || sent.Messages[0].MessageID != first.MessageID ||
+					sent.Messages[0].Upload == nil || *sent.Messages[0].Upload != expected {
+					t.Fatalf("a separate attachment reply lost its resume inputs: %+v", sent)
+				}
+			}
 		}
 	}
 	conflicting := chatInput{MessageID: parent.ID, ReplyID: "reply-0", Text: "Different content with the same identity"}

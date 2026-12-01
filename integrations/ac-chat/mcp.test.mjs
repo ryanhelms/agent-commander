@@ -74,6 +74,10 @@ test('existing chats bind locally, get a channel notification and correlate a re
   const burst = Array.from({ length: 6 }, (_, i) => ({ id: 'burst-' + i, from: 'nicc', text: String(i).repeat(3950) }));
   const thread = burst.map(note => ({ ...note, replyTo: 'thread-with-many-replies' }));
   const records = burst.toReversed().map((note, i) => ({ ...note, id: 'archive-' + i, messageId: 'sent-' + i }));
+  const sentRecords = records.map((note, i) => i === 0 ? {
+    ...note, text: '', attachment: { name: 'resume.txt', size: 5200, sha256: 'a'.repeat(64) },
+    upload: { id: 'client-transfer', replyTo: 'parent-inbox-item', replyId: 'reply-attempt-id' },
+  } : note);
 
   const server = createServer(async (req, res) => {
     const buffers = [];
@@ -99,9 +103,10 @@ test('existing chats bind locally, get a channel notification and correlate a re
     } else if (input.limit === 4 && ['/chat/history', '/chat/sent'].includes(req.url)) {
       assert.equal(req.headers.authorization, 'Bearer private-ryan');
       const key = req.url === '/chat/sent' ? 'messageId' : 'id';
-      const offset = input.before ? records.findIndex(note => note[key] === input.before) + 1 : 0;
+      const all = req.url === '/chat/sent' ? sentRecords : records;
+      const offset = input.before ? all.findIndex(note => note[key] === input.before) + 1 : 0;
       assert.ok(!input.before || offset > 0, 'continuation uses the correct record identity');
-      const messages = records.slice(offset, offset + input.limit);
+      const messages = all.slice(offset, offset + input.limit);
       data = {
         messages,
         incomplete: req.url === '/chat/history',
@@ -304,7 +309,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
       before = page.nextBefore;
     }
     assert.equal(collected.length, records.length);
-    assert.deepEqual(collected, records);
+    assert.deepEqual(collected, name === 'ac_chat_sent' ? sentRecords : records);
   }
 
 });

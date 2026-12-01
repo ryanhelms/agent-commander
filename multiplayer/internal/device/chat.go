@@ -187,10 +187,10 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	if err != nil {
 		return nil, err
 	}
-	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, "", raw, nil)
+	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, "", raw, chatSentLocal{})
 }
 
-func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage, managedReply []byte) (any, error) {
+func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage, local chatSentLocal) (any, error) {
 	var catalog struct {
 		Resources []control.Resource
 		Directory []control.DirectoryResource
@@ -224,7 +224,7 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 	if err != nil {
 		return nil, err
 	}
-	sent.managedReply = managedReply
+	sent.chatSentLocal = local
 	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}, chat: &sent})
 	if err != nil {
 		return nil, err
@@ -391,11 +391,13 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		if in.Attempt > 0 {
 			previous = chatFileOperation(part.MessageID, part.Index, in.Attempt-1)
 		}
-		var managedReply []byte
+		var local chatSentLocal
 		if in.managedFileReply {
-			managedReply = part.Data
+			local.managedReply = part.Data
+		} else {
+			local.upload = &chatUpload{ID: in.ID, ReplyTo: in.ReplyTo, ReplyID: in.ReplyID}
 		}
-		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw, managedReply)
+		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw, local)
 	case "message-status":
 		return a.chatMessageStatus(ctx, s, binding, in.MessageID)
 	case "file-status":

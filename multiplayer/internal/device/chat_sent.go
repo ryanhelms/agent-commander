@@ -29,15 +29,29 @@ type chatSentContent struct {
 	ExpectReply  bool                    `json:"expectReply,omitempty"`
 }
 
+// chatUpload stores the local inputs that reproduce a file's logical ID.
+// The source path is deliberately absent.
+type chatUpload struct {
+	ID      string `json:"id"`
+	ReplyTo string `json:"replyTo,omitempty"`
+	ReplyID string `json:"replyId,omitempty"`
+}
+
 type chatSentRecord struct {
 	chatSentContent
-	AttemptedAt time.Time `json:"attemptedAt"`
+	AttemptedAt time.Time   `json:"attemptedAt"`
+	Upload      *chatUpload `json:"upload,omitempty"`
+}
+
+type chatSentLocal struct {
+	upload       *chatUpload
+	managedReply []byte
 }
 
 type chatSentIntent struct {
-	peer         string
-	content      chatSentContent
-	managedReply []byte
+	peer    string
+	content chatSentContent
+	chatSentLocal
 }
 
 func sentChatIntent(peer, action string, payload json.RawMessage) (chatSentIntent, error) {
@@ -132,13 +146,21 @@ func (a *Agent) storeChatSent(ctx context.Context, s identity.Session, intent ch
 		if !reflect.DeepEqual(record.chatSentContent, intent.content) {
 			return actions.ErrConflict
 		}
+		// A retry from an older journal can fill in the missing local
+		// resume inputs without changing the wire intent or its first time.
+		if record.Upload == nil && intent.upload != nil {
+			record.Upload = intent.upload
+			if err := save(path, record); err != nil {
+				return err
+			}
+		}
 	case errors.Is(err, os.ErrNotExist):
 		for _, dir := range []string{items, index} {
 			if err := privateDir(dir); err != nil {
 				return err
 			}
 		}
-		record = chatSentRecord{chatSentContent: intent.content, AttemptedAt: time.Now().UTC()}
+		record = chatSentRecord{chatSentContent: intent.content, AttemptedAt: time.Now().UTC(), Upload: intent.upload}
 		if err := save(path, record); err != nil {
 			return err
 		}
