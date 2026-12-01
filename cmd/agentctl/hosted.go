@@ -46,6 +46,32 @@ type hostedAccess struct {
 	connect func(context.Context)
 }
 
+func prepareHostedAccess(ctx context.Context, state string, handler http.Handler) (serviceAccess, error) {
+	prepared, err := prepareHosted(state, handler)
+	if err != nil {
+		return serviceAccess{}, err
+	}
+	var access serviceAccess
+	var stopRelay context.CancelFunc
+	if prepared.connect != nil {
+		var relayCtx context.Context
+		relayCtx, stopRelay = context.WithCancel(ctx)
+		go prepared.connect(relayCtx)
+		access.close = stopRelay
+	}
+	if direct := prepared.direct; direct != nil {
+		access.serve = func() error { return direct.server.ServeTLS(direct.listener, "", "") }
+		access.close = func() {
+			_ = direct.server.Close()
+			_ = direct.listener.Close()
+			if stopRelay != nil {
+				stopRelay()
+			}
+		}
+	}
+	return access, nil
+}
+
 func prepareHosted(state string, handler http.Handler) (hostedAccess, error) {
 	configPath := os.Getenv("AGENT_COMMANDER_HOSTED_CONFIG")
 	if configPath == "" {
