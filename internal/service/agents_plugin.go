@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"net/http"
+	"sync"
 
 	"agentcommander/internal/toolregistry"
 )
@@ -19,7 +20,21 @@ type agentsState struct {
 	PromptParts   map[string][]PromptPart
 
 	launcher Launcher
+
+	// Live state is outside state.json and the endpoint rollback.
+	process             sync.Mutex               // order launches and stops across their external effects
+	integrateBranch     sync.Mutex               // serialize checked-out branch updates
+	liveOutputBatches   map[string]outputReceipt // disposable with the native console window
+	operationObservers  map[chan struct{}]string
+	workspace           *workspaceProjection // owner-only workspace cache, guarded by service.mu
+	readingHistory      map[string]bool
+	stoppedHistoryReads map[string]int
+	frontendRounds      map[string][]*frontendRound
+	liveSource          liveSourceStore
+	details             toolDetailStore
 }
+
+const topicWorkspaceOutput = "workspace.output" // one worker's live output
 
 func (s *service) agentsState() *agentsState { return stateOwner[agentsState](&s.state) }
 
@@ -31,6 +46,7 @@ func (s *service) registerAgentsState(launcher Launcher) {
 	bindStateField(&s.state, "runs", &state.Runs, state.durableRuns, nil)
 	bindStateField(&s.state, "prompt_parts", &state.PromptParts, nil, hasStateEntries)
 	s.stateCommitted = s.notifyConsole
+	s.workspaceSectionChanged = s.updateWorkspaceSection
 	s.activeToolUsers = s.activeCoordinators
 	s.scopedToolAccess = s.agentToolScope
 }
@@ -90,8 +106,8 @@ func (s *service) agentToolScope(r *http.Request, actor string) (toolregistry.Sc
 // runs after a service restart, before any route serves. It reports whether
 // the recovery changed durable state; NewWithTools then persists it.
 func (s *service) startAgents(stateDir string) (bool, error) {
-	s.frontendRounds = make(map[string][]*frontendRound)
-	if err := s.details.open(stateDir); err != nil {
+	s.agentsState().frontendRounds = make(map[string][]*frontendRound)
+	if err := s.agentsState().details.open(stateDir); err != nil {
 		return false, fmt.Errorf("read transcript settings: %w", err)
 	}
 	// Agents reattach using their existing credentials. An uncertain launch never
