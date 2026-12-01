@@ -92,13 +92,13 @@ struct TeamsBoardBand: View {
         return NetworkInspector(title: "New card", serverID: context.server.id, serverName: context.name,
                                 note: "Anyone in the group can claim it.", close: { pages.send(.closeComposer) }) {
             TeamsFormBand(refusal: pages.content.refusal) {
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: Space.m) {
-                        MultiplayerField(label: "Title") {
-                            MultiplayerTextField(label: "Title", placeholder: "What needs doing", text: pages.drafts.card.title)
+                        ThemeLabeledField(label: "Title") {
+                            ThemeTextField(label: "Title", placeholder: "What needs doing", text: pages.drafts.card.title)
                         }
-                        MultiplayerField(label: "Details", hint: "Markdown is shown formatted.") {
-                            MultiplayerTextArea(label: "Details", text: pages.drafts.card.body, lines: 6)
+                        ThemeLabeledField(label: "Details", hint: "Markdown is shown formatted.") {
+                            ThemeTextArea(label: "Details", text: pages.drafts.card.body, lines: 6)
                         }
                     }
                 }
@@ -190,7 +190,7 @@ struct TeamsCombinedBand: View {
     @ViewBuilder private func memberCell(_ row: TeamsCombinedRow) -> some View {
         if row.showsMember {
             HStack(spacing: Space.s) {
-                MultiplayerAvatar(image: nil, name: row.handle.multiplayerDisplay, size: 22)
+                ThemeAvatar(image: nil, name: row.handle.multiplayerDisplay, size: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     ShellCellFigure(text: row.isMine ? "\(row.handle.multiplayerDisplay) (you)" : row.handle.multiplayerDisplay)
                     MultiplayerStateLabel(lamp: row.isOnline ? .on : .off, text: row.isOnline ? "Online" : "Offline",
@@ -220,7 +220,7 @@ struct TeamsCombinedBand: View {
     @ViewBuilder private func claimCell(_ row: TeamsCombinedRow) -> some View {
         if let claim = row.claim {
             HStack(spacing: Space.xs + 2) {
-                MultiplayerBadge(text: claim.kindTitle, symbol: claim.symbol, tone: row.isMine ? .focus : .neutral)
+                ThemeBadge(text: claim.kindTitle, symbol: claim.symbol, tone: row.isMine ? .focus : .neutral)
                 Text(title(of: claim)).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
                     .lineLimit(1).truncationMode(.middle)
                 if row.moreClaims > 0 {
@@ -470,28 +470,28 @@ struct TeamsWorkspaceEditForm: View {
         NetworkInspector(title: "Edit workspace", serverID: context.server.id, serverName: context.name,
                          note: "Its group can’t change.", close: { pages.send(.closeComposer) }) {
             TeamsFormBand(refusal: pages.content.refusal) {
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: Space.m) {
-                        MultiplayerField(label: "Name") {
-                            MultiplayerTextField(label: "Name", placeholder: "Relay launch", text: drafts.workspace.name)
+                        ThemeLabeledField(label: "Name") {
+                            ThemeTextField(label: "Name", placeholder: "Relay launch", text: drafts.workspace.name)
                         }
-                        MultiplayerField(label: "Goal", hint: "What the workspace is for. Every member sees it.") {
-                            MultiplayerTextArea(label: "Goal", text: drafts.workspace.goal, lines: 3)
+                        ThemeLabeledField(label: "Goal", hint: "What the workspace is for. Every member sees it.") {
+                            ThemeTextArea(label: "Goal", text: drafts.workspace.goal, lines: 3)
                         }
-                        MultiplayerField(label: "Repository") {
-                            MultiplayerTextField(label: "Repository", placeholder: "owner/name", text: drafts.workspace.repository, monospaced: true)
+                        ThemeLabeledField(label: "Repository") {
+                            ThemeTextField(label: "Repository", placeholder: "owner/name", text: drafts.workspace.repository, monospaced: true)
                         }
-                        MultiplayerField(label: "Base branch") {
-                            MultiplayerTextField(label: "Base branch", placeholder: "main", text: drafts.workspace.base, monospaced: true)
+                        ThemeLabeledField(label: "Base branch") {
+                            ThemeTextField(label: "Base branch", placeholder: "main", text: drafts.workspace.base, monospaced: true)
                         }
-                        MultiplayerField(label: "Work lands by", hint: edit.integration.explanation) {
+                        ThemeLabeledField(label: "Work lands by", hint: edit.integration.explanation) {
                             MultiplayerSegments(label: "Work lands by", options: MultiplayerIntegration.allCases, title: \.title,
                                                 selection: drafts.workspace.integration)
                         }
                     }
                 }
                 if confirming {
-                    MultiplayerBand {
+                    ThemeBand{
                         TeamsConfirmWell(question: "Save these changes to \(context.name)?",
                                          changes: Self.changes(edit, from: context.workspace),
                                          consequence: "Every member sees the change at once. Cards, claims and the queue stay as they are.",

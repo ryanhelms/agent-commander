@@ -31,15 +31,15 @@ struct MultiplayerPresenceMenu: View {
             // Drawn as a cell of the status strip: the readout is also the control.
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 3) {
-                    Text("presence").font(MultiplayerTheme.label)
+                    Text("presence").font(ThemeRole.label)
                     Image(systemName: "chevron.down").font(.system(size: 6.5, weight: .bold))
                 }
                 .foregroundStyle(.inkSecondary)
                 HStack(spacing: 5) {
-                    MultiplayerLamp(kind: shown?.lamp ?? .off, size: 8)
+                    ThemeLamp(kind: shown?.lamp ?? .off, size: 8)
                     Text(title)
-                        .font(MultiplayerTheme.data)
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .font(ThemeRole.data)
+                        .foregroundStyle(ThemeRole.foreground)
                         .lineLimit(1)
                 }
                 .frame(minHeight: 17)
@@ -80,7 +80,7 @@ struct MultiplayerActivityBand: View {
     static let preview = 6
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 4) {
                 MultiplayerBandHeading(title: "Activity", count: unseen > 0 ? "\(unseen) new" : nil) {
                     filter(title: servers.first { $0.id == server }?.displayName ?? "All servers", label: "Filter by server") {
@@ -100,7 +100,7 @@ struct MultiplayerActivityBand: View {
                 }
                 if events.isEmpty {
                     Text(hasAny ? "Nothing matches these filters." : "Friend requests, shared access and new members show up here.")
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -108,7 +108,7 @@ struct MultiplayerActivityBand: View {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { index, event in
                         MultiplayerActivityRow(event: event,
                                                serverName: servers.first { $0.id == event.server }?.displayName,
-                                               color: MultiplayerTheme.swatch(for: event.server),
+                                               color: ThemeRole.swatch(for: event.server),
                                                isNew: server == nil && friend == nil && index < unseen, now: now)
                             .multiplayerArriving()
                     }
@@ -160,29 +160,29 @@ struct MultiplayerIdentityBand: View {
     let onMembership: () -> Void
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerBandHeading(title: "You on this server") {
-                    if isAdmin { MultiplayerBadge(text: "Admin") }
+                    if isAdmin { ThemeBadge(text: "Admin") }
                 }
                 HStack(alignment: .center, spacing: Space.m) {
-                    MultiplayerAvatar(image: avatar, name: displayName.isEmpty ? handle : displayName, size: 40)
+                    ThemeAvatar(image: avatar, name: displayName.isEmpty ? handle : displayName, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text((displayName.isEmpty ? handle : displayName).multiplayerDisplay)
-                            .font(MultiplayerTheme.name)
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(ThemeRole.name)
+                            .foregroundStyle(ThemeRole.foreground)
                             .lineLimit(1)
                         HStack(spacing: 6) {
-                            if let presence { MultiplayerLamp(kind: presence.lamp) }
+                            if let presence { ThemeLamp(kind: presence.lamp) }
                             Text([displayName.isEmpty ? nil : handle.multiplayerDisplay, presence?.title]
                                 .compactMap { $0 }.joined(separator: ", "))
-                                .font(MultiplayerTheme.sub)
+                                .font(ThemeRole.sub)
                                 .foregroundStyle(.inkSecondary)
                                 .lineLimit(1)
                         }
                         if !statusMessage.isEmpty {
                             Text(statusMessage.multiplayerDisplay)
-                                .font(MultiplayerTheme.sub)
+                                .font(ThemeRole.sub)
                                 .foregroundStyle(.inkSecondary)
                                 .lineLimit(2)
                         }
@@ -218,9 +218,9 @@ struct MultiplayerProfileEditor: View {
     let onRemovePicture: () -> Void
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             HStack(alignment: .center, spacing: Space.m) {
-                MultiplayerAvatar(image: avatar, name: draft.trimmedDisplayName.isEmpty ? draft.trimmedHandle : draft.trimmedDisplayName,
+                ThemeAvatar(image: avatar, name: draft.trimmedDisplayName.isEmpty ? draft.trimmedHandle : draft.trimmedDisplayName,
                                   size: 56)
                     .dropDestination(for: URL.self) { urls, _ in
                         guard let url = urls.first, let file = MultiplayerPictureFile.read(url) else { return false }
@@ -238,26 +238,26 @@ struct MultiplayerProfileEditor: View {
                         }
                     }
                     Text(pictureNote)
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerSettingRow(label: "Display name") {
-                    MultiplayerTextField(label: "Display name", placeholder: "Optional", text: $draft.displayName)
+                    ThemeTextField(label: "Display name", placeholder: "Optional", text: $draft.displayName)
                 }
                 MultiplayerSettingRow(label: "Handle") {
-                    MultiplayerTextField(label: "Handle", placeholder: "Your handle", text: $draft.handle, monospaced: true)
+                    ThemeTextField(label: "Handle", placeholder: "Your handle", text: $draft.handle, monospaced: true)
                 }
                 MultiplayerSettingRow(label: "Status") {
-                    MultiplayerTextField(label: "Status message", placeholder: "What you’re working on", text: $draft.statusMessage)
+                    ThemeTextField(label: "Status message", placeholder: "What you’re working on", text: $draft.statusMessage)
                 }
                 Text(draft.problem ?? "Friends on \(serverName) see this. They add you by your handle, typed exactly.")
-                    .font(MultiplayerTheme.sub)
-                    .foregroundStyle(draft.problem == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.failure))
+                    .font(ThemeRole.sub)
+                    .foregroundStyle(draft.problem == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(ThemeRole.failure))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, Space.xs)
             }
@@ -307,11 +307,11 @@ struct MultiplayerInvitePage: View {
     let onCopy: (String) -> Void
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text("Invite someone to \(serverName)")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .foregroundStyle(ThemeRole.foreground)
                     .accessibilityAddTraits(.isHeader)
                 Text(canInvite
                      ? "The link carries this server’s address, its certificate fingerprint and a code. Opening it in Agent Commander adds the server and sends you a friend request."
@@ -322,7 +322,7 @@ struct MultiplayerInvitePage: View {
             }
         }
         if canInvite {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
                     MultiplayerSettingRow(label: "People who can use it") {
                         HStack(spacing: 6) {
@@ -331,8 +331,8 @@ struct MultiplayerInvitePage: View {
                                 .disabled(draft.maxUses <= MultiplayerInviteDraft.usesRange.lowerBound)
                                 .accessibilityLabel("Fewer people")
                             Text("\(draft.maxUses)")
-                                .font(MultiplayerTheme.figure)
-                                .foregroundStyle(MultiplayerTheme.foreground)
+                                .font(ThemeRole.figure)
+                                .foregroundStyle(ThemeRole.foreground)
                                 .frame(minWidth: 30)
                                 .accessibilityLabel("\(draft.maxUses) people can use the invite")
                             Button { draft.maxUses += 1 } label: { Image(systemName: "plus") }
@@ -350,19 +350,19 @@ struct MultiplayerInvitePage: View {
             }
         }
         if let invite {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     MultiplayerBandHeading(title: "Invite link")
-                    MultiplayerWell {
+                    ThemeWell {
                         Text(invite.link)
-                            .font(MultiplayerTheme.mono)
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(ThemeRole.mono)
+                            .foregroundStyle(ThemeRole.foreground)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(spacing: Space.s) {
                         Text(invite.expiresAt.map { "Expires \(MultiplayerTime.display($0, now: now))" } ?? "Send it to the person you’re inviting.")
-                            .font(MultiplayerTheme.sub)
+                            .font(ThemeRole.sub)
                             .foregroundStyle(.inkSecondary)
                         Spacer(minLength: 0)
                         Button("Copy link") { onCopy(invite.link) }
@@ -382,17 +382,17 @@ struct MultiplayerInviteNote: View {
     let matched: Bool
 
     var body: some View {
-        MultiplayerBand {
-            MultiplayerWell(edge: problem == nil ? MultiplayerTheme.border : MultiplayerTheme.failure) {
+        ThemeBand{
+            ThemeWell(edge: problem == nil ? ThemeRole.border : ThemeRole.failure) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(invite.from.isEmpty ? "You opened an invite link" : "\(invite.from.multiplayerDisplay) invited you")
-                        .font(MultiplayerTheme.heading)
-                        .foregroundStyle(problem == nil ? MultiplayerTheme.foreground : MultiplayerTheme.failure)
+                        .font(ThemeRole.heading)
+                        .foregroundStyle(problem == nil ? ThemeRole.foreground : ThemeRole.failure)
                     Text(problem ?? (matched
                                      ? "The certificate matches the fingerprint in the invite. Joining adds this server and opens your browser to sign in."
                                      : "Commander checks the server, then compares its certificate with the invite."))
-                        .font(MultiplayerTheme.sub)
-                        .foregroundStyle(problem == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.foreground))
+                        .font(ThemeRole.sub)
+                        .foregroundStyle(problem == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(ThemeRole.foreground))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -409,26 +409,26 @@ struct MultiplayerMembershipPage: View {
     var body: some View {
         switch state {
         case .loading:
-            MultiplayerBand {
+            ThemeBand{
                 HStack(spacing: Space.s) {
                     MultiplayerSpinner()
-                    Text("Reading this relay’s membership…").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                    Text("Reading this relay’s membership…").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                 }
                 .accessibilityElement(children: .combine)
             }
         case .failed(let message):
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     Text(MultiplayerSentence.join("Couldn’t read this relay’s membership.", message))
                         .font(.system(size: 12))
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .foregroundStyle(ThemeRole.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Try again", action: onRetry)
                         .buttonStyle(MultiplayerTrayButtonStyle())
                 }
             }
         case .loaded(let membership):
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     MultiplayerBandHeading(title: "Who can join",
                                            count: membership.memberCount == 1 ? "1 member" : "\(membership.memberCount) members")
@@ -438,29 +438,29 @@ struct MultiplayerMembershipPage: View {
                                         title: { MultiplayerMembershipMode(rawValue: $0)?.title ?? $0.multiplayerDisplay },
                                         selection: $draft.mode)
                     Text(MultiplayerMembershipMode(rawValue: draft.mode)?.explanation ?? "This relay uses a mode this version of Commander doesn’t know.")
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.xs) {
                     MultiplayerBandHeading(title: "Allowed emails", count: "\(draft.allowedList.count)")
-                    MultiplayerTextArea(label: "Allowed emails", text: $draft.allowedEmails, lines: 4)
+                    ThemeTextArea(label: "Allowed emails", text: $draft.allowedEmails, lines: 4)
                     Text(draft.mode == MultiplayerMembershipMode.open.rawValue
                          ? "Not used while the relay is open. One address per line."
                          : "One address per line.")
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.xs) {
                     MultiplayerBandHeading(title: "Admins", count: "\(draft.adminList.count)")
-                    MultiplayerTextArea(label: "Admins", text: $draft.admins, lines: 2)
+                    ThemeTextArea(label: "Admins", text: $draft.admins, lines: 2)
                     Text(draft.problem ?? "Admins change these settings and create invites. The relay keeps at least one.")
-                        .font(MultiplayerTheme.sub)
-                        .foregroundStyle(draft.problem == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.failure))
+                        .font(ThemeRole.sub)
+                        .foregroundStyle(draft.problem == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(ThemeRole.failure))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

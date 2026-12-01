@@ -175,7 +175,7 @@ struct MultiplayerMembershipRequestStatus: Equatable, Sendable {
         }
     }
 
-    var lamp: MultiplayerLamp.Kind {
+    var lamp: ThemeLamp.Kind {
         switch phase {
         case .requestable, .sending, .pending: .waiting
         case .approved: .on
@@ -522,20 +522,20 @@ struct MultiplayerRequestAccess: View {
             }
             if showsDetail {
                 Text(status.detail(contact: contact, now: now))
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(status.spoken(contact: contact, now: now))
             }
             if status.phase == .pending, !status.note.isEmpty {
-                MultiplayerWell {
+                ThemeWell {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Your note")
-                            .font(MultiplayerTheme.sub)
+                            .font(ThemeRole.sub)
                             .foregroundStyle(.inkSecondary)
                         Text(status.note)
-                            .font(MultiplayerTheme.sub)
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(ThemeRole.sub)
+                            .foregroundStyle(ThemeRole.foreground)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
@@ -548,12 +548,12 @@ struct MultiplayerRequestAccess: View {
 
     @ViewBuilder private var form: some View {
         let isSending = status.phase == .sending
-        MultiplayerField(label: "Note for the admins (optional)",
+        ThemeLabeledField(label: "Note for the admins (optional)",
                          hint: note.count > MultiplayerMembershipRequest.noteLimit
                             ? "The relay keeps the first \(MultiplayerMembershipRequest.noteLimit) characters."
                             : "They read it beside your email.",
                          problem: status.failure) {
-            MultiplayerTextField(label: "Note for the admins, optional", placeholder: "Who you are, or why you’d like to join", text: $note)
+            ThemeTextField(label: "Note for the admins, optional", placeholder: "Who you are, or why you’d like to join", text: $note)
                 .disabled(isSending)
         }
         HStack(spacing: Space.s) {
@@ -564,7 +564,7 @@ struct MultiplayerRequestAccess: View {
             if isSending {
                 MultiplayerSpinner()
                 Text("Sending…")
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
             }
         }

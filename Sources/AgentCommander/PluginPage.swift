@@ -290,7 +290,7 @@ final class PluginPageFeed {
     @ObservationIgnored private var waiting: Task<Void, Never>?
 
     init(plugin: String, page: String, pluginName: String? = nil, api: PluginPageAPI,
-         pause: @escaping Pause = AdapterUpdateFeed.sleep) {
+         pause: @escaping Pause = EventStreamRetry.sleep(afterFailures:)) {
         self.plugin = plugin
         self.page = page
         self.pluginName = pluginName ?? plugin

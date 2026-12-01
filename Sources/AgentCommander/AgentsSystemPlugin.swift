@@ -56,4 +56,33 @@ struct AgentsSystemPlugin: CommanderSystemPlugin {
     var commands: [CockpitShortcut] {
         [.mode(0, name), Self.focusCoordinator, Self.zoomWorker, Self.returnToWall, Self.newRun]
     }
+
+    /// What the Agents commands do in a window. Each handler checks the run, the wall and the
+    /// keyboard's place itself, so a key that has nothing to act on does nothing.
+    @MainActor func commandActions(in window: CockpitScreen) -> [CockpitCommand: CockpitCommandAction] {
+        [.focusCoordinator: CockpitCommandAction(isEnabled: { true }, perform: { window.focusCoordinator() }),
+         .zoomWorker: CockpitCommandAction(isEnabled: { true }, perform: { window.zoomFocused() }),
+         .returnToWall: CockpitCommandAction(isEnabled: { true }, perform: { window.returnToWall() }),
+         // The shell's New run row has no key of its own, so the window binds ⌘N for it. No run
+         // can start while the service is offline; `show` leaves the window where it is.
+         .newRun: CockpitCommandAction(isEnabled: { window.shell != nil }, perform: { window.show(place: LiveShell.newRun) })]
+    }
+}
+
+/// The Agents commands, named by the plugin and each command's own ID.
+extension CockpitCommand {
+    static let focusCoordinator = agents("focus-coordinator")
+    static let zoomWorker = agents("zoom-worker")
+    static let returnToWall = agents("return-to-wall")
+    static let newRun = agents("new-run")
+
+    private static func agents(_ id: String) -> CockpitCommand { .contribution(plugin: "commander.agents", id: id) }
+}
+
+/// The Agents keys as the registry holds them.
+extension CockpitShortcuts {
+    static let focusCoordinator = registered(.focusCoordinator)
+    static let zoomWorker = registered(.zoomWorker)
+    static let returnToWall = registered(.returnToWall)
+    static let newRun = registered(.newRun)
 }

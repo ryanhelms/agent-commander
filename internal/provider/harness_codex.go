@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,21 @@ const managedCodexPrefix = "local-managed-codex-"
 // of sessions it wrote, and of older sessions from the default Codex
 // profile.
 func codexHarness() harnessContribution {
+	check := func(client string, coding bool) error {
+		if _, _, err := codexRunner(client); err != nil {
+			return err
+		}
+		profile, err := configuredManagedCodex()
+		if err != nil {
+			return err
+		}
+		if coding {
+			if err := profile.checkCodingVersion(context.Background()); err != nil {
+				return err
+			}
+		}
+		return profile.checkLogin()
+	}
 	return harnessContribution{
 		id: "codex",
 		serves: func(client string) bool {
@@ -35,17 +51,9 @@ func codexHarness() harnessContribution {
 			}
 			return harnessLaunch{executable: executable, useACP: true, harness: "codex", codex: &managed}, nil
 		},
-		check: func(client string) error {
-			if _, _, err := codexRunner(client); err != nil {
-				return err
-			}
-			profile, err := configuredManagedCodex()
-			if err != nil {
-				return err
-			}
-			return profile.checkLogin()
-		},
-		runs: func(j job) bool { return j.Codex != nil },
+		check:       func(client string) error { return check(client, false) },
+		checkCoding: func(client string) error { return check(client, true) },
+		runs:        func(j job) bool { return j.Codex != nil },
 		config: func(j job) (runtime.Config, error) {
 			return j.Codex.config(j)
 		},

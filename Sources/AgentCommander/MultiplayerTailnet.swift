@@ -430,7 +430,7 @@ struct MultiplayerRelayRow: View {
     /// Where it was found, before the address: Tailnet or Local network. Nil in a list of one source.
     var source: String? = nil
     var tags: [Tag] = []
-    let lamp: MultiplayerLamp.Kind
+    let lamp: ThemeLamp.Kind
     let state: String
     var tone: Tone = .neutral
     /// The relay is in the server list: an Added badge, and no button.
@@ -469,23 +469,23 @@ struct MultiplayerRelayRow: View {
             MultiplayerMark(symbol: "server.rack", tone: isAdded || isDimmed ? .neutral : tone == .working ? .working : .neutral)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name)
-                    .font(MultiplayerTheme.name)
-                    .foregroundStyle(isAdded || isDimmed ? MultiplayerTheme.secondary : MultiplayerTheme.foreground)
+                    .font(ThemeRole.name)
+                    .foregroundStyle(isAdded || isDimmed ? ThemeRole.secondary : ThemeRole.foreground)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 HStack(spacing: Space.xs) {
                     if let source {
-                        Text(source).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).lineLimit(1).fixedSize()
+                        Text(source).font(ThemeRole.sub).foregroundStyle(.inkSecondary).lineLimit(1).fixedSize()
                     }
                     Text(address)
-                        .font(MultiplayerTheme.mono)
+                        .font(ThemeRole.mono)
                         .foregroundStyle(.inkSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 if let note, !note.isEmpty {
                     Text(note)
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -493,13 +493,13 @@ struct MultiplayerRelayRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if isAdded {
-                MultiplayerBadge(text: "Added", symbol: "checkmark")
+                ThemeBadge(text: "Added", symbol: "checkmark")
             } else {
                 VStack(alignment: .trailing, spacing: 3) {
                     MultiplayerStateLabel(lamp: lamp, text: state, tone: tone)
                     if !tags.isEmpty {
                         HStack(spacing: Space.xs) {
-                            ForEach(tags) { MultiplayerBadge(text: $0.text, tone: $0.tone) }
+                            ForEach(tags) { ThemeBadge(text: $0.text, tone: $0.tone) }
                         }
                     }
                 }
@@ -508,9 +508,9 @@ struct MultiplayerRelayRow: View {
         .padding(.horizontal, Space.s)
         .frame(minHeight: theme.space.rowHeight)
         .padding(.vertical, 3)
-        .background { if isChosen, !isAdded { Rectangle().fill(MultiplayerTheme.selection) } }
+        .background { if isChosen, !isAdded { Rectangle().fill(ThemeRole.selection) } }
         .overlay(alignment: .leading) {
-            if isChosen, !isAdded { Rectangle().fill(MultiplayerTheme.focus).frame(width: theme.line.selectedMarker) }
+            if isChosen, !isAdded { Rectangle().fill(ThemeRole.focus).frame(width: theme.line.selectedMarker) }
         }
     }
 }
@@ -537,8 +537,8 @@ struct MultiplayerSecretField: View {
         SecureField(placeholder, text: $text)
             .textFieldStyle(.plain)
             .font(.system(size: 13, design: .monospaced))
-            .foregroundStyle(MultiplayerTheme.foreground)
-            .multiplayerFieldBox(focused: isFocused)
+            .foregroundStyle(ThemeRole.foreground)
+            .themeFieldBox(focused: isFocused)
             .privacySensitive()
             .accessibilityLabel(label)
     }
@@ -570,7 +570,7 @@ struct MultiplayerTailnetBand: View {
     private enum Field { case loginServer, authKey }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerBandHeading(title: "Tailnet", count: count) { state }
                 content
@@ -650,7 +650,7 @@ struct MultiplayerTailnetBand: View {
                 VStack(spacing: 0) {
                     ForEach(Array(relays.enumerated()), id: \.element.id) { index, relay in
                         if index > 0 {
-                            Rectangle().fill(MultiplayerTheme.hair).frame(height: 1).padding(.horizontal, Space.s)
+                            Rectangle().fill(ThemeRole.hair).frame(height: 1).padding(.horizontal, Space.s)
                         }
                         MultiplayerRelayRow(relay: relay, isChosen: Self.matches(address, relay),
                                             isEnabled: canChoose) { onChoose(relay) }
@@ -683,9 +683,9 @@ struct MultiplayerTailnetBand: View {
     @ViewBuilder private var joinForm: some View {
         note("This Mac isn’t on a tailnet. Join one to find its relays, or type an address below.")
         if let joinFailure { problem(joinFailure) }
-        MultiplayerField(label: "Login server", hint: "Your Headscale or Tailscale control server.",
+        ThemeLabeledField(label: "Login server", hint: "Your Headscale or Tailscale control server.",
                          problem: draft.loginServerProblem) {
-            MultiplayerTextField(label: "Login server", placeholder: "https://headscale.example", text: $draft.loginServer,
+            ThemeTextField(label: "Login server", placeholder: "https://headscale.example", text: $draft.loginServer,
                                  monospaced: true, isFocused: focus == .loginServer)
                 .focused($focus, equals: .loginServer)
                 .onSubmit { if canJoin { onJoin() } }
@@ -693,7 +693,7 @@ struct MultiplayerTailnetBand: View {
         MultiplayerSegments(label: "How to sign in", options: MultiplayerTailnetDraft.Method.allCases,
                             title: \.title, selection: $draft.method)
         if draft.method == .authKey {
-            MultiplayerField(label: "Auth key", hint: "Tailscale uses the key once. Commander doesn’t keep it.") {
+            ThemeLabeledField(label: "Auth key", hint: "Tailscale uses the key once. Commander doesn’t keep it.") {
                 MultiplayerSecretField(label: "Auth key", placeholder: "Paste key", text: $draft.authKey,
                                        isFocused: focus == .authKey)
                     .focused($focus, equals: .authKey)
@@ -708,7 +708,7 @@ struct MultiplayerTailnetBand: View {
                 .disabled(!canJoin)
             if isJoining {
                 MultiplayerSpinner()
-                Text("Joining…").font(MultiplayerTheme.state).foregroundStyle(MultiplayerTheme.focus)
+                Text("Joining…").font(ThemeRole.state).foregroundStyle(ThemeRole.focus)
             }
         }
         .disabled(isJoining)
@@ -734,15 +734,15 @@ struct MultiplayerTailnetBand: View {
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(MultiplayerTheme.sub)
+            .font(ThemeRole.sub)
             .foregroundStyle(.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func problem(_ text: String) -> some View {
         Text(text)
-            .font(MultiplayerTheme.sub)
-            .foregroundStyle(MultiplayerTheme.failure)
+            .font(ThemeRole.sub)
+            .foregroundStyle(ThemeRole.failure)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
     }

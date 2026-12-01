@@ -10,7 +10,7 @@ import (
 	"agentcommander/internal/service"
 )
 
-var errCodingNeedsClaudeACP = errors.New("coding assignments currently require the managed Claude ACP profile")
+var errCodingNeedsManagedACP = errors.New("coding assignments require managed Claude or Codex ACP")
 
 // claudeHarness is Claude's contribution to the harness point. It launches
 // the Claude ACP adapter locally, the Claude CLI when the runtime is rolled
@@ -36,14 +36,14 @@ func claudeHarness() harnessContribution {
 		},
 		checkCoding: func(client string) error {
 			if c := strings.ToLower(strings.TrimSpace(client)); c != "claude" && c != "claude code" {
-				return errCodingNeedsClaudeACP
+				return errCodingNeedsManagedACP
 			}
 			_, useACP, err := claudeRunner()
 			if err != nil {
 				return err
 			}
 			if !useACP {
-				return errCodingNeedsClaudeACP
+				return errCodingNeedsManagedACP
 			}
 			return nil
 		},

@@ -113,7 +113,7 @@ struct RemoteWorkerTile: View {
         .harnessConsoleSurface(worker.client, attention: worker.tone == .attention)
         .overlay { Rectangle().fill(Term.bright.opacity(hovering && onOpen != nil ? 0.04 : 0)).allowsHitTesting(false) }
         .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : MultiplayerTheme.Motion.ease(MultiplayerTheme.Motion.fast), value: hovering)
+        .animation(reduceMotion ? nil : ThemeRole.Motion.ease(ThemeRole.Motion.fast), value: hovering)
         .help(onOpen == nil ? worker.spoken : "Zoom this remote worker to read its output")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(worker.spoken)
@@ -152,16 +152,16 @@ struct RemoteWorkerGroup: View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
                 Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 11))
-                Text("Remote workers").font(MultiplayerTheme.groupTitle).accessibilityAddTraits(.isHeader)
-                Text("\(workers.count)").font(MultiplayerTheme.groupTitle.monospacedDigit()).foregroundStyle(MultiplayerTheme.foreground)
+                Text("Remote workers").font(ThemeRole.groupTitle).accessibilityAddTraits(.isHeader)
+                Text("\(workers.count)").font(ThemeRole.groupTitle.monospacedDigit()).foregroundStyle(ThemeRole.foreground)
                     .multiplayerTicking(workers.count)
                 Text(workers.count == 1 ? "hand-off on a friend’s Mac" : "hand-offs on friends’ Macs")
-                    .font(MultiplayerTheme.groupNote)
+                    .font(ThemeRole.groupNote)
                 Spacer(minLength: 8)
                 if workers.count > shown.count, let onOpenAll {
                     Button("\(workers.count - shown.count) more…", action: onOpenAll)
                         .buttonStyle(.plain)
-                        .font(MultiplayerTheme.state)
+                        .font(ThemeRole.state)
                         .accessibilityLabel("Show \(workers.count - shown.count) more hand-offs in the network tray")
                 }
             }
@@ -179,8 +179,8 @@ struct RemoteWorkerGroup: View {
         }
         .padding(.horizontal, 9)
         .padding(.bottom, 9)
-        .background(MultiplayerTheme.groupFill, in: shape)
-        .overlay { shape.strokeBorder(MultiplayerTheme.groupEdge) }
+        .background(ThemeRole.groupFill, in: shape)
+        .overlay { shape.strokeBorder(ThemeRole.groupEdge) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Remote workers")
     }
@@ -264,7 +264,7 @@ struct RemoteWorkerZoom: View {
     var body: some View {
         let shape = theme.trayTile
         VStack(spacing: 0) {
-            MultiplayerBand {
+            ThemeBand{
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 11, weight: .semibold))
@@ -272,18 +272,18 @@ struct RemoteWorkerZoom: View {
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(worker.task)
-                            .font(MultiplayerTheme.name)
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(ThemeRole.name)
+                            .foregroundStyle(ThemeRole.foreground)
                             .lineLimit(2)
                         Text("Hand-off to \(worker.origin)\(worker.at.map { ", sent \(MultiplayerActivityRow.time($0, now: now))" } ?? "")")
-                            .font(MultiplayerTheme.fingerprint)
+                            .font(ThemeRole.fingerprint)
                             .foregroundStyle(.inkSecondary)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
                     Text(worker.state)
-                        .font(MultiplayerTheme.state)
+                        .font(ThemeRole.state)
                         .foregroundStyle(worker.tone == .neutral ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(worker.tone.color))
                         .lineLimit(1)
                         .accessibilityLabel("Hand-off state, \(worker.state)")
@@ -296,11 +296,11 @@ struct RemoteWorkerZoom: View {
                                              interval: interval, suggestion: suggestion, reply: reply,
                                              allowsSuggestion: takesSuggestion, onRetry: onRetry)
                     } else {
-                        MultiplayerBand {
+                        ThemeBand{
                             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                                MultiplayerLamp(kind: .off)
+                                ThemeLamp(kind: .off)
                                 Text("\(worker.friend.isEmpty ? "The owner" : worker.friend) hasn’t shared Watch on \(worker.agent), so its output can’t be read here. The hand-off’s report and thread are in the network tray.")
-                                    .font(MultiplayerTheme.sub)
+                                    .font(ThemeRole.sub)
                                     .foregroundStyle(.inkSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -330,9 +330,9 @@ struct RemoteWorkerZoom: View {
                 }
             }
         }
-        .background(MultiplayerTheme.panelFill)
+        .background(ThemeRole.panelFill)
         .clipShape(shape)
-        .overlay { shape.strokeBorder(MultiplayerTheme.panelEdge) }
+        .overlay { shape.strokeBorder(ThemeRole.panelEdge) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Remote worker \(worker.agent), \(worker.origin)\(takesSuggestion ? "" : ", read-only")")
     }
@@ -362,7 +362,7 @@ struct MultiplayerRemoteWorkerBand: View {
                     .transition(.opacity)
             }
         }
-        .animation(MultiplayerTheme.Motion.ease(), value: workers.isEmpty)
+        .animation(ThemeRole.Motion.ease(), value: workers.isEmpty)
         .onAppear { model.share.wallAppeared() }
         .onDisappear { model.share.wallDisappeared() }
     }
@@ -399,7 +399,7 @@ struct MultiplayerRemoteWorkerZoomHost: View {
             if let worker {
                 RemoteWorkerZoom(worker: worker, watch: live.zoomWatch,
                                  entry: model.share.entry(worker.resource, on: worker.server),
-                                 color: MultiplayerTheme.swatch(for: worker.server), interval: 2, now: model.currentDate(),
+                                 color: ThemeRole.swatch(for: worker.server), interval: 2, now: model.currentDate(),
                                  footerTitle: footerTitle, allowsSuggestion: allowsSuggestion, suggestion: $suggestion,
                                  reply: reply, isBusy: model.isBusy, onSuggest: { send(to: worker) },
                                  onRetry: { live.beginZoomWatch(worker.resource, on: worker.server) },

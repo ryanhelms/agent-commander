@@ -47,14 +47,19 @@ type CompanionBinding struct {
 	Instructions string
 }
 
-// RegisterCompanion adds a built-in attachment before the registry is shared
-// with the launcher and service.
-func (r *Registry) RegisterCompanion(c Companion) error {
+// CompanionRegistry holds the first-party attachments available to the
+// launcher. These are selected by launch scope and a probe.
+type CompanionRegistry struct {
+	companions []Companion
+}
+
+// RegisterCompanion adds a built-in attachment before the launcher starts.
+func (r *CompanionRegistry) RegisterCompanion(c Companion) error {
 	if !toolID.MatchString(c.ID) || len(c.ID) > 64 || c.Version < 1 || !companionName(c.Server) ||
 		c.Server == "commander" || !companionName(c.Tool) || c.FindExecutable == nil {
 		return fmt.Errorf("invalid scoped companion registration %q", c.ID)
 	}
-	if _, exists := r.registered[c.ID]; exists || slices.ContainsFunc(r.companions, func(other Companion) bool {
+	if slices.ContainsFunc(r.companions, func(other Companion) bool {
 		return other.ID == c.ID || other.Server == c.Server
 	}) {
 		return fmt.Errorf("duplicate scoped companion registration %q or server %q", c.ID, c.Server)
@@ -71,7 +76,7 @@ func companionName(name string) bool {
 	}) == -1
 }
 
-func (r *Registry) BindCompanions(ctx context.Context, scope CompanionScope) []CompanionBinding {
+func (r *CompanionRegistry) BindCompanions(ctx context.Context, scope CompanionScope) []CompanionBinding {
 	if r == nil || !scope.Eligible() {
 		return nil
 	}

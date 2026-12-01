@@ -71,12 +71,6 @@ func harnessError(err error) error {
 	return bad(err.Error())
 }
 
-func writeHarnessJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(v)
-}
-
 type harnessList struct {
 	Harnesses []harness.Status `json:"harnesses"`
 }
@@ -89,7 +83,7 @@ func (h *harnessRoutes) list(w http.ResponseWriter, r *http.Request, m *harness.
 		respondError(w, harnessError(err))
 		return
 	}
-	writeHarnessJSON(w, harnessList{list})
+	writeJSON(w, harnessList{list})
 }
 
 func (h *harnessRoutes) check(w http.ResponseWriter, r *http.Request, m *harness.Monitor) {
@@ -100,7 +94,7 @@ func (h *harnessRoutes) check(w http.ResponseWriter, r *http.Request, m *harness
 		respondError(w, harnessError(err))
 		return
 	}
-	writeHarnessJSON(w, status)
+	writeJSON(w, status)
 }
 
 func (h *harnessRoutes) session(start func(*harness.Monitor, context.Context, string) (harness.Attachment, error)) func(http.ResponseWriter, *http.Request, *harness.Monitor) {
@@ -112,7 +106,7 @@ func (h *harnessRoutes) session(start func(*harness.Monitor, context.Context, st
 			respondError(w, harnessError(err))
 			return
 		}
-		writeHarnessJSON(w, attachment)
+		writeJSON(w, attachment)
 	}
 }
 
@@ -134,7 +128,7 @@ func (h *harnessRoutes) settings(w http.ResponseWriter, r *http.Request, m *harn
 		respondError(w, harnessError(err))
 		return
 	}
-	writeHarnessJSON(w, status)
+	writeJSON(w, status)
 }
 
 func (h *harnessRoutes) stream(w http.ResponseWriter, r *http.Request, m *harness.Monitor) {

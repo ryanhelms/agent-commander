@@ -238,13 +238,13 @@ extension View {
 struct ShellLoadNote: View {
     @Environment(\.theme) private var theme
     let text: String
-    var lamp: MultiplayerLamp.Kind = .off
+    var lamp: ThemeLamp.Kind = .off
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ThemeRule()
             HStack(spacing: Space.s) {
-                MultiplayerLamp(kind: lamp)
+                ThemeLamp(kind: lamp)
                 Text(text).themeType(theme.type.body).foregroundStyle(.theme(\.color.secondary))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -416,7 +416,7 @@ struct ShellReadout: Identifiable, Equatable {
     let id: String
     let label: String
     let value: String
-    var lamp: MultiplayerLamp.Kind? = nil
+    var lamp: ThemeLamp.Kind? = nil
     var tone: Tone = .neutral
     /// What VoiceOver says for the whole cell.
     var spoken: String? = nil
@@ -442,7 +442,7 @@ struct ShellReadoutCell: View {
             .foregroundStyle(.theme(\.color.secondary))
             .lineLimit(1)
             HStack(spacing: Space.xs + 1) {
-                if let lamp = readout.lamp { MultiplayerLamp(kind: lamp, size: 8) }
+                if let lamp = readout.lamp { ThemeLamp(kind: lamp, size: 8) }
                 Text(readout.value)
                     .themeType(large ? theme.type.figure : theme.type.data)
                     .monospacedDigit()
@@ -747,7 +747,7 @@ struct ShellToolbarReadouts: View {
     var hostIsSaved = false
     var hosting = ShellHostingActions()
 
-    private var lamp: MultiplayerLamp.Kind {
+    private var lamp: ThemeLamp.Kind {
         switch servers.tone {
         case .working: .on
         case .attention: .busy
@@ -842,11 +842,11 @@ struct ShellProfileRow: View {
             }
         } label: {
             HStack(spacing: Space.s + 1) {
-                MultiplayerAvatar(image: nil, name: profile.name, size: theme.space.rowIcon)
+                ThemeAvatar(image: nil, name: profile.name, size: theme.space.rowIcon)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(profile.name).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
                     HStack(spacing: Space.xs + 1) {
-                        MultiplayerLamp(kind: profile.presence?.lamp ?? .off, size: 8)
+                        ThemeLamp(kind: profile.presence?.lamp ?? .off, size: 8)
                         Text(profile.presenceTitle).themeType(theme.type.state).foregroundStyle(.theme(\.color.secondary))
                             .lineLimit(1)
                     }

@@ -9,23 +9,17 @@ import SwiftUI
 // was pressed (`CockpitPresentationState.press`). The page then runs the command from its
 // current state.
 //
-// A command is a value, as `CommanderOpenRequest` is: it names what is asked and reads nothing.
-// A third-party command joins as one more case that names its plugin and command; the registry's
-// rule for a taken key already covers it.
+// A command is a value, as `CommanderOpenRequest` is: it names what is asked and reads nothing
+// (`CockpitCommand`, CockpitCommandRegistry.swift). The kernel knows only the mode keys. Every
+// other command names its plugin and its own ID, and the plugin's file declares it, its default
+// key, and what it does in a window (`commandActions(in:)`). The window looks a pressed command
+// up in that table, so its key handling names no feature.
 //
 // Why a command is recorded and not run in the button: a shortcut's button keeps the action it
 // was first given. The mode buttons used to capture the navigation as it stood when the window
 // opened, so ⌥⌘1 always saw "already in Agents" and did nothing, and ⌥⌘4 went to the Teams place
 // of an empty network, which no longer existed once workspaces had loaded, so the window fell
 // back to Runs. A recorded command reads nothing until the page handles it.
-
-/// Something a key can ask the cockpit window to do.
-enum CockpitCommand: Hashable, Sendable {
-    /// The mode at this place on the rail, counting from zero: Agents, Network, People, Teams,
-    /// Harnesses, Plugins, Inbox, Settings.
-    case mode(Int)
-    case focusCoordinator, zoomWorker, returnToWall, nextRequest, newRun
-}
 
 /// One key of the cockpit window.
 struct CockpitShortcut: Identifiable, Hashable, Sendable {
@@ -75,20 +69,15 @@ enum CockpitShortcuts {
     /// The commands that are not a mode's key.
     static let actions: [CockpitShortcut] = all.filter { $0.modeSlot == nil }
 
-    static let focusCoordinator = registered(.focusCoordinator)
-    static let zoomWorker = registered(.zoomWorker)
-    static let returnToWall = registered(.returnToWall)
-    static let nextRequest = NeedsYouSystemPlugin.nextRequest
-    static let newRun = registered(.newRun)
-
     /// The shortcut the registry holds for a command a system plugin registers. The plugin that
-    /// names the command owns its title and key.
-    private static func registered(_ command: CockpitCommand) -> CockpitShortcut {
+    /// names the command owns its title and key, and names the shortcut here from its own file.
+    static func registered(_ command: CockpitCommand) -> CockpitShortcut {
         guard let shortcut = all.first(where: { $0.command == command }) else {
             preconditionFailure("No system plugin registers \(command)")
         }
         return shortcut
     }
+
     /// The toolbar's Search workspace. It is the window's own, bound on its toolbar button.
     static let search = (key: Character("k"), modifiers: EventModifiers.command)
     static let searchChord = "\(search.modifiers.shellKeyCap)\(String(search.key).uppercased())"
@@ -119,15 +108,24 @@ extension ContributionRegistry {
     /// The commands in force: the modes by rail slot, then the rest in registration order. A
     /// command or a chord is taken once; a later claim on either is left out.
     var commands: [CockpitShortcut] {
-        var commands = Set<CockpitCommand>(), chords = Set(Self.windowChords)
-        let kept = contributedCommands.filter { entry in
-            guard !commands.contains(entry.command), !chords.contains(entry.chord) else { return false }
-            commands.insert(entry.command)
-            chords.insert(entry.chord)
-            return true
-        }
+        let kept = admittedCommands.map(\.shortcut)
         return kept.filter { $0.modeSlot != nil }.sorted { ($0.modeSlot ?? 0) < ($1.modeSlot ?? 0) }
             + kept.filter { $0.modeSlot == nil }
+    }
+
+    /// The claims that won, in registration order, each with the place of the plugin that made
+    /// it. This is the one decision on who holds a command: its key and its action both follow it.
+    private var admittedCommands: [(plugin: Int, shortcut: CockpitShortcut)] {
+        var commands = Set<CockpitCommand>(), chords = Set(Self.windowChords)
+        var admitted: [(plugin: Int, shortcut: CockpitShortcut)] = []
+        for (plugin, entry) in systemPlugins.enumerated() {
+            for shortcut in entry.commands where !commands.contains(shortcut.command) && !chords.contains(shortcut.chord) {
+                commands.insert(shortcut.command)
+                chords.insert(shortcut.chord)
+                admitted.append((plugin, shortcut))
+            }
+        }
+        return admitted
     }
 
     /// Chords asked for more than once, counting the window's own. Empty when no command was left
@@ -136,17 +134,27 @@ extension ContributionRegistry {
         let chords = contributedCommands.map(\.chord) + Self.windowChords
         return Dictionary(grouping: chords, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
     }
+
+    /// What each command in force does in `window`, and whether the window binds its key. Built
+    /// when it is read, so every closure sees the window as it is then. The action comes from the
+    /// plugin whose claim won the command, the same one whose key is bound. A plugin whose claim
+    /// was left out supplies nothing for that command, and neither does one that never named it.
+    @MainActor func commandActions(in window: CockpitScreen) -> [CockpitCommand: CockpitCommandAction] {
+        var supplied: [Int: [CockpitCommand: CockpitCommandAction]] = [:]
+        var actions: [CockpitCommand: CockpitCommandAction] = [:]
+        for (plugin, shortcut) in admittedCommands where shortcut.modeSlot == nil {
+            let own = supplied[plugin] ?? systemPlugins[plugin].commandActions(in: window)
+            supplied[plugin] = own
+            actions[shortcut.command] = own[shortcut.command]
+        }
+        return actions
+    }
 }
 
 // MARK: The system plugins' commands
 // A mode's key names its slot on the rail, which the mode's `order` fixes (ShellSystemPlugins.swift).
-// A plugin that has moved to its own file holds its commands there.
-
-extension NeedsYouSystemPlugin {
-    static let nextRequest = CockpitShortcut(.nextRequest, "Next request", "a", [.command, .shift])
-
-    var commands: [CockpitShortcut] { [Self.nextRequest] }
-}
+// A plugin that has moved to its own file holds its commands there, and so does a feature whose
+// plugin value is still declared with the shell (NeedsYouCommands.swift).
 
 extension NetworkSystemPlugin {
     var commands: [CockpitShortcut] { [.mode(1, name)] }

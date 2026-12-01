@@ -61,10 +61,15 @@ Sources/AgentCommander/SingleInstanceStore.swift    kernel
 Sources/AgentCommander/LaunchEvidence.swift         kernel
 Sources/AgentCommander/CockpitModel.swift           kernel   # the window's model
 Sources/AgentCommander/CockpitView.swift            kernel   # the window
+Sources/AgentCommander/CockpitCommandRegistry.swift kernel   # command identities and window action contract
 Sources/AgentCommander/CockpitShortcuts.swift       kernel   # commands and shortcuts
 Sources/AgentCommander/CommanderWindowRouter.swift  kernel
 Sources/AgentCommander/Shell*.swift                 kernel   # navigation, templates, page router, system plugin list
 Sources/AgentCommander/ContributionMirror.swift     kernel   # the registry's mirror
+Sources/AgentCommander/DisplayText.swift            kernel   # bounded text for shared views
+Sources/AgentCommander/EventStreamParser.swift      kernel   # event framing and retry timing
+Sources/AgentCommander/JSONValue.swift              kernel   # exact JSON values
+Sources/AgentCommander/SettingsFormSchema.swift     kernel   # declarative settings validation
 Sources/AgentCommander/Theme*.swift                 kernel   # the theme engine
 Sources/AgentCommander/Layout*.swift                kernel   # the layout engine
 Sources/AgentCommander/DesignTokens.swift           kernel

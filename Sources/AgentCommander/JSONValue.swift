@@ -1,6 +1,6 @@
 import Foundation
 
-/// A JSON number, kept as the literal the service sent. Integers beyond 64 bits and decimals
+/// A JSON number, kept as its original literal. Integers beyond 64 bits and decimals
 /// with more digits than a `Double` holds keep their text.
 struct AGUINumber: Sendable, CustomStringConvertible {
     /// A valid JSON number literal.
@@ -138,8 +138,7 @@ extension AGUIValue {
     }
 }
 
-/// Any JSON value from the service, kept whole. It carries the fields the typed models do not
-/// name: tool metadata, multimodal content, provider extensions and fields added later.
+/// A JSON value that preserves every field and the original spelling of each number.
 ///
 /// Object members are unordered; `prettyText` sorts them. A repeated member keeps its last value.
 indirect enum AGUIValue: Equatable, Sendable {

@@ -151,7 +151,6 @@ func (p Project) Lookup(id string, version int) (Registered, bool) {
 type Registry struct {
 	projects          map[string]Project
 	registered        map[string]Registered
-	companions        []Companion
 	unavailableGrants []string
 	bound             []Grant
 }

@@ -51,6 +51,10 @@ func providerIdentity(path string) (providerFileIdentity, error) {
 }
 
 func providerBindingFingerprint(j job) (string, error) {
+	return providerBindingFingerprintWithCoding(j, nil)
+}
+
+func providerBindingFingerprintWithCoding(j job, coding *codexCodingBinding) (string, error) {
 	workspace, err := providerIdentity(j.Worker.Path)
 	if err != nil {
 		return "", err
@@ -63,6 +67,7 @@ func providerBindingFingerprint(j job) (string, error) {
 		Registered      *acpProfile
 		RegisteredEnv   map[string]string
 		Codex           *managedCodex
+		CodexCoding     *codexCodingBinding `json:",omitempty"`
 	}{Workspace: workspace, Harness: j.Harness, BuiltinInstance: j.BuiltinInstance,
 		Registered: j.RegisteredACP, RegisteredEnv: j.RegisteredEnv, Codex: j.Codex}
 	var paths []string
@@ -71,6 +76,15 @@ func providerBindingFingerprint(j job) (string, error) {
 	}
 	if j.Codex != nil {
 		paths = append(paths, j.Codex.Executable, j.Codex.Profile)
+		if j.Worker.CodingSource != nil {
+			if coding == nil {
+				coding, err = verifyCodexCodingWorktree(j.Worker, workspace.Path)
+				if err != nil {
+					return "", err
+				}
+			}
+			identity.CodexCoding = coding
+		}
 	}
 	if j.NodePath != "" && j.Adapter != "" {
 		paths = append(paths, filepath.Join(j.NodePath, "node"))

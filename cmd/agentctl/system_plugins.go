@@ -1,16 +1,16 @@
 package main
 
 import (
-	"agentcommander/internal/linear"
+	"context"
+
+	"agentcommander/internal/localapi"
 	"agentcommander/internal/provider"
+	"agentcommander/internal/service"
 	"agentcommander/internal/toolregistry"
 )
 
-// agentctl's composition root: the one place that names the compiled-in
-// system plugins' subcommands, tools and companions, as SystemPlugins.all
-// does for the app and internal/service/system_plugins.go does for the
-// service. owners.txt marks this file root. It holds lists only; each
-// command's code lives in its plugin's own file.
+// agentctl's composition root assembles system plugin registrations.
+// Each command's code lives in its plugin's own file.
 
 // systemCommands lists agentctl's subcommands in the order the usage text
 // shows them. A command without a usage line can go anywhere.
@@ -50,15 +50,27 @@ func systemCommands() []command {
 	}
 }
 
-// compiledTools are the first-party tools the service binds for its life.
-func compiledTools(stateDir string) []toolregistry.Tool {
-	return []toolregistry.Tool{linear.IssueRead(stateDir, nil)}
+func systemStartup() serviceStartup {
+	return serviceStartup{
+		openLauncher: func(ctx context.Context, paths localapi.Paths, binary string) (serviceHandlerBuilder, func(), error) {
+			companions, err := systemCompanions()
+			if err != nil {
+				return nil, nil, err
+			}
+			return openAgentLauncher(ctx, paths, binary, companions)
+		},
+		prepareAccess: prepareHostedAccess,
+	}
 }
 
-// compiledToolIDs are their IDs, which no plugin may claim.
-func compiledToolIDs() []string { return []string{linear.IssueReadID} }
+// compiledToolIDs returns the scoped tool IDs reserved for system plugins.
+func compiledToolIDs() []string { return service.CompiledToolIDs() }
 
-// compiledCompanions are the first-party MCP attachments the launcher offers.
-func compiledCompanions() []toolregistry.Companion {
-	return []toolregistry.Companion{provider.DevflowCompanion()}
+// systemCompanions registers the first-party attachments for the launcher.
+func systemCompanions() (*toolregistry.CompanionRegistry, error) {
+	registry := new(toolregistry.CompanionRegistry)
+	if err := provider.RegisterCompanions(registry); err != nil {
+		return nil, err
+	}
+	return registry, nil
 }

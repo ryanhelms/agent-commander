@@ -240,8 +240,11 @@ func TestHarnessPointKeepsClientChecks(t *testing.T) {
 			t.Errorf("CheckClient(%s) = %v, want %q", client, err, message)
 		}
 	}
-	coding := "coding assignments currently require the managed Claude ACP profile"
-	for client, message := range map[string]string{"claude": "", "claude code": "", "": coding, "codex": coding, "gemini": coding} {
+	coding := "coding assignments require managed Claude or Codex ACP"
+	for client, message := range map[string]string{
+		"claude": "", "claude code": "", "": coding, "gemini": coding,
+		"codex": "managed Codex requires AGENT_COMMANDER_CODEX_PROFILE to point to a dedicated signed-in profile",
+	} {
 		if err := f.l.CheckCodingClient(client); message == "" && err != nil || message != "" && (err == nil || err.Error() != message) {
 			t.Errorf("CheckCodingClient(%s) = %v, want %q", client, err, message)
 		}

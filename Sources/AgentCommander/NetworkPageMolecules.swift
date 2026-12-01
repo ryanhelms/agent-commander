@@ -100,8 +100,8 @@ struct ShellAlertBand: View {
         HStack(spacing: Space.s) {
             switch kind {
             case .progress: MultiplayerSpinner()
-            case .success: MultiplayerLamp(kind: .on)
-            case .failure: MultiplayerLamp(kind: .error)
+            case .success: ThemeLamp(kind: .on)
+            case .failure: ThemeLamp(kind: .error)
             }
             // The sentence is one static text and Dismiss is its own button beside it.
             Text(text).themeType(theme.type.body).foregroundStyle(.theme(\.color.foreground))
@@ -255,7 +255,7 @@ struct ShellTable<Item: Identifiable, Row: View>: View {
     let items: [Item]
     /// What the table says when it has nothing.
     let empty: String
-    var emptyLamp: MultiplayerLamp.Kind = .off
+    var emptyLamp: ThemeLamp.Kind = .off
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
@@ -284,7 +284,7 @@ struct ShellServerTag: View {
 
     var body: some View {
         HStack(spacing: Space.xs + 2) {
-            MultiplayerSwatch(color: MultiplayerTheme.swatch(for: id))
+            MultiplayerSwatch(color: ThemeRole.swatch(for: id))
             Text(name).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
                 .lineLimit(1).truncationMode(.middle)
         }
@@ -301,7 +301,7 @@ struct ShellPersonCell: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            MultiplayerAvatar(image: nil, name: name, size: 22)
+            ThemeAvatar(image: nil, name: name, size: 22)
             VStack(alignment: .leading, spacing: 2) {
                 ShellCellFigure(text: name)
                 ShellServerTag(id: serverID, name: serverName)
@@ -316,11 +316,11 @@ struct ShellPersonCell: View {
 struct ShellNote: View {
     @Environment(\.theme) private var theme
     let text: String
-    var lamp: MultiplayerLamp.Kind = .off
+    var lamp: ThemeLamp.Kind = .off
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            MultiplayerLamp(kind: lamp)
+            ThemeLamp(kind: lamp)
             Text(text).themeType(theme.type.body).foregroundStyle(.theme(\.color.secondary))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -417,7 +417,7 @@ struct NetworkInspector<Content: View, Footer: View>: View {
     let title: String
     var serverID: String? = nil
     var serverName: String? = nil
-    var state: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone)? = nil
+    var state: (lamp: ThemeLamp.Kind, text: String, tone: Tone)? = nil
     /// One line of context at the foot, beside the actions.
     var note: String? = nil
     var close: (() -> Void)? = nil
@@ -427,7 +427,7 @@ struct NetworkInspector<Content: View, Footer: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: Space.s) {
-                if let serverID { MultiplayerSwatch(color: MultiplayerTheme.swatch(for: serverID)) }
+                if let serverID { MultiplayerSwatch(color: ThemeRole.swatch(for: serverID)) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))
                         .lineLimit(1).truncationMode(.middle).accessibilityAddTraits(.isHeader)
@@ -471,7 +471,7 @@ struct NetworkInspector<Content: View, Footer: View>: View {
 
 extension NetworkInspector where Footer == EmptyView {
     init(title: String, serverID: String? = nil, serverName: String? = nil,
-         state: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone)? = nil, note: String? = nil,
+         state: (lamp: ThemeLamp.Kind, text: String, tone: Tone)? = nil, note: String? = nil,
          close: (() -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.init(title: title, serverID: serverID, serverName: serverName, state: state, note: note, close: close,
                   content: content) { EmptyView() }
@@ -491,12 +491,12 @@ struct NetworkRequestInspector: View {
 
     var body: some View {
         NetworkInspector(title: title, serverID: serverID, serverName: serverName, close: close) {
-            MultiplayerBand {
+            ThemeBand {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        MultiplayerSummaryLine(label: line.label, value: line.value)
+                        ThemeSummaryLine(label: line.label, value: line.value)
                     }
-                    Text(note).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
+                    Text(note).font(ThemeRole.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -505,7 +505,7 @@ struct NetworkRequestInspector: View {
 
 struct NetworkInspectorNote: View {
     let text: String
-    var lamp: MultiplayerLamp.Kind = .off
+    var lamp: ThemeLamp.Kind = .off
 
     var body: some View {
         ShellNote(text: text, lamp: lamp).themePanel().accessibilityIdentifier("network-inspector-empty")

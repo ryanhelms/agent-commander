@@ -45,6 +45,11 @@ func (h *harnessRoutes) followContributions(m *harness.Monitor) {
 	}()
 }
 
+func harnessContributionProblems(snapshot pluginapi.ContributionSnapshot) map[string][]string {
+	_, problems := plugins.HarnessEntries(snapshot)
+	return problems
+}
+
 // contributedHarnesses turns the published third-party harness entries into
 // monitor entries. The registry publishes only enabled plugins whose files
 // match their pinned digest, and entries that match the point's schema;

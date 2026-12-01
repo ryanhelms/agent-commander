@@ -111,7 +111,7 @@ struct TeamsHolderBadge: View {
     let isMine: Bool
 
     var body: some View {
-        MultiplayerBadge(text: holder.multiplayerDisplay, symbol: "terminal", tone: isMine ? .focus : .attention)
+        ThemeBadge(text: holder.multiplayerDisplay, symbol: "terminal", tone: isMine ? .focus : .attention)
             .accessibilityLabel(isMine ? "Held by you, as \(holder.multiplayerDisplay)" : "Held by \(holder.multiplayerDisplay)")
     }
 }
@@ -334,7 +334,7 @@ struct TeamsRowPanel<Item: Identifiable, Row: View>: View {
     @Environment(\.theme) private var theme
     let items: [Item]
     let empty: String
-    var emptyLamp: MultiplayerLamp.Kind = .off
+    var emptyLamp: ThemeLamp.Kind = .off
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
@@ -357,7 +357,7 @@ struct TeamsFormBand<Form: View>: View {
 
     var body: some View {
         if let refusal {
-            MultiplayerBand { MultiplayerBanner(kind: .failure, message: refusal) }
+            ThemeBand{ MultiplayerBanner(kind: .failure, message: refusal) }
                 .accessibilityIdentifier("teams-form-refusal")
         }
         form

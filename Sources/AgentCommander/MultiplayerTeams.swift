@@ -322,7 +322,7 @@ struct MultiplayerCard: Equatable, Sendable, Identifiable {
             }
         }
 
-        var lamp: MultiplayerLamp.Kind {
+        var lamp: ThemeLamp.Kind {
             switch self {
             case .open: .off
             case .claimed: .busy
@@ -413,7 +413,7 @@ struct MultiplayerQueueEntry: Equatable, Sendable, Identifiable {
         }
     }
 
-    var lamp: MultiplayerLamp.Kind {
+    var lamp: ThemeLamp.Kind {
         switch state {
         case "queued": .waiting
         case "merged": .on

@@ -28,33 +28,8 @@ internal/service/store.go
 
 [5.12] Hosts, service half: 0 entries in 0 files
 
-[5.14] Linear, companions and core tools as contributions: 1 entries in 1 files
-internal/toolregistry/registry.go
-    Companion
+[5.14] Linear, companions and core tools as contributions: 0 entries in 0 files
 
-[5.15] agentctl subcommands as contributions: 2 entries in 1 files
-cmd/agentctl/main.go
-    prepareHosted
-    provider.NewWithToolRegistry
+[5.15] agentctl subcommands as contributions: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 11 entries in 9 files
-internal/notices/notices.go
-    catalog.RefreshNotices
-internal/plugins/consent.go
-    HarnessPoint
-internal/plugins/schema2.go
-    CheckHarnessID
-    HarnessPoint
-internal/service/contributions.go
-    writeHarnessJSON
-internal/service/notices.go
-    writeHarnessJSON
-internal/service/plugin_pages.go
-    writeHarnessJSON
-internal/service/plugin_releases.go
-    writeHarnessJSON
-internal/service/plugins.go
-    plugins.HarnessEntries
-    writeHarnessJSON
-internal/service/store.go
-    acpprocessor.Activity
+[harnesses] Harnesses: no phase 5 item owns these yet: 0 entries in 0 files

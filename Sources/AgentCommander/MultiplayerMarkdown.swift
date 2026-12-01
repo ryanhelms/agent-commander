@@ -187,18 +187,18 @@ struct MultiplayerMarkdown: View {
                 case .heading(let level, let text):
                     VStack(alignment: .leading, spacing: 3) {
                         Text(inline(text))
-                            .font(level <= 2 ? .system(size: level == 1 ? 14 : 13, weight: .semibold) : MultiplayerTheme.heading.font(in: theme))
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(level <= 2 ? .system(size: level == 1 ? 14 : 13, weight: .semibold) : ThemeRole.heading.font(in: theme))
+                            .foregroundStyle(ThemeRole.foreground)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
                         // A first- or second-level heading sits on a hairline, like a band heading.
-                        if level <= 2 { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+                        if level <= 2 { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                     }
                     .padding(.top, index == 0 ? 0 : 4)
                 case .paragraph(let text):
                     Text(inline(text))
                         .font(.system(size: 12))
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .foregroundStyle(ThemeRole.foreground)
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 case .list(let ordered, let items):
@@ -206,12 +206,12 @@ struct MultiplayerMarkdown: View {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(item.marker.isEmpty ? "–" : item.marker)
-                                    .font(MultiplayerTheme.data)
+                                    .font(ThemeRole.data)
                                     .foregroundStyle(.inkSecondary)
                                     .frame(minWidth: 14, alignment: .trailing)
                                 Text(inline(item.text))
                                     .font(.system(size: 12))
-                                    .foregroundStyle(MultiplayerTheme.foreground)
+                                    .foregroundStyle(ThemeRole.foreground)
                                     .lineSpacing(2)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -228,19 +228,19 @@ struct MultiplayerMarkdown: View {
                     let shape = theme.trayChip
                     ScrollView(.horizontal) {
                         Text(text)
-                            .font(MultiplayerTheme.data)
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(ThemeRole.data)
+                            .foregroundStyle(ThemeRole.foreground)
                             .fixedSize(horizontal: true, vertical: true)
                             .padding(8)
                     }
                     .scrollIndicators(.never)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(MultiplayerTheme.panel, in: shape)
-                    .overlay { shape.strokeBorder(MultiplayerTheme.hair) }
+                    .background(ThemeRole.panel, in: shape)
+                    .overlay { shape.strokeBorder(ThemeRole.hair) }
                     .accessibilityLabel("Code")
                     .accessibilityValue(text)
                 case .rule:
-                    Rectangle().fill(MultiplayerTheme.hair).frame(height: 1).accessibilityHidden(true)
+                    Rectangle().fill(ThemeRole.hair).frame(height: 1).accessibilityHidden(true)
                 }
             }
         }

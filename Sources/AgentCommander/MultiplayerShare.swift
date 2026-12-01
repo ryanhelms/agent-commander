@@ -709,7 +709,7 @@ struct MultiplayerHandoffMilestone: Equatable, Sendable, Identifiable {
 
     var id: String { stage.rawValue }
 
-    var lamp: MultiplayerLamp.Kind {
+    var lamp: ThemeLamp.Kind {
         switch outcome {
         case .reached: .on
         case .pending, .unrecorded: .off

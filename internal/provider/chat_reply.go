@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,7 +19,12 @@ import (
 
 // A peer message is sent to a fresh text-only provider turn. The process receives
 // no Commander tools or project working directory.
-const chatReplyInstructions = "Answer this AC Chat message from the text alone. You have no tools or local project context. Give a concise plain-text answer of at most 1500 characters. If the question needs unavailable context, say so briefly."
+func chatReplyInstructions() string {
+	return "Answer this AC Chat message from the text alone. You have no tools or local project context. " +
+		"Reply in plain text and include the full answer when it fits within " +
+		strconv.Itoa(service.ManagedChatReplyMaxBytes) + " UTF-8 bytes. " +
+		"Keep simple answers concise. If the question needs unavailable context, say so briefly."
+}
 
 // CheckChatReplyClient preflights the same direct CLI and profile that
 // runChatReply uses. A text-only reply does not create an ACP session.
@@ -50,7 +56,7 @@ func runChatReply(ctx context.Context, j job, jobDir string) (string, error) {
 		if j.Codex == nil {
 			return "", errors.New("the managed Codex profile is unavailable")
 		}
-		instructions, _ := json.Marshal(chatReplyInstructions)
+		instructions, _ := json.Marshal(chatReplyInstructions())
 		cmd = exec.CommandContext(ctx, j.Codex.Executable, "-a", "never", "exec",
 			"--ignore-user-config", "--ignore-rules", "--ephemeral", "--sandbox", "read-only",
 			"--skip-git-repo-check", "--disable", "shell_tool", "--disable", "apps", "--disable", "plugins",
@@ -62,7 +68,7 @@ func runChatReply(ctx context.Context, j job, jobDir string) (string, error) {
 		cmd = exec.CommandContext(ctx, j.Claude, "--print", "--model", managedClaudeModel,
 			"--safe-mode", "--tools", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
 			"--permission-mode", "dontAsk", "--disable-slash-commands", "--no-session-persistence",
-			"--output-format", "json", "--system-prompt", chatReplyInstructions)
+			"--output-format", "json", "--system-prompt", chatReplyInstructions())
 	}
 	var diagnostics codexThrottleDiagnostic
 	if j.Worker.Client == "codex" {

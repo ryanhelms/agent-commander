@@ -36,8 +36,8 @@ struct PluginHookRow: View {
                         Text(hook.summary).themeType(theme.type.name)
                             .foregroundStyle(.theme(hook.isDisabled ? \.surface.softInk : \.color.foreground))
                             .fixedSize(horizontal: false, vertical: true)
-                        if hook.mode == .veto, !hook.isDisabled { MultiplayerBadge(text: "Can block", tone: .attention) }
-                        if hook.isDisabled { MultiplayerBadge(text: "Disabled", tone: .neutral) }
+                        if hook.mode == .veto, !hook.isDisabled { ThemeBadge(text: "Can block", tone: .attention) }
+                        if hook.isDisabled { ThemeBadge(text: "Disabled", tone: .neutral) }
                     }
                     Text(hook.id).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -147,7 +147,7 @@ struct PluginHookBand: View {
 
     var body: some View {
         let own = hooks.hooks(of: plugin.id), blocks = hooks.blocks(of: plugin.id)
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
                 ShellBandHeading(title: "Hooks", count: "\(own.count)")
                 if own.isEmpty {

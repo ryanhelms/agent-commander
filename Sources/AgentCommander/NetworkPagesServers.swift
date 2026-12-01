@@ -33,7 +33,7 @@ struct NetworkServerTable: View {
                           hint: "Shows its certificate and settings", select: { open(server.id) }, trailing: Self.verbs,
                           opener: (NetworkServersPage.serverAsideKey, "network-server-\(server.id)")) {
                 HStack(spacing: Space.s) {
-                    MultiplayerSwatch(color: MultiplayerTheme.swatch(for: server.id))
+                    MultiplayerSwatch(color: ThemeRole.swatch(for: server.id))
                     ShellCellText(title: summary.displayName,
                                   detail: summary.signedIn && !summary.handle.isEmpty
                                     ? "\(summary.host), as \(summary.handle.multiplayerDisplay)" : summary.host)
@@ -127,10 +127,10 @@ struct NetworkServerInspector: View {
                 // Only for a server with no session (waiting for Keychain, or refused by macOS):
                 // the tray's line under the row, above the switch that is the way out of it.
                 if summary.hasNoSession, let problem = MultiplayerModel.problemLine(summary) {
-                    MultiplayerBand {
+                    ThemeBand{
                         Text(problem)
-                            .font(MultiplayerTheme.sub)
-                            .foregroundStyle(summary.state == .error ? MultiplayerTheme.failure : MultiplayerTheme.secondary)
+                            .font(ThemeRole.sub)
+                            .foregroundStyle(summary.state == .error ? ThemeRole.failure : ThemeRole.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
@@ -138,7 +138,7 @@ struct NetworkServerInspector: View {
                     .accessibilityIdentifier("network-server-problem")
                 }
                 if !summary.pin.isEmpty {
-                    MultiplayerBand {
+                    ThemeBand{
                         MultiplayerHashChip(label: "Server key", hash: summary.pin, trust: .pinned)
                     }
                 }
