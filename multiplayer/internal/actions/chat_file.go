@@ -111,23 +111,14 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 	if _, err := os.Stat(published); err == nil {
 		return chatFileReceipt(part, true)
 	}
-	chunk := filepath.Join(dir, chatFileChunk(part.Index))
-	switch data, err := readChatChunk(chunk); {
-	case err == nil:
-		if !bytes.Equal(data, part.Data) {
-			return nil, ErrConflict
-		}
-	case errors.Is(err, os.ErrNotExist):
-		if recoverOnly {
-			return nil, ErrUncertain
-		}
-		if err = save(chunk, part.Data); err != nil {
-			return nil, ErrUncertain
-		}
-	default:
-		return nil, ErrUnavailable
+	next, err := loadChatFileProgress(dir, part.last())
+	if err != nil {
+		return nil, err
 	}
-	complete, err := assembleChatFile(ctx, dir, part)
+	if err := stageChatFilePart(dir, part, next, recoverOnly); err != nil {
+		return nil, err
+	}
+	complete, err := assembleChatFile(ctx, dir, part, next)
 	if err != nil {
 		return nil, err
 	}
@@ -140,9 +131,6 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 		}
 		if err := save(published, true); err != nil {
 			return nil, ErrUncertain
-		}
-		for index := int64(0); index <= part.last(); index++ {
-			_ = os.Remove(filepath.Join(dir, chatFileChunk(index)))
 		}
 	}
 	return chatFileReceipt(part, complete)
@@ -171,78 +159,137 @@ func readChatChunk(path string) ([]byte, error) {
 	return data, err
 }
 
-func assembleChatFile(ctx context.Context, dir string, part ChatFilePart) (bool, error) {
-	if _, err := os.Stat(filepath.Join(dir, chatFileChunk(part.last()))); errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, ErrUnavailable
+const chatFileProgress = "assembled-parts.json"
+
+func loadChatFileProgress(dir string, last int64) (int64, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, chatFileProgress))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
 	}
-	complete, err := chatFileChunksPresent(ctx, dir, part.last())
-	if err != nil || !complete {
-		return false, err
+	var next int64
+	if err != nil || strict(raw, &next) != nil || next < 1 || next > last+1 {
+		return 0, ErrUnavailable
 	}
-	out, err := os.CreateTemp(dir, ".assemble-*")
+	return next, nil
+}
+
+func stageChatFilePart(dir string, part ChatFilePart, next int64, recoverOnly bool) error {
+	chunk := filepath.Join(dir, chatFileChunk(part.Index))
+	if part.Index < next {
+		body, err := os.Open(filepath.Join(dir, "body"))
+		if err != nil {
+			return ErrUnavailable
+		}
+		defer body.Close()
+		data := make([]byte, len(part.Data))
+		if _, err := body.ReadAt(data, part.Index*chatFilePartSize); err != nil {
+			return ErrUnavailable
+		}
+		if !bytes.Equal(data, part.Data) {
+			return ErrConflict
+		}
+		_ = os.Remove(chunk) // A crash can leave a shard past its committed checkpoint.
+		return nil
+	}
+	switch data, err := readChatChunk(chunk); {
+	case err == nil:
+		if !bytes.Equal(data, part.Data) {
+			return ErrConflict
+		}
+	case errors.Is(err, os.ErrNotExist):
+		if recoverOnly || save(chunk, part.Data) != nil {
+			return ErrUncertain
+		}
+	default:
+		return ErrUnavailable
+	}
+	return nil
+}
+
+// The file remains private until the inbox note is committed. It may have
+// writes after the checkpoint from a failed batch. The shards are retained
+// until the checkpoint advances, so replay overwrites that tail safely.
+func assembleChatFile(ctx context.Context, dir string, part ChatFilePart, next int64) (bool, error) {
+	last := part.last()
+	if next <= last {
+		if _, err := os.Stat(filepath.Join(dir, chatFileChunk(next))); errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		} else if err != nil {
+			return false, ErrUnavailable
+		}
+	}
+	body, err := os.OpenFile(filepath.Join(dir, "body"), os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return false, ErrUnavailable
 	}
-	defer os.Remove(out.Name())
-	defer out.Close()
-	digest := sha256.New()
-	writer := io.MultiWriter(out, digest)
-	var size int64
-	for index := int64(0); index <= part.last(); index++ {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		data, err := readChatChunk(filepath.Join(dir, chatFileChunk(index)))
-		if err != nil {
-			return false, ErrUnavailable
-		}
-		n, err := writer.Write(data)
-		if err != nil {
-			return false, ErrUnavailable
-		}
-		size += int64(n)
+	defer body.Close()
+	info, err := body.Stat()
+	offset := part.Size
+	if next <= last {
+		offset = next * chatFilePartSize
 	}
-	if size != part.Size || hex.EncodeToString(digest.Sum(nil)) != part.SHA256 {
-		return false, ErrInvalid
-	}
-	if out.Sync() != nil || out.Close() != nil || os.Rename(out.Name(), filepath.Join(dir, "body")) != nil {
-		return false, ErrUncertain
-	}
-	return true, nil
-}
-
-// This checkpoint is a lower bound on the durable contiguous prefix. The
-// transfer lock protects it, and every part is committed before it can advance.
-// A lost checkpoint can be reconstructed from the part files.
-func chatFileChunksPresent(ctx context.Context, dir string, last int64) (bool, error) {
-	path := filepath.Join(dir, "contiguous.json")
-	var from int64
-	switch data, err := os.ReadFile(path); {
-	case err == nil:
-		if strict(data, &from) != nil || from < 0 || from > last {
-			return false, ErrUnavailable
-		}
-	case !errors.Is(err, os.ErrNotExist):
+	if err != nil || info.Size() < offset {
 		return false, ErrUnavailable
 	}
-	for index := from; index <= last; index++ {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		_, err := os.Stat(filepath.Join(dir, chatFileChunk(index)))
-		if errors.Is(err, os.ErrNotExist) {
-			if index != from {
-				if err := save(path, index); err != nil {
-					return false, ErrUncertain
-				}
+	for next <= last {
+		from := next
+		const batchParts = 128
+		for next <= last && next-from < batchParts {
+			if err := ctx.Err(); err != nil {
+				return false, ErrUncertain
 			}
+			data, err := readChatChunk(filepath.Join(dir, chatFileChunk(next)))
+			if errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			expected := int64(chatFilePartSize)
+			if next == last {
+				expected = part.Size - next*chatFilePartSize
+			}
+			if err != nil || int64(len(data)) != expected {
+				return false, ErrUnavailable
+			}
+			if _, err := body.WriteAt(data, next*chatFilePartSize); err != nil {
+				return false, ErrUnavailable
+			}
+			next++
+		}
+		if from == next {
 			return false, nil
 		}
-		if err != nil {
+		if body.Sync() != nil || save(filepath.Join(dir, chatFileProgress), next) != nil {
+			return false, ErrUncertain
+		}
+		for index := from; index < next; index++ {
+			_ = os.Remove(filepath.Join(dir, chatFileChunk(index)))
+		}
+		if next <= last && next-from < batchParts {
+			return false, nil
+		}
+	}
+	return verifyChatFile(ctx, body, part.ChatAttachment)
+}
+
+func verifyChatFile(ctx context.Context, body *os.File, attachment ChatAttachment) (bool, error) {
+	info, err := body.Stat()
+	if err != nil || info.Size() != attachment.Size {
+		return false, ErrUnavailable
+	}
+	digest := sha256.New()
+	buf := make([]byte, 256<<10)
+	for offset := int64(0); offset < attachment.Size; {
+		if err := ctx.Err(); err != nil {
+			return false, ErrUncertain
+		}
+		n, err := body.Read(buf[:min(int64(len(buf)), attachment.Size-offset)])
+		if err != nil || n == 0 {
 			return false, ErrUnavailable
 		}
+		digest.Write(buf[:n])
+		offset += int64(n)
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != attachment.SHA256 {
+		return false, ErrInvalid
 	}
 	return true, nil
 }
