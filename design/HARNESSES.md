@@ -24,7 +24,7 @@ Every route refuses an `Authorization` header and hosted callers, like the other
 | `POST /v1/harnesses/{id}/check` | Re-probes one harness now and returns it. |
 | `POST /v1/harnesses/{id}/login` | Starts the harness's login command in its own tmux session and returns a terminal attachment. |
 | `POST /v1/harnesses/{id}/install` | Installs an absent harness using its catalog command and returns a terminal attachment. A configured native executable takes precedence over the catalog installer. |
-| `PUT /v1/harnesses/{id}/settings` | Body `{"enabled": bool, "default_model": "…"}`. Returns the harness. |
+| `PUT /v1/harnesses/{id}/settings` | Body `{"enabled": bool, "default_model": "…"}`. Saves settings for launch admission, then returns this harness's status. |
 
 The local service checks the saved Enable setting before creating a managed run or worker with a Harnesses entry. A disabled entry refuses a new launch. Existing sessions can continue or reattach, and the owner can still sign in or change the setting. A separate host applies its own settings. The saved default model applies to fresh local managed Claude and Codex runs and workers. Resumed sessions continue under their provider's resume policy.
 

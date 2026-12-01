@@ -36,7 +36,7 @@ type Monitor struct {
 	contributed []Entry
 	statuses    map[string]Status
 	prints      map[string]statusFingerprint
-	inFlight    map[string]bool
+	inFlight    map[string]chan struct{}
 	again       map[string]bool
 	pending     map[string]bool
 	runCheck    func(id string) error
@@ -64,7 +64,7 @@ func newMonitor(stateDir string, env Env, entries []Entry) (*Monitor, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Monitor{env: env, entries: entries, settingsPath: filepath.Join(stateDir, "harness-settings.json"),
 		interval: time.Second, statuses: map[string]Status{}, prints: map[string]statusFingerprint{},
-		inFlight: map[string]bool{}, again: map[string]bool{}, pending: map[string]bool{}, keychain: map[string]keychainPrint{}, subs: map[chan []Status]struct{}{},
+		inFlight: map[string]chan struct{}{}, again: map[string]bool{}, pending: map[string]bool{}, keychain: map[string]keychainPrint{}, subs: map[chan []Status]struct{}{},
 		newWatcher: newStatusChangeWatcher, pathsChanged: make(chan struct{}, 1), statusChanged: make(chan struct{}, 1),
 		ready: make(chan struct{}), ctx: ctx, stop: cancel}
 	m.sessions = newSessions(stateDir, env, m.Recheck)
@@ -189,10 +189,6 @@ func (m *Monitor) checkAll() {
 			break
 		}
 		initial[e.ID] = e
-		print := m.fingerprint(e)
-		m.mu.Lock()
-		m.prints[e.ID] = print
-		m.mu.Unlock()
 		wg.Add(1)
 		go func(e Entry) {
 			defer wg.Done()
@@ -202,7 +198,7 @@ func (m *Monitor) checkAll() {
 				return
 			}
 			defer func() { <-slots }()
-			m.checkOne(e)
+			m.checkInitial(e)
 		}(e)
 	}
 	wg.Wait()
@@ -214,6 +210,40 @@ func (m *Monitor) checkAll() {
 	}
 	m.loaded = true
 	m.mu.Unlock()
+}
+
+// checkInitial joins a settings request's probe of the same harness. A cold
+// settings probe may also have just populated the status with the same inputs.
+func (m *Monitor) checkInitial(e Entry) {
+	print := m.fingerprint(e)
+	m.mu.Lock()
+	current, ok := m.entryLocked(e.ID)
+	if !ok || !reflect.DeepEqual(current, e) || m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	done := m.inFlight[e.ID]
+	if done != nil {
+		// Preserve the active probe's fingerprint. The watcher scans again
+		// after startup to catch any difference while that probe was running.
+		wakeMonitor(m.pathsChanged)
+	} else {
+		status := m.statuses[e.ID]
+		now := m.env.Now()
+		fresh := status.CheckedAt.Add(minSpacing).After(now) &&
+			(status.Auth.ExpiresAt == nil || status.Auth.ExpiresAt.After(now))
+		if fresh && m.prints[e.ID].equal(print) {
+			m.mu.Unlock()
+			return
+		}
+		m.prints[e.ID] = print
+		done = m.startProbeLocked(e, false)
+	}
+	m.mu.Unlock()
+	select {
+	case <-done:
+	case <-m.ctx.Done():
+	}
 }
 
 // checkOne probes e and publishes the result if anything other than the check time changed.
@@ -254,16 +284,20 @@ func (m *Monitor) checkCodexAccount(e Entry, next Status) {
 
 func (m *Monitor) publishEntry(next Status, expected *Entry) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	// A probe of an entry withdrawn while it ran publishes nothing.
 	entry, current := m.entryLocked(next.ID)
 	if !current || expected != nil && !reflect.DeepEqual(entry, *expected) || m.ctx.Err() != nil {
-		m.mu.Unlock()
 		return
 	}
+	m.publishLocked(next)
+}
+
+// publishLocked sets the status using the latest durable settings. The caller
+// holds m.mu.
+func (m *Monitor) publishLocked(next Status) {
 	prev, had := m.statuses[next.ID]
-	// A probe that began before a newer one or a settings change must not undo it.
 	if had && next.CheckedAt.Before(prev.CheckedAt) {
-		m.mu.Unlock()
 		return
 	}
 	next.Settings = m.settingsFor(next.ID)
@@ -271,12 +305,10 @@ func (m *Monitor) publishEntry(next Status, expected *Entry) {
 	m.statuses[next.ID] = next
 	wakeMonitor(m.statusChanged)
 	if !m.loaded {
-		m.mu.Unlock()
 		return
 	}
 	changed := changeKind(prev, next)
 	if had && changed == "" {
-		m.mu.Unlock()
 		return
 	}
 	frame := m.snapshotLocked()
@@ -286,7 +318,6 @@ func (m *Monitor) publishEntry(next Status, expected *Entry) {
 		}
 	}
 	m.broadcastLocked(frame)
-	m.mu.Unlock()
 }
 
 func (m *Monitor) publish(next Status) { m.publishEntry(next, nil) }
@@ -395,21 +426,38 @@ func (m *Monitor) Recheck(id string) {
 		m.mu.Unlock()
 		return
 	}
-	if m.inFlight[id] {
+	if m.inFlight[id] != nil {
 		m.again[id] = true
-		m.mu.Unlock()
-		return
+	} else {
+		m.startProbeLocked(e, false)
 	}
-	m.inFlight[id] = true
 	m.mu.Unlock()
+}
+
+// startProbeLocked registers and starts a probe. The caller holds m.mu and
+// has already checked that this entry has no probe in flight.
+func (m *Monitor) startProbeLocked(e Entry, recordFingerprint bool) chan struct{} {
+	id := e.ID
+	done := make(chan struct{})
+	m.inFlight[id] = done
 	go func() {
+		if recordFingerprint {
+			print := m.fingerprint(e)
+			m.mu.Lock()
+			if current, ok := m.entryLocked(id); ok && reflect.DeepEqual(current, e) {
+				m.prints[id] = print
+			}
+			m.mu.Unlock()
+		}
 		for {
 			m.checkOne(e)
 			m.mu.Lock()
+			var ok bool
 			e, ok = m.entryLocked(id)
 			if !m.again[id] || !ok || m.ctx.Err() != nil {
 				delete(m.inFlight, id)
 				delete(m.again, id)
+				close(done)
 				m.mu.Unlock()
 				wakeMonitor(m.statusChanged)
 				return
@@ -418,6 +466,7 @@ func (m *Monitor) Recheck(id string) {
 			m.mu.Unlock()
 		}
 	}()
+	return done
 }
 
 // ErrUnknown reports a harness ID that is not in the catalog.
@@ -425,20 +474,28 @@ var ErrUnknown = errors.New("harness not found")
 
 // UpdateSettings saves one harness's settings and publishes the change.
 func (m *Monitor) UpdateSettings(ctx context.Context, id string, next Settings) (Status, error) {
-	e, ok := m.entry(id)
+	m.mu.Lock()
+	e, ok := m.entryLocked(id)
 	if !ok {
+		m.mu.Unlock()
 		return Status{}, ErrUnknown
 	}
 	if next.DefaultModel != "" && len(e.Models) > 0 && !contains(e.Models, next.DefaultModel) {
+		m.mu.Unlock()
 		return Status{}, fmt.Errorf("%s does not offer the model %q", e.Name, next.DefaultModel)
 	}
 	if len(next.DefaultModel) > 100 || strings.ContainsAny(next.DefaultModel, "\r\n\x00") {
+		m.mu.Unlock()
 		return Status{}, errors.New("invalid model name")
 	}
-	if _, err := m.List(ctx); err != nil {
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
 		return Status{}, err
 	}
-	m.mu.Lock()
+	if err := m.ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return Status{}, err
+	}
 	current := *m.settings.Load()
 	saved := make(map[string]Settings, len(current)+1)
 	maps.Copy(saved, current)
@@ -452,11 +509,52 @@ func (m *Monitor) UpdateSettings(ctx context.Context, id string, next Settings) 
 		return Status{}, err
 	}
 	m.settings.Store(&saved)
-	status := m.statuses[id]
+	status, known := m.statuses[id]
+	if known {
+		status.Settings = next
+		m.publishLocked(status)
+		m.mu.Unlock()
+		return status, nil
+	}
 	m.mu.Unlock()
-	status.Settings = next
-	m.publish(status)
-	return status, nil
+
+	return m.waitStatus(ctx, id)
+}
+
+// waitStatus takes a current status or starts or joins a probe for this entry
+// only. Canceling the wait does not undo the saved settings or a shared probe.
+func (m *Monitor) waitStatus(ctx context.Context, id string) (Status, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return Status{}, err
+		}
+		m.mu.Lock()
+		if err := m.ctx.Err(); err != nil {
+			m.mu.Unlock()
+			return Status{}, err
+		}
+		e, ok := m.entryLocked(id)
+		if !ok {
+			m.mu.Unlock()
+			return Status{}, ErrUnknown
+		}
+		if status, known := m.statuses[id]; known {
+			m.mu.Unlock()
+			return status, nil
+		}
+		done := m.inFlight[id]
+		if done == nil {
+			done = m.startProbeLocked(e, true)
+		}
+		m.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return Status{}, ctx.Err()
+		case <-m.ctx.Done():
+			return Status{}, m.ctx.Err()
+		}
+	}
 }
 
 func contains(items []string, item string) bool {
@@ -599,7 +697,7 @@ func (m *Monitor) scheduleChanges() time.Time {
 	var due []string
 	m.mu.Lock()
 	for _, e := range m.allLocked() {
-		if m.inFlight[e.ID] {
+		if m.inFlight[e.ID] != nil {
 			continue
 		}
 		s := m.statuses[e.ID]

@@ -92,6 +92,160 @@ func writeFixtureCredential(t *testing.T, path string) {
 	}
 }
 
+func TestMonitorColdSettingsProbesOnlyRequestedHarness(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	f.install(t, "gemini")
+	f.outputs["claude --version"] = "2.1.332"
+	f.outputs["claude auth status --json"] = `{"loggedIn":true}`
+	originalRun := f.env.Run
+	unrelated := make(chan struct{}, 1)
+	f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+		if filepath.Base(argv[0]) == "gemini" {
+			wakeMonitor(unrelated)
+			<-ctx.Done()
+			return nil, -1, ctx.Err()
+		}
+		return originalRun(ctx, dir, env, argv...)
+	}
+	m, _ := eventMonitor(t, f.env, entry(t, "claude"), entry(t, "gemini"))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	want := Settings{Enabled: false, DefaultModel: "sonnet"}
+	got, err := m.UpdateSettings(ctx, "claude", want)
+	if err != nil || got.ID != "claude" || !got.Installed || got.Version != "2.1.332" ||
+		got.Auth.State != SignedIn || got.Settings != want || m.LaunchSettings("claude") != want {
+		t.Fatalf("cold settings returned %+v, %v", got, err)
+	}
+	select {
+	case <-unrelated:
+		t.Fatal("a cold settings request started an unrelated harness probe")
+	default:
+	}
+}
+
+func TestMonitorSettingsWaitOnlyForTargetDuringInitialList(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	f.install(t, "gemini")
+	f.outputs["claude --version"] = "2.1.332"
+	f.outputs["claude auth status --json"] = `{"loggedIn":true}`
+	claudeStarted, geminiStarted := make(chan struct{}, 1), make(chan struct{}, 1)
+	releaseClaude, releaseGemini := make(chan struct{}), make(chan struct{})
+	var claudeChecks atomic.Int32
+	originalRun := f.env.Run
+	f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+		var gate <-chan struct{}
+		switch {
+		case filepath.Base(argv[0]) == "gemini":
+			wakeMonitor(geminiStarted)
+			gate = releaseGemini
+		case filepath.Base(argv[0]) == "claude" && len(argv) > 1 && argv[1] == "--version":
+			claudeChecks.Add(1)
+			wakeMonitor(claudeStarted)
+			gate = releaseClaude
+		}
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return nil, -1, ctx.Err()
+			}
+		}
+		return originalRun(ctx, dir, env, argv...)
+	}
+	m, _ := eventMonitor(t, f.env, entry(t, "claude"), entry(t, "gemini"))
+	m.Start()
+	receiveMonitorValue(t, claudeStarted)
+	receiveMonitorValue(t, geminiStarted)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	type outcome struct {
+		status Status
+		err    error
+	}
+	update := func(settings Settings) <-chan outcome {
+		response := make(chan outcome, 1)
+		go func() {
+			status, err := m.UpdateSettings(ctx, "claude", settings)
+			response <- outcome{status, err}
+		}()
+		// The launch gate changes before the target probe can return its status.
+		for m.LaunchSettings("claude") != settings {
+			select {
+			case <-ctx.Done():
+				t.Fatal("saving settings waited for the running probe")
+			case <-time.After(time.Millisecond):
+			}
+		}
+		return response
+	}
+	firstResponse := update(Settings{Enabled: true, DefaultModel: "sonnet"})
+	want := Settings{Enabled: false, DefaultModel: "haiku"}
+	secondResponse := update(want)
+	close(releaseClaude)
+	for _, response := range []<-chan outcome{firstResponse, secondResponse} {
+		got := receiveMonitorValue(t, response)
+		if got.err != nil || got.status.Settings != want || got.status.Auth.State != SignedIn {
+			t.Fatalf("settings waited for the unrelated probe or returned a stale or incomplete status: %+v", got)
+		}
+	}
+	select {
+	case <-m.ready:
+		t.Fatal("the initial catalog was marked ready before the unrelated probe finished")
+	default:
+	}
+	close(releaseGemini)
+	first, _ := monitorSubscription(t, m)
+	if len(first) != 2 || first[0].Settings != want || claudeChecks.Load() != 1 {
+		t.Fatalf("initial snapshot lost settings or duplicated the probe: %+v, checks=%d", first, claudeChecks.Load())
+	}
+}
+
+func TestMonitorColdSettingsCancelBeforeAndAfterSave(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	started := make(chan struct{}, 1)
+	originalRun := f.env.Run
+	f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+		if filepath.Base(argv[0]) == "claude" {
+			wakeMonitor(started)
+			<-ctx.Done()
+			return nil, -1, ctx.Err()
+		}
+		return originalRun(ctx, dir, env, argv...)
+	}
+	m, _ := eventMonitor(t, f.env, entry(t, "claude"))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	want := Settings{Enabled: false, DefaultModel: "sonnet"}
+	if _, err := m.UpdateSettings(ctx, "claude", want); !errors.Is(err, context.Canceled) || !m.LaunchSettings("claude").Enabled {
+		t.Fatalf("canceled request saved settings: %+v, %v", m.LaunchSettings("claude"), err)
+	}
+
+	ctx, cancel = context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.UpdateSettings(ctx, "claude", want)
+		done <- err
+	}()
+	receiveMonitorValue(t, started)
+	cancel()
+	if err := receiveMonitorValue(t, done); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiting on the probe ignored cancellation: %v", err)
+	}
+	reopened, err := newMonitor(filepath.Dir(m.settingsPath), f.env, []Entry{entry(t, "claude")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if got := reopened.LaunchSettings("claude"); got != want {
+		t.Fatalf("request cancellation undid the durable settings: %+v", got)
+	}
+}
+
 func TestMonitorStatusEventsReprobeOnlyDirtyHarness(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "qwen")
