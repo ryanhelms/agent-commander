@@ -10,9 +10,31 @@ Track the live result in [#428](https://github.com/ryanhelms/agent-commander/iss
 
 The recorded pre-renewal baseline for this pilot is December 2, 2026 at 04:50:21 UTC for nicc and 06:53 UTC for Ryan. Presence on the relay only establishes that the helper is online. The isolated two-edge restart test covers recovery of an expired checkpoint. [Pairing tests](../../../multiplayer/internal/device/chat_pairing_test.go)
 
+## Confirm both helpers are ready
+
+After observing renewal, check the source revision or source-tree ID in each running bundle. Use the helper from that bundle when checking the relay. Connect each sending chat to its saved pairing with `ac_chat_connect_managed` and its own relay handle.
+
+Confirm the paired inbox advertises named topics and paging from both sides. On each Mac, set `network_helper` to the running bundle’s `Contents/MacOS/commander-network` and use the other person’s handle for `peer`. This reads the selected relay and prints only the readiness fields.
+
+```sh
+printf '%s\n' '{}' | "$network_helper" tray status | jq --arg peer "$peer" '
+  .data as $status | {
+    local_online: $status.online,
+    peer_online: any($status.friends[]?; .handle == $peer and .online),
+    named_topics: any($status.shared[]?;
+      .owner == $peer and any(.actions[]?; . == "chat.message") and
+      any(.capabilities.tools[]?; . == "ac-chat.topics")),
+    paging: any($status.shared[]?;
+      .owner == $peer and any(.actions[]?; . == "chat.message") and
+      any(.capabilities.tools[]?; . == "ac-chat.paged-messages"))
+  }'
+```
+
+Start the named exchange when all four fields are true on both Macs. Keep the stage pending if a peer is online and its mailbox is still advertising an older capability. Record the readiness fields and observation time in the PR checklist.
+
 ## Exchange a fresh question
 
-- [ ] From Ryan’s current Codex chat, send nicc a new, short question with a unique topic and an answer that can be checked. Nick confirms that his dedicated receiving chat is closed and that his owner-approved managed receiver is armed.
+- [ ] From Ryan’s current Codex chat, send nicc a new, short question with a unique topic and an answer that can be checked. Nick confirms that his dedicated receiving chat is closed and that his owner-approved managed receiver is armed. Use a fresh question in the form “Send nicc ‘What is 37 plus 58?’ in the ‘AC Chat pilot <UTC timestamp>’ topic.” The expected answer is 95.
 - [ ] Capture the send ID. Use `ac_chat_message_status` to verify the signed remote Inbox receipt, then use `ac_chat_wait` with the send ID as `replyTo`. Record the elapsed time, original message ID and correlated answer ID. A delivery-only status remains visible while waiting for an answer.
 - [ ] Verify that the question and answer appear in the same Inbox topic and that searching for an answer phrase finds the exchange.
 - [ ] Repeat with a fresh short question in the other provider direction, recording the sender client and the managed receiving provider. Keep both tests within the existing payload ceiling.
