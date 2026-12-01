@@ -8,7 +8,9 @@ import (
 
 	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
+	"agentcommander/internal/events"
 	"agentcommander/internal/linear"
+	"agentcommander/internal/notices"
 	"agentcommander/internal/pluginstate"
 	"agentcommander/internal/toolregistry"
 )
@@ -57,7 +59,8 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	bus := s.eventBus()
 	s.mu.Unlock()
 	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools, bus)
-	(&noticeRoutes{stateDir: stateDir, bus: bus}).register(mux)
+	noticeSources := notices.Reader{catalogNoticeSource(), notices.PluginSource()}
+	(&noticeRoutes{stateDir: stateDir, bus: bus, sources: noticeSources}).register(mux)
 	s.registerSystemPluginRoutes(mux, stateDir, launcher, pluginRoutes.contributions)
 	pluginRoutes.register(mux)
 	s.registerHookRoutes(mux)
@@ -71,6 +74,10 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 		go s.watchTools(source.Plugins.Done())
 	}
 	return mux, nil
+}
+
+func newPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *events.Bus) *pluginRoutes {
+	return bindPluginRoutes(stateDir, binding, sync, bus, harnessContributionProblems)
 }
 
 // registerBuiltInState runs before state.json is read.

@@ -205,12 +205,13 @@ import Testing
 /// The review fixture, as a process: the request carries its time and leaves once declined.
 @MainActor @Suite struct MultiplayerActionFixtureTests {
     @Test func theFixtureDatesItsFriendRequestAndDropsItWhenDeclined() async throws {
-        let model = try await MultiplayerRemoteTests.fixtureModel("decline")
+        let now = MultiplayerFixtureClock.start
+        let model = try await MultiplayerRemoteTests.fixtureModel("decline", now: now)
         let home = MultiplayerRemoteTests.home
         let request = try #require(model.friendGroups.first { $0.id == home }?.incoming.first)
         #expect(request.handle == "fixture-priya" && request.id == "fixture-priya")
         let requestedAt = try #require(request.requestedAt)
-        #expect(abs(Date().timeIntervalSince(requestedAt) - 720) < 120)
+        #expect(requestedAt == now.addingTimeInterval(-720))
         #expect(model.server(home)?.incoming == 1)
 
         let result = await model.declineFriend(request, on: home)
