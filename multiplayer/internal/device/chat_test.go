@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +81,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		Messages []struct {
 			ID, From, Text, MessageID, ReplyTo string
 			Attachment                         *actions.ChatAttachment
+			DeliveryOnly                       bool
 		}
 	}
 	var received inbox
@@ -156,7 +158,23 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if !messageMode.AnswerMessages {
 		t.Fatal("message opt-in was not reported")
 	}
-	var question struct{ MessageID string }
+	var status, question struct{ MessageID string }
+	must(ryan, "send", ryanBinding.Token, chatInput{To: nick.handle, Text: "Pilot status update", ID: "managed-status",
+		DeliveryOnly: true}, &status)
+	var statusInbox inbox
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		must(nick, "inbox-managed", "", chatInput{As: nick.handle}, &statusInbox)
+		if notes := statusInbox.Messages; len(notes) > 0 && notes[len(notes)-1].MessageID == status.MessageID {
+			if !notes[len(notes)-1].DeliveryOnly {
+				t.Fatal("delivery-only intent was lost")
+			}
+			break
+		}
+		if time.Now().After(deadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("delivery-only status was not visible in the inbox")
+		}
+	}
 	must(ryan, "send", ryanBinding.Token, chatInput{To: nick.handle, Text: "What is six times seven?", ID: "managed-question"}, &question)
 	var answer inbox
 	must(ryan, "wait", ryanBinding.Token, chatInput{WaitSeconds: 10, ReplyTo: question.MessageID}, &answer)
@@ -228,6 +246,18 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if len(fileReply.Messages) != 1 || fileReply.Messages[0].Attachment == nil ||
 		fileReply.Messages[0].Attachment.Name != "answer.txt" || fileReply.Messages[0].ReplyTo != transfer.MessageID {
 		t.Fatalf("file reply did not retain correlation: %+v", fileReply)
+	}
+	nickSession, err := nick.agent.getSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nick.must(t, ctx, "/tray/grant", input{
+		Handle: ryan.handle, Resource: "chat-" + key(nickSession.User+"\x00"+nickSession.Device),
+		Capability: actions.ChatAction, MaxUses: 1, Approval: "auto",
+	}, nil)
+	errText := call(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "after allowance", ID: "exhausted-chat"}, nil)
+	if !strings.Contains(errText, "chat.message grant is exhausted") {
+		t.Fatalf("expected a specific exhausted grant error, got %q", errText)
 	}
 	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
 }

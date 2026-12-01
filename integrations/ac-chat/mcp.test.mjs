@@ -66,6 +66,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
       assert.equal(req.headers.authorization, 'Bearer private-ryan');
       assert.equal(input.to, 'nicc');
       assert.equal(input.text, 'ping');
+      assert.equal(input.deliveryOnly, true);
       data = { messageId: 'request' };
     } else if (req.url === '/chat/reply') {
       assert.equal(req.headers.authorization, 'Bearer private-nicc');
@@ -109,15 +110,15 @@ test('existing chats bind locally, get a channel notification and correlate a re
     assert.doesNotMatch(JSON.stringify(result), /private-/);
     if (who === receiver) assert.match(JSON.parse(result.content[0].text).idleDelivery, /startup notice/);
   }
-  const send = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'ping' } });
+  const send = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'ping', deliveryOnly: true } });
   assert.equal(JSON.parse(send.content[0].text).messageId, 'request');
   assert.ok(pendingPing, 'channel started waiting immediately after bind');
   pendingPing.end(JSON.stringify({ ok: true, data: {
-    messages: [{ id: 'inbox-note', from: 'ryan', text: 'ping', messageId: 'request' }],
+    messages: [{ id: 'inbox-note', from: 'ryan', text: 'ping', messageId: 'request', deliveryOnly: true }],
   } }));
   const event = await receiver.receive();
   assert.equal(event.method, 'notifications/claude/channel');
-  assert.deepEqual(event.params, { content: 'ping', meta: { message_id: 'inbox-note', from: 'ryan' } });
+  assert.deepEqual(event.params, { content: 'ping', meta: { message_id: 'inbox-note', from: 'ryan', delivery_only: 'true' } });
   const reply = await receiver.call('tools/call', { name: 'ac_chat_reply', arguments: { messageId: 'inbox-note', text: 'pong' } });
   assert.equal(JSON.parse(reply.content[0].text).messageId, 'response');
   const result = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { replyTo: 'request' } });

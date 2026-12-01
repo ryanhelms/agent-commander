@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -28,6 +29,7 @@ type chatInput struct {
 	File           *actions.ChatFilePart `json:"file,omitempty"`
 	Offset         int64                 `json:"offset,omitempty"`
 	AnswerMessages bool                  `json:"answerMessages,omitempty"`
+	DeliveryOnly   bool                  `json:"deliveryOnly,omitempty"`
 	AllowFrom      string                `json:"allowFrom,omitempty"`
 	To             string                `json:"to,omitempty"`
 	Text           string                `json:"text,omitempty"`
@@ -145,7 +147,7 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 		// A reply belongs to the retained inbox item, even after a rebind.
 		messageID = key(binding.resource + "\x00" + in.ID)
 	}
-	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo}
+	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo, DeliveryOnly: in.DeliveryOnly}
 	if !payload.Valid() {
 		return nil, actions.ErrInvalid
 	}
@@ -172,13 +174,41 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 		destination = r.ID
 	}
 	if destination == "" {
-		return nil, errors.New("peer has not bound AC Chat and granted this handle access")
+		return nil, a.chatGrantError(ctx, s, binding, action)
 	}
 	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{{destination, action, raw}}})
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"messageId": messageID, "submission": result}, nil
+}
+
+// The resource catalog omits actions with no available uses. Only consult the
+// sender's own grant view on this failure path, where it can distinguish a
+// known exhausted or expired grant from a peer that has not granted access.
+func (a *Agent) chatGrantError(ctx context.Context, s identity.Session, binding chatBinding, action string) error {
+	var grants struct{ Grants []control.Grant }
+	if err := a.remote(ctx, s, "GET", "/v1/grants", nil, &grants); err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, grant := range grants.Grants {
+		if grant.Owner != binding.peer || grant.Grantee != s.User || !strings.HasPrefix(grant.Resource, "chat-") {
+			continue
+		}
+		for _, limit := range grant.Limits {
+			if limit.Action != action {
+				continue
+			}
+			if !limit.ExpiresAt.After(now) {
+				return fmt.Errorf("%s's AC Chat %s grant expired. Ask the peer to renew it", binding.peerHandle, action)
+			}
+			if limit.Used >= limit.MaxUses {
+				return fmt.Errorf("%s's AC Chat %s grant is exhausted. Ask the peer to renew it", binding.peerHandle, action)
+			}
+		}
+	}
+	return errors.New("peer has not bound AC Chat and granted this handle access")
 }
 
 func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding chatBinding, id string) (string, error) {

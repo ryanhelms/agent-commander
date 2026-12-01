@@ -11,9 +11,10 @@ import (
 const ChatAction = "chat.message"
 
 type ChatPayload struct {
-	Text      string `json:"text"`
-	MessageID string `json:"messageId"`
-	ReplyTo   string `json:"replyTo,omitempty"`
+	Text         string `json:"text"`
+	MessageID    string `json:"messageId"`
+	ReplyTo      string `json:"replyTo,omitempty"`
+	DeliveryOnly bool   `json:"deliveryOnly,omitempty"`
 }
 
 func (p ChatPayload) Valid() bool {
@@ -33,17 +34,18 @@ func chatMessage(ctx context.Context, cfg Config, r Resource, req Request, id st
 	}
 	return appendMailboxNote(ctx, chatPath(cfg, r.ID), coordinatorNote{
 		ID: id, Peer: req.Peer, Resource: r.ID, Text: payload.Text,
-		MessageID: payload.MessageID, ReplyTo: payload.ReplyTo,
+		MessageID: payload.MessageID, ReplyTo: payload.ReplyTo, DeliveryOnly: payload.DeliveryOnly,
 	}, recoverOnly, nil)
 }
 
 type ChatNote struct {
-	ReceivedAt time.Time       `json:"receivedAt"`
-	ID         string          `json:"id"`
-	Text       string          `json:"text"`
-	MessageID  string          `json:"messageId"`
-	ReplyTo    string          `json:"replyTo,omitempty"`
-	Attachment *ChatAttachment `json:"attachment,omitempty"`
+	ReceivedAt   time.Time       `json:"receivedAt"`
+	ID           string          `json:"id"`
+	Text         string          `json:"text"`
+	MessageID    string          `json:"messageId"`
+	ReplyTo      string          `json:"replyTo,omitempty"`
+	Attachment   *ChatAttachment `json:"attachment,omitempty"`
+	DeliveryOnly bool            `json:"deliveryOnly,omitempty"`
 }
 
 type ChatResult struct {
@@ -81,7 +83,7 @@ func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 			if replyTo != "" && note.ReplyTo != replyTo {
 				continue
 			}
-			result.Messages = append(result.Messages, ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID, ReplyTo: note.ReplyTo, ReceivedAt: note.ReceivedAt, Attachment: note.Attachment})
+			result.Messages = append(result.Messages, ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID, ReplyTo: note.ReplyTo, ReceivedAt: note.ReceivedAt, Attachment: note.Attachment, DeliveryOnly: note.DeliveryOnly})
 		}
 		if waitSeconds == 0 || len(result.Messages) > 0 {
 			release()

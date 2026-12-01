@@ -16,14 +16,15 @@ import (
 // Inbox messages are data read by an already authenticated local coordinator.
 // Posting one never writes a terminal, starts a process or acquires input control.
 type coordinatorNote struct {
-	ID         string          `json:"id"`
-	Peer       string          `json:"peer"`
-	Resource   string          `json:"resource"`
-	ReceivedAt time.Time       `json:"receivedAt"`
-	Text       string          `json:"text"`
-	MessageID  string          `json:"messageId,omitempty"`
-	ReplyTo    string          `json:"replyTo,omitempty"`
-	Attachment *ChatAttachment `json:"attachment,omitempty"`
+	ID           string          `json:"id"`
+	Peer         string          `json:"peer"`
+	Resource     string          `json:"resource"`
+	ReceivedAt   time.Time       `json:"receivedAt"`
+	Text         string          `json:"text"`
+	MessageID    string          `json:"messageId,omitempty"`
+	ReplyTo      string          `json:"replyTo,omitempty"`
+	Attachment   *ChatAttachment `json:"attachment,omitempty"`
+	DeliveryOnly bool            `json:"deliveryOnly,omitempty"`
 }
 
 type coordinatorMailbox struct {

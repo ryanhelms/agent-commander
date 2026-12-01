@@ -138,7 +138,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 		return
 	}
 	for _, note := range inbox.Messages {
-		if receiver.TurnsSettled < managedChatTurnLimit && note.Attachment == nil &&
+		if receiver.TurnsSettled < managedChatTurnLimit && note.Attachment == nil && !note.DeliveryOnly &&
 			(receiver.AnswerMessages || note.Text == "ping") && note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
 			if !a.processManagedChatNote(ctx, s, receiver, note) {
 				return

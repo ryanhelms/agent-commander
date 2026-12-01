@@ -38,6 +38,8 @@ A successful test shows the independently generated `pong` in the same Codex con
 
 Only one live binding per signed-in relay profile on a Mac is supported in this pilot. A deliberate rebind replaces the previous one. The pilot grant expires in 24 hours or after 100 deliveries. A new MCP subprocess requires setup again. The mailbox retains the latest 32 messages. A newly bound session receives channel events that arrive after setup. It can read and reply to retained notes from its bound peer using the inbox tools.
 
+Use `ac_chat_send` with `deliveryOnly: true` for a status update that should appear in the inbox without starting a managed turn. The binding and inbox handling are otherwise the same. Both endpoint helpers need a build that recognizes this field for inline updates. If the sender reports an exhausted or expired `chat.message` grant, the owner needs to renew it. A short status update can travel as a text attachment while the separate file grant is still active.
+
 ## Large messages
 
 Use `ac_chat_send_file` for text or binary content that should travel as a file. The bridge also sends inline text that exceeds the 4 KiB note limit as an attachment. Each part uses the existing encrypted relay, and the recipient sees one inbox item only after all parts arrive and the complete SHA-256 verifies. The inbox names the attachment and reports its size and hash. Use `ac_chat_read_file` to page through text, read binary pages, or save the original bytes to an explicitly chosen local path. For long uploads, set `partLimit` and continue from the returned `nextPart` with the same ID, name, and SHA-256.
