@@ -40,7 +40,7 @@ Only one live binding per signed-in relay profile on a Mac is supported in this 
 
 ## Large messages
 
-Use `ac_chat_send_file` for text or binary content that should travel as a file. The bridge also sends inline text that exceeds the 4 KiB note limit as an attachment. Each part uses the existing encrypted relay, and the recipient sees one inbox item only after all parts arrive and the complete SHA-256 verifies. The inbox names the attachment and reports its size and hash. Use `ac_chat_read_file` to page through text or save the original bytes to an explicitly chosen local path.
+Use `ac_chat_send_file` for text or binary content that should travel as a file. The bridge also sends inline text that exceeds the 4 KiB note limit as an attachment. Each part uses the existing encrypted relay, and the recipient sees one inbox item only after all parts arrive and the complete SHA-256 verifies. The inbox names the attachment and reports its size and hash. Use `ac_chat_read_file` to page through text, read binary pages, or save the original bytes to an explicitly chosen local path. For long uploads, set `partLimit` and continue from the returned `nextPart` with the same ID, name, and SHA-256.
 
 File transfers are independent of a provider’s context window. The sender and receiver do not have to load a whole file into model context. Transfers are subject to the peer’s file grant, disk space, and the retained inbox window. Automatic text-only turns handle inline messages. An attached message is presented as an attachment for the recipient to read or save. Channels can show the attachment preview and its inbox ID.
 

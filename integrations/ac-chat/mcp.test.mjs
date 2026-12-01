@@ -237,10 +237,18 @@ test('large files and oversized text travel as assembled attachments', { timeout
   const source = join(dir, 'blob.bin');
   await writeFile(source, original);
   const digest = createHash('sha256').update(original).digest('hex');
+  const initial = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: { to: 'nicc', path: source, partLimit: 2 },
+  })).content[0].text);
+  assert.equal(initial.nextPart, 2);
+  assert.equal(initial.complete, false);
+  assert.equal(inbox.length, 0);
   const sent = JSON.parse((await sender.call('tools/call', {
-    name: 'ac_chat_send_file', arguments: { to: 'nicc', path: source },
+    name: 'ac_chat_send_file',
+    arguments: { to: 'nicc', path: source, id: initial.id, sha256: digest, fromPart: initial.nextPart },
   })).content[0].text);
   assert.equal(sent.parts, 4);
+  assert.equal(sent.complete, true);
   assert.deepEqual(sent.attachment, { name: 'blob.bin', size: original.length, sha256: digest });
 
   const event = await receiver.receive();
@@ -249,6 +257,12 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(event.params.meta.attachment_name, 'blob.bin');
   assert.equal(event.params.meta.attachment_size, String(original.length));
   const itemId = event.params.meta.message_id;
+
+  const firstPage = JSON.parse((await receiver.call('tools/call', {
+    name: 'ac_chat_read_file', arguments: { messageId: itemId, binary: true },
+  })).content[0].text);
+  assert.equal(firstPage.nextOffset, 32768);
+  assert.ok(Buffer.from(firstPage.data, 'base64').equals(original.subarray(0, 32768)));
 
   const target = join(dir, 'received.bin');
   const saved = JSON.parse((await receiver.call('tools/call', {

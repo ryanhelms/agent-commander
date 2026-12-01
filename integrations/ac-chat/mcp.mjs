@@ -41,11 +41,12 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Reuse the same id when retrying this exact note.', {
     to: string, text: string, id: string,
   }, ['to', 'text']),
-  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. Reuse the same id when retrying this exact file.', {
-    to: string, path: string, name: string, id: string,
+  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256.', {
+    to: string, path: string, name: string, id: string, sha256: string, fromPart: offset,
+    partLimit: { type: 'integer', minimum: 1, maximum: 1024 },
   }, ['to', 'path']),
-  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and checked against sha256 when given. Without path, returns up to maxBytes of text starting at offset.', {
-    messageId: string, path: string, sha256: string, offset, maxBytes: { type: 'integer', minimum: 1, maximum: 1024 * 1024 },
+  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and checked against sha256 when given. Without path, returns paged text starting at offset. Set binary to get one base64 page.', {
+    messageId: string, path: string, sha256: string, offset, binary: { type: 'boolean' }, maxBytes: { type: 'integer', minimum: 4, maximum: 1024 * 1024 },
   }, ['messageId']),
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use replyTo for a specific sent message, or after to read beyond the last inbox item ID. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
@@ -163,20 +164,28 @@ async function fileDigest(path) {
 
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
 // replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
-async function sendParts(to, id, file, readPart, replyTo) {
+async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimit = Infinity) {
   const count = Math.max(1, Math.ceil(file.size / partBytes));
+  if (fromPart >= count) throw new Error('AC Chat start part is beyond the file.');
+  const nextPart = Math.min(count, fromPart + partLimit);
+  const current = binding;
   let result;
-  for (let index = 0; index < count; index++) {
+  for (let index = fromPart; index < nextPart; index++) {
+    if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
     const data = (await readPart(index)).toString('base64');
-    result = await daemon('file-part', { to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } }, binding.token);
+    result = await daemon('file-part', { to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } }, current.token);
   }
-  return { ...result, parts: count, attachment: file };
+  return { ...result, id, parts: count, nextPart, complete: nextPart === count, attachment: file };
 }
 
 async function sendFile(args) {
   const info = await stat(args.path);
   if (!info.isFile()) throw new Error('ac_chat_send_file needs a regular file.');
-  const { size, sha256 } = await fileDigest(args.path);
+  if (args.sha256 && !/^[a-f0-9]{64}$/.test(args.sha256)) throw new Error('Expected a lowercase SHA-256 digest.');
+  if ((args.fromPart ?? 0) > 0 && (!args.id || !args.sha256)) {
+    throw new Error('Resume with the id and SHA-256 returned by the previous upload.');
+  }
+  const { size, sha256 } = args.sha256 ? { size: info.size, sha256: args.sha256 } : await fileDigest(args.path);
   const name = args.name ?? basename(args.path);
   const handle = await open(args.path, 'r');
   try {
@@ -184,7 +193,7 @@ async function sendFile(args) {
     return await sendParts(args.to, args.id ?? 'file-' + sha256.slice(0, 56), { name, size, sha256 }, async index => {
       const { bytesRead } = await handle.read(buffer, 0, partBytes, index * partBytes);
       return buffer.subarray(0, bytesRead);
-    });
+    }, undefined, args.fromPart, args.partLimit);
   } finally {
     await handle.close();
   }
@@ -274,7 +283,7 @@ function argumentsFor(name, args) {
     const valid = field && (
       (field.type === 'string' && typeof value === 'string' && value.length > 0) ||
       (field.type === 'boolean' && typeof value === 'boolean') ||
-      (field.type === 'integer' && Number.isInteger(value) && value >= field.minimum && value <= field.maximum)
+      (field.type === 'integer' && Number.isSafeInteger(value) && value >= field.minimum && value <= field.maximum)
     );
     if (!valid) throw new Error('Invalid tool argument ' + key + '.');
   }
@@ -318,7 +327,14 @@ async function call(name, input) {
     return result;
   }
   if (name === 'ac_chat_send_file') return sendFile(args);
-  if (name === 'ac_chat_read_file') return args.path ? readFileTo(args) : readFileText(args);
+  if (name === 'ac_chat_read_file') {
+    if (args.path) return readFileTo(args);
+    if (args.binary) {
+      const { bytes, ...page } = await readPage(args.messageId, args.offset ?? 0);
+      return page;
+    }
+    return readFileText(args);
+  }
   if (name === 'ac_chat_send') {
     if (encodedLength(args.text) > inlineLimit) return sendLargeText(args.to, args.text, args.id);
     return daemon('send', { ...args, id: args.id ?? randomUUID() }, binding.token);
