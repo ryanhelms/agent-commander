@@ -59,6 +59,14 @@ func (a *Agent) saveChatPairing(s identity.Session, receiver *managedChat, windo
 		return errors.New("local identity changed")
 	}
 	next := a.policy
+	resource := slices.IndexFunc(next.Resources, func(r actions.Resource) bool { return r.ID == receiver.Resource })
+	if resource < 0 {
+		next.Resources = append(slices.Clone(next.Resources), actions.Resource{
+			ID: receiver.Resource, Target: receiver.Resource, Kind: "agent", Chat: true, Name: receiver.Handle + " AC Chat",
+		})
+	} else if r := next.Resources[resource]; !r.Chat || r.Kind != "agent" || r.Target != r.ID || r.Workspace != "" || r.Coordinator {
+		return errors.New("the local AC Chat inbox maps to a different resource")
+	}
 	next.ManagedChat = receiver
 	next.Grants = slices.DeleteFunc(slices.Clone(next.Grants), func(g actions.Grant) bool {
 		return g.Resource == receiver.Resource && g.Peer == receiver.Peer && g.Group == "" &&
@@ -74,7 +82,7 @@ func (a *Agent) saveChatPairing(s identity.Session, receiver *managedChat, windo
 			ExpiresAt: window.ExpiresAt, MaxUses: limit.uses,
 		}))
 	}
-	if err := save(a.policyPath(s.User), next); err != nil {
+	if err := a.saveManagedChatPolicy(s, next); err != nil {
 		return err
 	}
 	a.policy = next
@@ -98,7 +106,7 @@ func (a *Agent) clearChatPairing(s identity.Session, receiver managedChat, revok
 		return revoked && g.Resource == receiver.Resource && g.Peer == receiver.Peer && g.Group == "" &&
 			g.UsageID == chatPairingUsageID(receiver, g.Action)
 	})
-	if err := save(a.policyPath(s.User), next); err != nil {
+	if err := a.saveManagedChatPolicy(s, next); err != nil {
 		return err
 	}
 	a.policy = next

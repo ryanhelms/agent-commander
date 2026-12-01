@@ -294,6 +294,22 @@ func (a *Agent) loadPolicy(user string) error {
 			return e
 		}
 	}
+	if receiver := p.ManagedChat; receiver != nil && receiver.PairingID != "" &&
+		a.creds.Session.User == user && a.creds.Session.Device == receiver.Device {
+		path := a.chatCheckpointPath(a.creds.Session)
+		if b, err := os.ReadFile(path); errors.Is(err, os.ErrNotExist) {
+			if err := save(path, receiver); err != nil {
+				a.logger().Warn("chat_receiver_checkpoint_unavailable", "error", errText(err))
+			}
+		} else if err == nil && strings.TrimSpace(string(b)) == "null" {
+			// A stop committed to the checkpoint before the old policy was replaced.
+			p.ManagedChat = nil
+			p.Grants = slices.DeleteFunc(p.Grants, func(g actions.Grant) bool {
+				return g.Resource == receiver.Resource && g.Peer == receiver.Peer && g.Group == "" &&
+					g.UsageID == chatPairingUsageID(*receiver, g.Action)
+			})
+		}
+	}
 	if p.Pins == nil {
 		p.Pins = map[string]devicekeys.Public{}
 	}

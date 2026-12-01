@@ -402,7 +402,29 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	nick.agent.Close()
 	nick.agent.mu.Lock()
 	paired := *nick.agent.policy.ManagedChat
+	legacyPolicy := localPolicy{Pins: nick.agent.policy.Pins}
 	nick.agent.mu.Unlock()
+	// Simulate the older helper overwriting policy well before expiry. The
+	// authenticated relay must confirm the original window before delivery.
+	if err := save(nick.agent.policyPath(nickSession.User), legacyPolicy); err != nil {
+		t.Fatal(err)
+	}
+	nick.agent, err = New(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nick.agent.Close)
+	nick.api = nick.agent.Handler()
+	nick.waitOnline(t, ctx)
+	nick.agent.mu.Lock()
+	current, resourceCount, grantCount := nick.agent.policy.ManagedChat, len(nick.agent.policy.Resources), len(nick.agent.policy.Grants)
+	nick.agent.mu.Unlock()
+	if current == nil || current.PairingID != paired.PairingID || current.Anchor != paired.Anchor ||
+		current.After != paired.After || current.TurnsSettled != paired.TurnsSettled ||
+		!current.ExpiresAt.Equal(paired.ExpiresAt) || !current.WindowStartsAt.Equal(paired.WindowStartsAt) || resourceCount != 1 || grantCount != 2 {
+		t.Fatalf("existing receiver or its window was not restored: %+v, resources %d, grants %d", current, resourceCount, grantCount)
+	}
+	nick.agent.Close()
 	expired := time.Now().UTC().Add(-time.Minute)
 	db, err := pgxpool.New(ctx, pilot.DatabaseURL)
 	if err != nil {
@@ -424,6 +446,11 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if err := nick.agent.setManagedChat(nickSession, &paired); err != nil {
 		t.Fatal(err)
 	}
+	// A pre-pilot helper rewrites the general policy without the AC Chat
+	// receiver, mailbox resource, or grants. Only the checkpoint survives.
+	if err := save(nick.agent.policyPath(nickSession.User), legacyPolicy); err != nil {
+		t.Fatal(err)
+	}
 	nick.agent, err = New(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -436,7 +463,8 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		current := nick.agent.policy.ManagedChat
 		nick.agent.mu.Unlock()
 		if current != nil && current.ExpiresAt.After(expired.Add(time.Hour)) {
-			if current.PairingID != paired.PairingID || current.TurnsSettled != 0 {
+			if current.PairingID != paired.PairingID || current.Anchor != paired.Anchor ||
+				current.After != paired.After || current.TurnsSettled != 0 {
 				t.Fatalf("unexpected renewed pairing: %+v", current)
 			}
 			break
@@ -461,6 +489,16 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	var refused statusError
 	if err := nick.agent.changeChatPairing(ctx, nickSession, paired, http.MethodPost, nil); !errors.As(err, &refused) || refused.code != http.StatusNotFound {
 		t.Fatalf("renewal after explicit stop did not fail closed: %v", err)
+	}
+	// A stale local checkpoint is insufficient to revive a revoked relay grant.
+	if err := save(nick.agent.chatCheckpointPath(nickSession), &paired); err != nil {
+		t.Fatal(err)
+	}
+	if err := nick.agent.recoverManagedChatPolicy(ctx, nickSession); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := nick.agent.readChatCheckpoint(nickSession); err != nil || current != nil {
+		t.Fatalf("revoked managed receiver survived recovery: %+v, %v", current, err)
 	}
 	errText = call(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "after stop", ID: "stopped-chat"}, nil)
 	if !strings.Contains(errText, "has not granted you") {

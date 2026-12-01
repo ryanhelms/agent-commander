@@ -43,7 +43,7 @@ func (a *Agent) setManagedChat(s identity.Session, receiver *managedChat) error 
 	}
 	next := a.policy
 	next.ManagedChat = receiver
-	if err := save(a.policyPath(s.User), next); err != nil {
+	if err := a.saveManagedChatPolicy(s, next); err != nil {
 		return err
 	}
 	a.policy = next
@@ -98,7 +98,11 @@ func (a *Agent) unbindManagedChat(ctx context.Context, s identity.Session, handl
 	receiver := a.policy.ManagedChat
 	a.mu.Unlock()
 	if receiver == nil {
-		return nil
+		var err error
+		receiver, err = a.readChatCheckpoint(s)
+		if err != nil || receiver == nil {
+			return err
+		}
 	}
 	if receiver.Handle != handle || receiver.Device != s.Device {
 		return errors.New("use your enrolled AC Chat handle")

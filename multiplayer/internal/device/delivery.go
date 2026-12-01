@@ -444,7 +444,10 @@ func (a *Agent) receiveLoop() {
 			continue
 		}
 		var l control.Lease
-		e = a.remote(a.ctx, s, "POST", "/v1/session", nil, &l)
+		e = a.recoverManagedChatPolicy(a.ctx, s)
+		if e == nil {
+			e = a.remote(a.ctx, s, "POST", "/v1/session", nil, &l)
+		}
 		if e == nil {
 			e = a.remote(a.ctx, s, "PUT", "/v1/session", proof(l), &l)
 		}
