@@ -161,8 +161,11 @@ test('large files and oversized text travel as assembled attachments', { timeout
     if (req.url === '/chat/bind') {
       data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom };
     } else if (req.url === '/chat/file-part') {
-      assert.equal(req.headers.authorization, 'Bearer private-ryan');
-      assert.equal(input.to, 'nicc');
+      const replying = req.headers.authorization === 'Bearer private-nicc';
+      assert.equal(req.headers.authorization, replying ? 'Bearer private-nicc' : 'Bearer private-ryan');
+      assert.equal(input.to, replying ? 'ryan' : 'nicc');
+      if (replying) replyParts.push(input.replyTo);
+      else assert.equal(input.replyTo, undefined);
       const { name, size, sha256, index, data: part } = input.file;
       const raw = Buffer.from(part, 'base64');
       const count = Math.max(1, Math.ceil(size / 32768));
@@ -176,7 +179,10 @@ test('large files and oversized text travel as assembled attachments', { timeout
         const bytes = Buffer.concat(upload.parts);
         assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256);
         upload.bytes = bytes;
-        deliver({ id: 'item-' + input.id, from: 'ryan', text: '', messageId: 'logical-' + input.id, attachment: upload.file });
+        deliver({
+          id: 'item-' + input.id, from: replying ? 'nicc' : 'ryan', text: '', messageId: 'logical-' + input.id,
+          attachment: upload.file, ...(replying && { replyTo: 'logical-' + input.replyTo }),
+        });
       }
       data = { messageId: 'logical-' + input.id, submission: { id: 'sub-' + index } };
     } else if (req.url === '/chat/read-file') {
@@ -200,6 +206,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
     res.end(JSON.stringify(data === undefined ? { ok: false, error: 'unexpected ' + req.url } : { ok: true, data }));
   });
   const inlineSends = [];
+  const replyParts = [];
   server.listen(socket);
   await once(server, 'listening');
   t.after(async () => {
@@ -266,6 +273,15 @@ test('large files and oversized text travel as assembled attachments', { timeout
     if (page.eof) break;
   }
   assert.equal(collected, longText);
+
+  // A long reply goes through file parts with top-level replyTo set to the inbox item ID.
+  const longReply = 'answer line\n'.repeat(5000);
+  const replied = JSON.parse((await receiver.call('tools/call', {
+    name: 'ac_chat_reply', arguments: { messageId: textItem, text: longReply },
+  })).content[0].text);
+  assert.equal(replied.largeText, true);
+  assert.equal(replied.parts, Math.ceil(Buffer.byteLength(longReply) / 32768));
+  assert.deepEqual([...new Set(replyParts)], [textItem]);
 
   // Text that fits the 4096-byte JSON limit stays inline; escapes count toward that limit.
   await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'x'.repeat(4094) } });

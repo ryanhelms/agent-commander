@@ -159,12 +159,13 @@ async function fileDigest(path) {
 }
 
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
-async function sendParts(to, id, file, readPart) {
+// replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
+async function sendParts(to, id, file, readPart, replyTo) {
   const count = Math.max(1, Math.ceil(file.size / partBytes));
   let result;
   for (let index = 0; index < count; index++) {
     const data = (await readPart(index)).toString('base64');
-    result = await daemon('file-part', { to, id, file: { ...file, index, data } }, binding.token);
+    result = await daemon('file-part', { to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } }, binding.token);
   }
   return { ...result, parts: count, attachment: file };
 }
@@ -186,12 +187,13 @@ async function sendFile(args) {
   }
 }
 
-async function sendLargeText(args) {
-  const bytes = Buffer.from(args.text, 'utf8');
+async function sendLargeText(to, text, id, replyTo) {
+  const bytes = Buffer.from(text, 'utf8');
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const file = { name: 'message.txt', size: bytes.length, sha256 };
-  const result = await sendParts(args.to, args.id ?? 'text-' + sha256.slice(0, 56), file,
-    async index => bytes.subarray(index * partBytes, (index + 1) * partBytes));
+  const prefix = replyTo ? 'reply-' : 'text-';
+  const result = await sendParts(to, id ?? prefix + sha256.slice(0, 56), file,
+    async index => bytes.subarray(index * partBytes, (index + 1) * partBytes), replyTo);
   return { ...result, largeText: true };
 }
 
@@ -303,9 +305,10 @@ async function call(name, input) {
   if (name === 'ac_chat_send_file') return sendFile(args);
   if (name === 'ac_chat_read_file') return args.path ? readFileTo(args) : readFileText(args);
   if (name === 'ac_chat_send') {
-    if (encodedLength(args.text) > inlineLimit) return sendLargeText(args);
+    if (encodedLength(args.text) > inlineLimit) return sendLargeText(args.to, args.text, args.id);
     return daemon('send', { ...args, id: args.id ?? randomUUID() }, binding.token);
   }
+  if (encodedLength(args.text) > inlineLimit) return sendLargeText(binding.peer, args.text, undefined, args.messageId);
   return daemon('reply', args, binding.token);
 }
 
