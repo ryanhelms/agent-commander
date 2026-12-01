@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeProbeExecutable(t *testing.T, path string, mode os.FileMode) {
@@ -224,12 +225,30 @@ esac
 				t.Fatal(err)
 			}
 			f.vars["AGENT_COMMANDER_TMUX"] = fakeTmux
-			m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "codex")})
+			f.install(t, "gemini")
+			unrelated := make(chan struct{}, 1)
+			originalRun := f.env.Run
+			f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+				if filepath.Base(argv[0]) == "gemini" {
+					wakeMonitor(unrelated)
+					<-ctx.Done()
+					return nil, -1, ctx.Err()
+				}
+				return originalRun(ctx, dir, env, argv...)
+			}
+			m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "codex"), entry(t, "gemini")})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer m.Close()
-			_, err = m.Login(t.Context(), "codex")
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, err = m.Login(ctx, "codex")
+			select {
+			case <-unrelated:
+				t.Fatal("the sign-in request started an unrelated harness probe")
+			default:
+			}
 			if !valid {
 				if !errors.Is(err, ErrNoCommand) {
 					t.Fatalf("invalid override opened a login session: %v", err)

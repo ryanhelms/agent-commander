@@ -240,6 +240,14 @@ func (e Env) needsProfile(entry Entry) bool {
 	return entry.Profile != nil && e.profileHome(entry) == ""
 }
 
+// claudeConfigDir is the configuration selected for the built-in Claude CLI.
+func (e Env) claudeConfigDir(entry Entry) string {
+	if entry.ID == "claude" {
+		return e.Getenv("CLAUDE_CONFIG_DIR")
+	}
+	return ""
+}
+
 // CommandEnv is the environment a probe, login or install runs with.
 func (e Env) CommandEnv(entry Entry) []string {
 	env := []string{"PATH=" + e.pathValue(), "HOME=" + e.Home, "TERM=xterm-256color", "NO_COLOR=1"}
@@ -256,6 +264,9 @@ func (e Env) CommandEnv(entry Entry) []string {
 	if home := e.profileHome(entry); home != "" {
 		env = append(env, entry.Profile.HomeEnv+"="+home)
 	}
+	if config := e.claudeConfigDir(entry); config != "" {
+		env = append(env, "CLAUDE_CONFIG_DIR="+config)
+	}
 	return env
 }
 
@@ -269,8 +280,17 @@ func (e Env) WatchPaths(entry Entry) []string {
 // while fingerprints read only the root's identity and mode.
 func (e Env) watchPaths(entry Entry) (paths, profileFiles, profileRoots []string) {
 	if entry.Profile == nil {
+		config := e.claudeConfigDir(entry)
 		for _, p := range entry.Watch {
-			paths = append(paths, e.expand(p))
+			if relative, ok := strings.CutPrefix(p, "~/.claude/"); config != "" && ok {
+				dir := config
+				if !filepath.IsAbs(dir) {
+					dir = filepath.Join(e.Home, dir)
+				}
+				paths = appendAbsoluteWatchPath(paths, filepath.Join(dir, relative))
+			} else {
+				paths = append(paths, e.expand(p))
+			}
 		}
 	}
 	for _, p := range entry.Credentials {

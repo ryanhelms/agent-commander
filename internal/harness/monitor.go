@@ -39,10 +39,12 @@ type Monitor struct {
 	inFlight    map[string]chan struct{}
 	again       map[string]bool
 	pending     map[string]bool
-	runCheck    func(id string) error
-	keychain    map[string]keychainPrint
-	subs        map[chan []Status]struct{}
-	sessions    *sessions
+	// A fresh Codex probe supersedes any previous optional account lookup.
+	cancelCodexAccount context.CancelFunc
+	runCheck           func(id string) error
+	keychain           map[string]keychainPrint
+	subs               map[chan []Status]struct{}
+	sessions           *sessions
 
 	start  sync.Once
 	ready  chan struct{}
@@ -212,8 +214,8 @@ func (m *Monitor) checkAll() {
 	m.mu.Unlock()
 }
 
-// checkInitial joins a settings request's probe of the same harness. A cold
-// settings probe may also have just populated the status with the same inputs.
+// checkInitial joins an on-demand probe of the same harness or accepts a
+// recently probed status when its inputs still match.
 func (m *Monitor) checkInitial(e Entry) {
 	print := m.fingerprint(e)
 	m.mu.Lock()
@@ -247,9 +249,9 @@ func (m *Monitor) checkInitial(e Entry) {
 }
 
 // checkOne probes e and publishes the result if anything other than the check time changed.
-func (m *Monitor) checkOne(e Entry) {
+func (m *Monitor) checkOne(e Entry) Status {
 	if m.ctx.Err() != nil {
-		return
+		return Status{}
 	}
 	m.mu.Lock()
 	settings := m.settingsFor(e.ID)
@@ -266,20 +268,23 @@ func (m *Monitor) checkOne(e Entry) {
 		}
 	}
 	m.publishEntry(next, &e)
-	if e.ID == "codex" && e.Managed && next.Auth.State == SignedIn {
-		m.checkCodexAccount(e, next)
-	}
+	return next
 }
 
-// Publish sign-in first. This optional query supplies metadata to the same
-// owner stream, and a newer sign-in probe supersedes its result.
-func (m *Monitor) checkCodexAccount(e Entry, next Status) {
-	account, plan := queryCodexAccount(m.ctx, m.env, next.Executable, m.env.profileHome(e))
+// Publish sign-in first. A newer status probe cancels this optional query and
+// supersedes its result.
+func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status) {
+	account, plan := queryCodexAccount(ctx, m.env, next.Executable, m.env.profileHome(e))
 	if account == "" && plan == "" {
 		return
 	}
-	next.Auth.Account, next.Auth.Plan = account, plan
-	m.publishEntry(next, &e)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, ok := m.entryLocked(next.ID)
+	if ctx.Err() == nil && ok && reflect.DeepEqual(current, e) {
+		next.Auth.Account, next.Auth.Plan = account, plan
+		m.publishLocked(next)
+	}
 }
 
 func (m *Monitor) publishEntry(next Status, expected *Entry) {
@@ -403,19 +408,9 @@ func (m *Monitor) Subscribe(ctx context.Context) ([]Status, <-chan []Status, fun
 	}, nil
 }
 
-// Check re-probes one harness now and returns its status.
+// Check starts or joins a fresh probe of one harness and returns its status.
 func (m *Monitor) Check(ctx context.Context, id string) (Status, error) {
-	e, ok := m.entry(id)
-	if !ok {
-		return Status{}, ErrUnknown
-	}
-	if _, err := m.List(ctx); err != nil {
-		return Status{}, err
-	}
-	m.checkOne(e)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.statuses[id], nil
+	return m.waitStatus(ctx, id, true)
 }
 
 // Recheck schedules a background probe of one harness, coalescing overlapping requests.
@@ -438,9 +433,14 @@ func (m *Monitor) Recheck(id string) {
 // has already checked that this entry has no probe in flight.
 func (m *Monitor) startProbeLocked(e Entry, recordFingerprint bool) chan struct{} {
 	id := e.ID
+	if id == "codex" && m.cancelCodexAccount != nil {
+		m.cancelCodexAccount()
+		m.cancelCodexAccount = nil
+	}
 	done := make(chan struct{})
 	m.inFlight[id] = done
 	go func() {
+		defer close(done)
 		if recordFingerprint {
 			print := m.fingerprint(e)
 			m.mu.Lock()
@@ -450,20 +450,32 @@ func (m *Monitor) startProbeLocked(e Entry, recordFingerprint bool) chan struct{
 			m.mu.Unlock()
 		}
 		for {
-			m.checkOne(e)
+			status := m.checkOne(e)
 			m.mu.Lock()
-			var ok bool
-			e, ok = m.entryLocked(id)
-			if !m.again[id] || !ok || m.ctx.Err() != nil {
-				delete(m.inFlight, id)
+			current, ok := m.entryLocked(id)
+			if ok && m.ctx.Err() == nil && (m.again[id] || !reflect.DeepEqual(current, e)) {
+				e = current
 				delete(m.again, id)
-				close(done)
 				m.mu.Unlock()
-				wakeMonitor(m.statusChanged)
-				return
+				continue
 			}
-			m.again[id] = false
+			delete(m.inFlight, id)
+			delete(m.again, id)
+			// Keep account metadata in this result when available, while
+			// letting the next request start a fresh version and auth probe.
+			var accountCtx context.Context
+			var cancel context.CancelFunc
+			if e.ID == "codex" && e.Managed && status.Auth.State == SignedIn && m.ctx.Err() == nil {
+				accountCtx, cancel = context.WithCancel(m.ctx)
+				m.cancelCodexAccount = cancel
+			}
 			m.mu.Unlock()
+			wakeMonitor(m.statusChanged)
+			if cancel != nil {
+				m.checkCodexAccount(accountCtx, e, status)
+				cancel()
+			}
+			return
 		}
 	}()
 	return done
@@ -518,12 +530,12 @@ func (m *Monitor) UpdateSettings(ctx context.Context, id string, next Settings) 
 	}
 	m.mu.Unlock()
 
-	return m.waitStatus(ctx, id)
+	return m.waitStatus(ctx, id, false)
 }
 
-// waitStatus takes a current status or starts or joins a probe for this entry
-// only. Canceling the wait does not undo the saved settings or a shared probe.
-func (m *Monitor) waitStatus(ctx context.Context, id string) (Status, error) {
+// waitStatus returns a cached status when allowed or starts or joins a probe
+// for this entry only. Canceling one caller leaves the shared probe running.
+func (m *Monitor) waitStatus(ctx context.Context, id string, refresh bool) (Status, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return Status{}, err
@@ -538,17 +550,19 @@ func (m *Monitor) waitStatus(ctx context.Context, id string) (Status, error) {
 			m.mu.Unlock()
 			return Status{}, ErrUnknown
 		}
-		if status, known := m.statuses[id]; known {
+		status, known := m.statuses[id]
+		if known && !refresh {
 			m.mu.Unlock()
 			return status, nil
 		}
 		done := m.inFlight[id]
 		if done == nil {
-			done = m.startProbeLocked(e, true)
+			done = m.startProbeLocked(e, !m.loaded || !known)
 		}
 		m.mu.Unlock()
 		select {
 		case <-done:
+			refresh = false
 		case <-ctx.Done():
 			return Status{}, ctx.Err()
 		case <-m.ctx.Done():
@@ -680,7 +694,10 @@ func (m *Monitor) scan(keychainChanged bool) {
 		print := m.fingerprint(e)
 		m.mu.Lock()
 		if current, ok := m.entryLocked(e.ID); ok && reflect.DeepEqual(current, e) {
-			if !m.prints[e.ID].equal(print) {
+			// Claude keys its custom profile's Keychain item to the config
+			// directory. Let the native status command check that item.
+			profileChanged := keychainChanged && e.KeychainService != "" && m.env.claudeConfigDir(e) != ""
+			if profileChanged || !m.prints[e.ID].equal(print) {
 				m.pending[e.ID] = true
 			}
 			m.prints[e.ID] = print
@@ -857,7 +874,11 @@ func (m *Monitor) fingerprint(e Entry) statusFingerprint {
 		}
 	}
 	if e.KeychainService != "" {
-		b.WriteString("keychain=" + m.keychainItem(e.KeychainService) + ";")
+		if config := m.env.claudeConfigDir(e); config != "" {
+			b.WriteString("claude-config=" + config + ";")
+		} else {
+			b.WriteString("keychain=" + m.keychainItem(e.KeychainService) + ";")
+		}
 	}
 	paths, profileFiles, profileRoots := m.env.watchPaths(e)
 	for _, path := range paths {

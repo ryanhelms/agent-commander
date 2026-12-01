@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -243,6 +244,122 @@ func TestMonitorColdSettingsCancelBeforeAndAfterSave(t *testing.T) {
 	defer reopened.Close()
 	if got := reopened.LaunchSettings("claude"); got != want {
 		t.Fatalf("request cancellation undid the durable settings: %+v", got)
+	}
+}
+
+func TestMonitorExplicitCheckDoesNotWaitForUnrelatedStartup(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	f.install(t, "gemini")
+	f.outputs["claude --version"] = "2.1.332"
+	f.outputs["claude auth status --json"] = `{"loggedIn":false}`
+	geminiStarted := make(chan struct{}, 1)
+	releaseGemini := make(chan struct{})
+	originalRun := f.env.Run
+	f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+		if filepath.Base(argv[0]) == "gemini" {
+			wakeMonitor(geminiStarted)
+			select {
+			case <-releaseGemini:
+			case <-ctx.Done():
+				return nil, -1, ctx.Err()
+			}
+		}
+		return originalRun(ctx, dir, env, argv...)
+	}
+	m, _ := eventMonitor(t, f.env, entry(t, "claude"), entry(t, "gemini"))
+	m.Start()
+	receiveMonitorValue(t, geminiStarted)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	first, err := m.Check(ctx, "claude")
+	if err != nil || first.Auth.State != SignedOut || first.Version != "2.1.332" {
+		t.Fatalf("explicit status during startup = %+v, %v", first, err)
+	}
+
+	f.mu.Lock()
+	f.outputs["claude auth status --json"] = `{"loggedIn":true}`
+	f.mu.Unlock()
+	f.advance(time.Minute)
+	second, err := m.Check(ctx, "claude")
+	if err != nil || second.Auth.State != SignedIn || !second.CheckedAt.After(first.CheckedAt) {
+		t.Fatalf("repeated explicit check returned a cached status: %+v, %v", second, err)
+	}
+	select {
+	case <-m.ready:
+		t.Fatal("the whole catalog was marked ready before Gemini finished")
+	default:
+	}
+	close(releaseGemini)
+	list, frames := monitorSubscription(t, m)
+	if len(list) != 2 || !reflect.DeepEqual(list[0], second) {
+		t.Fatalf("initial snapshot failed to include the explicit check: %+v", list)
+	}
+	f.advance(time.Minute)
+	last, err := m.Check(t.Context(), "claude")
+	if err != nil || !last.CheckedAt.After(second.CheckedAt) {
+		t.Fatalf("unchanged result did not advance its check time: %+v, %v", last, err)
+	}
+	expectNoMonitorFrame(t, frames)
+}
+
+type probeWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (ctx probeWaitContext) Done() <-chan struct{} {
+	wakeMonitor(ctx.waiting)
+	return ctx.Context.Done()
+}
+
+func TestMonitorExplicitCheckCoalescesAndCancelsIndependently(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	f.outputs["claude --version"] = "2.1.332"
+	f.outputs["claude auth status --json"] = `{"loggedIn":true}`
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	var probes atomic.Int32
+	originalRun := f.env.Run
+	f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+		if filepath.Base(argv[0]) == "claude" && len(argv) > 1 && argv[1] == "--version" {
+			probes.Add(1)
+			wakeMonitor(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, -1, ctx.Err()
+			}
+		}
+		return originalRun(ctx, dir, env, argv...)
+	}
+	m, _ := eventMonitor(t, f.env, entry(t, "claude"))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := make(chan error, 1)
+	go func() {
+		_, err := m.Check(ctx, "claude")
+		first <- err
+	}()
+	receiveMonitorValue(t, started)
+	type outcome struct {
+		status Status
+		err    error
+	}
+	second := make(chan outcome, 1)
+	waiting := make(chan struct{}, 1)
+	go func() {
+		status, err := m.Check(probeWaitContext{Context: t.Context(), waiting: waiting}, "claude")
+		second <- outcome{status, err}
+	}()
+	receiveMonitorValue(t, waiting)
+	cancel()
+	if err := receiveMonitorValue(t, first); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the first request did not cancel its wait: %v", err)
+	}
+	close(release)
+	if got := receiveMonitorValue(t, second); got.err != nil || got.status.Auth.State != SignedIn || probes.Load() != 1 {
+		t.Fatalf("the second request did not share the probe: %+v, probes=%d", got, probes.Load())
 	}
 }
 
