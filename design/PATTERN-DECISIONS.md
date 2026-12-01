@@ -498,6 +498,17 @@ Harness stderr stays in the open, with one exception: the Claude ACP adapter's k
 
 Three boundaries are new. Removing a queued follow-up is a Command to `POST /v1/workers/{worker}/messages/{message}/cancel`, owned by `CockpitModel.cancelFollowUp`; the message box only emits the message ID. Stop in the message box is the existing interrupt Command, not Stop worker. The transcript setting is read and written through the same `ToolDetailStore`, and the shown value moves only when the service accepts the change. Hiding secret-looking values stays a presentation rule in the app: it masks what is drawn, including Source, and never rewrites a record.
 
+## Phase 5 redesign
+
+These decisions guide [Phase 5's two lanes](PLUGIN-PLATFORM-PHASE5.md). The implementation evidence below records what has landed.
+
+| Flow and owner | Choice | Simpler alternative, and why not | Status |
+| --- | --- | --- | --- |
+| Window state per feature (shell; system plugins) | [Factory Method](../.context/design-patterns/factory-method.md): each plugin makes its window session | Closures on the original `ShellContext`: the shell still names every feature | Proposed |
+| Focus and overlays (shell) | [Mediator](../.context/design-patterns/mediator.md): the shell owns one focus order; plugins request focus by an opaque key | Each overlay keeping its own focus state: order becomes unpredictable | Proposed |
+| Commands (shell; plugins) | [Command](../.context/design-patterns/command.md) with handler and enablement | The enum and `switch`: it names features | Proposed |
+| Persisted run state (service) | Registered state sections marshalled into the existing keys | Embedding feature structs in `database`: the kernel still names them | Proposed |
+
 ## Implementation evidence
 
 This audit checks the documented flows against source and focused tests at `538ddb3`. Keep the evidence and status current when a decision changes.
