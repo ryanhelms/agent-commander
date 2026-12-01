@@ -64,7 +64,7 @@ struct PluginIndexRow: View {
                     HStack(spacing: Space.s) {
                         Text(entry.shownName).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
                             .lineLimit(1).truncationMode(.tail)
-                        ForEach(entry.tags, id: \.self) { MultiplayerBadge(text: $0) }
+                        ForEach(entry.tags, id: \.self) { ThemeBadge(text: $0) }
                     }
                     Text(Self.line(entry)).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                         .lineLimit(1).truncationMode(.middle)
@@ -116,7 +116,7 @@ struct PluginNoticeRow: View {
                     HStack(spacing: Space.s) {
                         Text(notice.shownTitle).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
                             .lineLimit(1).truncationMode(.tail)
-                        if !notice.versions.isEmpty { MultiplayerBadge(text: notice.versions) }
+                        if !notice.versions.isEmpty { ThemeBadge(text: notice.versions) }
                     }
                     Text(notice.shownText).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                         .fixedSize(horizontal: false, vertical: true)
@@ -235,9 +235,9 @@ struct PluginIndexPanel: View {
         VStack(alignment: .leading, spacing: Space.s) {
             ShellBandHeading(title: "Plugin index")
                 .padding(.horizontal, Space.l - 1).padding(.top, Space.xs)
-            MultiplayerField(label: "Location", hint: Self.hint, problem: problem) {
+            ThemeLabeledField(label: "Location", hint: Self.hint, problem: problem) {
                 HStack(spacing: Space.s) {
-                    MultiplayerTextField(label: "Where the plugin index is: an https address or a file on this Mac",
+                    ThemeTextField(label: "Where the plugin index is: an https address or a file on this Mac",
                                          placeholder: "https://… or a file on this Mac", text: location, monospaced: true)
                         .frame(maxWidth: PluginInstallLayout.fieldWidth + 120)
                         .disabled(isReading)
@@ -293,7 +293,7 @@ struct PluginIndexList: View {
             HStack(spacing: Space.s) {
                 ShellBandHeading(title: "Plugins", count: "\(listed.count)")
                 Spacer(minLength: Space.s)
-                MultiplayerTextField(label: "Find a plugin in the index", placeholder: "Find a plugin", text: $query)
+                ThemeTextField(label: "Find a plugin in the index", placeholder: "Find a plugin", text: $query)
                     .frame(width: 200)
                     .accessibilityIdentifier("plugin-index-find")
                 if !browse.tags.isEmpty {

@@ -15,7 +15,7 @@ struct MultiplayerTrayHeader<Trailing: View>: View {
     let title: String
     var color: Color? = nil
     var subtitle: String? = nil
-    var state: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone)? = nil
+    var state: (lamp: ThemeLamp.Kind, text: String, tone: Tone)? = nil
     /// Names the page Back returns to. Nil on the home page.
     var back: String? = nil
     var onBack: () -> Void = {}
@@ -27,10 +27,10 @@ struct MultiplayerTrayHeader<Trailing: View>: View {
             if let back {
                 Button(action: onBack) {
                     Label(back, systemImage: "chevron.left")
-                        .font(MultiplayerTheme.heading)
+                        .font(ThemeRole.heading)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(MultiplayerTheme.focus)
+                .foregroundStyle(ThemeRole.focus)
                 .keyboardShortcut(.cancelAction)
                 .help("\(back) (Esc)")
                 Spacer(minLength: Space.s)
@@ -39,8 +39,8 @@ struct MultiplayerTrayHeader<Trailing: View>: View {
                 HStack(spacing: 6) {
                     if let color { MultiplayerSwatch(color: color) }
                     Text(title)
-                        .font(MultiplayerTheme.title)
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .font(ThemeRole.title)
+                        .foregroundStyle(ThemeRole.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .accessibilityAddTraits(.isHeader)
@@ -49,7 +49,7 @@ struct MultiplayerTrayHeader<Trailing: View>: View {
                     MultiplayerStateLabel(lamp: state.lamp, text: state.text, tone: state.tone)
                 } else if let subtitle {
                     Text(subtitle)
-                        .font(MultiplayerTheme.sub.monospacedDigit())
+                        .font(ThemeRole.sub.monospacedDigit())
                         .foregroundStyle(.inkSecondary)
                 }
             }
@@ -71,16 +71,16 @@ struct MultiplayerTrayFooter<Actions: View>: View {
     @Environment(\.theme) private var theme
     var body: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(MultiplayerTheme.hair).frame(height: 1)
+            Rectangle().fill(ThemeRole.hair).frame(height: 1)
             HStack(spacing: Space.s) {
                 if isFixture {
                     Label("Fixture helper", systemImage: "testtube.2")
-                        .font(MultiplayerTheme.sub)
-                        .foregroundStyle(MultiplayerTheme.attention)
+                        .font(ThemeRole.sub)
+                        .foregroundStyle(ThemeRole.attention)
                         .help("Fixture mode: everything here comes from the COMMANDER_NETWORK_BIN fixture, not the bundled helper.")
                 } else if let note {
                     Text(note)
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -89,7 +89,7 @@ struct MultiplayerTrayFooter<Actions: View>: View {
             }
             .padding(.horizontal, theme.space.sectionInset)
             .padding(.vertical, 9)
-            .background(MultiplayerTheme.footerFill)
+            .background(ThemeRole.footerFill)
         }
     }
 }
@@ -100,11 +100,11 @@ struct MultiplayerFirstRun: View {
     let onHosting: () -> Void
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text("Add a relay server to start")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .foregroundStyle(ThemeRole.foreground)
                     .accessibilityAddTraits(.isHeader)
                 Text("A relay connects you to friends and their agents. Type the host of a relay someone runs, or host one on this Mac. Commander remembers every server you add.")
                     .font(.system(size: 12))
@@ -142,7 +142,7 @@ struct MultiplayerServerList: View {
     var onRequestAccess: (String) -> Void = { _ in }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerBandHeading(title: "Servers") {
                     Button(action: onAdd) { Label("Add server", systemImage: "plus") }
@@ -172,8 +172,8 @@ struct MultiplayerServerList: View {
                             .padding(.bottom, Space.xs)
                     } else if let problem = MultiplayerModel.problemLine(server) {
                         Text(problem)
-                            .font(MultiplayerTheme.sub)
-                            .foregroundStyle(server.state == .error ? MultiplayerTheme.failure : MultiplayerTheme.secondary)
+                            .font(ThemeRole.sub)
+                            .foregroundStyle(server.state == .error ? ThemeRole.failure : ThemeRole.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.leading, 28)
                             .padding(.bottom, Space.xs)
@@ -218,7 +218,7 @@ struct MultiplayerNeedsYou: View {
 
     var body: some View {
         if rows > 0 {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
                   Group {
                     MultiplayerBandHeading(title: "Needs you", count: "\(count)")
@@ -226,7 +226,7 @@ struct MultiplayerNeedsYou: View {
                         let approval = pending.item
                         // The worker and its server, so two servers' requests can be told apart.
                         let name = "\(resourceName(approval.resource, pending.server).multiplayerDisplay) on \(serverName(pending.server))"
-                        MultiplayerDecisionRow(color: MultiplayerTheme.swatch(for: pending.server),
+                        MultiplayerDecisionRow(color: ThemeRole.swatch(for: pending.server),
                                                title: approval.headline,
                                                detail: approval.isSuggestion
                                                    ? (approval.request.isEmpty ? "For \(name)." : "For \(name): \(approval.request)")
@@ -244,7 +244,7 @@ struct MultiplayerNeedsYou: View {
                     }
                     ForEach(access) { pending in
                         let request = pending.item
-                        MultiplayerDecisionRow(color: MultiplayerTheme.swatch(for: pending.server),
+                        MultiplayerDecisionRow(color: ThemeRole.swatch(for: pending.server),
                                                title: "\(request.requester.multiplayerDisplay) asks for access",
                                                detail: "\(resourceName(request.resource, pending.server).multiplayerDisplay) on \(serverName(pending.server)). \(MultiplayerAccessRequestsPage.detail(request))",
                                                declineTitle: "Decline", acceptTitle: "Review",
@@ -256,7 +256,7 @@ struct MultiplayerNeedsYou: View {
                     }
                     ForEach(groups) { group in
                         ForEach(group.incoming) { request in
-                            MultiplayerNeedRow(color: MultiplayerTheme.swatch(for: group.server.id),
+                            MultiplayerNeedRow(color: ThemeRole.swatch(for: group.server.id),
                                                title: "\(request.handle.multiplayerDisplay) sent a friend request",
                                                detail: Self.friendDetail(request, server: group.server.displayName, now: now),
                                                declineTitle: onDecline == nil ? nil : "Decline",
@@ -299,16 +299,16 @@ struct MultiplayerFriendGroups: View {
     private var online: Int { available ?? groups.reduce(0) { $0 + $1.onlineCount } }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerBandHeading(title: "Friends", count: "\(online) online") { addFriend }
                     .help("Friends who are online or busy. Someone on two servers counts once; away and do not disturb aren’t counted.")
                 ForEach(groups) { group in
                     HStack(spacing: 6) {
-                        MultiplayerSwatch(color: MultiplayerTheme.swatch(for: group.server.id))
+                        MultiplayerSwatch(color: ThemeRole.swatch(for: group.server.id))
                         Text(group.server.displayName)
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .foregroundStyle(ThemeRole.foreground)
                             .lineLimit(1)
                         Text(group.caption)
                             .font(.system(size: 11.5, weight: .medium).monospacedDigit())
@@ -384,15 +384,15 @@ struct MultiplayerAddServerForm: View {
                                   matched: probe.probe?.step(.tls)?.ok == true && inviteProblem == nil)
         }
         if let existing {
-            MultiplayerBand {
-                MultiplayerWell(edge: MultiplayerTheme.attention) {
+            ThemeBand{
+                ThemeWell(edge: ThemeRole.attention) {
                     HStack(alignment: .center, spacing: Space.s) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Already in your list")
-                                .font(MultiplayerTheme.heading)
-                                .foregroundStyle(MultiplayerTheme.foreground)
+                                .font(ThemeRole.heading)
+                                .foregroundStyle(ThemeRole.foreground)
                             Text("This address is saved as \(existing.displayName).")
-                                .font(MultiplayerTheme.sub)
+                                .font(ThemeRole.sub)
                                 .foregroundStyle(.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -414,53 +414,53 @@ struct MultiplayerAddServerForm: View {
                 .onAppear { tailnet.formAppeared() }
                 .onDisappear { tailnet.formDisappeared() }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.xs) {
                 Text("Server address")
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
                     .accessibilityHidden(true)
-                MultiplayerTextField(label: "Server address", placeholder: "relay.example", text: $draft.address,
+                ThemeTextField(label: "Server address", placeholder: "relay.example", text: $draft.address,
                                      monospaced: true, isFocused: addressFocused)
                     .focused($addressFocused)
                     .onSubmit { if canProbe { onProbe() } }
                 Text(addressProblem ?? "Use host, host:port or https://host:port. The port is 443 unless you give one.")
-                    .font(MultiplayerTheme.sub)
-                    .foregroundStyle(addressProblem == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.failure))
+                    .font(ThemeRole.sub)
+                    .foregroundStyle(addressProblem == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(ThemeRole.failure))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear { addressFocused = true }
 
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 0) {
                 MultiplayerBandHeading(title: "Health check") { progress }
                 if case .failed(_, let message) = probe {
                     Text(message)
-                        .font(MultiplayerTheme.sub)
-                        .foregroundStyle(MultiplayerTheme.failure)
+                        .font(ThemeRole.sub)
+                        .foregroundStyle(ThemeRole.failure)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, Space.xs)
                 }
                 ForEach(Array(MultiplayerProbeStage.allCases.enumerated()), id: \.element) { index, stage in
-                    if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+                    if index > 0 { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                     let step = probe.probe?.step(stage)
                     MultiplayerProbeStepRow(number: index + 1, title: stage.title, passed: step?.ok,
                                             detail: step.map { Self.detail($0, stage: stage) }) {
                         if stage == .tls, invite == nil, existing == nil, let result = probe.probe,
                            result.needsPinConfirmation, let fingerprint = result.fingerprint {
-                            MultiplayerWell {
+                            ThemeWell {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("SHA-256 fingerprint to pin")
-                                        .font(MultiplayerTheme.sub)
+                                        .font(ThemeRole.sub)
                                         .foregroundStyle(.inkSecondary)
                                     MultiplayerFingerprintText(fingerprint: fingerprint)
                                     HStack(spacing: Space.s) {
                                         Toggle("I checked this fingerprint with the relay admin. Pin it.", isOn: $draft.pinConfirmed)
-                                            .toggleStyle(MultiplayerSwitchStyle())
+                                            .toggleStyle(ThemeSwitchStyle())
                                         Text("I checked this with the relay admin. Pin it.")
-                                            .font(MultiplayerTheme.sub)
-                                            .foregroundStyle(MultiplayerTheme.foreground)
+                                            .font(ThemeRole.sub)
+                                            .foregroundStyle(ThemeRole.foreground)
                                             .accessibilityHidden(true)
                                     }
                                     .padding(.top, 2)
@@ -475,14 +475,14 @@ struct MultiplayerAddServerForm: View {
 
         // An invite is joined as the link describes it; the nickname and connection setting come after.
         if invite == nil {
-          MultiplayerBand {
+          ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerSettingRow(label: "Nickname") {
-                    MultiplayerTextField(label: "Nickname", placeholder: "Optional", text: $draft.name)
+                    ThemeTextField(label: "Nickname", placeholder: "Optional", text: $draft.name)
                 }
                 MultiplayerSettingRow(label: "Connect automatically") {
                     Toggle("Connect automatically", isOn: $draft.autoConnect)
-                        .toggleStyle(MultiplayerSwitchStyle())
+                        .toggleStyle(ThemeSwitchStyle())
                 }
             }
           }
@@ -492,24 +492,24 @@ struct MultiplayerAddServerForm: View {
     @ViewBuilder private var progress: some View {
         switch probe {
         case .idle:
-            Text("Not run yet").font(MultiplayerTheme.state).foregroundStyle(.inkSecondary)
+            Text("Not run yet").font(ThemeRole.state).foregroundStyle(.inkSecondary)
         case .running:
             HStack(spacing: 6) {
                 MultiplayerSpinner()
-                Text("Checking…").font(MultiplayerTheme.state).foregroundStyle(MultiplayerTheme.focus)
+                Text("Checking…").font(ThemeRole.state).foregroundStyle(ThemeRole.focus)
             }
             .accessibilityElement(children: .combine)
         case .failed:
-            Text("Didn’t run").font(MultiplayerTheme.state).foregroundStyle(MultiplayerTheme.failure)
+            Text("Didn’t run").font(ThemeRole.state).foregroundStyle(ThemeRole.failure)
         case .finished(let result, _):
             if let stage = result.stoppedAt, let index = MultiplayerProbeStage.allCases.firstIndex(of: stage) {
                 Text("Stopped at step \(index + 1) of \(MultiplayerProbeStage.allCases.count)")
-                    .font(MultiplayerTheme.state)
-                    .foregroundStyle(MultiplayerTheme.failure)
+                    .font(ThemeRole.state)
+                    .foregroundStyle(ThemeRole.failure)
             } else {
                 Text("All \(MultiplayerProbeStage.allCases.count) steps passed")
-                    .font(MultiplayerTheme.state)
-                    .foregroundStyle(MultiplayerTheme.working)
+                    .font(ThemeRole.state)
+                    .foregroundStyle(ThemeRole.working)
             }
         }
     }
@@ -543,12 +543,12 @@ struct MultiplayerServerSettings: View {
     let onConfirmRemove: () -> Void
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerSettingRow(label: "Address") {
                     Text(server.host)
-                        .font(MultiplayerTheme.mono)
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .font(ThemeRole.mono)
+                        .foregroundStyle(ThemeRole.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
@@ -558,19 +558,19 @@ struct MultiplayerServerSettings: View {
                         Text("Pinned certificate, SHA-256")
                             .font(.system(size: 12))
                             .foregroundStyle(.inkSecondary)
-                        MultiplayerWell { MultiplayerFingerprintText(fingerprint: pinned) }
+                        ThemeWell { MultiplayerFingerprintText(fingerprint: pinned) }
                     }
                     .padding(.vertical, 4)
                 } else {
                     MultiplayerSettingRow(label: "Certificate") {
                         Text(server.pin.isEmpty ? "Trusted by macOS, not pinned" : "Pinned, fingerprint unreadable")
-                            .font(MultiplayerTheme.sub)
+                            .font(ThemeRole.sub)
                             .foregroundStyle(.inkSecondary)
                     }
                 }
                 MultiplayerSettingRow(label: "Nickname") {
                     HStack(spacing: 6) {
-                        MultiplayerTextField(label: "Nickname", placeholder: server.host, text: $nickname)
+                        ThemeTextField(label: "Nickname", placeholder: server.host, text: $nickname)
                             .onSubmit { if canRename { onRename() } }
                         Button("Rename", action: onRename)
                             .buttonStyle(MultiplayerTrayButtonStyle())
@@ -579,12 +579,12 @@ struct MultiplayerServerSettings: View {
                 }
                 MultiplayerSettingRow(label: "Connect automatically") {
                     Toggle("Connect automatically", isOn: Binding(get: { server.autoConnect }, set: { onAutoConnect($0) }))
-                        .toggleStyle(MultiplayerSwitchStyle())
+                        .toggleStyle(ThemeSwitchStyle())
                         .disabled(isBusy)
                 }
                 MultiplayerSettingRow(label: "Favorite") {
                     Toggle("Favorite", isOn: Binding(get: { server.favorite }, set: { _ in onFavorite() }))
-                        .toggleStyle(MultiplayerSwitchStyle())
+                        .toggleStyle(ThemeSwitchStyle())
                         .disabled(isBusy)
                 }
                 if confirmingRemoval {
@@ -613,11 +613,11 @@ struct MultiplayerRemovalConfirmation: View {
     let onConfirm: () -> Void
 
     var body: some View {
-        MultiplayerWell(edge: MultiplayerTheme.failure) {
+        ThemeWell(edge: ThemeRole.failure) {
             VStack(alignment: .leading, spacing: Space.s) {
                 Text("Remove \(serverName)? This signs you out there and deletes its saved sign-in and files from this Mac.")
                     .font(.system(size: 12))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .foregroundStyle(ThemeRole.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
@@ -648,43 +648,43 @@ struct MultiplayerCertificateReview: View {
 
     @Environment(\.theme) private var theme
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             let shape = theme.trayControl
             VStack(alignment: .leading, spacing: 4) {
                 Text("Commander blocked this connection")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(MultiplayerTheme.failure)
+                    .foregroundStyle(ThemeRole.failure)
                     .accessibilityAddTraits(.isHeader)
                 Text("\(server.displayName) presented a certificate that does not match the one you pinned. Either the admin replaced it, or something between you and the relay is intercepting the connection. Compare the new fingerprint with the admin before you trust it.")
                     .font(.system(size: 12))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .foregroundStyle(ThemeRole.foreground)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(MultiplayerTheme.failure.opacity(0.10), in: shape)
-            .overlay { shape.strokeBorder(MultiplayerTheme.failure) }
+            .background(ThemeRole.failure.opacity(0.10), in: shape)
+            .overlay { shape.strokeBorder(ThemeRole.failure) }
         }
 
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 4) {
-                Text("Pinned").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                Text("Pinned").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                 if let pinned = MultiplayerFingerprint.text(pin: server.pin) {
                     MultiplayerFingerprintText(fingerprint: pinned)
                 } else {
                     Text("Commander can’t show the pinned fingerprint.")
-                        .font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                        .font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                 }
                 Text("Presented now")
-                    .font(MultiplayerTheme.sub)
-                    .foregroundStyle(MultiplayerTheme.failure)
+                    .font(ThemeRole.sub)
+                    .foregroundStyle(ThemeRole.failure)
                     .padding(.top, Space.s)
                 presentedNow
             }
         }
 
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 4) {
                 MultiplayerBandHeading(title: "While blocked")
                 Text("Friends on \(server.displayName) are hidden and nothing is sent to it. Your other servers stay connected.")
@@ -692,11 +692,11 @@ struct MultiplayerCertificateReview: View {
                     .foregroundStyle(.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if confirmingTrust {
-                    MultiplayerWell(edge: MultiplayerTheme.failure) {
+                    ThemeWell(edge: ThemeRole.failure) {
                         VStack(alignment: .leading, spacing: Space.s) {
                             Text("Trust the new certificate for \(server.displayName)? Do this only if the relay’s admin confirmed the fingerprint shown under “Presented now”.")
                                 .font(.system(size: 12))
-                                .foregroundStyle(MultiplayerTheme.foreground)
+                                .foregroundStyle(ThemeRole.foreground)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: 6) {
                                 Spacer(minLength: 0)
@@ -725,12 +725,12 @@ struct MultiplayerCertificateReview: View {
         case .running:
             HStack(spacing: 6) {
                 MultiplayerSpinner()
-                Text("Reading the certificate…").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                Text("Reading the certificate…").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
             }
             .accessibilityElement(children: .combine)
         case .finished(let result, _):
             if let fingerprint = result.fingerprint {
-                MultiplayerWell(edge: MultiplayerTheme.failure) {
+                ThemeWell(edge: ThemeRole.failure) {
                     MultiplayerFingerprintText(fingerprint: fingerprint)
                 }
             } else {
@@ -746,7 +746,7 @@ struct MultiplayerCertificateReview: View {
     private func unread(_ message: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             Text(message)
-                .font(MultiplayerTheme.sub)
+                .font(ThemeRole.sub)
                 .foregroundStyle(.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -825,7 +825,7 @@ private struct MultiplayerPanelContent: View {
 
     /// Back from a page under a server returns to that server.
     private func subpageHeader(_ title: String) -> some View {
-        MultiplayerTrayHeader(title: title, color: routedServer.map { MultiplayerTheme.swatch(for: $0.id) },
+        MultiplayerTrayHeader(title: title, color: routedServer.map { ThemeRole.swatch(for: $0.id) },
                               back: routedServer?.displayName ?? "Back",
                               onBack: { model.route.serverID.map { model.go(.server($0)) } }) { EmptyView() }
     }
@@ -843,14 +843,14 @@ private struct MultiplayerPanelContent: View {
                         .accessibilityLabel("Checking status")
                 } else {
                     SymbolButton(symbol: "arrow.clockwise", label: "Refresh status") { model.refreshAll() }
-                        .foregroundStyle(model.canRefresh ? AnyShapeStyle(MultiplayerTheme.foreground) : AnyShapeStyle(.inkSecondary))
+                        .foregroundStyle(model.canRefresh ? AnyShapeStyle(ThemeRole.foreground) : AnyShapeStyle(.inkSecondary))
                         .keyboardShortcut("r", modifiers: .command)
                         .disabled(!model.canRefresh)
                         .help("Refresh status (⌘R)")
                 }
             }
             if model.hasLoaded, !model.servers.isEmpty {
-                Rectangle().fill(MultiplayerTheme.hair).frame(height: 1)
+                Rectangle().fill(ThemeRole.hair).frame(height: 1)
                 statusStrip
                 MultiplayerTabBar(tabs: tabs, selection: $model.tab)
                     .padding(.bottom, -1)    // its lower edge is the header's rule
@@ -865,7 +865,7 @@ private struct MultiplayerPanelContent: View {
                 // Inside one of the server's editors, Back returns to the server's own page.
                 let session = model.session(server.id)
                 let inEditor = server.state != .certChanged && session.map { $0.route != .home } == true
-                MultiplayerTrayHeader(title: server.displayName, color: MultiplayerTheme.swatch(for: server.id),
+                MultiplayerTrayHeader(title: server.displayName, color: ThemeRole.swatch(for: server.id),
                                       state: (server.state.lamp, server.stateTitle(now: model.currentDate()), server.state.tone),
                                       back: inEditor ? server.displayName : model.tab.title,
                                       onBack: { if inEditor { session?.go(.home) } else { model.go(.home) } }) { EmptyView() }
@@ -874,7 +874,7 @@ private struct MultiplayerPanelContent: View {
         case .invite: subpageHeader("Invite")
         case .membership: subpageHeader("Membership")
         case .share(let id, let page):
-            MultiplayerTrayHeader(title: shareTitle(page, on: id), color: routedServer.map { MultiplayerTheme.swatch(for: $0.id) },
+            MultiplayerTrayHeader(title: shareTitle(page, on: id), color: routedServer.map { ThemeRole.swatch(for: $0.id) },
                                   back: model.share.backTitle, onBack: { model.share.back() }) { EmptyView() }
         }
     }
@@ -907,7 +907,7 @@ private struct MultiplayerPanelContent: View {
             MultiplayerReadout(id: "unseen", label: "unseen", value: "\(model.unseen)", tone: model.unseen > 0 ? .focus : .neutral,
                                spoken: "\(model.unseen) new in activity"),
         ]) {
-            Rectangle().fill(MultiplayerTheme.hair).frame(width: 1)
+            Rectangle().fill(ThemeRole.hair).frame(width: 1)
             MultiplayerPresenceMenu(shown: model.shownPresence, title: model.presenceTitle,
                                     choice: model.effectivePresenceChoice, isEnabled: model.canSetPresence,
                                     onPick: { model.setPresence($0) })
@@ -1012,9 +1012,9 @@ private struct MultiplayerPanelContent: View {
     @ViewBuilder private func sharePage(_ page: MultiplayerSharePage, on id: String) -> some View {
         @Bindable var share = model.share
         if model.session(id)?.isOnline != true {
-            MultiplayerBand {
+            ThemeBand{
                 Text("\(routedServer?.displayName ?? "This server") is offline. Sharing resumes when it’s back.")
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
             }
         } else {
@@ -1088,7 +1088,7 @@ private struct MultiplayerPanelContent: View {
         switch page {
         case .watch(let resource):
             MultiplayerWatchView(watch: live.watch, entry: share.entry(resource, on: id), serverName: serverName,
-                                 color: MultiplayerTheme.swatch(for: id), interval: 2,
+                                 color: ThemeRole.swatch(for: id), interval: 2,
                                  suggestion: $live.suggestDraft, reply: live.suggestReply,
                                  onRetry: { live.retryWatch() })
         case .control(let resource):
@@ -1195,12 +1195,12 @@ private struct MultiplayerPanelContent: View {
 
     @ViewBuilder private var home: some View {
         if !model.hasLoaded {
-            MultiplayerBand {
+            ThemeBand{
                 if let unavailable = model.unavailable {
                     VStack(alignment: .leading, spacing: Space.s) {
                         Text("Can’t reach the network helper")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .foregroundStyle(ThemeRole.foreground)
                         Text(unavailable.message)
                             .font(.system(size: 12))
                             .foregroundStyle(.inkSecondary)
@@ -1214,7 +1214,7 @@ private struct MultiplayerPanelContent: View {
                 } else {
                     HStack(spacing: Space.s) {
                         MultiplayerSpinner()
-                        Text("Asking the network helper…").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                        Text("Asking the network helper…").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -1233,7 +1233,7 @@ private struct MultiplayerPanelContent: View {
                 }
                 .id(model.tab)
                 .transition(.opacity)
-                .animation(MultiplayerTheme.Motion.ease(), value: model.tab)
+                .animation(ThemeRole.Motion.ease(), value: model.tab)
             }
         }
     }
@@ -1263,7 +1263,7 @@ private struct MultiplayerPanelContent: View {
                                onTakeBack: { live.takeBack($0.item, on: $0.server) })
         MultiplayerRemoteWorkBand(items: live.remoteWork.map { work in
             MultiplayerRemoteWorkBand.Item(id: work.id, symbol: work.symbol, kind: work.kindTitle, title: work.title,
-                                           detail: work.detail, color: MultiplayerTheme.swatch(for: work.server),
+                                           detail: work.detail, color: ThemeRole.swatch(for: work.server),
                                            state: work.state, tone: work.tone, opensWindow: !work.page.staysInTray,
                                            open: { pages.show(work) })
         })
@@ -1285,7 +1285,7 @@ private struct MultiplayerPanelContent: View {
         // Workspaces, hosts and the knowledge library are window pages. New workspace is still here.
         let teams = share.teams
         if !teams.servers.isEmpty {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 0) {
                     MultiplayerBandHeading(title: "Teams") {
                         MultiplayerServerAction(title: "New…", symbol: "plus", label: "New workspace", servers: teams.servers,
@@ -1364,7 +1364,7 @@ private struct MultiplayerPanelContent: View {
                               onCancelRename: { remote.cancelRename() },
                               onRename: { remote.rename(to: $0) },
                               onRetry: { remote.refresh() })
-        MultiplayerBand {
+        ThemeBand{
             MultiplayerLinkRow(symbol: "server.rack", title: "Hosting on this Mac",
                                caption: model.host.summary.phase == .running ? "Relay running on this Mac"
                                    : "Start or stop a relay here, with no Docker") { model.go(.hosting) }
@@ -1384,7 +1384,7 @@ private struct MultiplayerPanelContent: View {
         // Groups are a window page.
         let teams = model.share.teams
         if !teams.servers.isEmpty {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 0) {
                     MultiplayerBandHeading(title: "Groups")
                     MultiplayerWindowLinkRows(shortcuts: MultiplayerWindowShortcut.groups(teams.allGroups.count))
@@ -1439,7 +1439,7 @@ private struct MultiplayerPanelContent: View {
                 // What moved to the main window is a compact row each. Share… and Relay policy stay.
                 let waiting = share.unanswered(share.incomingAccess(server.id), on: server.id).count
                     + share.waitingApprovals(on: server.id).count
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: 0) {
                         MultiplayerBandHeading(title: "Share and consult") {
                             let canShare = !model.isBusy && !status.friends.isEmpty && !status.resources.isEmpty
@@ -1455,7 +1455,7 @@ private struct MultiplayerPanelContent: View {
                     }
                 }
                 let teams = share.teams
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: 0) {
                         MultiplayerBandHeading(title: "Teams")
                         MultiplayerWindowLinkRows(shortcuts: MultiplayerWindowShortcut.serverTeams(

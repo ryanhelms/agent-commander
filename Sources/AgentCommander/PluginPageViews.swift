@@ -11,14 +11,14 @@ import SwiftUI
 //   page_header    PageHeader               ThemeButtonStyle actions
 //   fact_column    PluginPageFacts          ShellReadoutStrip
 //   callout        Callout
-//   setting_row    PluginPageSettings       SettingRow, the theme's switch, MultiplayerMenuField
+//   setting_row    PluginPageSettings       SettingRow, the theme's switch, ThemeMenuField
 //   filter_chips   PluginPageChips          FilterChip
 //   schema_form    PluginPageForm           PluginSettingsSchema, PluginSettingField
 //   data_table     PluginPageTable          ShellTableRow, PluginPageColumns
 //   tree           PluginPageTree           PluginPageTreeRow, ShellSelectable          (new)
 //   live_list      PluginPageLiveList       PluginPageLiveRow, ShellTableRow            (new)
-//   inspector      PluginPageInspector      MultiplayerSummaryLine, MultiplayerOutputWell (new)
-//   log_tail       PluginPageLog            MultiplayerOutputWell
+//   inspector      PluginPageInspector      ThemeSummaryLine, ThemeOutputWell (new)
+//   log_tail       PluginPageLog            ThemeOutputWell
 //   aside          PluginPageAside          NetworkInspector, beside the column in NetworkSplit
 //
 //   Values     PluginPageLayout     where each node of a tree goes: header, column, inspector column
@@ -324,7 +324,7 @@ struct PluginPageFrame<Trailing: View, Content: View>: View {
                 ShellBandHeading(title: title ?? "", count: count) {
                     HStack(spacing: Space.s) {
                         if dropped > 0 {
-                            MultiplayerBadge(text: "\(dropped.formatted()) dropped", tone: .attention)
+                            ThemeBadge(text: "\(dropped.formatted()) dropped", tone: .attention)
                                 .help("The service dropped \(dropped.formatted()) updates for this data: they came faster or larger than a page may send.")
                         }
                         trailing
@@ -395,7 +395,7 @@ struct PluginPageTreeRow: View {
 
     private var label: some View {
         HStack(spacing: Space.s) {
-            if row.tone != .neutral { MultiplayerLamp(kind: row.tone.lamp, size: 8) }
+            if row.tone != .neutral { ThemeLamp(kind: row.tone.lamp, size: 8) }
             Text(row.title).themeType(theme.type.data)
                 .foregroundStyle(.theme(\.color.foreground))
                 .lineLimit(1).truncationMode(.middle)
@@ -435,7 +435,7 @@ struct PluginPageLiveRow: View {
                     .frame(width: PluginPageMeasure.timeColumn, alignment: .leading)
             }
             HStack(spacing: Space.xs + 1) {
-                if tone != .neutral { MultiplayerLamp(kind: tone.lamp, size: 8) }
+                if tone != .neutral { ThemeLamp(kind: tone.lamp, size: 8) }
                 Text(PluginPageLimits.clipped(item.title, to: 512)).themeType(theme.type.data)
                     .foregroundStyle(.theme(\.color.foreground))
                     .lineLimit(1).truncationMode(.head)
@@ -609,7 +609,7 @@ struct PluginPageTable: View {
             layout {
                 ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
                     HStack(spacing: Space.xs + 1) {
-                        if index == 0, tone != .neutral { MultiplayerLamp(kind: tone.lamp, size: 8) }
+                        if index == 0, tone != .neutral { ThemeLamp(kind: tone.lamp, size: 8) }
                         Text(cell).themeType(theme.type.data).monospacedDigit()
                             .foregroundStyle(.theme(index == 0 ? \.color.foreground : \.color.secondary))
                             .lineLimit(1).truncationMode(.middle)
@@ -641,7 +641,7 @@ struct PluginPageInspector: View {
             if !fields.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
-                        MultiplayerSummaryLine(label: field.label, value: field.value)
+                        ThemeSummaryLine(label: field.label, value: field.value)
                             .textSelection(.enabled)
                             .help(field.value)
                     }
@@ -653,7 +653,7 @@ struct PluginPageInspector: View {
             }
             if !shown.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    MultiplayerOutputWell(text: shown, lines: 18)
+                    ThemeOutputWell(text: shown, lines: 18)
                         .accessibilityLabel(format == .json ? "Text as JSON" : "Text")
                     HStack {
                         Spacer(minLength: 0)
@@ -691,7 +691,7 @@ struct PluginPageLog: View {
                 if lines.isEmpty {
                     Text(empty ?? "No log yet.").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                 } else {
-                    MultiplayerOutputWell(text: PluginPageText.log(lines, format: format), lines: 14)
+                    ThemeOutputWell(text: PluginPageText.log(lines, format: format), lines: 14)
                 }
             }
             .padding(.horizontal, theme.space.sectionInset)
@@ -767,7 +767,7 @@ struct PluginPageSettings: View {
                     .buttonStyle(ThemeButtonStyle())
             case .menu:
                 let options = Array((control.options ?? []).prefix(PluginPageLimits.options))
-                MultiplayerMenuField(label: row.title, placeholder: control.label ?? "Choose",
+                ThemeMenuField(label: row.title, placeholder: control.label ?? "Choose",
                                      options: options.map { (value: $0, title: $0) },
                                      selection: Binding(get: { row.value?.stringValue ?? "" },
                                                         set: { if $0 != row.value?.stringValue { change(row.id, .string($0)) } }))
@@ -825,9 +825,9 @@ struct PluginPageForm: View {
                         PluginSettingField(field: field, input: $input, problem: problems.byField[field.name])
                     }
                 } else {
-                    MultiplayerField(label: "Values as JSON", hint: schema.rawReason,
+                    ThemeLabeledField(label: "Values as JSON", hint: schema.rawReason,
                                      problem: problems.byField[PluginSettingsSchema.general]) {
-                        MultiplayerTextArea(label: "Values as JSON", text: $json, lines: 8)
+                        ThemeTextArea(label: "Values as JSON", text: $json, lines: 8)
                     }
                 }
                 HStack(spacing: Space.m) {
@@ -975,7 +975,7 @@ struct PluginPageAside: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(PluginPageLayout.children(of: entry)) { child in
                     if child.node.kind == .callout || child.node.kind == .factColumn || child.node.kind == .filterChips {
-                        MultiplayerBand { PluginPageNode(entry: child, context: context) }
+                        ThemeBand { PluginPageNode(entry: child, context: context) }
                     } else {
                         PluginPageNode(entry: child, context: context)
                     }
@@ -1118,5 +1118,67 @@ struct DeclarativePage: View {
         .frame(maxWidth: 540, alignment: .leading)
         .themePanel()
         .accessibilityIdentifier("plugin-page-unavailable")
+    }
+}
+
+// MARK: - Settings form fields
+
+/// One settings field: its name, the control for its kind, and its description and bounds, or
+/// the problem the last Save found in their place.
+struct PluginSettingField: View {
+    let field: PluginSettingsSchema.Field
+    @Binding var input: PluginSettingsInput
+    var problem: String? = nil
+    @Environment(\.theme) private var theme
+
+    private var text: Binding<String> {
+        Binding(get: { input.text[field.name] ?? "" }, set: { input.text[field.name] = $0.isEmpty ? nil : $0 })
+    }
+
+    private var hint: String? {
+        let parts = [field.detail, field.hint.map { $0 + "." }].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    var body: some View {
+        ThemeLabeledField(label: field.isRequired ? "\(field.title) · required" : field.title, hint: hint, problem: problem) {
+            switch field.kind {
+            case .text:
+                ThemeTextField(label: field.title, placeholder: field.isRequired ? "" : "Not set", text: text)
+            case .number(let integer):
+                ThemeTextField(label: field.title, placeholder: integer ? "42" : "2.5", text: text, monospaced: true)
+                    .frame(maxWidth: 180, alignment: .leading)
+            case .boolean:
+                HStack(spacing: Space.s) {
+                    Toggle(field.title, isOn: Binding(get: { input.flags[field.name] ?? false }, set: { input.flags[field.name] = $0 }))
+                        .labelsHidden().themeSwitch()
+                        .accessibilityLabel(field.title)
+                    Text(input.flags[field.name].map { $0 ? "On" : "Off" } ?? (field.isRequired ? "Off" : "Not set"))
+                        .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                }
+            case .choice(let options):
+                ThemeMenuField(label: field.title, placeholder: "Not set",
+                               options: (field.isRequired ? [] : [(value: "", title: "Not set")]) + options.map { (value: $0, title: $0) },
+                               selection: text)
+            case .list:
+                PluginBufferedTextArea(label: field.title, text: text, lines: 4)
+            }
+        }
+        .accessibilityIdentifier("plugin-setting-\(field.name)")
+    }
+}
+
+/// A `ThemeTextArea` whose text the view itself holds while the person types. The sheet's
+/// draft round-trips through the plugin feed, and a text view fed that echo can overwrite
+/// keystrokes typed before it arrives. The draft still receives every change. The grant sheet
+/// (PluginsPage.swift) uses it for settings edited as JSON.
+struct PluginBufferedTextArea: View {
+    let label: String
+    @Binding var text: String
+    var lines = 3
+    @State private var typed: String? = nil
+
+    var body: some View {
+        ThemeTextArea(label: label, text: Binding(get: { typed ?? text }, set: { typed = $0; text = $0 }), lines: lines)
     }
 }

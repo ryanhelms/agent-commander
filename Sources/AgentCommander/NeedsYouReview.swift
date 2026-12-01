@@ -207,9 +207,9 @@ struct NeedsYouReviewAnswer: View {
         }
     }
 
-    private func line(_ text: String, lamp: MultiplayerLamp.Kind, role: KeyPath<Theme, ThemeColor> & Sendable) -> some View {
+    private func line(_ text: String, lamp: ThemeLamp.Kind, role: KeyPath<Theme, ThemeColor> & Sendable) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-            MultiplayerLamp(kind: lamp)
+            ThemeLamp(kind: lamp)
             Text(text).themeType(theme.type.sub).foregroundStyle(.theme(role))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -621,7 +621,7 @@ struct NeedsYouReview: View {
     @ViewBuilder private var evidence: some View {
         if let detail, !detail.evidence.isEmpty {
             section(detail.evidenceTitle) {
-                MultiplayerOutputWell(text: detail.evidence.joined(separator: "\n"), lines: shown == .full ? 16 : 9)
+                ThemeOutputWell(text: detail.evidence.joined(separator: "\n"), lines: shown == .full ? 16 : 9)
             }
         }
     }
@@ -719,7 +719,7 @@ struct NeedsYouReview: View {
         return true
     }
 
-    private func lamp(_ phase: NeedsYouReviewPhase) -> MultiplayerLamp.Kind {
+    private func lamp(_ phase: NeedsYouReviewPhase) -> ThemeLamp.Kind {
         switch phase {
         case .waiting, .loading: return .waiting
         case .answered(let decision):

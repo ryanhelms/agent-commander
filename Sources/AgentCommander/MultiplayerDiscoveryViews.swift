@@ -6,10 +6,10 @@ import SwiftUI
 // model (MultiplayerDiscovery.swift) owns the verbs.
 //
 // ATOMIC LEVELS in this file:
-//   atoms      reused: MultiplayerMark, MultiplayerBadge, MultiplayerLamp, MultiplayerStepMark,
+//   atoms      reused: MultiplayerMark, ThemeBadge, ThemeLamp, MultiplayerStepMark,
 //              MultiplayerFingerprintText, MultiplayerSpinner, the tray button and switch styles
 //   molecules  reused: MultiplayerRelayRow (MultiplayerTailnet.swift), MultiplayerProbeStepRow,
-//              MultiplayerWell, MultiplayerBandHeading, MultiplayerStateLabel,
+//              ThemeWell, MultiplayerBandHeading, MultiplayerStateLabel,
 //              MultiplayerRequestAccess (MultiplayerMembershipRequests.swift)
 //              new: MultiplayerJoinChecklistView
 //   organism   MultiplayerRelaysNearbyBand
@@ -18,7 +18,7 @@ import SwiftUI
 
 extension MultiplayerDiscoveredRelay {
     /// Where the relay stands, as its row's lamp and word.
-    var rowState: (lamp: MultiplayerLamp.Kind, text: String, tone: Tone) {
+    var rowState: (lamp: ThemeLamp.Kind, text: String, tone: Tone) {
         switch step {
         case .unreachable, .unknown: (.off, "Unreachable", .neutral)
         case .confirm: (.waiting, "Confirm to join", .attention)
@@ -29,7 +29,7 @@ extension MultiplayerDiscoveredRelay {
     }
 
     /// The row's state once the relay turned the sign-in away: where the request to join stands.
-    static func rowState(asked request: MultiplayerMembershipRequestStatus) -> (lamp: MultiplayerLamp.Kind, text: String, tone: Tone) {
+    static func rowState(asked request: MultiplayerMembershipRequestStatus) -> (lamp: ThemeLamp.Kind, text: String, tone: Tone) {
         switch request.phase {
         case .requestable: (.waiting, "Request access", .attention)
         case .sending: (.waiting, "Sending…", .focus)
@@ -86,14 +86,14 @@ struct MultiplayerJoinChecklistView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(checklist.steps.enumerated()), id: \.element.id) { index, step in
-                if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+                if index > 0 { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                 MultiplayerProbeStepRow(number: index + 1, title: step.stage.title, passed: step.mark.passed,
                                         detail: step.detail) {
                     extra(for: step)
                 }
             }
             Text(checklist.hint)
-                .font(MultiplayerTheme.sub)
+                .font(ThemeRole.sub)
                 .foregroundStyle(.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, Space.xs)
@@ -102,18 +102,18 @@ struct MultiplayerJoinChecklistView: View {
 
     @ViewBuilder private func extra(for step: MultiplayerJoinChecklist.Step) -> some View {
         if step.stage == .certificate, let fingerprint = checklist.fingerprint {
-            MultiplayerWell {
+            ThemeWell {
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text("SHA-256 fingerprint to pin")
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                     MultiplayerFingerprintText(fingerprint: fingerprint)
                     if let matches = checklist.advertisedMatches {
                         // A hint from an untrusted record: it informs the check, it never replaces it.
                         Text(matches ? "The relay advertises the same fingerprint on the local network. That is a hint, not proof."
                                      : "The relay advertises a different fingerprint on the local network. Don’t confirm until its admin has checked.")
-                            .font(MultiplayerTheme.sub)
-                            .foregroundStyle(matches ? MultiplayerTheme.secondary : MultiplayerTheme.attention)
+                            .font(ThemeRole.sub)
+                            .foregroundStyle(matches ? ThemeRole.secondary : ThemeRole.attention)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -144,7 +144,7 @@ struct MultiplayerJoinChecklistView: View {
                        perform: onJoinTailnet)
             } else {
                 Text("Use the Tailnet section below to join one.")
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -205,7 +205,7 @@ struct MultiplayerRelaysNearbyBand: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerBandHeading(title: "Relays nearby", count: relays.isEmpty ? nil : "\(relays.count)") {
                     if isReading, relays.isEmpty { MultiplayerSpinner().accessibilityLabel("Looking for relays") }
@@ -213,8 +213,8 @@ struct MultiplayerRelaysNearbyBand: View {
                 if relays.isEmpty {
                     if let failure {
                         Text(failure)
-                            .font(MultiplayerTheme.sub)
-                            .foregroundStyle(MultiplayerTheme.failure)
+                            .font(ThemeRole.sub)
+                            .foregroundStyle(ThemeRole.failure)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     } else {
@@ -225,7 +225,7 @@ struct MultiplayerRelaysNearbyBand: View {
                     VStack(spacing: 0) {
                         ForEach(Array(relays.enumerated()), id: \.element.id) { index, relay in
                             if index > 0 {
-                                Rectangle().fill(MultiplayerTheme.hair).frame(height: 1).padding(.horizontal, Space.s)
+                                Rectangle().fill(ThemeRole.hair).frame(height: 1).padding(.horizontal, Space.s)
                             }
                             MultiplayerRelayRow(relay: relay, isChosen: relay.id == selected, request: request(relay)) { onSelect(relay.id) }
                             if relay.id == selected, let checklist {
@@ -237,25 +237,25 @@ struct MultiplayerRelaysNearbyBand: View {
                                     .padding(.bottom, Space.s)
                                     // The chosen row's marker runs on beside its steps.
                                     .overlay(alignment: .leading) {
-                                        Rectangle().fill(MultiplayerTheme.focus).frame(width: theme.line.selectedMarker)
+                                        Rectangle().fill(ThemeRole.focus).frame(width: theme.line.selectedMarker)
                                     }
                                     .transition(.opacity)
                             }
                         }
                     }
                     .padding(.horizontal, -Space.s)
-                    .animation(MultiplayerTheme.Motion.ease(), value: selected)
+                    .animation(ThemeRole.Motion.ease(), value: selected)
                     if selected == nil { note("Choose a relay to see what joining it takes.") }
                 }
                 if let notifies {
                     HStack(spacing: Space.s) {
                         Text("Notify me about relays nearby")
-                            .font(MultiplayerTheme.sub)
+                            .font(ThemeRole.sub)
                             .foregroundStyle(.inkSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityHidden(true)
                         Toggle("Notify me about relays nearby", isOn: notifies)
-                            .toggleStyle(MultiplayerSwitchStyle())
+                            .toggleStyle(ThemeSwitchStyle())
                     }
                     .frame(minHeight: theme.space.controlHeight)
                 }
@@ -265,7 +265,7 @@ struct MultiplayerRelaysNearbyBand: View {
 
     private func note(_ text: String) -> some View {
         Text(text)
-            .font(MultiplayerTheme.sub)
+            .font(ThemeRole.sub)
             .foregroundStyle(.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
     }

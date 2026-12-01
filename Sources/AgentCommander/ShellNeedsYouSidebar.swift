@@ -34,7 +34,7 @@ struct ShellInboxCell: View {
                         }
                     } else {
                         HStack(spacing: Space.xs + 1) {
-                            MultiplayerLamp(kind: .on, size: 8)
+                            ThemeLamp(kind: .on, size: 8)
                             Text("Nothing is waiting for you").themeType(theme.type.sub)
                                 .foregroundStyle(.theme(\.color.secondary)).lineLimit(2)
                         }

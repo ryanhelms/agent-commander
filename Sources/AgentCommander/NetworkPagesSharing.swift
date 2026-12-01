@@ -45,7 +45,7 @@ struct NetworkGrantInspector: View {
         return NetworkInspector(title: "Share", serverID: server, serverName: state.serverName(server), note: state.grantHint,
                          close: actions.closeGrant) {
             if let refusal = state.grantRefusal {
-                MultiplayerBand { MultiplayerBanner(kind: .failure, message: refusal) }
+                ThemeBand{ MultiplayerBanner(kind: .failure, message: refusal) }
                     .accessibilityIdentifier("network-grant-refusal")
             }
             MultiplayerGrantSheet(draft: pages.drafts.grant, servers: state.online.map(\.summary),
@@ -299,7 +299,7 @@ struct NetworkAccessTable: View {
                 ShellCellText(title: row.resourceName, detail: row.result?.rowText ?? MultiplayerAccessRequestsPage.detail(request),
                               detailTone: row.result?.rowTone ?? .neutral)
                     .shellCell(Self.what)
-                MultiplayerBadge(text: row.isIncoming ? "to you" : "by you", tone: row.isIncoming ? .attention : .neutral)
+                ThemeBadge(text: row.isIncoming ? "to you" : "by you", tone: row.isIncoming ? .attention : .neutral)
                     .shellCell(Self.way)
                 ShellCellFigure(text: MultiplayerActivityRow.time(request.createdAt, now: now)).shellCell(Self.sent)
             } verbs: {
@@ -426,18 +426,18 @@ struct NetworkApprovalsPage: View {
         return NetworkInspector(title: "Access request", serverID: row.server, serverName: row.serverName,
                                 state: row.isRunning ? (.waiting, "Sending", .neutral) : nil,
                                 note: row.result?.rowText, close: { select(access: nil) }) {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        MultiplayerSummaryLine(label: line.label, value: line.value)
+                        ThemeSummaryLine(label: line.label, value: line.value)
                     }
                     if !note.isEmpty {
-                        Text("“\(note)”").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                        Text("“\(note)”").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                             .accessibilityLabel("Note: \(note)")
                             .accessibilityIdentifier("network-access-note")
                     }
-                    Text(explanation).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
+                    Text(explanation).font(ThemeRole.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         } footer: {
@@ -478,7 +478,7 @@ struct NetworkApprovalsPage: View {
                              state: row.isRunning ? (.waiting, "Answering", .neutral) : nil,
                              note: row.result?.rowText ?? row.answer.map(approval.outcomeTitle), close: actions.close) {
                 MultiplayerApprovalPage(approval: approval, serverName: row.serverName,
-                                        color: MultiplayerTheme.swatch(for: row.server), resourceName: row.resourceName,
+                                        color: ThemeRole.swatch(for: row.server), resourceName: row.resourceName,
                                         kind: server?.resources.first { $0.id == approval.resource }?.kind ?? "",
                                         grant: server?.grants.first {
                                             $0.resource == approval.resource && $0.capability == approval.action
@@ -566,7 +566,7 @@ struct NetworkSharedTable: View {
             Text("no one yet").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
         } else {
             HStack(spacing: Space.xs) {
-                ForEach(people.prefix(3), id: \.self) { MultiplayerAvatar(image: nil, name: $0, size: 18) }
+                ForEach(people.prefix(3), id: \.self) { ThemeAvatar(image: nil, name: $0, size: 18) }
                 Text(people.prefix(2).map(\.multiplayerDisplay).joined(separator: ", ") + (people.count > 2 ? " +\(people.count - 2)" : ""))
                     .themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
             }
@@ -590,7 +590,7 @@ struct NetworkSharedInspector: View {
                          note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil,
                          close: close) {
             if !row.holders.isEmpty {
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: Space.s) {
                         MultiplayerBandHeading(title: "Control", count: "\(row.holders.count)")
                         ForEach(row.holders) { holder in
@@ -601,11 +601,11 @@ struct NetworkSharedInspector: View {
                     }
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
                     MultiplayerBandHeading(title: "Grants", count: row.grants.isEmpty ? nil : "\(row.grants.count)")
                     if row.grants.isEmpty {
-                        Text("No one can use this yet.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                        Text("No one can use this yet.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     }
                     ForEach(row.grants) { grant in
                         let key = "\(row.server)/\(grant.id)"

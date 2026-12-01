@@ -47,8 +47,8 @@ struct NeedsYouOriginCell: View {
                     .overlay { shape.strokeBorder(.theme(\.surface.markEdge)) }
                     .padding(.leading, Space.s + 4)
             case .friend(let handle, _, let serverID):
-                MultiplayerSwatch(color: MultiplayerTheme.swatch(for: serverID))
-                MultiplayerAvatar(image: nil, name: handle, size: theme.space.rowIcon)
+                MultiplayerSwatch(color: ThemeRole.swatch(for: serverID))
+                ThemeAvatar(image: nil, name: handle, size: theme.space.rowIcon)
             case .plugin:
                 // A plugin is a square mark, as a worker is: both are on this Mac.
                 let shape = RoundedRectangle(cornerRadius: theme.radius.chip, style: .continuous)

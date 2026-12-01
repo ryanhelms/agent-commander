@@ -162,7 +162,7 @@ final class AdapterUpdateFeed {
     @ObservationIgnored private var lastCall = 0
 
     /// Failures in a row after which an old service is asked again only at the longest interval.
-    static let unsupportedFailures = 6
+    static let unsupportedFailures = EventStreamRetry.maximumDelayFailureCount
 
     init(connect: @escaping Connect, pause: @escaping Pause = AdapterUpdateFeed.sleep) {
         self.connect = connect
@@ -179,12 +179,10 @@ final class AdapterUpdateFeed {
 
     /// 1, 2, 4, 8, 16 and then 30 seconds between attempts.
     nonisolated static func delay(afterFailures failures: Int) -> Duration {
-        .seconds(min(30, 1 << min(max(failures - 1, 0), 5)))
+        EventStreamRetry.delay(afterFailures: failures)
     }
 
-    nonisolated static let sleep: Pause = { failures in
-        try await Task.sleep(for: delay(afterFailures: failures))
-    }
+    nonisolated static let sleep: Pause = EventStreamRetry.sleep(afterFailures:)
 
     /// Replaces the set. An equal set changes nothing, so views are not invalidated.
     func apply(_ snapshot: [AdapterUpdate]) {

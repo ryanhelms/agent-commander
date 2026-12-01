@@ -264,7 +264,7 @@ final class ContributionMirror {
     /// Applies the cached third-party half at once, so the first frame the window draws has it.
     /// Without `connect` the mirror never follows the service (a preview or a test).
     init(system: ContributionRegistry = .system, cache: ContributionCache? = nil, connect: Connect? = nil,
-         pause: @escaping Pause = AdapterUpdateFeed.sleep) {
+         pause: @escaping Pause = EventStreamRetry.sleep(afterFailures:)) {
         registry = system
         themes = ThemeCatalog(registry: system)
         layouts = LayoutCatalog(registry: system)
@@ -349,7 +349,7 @@ final class ContributionMirror {
             guard call == generation, !Task.isCancelled else { return }
             if unsupported {
                 markUnsupported()
-                failures = max(failures, AdapterUpdateFeed.unsupportedFailures - 1)
+                failures = max(failures, EventStreamRetry.maximumDelayFailureCount - 1)
             } else {
                 markOffline()
             }

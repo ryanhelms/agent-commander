@@ -16,11 +16,10 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 140 entries in 13 files
+[5.2] Agents and Projects, app half: 132 entries in 10 files
 Sources/AgentCommander/AgentCommander.swift
     ConsoleDisclosureStore
 Sources/AgentCommander/CockpitModel.swift
-    AGUIStreamError
     CommanderLink
     CompactionFixture
     CompactionSummaryStore
@@ -121,8 +120,6 @@ Sources/AgentCommander/Components.swift
     TranscriptOrigin
     WorkerInputOwner
     WorkerPromptCapabilities
-Sources/AgentCommander/ContributionMirror.swift
-    AGUIEventStreamParser
 Sources/AgentCommander/Molecules.swift
     FollowUpContextAccess
     FollowUpContextChip
@@ -154,14 +151,6 @@ Sources/AgentCommander/Organisms.swift
     WallFrames
     WallPlan
     WallReveal
-Sources/AgentCommander/PluginPage.swift
-    AGUIEventStreamParser
-    AGUIValue
-    AGUIValue.compactText
-Sources/AgentCommander/PluginPageViews.swift
-    AGUIValue
-    AGUIValue.compactText
-    AGUIValue.prettyText
 Sources/AgentCommander/ShellContributions.swift
     ProjectEntry
 Sources/AgentCommander/ShellLive.swift
@@ -203,7 +192,7 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/SingleInstanceLaunch.swift
     CommanderExternalLink
 
-[5.6] Network and the tray, app half: 72 entries in 12 files
+[5.6] Network and the tray, app half: 55 entries in 9 files
 Sources/AgentCommander/AgentCommander.swift
     MultiplayerLaunch
     MultiplayerMenuBarLabel
@@ -237,27 +226,14 @@ Sources/AgentCommander/ContributionMirror.swift
     MultiplayerHelperLocator
 Sources/AgentCommander/NetworkPageMolecules.swift
     MultiplayerAnswer
-    MultiplayerAvatar
-    MultiplayerBand
-    MultiplayerLamp
     MultiplayerRowVerb
     MultiplayerSpinner
     MultiplayerStateLabel
-    MultiplayerSummaryLine
     MultiplayerSwatch
-    MultiplayerTheme
     MultiplayerVerbStrip
     NetworkActionResult
     NetworkPages
     NetworkPlace
-Sources/AgentCommander/PluginPageViews.swift
-    MultiplayerBadge
-    MultiplayerBand
-    MultiplayerField
-    MultiplayerLamp
-    MultiplayerMenuField
-    MultiplayerSummaryLine
-    MultiplayerTextArea
 Sources/AgentCommander/ShellLive.swift
     MultiplayerAccessRequest
     MultiplayerAnswer
@@ -276,18 +252,11 @@ Sources/AgentCommander/ShellLive.swift
     NetworkSentTally
     String.multiplayerDisplay
 Sources/AgentCommander/ShellMolecules.swift
-    MultiplayerAvatar
     MultiplayerHostSummary
-    MultiplayerLamp
-Sources/AgentCommander/ShellNeedsYouSidebar.swift
-    MultiplayerLamp
 Sources/AgentCommander/ShellPages.swift
     NetworkPlace
 Sources/AgentCommander/SingleInstanceLaunch.swift
     MultiplayerModel
-Sources/AgentCommander/ThemeAtoms.swift
-    MultiplayerLamp
-    MultiplayerSwitchStyle
 
 [5.8] People: 11 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
@@ -307,7 +276,7 @@ Sources/AgentCommander/SingleInstanceLaunch.swift
     MultiplayerLinkWindow
     MultiplayerModel.startActivityWatch
 
-[5.9] Teams, app half: 8 entries in 4 files
+[5.9] Teams, app half: 7 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
     LiveTeamsPage
     TeamsPagesLiveState
@@ -315,8 +284,6 @@ Sources/AgentCommander/CommanderWindowRouter.swift
     TeamsBand
     TeamsKey
     TeamsPlace
-Sources/AgentCommander/PluginPageViews.swift
-    MultiplayerOutputWell
 Sources/AgentCommander/ShellLive.swift
     LiveShell.isTeamsPlace
     MultiplayerWorkspace
@@ -329,7 +296,7 @@ Sources/AgentCommander/CockpitView.swift
 Sources/AgentCommander/ShellLive.swift
     CommanderHostsContext
 
-[5.13] Plugins, Settings and Appearance: 38 entries in 8 files
+[5.13] Plugins, Settings and Appearance: 34 entries in 7 files
 Sources/AgentCommander/AgentCommander.swift
     SingleInstanceSettingsPage
 Sources/AgentCommander/CockpitModel.swift
@@ -363,11 +330,6 @@ Sources/AgentCommander/CockpitView.swift
     PluginsPage
 Sources/AgentCommander/ContributionMirror.swift
     Plugin
-Sources/AgentCommander/PluginPageViews.swift
-    PluginSettingField
-    PluginSettingsInput
-    PluginSettingsProblems
-    PluginSettingsSchema
 Sources/AgentCommander/ShellContributions.swift
     PluginTally
 Sources/AgentCommander/ShellLive.swift
@@ -377,17 +339,12 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/SingleInstanceLaunch.swift
     SingleInstancePreference
 
-[5.16] One generated service client and one stream client: 16 entries in 1 files
+[5.16] One generated service client and one stream client: 11 entries in 1 files
 Sources/AgentCommander/ServiceClient.swift
     AGUIMessage
     AGUINode
     AGUIRunNode
     AGUIStamp
-    AGUIValue
-    AGUIValue.arrayValue
-    AGUIValue.compactText
-    AGUIValue.prettyText
-    AGUIValueError
     AGUIWorkerNode
     Dictionary.optionalBool
     Dictionary.optionalInt
@@ -396,7 +353,7 @@ Sources/AgentCommander/ServiceClient.swift
     WorkerInterruptReceipt
     WorkerPromptCapabilities
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 38 entries in 10 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 36 entries in 8 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -425,8 +382,6 @@ Sources/AgentCommander/Components.swift
     ContributedHarnessNames
     ProviderAvailability
     ProviderAvailabilityStatement
-Sources/AgentCommander/ContributionMirror.swift
-    AdapterUpdateFeed
 Sources/AgentCommander/Molecules.swift
     HarnessAccent.headerRule
     HarnessAccentStore
@@ -437,8 +392,6 @@ Sources/AgentCommander/Organisms.swift
     ReservedInputCue
     ShapeStyle.consoleHeaderControlInk
     View.harnessConsoleSurface
-Sources/AgentCommander/PluginPage.swift
-    AdapterUpdateFeed
 Sources/AgentCommander/ShellContributions.swift
     HarnessTally
 Sources/AgentCommander/ShellLive.swift

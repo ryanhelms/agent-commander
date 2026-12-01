@@ -68,7 +68,7 @@ enum WallSample {
                                               offered: NetworkSample.agentActions, granted: [MultiplayerSharePolicy.watch],
                                               capabilities: NetworkSample.opus)
         return AnyView(RemoteWorkerZoom(worker: worker, watch: watch(now: now), entry: entry,
-                                        color: MultiplayerTheme.swatch(for: worker.server), interval: 2, now: now,
+                                        color: ThemeRole.swatch(for: worker.server), interval: 2, now: now,
                                         onRetry: {}, onOpenTray: {}))
     }
 }
