@@ -17,6 +17,7 @@ import (
 )
 
 const managedChatTurnLimit = 10
+const managedChatAttachmentReview = "The attachment reached the AC Inbox. It exceeds the 64 KiB managed reply limit and needs a manual reply."
 
 type managedChat struct {
 	Handle                string    `json:"handle"`
@@ -230,21 +231,30 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 	}
 	for _, note := range inbox.Messages {
 		question := note.ReplyTo == "" || (receiver.AnswerMessages && note.ExpectReply)
-		if receiver.TurnsSettled < managedChatTurnLimit && !note.DeliveryOnly &&
-			question && !note.ReceivedAt.Before(receiver.StartsAt) {
-			var text string
+		if !note.DeliveryOnly && question && !note.ReceivedAt.Before(receiver.StartsAt) {
+			var text, status string
+			attachmentQuestion := note.Attachment != nil && receiver.AnswerTextAttachments && note.ExpectReply
 			switch {
-			case note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping"):
-				text = note.Text
-			case note.Attachment != nil && receiver.AnswerTextAttachments && note.ExpectReply:
-				// Unreadable, binary, or oversized attachments remain ordinary inbox items.
-				text, _ = actions.ManagedChatAttachmentText(cfg, receiver.Resource, receiver.Peer, note)
+			case attachmentQuestion && note.Attachment.Size > actions.ManagedChatTextLimit:
+				// No model turn is needed to report the Inbox delivery. A
+				// full model-turn budget need not suppress this status.
+				status = managedChatAttachmentReview
+			case receiver.TurnsSettled < managedChatTurnLimit:
+				switch {
+				case note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping"):
+					text = note.Text
+				case attachmentQuestion:
+					// Invalid UTF-8 and unreadable bodies stay in the Inbox.
+					text, _ = actions.ManagedChatAttachmentText(cfg, receiver.Resource, receiver.Peer, note)
+				}
 			}
-			if text != "" {
-				if !a.processManagedChatNote(ctx, s, receiver, note, text) {
+			if text != "" || status != "" {
+				if !a.processManagedChatNote(ctx, s, receiver, note, text, status) {
 					return
 				}
-				receiver.TurnsSettled++
+				if text != "" {
+					receiver.TurnsSettled++
+				}
 			}
 		}
 		receiver.After = note.ID
@@ -255,7 +265,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 	}
 }
 
-func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver managedChat, note actions.ChatNote, text string) (settled bool) {
+func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver managedChat, note actions.ChatNote, text, status string) (settled bool) {
 	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	grants, err := a.readGrants(probe, s)
@@ -270,6 +280,12 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	if !slices.ContainsFunc(grants.rows, func(row trayGrant) bool { return row.ID == grant && row.ExpiresAt.After(time.Now()) }) {
 		return true
 	}
+	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
+	input := chatInput{To: receiver.PeerHandle, ID: "reply-" + note.ID, inheritedTopic: note.Topic}
+	if status != "" {
+		input.DeliveryOnly, input.Text = true, status
+		return a.sendManagedChatText(probe, s, binding, note, input)
+	}
 	expires := note.ReceivedAt.Add(2 * time.Minute)
 	if expires.After(receiver.ExpiresAt) {
 		expires = receiver.ExpiresAt
@@ -279,8 +295,6 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	}
 	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
 		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
-	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
-	input := chatInput{To: receiver.PeerHandle, ID: "reply-" + note.ID, inheritedTopic: note.Topic}
 	if answer == "" {
 		if !terminal || !receiver.AnswerMessages {
 			return terminal

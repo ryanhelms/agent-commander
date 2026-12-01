@@ -922,7 +922,6 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		t.Fatal("a changed question reused the ID of a submitted attachment")
 	}
 	questionBody := []byte(maximumManagedQuestion())
-	questionDigest := sha256.Sum256(questionBody)
 	var sharedTopicID string
 	for _, direction := range []struct {
 		from, to *pilotPeer
@@ -936,19 +935,44 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		}, ExpectReply: true, Data: invalid}
 		must(direction.from, "file-part", direction.token, chatInput{To: direction.to.handle,
 			ID: "marked-binary", File: binary}, nil)
-		var longQuestion struct{ MessageID string }
-		for index := 0; index*partSize < len(questionBody); index++ {
-			part := &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{
-				Name: "question.txt", Size: int64(len(questionBody)), SHA256: hex.EncodeToString(questionDigest[:]),
-			}, ExpectReply: true, Index: int64(index),
-				Data: questionBody[index*partSize : min((index+1)*partSize, len(questionBody))]}
-			must(direction.from, "file-part", direction.token,
-				chatInput{To: direction.to.handle, ID: "long-question", File: part, Topic: "Fixture calculations"}, &longQuestion)
+		sendAttachmentQuestion := func(id string, contents []byte) string {
+			t.Helper()
+			digest := sha256.Sum256(contents)
+			var result struct{ MessageID string }
+			for index := 0; index*partSize < len(contents); index++ {
+				part := &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{
+					Name: "question.txt", Size: int64(len(contents)), SHA256: hex.EncodeToString(digest[:]),
+				}, ExpectReply: true, Index: int64(index),
+					Data: contents[index*partSize : min((index+1)*partSize, len(contents))]}
+				must(direction.from, "file-part", direction.token,
+					chatInput{To: direction.to.handle, ID: id, File: part, Topic: "Fixture calculations"}, &result)
+			}
+			return result.MessageID
 		}
+		exceedsLimit := append(bytes.Clone(questionBody), '\n')
+		manualQuestion := sendAttachmentQuestion("manual-attachment-question", exceedsLimit)
+		var manual inbox
+		must(direction.from, "wait", direction.token, chatInput{WaitSeconds: 10, ReplyTo: manualQuestion}, &manual)
+		if len(manual.Messages) != 1 || !manual.Messages[0].DeliveryOnly || manual.Messages[0].ExpectReply ||
+			manual.Messages[0].ReplyTo != manualQuestion || manual.Messages[0].Text != managedChatAttachmentReview ||
+			manual.Messages[0].Topic == nil || manual.Messages[0].Topic.Name != "Fixture calculations" ||
+			direction.to.workspaceStarts.Load() != before {
+			t.Fatalf("oversized attachment did not get a correlated Inbox status without a provider turn: %+v", manual)
+		}
+		latestManual := sendAttachmentQuestion("manual-attachment-question", exceedsLimit)
+		if latestManual != manualQuestion {
+			t.Fatal("retry changed the attachment question's identity")
+		}
+		var afterReplay inbox
+		must(direction.from, "wait", direction.token, chatInput{ReplyTo: manualQuestion}, &afterReplay)
+		if len(afterReplay.Messages) != 1 || afterReplay.Messages[0].ID != manual.Messages[0].ID {
+			t.Fatalf("attachment replay returned another manual-reply status: %+v", afterReplay)
+		}
+		longQuestion := sendAttachmentQuestion("long-question", questionBody)
 		var longAnswer inbox
-		must(direction.from, "wait", direction.token, chatInput{WaitSeconds: 10, ReplyTo: longQuestion.MessageID}, &longAnswer)
+		must(direction.from, "wait", direction.token, chatInput{WaitSeconds: 10, ReplyTo: longQuestion}, &longAnswer)
 		if len(longAnswer.Messages) != 1 || longAnswer.Messages[0].Text != "56" ||
-			longAnswer.Messages[0].ReplyTo != longQuestion.MessageID || direction.to.workspaceStarts.Load() != before+1 {
+			longAnswer.Messages[0].ReplyTo != longQuestion || direction.to.workspaceStarts.Load() != before+1 {
 			t.Fatalf("expected one correlated text-only answer and no binary turn: %+v", longAnswer)
 		}
 		topic := longAnswer.Messages[0].Topic
@@ -960,7 +984,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		}
 		sharedTopicID = topic.ID
 		var fileProof struct{ Parts []chatFilePartStatus }
-		must(direction.from, "file-status", direction.token, chatInput{MessageID: longQuestion.MessageID,
+		must(direction.from, "file-status", direction.token, chatInput{MessageID: longQuestion,
 			PartCount: (len(questionBody) + partSize - 1) / partSize}, &fileProof)
 		verified := false
 		for _, part := range fileProof.Parts {
