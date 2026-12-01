@@ -21,6 +21,7 @@ type launchPreparation struct {
 	projectPath          string
 	source, isolated     *worktrees.Checkout
 	err                  error
+	harnessGate          func() error
 	legacy               *legacySessionProof
 	legacySpec           LaunchSpec
 }
@@ -44,6 +45,11 @@ func (s *service) prepareLaunch(ctx context.Context, input launchPrerequisites) 
 	if prepared, ok := ctx.Value(launchCheckKey{}).(launchPreparation); ok {
 		if prepared.input != input {
 			return launchPreparation{}, conflict("launch changed during verification")
+		}
+		if prepared.harnessGate != nil {
+			if err := prepared.harnessGate(); err != nil {
+				return launchPreparation{}, err
+			}
 		}
 		return prepared, prepared.err
 	}
@@ -74,19 +80,8 @@ func (s *service) checkLaunch(ctx context.Context, prepared *launchPreparation) 
 				}
 			}
 		}
-		var checkClient func(string) error
-		if launcher, ok := s.agentsState().launcher.(interface{ CheckClient(string) error }); ok {
-			checkClient = launcher.CheckClient
-		}
-		if input.chatReplyOnly {
-			if launcher, ok := s.agentsState().launcher.(interface{ CheckChatReplyClient(string) error }); ok {
-				checkClient = launcher.CheckChatReplyClient
-			}
-		}
-		if checkClient != nil {
-			if err := checkClient(input.client); err != nil {
-				return conflict(err.Error())
-			}
+		if err := s.checkFreshClient(prepared); err != nil {
+			return conflict(err.Error())
 		}
 	} else {
 		placement, ok := s.agentsState().launcher.(hostPlacement)
@@ -126,5 +121,28 @@ func (s *service) checkLaunch(ctx context.Context, prepared *launchPreparation) 
 		return conflict(err.Error())
 	}
 	prepared.source, prepared.isolated, prepared.checkout = &base, &placement, placement.Path
+	return nil
+}
+
+func (s *service) checkFreshClient(prepared *launchPreparation) error {
+	state := s.agentsState()
+	input := prepared.input
+	if checker, ok := state.launcher.(interface {
+		CheckFreshClient(string, bool) (string, error)
+	}); ok {
+		id, err := checker.CheckFreshClient(input.client, input.chatReplyOnly)
+		if id != "" && state.prepareHarnessGate != nil {
+			prepared.harnessGate = state.prepareHarnessGate(id)
+		}
+		return err
+	}
+	if input.chatReplyOnly {
+		if checker, ok := state.launcher.(interface{ CheckChatReplyClient(string) error }); ok {
+			return checker.CheckChatReplyClient(input.client)
+		}
+	}
+	if checker, ok := state.launcher.(interface{ CheckClient(string) error }); ok {
+		return checker.CheckClient(input.client)
+	}
 	return nil
 }

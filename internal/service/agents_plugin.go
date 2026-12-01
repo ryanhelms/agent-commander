@@ -19,7 +19,8 @@ type agentsState struct {
 	Runs          []*Run
 	PromptParts   map[string][]PromptPart
 
-	launcher Launcher
+	launcher           Launcher
+	prepareHarnessGate func(id string) func() error
 
 	// Live state is outside state.json and the endpoint rollback.
 	process             sync.Mutex               // order launches and stops across their external effects

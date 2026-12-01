@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,12 +29,12 @@ type Monitor struct {
 	newWatcher    func() (statusChangeWatcher, error)
 	pathsChanged  chan struct{}
 	statusChanged chan struct{}
+	settings      atomic.Pointer[map[string]Settings] // immutable, published after saving
 
 	mu sync.Mutex
 	// contributed holds the third-party plugins' entries, after the catalog.
 	contributed []Entry
 	statuses    map[string]Status
-	settings    map[string]Settings
 	prints      map[string]statusFingerprint
 	inFlight    map[string]bool
 	again       map[string]bool
@@ -61,7 +63,7 @@ func NewMonitor(stateDir string, env Env) (*Monitor, error) {
 func newMonitor(stateDir string, env Env, entries []Entry) (*Monitor, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Monitor{env: env, entries: entries, settingsPath: filepath.Join(stateDir, "harness-settings.json"),
-		interval: time.Second, statuses: map[string]Status{}, settings: map[string]Settings{}, prints: map[string]statusFingerprint{},
+		interval: time.Second, statuses: map[string]Status{}, prints: map[string]statusFingerprint{},
 		inFlight: map[string]bool{}, again: map[string]bool{}, pending: map[string]bool{}, keychain: map[string]keychainPrint{}, subs: map[chan []Status]struct{}{},
 		newWatcher: newStatusChangeWatcher, pathsChanged: make(chan struct{}, 1), statusChanged: make(chan struct{}, 1),
 		ready: make(chan struct{}), ctx: ctx, stop: cancel}
@@ -70,9 +72,11 @@ func newMonitor(stateDir string, env Env, entries []Entry) (*Monitor, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if len(raw) > 0 && json.Unmarshal(raw, &m.settings) != nil {
+	var saved map[string]Settings
+	if len(raw) > 0 && json.Unmarshal(raw, &saved) != nil {
 		return nil, errors.New("invalid harness settings")
 	}
+	m.settings.Store(&saved)
 	return m, nil
 }
 
@@ -164,10 +168,16 @@ func (m *Monitor) SetContributed(entries []Entry) {
 }
 
 func (m *Monitor) settingsFor(id string) Settings {
-	if s, ok := m.settings[id]; ok {
+	if s, ok := (*m.settings.Load())[id]; ok {
 		return s
 	}
 	return Settings{Enabled: true}
+}
+
+// Enabled reports the saved preference for a resolved harness ID without
+// starting the monitor or querying the provider.
+func (m *Monitor) Enabled(id string) bool {
+	return m.settingsFor(id).Enabled
 }
 
 func (m *Monitor) checkAll() {
@@ -415,18 +425,20 @@ func (m *Monitor) UpdateSettings(ctx context.Context, id string, next Settings) 
 		return Status{}, err
 	}
 	m.mu.Lock()
-	m.settings[id] = next
-	raw, err := json.MarshalIndent(m.settings, "", "  ")
+	current := *m.settings.Load()
+	saved := make(map[string]Settings, len(current)+1)
+	maps.Copy(saved, current)
+	saved[id] = next
+	raw, err := json.MarshalIndent(saved, "", "  ")
 	if err == nil {
 		err = writeAtomic(m.settingsPath, raw)
 	}
-	status := m.statuses[id]
-	m.mu.Unlock()
 	if err != nil {
+		m.mu.Unlock()
 		return Status{}, err
 	}
-	m.mu.Lock()
-	status = m.statuses[id]
+	m.settings.Store(&saved)
+	status := m.statuses[id]
 	m.mu.Unlock()
 	status.Settings = next
 	m.publish(status)

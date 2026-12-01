@@ -26,6 +26,8 @@ Every route refuses an `Authorization` header and hosted callers, like the other
 | `POST /v1/harnesses/{id}/install` | Starts the install command the same way and returns a terminal attachment. |
 | `PUT /v1/harnesses/{id}/settings` | Body `{"enabled": bool, "default_model": "…"}`. Returns the harness. |
 
+The local service checks the saved Enable setting before creating a managed run or worker with a Harnesses entry. A disabled entry refuses a new launch. Existing sessions can continue or reattach, and the owner can still sign in or change the setting. A separate host applies its own settings.
+
 A list frame and `GET /v1/harnesses` share this shape:
 
 ```json

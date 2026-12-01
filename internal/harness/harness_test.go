@@ -250,6 +250,27 @@ func TestSettingsPersistAndValidateModel(t *testing.T) {
 	}
 }
 
+func TestHarnessEnabledChangesOnlyAfterDurableWrite(t *testing.T) {
+	f := newFixture(t)
+	m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "claude")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if !m.Enabled("claude") || f.callCount() != 0 {
+		t.Fatal("missing settings must default to enabled without starting probes")
+	}
+	if err := os.Mkdir(m.settingsPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.UpdateSettings(t.Context(), "claude", Settings{Enabled: false}); err == nil {
+		t.Fatal("the directory at the settings path should prevent saving")
+	}
+	if !m.Enabled("claude") {
+		t.Fatal("an unsuccessful write disabled the harness in memory")
+	}
+}
+
 // HARNESS_LIVE=1 go test -run TestLive -v ./internal/harness prints this Mac's real harness states.
 func TestLive(t *testing.T) {
 	if os.Getenv("HARNESS_LIVE") != "1" {
