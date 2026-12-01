@@ -88,6 +88,11 @@ func (a *Agent) knownChatMailboxPeers(s identity.Session) map[string]chatMailbox
 		peer.ID, peer.Handle = receiver.Peer, receiver.PeerHandle
 		peers[peer.ID] = peer
 	}
+	for _, receiver := range a.policy.FriendChatPeers {
+		if receiver.Device == s.Device {
+			peers[receiver.Peer] = chatMailboxPeer{ID: receiver.Peer, Handle: receiver.PeerHandle}
+		}
+	}
 	a.mu.Unlock()
 	a.chatMu.Lock()
 	if binding := a.chat; binding.user == s.User && binding.device == s.Device && binding.peer != "" {

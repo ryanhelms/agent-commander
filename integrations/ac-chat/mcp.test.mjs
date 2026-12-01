@@ -10,10 +10,10 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-function client(t, socket, channel, nodeArgs = []) {
+function client(t, socket, channel, nodeArgs = [], env = {}) {
   const script = fileURLToPath(new URL('./mcp.mjs', import.meta.url));
   const process = spawn(globalThis.process.execPath, [...nodeArgs, script, ...(channel ? ['--channel'] : [])], {
-    env: { ...globalThis.process.env, AC_CHAT_SOCKET: socket },
+    env: { ...globalThis.process.env, ...env, AC_CHAT_SOCKET: socket },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const replies = createInterface({ input: process.stdout })[Symbol.asyncIterator]();
@@ -62,10 +62,98 @@ test('a running pre-pilot helper explains a missing AC Chat route', { timeout: 5
     await rm(dir, { recursive: true, force: true });
   });
   const mcp = client(t, socket, false);
+  const unconnected = await mcp.call('tools/call', { name: 'ac_chat_wait', arguments: { waitSeconds: 0 } });
+  assert.equal(unconnected.isError, true);
+  assert.match(unconnected.content[0].text, /ac_chat_connect_managed to reuse an existing AC Chat pairing/);
   const reply = await mcp.call('tools/call', { name: 'ac_chat_connect_managed', arguments: { as: 'ryan' } });
   assert.equal(reply.isError, true);
   assert.match(reply.content[0].text, /running Agent Commander network helper does not support this AC Chat operation/);
   assert.match(reply.content[0].text, /reconnect to the existing mailbox/);
+});
+
+test('automatic friend chat is configured app-wide and connects to one peer at a time', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ac-chat-friends-'));
+  const socket = join(dir, 'mcp.sock');
+  const requests = [];
+  const helper = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const input = JSON.parse(Buffer.concat(chunks));
+    requests.push({ path: req.url, input, server: req.headers['x-commander-server'], token: req.headers.authorization });
+    let data;
+    if (req.url === '/chat/bind-friends') {
+      data = { enabled: true, client: input.client };
+    } else if (req.url === '/chat/unbind-friends') {
+      data = { enabled: false };
+    } else if (req.url === '/chat/connect-managed') {
+      const peer = input.peer ?? 'nicc';
+      data = { token: 'private-' + peer, handle: input.as, peer, receiveMode: 'commander-managed', keepPaired: true,
+        ...(input.peer && { friendMode: true, server: 'relay-for-' + peer, backgroundUploads: true }) };
+    } else if (req.url === '/chat/read-file') {
+      data = { data: Buffer.from('ok').toString('base64'), offset: 0, nextOffset: 2, size: 2 };
+    } else {
+      data = { messages: [] };
+    }
+    res.end(JSON.stringify({ ok: true, data }));
+  });
+  helper.listen(socket);
+  await once(helper, 'listening');
+  t.after(async () => {
+    helper.closeAllConnections();
+    await new Promise(resolve => helper.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const mcp = client(t, socket, false, [], { AC_CHAT_SERVER: 'relay-secondary' });
+  const call = (name, args) => mcp.call('tools/call', { name, arguments: args });
+  const read = result => {
+    assert.equal(result.isError, undefined);
+    return JSON.parse(result.content[0].text);
+  };
+  assert.deepEqual(read(await call('ac_chat_connect_managed', { as: 'ryan' })), {
+    handle: 'ryan', peer: 'nicc', receiveMode: 'commander-managed', keepPaired: true,
+  });
+  assert.equal((await call('ac_chat_setup_friends', { client: 'other' })).isError, true);
+  assert.deepEqual(read(await call('ac_chat_setup_friends', { client: 'codex' })), { enabled: true, client: 'codex' });
+  assert.equal((await call('ac_chat_wait', { waitSeconds: 0 })).isError, true);
+
+  for (const peer of ['nicc', 'alice']) {
+    const connected = await call('ac_chat_connect_managed', { as: 'ryan', peer });
+    assert.doesNotMatch(JSON.stringify(connected), /private-/);
+    assert.deepEqual(read(connected), {
+      handle: 'ryan', peer, receiveMode: 'commander-managed', keepPaired: true, friendMode: true, backgroundUploads: true,
+    });
+    read(await call('ac_chat_wait', { waitSeconds: 0 }));
+  }
+
+  assert.deepEqual(read(await call('ac_chat_stop_friends', {})), { enabled: false });
+  assert.equal((await call('ac_chat_wait', { waitSeconds: 0 })).isError, true);
+
+  const auto = client(t, socket, false, [], { AC_CHAT_SERVER: '' });
+  const autoCall = (name, args) => auto.call('tools/call', { name, arguments: args });
+  read(await autoCall('ac_chat_connect_managed', { as: 'ryan', peer: 'nicc' }));
+  read(await autoCall('ac_chat_send', { to: 'nicc', text: 'ping', id: 'send-1' }));
+  assert.equal(read(await autoCall('ac_chat_read_file', { messageId: 'received-note' })).text, 'ok');
+  const path = join(dir, 'message.txt');
+  read(await autoCall('ac_chat_send_file', { to: 'nicc', path, id: 'upload-1', background: true }));
+  read(await autoCall('ac_chat_connect_managed', { as: 'ryan', peer: 'alice' }));
+  read(await autoCall('ac_chat_wait', { waitSeconds: 0 }));
+
+  assert.deepEqual(requests, [
+    { path: '/chat/connect-managed', input: { as: 'ryan' }, server: 'relay-secondary', token: undefined },
+    { path: '/chat/bind-friends', input: { client: 'codex' }, server: undefined, token: undefined },
+    { path: '/chat/connect-managed', input: { as: 'ryan', peer: 'nicc' }, server: 'relay-secondary', token: undefined },
+    { path: '/chat/wait', input: { waitSeconds: 0 }, server: 'relay-secondary', token: 'Bearer private-nicc' },
+    { path: '/chat/connect-managed', input: { as: 'ryan', peer: 'alice' }, server: 'relay-secondary', token: undefined },
+    { path: '/chat/wait', input: { waitSeconds: 0 }, server: 'relay-secondary', token: 'Bearer private-alice' },
+    { path: '/chat/unbind-friends', input: {}, server: undefined, token: undefined },
+    { path: '/chat/connect-managed', input: { as: 'ryan', peer: 'nicc' }, server: undefined, token: undefined },
+    { path: '/chat/send', input: { to: 'nicc', text: 'ping', id: 'send-1' }, server: 'relay-for-nicc', token: 'Bearer private-nicc' },
+    { path: '/chat/read-file', input: { messageId: 'received-note', offset: 0 }, server: 'relay-for-nicc', token: 'Bearer private-nicc' },
+    { path: '/chat/queue-file', input: { to: 'nicc', id: 'upload-1', uploadPath: path, uploadName: 'message.txt' },
+      server: 'relay-for-nicc', token: 'Bearer private-nicc' },
+    { path: '/chat/connect-managed', input: { as: 'ryan', peer: 'alice' }, server: undefined, token: undefined },
+    { path: '/chat/wait', input: { waitSeconds: 0 }, server: 'relay-for-alice', token: 'Bearer private-alice' },
+  ]);
 });
 
 test('existing chats bind locally, get a channel notification and correlate a reply', { timeout: 5000 }, async t => {

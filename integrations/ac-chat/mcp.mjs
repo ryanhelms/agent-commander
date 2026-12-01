@@ -50,8 +50,12 @@ const tools = [
   tool('ac_chat_stop_managed', 'Disable this handle’s Commander-managed receiver and revoke an active persistent AC Chat pairing.', {
     as: string,
   }, ['as']),
-  tool('ac_chat_connect_managed', 'Connect this chat to your opted-in mailbox without replacing its receiver mode.', {
-    as: string,
+  tool('ac_chat_setup_friends', 'With the owner’s explicit approval, enable automatic text replies to accepted friends on every connected relay. Choose Claude or Codex. Keep Agent Commander running; receiving chats can stay closed.', {
+    client: { type: 'string', enum: ['claude', 'codex'] },
+  }, ['client']),
+  tool('ac_chat_stop_friends', 'Disable automatic AC Chat with accepted friends across all connected relays.', {}, []),
+  tool('ac_chat_connect_managed', 'Connect this chat to your opted-in mailbox without replacing its receiver mode. In automatic friend mode, set peer to the intended friend’s relay handle.', {
+    as: string, peer: string,
   }, ['as']),
   tool('ac_chat_managed_inbox', 'Read notes from the allowed peer without changing managed mode. If the response gives nextAfter, pass it as after to continue.', {
     as: string, after: string,
@@ -188,11 +192,12 @@ async function withFileFallback(send, fallback, allowed) {
   }
 }
 
-function daemon(verb, body, token, signal = controller.signal) {
+function daemon(verb, body, current, signal = controller.signal) {
   return new Promise((resolve, reject) => {
     const headers = { 'Content-Type': 'application/json' };
-    if (server) headers['X-Commander-Server'] = server;
-    if (token) headers.Authorization = 'Bearer ' + token;
+    const relay = server || current?.server;
+    if (relay && verb !== 'bind-friends' && verb !== 'unbind-friends') headers['X-Commander-Server'] = relay;
+    if (current?.token) headers.Authorization = 'Bearer ' + current.token;
     const req = request({
       socketPath, path: '/chat/' + verb, method: 'POST', headers, signal,
     }, res => {
@@ -242,7 +247,7 @@ async function pump(current) {
   let after = current.after;
   while (!controller.signal.aborted && binding === current) {
     try {
-      const result = await daemon('wait', { after, waitSeconds: 10 }, current.token);
+      const result = await daemon('wait', { after, waitSeconds: 10 }, current);
       if (binding !== current) return;
       for (const note of result.messages) {
         after = note.id;
@@ -311,7 +316,7 @@ function pageOlderNotes(result, cursorField) {
 async function waitForChat(args, current) {
   const request = daemon('wait', {
     after: args.after, replyTo: args.replyTo, waitSeconds: args.waitSeconds ?? 10,
-  }, current.token);
+  }, current);
   const delivery = activeChannel?.binding === current && args.replyTo ? activeChannel : undefined;
   let waits;
   if (delivery) {
@@ -345,7 +350,7 @@ async function waitForMessageStatus({ messageId, waitSeconds = 0 }, current) {
   const deadline = performance.now() + waitSeconds * 1000;
   while (true) {
     if (binding !== current) throw new Error('The AC Chat binding changed during the wait.');
-    const result = await daemon('message-status', { messageId }, current.token);
+    const result = await daemon('message-status', { messageId }, current);
     if (binding !== current) throw new Error('The AC Chat binding changed during the wait.');
     const remaining = deadline - performance.now();
     if (remaining <= 0 || !['pending', 'processing', 'unconfirmed'].includes(result.status)) return result;
@@ -390,7 +395,7 @@ async function submitFileRequest(verb, body, current, signal) {
   for (let attempt = 0; ; attempt++) {
     if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
     try {
-      return await daemon(verb, body, current.token, signal);
+      return await daemon(verb, body, current, signal);
     } catch (error) {
       if (!canRetryFilePart(error) || attempt >= 4) throw error;
       await delay(150 * 2 ** attempt + Math.random() * 75, undefined, { signal });
@@ -515,7 +520,7 @@ async function sendFile(args) {
       to: args.to, id: args.replyId ?? args.id ?? randomUUID(), uploadPath: resolve(args.path),
       uploadName: args.name ?? basename(args.path), expectedSha256: args.sha256, topic: args.topic,
       replyTo: args.replyTo, replyId: args.replyId, expectReply: args.expectReply, question: args.question,
-    }, binding.token);
+    }, binding);
   }
   // Read and hash the same opened file. Opening a non-regular path cannot block the bridge.
   const handle = await open(args.path, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -575,7 +580,7 @@ async function sendLargeText(to, text, id, {
 
 async function readPage(messageId, from, current = binding) {
   if (current !== binding) throw new Error('The AC Chat binding changed during the download.');
-  const page = await daemon('read-file', { messageId, offset: from }, current.token);
+  const page = await daemon('read-file', { messageId, offset: from }, current);
   if (current !== binding) throw new Error('The AC Chat binding changed during the download.');
   const bytes = Buffer.from(page.data ?? '', 'base64');
   if (page.offset !== from || page.nextOffset !== from + bytes.length ||
@@ -683,7 +688,7 @@ function argumentsFor(name, args) {
       (field.type === 'boolean' && typeof value === 'boolean') ||
       (field.type === 'integer' && Number.isSafeInteger(value) && value >= field.minimum && value <= field.maximum)
     );
-    if (!valid) throw new Error('Invalid tool argument ' + key + '.');
+    if (!valid || (field.enum && !field.enum.includes(value))) throw new Error('Invalid tool argument ' + key + '.');
   }
   return args;
 }
@@ -715,6 +720,11 @@ async function call(name, input) {
     if (setup) binding = undefined;
     return result;
   }
+  if (name === 'ac_chat_setup_friends' || name === 'ac_chat_stop_friends') {
+    const result = await daemon(name === 'ac_chat_setup_friends' ? 'bind-friends' : 'unbind-friends', args);
+    binding = undefined;
+    return result;
+  }
   if (name === 'ac_chat_connect_managed') {
     const next = await daemon('connect-managed', args);
     if (!next?.token) throw new Error('AC did not issue a chat binding.');
@@ -722,6 +732,7 @@ async function call(name, input) {
     const useChannel = channel && next.receiveMode === 'tool-wait';
     if (useChannel) channelTask = next;
     return { handle: next.handle, peer: next.peer, keepPaired: next.keepPaired === true,
+      ...(next.friendMode && { friendMode: true }),
       ...(next.distinctReplies && { distinctReplies: true }),
       ...(next.namedTopics && { namedTopics: true }),
       ...(next.questionFileFallback && { questionFileFallback: true }),
@@ -733,21 +744,23 @@ async function call(name, input) {
     };
   }
   if (name === 'ac_chat_managed_inbox') return pageIncoming(await daemon('inbox-managed', args));
-  if (!binding) throw new Error('Bind this session with ac_chat_setup first.');
+  if (!binding) {
+    throw new Error('Connect this chat with ac_chat_connect_managed to reuse an existing AC Chat pairing. Use ac_chat_setup only to set up an interactive inbox.');
+  }
   if (name === 'ac_chat_wait') return waitForChat(args, binding);
   if (name === 'ac_chat_history' || name === 'ac_chat_sent') {
     const sent = name === 'ac_chat_sent';
-    const result = await daemon(sent ? 'sent' : 'history', { ...args, limit: args.limit ?? 20 }, binding.token);
+    const result = await daemon(sent ? 'sent' : 'history', { ...args, limit: args.limit ?? 20 }, binding);
     return pageOlderNotes(result, sent ? 'messageId' : 'id');
   }
   if (name === 'ac_chat_send_file') return sendFile(args);
   if (name === 'ac_chat_upload_status' || name === 'ac_chat_cancel_upload') {
     if (!binding.backgroundUploads) throw new Error('Background uploads need an enrolled AC Chat mailbox on an updated helper.');
-    return daemon(name === 'ac_chat_upload_status' ? 'upload-status' : 'cancel-upload', args, binding.token);
+    return daemon(name === 'ac_chat_upload_status' ? 'upload-status' : 'cancel-upload', args, binding);
   }
   if (name === 'ac_chat_message_status') return waitForMessageStatus(args, binding);
   if (name === 'ac_chat_file_status') {
-    return daemon('file-status', { ...args, fromPart: args.fromPart ?? 0, partCount: args.partCount ?? 1 }, binding.token);
+    return daemon('file-status', { ...args, fromPart: args.fromPart ?? 0, partCount: args.partCount ?? 1 }, binding);
   }
   if (name === 'ac_chat_read_file') {
     if (args.resume) {
@@ -758,7 +771,7 @@ async function call(name, input) {
       const result = await daemon('export-file', {
         messageId: args.messageId, savePath: resolve(args.path), expectedSha256: args.sha256,
         batchBytes: args.maxBytes ?? 16 * 1024 * 1024,
-      }, binding.token);
+      }, binding);
       return { ...result, path: args.path };
     }
     if (args.path) return readFileTo(args);
@@ -789,9 +802,9 @@ async function call(name, input) {
     const id = send.id ?? randomUUID();
     if (questionFallback) {
       const retry = retryQuestion ? { attempt, expectedSha256: sha256 } : {};
-      return { ...await daemon('send', { ...send, id, expectReply: true, ...retry }, binding.token), id };
+      return { ...await daemon('send', { ...send, id, expectReply: true, ...retry }, binding), id };
     }
-    return withFileFallback(async () => ({ ...await daemon('send', { ...send, id }, binding.token), id }),
+    return withFileFallback(async () => ({ ...await daemon('send', { ...send, id }, binding), id }),
       () => sendLargeText(send.to, send.text, 'text-' + createHash('sha256').update(id).digest('hex'), { topic: send.topic }),
       send.deliveryOnly === true);
   }
@@ -803,7 +816,7 @@ async function call(name, input) {
   const asFile = () => sendLargeText(binding.peer, reply.text, undefined, { ...transfer, replyTo: reply.messageId, replyId, expectReply });
   if (oversized) return asFile();
   return withFileFallback(async () => ({
-    ...await daemon('reply', { ...reply, ...(replyId && { replyId }), ...(expectReply && { expectReply }) }, binding.token),
+    ...await daemon('reply', { ...reply, ...(replyId && { replyId }), ...(expectReply && { expectReply }) }, binding),
     ...(replyId && { replyId }),
   }), asFile, true);
 }

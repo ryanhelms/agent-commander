@@ -90,12 +90,20 @@ func (a *Agent) chatUploadScope(s identity.Session, binding chatBinding) (string
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	r := a.policy.ManagedChat
+	prefix := ""
+	if binding.friendMode {
+		peer, ok := a.policy.FriendChatPeers[binding.peer]
+		if !ok || a.automaticFriendChatClient == "" || a.friendChatAppliedFor != s.User {
+			return "", false
+		}
+		r, prefix = &peer, "friends|"
+	}
 	if r == nil || a.creds.Session.User != s.User || a.creds.Session.Device != s.Device ||
 		r.Device != s.Device || r.Resource != binding.resource || r.Peer != binding.peer ||
 		!r.ExpiresAt.After(time.Now()) {
 		return "", false
 	}
-	path := filepath.Join(a.chatSentDir(s, r.Peer), "uploads", key(r.Resource+"|"+r.StartsAt.UTC().Format(time.RFC3339Nano)))
+	path := filepath.Join(a.chatSentDir(s, r.Peer), "uploads", key(prefix+r.Resource+"|"+r.StartsAt.UTC().Format(time.RFC3339Nano)))
 	return path, true
 }
 
@@ -253,13 +261,28 @@ func (a *Agent) syncChatUploads(ctx context.Context, who identity.Session) {
 
 func (a *Agent) advanceChatUploads(ctx context.Context, s identity.Session) bool {
 	a.mu.Lock()
-	r := a.policy.ManagedChat
-	a.mu.Unlock()
-	if r == nil {
-		return false
+	var bindings []chatBinding
+	if r := a.policy.ManagedChat; r != nil {
+		bindings = append(bindings, chatBinding{user: s.User, device: s.Device, resource: r.Resource, handle: r.Handle,
+			peer: r.Peer, peerHandle: r.PeerHandle, expires: r.ExpiresAt, pairingID: r.PairingID})
 	}
-	binding := chatBinding{user: s.User, device: s.Device, resource: r.Resource, handle: r.Handle,
-		peer: r.Peer, peerHandle: r.PeerHandle, expires: r.ExpiresAt, pairingID: r.PairingID}
+	if a.automaticFriendChatClient != "" && a.friendChatAppliedFor == s.User {
+		for _, r := range a.policy.FriendChatPeers {
+			bindings = append(bindings, chatBinding{user: s.User, device: s.Device, resource: r.Resource,
+				peer: r.Peer, peerHandle: r.PeerHandle, expires: r.ExpiresAt, friendMode: true})
+		}
+	}
+	a.mu.Unlock()
+	progress := false
+	for _, binding := range bindings {
+		if a.advanceBoundChatUploads(ctx, s, binding) {
+			progress = true
+		}
+	}
+	return progress
+}
+
+func (a *Agent) advanceBoundChatUploads(ctx context.Context, s identity.Session, binding chatBinding) bool {
 	scope, ok := a.chatUploadScope(s, binding)
 	if !ok {
 		return false

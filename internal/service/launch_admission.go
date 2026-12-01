@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"net/http"
 
 	"agentcommander/internal/worktrees"
 )
@@ -29,6 +30,15 @@ type launchCheck struct {
 }
 
 func (*launchCheck) Error() string { return "launch prerequisites need verification" }
+
+func (check *launchCheck) prepareRequest(r *http.Request) (*http.Request, error) {
+	ctx := r.Context()
+	prepared := check.prepare(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return r.WithContext(context.WithValue(ctx, launchCheckKey{}, prepared)), nil
+}
 
 func (s *service) prepareLaunch(ctx context.Context, input launchPrerequisites) (launchPreparation, error) {
 	if prepared, ok := ctx.Value(launchCheckKey{}).(launchPreparation); ok {

@@ -55,7 +55,7 @@ func (p *pluginRoutes) stageRelease(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return bad(err.Error())
 	}
-	writeHarnessJSON(w, view)
+	writeJSON(w, view)
 	return nil
 }
 
@@ -64,7 +64,7 @@ func (p *pluginRoutes) listStaged(w http.ResponseWriter, _ *http.Request) error 
 	if err != nil {
 		return &apiError{http.StatusServiceUnavailable, "read staged releases: " + err.Error()}
 	}
-	writeHarnessJSON(w, StagedList{Staged: staged})
+	writeJSON(w, StagedList{Staged: staged})
 	return nil
 }
 

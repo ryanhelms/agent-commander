@@ -59,9 +59,11 @@ type credentials struct {
 	Tokens  map[string]string
 }
 type localPolicy struct {
-	ManagedChat *managedChat `json:"managedChat,omitempty"`
-	Resources   []actions.Resource
-	Grants      []actions.Grant
+	ManagedChat         *managedChat           `json:"managedChat,omitempty"`
+	FriendChatStartedAt time.Time              `json:"friendChatStartedAt,omitempty"`
+	FriendChatPeers     map[string]managedChat `json:"friendChatPeers,omitempty"`
+	Resources           []actions.Resource
+	Grants              []actions.Grant
 	// GroupTemplates hold the owner's consent; Grants holds the per-member expansions.
 	GroupTemplates []actions.Grant `json:"groupTemplates,omitempty"`
 	Pins           map[string]devicekeys.Public
@@ -69,15 +71,19 @@ type localPolicy struct {
 	Published []trayGrant `json:"publishedGrants,omitempty"`
 }
 type Agent struct {
-	cfg      Config
-	http     *http.Client
-	identity identity.Client
-	keys     *devicekeys.Keys
-	mu       sync.Mutex
-	authMu   sync.Mutex
-	edit     sync.Mutex
-	chatMu   sync.Mutex
-	chat     chatBinding
+	cfg                       Config
+	http                      *http.Client
+	identity                  identity.Client
+	keys                      *devicekeys.Keys
+	mu                        sync.Mutex
+	authMu                    sync.Mutex
+	edit                      sync.Mutex
+	chatMu                    sync.Mutex
+	chat                      chatBinding
+	friendChatBindings        map[string]chatBinding
+	automaticFriendChatClient string
+	friendChatAppliedFor      string
+	friendChatSyncAt          time.Time
 
 	managedChatMu sync.Mutex
 	chatRenewAt   time.Time
@@ -316,6 +322,8 @@ func (a *Agent) loadPolicy(user string) error {
 		p.Pins = map[string]devicekeys.Public{}
 	}
 	a.policy = p
+	a.friendChatAppliedFor = ""
+	a.friendChatSyncAt = time.Time{}
 	return nil
 }
 func (a *Agent) getSession(ctx context.Context) (identity.Session, error) {
@@ -402,6 +410,7 @@ func (a *Agent) signout(ctx context.Context) error {
 	}
 	s := a.creds.Session
 	l := a.lease
+	friendChatPublished := !a.policy.FriendChatStartedAt.IsZero()
 	a.mu.Unlock()
 	var remoteErr error
 	if s.User != "" {
@@ -411,6 +420,11 @@ func (a *Agent) signout(ctx context.Context) error {
 			s, remoteErr = a.identity.Refresh(attempt, s.RefreshToken)
 		}
 		if remoteErr == nil {
+			if friendChatPublished {
+				stopAttempt, stopCancel := context.WithTimeout(attempt, time.Second)
+				_ = a.remote(stopAttempt, s, "DELETE", "/v1/chat-friends/"+url.PathEscape(ownerChatResource(s)), nil, nil)
+				stopCancel()
+			}
 			if l.Session != "" {
 				// Older edges expect this request. Leave time for credential sign-out.
 				closeAttempt, closeCancel := context.WithTimeout(attempt, time.Second)

@@ -23,6 +23,27 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestManagedPagedQuestionRespectsPairingAllowance(t *testing.T) {
+	note := actions.ChatNote{
+		ID: "question", Question: "Read both pages", ExpectReply: true,
+		Attachment: &actions.ChatAttachment{Name: "notes.txt", Size: 128},
+	}
+	receiver := managedChat{AnswerTextAttachments: true, TurnsSettled: managedChatTurnLimit}
+	pages := managedPageParameters{threshold: 64}
+	if _, status, paged := managedChatNoteContent(actions.Config{}, receiver, note, pages); paged || status != managedChatAllowanceReview {
+		t.Fatalf("exhausted pairing: paged=%t status=%q", paged, status)
+	}
+	receiver.Pending = []string{note.ID}
+	if _, status, paged := managedChatNoteContent(actions.Config{}, receiver, note, pages); !paged || status != "" {
+		t.Fatalf("reserved question: paged=%t status=%q", paged, status)
+	}
+	receiver.Pending = nil
+	receiver.FriendClient = "codex"
+	if _, status, paged := managedChatNoteContent(actions.Config{}, receiver, note, pages); !paged || status != "" {
+		t.Fatalf("friend receiver: paged=%t status=%q", paged, status)
+	}
+}
+
 func TestPlainManagedPageEvidenceKeepsMatchingSourceBeyondOpening(t *testing.T) {
 	opening := "Return the crate color and dock number.\n"
 	if evidence := plainManagedPageEvidence(opening, nil, 0, opening); len(evidence) != 0 {

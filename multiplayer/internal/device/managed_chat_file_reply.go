@@ -55,7 +55,7 @@ func (a *Agent) stageManagedFileReply(ctx context.Context, s identity.Session, r
 	}
 	next := receiver.clone()
 	next.FileReplies = append(next.FileReplies, staged)
-	if err := a.setManagedChat(s, &next); err != nil {
+	if err := a.persistManagedReceiver(s, &next); err != nil {
 		return err
 	}
 	*receiver = next.clone()
@@ -85,7 +85,7 @@ func (a *Agent) advanceManagedFileReply(ctx context.Context, s identity.Session,
 	if part.Retryable {
 		next := receiver.clone()
 		next.fileReplyFor(note.ID).Attempt++
-		if err := a.setManagedChat(s, &next); err != nil {
+		if err := a.persistManagedReceiver(s, &next); err != nil {
 			return err
 		}
 		*receiver = next.clone()

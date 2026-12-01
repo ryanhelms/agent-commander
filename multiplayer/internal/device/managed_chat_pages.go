@@ -232,8 +232,14 @@ func (a *Agent) advanceManagedTextPage(ctx context.Context, cfg actions.Config, 
 					deadline = receiver.ExpiresAt
 				}
 			}
-			answer, failure, terminal = actions.ManagedChatTurnOutcome(ctx, a.cfg.CommanderSocket, id,
-				receiver.Resource, receiver.Anchor, instructions+"\n"+string(body), true, deadline)
+			message := instructions + "\n" + string(body)
+			if receiver.FriendClient != "" {
+				answer, failure, terminal = actions.ManagedFriendChatTurn(ctx, a.cfg.CommanderSocket, id,
+					receiver.Resource, receiver.FriendClient, message, deadline)
+			} else {
+				answer, failure, terminal = actions.ManagedChatTurnOutcome(ctx, a.cfg.CommanderSocket, id,
+					receiver.Resource, receiver.Anchor, message, true, deadline)
+			}
 			if answer != "" && !last {
 				var evidence []managedPageEvidence
 				if note.Question == "" {

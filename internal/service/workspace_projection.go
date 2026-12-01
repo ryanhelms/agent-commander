@@ -1,379 +1,56 @@
 package service
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"reflect"
-	"slices"
-	"strconv"
-	"strings"
-	"unicode/utf8"
+	"maps"
+	"regexp"
 )
 
-// The private workspace feed has a single visibility scope. Every reader at a
-// revision can reuse the same immutable bytes, including during socket writes.
-type workspaceProjection struct {
-	readers, incrementalReaders int
-	revision, structureRevision uint64
-	runs                        []*workspaceRun
-	workers                     map[string]*workspaceWorker
-	frames                      []workspaceFrame
-	frameBytes                  int
-	legacy                      workspaceFrame
-	snapshots                   [2][]byte
-	err                         error
-	// plugins holds each plugin's projection section, the snapshot's
-	// "plugins" member. It is nil, and the member absent, until a plugin
-	// first projects; after that the member stays, possibly empty, so a
-	// patch to one plugin's section always has a parent.
-	plugins        map[string]json.RawMessage
-	pluginsChanged uint64
-}
+var projectionPluginID = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 
-type workspaceFrame struct {
-	after, revision uint64
-	data            []byte
-}
-
-type workspaceRun struct {
-	id         string
-	attributes json.RawMessage
-	workers    []*workspaceWorker
-	changed    uint64
-	encoded    [2]json.RawMessage
-}
-
-type workspaceWorker struct {
-	run            *workspaceRun
-	path           string
-	attributes     json.RawMessage
-	output         string
-	telemetry      *WorkerTelemetry
-	claudeProgress *ClaudeProgress
-	chunks         []string
-	events         []ConsoleEvent
-	messages       []aguiMessage
-	plain          bool
-	encoded        [2]json.RawMessage
-}
-
-func projectionIndex(incremental bool) int {
-	if incremental {
-		return 1
+// projectPlugin sets plugin's section of the workspace feed, the snapshot's
+// "plugins" member keyed by plugin ID. A nil value removes it. The value is
+// volatile: a plugin projects again from its state when the service starts.
+// Every reader of the owner-only feed (/v1/ag-ui/events) sees it; the hosted
+// gateway does not forward that route. The caller holds s.mu.
+func (s *service) projectPlugin(plugin string, value any) error {
+	if !projectionPluginID.MatchString(plugin) || len(plugin) > 64 {
+		return fmt.Errorf("plugin ID %q is not a dotted lowercase name", plugin)
 	}
-	return 0
+	var raw json.RawMessage
+	if value != nil {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("project plugin %s: %w", plugin, err)
+		}
+		if string(encoded) != "null" {
+			raw = encoded
+		}
+	}
+	if raw == nil {
+		if _, held := s.pluginProjections[plugin]; !held {
+			return nil
+		}
+		delete(s.pluginProjections, plugin)
+	} else {
+		if s.pluginProjections == nil {
+			s.pluginProjections = map[string]json.RawMessage{}
+		}
+		s.pluginProjections[plugin] = raw
+	}
+	if s.workspaceSectionChanged != nil && s.workspaceSectionChanged(plugin, raw) {
+		s.publish(topicWorkspaceChanged)
+	}
+	return nil
 }
 
-func (p *workspaceProjection) encode(v any) json.RawMessage {
-	b, err := json.Marshal(v)
-	if err != nil {
-		p.err = err
-	}
-	return b
-}
-
-func (p *workspaceProjection) encodeWorker(w *workspaceWorker, incremental bool) json.RawMessage {
-	idx := projectionIndex(incremental)
-	if w.encoded[idx] != nil {
-		return w.encoded[idx]
-	}
-	if len(w.attributes) == 0 {
+// pluginProjectionsCopy is what a new workspace projection starts from. It is
+// nil until a plugin first projects, so the feed's snapshot is unchanged
+// while no plugin uses it. The caller holds s.mu.
+func (s *service) pluginProjectionsCopy() map[string]json.RawMessage {
+	if s.pluginProjections == nil {
 		return nil
 	}
-	raw := append([]byte(nil), w.attributes[:len(w.attributes)-1]...)
-	if incremental {
-		raw = append(raw, `,"outputChunks":`...)
-		raw = append(raw, p.encode(w.chunks)...)
-	} else {
-		raw = append(raw, `,"output":`...)
-		raw = append(raw, p.encode(w.output)...)
-	}
-	if incremental || len(w.messages) > 0 {
-		raw = append(raw, `,"messages":`...)
-		if len(w.messages) == 0 {
-			raw = append(raw, "[]"...)
-		} else {
-			raw = append(raw, p.encode(w.messages)...)
-		}
-	}
-	w.encoded[idx] = append(raw, '}')
-	return w.encoded[idx]
-}
-
-func (p *workspaceProjection) encodeRun(r *workspaceRun, incremental bool) json.RawMessage {
-	idx := projectionIndex(incremental)
-	if r.encoded[idx] != nil {
-		return r.encoded[idx]
-	}
-	if len(r.attributes) == 0 {
-		return nil
-	}
-	raw := append([]byte(nil), r.attributes[:len(r.attributes)-1]...)
-	raw = append(raw, `,"workers":[`...)
-	for i, w := range r.workers {
-		if i > 0 {
-			raw = append(raw, ',')
-		}
-		raw = append(raw, p.encodeWorker(w, incremental)...)
-	}
-	r.encoded[idx] = append(raw, ']', '}')
-	return r.encoded[idx]
-}
-
-func (p *workspaceProjection) snapshot(incremental, expired bool) ([]byte, error) {
-	idx := projectionIndex(incremental)
-	if !expired && p.snapshots[idx] != nil {
-		return p.snapshots[idx], p.err
-	}
-	raw := []byte(`data: {"type":"STATE_SNAPSHOT",`)
-	if expired {
-		raw = append(raw, `"metadata":{"commander":{"reason":"workspace_delta_expired"}},`...)
-	}
-	raw = append(raw, `"snapshot":{"runs":[`...)
-	for i, r := range p.runs {
-		if i > 0 {
-			raw = append(raw, ',')
-		}
-		raw = append(raw, p.encodeRun(r, incremental)...)
-	}
-	raw = append(raw, ']')
-	if p.plugins != nil {
-		raw = append(raw, `,"plugins":`...)
-		raw = append(raw, p.encode(p.plugins)...)
-	}
-	raw = append(raw, "}}\n\n"...)
-	if !expired {
-		p.snapshots[idx] = raw
-	}
-	return raw, p.err
-}
-
-func splitOutput(text string) []string {
-	chunks := []string{}
-	for len(text) > 0 {
-		n := min(256, len(text))
-		for n < len(text) && !utf8.RuneStart(text[n]) {
-			n--
-		}
-		chunks = append(chunks, text[:n])
-		text = text[n:]
-	}
-	return chunks
-}
-
-func attributePatches(path string, old, next json.RawMessage) []aguiPatch {
-	var before, after map[string]json.RawMessage
-	// Both objects were encoded from our own typed state.
-	_ = json.Unmarshal(old, &before)
-	_ = json.Unmarshal(next, &after)
-	var changes []aguiPatch
-	for key := range before {
-		if _, ok := after[key]; !ok {
-			changes = append(changes, aguiPatch{"remove", path + "/" + key, nil})
-		}
-	}
-	for key, value := range after {
-		previous, ok := before[key]
-		if bytes.Equal(previous, value) {
-			continue
-		}
-		op := "replace"
-		if !ok {
-			op = "add"
-		}
-		changes = append(changes, aguiPatch{op, path + "/" + key, value})
-	}
-	return changes
-}
-
-// Reconciliations can replace a retained history or correct earlier fields.
-// Preserve common chunks on either side of the changed range.
-func reconcileChunks(path string, old, next []string) []aguiPatch {
-	first := 0
-	for first < len(old) && first < len(next) && old[first] == next[first] {
-		first++
-	}
-	endOld, endNext := len(old), len(next)
-	for endOld > first && endNext > first && old[endOld-1] == next[endNext-1] {
-		endOld--
-		endNext--
-	}
-	var delta []aguiPatch
-	i := first
-	for ; i < endOld && i < endNext; i++ {
-		delta = append(delta, aguiPatch{"replace", path + "/" + strconv.Itoa(i), next[i]})
-	}
-	for j := i; j < endOld; j++ {
-		delta = append(delta, aguiPatch{"remove", path + "/" + strconv.Itoa(i), nil})
-	}
-	for ; i < endNext; i++ {
-		delta = append(delta, aguiPatch{"add", path + "/" + strconv.Itoa(i), next[i]})
-	}
-	return delta
-}
-
-// The scalar terminal tail is bounded by bytes and trimmed on UTF-8 boundaries
-// by ingestion. The negotiated schema exposes the same string in chunks so
-// JSON Patch can append and retire its changed edges.
-func outputPatches(path string, chunks []string, oldSize int, added, retained string) ([]string, []aguiPatch) {
-	trim := oldSize + len(added) - len(retained)
-	if trim < 0 || trim >= oldSize && oldSize > 0 || len(added) > len(retained) {
-		next := []string{}
-		if retained != "" {
-			next = append(next, retained)
-		}
-		return next, []aguiPatch{{"replace", path, next}}
-	}
-	var patches []aguiPatch
-	for trim > 0 && len(chunks) > 0 {
-		if trim < len(chunks[0]) {
-			chunks[0] = chunks[0][trim:]
-			patches = append(patches, aguiPatch{"replace", path + "/0", chunks[0]})
-			break
-		}
-		trim -= len(chunks[0])
-		chunks[0] = ""
-		chunks = chunks[1:]
-		patches = append(patches, aguiPatch{"remove", path + "/0", nil})
-	}
-	if added != "" {
-		// Bound chunk metadata for one-byte writes while leaving bulk appends intact.
-		last := len(chunks) - 1
-		if last >= 0 && len(chunks[last])+len(added) <= 256 {
-			chunks[last] += added
-			patches = append(patches, aguiPatch{"replace", path + "/" + strconv.Itoa(last), chunks[last]})
-		} else {
-			chunks = append(chunks, added)
-			patches = append(patches, aguiPatch{"add", path + "/-", added})
-		}
-	}
-	return chunks, patches
-}
-
-func equalMessage(a, b aguiMessage) bool {
-	if a.ID != b.ID || a.Role != b.Role || a.ToolCallID != b.ToolCallID || a.Error != b.Error || !slices.Equal(a.ToolCalls, b.ToolCalls) {
-		return false
-	}
-	if a.Content != b.Content && (a.Content == nil || b.Content == nil || *a.Content != *b.Content) {
-		return false
-	}
-	return a.Metadata == b.Metadata || reflect.DeepEqual(a.Metadata, b.Metadata)
-}
-
-func messagePatches(path string, old, next []aguiMessage) []aguiPatch {
-	var delta []aguiPatch
-	for i, j := 0, 0; i < len(old) || j < len(next); {
-		if i < len(old) && (j == len(next) || old[i].sequence < next[j].sequence) {
-			delta = append(delta, aguiPatch{"remove", path + "/" + strconv.Itoa(j), nil})
-			i++
-		} else if j < len(next) && (i == len(old) || next[j].sequence < old[i].sequence) {
-			at := "-"
-			if i < len(old) {
-				at = strconv.Itoa(j)
-			}
-			delta = append(delta, aguiPatch{"add", path + "/" + at, next[j]})
-			j++
-		} else {
-			if !equalMessage(old[i], next[j]) {
-				delta = append(delta, aguiPatch{"replace", path + "/" + strconv.Itoa(j), next[j]})
-			}
-			i++
-			j++
-		}
-	}
-	return delta
-}
-
-func (p *workspaceProjection) deltaFrame(patches []aguiPatch) []byte {
-	if len(patches) == 0 {
-		return nil
-	}
-	raw := p.encode(aguiStateEvent{Type: "STATE_DELTA", Delta: patches})
-	frame := append([]byte("data: "), raw...)
-	return append(frame, '\n', '\n')
-}
-
-func (p *workspaceProjection) commit(patches []aguiPatch) {
-	p.revision++
-	p.snapshots = [2][]byte{}
-	p.legacy = workspaceFrame{}
-	if p.incrementalReaders == 0 {
-		return
-	}
-	data := p.deltaFrame(patches)
-	p.frames = append(p.frames, workspaceFrame{after: p.revision - 1, revision: p.revision, data: data})
-	p.frameBytes += len(data)
-	for len(p.frames) > 64 || p.frameBytes > 4<<20 {
-		p.frameBytes -= len(p.frames[0].data)
-		p.frames[0] = workspaceFrame{}
-		p.frames = p.frames[1:]
-	}
-}
-
-func (p *workspaceProjection) next(after uint64, incremental bool) ([]byte, uint64, error) {
-	if after == p.revision || p.err != nil {
-		return nil, after, p.err
-	}
-	if incremental {
-		if len(p.frames) > 0 && after >= p.frames[0].after {
-			f := p.frames[after-p.frames[0].after]
-			return f.data, f.revision, p.err
-		}
-		b, err := p.snapshot(true, true)
-		return b, p.revision, err
-	}
-	if p.legacy.after == after && p.legacy.revision == p.revision {
-		return p.legacy.data, p.revision, p.err
-	}
-	var patches []aguiPatch
-	if after < p.structureRevision {
-		values := make([]json.RawMessage, len(p.runs))
-		for i, r := range p.runs {
-			values[i] = p.encodeRun(r, false)
-		}
-		patches = []aguiPatch{{"replace", "/runs", values}}
-	} else {
-		for i, r := range p.runs {
-			if r.changed > after {
-				patches = append(patches, aguiPatch{"replace", fmt.Sprintf("/runs/%d", i), p.encodeRun(r, false)})
-			}
-		}
-	}
-	if p.pluginsChanged > after && p.plugins != nil {
-		patches = append(patches, aguiPatch{"add", "/plugins", p.encode(p.plugins)})
-	}
-	frame := p.deltaFrame(patches)
-	p.legacy = workspaceFrame{after, p.revision, frame}
-	return frame, p.revision, p.err
-}
-
-// setPlugin replaces one plugin's projection section, or removes it when
-// value is nil, and reports whether the feed changed. An incremental reader
-// receives one patch for that plugin's member; a legacy reader receives the
-// whole "plugins" member.
-func (p *workspaceProjection) setPlugin(id string, value json.RawMessage) bool {
-	old, held := p.plugins[id]
-	if value == nil && !held || held && bytes.Equal(old, value) {
-		return false
-	}
-	var patches []aguiPatch
-	if p.plugins == nil {
-		p.plugins = map[string]json.RawMessage{id: value}
-		patches = []aguiPatch{{"add", "/plugins", p.encode(p.plugins)}}
-	} else if value == nil {
-		delete(p.plugins, id)
-		patches = []aguiPatch{{Op: "remove", Path: "/plugins/" + pointerToken(id)}}
-	} else {
-		p.plugins[id] = value
-		patches = []aguiPatch{{"add", "/plugins/" + pointerToken(id), value}}
-	}
-	p.pluginsChanged = p.revision + 1
-	p.commit(patches)
-	return true
-}
-
-// pointerToken escapes one RFC 6901 reference token.
-func pointerToken(s string) string {
-	return strings.NewReplacer("~", "~0", "/", "~1").Replace(s)
+	return maps.Clone(s.pluginProjections)
 }

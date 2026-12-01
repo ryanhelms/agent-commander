@@ -100,18 +100,29 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 func TestPluginProjectionSectionsInTheWorkspaceFeed(t *testing.T) {
 	run := &Run{ID: "r", Workers: []*Worker{{ID: "w", RunID: "r"}}}
 	s := newSectionTestService(nil, run)
-	s.workspace = &workspaceProjection{incrementalReaders: 1, readers: 2, plugins: s.pluginProjectionsCopy()}
-	s.workspace.rebuild(s.agentsState().Runs)
-	p := s.workspace
-	before, _ := p.snapshot(true, false)
+	incremental, before, err := s.subscribeWorkspace(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer incremental.close()
+	legacy, _, err := s.subscribeWorkspace(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.close()
 	if bytes.Contains(before, []byte(`"plugins"`)) {
 		t.Fatalf("the snapshot has a plugins member before any plugin projects: %s", before)
 	}
-	delta := func(after uint64, incremental bool) []aguiPatch {
+	delta := func(sub *workspaceSubscription) []aguiPatch {
 		t.Helper()
-		frame, _, err := p.next(after, incremental)
-		if err != nil {
-			t.Fatal(err)
+		select {
+		case <-sub.wake:
+		default:
+			t.Fatal("workspace subscriber missed a projection change")
+		}
+		frame, advanced, err := sub.nextFrame()
+		if err != nil || !advanced {
+			t.Fatalf("workspace frame did not advance: %v", err)
 		}
 		var event struct{ Delta []aguiPatch }
 		if err := json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(frame, []byte("data: "))), &event); err != nil {
@@ -119,35 +130,35 @@ func TestPluginProjectionSectionsInTheWorkspaceFeed(t *testing.T) {
 		}
 		return event.Delta
 	}
-	start := p.revision
 	if err := s.projectPlugin(testPlugin, map[string]int{"count": 1}); err != nil {
 		t.Fatal(err)
 	}
-	if d := delta(start, true); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins" {
+	if d := delta(incremental); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins" {
 		t.Fatalf("first projection = %+v", d)
 	}
-	first := p.revision
 	if err := s.projectPlugin("commander.other", []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
-	if d := delta(first, true); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins/commander.other" {
+	if d := delta(incremental); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins/commander.other" {
 		t.Fatalf("second plugin = %+v", d)
 	}
-	second := p.revision
-	if err := s.projectPlugin("commander.other", []string{"a"}); err != nil || p.revision != second {
+	if err := s.projectPlugin("commander.other", []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, advanced, err := incremental.nextFrame(); err != nil || advanced {
 		t.Fatalf("an unchanged projection advanced the feed: %v", err)
 	}
 	if err := s.projectPlugin("commander.other", nil); err != nil {
 		t.Fatal(err)
 	}
-	if d := delta(second, true); len(d) != 1 || d[0].Op != "remove" || d[0].Path != "/plugins/commander.other" {
+	if d := delta(incremental); len(d) != 1 || d[0].Op != "remove" || d[0].Path != "/plugins/commander.other" {
 		t.Fatalf("removed plugin = %+v", d)
 	}
 	// A legacy reader receives the whole member.
-	if d := delta(start, false); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins" {
+	if d := delta(legacy); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins" {
 		t.Fatalf("legacy delta = %+v", d)
 	}
-	snapshot, _ := p.snapshot(true, false)
+	snapshot, _ := incremental.feed.snapshot(true, false)
 	if !bytes.Contains(snapshot, []byte(`"runs":[`)) || !bytes.Contains(snapshot, []byte(`,"plugins":{"commander.example":{"count":1}}}}`)) {
 		t.Fatalf("snapshot = %s", snapshot)
 	}
