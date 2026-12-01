@@ -293,15 +293,34 @@ private actor HarnessReply<Value: Sendable> {
         #expect(setup.harnesses?.map(\.id) == ["codex"] && setup.coordinatorBlock?.contains("turned off") == true)
     }
 
-    @Test func aFixtureChangesItsSettingsInPlace() async {
+    @Test func aFixtureChangesItsSettingsInPlace() async throws {
         let feed = HarnessFixture.feed()
         await feed.setEnabled(false, "claude")
         await feed.setDefaultModel("sonnet", "claude")
         #expect(feed.harness("claude")?.settings == Harness.Settings(enabled: false, defaultModel: "sonnet"))
         await feed.start(.login, "opencode")
         #expect(feed.session?.title == "Sign in to OpenCode" && feed.session?.fixture != nil)
-        feed.endSession(exitCode: 1, lastLine: "no sessions")
+        let session = try #require(feed.session)
+        feed.endSession(expectedID: session.id, exitCode: 1, lastLine: "no sessions")
         #expect(feed.session == nil && feed.failures["opencode"]?.hasSuffix("no sessions.") == true)
+    }
+
+    @Test func anOldTerminalCallbackCannotCloseAReopenedAttachment() async throws {
+        let feed = HarnessFixture.feed()
+        await feed.start(.login, "opencode")
+        let first = try #require(feed.session)
+        let endFirst = HarnessesContext(feed: feed).actions.endSession
+        endFirst(first.id, nil, nil)
+        #expect(feed.session == nil)
+
+        await feed.start(.login, "opencode")
+        let second = try #require(feed.session)
+        #expect(second.attachment == first.attachment && second.id != first.id)
+        endFirst(first.id, 1, "stale terminal exit")
+        #expect(feed.session == second && feed.failures.isEmpty)
+
+        HarnessesContext(feed: feed).actions.endSession(second.id, nil, nil)
+        #expect(feed.session == nil)
     }
 
     @Test func theScenariosOpenOnTheirPlaces() {

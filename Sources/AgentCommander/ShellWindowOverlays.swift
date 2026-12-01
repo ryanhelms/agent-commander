@@ -22,7 +22,7 @@ import SwiftUI
 @MainActor
 struct WindowWorkspace {
     /// The window's values at this draw.
-    let content: CockpitContent
+    let content: WorkspacePresentation
     /// The window's presentation state.
     let ui: CockpitPresentationState
     let actions: CockpitActions

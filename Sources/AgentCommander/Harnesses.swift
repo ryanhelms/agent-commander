@@ -228,6 +228,8 @@ struct HarnessSession: Identifiable, Equatable, Sendable {
         var verb: String { self == .login ? "Sign in" : "Install" }
     }
 
+    // tmux can reuse an attachment after reopening the sheet or restarting its server.
+    let id = UUID()
     let harnessID: String
     let harnessName: String
     let purpose: Purpose
@@ -237,7 +239,6 @@ struct HarnessSession: Identifiable, Equatable, Sendable {
     /// FIXTURE ONLY. Text drawn in place of a terminal.
     var fixture: String? = nil
 
-    var id: String { "\(harnessID)/\(purpose.rawValue)/\(attachment.sessionID)" }
     var title: String { purpose == .login ? "Sign in to \(harnessName)" : "Install \(harnessName)" }
 }
 
@@ -762,8 +763,8 @@ final class HarnessFeed {
 
     /// The session's terminal ended, or the person closed the sheet. The service checks the
     /// harness when its command exits; the window asks once more so the list is never behind.
-    func endSession(exitCode: Int32? = nil, lastLine: String? = nil) {
-        guard let ended = session else { return }
+    func endSession(expectedID: UUID, exitCode: Int32? = nil, lastLine: String? = nil) {
+        guard let ended = session, ended.id == expectedID else { return }
         session = nil
         if let exitCode, exitCode != 0 {
             let reason = lastLine?.isEmpty == false ? lastLine! : "The terminal closed with exit code \(exitCode)"
@@ -831,7 +832,7 @@ struct HarnessActions {
     var install: @MainActor (_ id: String) -> Void = { _ in }
     var setEnabled: @MainActor (_ enabled: Bool, _ id: String) -> Void = { _, _ in }
     var setDefaultModel: @MainActor (_ model: String, _ id: String) -> Void = { _, _ in }
-    var endSession: @MainActor (_ exitCode: Int32?, _ lastLine: String?) -> Void = { _, _ in }
+    var endSession: @MainActor (_ expectedID: UUID, _ exitCode: Int32?, _ lastLine: String?) -> Void = { _, _, _ in }
 }
 
 /// The feed's state as the window shows it, and its intents.
@@ -863,7 +864,7 @@ struct HarnessesContext {
             install: { id in Task { await feed.start(.install, id) } },
             setEnabled: { enabled, id in Task { await feed.setEnabled(enabled, id) } },
             setDefaultModel: { model, id in Task { await feed.setDefaultModel(model, id) } },
-            endSession: { code, line in feed.endSession(exitCode: code, lastLine: line) })
+            endSession: { id, code, line in feed.endSession(expectedID: id, exitCode: code, lastLine: line) })
     }
 
     var tally: HarnessTally { HarnessTally(harnesses) }
