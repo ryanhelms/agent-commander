@@ -37,7 +37,7 @@ func (in *workerOutput) receipt(req *http.Request) outputReceipt {
 func (s *service) lastOutputReceipt(w *Worker) outputReceipt {
 	previous := s.agentsState().OutputBatches[w.ID]
 	if w.NativeSession != nil {
-		if live, ok := s.liveOutputBatches[w.ID]; ok {
+		if live, ok := s.agentsState().liveOutputBatches[w.ID]; ok {
 			previous = live
 		}
 	}

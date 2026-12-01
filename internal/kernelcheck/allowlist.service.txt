@@ -16,21 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.3] Agents and Projects, service half: 11 entries in 3 files
-internal/service/api.go
-    launchCheck
-    launchCheckKey
-internal/service/store.go
-    frontendRound
-    liveSourceStore
-    outputReceipt
-    toolDetailStore
-internal/service/workspace_projection.go
-    ClaudeProgress
-    WorkerTelemetry
-    aguiMessage
-    aguiPatch
-    aguiStateEvent
+[5.3] Agents and Projects, service half: 0 entries in 0 files
 
 [5.5] Needs you, service half: 1 entries in 1 files
 internal/service/store.go

@@ -637,7 +637,7 @@ func (s *service) readToolDetails(req *http.Request, actor string) (outcome, err
 	if w == nil {
 		return outcome{}, missing("worker")
 	}
-	current := s.details.log(w.ID)
+	current := s.agentsState().details.log(w.ID)
 	query := req.URL.Query()
 	if key := query.Get("key"); key != "" {
 		record := current.records[key]
@@ -670,7 +670,7 @@ func (s *service) readToolDetails(req *http.Request, actor string) (outcome, err
 }
 
 func (s *service) readTranscriptSettings(req *http.Request, actor string) (outcome, error) {
-	return read(s.details.settings), nil
+	return read(s.agentsState().details.settings), nil
 }
 
 // setTranscriptSettings applies to records stored from now on.
@@ -686,9 +686,10 @@ func (s *service) setTranscriptSettings(req *http.Request, actor string) (outcom
 	if err != nil {
 		return outcome{}, err
 	}
-	if err := os.WriteFile(s.details.settingsPath, raw, 0600); err != nil {
+	store := &s.agentsState().details
+	if err := os.WriteFile(store.settingsPath, raw, 0600); err != nil {
 		return outcome{}, err
 	}
-	s.details.settings = input
+	store.settings = input
 	return read(input), nil
 }
