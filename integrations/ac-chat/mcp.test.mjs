@@ -259,6 +259,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
   const dir = await mkdtemp(join(tmpdir(), 'ac-chat-file-'));
   const socket = join(dir, 'mcp.sock');
   let corruptNextRead = false;
+  let changeSourceAfterFirstPart;
   const uploads = new Map(); // id -> { file, parts: [] }
   let transientPart;
   let interruptText = true;
@@ -342,6 +343,11 @@ test('large files and oversized text travel as assembled attachments', { timeout
       assert.deepEqual(upload.file, { name, size, sha256 });
       upload.parts[index] = raw;
       uploads.set(input.id, upload);
+      if (input.id === 'file-changed-during-upload' && index === 0 && changeSourceAfterFirstPart) {
+        const changeSource = changeSourceAfterFirstPart;
+        changeSourceAfterFirstPart = undefined;
+        await changeSource();
+      }
       if (upload.parts.filter(Boolean).length === count) {
         const bytes = Buffer.concat(upload.parts);
         assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256);
@@ -409,6 +415,19 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(initial.nextPart, 2);
   assert.equal(initial.complete, false);
   assert.equal(inbox.length, 0);
+  // A file changed in place can have the same length and an old resume digest.
+  // Reject it before any bytes reach the relay, then allow the original bytes to resume.
+  const changed = Buffer.from(original);
+  changed[2 * 32768] ^= 0xff;
+  await writeFile(source, changed);
+  const mismatched = await sender.call('tools/call', {
+    name: 'ac_chat_send_file',
+    arguments: { to: 'nicc', path: source, id: initial.id, sha256: digest, fromPart: initial.nextPart },
+  });
+  assert.equal(mismatched.isError, true);
+  assert.match(mismatched.content[0].text, /file does not match.*SHA-256/);
+  assert.equal(uploads.get(initial.id).parts.filter(Boolean).length, 2);
+  await writeFile(source, original);
   const sent = JSON.parse((await sender.call('tools/call', {
     name: 'ac_chat_send_file',
     arguments: { to: 'nicc', path: source, id: initial.id, sha256: digest, fromPart: initial.nextPart },
@@ -571,6 +590,25 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(resumedParallel.messageId, interruptedParallel.messageId);
   assert.equal(parallelRequests.at(-1), 3);
   assert.deepEqual(uploads.get(parallelArgs.id).bytes, original);
+
+  // Change the open file after part zero has reached the relay. A later part
+  // from the changed file must not fill the gap under the original identity.
+  const mutable = { to: 'nicc', path: source, id: 'file-changed-during-upload', parallelParts: 1 };
+  changeSourceAfterFirstPart = () => writeFile(source, changed);
+  const interruptedSource = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: mutable,
+  })).content[0].text);
+  assert.equal(interruptedSource.complete, false);
+  assert.equal(interruptedSource.nextPart, 1);
+  assert.match(interruptedSource.interruption, /source file changed/);
+  assert.equal(uploads.get(mutable.id).parts.filter(Boolean).length, 1);
+  await writeFile(source, original);
+  const resumedSource = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: { ...mutable, sha256: digest, fromPart: interruptedSource.nextPart },
+  })).content[0].text);
+  assert.equal(resumedSource.complete, true);
+  assert.equal(resumedSource.messageId, interruptedSource.messageId);
+  assert.deepEqual(uploads.get(mutable.id).bytes, original);
 });
 
 test('grant failures are explained and text falls back to files only when chat.file is granted', { timeout: 10000 }, async t => {

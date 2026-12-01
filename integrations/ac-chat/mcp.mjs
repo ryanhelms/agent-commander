@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { open, rm, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -19,6 +19,9 @@ let activeChannel;
 // Large transfers go through the daemon's durable file assembly in 32 KiB raw parts.
 const partBytes = 32 * 1024;
 const managedAttachmentBytes = 64 * 1024;
+// Avoid rehashing an unchanged file for each bounded upload batch.
+const sourceDigests = new Map();
+const maxSourceDigests = 16;
 // Inline notes must fit the daemon's 4096-byte JSON text limit (Go json.Marshal length).
 const inlineLimit = 4096;
 const offset = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
@@ -51,7 +54,7 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Set deliveryOnly for updates without an automatic reply. Set expectReply to mark long text for automatic processing by an opted-in peer. Reuse the same id when retrying this exact note. For oversized text, partLimit bounds the upload and nextPart, id and SHA-256 let you resume.', {
     to: string, text: string, id: string, deliveryOnly: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'text']),
-  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Use replyTo with the incoming inbox item ID to send an attachment as a reply. Use expectReply for a UTF-8 file you want the peer to answer.', {
+  tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Use replyTo with the incoming inbox item ID to send an attachment as a reply. Use expectReply for a UTF-8 file you want the peer to answer.', {
     to: string, path: string, name: string, id: string, replyTo: string, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'path']),
   tool('ac_chat_message_status', 'Check an outgoing inline message or reply using its messageId. A verified receipt means the peer stored it in their inbox. Optionally wait up to 10 seconds. Use file status for attachments and oversized text.', {
@@ -292,14 +295,30 @@ async function waitForMessageStatus({ messageId, waitSeconds = 0 }, current) {
   }
 }
 
-async function fileDigest(path) {
-  const hash = createHash('sha256');
-  let size = 0;
-  for await (const chunk of createReadStream(path)) {
-    hash.update(chunk);
-    size += chunk.length;
+function sourceStamp(info) {
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':');
+}
+
+async function checkFileSource(handle, stamp) {
+  if (sourceStamp(await handle.stat({ bigint: true })) !== stamp) {
+    throw new Error('The AC Chat source file changed during the upload. Restore the original file before resuming.');
   }
-  return { size, sha256: hash.digest('hex') };
+}
+
+async function fileDigest(handle, stamp) {
+  let digest = sourceDigests.get(stamp);
+  if (digest === undefined) {
+    const hash = createHash('sha256');
+    for await (const chunk of handle.createReadStream({ autoClose: false, start: 0 })) {
+      hash.update(chunk);
+    }
+    await checkFileSource(handle, stamp);
+    digest = hash.digest('hex');
+  }
+  sourceDigests.delete(stamp);
+  sourceDigests.set(stamp, digest);
+  if (sourceDigests.size > maxSourceDigests) sourceDigests.delete(sourceDigests.keys().next().value);
+  return digest;
 }
 
 async function submitFilePart(body, current) {
@@ -363,21 +382,36 @@ async function sendParts(to, id, file, readPart, {
 
 async function sendFile(args) {
   if (args.replyTo && args.expectReply) throw new Error('Choose either replyTo or expectReply.');
-  const info = await stat(args.path);
-  if (!info.isFile()) throw new Error('ac_chat_send_file needs a regular file.');
   if (args.sha256 && !/^[a-f0-9]{64}$/.test(args.sha256)) throw new Error('Expected a lowercase SHA-256 digest.');
   if (((args.fromPart ?? 0) > 0 || (args.attempt ?? 0) > 0) && (!args.id || !args.sha256)) {
     throw new Error('Resume or retry with the id and SHA-256 returned by the previous upload.');
   }
-  const { size, sha256 } = args.sha256 ? { size: info.size, sha256: args.sha256 } : await fileDigest(args.path);
-  const name = args.name ?? basename(args.path);
-  const handle = await open(args.path, 'r');
+  // Read and hash the same opened file. Opening a non-regular path cannot block the bridge.
+  const handle = await open(args.path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
+    const info = await handle.stat({ bigint: true });
+    const size = Number(info.size);
+    if (!info.isFile()) throw new Error('ac_chat_send_file needs a regular file.');
+    if (!Number.isSafeInteger(size)) throw new Error('The AC Chat source file size exceeds the supported numeric range.');
+    const stamp = sourceStamp(info);
+    const sha256 = await fileDigest(handle, stamp);
+    if (args.sha256 !== undefined && args.sha256 !== sha256) {
+      throw new Error('The file does not match the original AC Chat attachment SHA-256.');
+    }
+
+    const name = args.name ?? basename(args.path);
     const prefix = args.expectReply ? 'question-file-' : 'file-';
     return await sendParts(args.to, args.id ?? prefix + sha256.slice(0, 56), { name, size, sha256 }, async index => {
-      const buffer = Buffer.alloc(partBytes);
-      const { bytesRead } = await handle.read(buffer, 0, partBytes, index * partBytes);
-      return buffer.subarray(0, bytesRead);
+      const position = index * partBytes;
+      const buffer = Buffer.allocUnsafe(Math.min(partBytes, size - position));
+      let read = 0;
+      while (read < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, read, buffer.length - read, position + read);
+        if (bytesRead === 0) throw new Error('The AC Chat source file ended during the upload.');
+        read += bytesRead;
+      }
+      await checkFileSource(handle, stamp);
+      return buffer;
     }, { replyTo: args.replyTo, fromPart: args.fromPart, partLimit: args.partLimit, attempt: args.attempt,
       expectReply: args.expectReply, parallelParts: args.parallelParts ?? maxParallelParts });
   } finally {
