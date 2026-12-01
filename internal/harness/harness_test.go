@@ -181,7 +181,7 @@ func TestCredentialFileAndRunnerStates(t *testing.T) {
 	}
 }
 
-func TestMonitorPublishesCredentialChangeWithoutPolling(t *testing.T) {
+func TestMonitorFallbackPublishesCredentialChangeWithoutPollingTheCLI(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "qwen")
 	credentialDir := filepath.Join(f.home, ".qwen")
@@ -200,6 +200,7 @@ func TestMonitorPublishesCredentialChangeWithoutPolling(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.interval = 20 * time.Millisecond
+	m.newWatcher = func() (statusChangeWatcher, error) { return nil, nil }
 	defer m.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

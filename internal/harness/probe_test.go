@@ -1,0 +1,256 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func writeProbeExecutable(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testCodexProfile(t *testing.T, f *fixture) string {
+	t.Helper()
+	profile := filepath.Join(f.home, "dedicated-profile")
+	if err := os.Mkdir(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	return profile
+}
+
+func TestManagedProbeUsesExplicitNativeExecutable(t *testing.T) {
+	for _, id := range []string{"claude", "codex"} {
+		t.Run(id, func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, id)
+			catalog := entry(t, id)
+			executable := filepath.Join(f.home, "alternate", id)
+			writeProbeExecutable(t, executable, 0700)
+			f.vars[nativeOverride[id]] = executable
+			pinned := filepath.Join(f.home, "harnesses")
+			f.vars["AGENT_ACP_HARNESS_DIR"] = pinned
+			writeProbeExecutable(t, filepath.Join(pinned, "node_modules", ".bin", id), 0700)
+			profile := ""
+			if id == "codex" {
+				profile = testCodexProfile(t, f)
+			}
+			var calls [][]string
+			f.env.Run = func(_ context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+				calls = append(calls, argv)
+				if profile != "" && (dir != profile || !slices.Contains(env, "CODEX_HOME="+profile)) {
+					t.Errorf("probe did not use the dedicated profile: dir=%q", dir)
+				}
+				if slices.Equal(argv[1:], catalog.VersionArgs) {
+					return []byte("9.8.7"), 0, nil
+				}
+				if id == "claude" {
+					return []byte(`{"loggedIn":true}`), 0, nil
+				}
+				return []byte("Test login"), 0, nil
+			}
+			status := Check(context.Background(), f.env, catalog, Settings{})
+			if !status.Installed || status.Executable != executable || status.Version != "9.8.7" ||
+				status.Auth.State != SignedIn || !status.Login.Available {
+				t.Fatalf("status = %+v", status)
+			}
+			if len(calls) != 2 || !slices.Equal(calls[0], append([]string{executable}, catalog.VersionArgs...)) ||
+				!slices.Equal(calls[1], append([]string{executable}, catalog.Status.Args...)) {
+				t.Fatalf("version and login-status arguments = %v", calls)
+			}
+		})
+	}
+}
+
+func TestManagedProbeUsesOnlyPinnedDirectoryForCodexByDefault(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "codex")
+	f.install(t, "claude")
+	pinned := filepath.Join(f.home, "harnesses")
+	f.vars["AGENT_ACP_HARNESS_DIR"] = pinned
+	codex := filepath.Join(pinned, "node_modules", ".bin", "codex")
+	writeProbeExecutable(t, codex, 0700)
+	check := func(id string) Status { return Check(context.Background(), f.env, entry(t, id), Settings{}) }
+	if got := check("codex").Executable; got != codex {
+		t.Fatalf("pinned Codex = %q, want %q", got, codex)
+	}
+	if got := check("claude").Executable; got != filepath.Join(f.bin, "claude") {
+		t.Fatalf("the adapter directory also changed the Claude CLI: %q", got)
+	}
+	if err := os.Remove(codex); err != nil {
+		t.Fatal(err)
+	}
+	if status := check("codex"); status.Installed || status.Executable != "" {
+		t.Fatalf("missing Codex fell back to PATH: %+v", status)
+	}
+	f.vars["AGENT_ACP_HARNESS_DIR"] = "relative-harness-root"
+	if status := check("codex"); status.Installed || status.Executable != "" {
+		t.Fatalf("relative harness directory fell back to PATH: %+v", status)
+	}
+}
+
+func TestManagedProbeRejectsInvalidNativeAndAdapterOverrides(t *testing.T) {
+	for _, id := range []string{"claude", "codex"} {
+		t.Run(id, func(t *testing.T) {
+			f := newFixture(t)
+			catalog := entry(t, id)
+			f.install(t, id)
+			f.install(t, catalog.ACPAdapter)
+			if id == "codex" {
+				testCodexProfile(t, f)
+			}
+			pinned := filepath.Join(f.home, "harnesses")
+			f.vars["AGENT_ACP_HARNESS_DIR"] = pinned
+			writeProbeExecutable(t, filepath.Join(pinned, "node_modules", ".bin", id), 0700)
+			writeProbeExecutable(t, filepath.Join(pinned, "node_modules", ".bin", catalog.ACPAdapter), 0700)
+			nonExecutable := filepath.Join(f.home, "not-executable")
+			writeProbeExecutable(t, nonExecutable, 0600)
+			for _, path := range []string{"relative", filepath.Join(f.home, "missing"), nonExecutable, f.home} {
+				f.vars[nativeOverride[id]] = path
+				f.vars[acpOverride[catalog.ACPAdapter]] = path
+				status := Check(context.Background(), f.env, catalog, Settings{})
+				if status.Installed || status.Executable != "" || status.Auth.State != NotInstalled ||
+					status.ACP.Installed || status.ACP.Mode != "adapter_missing" || status.Login.Available {
+					t.Fatalf("invalid configuration %q fell back: %+v", path, status)
+				}
+			}
+			if f.callCount() != 0 {
+				t.Fatalf("invalid executable ran %d commands", f.callCount())
+			}
+			adapter := filepath.Join(f.home, "alternate", catalog.ACPAdapter)
+			writeProbeExecutable(t, adapter, 0700)
+			f.vars[acpOverride[catalog.ACPAdapter]] = adapter
+			if got := f.env.adapterPath(catalog.ACPAdapter); got != adapter {
+				t.Fatalf("ACP override = %q, want %q", got, adapter)
+			}
+			delete(f.vars, acpOverride[catalog.ACPAdapter])
+			delete(f.vars, nativeOverride[id])
+			pinnedAdapter := filepath.Join(pinned, "node_modules", ".bin", catalog.ACPAdapter)
+			if got := f.env.adapterPath(catalog.ACPAdapter); got != pinnedAdapter {
+				t.Fatalf("pinned ACP adapter = %q, want %q", got, pinnedAdapter)
+			}
+			if err := os.Remove(pinnedAdapter); err != nil {
+				t.Fatal(err)
+			}
+			if status := Check(context.Background(), f.env, catalog, Settings{}); !status.Installed ||
+				status.ACP.Installed || status.ACP.Mode != "adapter_missing" {
+				t.Fatalf("missing pinned adapter fell back or hid the native install: %+v", status)
+			}
+			f.vars["AGENT_ACP_HARNESS_DIR"] = "relative-harness-root"
+			if got := f.env.adapterPath(catalog.ACPAdapter); got != "" {
+				t.Fatalf("relative ACP harness directory fell back: %q", got)
+			}
+		})
+	}
+}
+
+func TestManagedProbeWatchesConfiguredAndUnderlyingPaths(t *testing.T) {
+	f := newFixture(t)
+	actual, err := filepath.EvalSymlinks(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(actual, "real-binary")
+	linked := filepath.Join(f.home, "binary-link")
+	if err := os.Symlink("real-binary", linked); err != nil {
+		t.Fatal(err)
+	}
+	f.vars["AGENT_COMMANDER_CODEX"] = linked
+	f.vars["AGENT_COMMANDER_CODEX_ACP"] = filepath.Join(f.home, "missing-adapter")
+	profileTarget := filepath.Join(actual, "real-profile")
+	if err := os.Mkdir(profileTarget, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(f.home, "linked-profile")
+	if err := os.Symlink(profileTarget, profile); err != nil {
+		t.Fatal(err)
+	}
+	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	paths := f.env.WatchPaths(entry(t, "codex"))
+	for _, want := range []string{linked, target, f.vars["AGENT_COMMANDER_CODEX_ACP"], profile, profileTarget,
+		filepath.Join(profile, "auth.json"), filepath.Join(profileTarget, "auth.json")} {
+		if !slices.Contains(paths, want) {
+			t.Errorf("watch paths %q do not contain %q", paths, want)
+		}
+	}
+	delete(f.vars, "AGENT_COMMANDER_CODEX")
+	delete(f.vars, "AGENT_COMMANDER_CODEX_ACP")
+	pinned := filepath.Join(f.home, "not-yet-installed")
+	f.vars["AGENT_ACP_HARNESS_DIR"] = pinned
+	missingProfile := filepath.Join(f.home, "missing-profile")
+	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = missingProfile
+	paths = f.env.WatchPaths(entry(t, "codex"))
+	for _, want := range []string{filepath.Join(pinned, "node_modules", ".bin", "codex"),
+		filepath.Join(pinned, "node_modules", ".bin", "codex-acp"), missingProfile} {
+		if !slices.Contains(paths, want) {
+			t.Errorf("watch paths %q do not contain missing path %q", paths, want)
+		}
+	}
+}
+
+func TestManagedLoginUsesProbedExecutable(t *testing.T) {
+	for _, valid := range []bool{true, false} {
+		t.Run(fmt.Sprintf("valid=%t", valid), func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "codex")
+			profile := testCodexProfile(t, f)
+			executable := filepath.Join(f.home, "alternate", "codex")
+			if valid {
+				writeProbeExecutable(t, executable, 0700)
+			}
+			f.vars["AGENT_COMMANDER_CODEX"] = executable
+			log := filepath.Join(f.home, "tmux-argv")
+			fakeTmux := filepath.Join(f.bin, "fake-tmux")
+			script := fmt.Sprintf(`#!/bin/sh
+case " $* " in
+  *" has-session "*) exit 1 ;;
+  *" new-session "*) printf '%%s\n' "$@" > %q ;;
+  *" display-message "*) printf '%%s\n' '$1 /tmp/ac-probe-fixture.sock' ;;
+esac
+`, log)
+			if err := os.WriteFile(fakeTmux, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			f.vars["AGENT_COMMANDER_TMUX"] = fakeTmux
+			m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "codex")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer m.Close()
+			_, err = m.Login(t.Context(), "codex")
+			if !valid {
+				if !errors.Is(err, ErrNoCommand) {
+					t.Fatalf("invalid override opened a login session: %v", err)
+				}
+				if _, err := os.Stat(log); !os.IsNotExist(err) {
+					t.Fatalf("invalid override reached tmux new-session: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+			if !slices.Equal(args[len(args)-2:], []string{executable, "login"}) ||
+				!slices.Contains(args, "CODEX_HOME="+profile) {
+				t.Fatalf("login did not use the resolved executable and dedicated profile: %q", args)
+			}
+		})
+	}
+}

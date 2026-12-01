@@ -143,6 +143,68 @@ func (e Env) lookPath(name string) string {
 	return ""
 }
 
+// executable resolves the native command used for version, status, and login.
+func (e Env) executable(entry Entry) string {
+	if override := nativeOverride[entry.ID]; override != "" {
+		return e.managedExecutable(entry.ID, override, entry.ID == "codex")
+	}
+	for _, name := range entry.Binaries {
+		if path := e.lookPath(name); path != "" {
+			return path
+		}
+	}
+	return ""
+}
+
+var nativeOverride = map[string]string{"claude": "AGENT_COMMANDER_CLAUDE", "codex": "AGENT_COMMANDER_CODEX"}
+
+// configuredExecutable mirrors the managed provider's precedence. A configured
+// value is authoritative even if relative, missing, or unusable.
+func (e Env) configuredExecutable(name, override string, fromHarnessDir bool) (path string, configured bool) {
+	if path := e.Getenv(override); path != "" {
+		return path, true
+	}
+	if dir := e.Getenv("AGENT_ACP_HARNESS_DIR"); fromHarnessDir && dir != "" {
+		return filepath.Join(dir, "node_modules", ".bin", name), true
+	}
+	return "", false
+}
+
+func (e Env) managedExecutable(name, override string, fromHarnessDir bool) string {
+	if path, configured := e.configuredExecutable(name, override, fromHarnessDir); configured {
+		return executableAt(path)
+	}
+	// Managed launch searches PATH, .local/bin, and the system locations.
+	// Other catalog entries retain the wider Finder-friendly search.
+	dirs := filepath.SplitList(e.Getenv("PATH"))
+	dirs = append(dirs, filepath.Join(e.Home, ".local", "bin"))
+	for _, dir := range e.SystemDirs {
+		if dir != "/bin" {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if path := executableAt(filepath.Join(dir, name)); path != "" {
+			return path
+		}
+	}
+	return ""
+}
+
+func executableAt(path string) string {
+	if !filepath.IsAbs(path) {
+		return ""
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	found, _ := exec.LookPath(path)
+	return found
+}
+
 func (e Env) expand(path string) string {
 	if path == "~" {
 		return e.Home
@@ -215,7 +277,71 @@ func (e Env) WatchPaths(entry Entry) []string {
 		paths = append(paths, e.expand(p))
 	}
 	paths = append(paths, entry.Apps...)
+	if override := nativeOverride[entry.ID]; override != "" {
+		path, configured := e.configuredExecutable(entry.ID, override, entry.ID == "codex")
+		if !configured {
+			path = e.executable(entry)
+		}
+		paths = appendAbsoluteWatchPath(paths, path)
+	}
+	if override := acpOverride[entry.ACPAdapter]; override != "" {
+		path, configured := e.configuredExecutable(entry.ACPAdapter, override, true)
+		if !configured {
+			path = e.adapterPath(entry.ACPAdapter)
+		}
+		paths = appendAbsoluteWatchPath(paths, path)
+	}
+	if entry.Profile != nil {
+		if profile := e.Getenv(entry.Profile.Env); filepath.IsAbs(profile) {
+			paths = appendAbsoluteWatchPath(paths, profile)
+			for _, p := range entry.Profile.Watch {
+				paths = appendAbsoluteWatchPath(paths, filepath.Join(profile, p))
+			}
+		}
+	}
 	return unique(paths)
+}
+
+// Watch the configured spelling for replacement and the underlying path for
+// changes made directly to a symlink target, even when a child is missing.
+func appendAbsoluteWatchPath(paths []string, path string) []string {
+	if !filepath.IsAbs(path) {
+		return paths
+	}
+	paths = append(paths, path)
+	candidate := filepath.Clean(path)
+	if candidate != path {
+		// A parent traversal after a symlink is interpreted by the filesystem.
+		// Do not guess a target from a cleaned path when that traversal fails.
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			paths = append(paths, resolved)
+		}
+		return paths
+	}
+	for parent := candidate; ; parent = filepath.Dir(parent) {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if err != nil {
+			// A dangling symlink can become usable without changing the link.
+			resolved, err = os.Readlink(parent)
+			if err == nil && !filepath.IsAbs(resolved) {
+				dir := filepath.Dir(parent)
+				if targetDir, dirErr := filepath.EvalSymlinks(dir); dirErr == nil {
+					dir = targetDir
+				}
+				resolved = filepath.Join(dir, resolved)
+			}
+		}
+		if err == nil {
+			if suffix, err := filepath.Rel(parent, candidate); err == nil {
+				paths = append(paths, filepath.Join(resolved, suffix))
+			}
+			break
+		}
+		if filepath.Dir(parent) == parent {
+			break
+		}
+	}
+	return paths
 }
 
 var versionPattern = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?(?:[-+.][0-9A-Za-z.-]+)?`)
@@ -225,13 +351,9 @@ func Check(ctx context.Context, env Env, entry Entry, settings Settings) Status 
 	s := Status{ID: entry.ID, Name: entry.Name, Vendor: entry.Vendor, Kind: entry.Kind, Group: entry.Group,
 		Website: entry.Website, Managed: entry.Managed, Verified: entry.Verified, Models: entry.Models,
 		Settings: settings, CheckedAt: env.Now().UTC()}
-	for _, name := range entry.Binaries {
-		if path := env.lookPath(name); path != "" {
-			s.Executable, s.Installed = path, true
-			break
-		}
-	}
-	if !s.Installed {
+	s.Executable = env.executable(entry)
+	s.Installed = s.Executable != ""
+	if !s.Installed && nativeOverride[entry.ID] == "" {
 		for _, app := range entry.Apps {
 			if _, err := os.Stat(app); err == nil {
 				s.Installed = true
@@ -286,11 +408,8 @@ func installAction(env Env, entry Entry) Action {
 var acpOverride = map[string]string{"claude-agent-acp": "AGENT_COMMANDER_CLAUDE_ACP", "codex-acp": "AGENT_COMMANDER_CODEX_ACP"}
 
 func (e Env) adapterPath(name string) string {
-	if path := e.Getenv(acpOverride[name]); filepath.IsAbs(path) {
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return path
-		}
-		return ""
+	if override := acpOverride[name]; override != "" {
+		return e.managedExecutable(name, override, true)
 	}
 	if dir := e.Getenv("AGENT_ACP_HARNESS_DIR"); filepath.IsAbs(dir) {
 		path := filepath.Join(dir, "node_modules", ".bin", name)
@@ -308,11 +427,14 @@ func acpState(env Env, entry Entry) ACP {
 		return a
 	}
 	a.Installed = env.adapterPath(entry.ACPAdapter) != ""
+	_, configured := env.configuredExecutable(entry.ACPAdapter, acpOverride[entry.ACPAdapter], true)
+	mode := env.Getenv("AGENT_COMMANDER_RUNTIME")
+	legacy := mode == "legacy" || env.Getenv("AGENT_COMMANDER_FOCUSED_PROOF") == "1"
 	switch {
 	case a.Installed:
 		a.Mode = "acp"
-	case entry.ID == "claude":
-		// Claude Code still runs in a tmux terminal without its adapter.
+	case entry.ID == "claude" && (legacy || !configured && mode != "acp"):
+		// The ordinary Claude CLI fallback applies only when the launcher can use it.
 		a.Mode = "legacy"
 	default:
 		a.Mode = "adapter_missing"

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,21 +16,24 @@ import (
 	"time"
 )
 
-// Monitor keeps every harness's status current. It never runs a status command
-// on a timer: once a second it compares cheap file fingerprints and re-probes
-// only the harnesses whose credentials, executable or expiry changed.
+// Monitor keeps harness status current. It compares fingerprints on change
+// notifications and probes only affected harnesses. A timer handles known
+// deadlines and provides a fingerprint fallback on platforms without a watcher.
 type Monitor struct {
-	env          Env
-	entries      []Entry // the embedded catalog, fixed
-	settingsPath string
-	interval     time.Duration
+	env           Env
+	entries       []Entry // the embedded catalog, fixed
+	settingsPath  string
+	interval      time.Duration
+	newWatcher    func() (statusChangeWatcher, error)
+	pathsChanged  chan struct{}
+	statusChanged chan struct{}
 
 	mu sync.Mutex
 	// contributed holds the third-party plugins' entries, after the catalog.
 	contributed []Entry
 	statuses    map[string]Status
 	settings    map[string]Settings
-	prints      map[string]string
+	prints      map[string]statusFingerprint
 	inFlight    map[string]bool
 	again       map[string]bool
 	pending     map[string]bool
@@ -57,8 +61,9 @@ func NewMonitor(stateDir string, env Env) (*Monitor, error) {
 func newMonitor(stateDir string, env Env, entries []Entry) (*Monitor, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Monitor{env: env, entries: entries, settingsPath: filepath.Join(stateDir, "harness-settings.json"),
-		interval: time.Second, statuses: map[string]Status{}, settings: map[string]Settings{}, prints: map[string]string{},
+		interval: time.Second, statuses: map[string]Status{}, settings: map[string]Settings{}, prints: map[string]statusFingerprint{},
 		inFlight: map[string]bool{}, again: map[string]bool{}, pending: map[string]bool{}, keychain: map[string]keychainPrint{}, subs: map[chan []Status]struct{}{},
+		newWatcher: newStatusChangeWatcher, pathsChanged: make(chan struct{}, 1), statusChanged: make(chan struct{}, 1),
 		ready: make(chan struct{}), ctx: ctx, stop: cancel}
 	m.sessions = newSessions(stateDir, env, m.Recheck)
 	raw, err := os.ReadFile(m.settingsPath)
@@ -77,13 +82,7 @@ func (m *Monitor) SetRunCheck(check func(id string) error) { m.runCheck = check 
 
 // Start runs the first full check and the watch loop. It is safe to call more than once.
 func (m *Monitor) Start() {
-	m.start.Do(func() {
-		go func() {
-			m.checkAll()
-			close(m.ready)
-			m.watch()
-		}()
-	})
+	m.start.Do(func() { go m.watch() })
 }
 
 // Close stops the watch loop.
@@ -147,12 +146,16 @@ func (m *Monitor) SetContributed(entries []Entry) {
 	for id := range previous {
 		delete(m.statuses, id)
 		delete(m.prints, id)
+		delete(m.pending, id)
 	}
 	loaded := m.loaded
 	if loaded && len(previous) > 0 {
 		m.broadcastLocked(m.snapshotLocked())
 	}
 	m.mu.Unlock()
+	if len(recheck) != 0 || len(previous) != 0 {
+		wakeMonitor(m.pathsChanged)
+	}
 	if loaded {
 		for _, id := range recheck {
 			m.Recheck(id)
@@ -170,7 +173,12 @@ func (m *Monitor) settingsFor(id string) Settings {
 func (m *Monitor) checkAll() {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 6)
+	initial := make(map[string]Entry)
 	for _, e := range m.all() {
+		if m.ctx.Err() != nil {
+			break
+		}
+		initial[e.ID] = e
 		print := m.fingerprint(e)
 		m.mu.Lock()
 		m.prints[e.ID] = print
@@ -178,19 +186,31 @@ func (m *Monitor) checkAll() {
 		wg.Add(1)
 		go func(e Entry) {
 			defer wg.Done()
-			slots <- struct{}{}
+			select {
+			case slots <- struct{}{}:
+			case <-m.ctx.Done():
+				return
+			}
 			defer func() { <-slots }()
 			m.checkOne(e)
 		}(e)
 	}
 	wg.Wait()
 	m.mu.Lock()
+	for _, e := range m.contributed {
+		if !reflect.DeepEqual(initial[e.ID], e) {
+			m.pending[e.ID] = true
+		}
+	}
 	m.loaded = true
 	m.mu.Unlock()
 }
 
 // checkOne probes e and publishes the result if anything other than the check time changed.
 func (m *Monitor) checkOne(e Entry) {
+	if m.ctx.Err() != nil {
+		return
+	}
 	m.mu.Lock()
 	settings := m.settingsFor(e.ID)
 	m.mu.Unlock()
@@ -205,13 +225,14 @@ func (m *Monitor) checkOne(e Entry) {
 			next.RunBlocker = err.Error()
 		}
 	}
-	m.publish(next)
+	m.publishEntry(next, &e)
 }
 
-func (m *Monitor) publish(next Status) {
+func (m *Monitor) publishEntry(next Status, expected *Entry) {
 	m.mu.Lock()
 	// A probe of an entry withdrawn while it ran publishes nothing.
-	if _, current := m.entryLocked(next.ID); !current {
+	entry, current := m.entryLocked(next.ID)
+	if !current || expected != nil && !reflect.DeepEqual(entry, *expected) || m.ctx.Err() != nil {
 		m.mu.Unlock()
 		return
 	}
@@ -224,6 +245,7 @@ func (m *Monitor) publish(next Status) {
 	next.Settings = m.settingsFor(next.ID)
 	next.Changed = ""
 	m.statuses[next.ID] = next
+	wakeMonitor(m.statusChanged)
 	if !m.loaded {
 		m.mu.Unlock()
 		return
@@ -242,6 +264,8 @@ func (m *Monitor) publish(next Status) {
 	m.broadcastLocked(frame)
 	m.mu.Unlock()
 }
+
+func (m *Monitor) publish(next Status) { m.publishEntry(next, nil) }
 
 // broadcastLocked sends a frame to every subscriber. The caller holds m.mu.
 func (m *Monitor) broadcastLocked(frame []Status) {
@@ -308,13 +332,14 @@ func (m *Monitor) List(ctx context.Context) ([]Status, error) {
 
 // Subscribe returns the current list and a channel that carries each changed list.
 func (m *Monitor) Subscribe(ctx context.Context) ([]Status, <-chan []Status, func(), error) {
-	first, err := m.List(ctx)
+	_, err := m.List(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	ch := make(chan []Status, 1)
 	m.mu.Lock()
 	m.subs[ch] = struct{}{}
+	first := m.snapshotLocked()
 	m.mu.Unlock()
 	return first, ch, func() {
 		m.mu.Lock()
@@ -340,11 +365,12 @@ func (m *Monitor) Check(ctx context.Context, id string) (Status, error) {
 
 // Recheck schedules a background probe of one harness, coalescing overlapping requests.
 func (m *Monitor) Recheck(id string) {
-	e, ok := m.entry(id)
-	if !ok {
+	m.mu.Lock()
+	e, ok := m.entryLocked(id)
+	if !ok || m.ctx.Err() != nil {
+		m.mu.Unlock()
 		return
 	}
-	m.mu.Lock()
 	if m.inFlight[id] {
 		m.again[id] = true
 		m.mu.Unlock()
@@ -356,9 +382,12 @@ func (m *Monitor) Recheck(id string) {
 		for {
 			m.checkOne(e)
 			m.mu.Lock()
-			if !m.again[id] {
-				m.inFlight[id] = false
+			e, ok = m.entryLocked(id)
+			if !m.again[id] || !ok || m.ctx.Err() != nil {
+				delete(m.inFlight, id)
+				delete(m.again, id)
 				m.mu.Unlock()
+				wakeMonitor(m.statusChanged)
 				return
 			}
 			m.again[id] = false
@@ -433,54 +462,197 @@ func writeAtomic(path string, data []byte) error {
 }
 
 func (m *Monitor) watch() {
-	ticker := time.NewTicker(m.interval)
-	defer ticker.Stop()
+	if m.ctx.Err() != nil {
+		close(m.ready)
+		return
+	}
+	watcher, err := m.newWatcher()
+	var changes <-chan struct{}
+	var ticks <-chan time.Time
+	var paths []string
+	setPaths := func() {
+		if watcher == nil {
+			return
+		}
+		next := m.watchDirectories()
+		if slices.Equal(paths, next) {
+			return
+		}
+		if err := watcher.SetPaths(next); err != nil {
+			log.Printf("harness status watcher: cannot set paths: %v", err)
+			return
+		}
+		paths = next
+	}
+	if err != nil {
+		log.Printf("harness status watcher: %v", err)
+	}
+	if watcher != nil {
+		defer watcher.Close()
+		changes = watcher.Changes()
+		setPaths()
+	} else if err == nil {
+		ticker := time.NewTicker(m.interval)
+		defer ticker.Stop()
+		ticks = ticker.C
+	}
+	m.checkAll()
+	close(m.ready)
+
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
 	for {
+		var due <-chan time.Time
+		if deadline := m.scheduleChanges(); !deadline.IsZero() {
+			timer.Reset(deadline.Sub(m.env.Now()))
+			due = timer.C
+		}
 		select {
 		case <-m.ctx.Done():
 			return
-		case <-ticker.C:
-			m.scan()
+		case _, ok := <-changes:
+			if ok {
+				setPaths()
+				m.scan(watcher.TakeKeychainChange())
+			} else {
+				changes = nil
+				log.Printf("harness status watcher: notification stream closed")
+			}
+		case <-m.pathsChanged:
+			setPaths()
+			m.scan(false)
+		case <-m.statusChanged:
+		case <-due:
+		case <-ticks:
+			m.scan(false)
 		}
+		timer.Stop()
+	}
+}
+
+func wakeMonitor(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
 	}
 }
 
 // minSpacing bounds how often a busy credential store can re-run one status command.
 const minSpacing = 2 * time.Second
 
-// scan re-probes each harness whose fingerprint changed or whose sign-in has expired.
-func (m *Monitor) scan() {
-	now := m.env.Now()
+// scan marks only dependencies whose fingerprints actually changed. Keychain
+// notifications can arrive without a detectable change to the database file.
+func (m *Monitor) scan(keychainChanged bool) {
+	if keychainChanged {
+		m.mu.Lock()
+		clear(m.keychain)
+		m.mu.Unlock()
+	}
 	for _, e := range m.all() {
+		if m.ctx.Err() != nil {
+			return
+		}
 		print := m.fingerprint(e)
 		m.mu.Lock()
-		if m.prints[e.ID] != print {
-			m.pending[e.ID] = true
-		}
-		m.prints[e.ID] = print
-		s := m.statuses[e.ID]
-		expired := s.Auth.State == SignedIn && s.Auth.ExpiresAt != nil && !s.Auth.ExpiresAt.After(now)
-		due := (m.pending[e.ID] || expired) && now.Sub(s.CheckedAt) >= minSpacing
-		if due {
-			m.pending[e.ID] = false
+		if current, ok := m.entryLocked(e.ID); ok && reflect.DeepEqual(current, e) {
+			if !m.prints[e.ID].equal(print) {
+				m.pending[e.ID] = true
+			}
+			m.prints[e.ID] = print
 		}
 		m.mu.Unlock()
-		if due {
-			m.Recheck(e.ID)
-		}
 	}
 }
 
-type keychainPrint struct{ file, item string }
+// scheduleChanges starts dirty and expired checks that are due and returns the
+// earliest remaining deadline. Clean or inactive entries need no timer.
+func (m *Monitor) scheduleChanges() time.Time {
+	now := m.env.Now()
+	var next time.Time
+	var due []string
+	m.mu.Lock()
+	for _, e := range m.allLocked() {
+		if m.inFlight[e.ID] {
+			continue
+		}
+		s := m.statuses[e.ID]
+		deadline := s.CheckedAt.Add(minSpacing)
+		if !m.pending[e.ID] {
+			if s.Auth.State != SignedIn || s.Auth.ExpiresAt == nil {
+				continue
+			}
+			if s.Auth.ExpiresAt.After(deadline) {
+				deadline = *s.Auth.ExpiresAt
+			}
+		}
+		if !deadline.After(now) {
+			delete(m.pending, e.ID)
+			due = append(due, e.ID)
+		} else if next.IsZero() || deadline.Before(next) {
+			next = deadline
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range due {
+		m.Recheck(id)
+	}
+	return next
+}
+
+// Watch directories, not the inode of a credential file that a CLI may
+// replace. Missing paths are represented by their nearest existing directory
+// until a notification allows the watcher to move closer to the target.
+func (m *Monitor) watchDirectories() []string {
+	var dirs []string
+	add := func(path string) {
+		if !filepath.IsAbs(path) {
+			return
+		}
+		for {
+			if info, err := os.Stat(path); err == nil && info.IsDir() {
+				dirs = append(dirs, path)
+				return
+			}
+			parent := filepath.Dir(path)
+			if parent == path {
+				return
+			}
+			path = parent
+		}
+	}
+	for _, dir := range m.env.SearchDirs() {
+		add(dir)
+	}
+	for _, e := range m.all() {
+		for _, path := range m.env.WatchPaths(e) {
+			add(path)
+		}
+		if e.Contribution != nil {
+			add(e.Contribution.Adapter)
+		}
+		if e.KeychainService != "" {
+			add(filepath.Join(m.env.Home, "Library", "Keychains"))
+		}
+	}
+	dirs = unique(dirs)
+	sort.Strings(dirs)
+	return dirs
+}
+
+type keychainPrint struct {
+	file os.FileInfo
+	item string
+}
 
 // keychainItem returns the item's own modification date. The keychain file changes
 // on any app's write, so the item is read, attributes only, just when the file moved.
 func (m *Monitor) keychainItem(service string) string {
-	file := statPrint(filepath.Join(m.env.Home, "Library", "Keychains", "login.keychain-db"))
+	file, _ := os.Stat(filepath.Join(m.env.Home, "Library", "Keychains", "login.keychain-db"))
 	m.mu.Lock()
 	cached, ok := m.keychain[service]
 	m.mu.Unlock()
-	if ok && cached.file == file {
+	if ok && (cached.file == nil && file == nil || file != nil && os.SameFile(cached.file, file) && statPrint(cached.file) == statPrint(file)) {
 		return cached.item
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, 3*time.Second)
@@ -501,20 +673,56 @@ func (m *Monitor) keychainItem(service string) string {
 	return item
 }
 
-// fingerprint summarizes everything that can change e's state without running it:
-// the resolved executables, and the watched credential files and folders.
-func (m *Monitor) fingerprint(e Entry) string {
-	var b strings.Builder
-	for _, name := range e.Binaries {
-		path := m.env.lookPath(name)
-		b.WriteString(name + "=" + path + statPrint(path) + ";")
+type statusFingerprint struct {
+	properties string
+	files      map[string]os.FileInfo
+}
+
+func (p statusFingerprint) equal(other statusFingerprint) bool {
+	if p.properties != other.properties || len(p.files) != len(other.files) {
+		return false
 	}
+	for path, info := range p.files {
+		if !os.SameFile(info, other.files[path]) {
+			return false
+		}
+	}
+	return true
+}
+
+// fingerprint compares dependency metadata and identity without opening a
+// credential file. CLI updates can atomically replace a file with the same
+// mode, modification time and size.
+func (m *Monitor) fingerprint(e Entry) statusFingerprint {
+	var b strings.Builder
+	files := make(map[string]os.FileInfo)
+	stamp := func(path string) os.FileInfo {
+		if path == "" {
+			return nil
+		}
+		info, _ := os.Stat(path)
+		if info != nil {
+			files[path] = info
+		}
+		b.WriteString(statPrint(info))
+		return info
+	}
+	path := m.env.executable(e)
+	b.WriteString("executable=" + path)
+	stamp(path)
+	b.WriteByte(';')
 	if e.ACPAdapter != "" {
 		path := m.env.adapterPath(e.ACPAdapter)
-		b.WriteString(e.ACPAdapter + "=" + path + statPrint(path) + ";")
+		b.WriteString(e.ACPAdapter + "=" + path)
+		stamp(path)
+		b.WriteByte(';')
 	}
 	if c := e.Contribution; c != nil {
-		b.WriteString("adapter=" + c.Adapter + statPrint(c.Adapter) + ";")
+		b.WriteString("adapter=" + c.Adapter)
+		stamp(c.Adapter)
+		b.WriteByte(';')
+	} else {
+		fmt.Fprintf(&b, "install=%t;", installAction(m.env, e).Available)
 	}
 	if e.Profile != nil {
 		b.WriteString("profile=" + m.env.profileHome(e) + ";")
@@ -528,28 +736,26 @@ func (m *Monitor) fingerprint(e Entry) string {
 		b.WriteString("keychain=" + m.keychainItem(e.KeychainService) + ";")
 	}
 	for _, path := range m.env.WatchPaths(e) {
-		b.WriteString(path + statPrint(path))
-		if info, err := os.Stat(path); err == nil && info.IsDir() {
+		b.WriteString(path)
+		if info := stamp(path); info != nil && info.IsDir() {
+			// ReadDir returns entries sorted by name.
 			names, _ := os.ReadDir(path)
-			list := make([]string, 0, len(names))
+			b.WriteByte('[')
 			for _, n := range names {
-				list = append(list, n.Name()+statPrint(filepath.Join(path, n.Name())))
+				b.WriteString(n.Name())
+				stamp(filepath.Join(path, n.Name()))
+				b.WriteByte(',')
 			}
-			sort.Strings(list)
-			b.WriteString("[" + strings.Join(list, ",") + "]")
+			b.WriteByte(']')
 		}
 		b.WriteString(";")
 	}
-	return b.String()
+	return statusFingerprint{properties: b.String(), files: files}
 }
 
-func statPrint(path string) string {
-	if path == "" {
-		return ""
-	}
-	info, err := os.Stat(path)
-	if err != nil {
+func statPrint(info os.FileInfo) string {
+	if info == nil {
 		return ":absent"
 	}
-	return fmt.Sprintf(":%d:%d", info.Size(), info.ModTime().UnixNano())
+	return fmt.Sprintf(":%d:%d:%d", info.Size(), info.ModTime().UnixNano(), info.Mode())
 }

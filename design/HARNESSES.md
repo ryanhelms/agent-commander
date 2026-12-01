@@ -9,7 +9,7 @@ The Harnesses mode lists the AI harnesses this Mac can run, shows whether each o
 - Sign in and Install run the harness's own command in a dedicated tmux session. The cockpit attaches to it with the native terminal viewer. Credentials never pass through Commander.
 - Status changes reach the cockpit within about 2 s of a login or logout, without running any status command on a timer (see "How status stays current").
 
-Later increments: SSH and headless hosts, update checks with the latest version, usage limits, catalog delivery through the signed adapter catalog refresh, FSEvents in place of the once-a-second file comparison, flagging running workers whose sign-in lapses, and Add your own harness (built on the ACP profile registry).
+Later increments: SSH and headless hosts, update checks with the latest version, usage limits, catalog delivery through the signed adapter catalog refresh, flagging running workers whose sign-in lapses, and Add your own harness (built on the ACP profile registry).
 
 Codex runs in Commander only with `AGENT_COMMANDER_CODEX_PROFILE` set to a dedicated profile. Without it, the page reports Codex sign-in as unknown and says why.
 
@@ -87,14 +87,9 @@ The session ends when the command exits. The service re-checks the harness then,
 
 ## How status stays current
 
-The service never runs a status command on a timer. A watcher loop compares cheap file fingerprints once a second and re-probes a harness only when something it depends on changed:
+On macOS, the service subscribes to FSEvents for credentials, configured harness paths, and installation directories. A Keychain change wakes the monitor to re-read Claude Code's item modification date. That query reads only attributes. The monitor compares the current fingerprints and rechecks the harnesses they affect.
 
-- the harness's credential files and folders (for example `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`)
-- Claude Code's `Claude Code-credentials` Keychain item: when the login keychain file changes, the service reads the item's modification date (attributes only, never the secret)
-- the folders on `PATH` and the usual install folders, to catch installs and removals
-- the end of a login or install session
-- the stored expiry time, where the status command reports one
-- a request from the cockpit (`check`) when the app becomes active
+A one-shot deadline handles the next stored token expiry or an event deferred during the minimum interval between probes. The same status stream also carries changes after a login or install session ends and when the cockpit asks for an activation check. Headless builds retain periodic file comparisons.
 
 ## Catalog
 

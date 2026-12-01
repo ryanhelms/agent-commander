@@ -1,0 +1,346 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fixtureStatusWatcher struct {
+	changes  chan struct{}
+	paths    chan []string
+	closed   chan struct{}
+	keychain atomic.Bool
+}
+
+func newFixtureStatusWatcher() *fixtureStatusWatcher {
+	return &fixtureStatusWatcher{changes: make(chan struct{}, 1), paths: make(chan []string, 16), closed: make(chan struct{})}
+}
+
+func (w *fixtureStatusWatcher) SetPaths(paths []string) error {
+	w.paths <- slices.Clone(paths)
+	return nil
+}
+
+func (w *fixtureStatusWatcher) Changes() <-chan struct{} { return w.changes }
+func (w *fixtureStatusWatcher) TakeKeychainChange() bool { return w.keychain.Swap(false) }
+func (w *fixtureStatusWatcher) Close()                   { close(w.closed) }
+
+func eventMonitor(t *testing.T, env Env, entries ...Entry) (*Monitor, *fixtureStatusWatcher) {
+	t.Helper()
+	m, err := newMonitor(t.TempDir(), env, entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newFixtureStatusWatcher()
+	m.newWatcher = func() (statusChangeWatcher, error) { return w, nil }
+	m.interval = 5 * time.Millisecond
+	t.Cleanup(m.Close)
+	return m, w
+}
+
+func monitorSubscription(t *testing.T, m *Monitor) ([]Status, <-chan []Status) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	first, changes, done, err := m.Subscribe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(done)
+	return first, changes
+}
+
+func receiveMonitorValue[T any](t *testing.T, events <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-events:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for harness monitor")
+		var zero T
+		return zero
+	}
+}
+
+func expectNoMonitorFrame(t *testing.T, changes <-chan []Status) {
+	t.Helper()
+	select {
+	case status := <-changes:
+		t.Fatalf("unexpected harness update: %+v", status)
+	case <-time.After(75 * time.Millisecond):
+	}
+}
+
+func writeFixtureCredential(t *testing.T, path string) {
+	t.Helper()
+	staged := filepath.Join(t.TempDir(), "staged")
+	if err := os.WriteFile(staged, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(staged, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMonitorStatusEventsReprobeOnlyDirtyHarness(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "qwen")
+	f.install(t, "gemini")
+	m, w := eventMonitor(t, f.env, entry(t, "qwen"), entry(t, "gemini"))
+	first, changes := monitorSubscription(t, m)
+	if first[0].Auth.State != SignedOut {
+		t.Fatalf("first status = %+v", first[0])
+	}
+	initialPaths := receiveMonitorValue(t, w.paths)
+	if !slices.Contains(initialPaths, f.bin) || !slices.Contains(initialPaths, f.home) {
+		t.Fatalf("missing PATH or nearest existing credential ancestor: %v", initialPaths)
+	}
+	initialCalls := f.callCount()
+	f.advance(time.Minute)
+	path := filepath.Join(f.home, ".qwen", "oauth_creds.json")
+	writeFixtureCredential(t, path)
+	expectNoMonitorFrame(t, changes)
+	if f.callCount() != initialCalls {
+		t.Fatal("the monitor ran commands before receiving a notification")
+	}
+	for range 10 {
+		wakeMonitor(w.changes)
+	}
+	updated := receiveMonitorValue(t, changes)
+	if updated[0].Auth.State != SignedIn || updated[0].Changed != "auth" || updated[1].Changed != "" {
+		t.Fatalf("changed status = %+v", updated)
+	}
+	if got := receiveMonitorValue(t, w.paths); !slices.Contains(got, filepath.Dir(path)) {
+		t.Fatalf("new credential directory isn't watched: %v", got)
+	}
+	expectNoMonitorFrame(t, changes)
+	if f.callCount() != initialCalls+1 {
+		t.Fatal("repeated notifications probed an unchanged harness")
+	}
+	f.advance(time.Minute)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	wakeMonitor(w.changes)
+	if signedOut := receiveMonitorValue(t, changes); signedOut[0].Auth.State != SignedOut {
+		t.Fatalf("sign-out status = %+v", signedOut)
+	}
+	f.advance(time.Minute)
+	expectNoMonitorFrame(t, changes)
+	if f.callCount() != initialCalls+2 {
+		t.Fatal("signed-out harness ran again without a notification")
+	}
+}
+
+func TestMonitorStatusDebounceFlushesWithoutAnotherEvent(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "qwen")
+	m, w := eventMonitor(t, f.env, entry(t, "qwen"))
+	_, changes := monitorSubscription(t, m)
+	initialCalls := f.callCount()
+	f.advance(minSpacing - 150*time.Millisecond)
+	writeFixtureCredential(t, filepath.Join(f.home, ".qwen", "oauth_creds.json"))
+	wakeMonitor(w.changes)
+	expectNoMonitorFrame(t, changes)
+	if f.callCount() != initialCalls {
+		t.Fatal("probe ran inside the minimum spacing window")
+	}
+	f.advance(150 * time.Millisecond)
+	if updated := receiveMonitorValue(t, changes); updated[0].Auth.State != SignedIn {
+		t.Fatalf("deadline status = %+v", updated)
+	}
+}
+
+func TestMonitorStatusWatchesPATHInstallAndRemoval(t *testing.T) {
+	f := newFixture(t)
+	m, w := eventMonitor(t, f.env, entry(t, "qwen"))
+	first, changes := monitorSubscription(t, m)
+	if first[0].Installed {
+		t.Fatalf("first status = %+v", first[0])
+	}
+	f.advance(time.Minute)
+	f.install(t, "qwen")
+	wakeMonitor(w.changes)
+	if got := receiveMonitorValue(t, changes); !got[0].Installed || got[0].Changed != "installed" {
+		t.Fatalf("installation status = %+v", got)
+	}
+	f.advance(time.Minute)
+	if err := os.Remove(filepath.Join(f.bin, "qwen")); err != nil {
+		t.Fatal(err)
+	}
+	wakeMonitor(w.changes)
+	if got := receiveMonitorValue(t, changes); got[0].Installed || got[0].Changed != "installed" {
+		t.Fatalf("removal status = %+v", got)
+	}
+}
+
+func TestMonitorStatusNoticesAtomicReplacementWithIdenticalMetadata(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	path := filepath.Join(f.home, ".claude", ".credentials.json")
+	writeFixtureCredential(t, path)
+	if err := os.Chtimes(path, f.now, f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.outputs["claude auth status --json"] = `{"loggedIn":false}`
+	m, w := eventMonitor(t, f.env, entry(t, "claude"))
+	_, changes := monitorSubscription(t, m)
+	old, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(t.TempDir(), "replacement")
+	if err := os.WriteFile(replacement, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, old.ModTime(), old.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	next, err := os.Stat(path)
+	if err != nil || os.SameFile(old, next) || statPrint(old) != statPrint(next) {
+		t.Fatalf("fixture did not replace the credential while preserving metadata: %v", err)
+	}
+	f.advance(time.Minute)
+	f.mu.Lock()
+	f.outputs["claude auth status --json"] = `{"loggedIn":true}`
+	f.mu.Unlock()
+	wakeMonitor(w.changes)
+	if updated := receiveMonitorValue(t, changes); updated[0].Auth.State != SignedIn {
+		t.Fatalf("atomic replacement status = %+v", updated)
+	}
+}
+
+func TestMonitorStatusKeychainEventInvalidatesMetadataCache(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	f.install(t, "gemini")
+	claude := entry(t, "claude")
+	metadata := "security find-generic-password -s " + claude.KeychainService
+	f.outputs[metadata] = `"mdat"=first`
+	f.outputs["claude auth status --json"] = `{"loggedIn":false}`
+	m, w := eventMonitor(t, f.env, claude, entry(t, "gemini"))
+	first, changes := monitorSubscription(t, m)
+	if first[0].Auth.State != SignedOut {
+		t.Fatalf("first status = %+v", first[0])
+	}
+	initial := f.callCount()
+	f.advance(time.Minute)
+	f.mu.Lock()
+	f.outputs[metadata] = `"mdat"=second`
+	f.outputs["claude auth status --json"] = `{"loggedIn":true}`
+	f.mu.Unlock()
+	wakeMonitor(w.changes)
+	expectNoMonitorFrame(t, changes)
+	if f.callCount() != initial {
+		t.Fatal("filesystem-only notification bypassed the cached Keychain metadata")
+	}
+	w.keychain.Store(true)
+	wakeMonitor(w.changes)
+	updated := receiveMonitorValue(t, changes)
+	if updated[0].Auth.State != SignedIn || updated[1].Changed != "" || f.callCount() != initial+3 {
+		t.Fatalf("Keychain event updated the wrong harness: %+v", updated)
+	}
+}
+
+func TestMonitorStatusClosedBeforeStartDoesNotRegisterWatcher(t *testing.T) {
+	f := newFixture(t)
+	m, _ := eventMonitor(t, f.env, entry(t, "qwen"))
+	var started atomic.Bool
+	m.newWatcher = func() (statusChangeWatcher, error) {
+		started.Store(true)
+		return nil, nil
+	}
+	m.Close()
+	m.Start()
+	m.Start()
+	receiveMonitorValue(t, m.ready)
+	if started.Load() {
+		t.Fatal("a closed monitor started a watcher")
+	}
+}
+
+func TestMonitorStatusExpiresWithoutFilesystemEvents(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	f.env.Now = time.Now
+	expires := time.Now().Add(time.Second)
+	f.outputs["claude auth status --json"] = fmt.Sprintf(`{"loggedIn":true,"loginExpiresAt":%q}`, expires.UTC().Format(time.RFC3339Nano))
+	m, _ := eventMonitor(t, f.env, entry(t, "claude"))
+	first, changes := monitorSubscription(t, m)
+	if first[0].Auth.State != SignedIn {
+		t.Fatalf("first status = %+v", first[0])
+	}
+	if updated := receiveMonitorValue(t, changes); updated[0].Auth.State != Expired || updated[0].Changed != "auth" {
+		t.Fatalf("expiry status = %+v", updated)
+	}
+	expectNoMonitorFrame(t, changes)
+}
+
+func TestMonitorStatusReconfiguresContributionPathsAndClosesWatcher(t *testing.T) {
+	f := newFixture(t)
+	m, w := eventMonitor(t, f.env, entry(t, "qwen"))
+	_, changes := monitorSubscription(t, m)
+	initial := receiveMonitorValue(t, w.paths)
+	adapter := filepath.Join(t.TempDir(), "adapter")
+	if err := os.WriteFile(adapter, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m.SetContributed([]Entry{contributedEntry(t, adapter)})
+	if got := receiveMonitorValue(t, w.paths); !slices.Contains(got, filepath.Dir(adapter)) {
+		t.Fatalf("contribution adapter path is not watched: %v", got)
+	}
+	if got := receiveMonitorValue(t, changes); len(got) != 2 || !got[1].ACP.Installed {
+		t.Fatalf("contribution status = %+v", got)
+	}
+	m.SetContributed(nil)
+	if got := receiveMonitorValue(t, w.paths); !slices.Equal(got, initial) {
+		t.Fatalf("withdrawn contribution changed watch paths: %v", got)
+	}
+	m.Close()
+	receiveMonitorValue(t, w.closed)
+}
+
+func TestMonitorStatusWatcherFailureKeepsExplicitCheckAndDisablesPolling(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "qwen")
+	m, _ := eventMonitor(t, f.env, entry(t, "qwen"))
+	m.newWatcher = func() (statusChangeWatcher, error) { return nil, errors.New("fixture unavailable") }
+	_, changes := monitorSubscription(t, m)
+	f.advance(time.Minute)
+	writeFixtureCredential(t, filepath.Join(f.home, ".qwen", "oauth_creds.json"))
+	expectNoMonitorFrame(t, changes)
+	status, err := m.Check(t.Context(), "qwen")
+	if err != nil || status.Auth.State != SignedIn {
+		t.Fatalf("explicit check = %+v, %v", status, err)
+	}
+}
+
+func TestMonitorStatusPartialWatcherFailurePreservesFilesystemEvents(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "qwen")
+	m, w := eventMonitor(t, f.env, entry(t, "qwen"))
+	m.newWatcher = func() (statusChangeWatcher, error) {
+		return w, errors.New("fixture Keychain notifications unavailable")
+	}
+	_, changes := monitorSubscription(t, m)
+	f.advance(time.Minute)
+	writeFixtureCredential(t, filepath.Join(f.home, ".qwen", "oauth_creds.json"))
+	expectNoMonitorFrame(t, changes)
+	wakeMonitor(w.changes)
+	if updated := receiveMonitorValue(t, changes); updated[0].Auth.State != SignedIn {
+		t.Fatalf("partial watcher did not publish filesystem change: %+v", updated)
+	}
+}
