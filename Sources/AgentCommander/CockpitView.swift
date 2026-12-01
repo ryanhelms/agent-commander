@@ -121,8 +121,6 @@ final class CockpitPresentationState {
     var folderPathHost = ""
     /// Why the path last typed was not sent.
     var folderPathProblem: String?
-    /// Counts the links followed. A link still waiting for its target gives way to a newer one.
-    var linkGeneration = 0
 
     /// Shows a run's wall, by the run's exact ID, with one of its workers zoomed when named.
     /// `current` is the run the wall holds now: the same run is shown at once, another one is
@@ -760,7 +758,7 @@ struct CockpitScreen: View {
                     WorkspaceToolbar(sidebarExpanded: Binding(get: { !ui.contextListHidden },
                                                               set: { ui.contextListHidden = !$0 }),
                                      crumbs: [], connection: content.connection,
-                                     serviceHost: shell.hosts?.serviceName,
+                                     serviceHost: shell.sessions.hosts?.serviceName,
                                      search: actions.searchWorkspace, accessory: toolbarAccessory,
                                      adapterUpdates: adapterUpdates,
                                      // Toolbar items don't inherit the window's theme, so it is handed on.
@@ -768,7 +766,7 @@ struct CockpitScreen: View {
                                         .environment(\.theme, theme)),
                                      readouts: AnyView(shellReadouts(shell, part: .servers).environment(\.theme, theme)),
                                      pluginReadouts: pluginReadouts,
-                                     host: shell.network.host == nil ? nil
+                                     host: shell.sessions.network.host == nil ? nil
                                          : AnyView(shellReadouts(shell, part: .host).environment(\.theme, theme)),
                                      presence: sidebarHoldsProfile(shellNavigation) ? nil
                                          : AnyView(shellReadouts(shell, part: .presence).environment(\.theme, theme)))
@@ -815,15 +813,15 @@ struct CockpitScreen: View {
 
     /// The inbox as the navigation counts it: what waits now, without rows showing an outcome.
     private func shellNavigation(_ shell: ShellContext) -> CommanderNavigation {
-        let inbox = LiveShell.inbox(pending: content.pending, network: shell.network, now: shell.now ?? Date(),
-                                    decided: ui.needsYouDecided, harnessAlerts: shell.harnesses?.alerts ?? [],
-                                    extra: shell.plugins?.hooks.inboxItems(now: shell.now ?? Date()) ?? [])
+        let inbox = LiveShell.inbox(pending: content.pending, network: shell.sessions.network, now: shell.now ?? Date(),
+                                    decided: ui.needsYouDecided, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
+                                    extra: shell.sessions.plugins?.hooks.inboxItems(now: shell.now ?? Date()) ?? [])
         var navigation = LiveShell.navigation(runs: content.runs, openRunPath: run?.path, composing: ui.composingRun,
-                                    place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.network,
-                                    isOnline: isOnline, showsHosts: shell.hosts != nil,
-                                    serviceHost: shell.hosts?.serviceName,
-                                    harnesses: shell.harnesses?.tally ?? HarnessTally(),
-                                    plugins: shell.plugins?.tally ?? PluginTally(),
+                                    place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.sessions.network,
+                                    isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
+                                    serviceHost: shell.sessions.hosts?.serviceName,
+                                    harnesses: shell.sessions.harnesses?.tally ?? HarnessTally(),
+                                    plugins: shell.sessions.plugins?.tally ?? PluginTally(),
                                     // Without a project list (a fixture) the group is the runs' directories.
                                     projects: content.projects.isEmpty ? nil : content.projects,
                                     openRunID: run?.id, canOpenFolder: actions.openProject != nil,
@@ -867,11 +865,11 @@ struct CockpitScreen: View {
 
     private func shellReadouts(_ shell: ShellContext, part: ShellToolbarReadouts.Part = .both,
                                showsPresence: Bool = true) -> some View {
-        ShellToolbarReadouts(part: part, servers: shell.network.health, profile: showsPresence ? shell.network.profile : nil,
+        ShellToolbarReadouts(part: part, servers: shell.sessions.network.health, profile: showsPresence ? shell.sessions.network.profile : nil,
                              openServers: { show(place: LiveShell.servers) },
-                             pickPresence: { shell.actions.setPresence($0) },
-                             host: shell.network.host, hostIsSaved: shell.network.hostIsSaved,
-                             hosting: shell.actions.hosting)
+                             pickPresence: { shell.sessions.networkActions.setPresence($0) },
+                             host: shell.sessions.network.host, hostIsSaved: shell.sessions.network.hostIsSaved,
+                             hosting: shell.sessions.networkActions.hosting)
     }
 
     /// The plugins' readouts as an item of the window's toolbar. The shell's own band draws them
@@ -890,7 +888,7 @@ struct CockpitScreen: View {
         ShellTemplate(chrome: shell.chrome) {
             // The modes' keys are bound once, with the window's other shortcuts.
             ShellLayoutNavigation(navigation: navigation, keys: .window, showsList: !ui.contextListHidden,
-                                  brand: ShellBrand(connection: content.connection, host: shell.hosts?.serviceName)) { action in
+                                  brand: ShellBrand(connection: content.connection, host: shell.sessions.hosts?.serviceName)) { action in
                 act(action, in: navigation, shell)
             }
             .popover(isPresented: $ui.showingRunChooser, arrowEdge: .trailing) {
@@ -905,7 +903,7 @@ struct CockpitScreen: View {
             ShellToolbarTitle(crumbs: shellCrumbs(navigation))
         } toolbarTrailing: {
             HStack(spacing: Space.m) {
-                ConnectionIndicator(connection: content.connection, host: shell.hosts?.serviceName)
+                ConnectionIndicator(connection: content.connection, host: shell.sessions.hosts?.serviceName)
                 // What plugins add to the toolbar, before the window's own readouts.
                 ContributedToolbarReadouts()
                 shellReadouts(shell, showsPresence: !sidebarHoldsProfile(navigation))
@@ -924,21 +922,21 @@ struct CockpitScreen: View {
         // A harness's sign-in or install, in its own terminal. It closes when the command ends;
         // the harness list then carries the new state.
         // A tool's grant: its checkout and settings. It closes when the service accepted it.
-        .sheet(item: Binding(get: { shell.plugins?.draft },
-                             set: { if $0 == nil { shell.plugins?.actions.closeGrant() } })) { draft in
-            PluginGrantSheet(draft: draft, projects: pluginsContext(shell).projects, actions: shell.plugins?.actions ?? PluginActions())
+        .sheet(item: Binding(get: { shell.sessions.plugins?.draft },
+                             set: { if $0 == nil { shell.sessions.plugins?.actions.closeGrant() } })) { draft in
+            PluginGrantSheet(draft: draft, projects: pluginsContext(shell).projects, actions: shell.sessions.plugins?.actions ?? PluginActions())
         }
         // A staged release's consent. Escape and Not now put it away and leave the release staged.
-        .sheet(item: Binding(get: { shell.plugins?.releases.review },
-                             set: { if $0 == nil { shell.plugins?.releases.actions.close() } })) { release in
-            let releases = shell.plugins?.releases ?? PluginReleasesContext()
+        .sheet(item: Binding(get: { shell.sessions.plugins?.releases.review },
+                             set: { if $0 == nil { shell.sessions.plugins?.releases.actions.close() } })) { release in
+            let releases = shell.sessions.plugins?.releases ?? PluginReleasesContext()
             PluginConsentSheet(release: release, isBusy: releases.busy.contains(release.id), failure: releases.consentFailure,
                                actions: releases.actions)
                 .environment(\.theme, theme)
         }
-        .sheet(item: Binding(get: { shell.harnesses?.session },
-                             set: { if $0 == nil { shell.harnesses?.actions.endSession(nil, nil) } })) { session in
-            HarnessSessionSheet(session: session) { code, line in shell.harnesses?.actions.endSession(code, line) }
+        .sheet(item: Binding(get: { shell.sessions.harnesses?.session },
+                             set: { if $0 == nil { shell.sessions.harnesses?.actions.endSession(nil, nil) } })) { session in
+            HarnessSessionSheet(session: session) { code, line in shell.sessions.harnesses?.actions.endSession(code, line) }
                 .environment(\.theme, theme)
         }
     }
@@ -953,34 +951,40 @@ struct CockpitScreen: View {
     /// as builders, so only the page that draws the place is made.
     private func pageContext(_ shell: ShellContext, _ navigation: CommanderNavigation) -> ShellPageContext {
         let selection = navigation.selection
-        let cockpit = CockpitPages(
+        // Each builder is filed under the page its plugin contributes (SystemPluginList.swift).
+        let cockpit = CockpitPages.window(
+            // The coordinator wall, the new-run form or the empty state.
             wall: { AnyView(canvas) },
+            // The overview of the project the window shows. Nil on the wall of one of its runs.
             project: { shownProject.map { AnyView(projectPage($0, shell)) } },
+            // The inbox, with the drafts, outcomes and review the window keeps for it.
             needsYou: {
-                AnyView(LiveNeedsYouPage(pending: content.pending, network: shell.network, decided: ui.needsYouDecided,
-                                         failures: ui.needsYouFailures, harnessAlerts: shell.harnesses?.alerts ?? [],
+                AnyView(LiveNeedsYouPage(pending: content.pending, network: shell.sessions.network, decided: ui.needsYouDecided,
+                                         failures: ui.needsYouFailures, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
                                          // Operations a plugin's hook blocked, listed by the plugins' own model.
-                                         extra: { shell.plugins?.hooks.inboxItems(now: $0) ?? [] }, now: shell.now,
+                                         extra: { shell.sessions.plugins?.hooks.inboxItems(now: $0) ?? [] }, now: shell.now,
                                          decide: { inbox, id, decision in decide(id, decision, in: inbox, shell) },
                                          open: { id in openFromInbox(id, shell) },
                                          reply: { id in
                                              // A signed-out harness's one answer opens its own sign-in.
                                              if let harness = HarnessAlert.harnessID(inboxID: id) {
-                                                 shell.harnesses?.actions.signIn(harness)
+                                                 shell.sessions.harnesses?.actions.signIn(harness)
                                              } else {
                                                  openFromInbox(id, shell)
                                              }
                                          },
                                          review: needsYouReview(shell)))
             },
-            preferences: PreferencesContext(projectName: run?.project ?? "", retention: "", retentionOptions: [],
-                                            showsSystemAppearance: false, presentation: ui.attentionPresentation,
-                                            choosePresentation: { mode in presentationChoice.wrappedValue = mode },
-                                            chooseTheme: { id in ThemeChoice.select(id) },
-                                            chooseLayout: { id in LayoutChoice.select(id) },
-                                            presentations: AttentionPresentationMenu.options, showsRecording: false,
-                                            openAppSettings: { openSettings() }),
-            harnessShown: $ui.harnessShown,
+            // What the Preferences page reads: the window's choices, and the way to change them.
+            preferences: {
+                PreferencesContext(projectName: run?.project ?? "", retention: "", retentionOptions: [],
+                                   showsSystemAppearance: false, presentation: ui.attentionPresentation,
+                                   choosePresentation: { mode in presentationChoice.wrappedValue = mode },
+                                   chooseTheme: { id in ThemeChoice.select(id) },
+                                   chooseLayout: { id in LayoutChoice.select(id) },
+                                   presentations: AttentionPresentationMenu.options, showsRecording: false,
+                                   openAppSettings: { openSettings() })
+            },
             plugins: {
                 AnyView(PluginsPage(place: selection, crumbs: navigation.crumbs,
                                     context: pluginsContext(shell), shown: $ui.pluginShown,
@@ -995,7 +999,7 @@ struct CockpitScreen: View {
     private func projectPage(_ project: ProjectEntry, _ shell: ShellContext) -> some View {
         let runs = content.runs(in: project)
         // A headless host's path is shown as it is: this Mac's home folder says nothing about it.
-        let path = shell.hosts?.serviceName == nil ? PathDisplay.abbreviated(project.path) : project.path
+        let path = shell.sessions.hosts?.serviceName == nil ? PathDisplay.abbreviated(project.path) : project.path
         return ProjectPage(name: project.name, path: path, runs: runs.active, history: runs.earlier,
                            openRun: { run in openRun(run.id) },
                            openWorker: { run, worker in openRun(run.id, worker: worker.id) },
@@ -1007,7 +1011,7 @@ struct CockpitScreen: View {
     /// The plugins as the page shows them, with the cockpit's own checkouts offered first in the
     /// grant form. Where nothing reports plugins, the mode says so and offers no action.
     private func pluginsContext(_ shell: ShellContext) -> PluginsContext {
-        guard var context = shell.plugins else {
+        guard var context = shell.sessions.plugins else {
             var missing = PluginsContext()
             missing.link = .unavailable
             return missing
@@ -1022,9 +1026,9 @@ struct CockpitScreen: View {
     /// reports. A harness that isn't signed in is off in the form until the list says otherwise.
     private var liveRunSetup: RunSetupCapabilities {
         var setup = runSetup
-        if setup.harnesses == nil { setup.harnesses = shell?.harnesses?.runHarnesses }
+        if setup.harnesses == nil { setup.harnesses = shell?.sessions.harnesses?.runHarnesses }
         // On a headless host's service the run is on that host, and so is its directory.
-        if let host = shell?.hosts?.serviceName {
+        if let host = shell?.sessions.hosts?.serviceName {
             setup.typedDirectoryHost = host
             setup.localHostName = host
         }
@@ -1044,7 +1048,7 @@ struct CockpitScreen: View {
             unfoldNavigationGroup(of: next.selection, in: navigation)
             if next.selection != navigation.selection { show(place: next.selection, from: navigation) }
         case .setPresence(let choice):
-            shell.actions.setPresence(choice)
+            shell.sessions.networkActions.setPresence(choice)
         case .share(let id):
             guard let key = LiveShell.projectKey(of: id), let name = navigation.place(id)?.title else { return }
             // A recorded project shares its folder; a row grouped by directory is keyed by it.
@@ -1118,11 +1122,11 @@ struct CockpitScreen: View {
             return
         }
         if let link = NetworkDeepLink(inboxID: id) {
-            shell.actions.openLink(link)
+            shell.sessions.networkActions.openLink(link)
             show(place: link.place)
             return
         }
-        if let plugin = shell.plugins?.hooks.plugin(ofInboxID: id) {
+        if let plugin = shell.sessions.plugins?.hooks.plugin(ofInboxID: id) {
             // A blocked operation opens its plugin, where its hooks are.
             ui.pluginShown = plugin
             show(place: PluginPlace.installed)
@@ -1143,9 +1147,9 @@ struct CockpitScreen: View {
         let id = state.selectedID
         return NeedsYouReviewContext(
             state: state,
-            detail: id.flatMap { LiveShell.detail(for: $0, pending: content.pending, network: shell.network,
-                                                  harnessAlerts: shell.harnesses?.alerts ?? [],
-                                                  extra: { shell.plugins?.hooks.detail(for: $0) }) },
+            detail: id.flatMap { LiveShell.detail(for: $0, pending: content.pending, network: shell.sessions.network,
+                                                  harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
+                                                  extra: { shell.sessions.plugins?.hooks.detail(for: $0) }) },
             now: shell.now ?? Date(),
             // The request's one draft, by its ID: the same text the Attention surfaces hold.
             draft: Binding(get: { id.flatMap { ui.drafts[$0] } ?? "" }, set: { if let id { ui.drafts[id] = $0 } }),
@@ -1185,8 +1189,8 @@ struct CockpitScreen: View {
     private func decide(_ id: String, _ decision: NeedsYouDecision, in inbox: NeedsYouInbox, _ shell: ShellContext) {
         guard var item = inbox.items.first(where: { $0.id == id }), item.isPending, !ui.needsYouRunning.contains(id) else { return }
         // A blocked operation's answers belong to the plugins' own model, which shows how each ended.
-        if shell.plugins?.hooks.decide(id, decision) == true { return }
-        let network = shell.network, answers = shell.actions.answers
+        if shell.sessions.plugins?.hooks.decide(id, decision) == true { return }
+        let network = shell.sessions.network, answers = shell.sessions.networkActions.answers
         let work: @MainActor () async -> NetworkActionResult
         switch (item.kind, decision) {
         case (.networkApproval, .approved), (.networkApproval, .denied),
@@ -1201,7 +1205,7 @@ struct CockpitScreen: View {
         case (.accessRequest, .inReview):
             // The grant sheet is the review. It opens beside the request in Approvals.
             guard let request = network.access.first(where: { LiveShell.id($0) == id }) else { return }
-            if shell.actions.reviewAccess(request) { show(place: NetworkPlace.approvals) }
+            if shell.sessions.networkActions.reviewAccess(request) { show(place: NetworkPlace.approvals) }
             return
         case (.friendRequest, .accepted), (.friendRequest, .declined):
             guard let friend = network.friendRequests.first(where: { LiveShell.id($0) == id }) else { return }
@@ -1366,7 +1370,7 @@ struct CockpitScreen: View {
                        },
                        // Cancel returns to where the form was opened: the wall, or the project.
                        cancel: { ui.composingRun = false },
-                       signIn: shell?.harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
+                       signIn: shell?.sessions.harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
                        createInProject: createInProject,
                        createWithHarness: actions.createRunWithHarness.map { create in
                            { run in
@@ -1405,8 +1409,8 @@ struct CockpitScreen: View {
             }
             // The network's hand-offs, reviews and fan-outs are read while a run is in front,
             // with or without a wall, so their counts and pages stay current.
-            .onAppear { shell?.wallActions.appeared() }
-            .onDisappear { shell?.wallActions.disappeared() }
+            .onAppear { shell?.sessions.wallActions.appeared() }
+            .onDisappear { shell?.sessions.wallActions.disappeared() }
             // The last worker left: a pane that had the keyboard is gone, so it goes to the coordinator.
             .onChange(of: showsWorkerPane) { _, open in if !open { workerPaneClosed() } }
             // A worker moved into or out of a group: the keyboard stays with it.
@@ -1490,7 +1494,7 @@ struct CockpitScreen: View {
     @ViewBuilder private func workerRegion(_ run: RunContent) -> some View {
         if let remoteID = ui.zoomedRemoteWorkerID {
             // A remote worker's output, read-only (network tray, increment 4 Watch).
-            let remote = shell?.wall.remoteWorkers.first { $0.id == remoteID }
+            let remote = shell?.sessions.wall.remoteWorkers.first { $0.id == remoteID }
             let name = shell == nil
                 ? MultiplayerModel.shared.share.remoteWorkers.first { $0.id == remoteID }?.agent ?? "Remote worker"
                 : remote?.agent ?? "Remote worker"
@@ -1510,7 +1514,7 @@ struct CockpitScreen: View {
                     }
                 }
                 if let shell {
-                    if let zoom = shell.wallActions.zoom {
+                    if let zoom = shell.sessions.wallActions.zoom {
                         zoom(remoteID) { returnToWall() }
                     } else {
                         Color.clear.onAppear { ui.zoomedRemoteWorkerID = nil }
@@ -1691,7 +1695,7 @@ struct CockpitScreen: View {
     /// without it the network's own band stands in.
     @ViewBuilder private var remoteBand: some View {
         if let shell {
-            let wall = shell.wall
+            let wall = shell.sessions.wall
             Group {
                 // The band draws nothing, and takes no room, when it has nothing to show.
                 WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now,
@@ -1705,8 +1709,8 @@ struct CockpitScreen: View {
                     .transition(.opacity)
             }
             .animation(theme.motion.animation(theme.motion.standard), value: wall.remoteWorkers.isEmpty && wall.work.isEmpty)
-            .onAppear { shell.wallActions.appeared() }
-            .onDisappear { shell.wallActions.disappeared() }
+            .onAppear { shell.sessions.wallActions.appeared() }
+            .onDisappear { shell.sessions.wallActions.disappeared() }
         } else {
             MultiplayerRemoteWorkerBand(model: .shared, onZoom: { worker in
                 ui.zoomedWorkerID = nil
@@ -1717,19 +1721,19 @@ struct CockpitScreen: View {
 
     /// The remote workers the wall lists, in the order it draws their tiles.
     private var remoteWorkerIDs: [String] {
-        (shell?.wall.remoteWorkers ?? MultiplayerModel.shared.share.remoteWorkers).map(\.id)
+        (shell?.sessions.wall.remoteWorkers ?? MultiplayerModel.shared.share.remoteWorkers).map(\.id)
     }
 
     /// Who holds control of this worker and what a friend suggests for it, under its tile.
     @ViewBuilder private func controlDock(for worker: WorkerPresentation) -> some View {
         if let shell {
-            let wall = shell.wall
+            let wall = shell.sessions.wall
             WallControlDock(controls: wall.controls(forWorker: worker.id), suggestions: wall.suggestions(forWorker: worker.id),
                             now: wall.now, isBusy: wall.isBusy,
-                            takeBack: { control in shell.wallActions.takeBack(control) },
+                            takeBack: { control in shell.sessions.wallActions.takeBack(control) },
                             openShared: { show(place: NetworkPlace.shared) },
                             review: { suggestion in
-                                shell.actions.openLink(.approval(id: suggestion.approval, server: suggestion.server))
+                                shell.sessions.networkActions.openLink(.approval(id: suggestion.approval, server: suggestion.server))
                                 show(place: NetworkPlace.approvals)
                             })
         }
@@ -1738,7 +1742,7 @@ struct CockpitScreen: View {
     /// Opens a hand-off, a review or a fan-out in the network and goes to the page that shows it.
     private func openWork(_ kind: MultiplayerRemoteWork.Kind, request: String, on server: String) {
         guard let shell else { return }
-        shell.wallActions.openWork(kind, request, server)
+        shell.sessions.wallActions.openWork(kind, request, server)
         show(place: WallLiveWork.place(for: kind))
     }
 
@@ -1961,7 +1965,7 @@ struct CockpitScreen: View {
             ui.newRunDraft = NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path))
         } else {
             // The last directory used is this Mac's. It is no default for a headless host's service.
-            let recent = shell?.hosts?.serviceName == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
+            let recent = shell?.sessions.hosts?.serviceName == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
             ui.newRunDraft = NewRunDraft(path: run?.path ?? recent ?? "")
         }
         ui.composingRun = true
@@ -1996,7 +2000,7 @@ struct CockpitScreen: View {
     /// be a path on the wrong machine.
     private func openFolder() {
         guard isOnline, actions.openProject != nil, !content.isOpeningProject else { return }
-        if let host = shell?.hosts?.serviceName {
+        if let host = shell?.sessions.hosts?.serviceName {
             ui.folderPathHost = host
             ui.folderPathProblem = nil
             ui.promptingFolderPath = true
@@ -2619,6 +2623,8 @@ struct CockpitView: View {
     /// of the network's.
     private let network = MultiplayerModel.shared
     @State private var ui = CockpitView.initialState()
+    /// Each system plugin's state for this window (WindowSessions.swift), filled once in `body`.
+    @State private var sessions = WindowSessions()
     /// The floating window for the PiP presentation. It lives as long as the live page.
     @State private var floatingPanel: FloatingAttentionController?
     /// This window's place with the open-in-window router, while it shows.
@@ -2659,36 +2665,7 @@ struct CockpitView: View {
     var body: some View {
         CockpitScreen(content: CockpitContent(model: model), ui: ui, actions: actions,
                       adapterUpdates: model.adapterUpdates,
-                      shell: ShellContext(network: ShellNetwork(model: network), actions: networkActions,
-                                          networkPage: { place, go in
-                                              AnyView(LiveNetworkPage(place: place, model: network, state: ui.networkPages, go: go,
-                                                                      openPanel: networkActions.openNetworkPanel))
-                                          },
-                                          teamsPage: { place, go in
-                                              AnyView(LiveTeamsPage(place: place, model: network, state: ui.teamsPages, go: go,
-                                                                    share: { resource, server in
-                                                                        // The grant sheet is the network pages' own, on Shared.
-                                                                        guard networkActions.answers.prepareGrant(server, nil, resource, []) else { return }
-                                                                        ui.networkPages.selection.grant = server
-                                                                        go(NetworkPlace.shared)
-                                                                    },
-                                                                    recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
-                                          },
-                                          // The wall's live work, read from the network model as values.
-                                          wall: WallLiveWork(model: network, workers: CockpitContent(model: model).selected?.wall.workers.map(\.id) ?? []),
-                                          wallActions: .live(network, pages: ui.networkPages),
-                                          hosts: CommanderHostsContext(
-                                              entries: model.hosts.entries(local: .init(model.connection)),
-                                              listError: model.hosts.listError,
-                                              use: { model.hosts.use($0) },
-                                              refresh: { await model.hosts.refresh() }),
-                                          harnesses: HarnessesContext(feed: model.harnesses),
-                                          plugins: PluginsContext(feed: model.plugins, releases: model.pluginReleases,
-                                                                  registry: model.contributions.registry),
-                                          mqtt: MQTTContext(feed: model.mqtt,
-                                                            openWebUI: { [address = model.mqtt.address] in
-                                                                _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))
-                                                            }),
+                      shell: ShellContext(sessions: installedSessions(),
                                           registry: model.contributions.registry,
                                           pluginPages: PluginPagesContext(feeds: model.pluginPages,
                                                                           generation: model.serviceGeneration,
@@ -2729,6 +2706,8 @@ struct CockpitView: View {
             .onDisappear {
                 if let routerAttachment { CommanderWindowRouter.shared.detach(routerAttachment) }
                 routerAttachment = nil
+                // A link this window was following is no longer its to open.
+                model.agentsSession.cancelLinkFollow()
             }
             // Its own task: a missing or old catalog endpoint never holds up the workspace feed.
             .task(id: model.serviceGeneration) { await model.adapterUpdates.follow() }
@@ -2797,28 +2776,71 @@ struct CockpitView: View {
     /// and the service in use is never changed for a link. A target the service doesn't list yet
     /// (a run just started from Terminal, whose stream hasn't arrived) is waited for, bounded;
     /// one that never shows leaves the window where it is and says so. A newer link takes over.
+    /// The lookup is the window's Agents session's one task, so it ends when the window leaves the
+    /// router and never outlives the window.
     @MainActor static func follow(_ link: CommanderLink, in ui: CockpitPresentationState, model: CockpitModel) {
-        ui.linkGeneration += 1
-        let token = ui.linkGeneration
-        Task { @MainActor in
-            let found = await model.awaitTarget(of: link)
-            guard token == ui.linkGeneration else { return }
-            guard found else {
-                model.notice = "Couldn’t open the link. \(link.subject) isn’t on \(model.serviceName)."
-                return
-            }
-            switch link {
-            case .run(let id):
+        model.agentsSession.follow(link) { [weak model] result in
+            guard let model else { return }
+            switch result {
+            case .missing(let link, let serviceName):
+                model.notice = "Couldn’t open the link. \(link.subject) isn’t on \(serviceName)."
+            case .found(.run(let id)):
                 ui.showRun(id, current: model.selectedID, selectRun: { model.select($0) })
-            case .project(let id):
+            case .found(.project(let id)):
                 ui.showProject(id)
             }
         }
     }
 
+    /// The window's sessions, one per system plugin, made once and kept for as long as the window
+    /// shows. Each reads the model that owns its state when a view asks, so the view follows it.
+    private func installedSessions() -> WindowSessions {
+        let sessions = sessions
+        guard !sessions.holdsLiveSessions else { return sessions }
+        let ui = ui, model = model, network = network, actions = networkActions
+        // Each is filed under its plugin's ID (SystemPluginList.swift).
+        sessions.installLive(
+            agents: model.agentsSession,
+            network: NetworkWindowSession(
+                network: { ShellNetwork(model: network) }, actions: actions,
+                page: { place, go in
+                    AnyView(LiveNetworkPage(place: place, model: network, state: ui.networkPages, go: go,
+                                            openPanel: actions.openNetworkPanel))
+                },
+                // The wall's live work, read from the network model as values.
+                wall: { WallLiveWork(model: network, workers: CockpitContent(model: model).selected?.wall.workers.map(\.id) ?? []) },
+                wallActions: .live(network, pages: ui.networkPages)),
+            teamsPage: { place, go in
+                AnyView(LiveTeamsPage(place: place, model: network, state: ui.teamsPages, go: go,
+                                      share: { resource, server in
+                                          // The grant sheet is the network pages' own, on Shared.
+                                          guard actions.answers.prepareGrant(server, nil, resource, []) else { return }
+                                          ui.networkPages.selection.grant = server
+                                          go(NetworkPlace.shared)
+                                      },
+                                      recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
+            },
+            hosts: {
+                CommanderHostsContext(entries: model.hosts.entries(local: .init(model.connection)),
+                                      listError: model.hosts.listError,
+                                      use: { model.hosts.use($0) },
+                                      refresh: { await model.hosts.refresh() })
+            },
+            harnesses: { HarnessesContext(feed: model.harnesses) },
+            harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
+            plugins: { PluginsContext(feed: model.plugins, releases: model.pluginReleases, registry: model.contributions.registry) },
+            mqtt: {
+                MQTTContext(feed: model.mqtt, openWebUI: { [address = model.mqtt.address] in
+                    _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))
+                })
+            })
+        return sessions
+    }
+
     /// The network intents the shell may ask for: the same model methods the tray calls.
     private var networkActions: ShellNetworkActions {
-        let network = network
+        // Both are references, so the actions outlive this value of the view in the window's session.
+        let network = network, ui = ui
         var panel: (@MainActor () -> Void)?
         if network.client != nil { panel = { MultiplayerLinkWindow.show(network) } }
         return ShellNetworkActions(

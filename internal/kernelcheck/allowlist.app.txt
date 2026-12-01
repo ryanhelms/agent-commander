@@ -16,7 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 132 entries in 10 files
+[5.2] Agents and Projects, app half: 131 entries in 9 files
 Sources/AgentCommander/AgentCommander.swift
     ConsoleDisclosureStore
 Sources/AgentCommander/CockpitModel.swift
@@ -151,8 +151,6 @@ Sources/AgentCommander/Organisms.swift
     WallFrames
     WallPlan
     WallReveal
-Sources/AgentCommander/ShellContributions.swift
-    ProjectEntry
 Sources/AgentCommander/ShellLive.swift
     ProjectEntry
     WallLiveWork
@@ -288,15 +286,13 @@ Sources/AgentCommander/ShellLive.swift
     LiveShell.isTeamsPlace
     MultiplayerWorkspace
 
-[5.11] Hosts, app half: 3 entries in 3 files
+[5.11] Hosts, app half: 2 entries in 2 files
 Sources/AgentCommander/CockpitModel.swift
     CommanderHostsModel
 Sources/AgentCommander/CockpitView.swift
     CommanderHostsContext
-Sources/AgentCommander/ShellLive.swift
-    CommanderHostsContext
 
-[5.13] Plugins, Settings and Appearance: 34 entries in 7 files
+[5.13] Plugins, Settings and Appearance: 32 entries in 6 files
 Sources/AgentCommander/AgentCommander.swift
     SingleInstanceSettingsPage
 Sources/AgentCommander/CockpitModel.swift
@@ -330,12 +326,9 @@ Sources/AgentCommander/CockpitView.swift
     PluginsPage
 Sources/AgentCommander/ContributionMirror.swift
     Plugin
-Sources/AgentCommander/ShellContributions.swift
-    PluginTally
 Sources/AgentCommander/ShellLive.swift
     PluginPlace
     PluginTally
-    PluginsContext
 Sources/AgentCommander/SingleInstanceLaunch.swift
     SingleInstancePreference
 
@@ -353,7 +346,7 @@ Sources/AgentCommander/ServiceClient.swift
     WorkerInterruptReceipt
     WorkerPromptCapabilities
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 36 entries in 8 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 34 entries in 7 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -392,19 +385,14 @@ Sources/AgentCommander/Organisms.swift
     ReservedInputCue
     ShapeStyle.consoleHeaderControlInk
     View.harnessConsoleSurface
-Sources/AgentCommander/ShellContributions.swift
-    HarnessTally
 Sources/AgentCommander/ShellLive.swift
     HarnessAlert
     HarnessTally
-    HarnessesContext
 
-[3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 5 entries in 3 files
+[3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 4 entries in 2 files
 Sources/AgentCommander/CockpitModel.swift
     MQTTBridgeFeed
 Sources/AgentCommander/CockpitView.swift
     MQTTBridge
     MQTTContext
     MQTTFollow
-Sources/AgentCommander/ShellLive.swift
-    MQTTContext

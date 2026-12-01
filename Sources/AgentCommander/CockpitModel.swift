@@ -12,7 +12,8 @@ final class CockpitModel {
     /// Counts each change of service. The window restarts its subscriptions when it changes.
     private(set) var serviceGeneration = 0
     var runs: [Run] = []
-    var selectedID = UserDefaults.standard.string(forKey: "selectedRun")
+    let agentsSession: AgentsWindowSession
+    var selectedID: String? { agentsSession.selectedID }
     var connection: Connection = .connecting
     var notice: String?
     var isStopping = false
@@ -79,9 +80,10 @@ final class CockpitModel {
     /// The sender and text of each message from another session, read from its source records.
     let sessionMessages: SessionMessageStore
 
-    init(endpoint: ServiceEndpoint = .live) {
+    init(endpoint: ServiceEndpoint = .live, selectionDefaults: UserDefaults = .standard) {
         api = ServiceClient(endpoint: endpoint)
         hosts = .live(endpoint: endpoint)
+        agentsSession = AgentsWindowSession(defaults: selectionDefaults)
         let reader = ServiceClient(endpoint: endpoint)
         attachments = .live(reader: reader)
         providerSessions = .live(reader: reader)
@@ -142,8 +144,8 @@ final class CockpitModel {
         }
         // A surface whose text reaches an agent offers only the plugins with a tool granted, and
         // in use, in the project of the run that shows.
-        contributionHost.granted = { [unowned self] in
-            guard let path = runs.first(where: { $0.id == selectedID })?.path, !path.isEmpty else { return [] }
+        contributionHost.granted = { [weak self] in
+            guard let self, let path = selected?.path, !path.isEmpty else { return [] }
             return Set(plugins.plugins.filter { plugin in
                 !plugin.isDisabled && plugin.tools.contains { $0.grants.contains { $0.project == path && $0.active } }
             }.map(\.id))
@@ -151,6 +153,7 @@ final class CockpitModel {
         hosts.serviceChanged = { [weak self] in self?.serviceChanged() }
         hosts.serviceInterrupted = { [weak self] in self?.serviceInterrupted(host: $0) }
         hosts.serviceResumed = { [weak self] in self?.serviceResumed() }
+        agentsSession.cockpit = self
     }
 
     /// The SSH connection to the host in use dropped. The service is offline until it answers
@@ -204,7 +207,7 @@ final class CockpitModel {
         followUpAttempts = [:]
     }
 
-    var selected: Run? { runs.first { $0.id == selectedID } }
+    var selected: Run? { agentsSession.selectedRun(in: runs) }
 
     /// The pending requests the developer answers, by the shared rule (`WorkerInputRoute`): a
     /// coordinator's own, and a delegated worker's only while the developer controls that worker.
@@ -262,15 +265,14 @@ final class CockpitModel {
     }
 
     func select(_ id: String?) {
-        selectedID = id
-        UserDefaults.standard.set(id, forKey: "selectedRun")
+        agentsSession.select(id)
     }
 
     func follow() async {
         await refresh(allowStart: true)
         while !Task.isCancelled {
+            let generation = serviceGeneration
             do {
-                let generation = serviceGeneration
                 // The workspace feed also carries each plugin's section: the hooks' blocks are one.
                 let sections = { @Sendable [plugins] value in
                     Task { @MainActor in plugins.takeWorkspaceSections(value) }
@@ -283,10 +285,11 @@ final class CockpitModel {
                     apply(latest)
                 }
             } catch AGUIStreamError.unsupported {
+                guard !Task.isCancelled, generation == serviceGeneration else { return }
                 usingLegacyService = true
                 await refresh()
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, generation == serviceGeneration else { return }
                 lose(error.localizedDescription)
             }
             do {
@@ -305,7 +308,7 @@ final class CockpitModel {
         // The service answers: read its saved transcript setting before a result is opened.
         if !toolDetails.settingsLoaded { Task { await toolDetails.loadSettingsIfNeeded() } }
         if runs != latest { runs = latest }
-        if selected == nil { select(runs.last?.id) }
+        agentsSession.reconcileSelection(in: latest)
         if cameOnline || namesUnknownProject(latest) { Task { await refreshProjects() } }
     }
 
@@ -325,27 +328,35 @@ final class CockpitModel {
     /// having no catalog, once, and is not asked again until the service changes. Any other
     /// failure leaves the last list in place: the run feed says whether the service answers.
     func refreshProjects() async {
-        guard projectCatalog != .unsupported, let readProjects else { return }
+        guard !Task.isCancelled, projectCatalog != .unsupported, let readProjects else { return }
         guard !readingProjects else { projectsReadAgain = true; return }
         readingProjects = true
-        defer { readingProjects = false }
+        defer {
+            readingProjects = false
+            if Task.isCancelled && projectsReadAgain {
+                // Another reader asked while this read was in flight.
+                Task { [weak self] in await self?.refreshProjects() }
+            }
+        }
         repeat {
             projectsReadAgain = false
             let generation = serviceGeneration
             do {
                 let latest = try await readProjects()
+                guard !Task.isCancelled else { return }
                 // An answer from the service the window just left is dropped, and the new one is read.
                 guard generation == serviceGeneration else { projectsReadAgain = true; continue }
                 projectCatalog = .supported
                 if projects != latest { projects = latest }
             } catch let refusal as ServiceStatusError where Self.meansNoCatalog(refusal) {
+                guard !Task.isCancelled else { return }
                 guard generation == serviceGeneration else { projectsReadAgain = true; continue }
                 projectCatalog = .unsupported
                 projects = []
             } catch {
                 // Offline or a passing error. The list stays as it was last read.
             }
-        } while projectsReadAgain && projectCatalog != .unsupported
+        } while !Task.isCancelled && projectsReadAgain && projectCatalog != .unsupported
     }
 
     /// The service has no such route: it is older than the project catalog.
@@ -403,28 +414,16 @@ final class CockpitModel {
     /// service began answering without it, or `limit` in all.
     func awaitTarget(of link: CommanderLink, settle: Duration = .seconds(6), limit: Duration = .seconds(30),
                      step: Duration = .milliseconds(400)) async -> Bool {
-        let clock = ContinuousClock()
-        let start = clock.now
-        var onlineSince: ContinuousClock.Instant?
-        while !Task.isCancelled {
-            if lists(link) { return true }
-            if connection == .online {
-                if onlineSince == nil { onlineSince = clock.now }
-                if case .project = link {
-                    guard projectCatalog != .unsupported else { return false }
-                    await refreshProjects()
-                } else if usingLegacyService {
-                    await refresh()
-                }
-                if lists(link) { return true }
-            } else {
-                onlineSince = nil
-            }
-            if let onlineSince, clock.now - onlineSince >= settle { return false }
-            if clock.now - start >= limit { return false }
-            try? await Task.sleep(for: step)
+        await AgentsWindowSession.waitForTarget(of: link, settle: settle, limit: limit, step: step,
+                                                cockpit: { [weak self] in self }) == .found(link)
+    }
+
+    fileprivate func refreshLinkTarget(_ link: CommanderLink) async {
+        switch link {
+        case .project: await refreshProjects()
+        case .run where usingLegacyService: await refresh()
+        case .run: break
         }
-        return false
     }
 
     /// The service a link's target was looked for on, for a sentence.
@@ -441,12 +440,12 @@ final class CockpitModel {
                 latest = try await api.runs()
             }
             // An answer from the service the window just left is not shown.
-            guard generation == serviceGeneration else { return }
+            guard !Task.isCancelled, generation == serviceGeneration else { return }
             if !receivedStreamState || usingLegacyService {
                 apply(latest)
             }
         } catch {
-            guard generation == serviceGeneration else { return }
+            guard !Task.isCancelled, generation == serviceGeneration else { return }
             lose(error.localizedDescription)
         }
     }
@@ -684,5 +683,103 @@ final class CockpitModel {
             notice = "\(label): \(error.localizedDescription)"
             return false
         }
+    }
+}
+
+/// The Agents feature's selection and run/project link lookup for one window.
+@Observable @MainActor
+final class AgentsWindowSession {
+    enum LinkResult: Equatable {
+        case found(CommanderLink)
+        case missing(CommanderLink, serviceName: String)
+    }
+
+    private static let selectedRunKey = "selectedRun"
+    private let defaults: UserDefaults
+    private(set) var selectedID: String?
+    @ObservationIgnored fileprivate weak var cockpit: CockpitModel?
+    @ObservationIgnored private var linkTask: Task<Void, Never>?
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        selectedID = defaults.string(forKey: Self.selectedRunKey)
+    }
+
+    deinit { linkTask?.cancel() }
+
+    func select(_ id: String?) {
+        selectedID = id
+        defaults.set(id, forKey: Self.selectedRunKey)
+    }
+
+    func selectedRun(in runs: [Run]) -> Run? {
+        runs.first { $0.id == selectedID }
+    }
+
+    func reconcileSelection(in runs: [Run]) {
+        if selectedRun(in: runs) == nil { select(runs.last?.id) }
+    }
+
+    /// Resolves the newest routed link against this window's current service. The caller
+    /// presents the result, captures its window weakly, and cancels when detaching routing.
+    func follow(_ link: CommanderLink, settle: Duration = .seconds(6), limit: Duration = .seconds(30),
+                step: Duration = .milliseconds(400), receive: @escaping @MainActor (LinkResult) -> Void) {
+        cancelLinkFollow()
+        linkTask = Task { [weak self, weak cockpit] in
+            let result = await Self.waitForTarget(of: link, settle: settle, limit: limit, step: step,
+                                                  cockpit: { [weak cockpit] in cockpit })
+            guard !Task.isCancelled, let self else { return }
+            linkTask = nil
+            if let result { receive(result) }
+        }
+    }
+
+    func cancelLinkFollow() {
+        linkTask?.cancel()
+        linkTask = nil
+    }
+
+    fileprivate static func waitForTarget(of link: CommanderLink, settle: Duration, limit: Duration, step: Duration,
+                                          cockpit: () -> CockpitModel?) async -> LinkResult? {
+        let clock = ContinuousClock()
+        let start = clock.now
+        var onlineSince: ContinuousClock.Instant?
+        var observedGeneration: Int?
+        while !Task.isCancelled {
+            // Keep the in-flight probe scoped to the current model, and release it before sleeping.
+            do {
+                guard let model = cockpit() else { return nil }
+                let generation = model.serviceGeneration
+                if observedGeneration != generation {
+                    observedGeneration = generation
+                    onlineSince = nil
+                }
+                if model.lists(link) { return .found(link) }
+                if model.connection == .online {
+                    if onlineSince == nil { onlineSince = clock.now }
+                    if case .project = link, model.projectCatalog == .unsupported {
+                        return .missing(link, serviceName: model.serviceName)
+                    }
+                    await model.refreshLinkTarget(link)
+                    guard !Task.isCancelled else { return nil }
+                    if generation != model.serviceGeneration {
+                        onlineSince = nil
+                    }
+                    if model.lists(link) { return .found(link) }
+                } else {
+                    onlineSince = nil
+                }
+                if let onlineSince, clock.now - onlineSince >= settle {
+                    return .missing(link, serviceName: model.serviceName)
+                }
+                if clock.now - start >= limit { return .missing(link, serviceName: model.serviceName) }
+            }
+            do {
+                try await Task.sleep(for: step)
+            } catch {
+                return nil
+            }
+        }
+        return nil
     }
 }

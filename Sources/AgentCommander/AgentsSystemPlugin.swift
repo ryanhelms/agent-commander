@@ -6,26 +6,49 @@ import SwiftUI
 // commands with their default keys. The shell reaches all of it through the contribution
 // registry (ShellContributions.swift, ShellPages.swift, CockpitShortcuts.swift).
 
+/// What Agents reads to build its places: the run count, the Projects group and whether a folder
+/// can be opened.
+struct AgentsNavigationInput: Equatable {
+    var runCount = 0
+    /// The Projects group, one entry per place.
+    var projects: [ProjectEntry] = []
+    var canOpenFolder = false
+}
+
+/// The window's Agents session is the model's: the selected run, and the run or project link the
+/// window is following (CockpitModel.swift).
+extension AgentsWindowSession: WindowSession {}
+
+extension WindowSessions {
+    var agents: AgentsWindowSession? { session(AgentsWindowSession.self, for: AgentsSystemPlugin.pluginID) }
+}
+
 struct AgentsSystemPlugin: CommanderSystemPlugin {
-    let id = "commander.agents"
+    static let pluginID = "commander.agents"
+    /// The pages the window draws from its own state (CockpitPages): a project's overview, and
+    /// the coordinator wall, the new-run form or the empty state.
+    static let projectPage = "\(pluginID).project"
+    static let wallPage = "\(pluginID).wall"
+    let id = AgentsSystemPlugin.pluginID
     let name = "Agents"
 
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
+        let input = state[id, as: AgentsNavigationInput.self] ?? AgentsNavigationInput()
         let group = SystemPlugins.workspaceGroup
         var places = [
             NavigationContribution.Place(place: CommanderPlace(id: LiveShell.wall, title: "Runs", mark: .symbol("rectangle.split.2x1"),
-                                                               count: state.runCount, countNoun: "runs"), group: group, order: 20),
+                                                               count: input.runCount, countNoun: "runs"), group: group, order: 20),
             // A run can't start while the local service is offline, so the row is off like ⌘N.
             NavigationContribution.Place(place: CommanderPlace(id: LiveShell.newRun, title: "New run", mark: .symbol("plus"),
                                                                isDisabled: !state.isOnline), group: group, order: 30)
         ]
-        if state.canOpenFolder {
+        if input.canOpenFolder {
             // A folder can't be recorded while the service is offline either.
             places.append(NavigationContribution.Place(
                 place: CommanderPlace(id: LiveShell.openFolder, title: "Open folder…", mark: .symbol("folder.badge.plus"),
                                       isDisabled: !state.isOnline), group: group, order: 40))
         }
-        places += state.projects.map { entry in
+        places += input.projects.map { entry in
             NavigationContribution.Place(place: CommanderPlace(id: LiveShell.project(entry.key), title: entry.name,
                                                                mark: .letter(String(entry.name.prefix(1)).uppercased()), canShare: true),
                                          group: "projects")
@@ -42,8 +65,8 @@ struct AgentsSystemPlugin: CommanderSystemPlugin {
     /// A project's row is selected on its overview and on the wall of one of its runs, so the
     /// overview is asked first and the wall draws when the window shows no overview.
     var pages: [PageContribution] {
-        [PageContribution("\(id).project", draws: { LiveShell.projectKey(of: $0) != nil }) { $0.cockpit.project() },
-         PageContribution("\(id).wall", draws: { LiveShell.showsWall($0) }) { $0.cockpit.wall() }]
+        [PageContribution(Self.projectPage, draws: { LiveShell.projectKey(of: $0) != nil }) { $0.cockpit.page(Self.projectPage) },
+         PageContribution(Self.wallPage, draws: { LiveShell.showsWall($0) }) { $0.cockpit.page(Self.wallPage) }]
     }
 
     // MARK: Commands

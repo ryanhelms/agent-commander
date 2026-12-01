@@ -62,6 +62,7 @@ Sources/AgentCommander/LaunchEvidence.swift         kernel
 Sources/AgentCommander/CockpitModel.swift           kernel   # the window's model
 Sources/AgentCommander/CockpitView.swift            kernel   # the window
 Sources/AgentCommander/CockpitCommandRegistry.swift kernel   # command identities and window action contract
+Sources/AgentCommander/WindowSessions.swift        kernel   # per-window plugin state and navigation inputs
 Sources/AgentCommander/CockpitShortcuts.swift       kernel   # commands and shortcuts
 Sources/AgentCommander/CommanderWindowRouter.swift  kernel
 Sources/AgentCommander/Shell*.swift                 kernel   # navigation, templates, page router, system plugin list

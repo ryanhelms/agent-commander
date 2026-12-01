@@ -23,22 +23,24 @@ import Testing
 
     /// A shell with every context a page reads, or with none of them.
     static func shell(full: Bool) -> ShellContext {
-        var shell = ShellContext(network: ShellLiveTests.network)
-        guard full else { return shell }
-        shell.hosts = CommanderHostsContext(entries: [])
-        shell.mqtt = MQTTContext()
-        shell.networkPage = { _, _ in AnyView(EmptyView()) }
-        shell.teamsPage = { _, _ in AnyView(EmptyView()) }
-        return shell
+        let page: NetworkWindowSession.Page = { _, _ in AnyView(EmptyView()) }
+        return ShellContext(sessions: .values(network: ShellLiveTests.network,
+                                              networkPage: full ? page : nil, teamsPage: full ? page : nil,
+                                              hosts: full ? CommanderHostsContext(entries: []) : nil,
+                                              mqtt: full ? MQTTContext() : nil))
     }
 
     static func context(_ place: String, shell: ShellContext, showsProject: Bool = false) -> ShellPageContext {
         let page = { AnyView(EmptyView()) }
         let preferences = PreferencesContext(projectName: "", retention: "", retentionOptions: [], showsSystemAppearance: false,
                                              presentation: .drawer, choosePresentation: { _ in })
-        return ShellPageContext(place: place, crumbs: [], title: place, shell: shell, show: { _ in },
-                                cockpit: CockpitPages(wall: page, project: { showsProject ? page() : nil }, needsYou: page,
-                                                      preferences: preferences, harnessShown: .constant(nil), plugins: page))
+        var cockpit = CockpitPages()
+        cockpit.register(AgentsSystemPlugin.wallPage, page)
+        cockpit.register(AgentsSystemPlugin.projectPage) { showsProject ? page() : nil }
+        cockpit.register(NeedsYouSystemPlugin.inboxPage, page)
+        cockpit.register(SettingsSystemPlugin.preferencesPage) { AnyView(PreferencesPage(context: preferences)) }
+        cockpit.register(PluginsSystemPlugin.pluginsPage, page)
+        return ShellPageContext(place: place, crumbs: [], title: place, shell: shell, show: { _ in }, cockpit: cockpit)
     }
 
     /// Every place the live window can list: the sign-in and problem places, the MQTT panel,
@@ -61,15 +63,17 @@ import Testing
         if place == LiveShell.needsYou { return "commander.needs-you.inbox" }
         if place == ChatPlace.inbox { return "commander.inbox.chat" }
         if place == LiveShell.settings { return "commander.settings.preferences" }
-        if place == LiveShell.hosts, shell.hosts != nil { return "commander.hosts.hosts" }
+        if place == LiveShell.hosts, shell.sessions.hosts != nil { return "commander.hosts.hosts" }
         if HarnessPlace.hasPage(place) { return "commander.harnesses.harnesses" }
-        if place == PluginPlace.mqtt, shell.mqtt != nil { return "commander.plugins.mqtt" }
+        if place == PluginPlace.mqtt, shell.sessions.mqtt != nil { return "commander.plugins.mqtt" }
         if PluginPlace.hasPage(place) { return "commander.plugins.plugins" }
-        if NetworkPlace.hasPage(place), shell.networkPage != nil {
+        if NetworkPlace.hasPage(place), shell.sessions.networkSession?.page != nil {
             // One branch drew every network place. People's page is now registered by People.
             return place == NetworkPlace.people ? "commander.people.people" : "commander.network.pages"
         }
-        if TeamsPlace.hasPage(place), shell.teamsPage != nil { return "commander.teams.pages" }
+        if TeamsPlace.hasPage(place), shell.sessions.session(TeamsWindowSession.self, for: TeamsSystemPlugin.pluginID) != nil {
+            return "commander.teams.pages"
+        }
         return nil
     }
 

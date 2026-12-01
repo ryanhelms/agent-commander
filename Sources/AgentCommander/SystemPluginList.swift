@@ -1,8 +1,10 @@
-import Foundation
+import SwiftUI
 
 // ATOMIC LEVEL: Values (main-window shell, the composition root of the system plugins).
 // The one place that names every compiled-in system plugin. Each plugin is declared with its
 // feature; the shell reads this list through the contribution registry and names none of them.
+// It also files, under each plugin's ID, what a window hands its plugins: the window sessions
+// (from fixed values, or the live window's), the navigation inputs and the window's own pages.
 
 extension SystemPlugins {
     /// The compiled-in plugins, in registration order.
@@ -13,4 +15,90 @@ extension SystemPlugins {
         InboxSystemPlugin(source: ChatMailboxSource.live),
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
+}
+
+extension WindowSessions {
+    /// The sessions of a window drawn from fixed values: a preview, a render or a test. The live
+    /// window files sessions that read its models instead (CockpitView). A value left out files
+    /// no session, so its plugin shows what it shows with nothing to read.
+    static func values(network: ShellNetwork = ShellNetwork(), actions: ShellNetworkActions = ShellNetworkActions(),
+                       networkPage: NetworkWindowSession.Page? = nil, teamsPage: NetworkWindowSession.Page? = nil,
+                       wall: WallLiveWork = WallLiveWork(), wallActions: WallLiveWorkActions = WallLiveWorkActions(),
+                       hosts: CommanderHostsContext? = nil, harnesses: HarnessesContext? = nil,
+                       harnessShown: Binding<String?> = .constant(nil),
+                       plugins: PluginsContext? = nil, mqtt: MQTTContext? = nil) -> WindowSessions {
+        let sessions = WindowSessions()
+        sessions.install(NetworkWindowSession(network: { network }, actions: actions, page: networkPage,
+                                              wall: { wall }, wallActions: wallActions),
+                         for: NetworkSystemPlugin.pluginID)
+        if let teamsPage { sessions.install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID) }
+        if let hosts { sessions.install(HostsWindowSession { hosts }, for: HostsSystemPlugin.pluginID) }
+        if let harnesses {
+            sessions.install(HarnessesWindowSession(harnesses: { harnesses }, shown: harnessShown),
+                             for: HarnessesSystemPlugin.pluginID)
+        }
+        if plugins != nil || mqtt != nil {
+            sessions.install(PluginsWindowSession(plugins: { plugins }, mqtt: { mqtt }), for: PluginsSystemPlugin.pluginID)
+        }
+        return sessions
+    }
+
+    /// True once the live window filed its sessions, so it files them once.
+    var holdsLiveSessions: Bool { agents != nil }
+
+    /// Files the live window's sessions, each under its plugin's ID. The window hands over what
+    /// reads its models: a session it already holds, or the closures a plugin's session reads.
+    func installLive(agents: AgentsWindowSession, network: NetworkWindowSession,
+                     teamsPage: @escaping NetworkWindowSession.Page,
+                     hosts: @escaping @MainActor () -> CommanderHostsContext?,
+                     harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
+                     plugins: @escaping @MainActor () -> PluginsContext?,
+                     mqtt: @escaping @MainActor () -> MQTTContext?) {
+        install(agents, for: AgentsSystemPlugin.pluginID)
+        install(network, for: NetworkSystemPlugin.pluginID)
+        install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID)
+        install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
+        install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown), for: HarnessesSystemPlugin.pluginID)
+        install(PluginsWindowSession(plugins: plugins, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
+    }
+}
+
+extension ShellNavigationState {
+    /// The navigation inputs of a window, each filed under the ID of the plugin that reads it.
+    /// People and Teams read the network's.
+    static func system(isOnline: Bool, runCount: Int, projects: [ProjectEntry], canOpenFolder: Bool, needsYou: Int,
+                       network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
+                       harnesses: HarnessTally, plugins: PluginTally) -> ShellNavigationState {
+        var state = ShellNavigationState(isOnline: isOnline)
+        state[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] =
+            AgentsNavigationInput(runCount: runCount, projects: projects, canOpenFolder: canOpenFolder)
+        state[NeedsYouSystemPlugin.pluginID, as: NeedsYouNavigationInput.self] = NeedsYouNavigationInput(waiting: needsYou)
+        state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] = network
+        state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
+            HostsNavigationInput(showsHosts: showsHosts, serviceHost: serviceHost)
+        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
+        state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins
+        return state
+    }
+}
+
+extension CockpitPages {
+    /// The pages the window draws from its own state, each filed under the ID of the page its
+    /// plugin contributes. The window's views stay the window's: it hands over the builders, and
+    /// each is called only when its page draws.
+    static func window(wall: @escaping () -> AnyView, project: @escaping () -> AnyView?,
+                       needsYou: @escaping () -> AnyView, preferences: @escaping () -> PreferencesContext,
+                       plugins: @escaping () -> AnyView) -> CockpitPages {
+        var pages = CockpitPages()
+        // The coordinator wall, the new-run form or the empty state.
+        pages.register(AgentsSystemPlugin.wallPage) { wall() }
+        // The overview of the project the window shows. Nil on the wall of one of its runs.
+        pages.register(AgentsSystemPlugin.projectPage, project)
+        // The inbox, with the drafts, outcomes and review the window keeps for it.
+        pages.register(NeedsYouSystemPlugin.inboxPage) { needsYou() }
+        // What the Preferences page reads: the window's choices, and the way to change them.
+        pages.register(SettingsSystemPlugin.preferencesPage) { AnyView(PreferencesPage(context: preferences())) }
+        pages.register(PluginsSystemPlugin.pluginsPage) { plugins() }
+        return pages
+    }
 }

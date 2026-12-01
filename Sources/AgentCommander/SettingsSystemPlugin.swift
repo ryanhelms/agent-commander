@@ -7,7 +7,10 @@ import SwiftUI
 // (ShellContributions.swift, ShellPages.swift, CockpitShortcuts.swift, ShellPreferences.swift).
 
 struct SettingsSystemPlugin: CommanderSystemPlugin {
-    let id = "commander.settings"
+    static let pluginID = "commander.settings"
+    /// The Preferences page. The window draws it from its own choices (CockpitPages).
+    static let preferencesPage = "\(pluginID).preferences"
+    let id = SettingsSystemPlugin.pluginID
     let name = "Settings"
 
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
@@ -21,9 +24,7 @@ struct SettingsSystemPlugin: CommanderSystemPlugin {
     // MARK: Pages
 
     var pages: [PageContribution] {
-        [PageContribution("\(id).preferences", places: [LiveShell.settings]) { context in
-            AnyView(PreferencesPage(context: context.cockpit.preferences))
-        }]
+        [PageContribution(Self.preferencesPage, places: [LiveShell.settings]) { $0.cockpit.page(Self.preferencesPage) }]
     }
 
     // MARK: Preference sections
