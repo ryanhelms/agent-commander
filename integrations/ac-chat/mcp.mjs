@@ -163,12 +163,28 @@ async function fileDigest(path) {
 
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
 // replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
+// The relay answers a contended write with a 503 that asks for the same operation again.
+// File parts are idempotent per (id, index), so they are retried with backoff.
+const retryable = error => /HTTP 503|concurrent change|retry the same operation/i.test(error?.message ?? '');
+const retryDelays = (process.env.AC_CHAT_RETRY_MS ?? '250,500,1000,2000,4000').split(',').map(Number);
+
+async function filePart(body) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await daemon('file-part', body, binding.token);
+    } catch (error) {
+      if (!retryable(error) || attempt >= retryDelays.length || controller.signal.aborted) throw error;
+      await delay(retryDelays[attempt], undefined, { signal: controller.signal });
+    }
+  }
+}
+
 async function sendParts(to, id, file, readPart, replyTo) {
   const count = Math.max(1, Math.ceil(file.size / partBytes));
   let result;
   for (let index = 0; index < count; index++) {
     const data = (await readPart(index)).toString('base64');
-    result = await daemon('file-part', { to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } }, binding.token);
+    result = await filePart({ to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } });
   }
   return { ...result, parts: count, attachment: file };
 }

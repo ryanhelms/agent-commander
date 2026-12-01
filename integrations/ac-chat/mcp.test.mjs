@@ -168,6 +168,11 @@ test('large files and oversized text travel as assembled attachments', { timeout
     let data;
     if (req.url === '/chat/bind') {
       data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom };
+    } else if (req.url === '/chat/file-part' && contendOnce && input.file.index === 1 && !contended.has(input.id)) {
+      // The relay's contended-write answer; the bridge must retry the same part.
+      contended.add(input.id);
+      res.end(JSON.stringify({ ok: false, error: 'relay HTTP 503: concurrent change; retry the same operation' }));
+      return;
     } else if (req.url === '/chat/file-part') {
       const replying = req.headers.authorization === 'Bearer private-nicc';
       assert.equal(req.headers.authorization, replying ? 'Bearer private-nicc' : 'Bearer private-ryan');
@@ -214,6 +219,8 @@ test('large files and oversized text travel as assembled attachments', { timeout
     res.end(JSON.stringify(data === undefined ? { ok: false, error: 'unexpected ' + req.url } : { ok: true, data }));
   });
   const inlineSends = [];
+  const contended = new Set();
+  const contendOnce = true;
   const replyParts = [];
   server.listen(socket);
   await once(server, 'listening');
