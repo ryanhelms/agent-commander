@@ -226,6 +226,29 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		managedResult.Messages[0].ReplyTo != managedPing.MessageID || nick.workspaceStarts.Load() != 1 {
 		t.Fatalf("managed reply or sole turn missing: %+v, starts=%d", managedResult, nick.workspaceStarts.Load())
 	}
+	// A second local client can use the same managed mailbox without
+	// interrupting the first. The owner's stop applies to both sessions.
+	var managedClients [2]struct{ Token string }
+	for i := range managedClients {
+		must(nick, "connect-managed", "", chatInput{As: nick.handle}, &managedClients[i])
+	}
+	for _, client := range managedClients {
+		var notes inbox
+		must(nick, "wait", client.Token, chatInput{}, &notes)
+		found := false
+		for _, note := range notes.Messages {
+			found = found || note.MessageID == managedPing.MessageID
+		}
+		if !found {
+			t.Fatal("a managed client could not read the shared inbox")
+		}
+	}
+	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
+	for _, client := range managedClients {
+		if err := call(nick, "wait", client.Token, chatInput{}, nil); err == "" {
+			t.Fatal("a managed client retained its local binding after stop")
+		}
+	}
 	var messageMode struct{ AnswerMessages bool }
 	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run, AnswerMessages: true, KeepPaired: true}, &messageMode)
 	if !messageMode.AnswerMessages {

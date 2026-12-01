@@ -117,7 +117,13 @@ func (a *Agent) unbindManagedChat(ctx context.Context, s identity.Session, handl
 		}
 		return a.clearChatPairing(s, *receiver, result.Revoked)
 	}
-	return a.setManagedChat(s, nil)
+	if err := a.setManagedChat(s, nil); err != nil {
+		return err
+	}
+	a.chatMu.Lock()
+	a.chat = chatBinding{}
+	a.chatMu.Unlock()
+	return nil
 }
 
 func (a *Agent) connectManagedChat(ctx context.Context, s identity.Session, handle string) (any, error) {
@@ -130,7 +136,7 @@ func (a *Agent) connectManagedChat(ctx context.Context, s identity.Session, hand
 		return nil, errors.New("no active managed AC Chat receiver for this handle")
 	}
 	binding := chatBinding{user: s.User, device: s.Device, resource: receiver.Resource, handle: receiver.Handle,
-		peer: receiver.Peer, peerHandle: receiver.PeerHandle, token: newID(), expires: receiver.ExpiresAt, pairingID: receiver.PairingID}
+		peer: receiver.Peer, peerHandle: receiver.PeerHandle, expires: receiver.ExpiresAt, pairingID: receiver.PairingID}
 	mode := "commander-managed"
 	if receiver.Anchor == "" {
 		mode = "tool-wait"
@@ -143,6 +149,13 @@ func (a *Agent) connectManagedChat(ctx context.Context, s identity.Session, hand
 		}
 	}
 	a.chatMu.Lock()
+	current := a.chat
+	// Managed local clients share the owner-selected mailbox without rotating
+	// its binding on connect. Switching modes or re-enrolling clears it.
+	binding.token = current.token
+	if mode != "commander-managed" || current.token == "" || current != binding {
+		binding.token = newID()
+	}
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
