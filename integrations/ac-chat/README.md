@@ -30,7 +30,7 @@ Use the ID of the dedicated tracking session. Claude Code shows a development-ch
 
 > Use the AC Chat setup tool to bind this chat as nicc and allow messages from ryan. For the pilot, reply pong to an incoming message whose entire text is ping.
 
-In Claude Code, allow the AC Chat reply tool for this session so the response does not pause on its tool approval. Leave the session open and idle. The connector advertises a Claude channel when launched with `--channel`. Claude Code's startup notice independently confirms that interactive push is active. Custom Channels are an Anthropic research preview and require local development opt-in. [Claude Code Channels reference](https://code.claude.com/docs/en/channels-reference#test-during-the-research-preview)
+In Claude Code, allow the AC Chat reply tool for this session so the response does not pause on its tool approval. Leave the session open and idle. The connector advertises a Claude channel when launched with `--channel`. Claude Code's startup notice independently confirms that interactive push is active. Replies that arrive while the chat is idle also appear as channel events with `reply_to` and `delivery_only` metadata. A matching active `ac_chat_wait` gets first delivery. If it returns no matching reply, the channel surfaces the note. Follow-ups with `reply_to` are for review and require an explicit instruction to respond. Custom Channels are an Anthropic research preview and require local development opt-in. [Claude Code Channels reference](https://code.claude.com/docs/en/channels-reference#test-during-the-research-preview)
 
 ## Ryan's sender
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -24,13 +24,18 @@ function client(t, socket, channel) {
     }
   });
   let sequence = 0;
-  const receive = async () => JSON.parse((await replies.next()).value);
+  const notices = [];
+  const read = async () => JSON.parse((await replies.next()).value);
   return {
-    receive,
+    receive: async () => notices.shift() ?? read(),
     async call(method, params = {}) {
       const id = ++sequence;
       process.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
-      const response = await receive();
+      let response = await read();
+      while (response.method) {
+        notices.push(response);
+        response = await read();
+      }
       assert.equal(response.id, id);
       assert.equal(response.error, undefined);
       return response.result;
@@ -156,6 +161,77 @@ test('existing chats bind locally, get a channel notification and correlate a re
   assert.deepEqual(JSON.parse(after.content[0].text).messages.map(note => note.text), ['pong']);
 });
 
+test('Claude Channels deliver idle follow-ups and suppress only replies returned by active waits', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ac-chat-channel-replies-'));
+  const socket = join(dir, 'mcp.sock');
+  const arrivals = new EventEmitter();
+  const pending = new Map();
+  const send = (res, data) => res.end(JSON.stringify({ ok: true, data }));
+  const server = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    const input = JSON.parse(Buffer.concat(buffers));
+    if (req.url === '/chat/bind') {
+      send(res, { token: 'private', handle: 'nicc', peer: 'ryan' });
+      return;
+    }
+    assert.equal(req.url, '/chat/wait');
+    assert.equal(req.headers.authorization, 'Bearer private');
+    const key = input.replyTo ? 'reply:' + input.replyTo : 'channel:' + (input.after ?? '');
+    assert.equal(pending.has(key), false);
+    pending.set(key, res);
+    arrivals.emit(key);
+  });
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const take = async key => {
+    while (!pending.has(key)) await once(arrivals, key);
+    const res = pending.get(key);
+    pending.delete(key);
+    return res;
+  };
+  const receiver = client(t, socket, true);
+  await receiver.call('initialize');
+  await receiver.call('tools/call', { name: 'ac_chat_setup', arguments: { as: 'nicc', allowFrom: 'ryan' } });
+
+  const followUp = { id: 'idle-reply', from: 'ryan', text: 'ping', replyTo: 'idle-parent' };
+  send(await take('channel:'), { messages: [followUp] });
+  const idle = await receiver.receive();
+  assert.equal(idle.method, 'notifications/claude/channel');
+  assert.deepEqual(idle.params, { content: 'ping', meta: {
+    message_id: 'idle-reply', from: 'ryan', reply_to: 'idle-parent', delivery_only: 'true',
+  } });
+
+  const wait = parent => receiver.call('tools/call', { name: 'ac_chat_wait', arguments: { replyTo: parent } });
+  const direct = wait('active-parent');
+  const directResponse = await take('reply:active-parent');
+  const directReply = { id: 'active-reply', from: 'ryan', text: 'Already awaited', replyTo: 'active-parent' };
+  send(await take('channel:idle-reply'), { messages: [directReply] });
+  const nextChannel = await take('channel:active-reply');
+  send(directResponse, { messages: [directReply] });
+  assert.deepEqual(JSON.parse((await direct).content[0].text).messages, [directReply]);
+
+  // The channel did see the waited-for note. The next channel notification
+  // should be an unrelated note, with no duplicate between them.
+  const marker = { id: 'marker', from: 'ryan', text: 'New topic' };
+  send(nextChannel, { messages: [marker] });
+  assert.equal((await receiver.receive()).params.meta.message_id, 'marker');
+
+  const timeout = wait('slow-parent');
+  const timeoutResponse = await take('reply:slow-parent');
+  const late = { id: 'late-reply', from: 'ryan', text: 'Still deliver me', replyTo: 'slow-parent' };
+  send(await take('channel:marker'), { messages: [late] });
+  await take('channel:late-reply');
+  send(timeoutResponse, { messages: [] });
+  assert.deepEqual(JSON.parse((await timeout).content[0].text).messages, []);
+  assert.equal((await receiver.receive()).params.meta.message_id, 'late-reply');
+});
+
 test('large files and oversized text travel as assembled attachments', { timeout: 10000 }, async t => {
   const { createHash } = await import('node:crypto');
   const { readFile, writeFile } = await import('node:fs/promises');
@@ -170,7 +246,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
   let pendingWait;
   const deliver = note => {
     inbox.push(note);
-    if (pendingWait) {
+    if (pendingWait && note.from === 'ryan') {
       const res = pendingWait;
       pendingWait = undefined;
       res.end(JSON.stringify({ ok: true, data: { messages: [note] } }));
@@ -249,7 +325,8 @@ test('large files and oversized text travel as assembled attachments', { timeout
       data = { data: page.toString('base64'), offset: input.offset, nextOffset: input.offset + page.length,
         size: upload.bytes.length, sha256: upload.file.sha256 };
     } else if (req.url === '/chat/wait') {
-      const fresh = inbox.filter(note => !input.after || inbox.indexOf(note) > inbox.findIndex(n => n.id === input.after));
+      const fresh = inbox.filter((note, index) => note.from === 'ryan' &&
+        (!input.after || index > inbox.findIndex(n => n.id === input.after)));
       if (fresh.length || input.waitSeconds === 0) data = { messages: fresh };
       else {
         pendingWait = res;
