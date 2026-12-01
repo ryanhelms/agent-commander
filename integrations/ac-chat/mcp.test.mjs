@@ -151,6 +151,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
   const dir = await mkdtemp(join(tmpdir(), 'ac-chat-file-'));
   const socket = join(dir, 'mcp.sock');
   const uploads = new Map(); // id -> { file, parts: [] }
+  let transientPart;
   const inbox = [];
   let pendingWait;
   const deliver = note => {
@@ -175,6 +176,14 @@ test('large files and oversized text travel as assembled attachments', { timeout
       if (replying) replyParts.push(input.replyTo);
       else assert.equal(input.replyTo, undefined);
       const { name, size, sha256, index, data: part } = input.file;
+      if (!transientPart && !replying) {
+        transientPart = input;
+        res.end(JSON.stringify({ ok: false, error: 'relay HTTP 503: concurrent change; retry the same operation' }));
+        return;
+      }
+      if (transientPart.id === input.id && transientPart.file.index === index) {
+        assert.deepEqual(input, transientPart, 'retry keeps the same transfer and exact part');
+      }
       const raw = Buffer.from(part, 'base64');
       const count = Math.max(1, Math.ceil(size / 32768));
       assert.ok(index < count);

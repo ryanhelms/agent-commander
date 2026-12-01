@@ -162,6 +162,19 @@ async function fileDigest(path) {
   return { size, sha256: hash.digest('hex') };
 }
 
+async function submitFilePart(body, current) {
+  for (let attempt = 0; ; attempt++) {
+    if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
+    try {
+      return await daemon('file-part', body, current.token);
+    } catch (error) {
+      const transient = /relay HTTP (429|502|503|504):|AC Chat timed out/.test(error.message);
+      if (!transient || attempt >= 4) throw error;
+      await delay(150 * 2 ** attempt + Math.random() * 75, undefined, { signal: controller.signal });
+    }
+  }
+}
+
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
 // replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
 async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimit = Infinity) {
@@ -171,9 +184,8 @@ async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimi
   const current = binding;
   let result;
   for (let index = fromPart; index < nextPart; index++) {
-    if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
     const data = (await readPart(index)).toString('base64');
-    result = await daemon('file-part', { to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } }, current.token);
+    result = await submitFilePart({ to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } }, current);
   }
   return { ...result, id, parts: count, nextPart, complete: nextPart === count, attachment: file };
 }
