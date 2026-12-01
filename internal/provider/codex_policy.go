@@ -54,9 +54,9 @@ func (p codexPolicy) apply(r *codexRPC, threadID string) error {
 		r.Params = codexFields(r.Params, "threadId", "input", "clientUserMessageId", "effort")
 		r.Params["approvalPolicy"] = rpcValue("never")
 		r.Params["approvalsReviewer"] = rpcValue("user")
-		if p.Coding != nil {
-			p.setCodingWorkspace(r)
-		} else {
+		// Coding turns inherit the attested thread settings. Selecting the same
+		// named profile again asks App Server to reload workspace requirements.
+		if p.Coding == nil {
 			r.Params["sandboxPolicy"] = rpcValue(map[string]any{"type": "readOnly", "networkAccess": false})
 		}
 		return nil
@@ -118,7 +118,10 @@ func (p codexPolicy) sessionRequest(r *codexRPC, resume bool) error {
 		}},
 	}
 	if p.Coding != nil {
-		p.setCodingWorkspace(r)
+		r.Params["runtimeWorkspaceRoots"] = rpcValue([]string{p.Checkout})
+		r.Params["permissions"] = rpcValue(codexCodingProfile)
+		// ChatGPT routing rebuilds the retained config without the RPC override.
+		config["default_permissions"] = codexCodingProfile
 		config["permissions"] = map[string]any{codexCodingProfile: map[string]any{
 			"filesystem": map[string]any{
 				":root": "read",
@@ -136,12 +139,6 @@ func (p codexPolicy) sessionRequest(r *codexRPC, resume bool) error {
 	}
 	r.Params["config"] = rpcValue(config)
 	return nil
-}
-
-func (p codexPolicy) setCodingWorkspace(r *codexRPC) {
-	r.Params["cwd"] = rpcValue(p.Checkout)
-	r.Params["runtimeWorkspaceRoots"] = rpcValue([]string{p.Checkout})
-	r.Params["permissions"] = rpcValue(codexCodingProfile)
 }
 
 func (p codexPolicy) resumeTarget(threadID string) string {

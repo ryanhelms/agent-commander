@@ -183,6 +183,7 @@ func TestCodexNativeCheckoutIsolation(t *testing.T) {
 						assertCodexCodingTurn(t, dec)
 					}
 					runTurn()
+					runTurn()
 					stopServer()
 					enc, dec, stopServer = startCodexFixtureServer(t, ctx, binary, profile)
 					initialize(t)

@@ -104,24 +104,31 @@ func TestManagedCodexCodingPolicyPinsStartResumeAndTurn(t *testing.T) {
 				"runtimeWorkspaceRoots": rpcValue([]string{"/elsewhere"}), "environments": rpcValue([]string{"remote"}),
 				"sandbox": rpcValue("danger-full-access"), "sandboxPolicy": rpcValue(map[string]string{"type": "dangerFullAccess"}),
 			}}
+			if method == "turn/start" {
+				request.Params["cwd"] = rpcValue("/elsewhere")
+				request.Params["config"] = rpcValue(map[string]string{"default_permissions": ":danger-full-access"})
+			}
 			if err := p.apply(&request, activeThread); err != nil {
 				t.Fatal(err)
 			}
 			params := request.Params
-			if string(params["approvalPolicy"]) != `"never"` || string(params["cwd"]) != string(rpcValue(checkout)) ||
-				string(params["runtimeWorkspaceRoots"]) != string(rpcValue([]string{checkout})) ||
-				string(params["permissions"]) != string(rpcValue(codexCodingProfile)) || params["environments"] != nil ||
+			if string(params["approvalPolicy"]) != `"never"` || params["environments"] != nil ||
 				params["sandbox"] != nil || params["sandboxPolicy"] != nil {
 				t.Fatalf("unexpected workspace or approval policy: %v", params)
 			}
 			if method == "turn/start" {
-				if params["config"] != nil {
-					t.Fatal("turn carries configuration overrides")
+				if params["config"] != nil || params["permissions"] != nil || params["cwd"] != nil || params["runtimeWorkspaceRoots"] != nil {
+					t.Fatal("turn overrides attested thread settings")
 				}
 				return
 			}
+			if string(params["cwd"]) != string(rpcValue(checkout)) || string(params["runtimeWorkspaceRoots"]) != string(rpcValue([]string{checkout})) ||
+				string(params["permissions"]) != string(rpcValue(codexCodingProfile)) {
+				t.Fatalf("session did not pin the workspace and permission profile: %v", params)
+			}
 			var config struct {
-				Permissions map[string]struct {
+				DefaultPermissions string `json:"default_permissions"`
+				Permissions        map[string]struct {
 					Filesystem map[string]json.RawMessage
 					Network    map[string]bool
 				}
@@ -131,7 +138,7 @@ func TestManagedCodexCodingPolicyPinsStartResumeAndTurn(t *testing.T) {
 				t.Fatal(err)
 			}
 			profile := config.Permissions[codexCodingProfile]
-			if len(config.Permissions) != 1 || !config.Features["shell_tool"] || config.Features["request_permissions_tool"] ||
+			if config.DefaultPermissions != codexCodingProfile || len(config.Permissions) != 1 || !config.Features["shell_tool"] || config.Features["request_permissions_tool"] ||
 				config.Features["network_proxy"] || len(profile.Network) != 1 || profile.Network["enabled"] || len(profile.Filesystem) != 4 ||
 				string(profile.Filesystem[":root"]) != `"read"` || string(profile.Filesystem[policy.Coding.GitDir.Path]) != `"read"` ||
 				string(profile.Filesystem[policy.Coding.CommonDir.Path]) != `"read"` ||
