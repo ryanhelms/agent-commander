@@ -2,11 +2,14 @@
 
 from contextlib import ExitStack
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import pty
 import select
+import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -33,6 +36,9 @@ class Client:
             self.proc = subprocess.Popen(
                 args, stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True,
                 preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+        except BaseException:
+            os.close(self.fd)
+            raise
         finally:
             os.close(slave)
 
@@ -59,40 +65,124 @@ class Client:
         try:
             self.proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
-            self.proc.terminate()
-            self.proc.wait(timeout=5)
+            stop_process(self.proc)
             raise AssertionError(f"closing the PTY left the observer process running: {self.proc.args}")
 
 
-def verify(binary, root, stack):
+class InducedFailure(Exception):
+    pass
+
+
+def stop_process(proc):
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise
+
+
+def model_pids(root):
+    return sorted(int(path.stem.removeprefix("model-")) for path in root.glob("model-*.pid"))
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def wait_for_models_to_exit(root):
+    wait(lambda: not any(alive(pid) for pid in model_pids(root)),
+         f"fixture models still running (recorded PIDs: {model_pids(root)})")
+
+
+def start_fixture(binary, root, stack):
     service_socket = root / "api.sock"
-    # Substitute only the model process. The real agentctl runner owns each pane.
+    # The provider derives its tmux label from the absolute state directory.
+    label = "ac-" + hashlib.sha256(os.fsencode(root)).hexdigest()[:12]
+    socket = root / f"tmux-{os.getuid()}" / label
+    tmux = shutil.which("tmux")
+    if tmux is None:
+        raise RuntimeError("tmux is required for the native terminal fixture")
+    # Keep every provider invocation on the foreground server, even if it exits
+    # during an asynchronous worker launch.
+    tmux_client = root / "tmux-client"
+    tmux_client.write_text(f'#!/bin/sh\nexec {shlex.quote(tmux)} -N "$@"\n')
+    tmux_client.chmod(0o700)
+    # A single process per model records its own PID and observes fixture shutdown.
     harness = root / "model"
-    harness.write_text(
-        "#!/bin/sh\n"
-        'task=$(cat)\n'
-        'printf \'{"type":"assistant","message":{"content":[{"type":"text","text":"LIVE_%s"}]}}\\n\' "$task"\n'
-        'while [ ! -f "$task.release" ]; do sleep 0.05; done\n'
-        'printf \'{"type":"result","subtype":"success","result":"LATE_%s"}\\n\' "$task"\n'
-    )
+    model = """
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+root = Path.cwd()
+(root / f"model-{os.getpid()}.pid").touch()
+task = sys.stdin.read().rstrip("\\n")
+shutdown = root / "shutdown"
+if shutdown.exists():
+    sys.exit(0)
+print(json.dumps({"type": "assistant", "message": {"content": [
+    {"type": "text", "text": f"LIVE_{task}"}]}}), flush=True)
+while root.is_dir() and not shutdown.exists():
+    if (root / f"{task}.release").exists():
+        print(json.dumps({"type": "result", "subtype": "success", "result": f"LATE_{task}"}))
+        break
+    time.sleep(0.05)
+"""
+    harness.write_text("#!/bin/sh\nexec " + shlex.join([sys.executable, "-c", model]) + "\n")
     harness.chmod(0o700)
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_COMMANDER_")}
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("AGENT_COMMANDER_") and k not in ("TMUX", "TMUX_PANE")}
     env.update(AGENT_COMMANDER_HOME=str(root), AGENT_COMMANDER_SOCKET=str(service_socket),
                AGENT_COMMANDER_CLAUDE=str(harness), AGENT_COMMANDER_RUNTIME="legacy",
-               TMUX_TMPDIR=str(root), TERM="xterm-256color")
-    env.pop("TMUX", None)
+               AGENT_COMMANDER_TMUX=str(tmux_client), TMUX_TMPDIR=str(root), TERM="xterm-256color")
+
+    def ready(proc, path):
+        if proc.poll() is not None:
+            raise RuntimeError(f"{proc.args} exited with status {proc.returncode} before binding {path}")
+        return path.is_socket()
+
+    tmux_server = subprocess.Popen([tmux, "-D", "-L", label, "-f", "/dev/null"], env=env)
+
+    def stop_tmux():
+        try:
+            if tmux_server.poll() is None and socket.is_socket():
+                subprocess.run([tmux, "-N", "-S", socket, "kill-server"], env=env, timeout=5, check=True)
+                tmux_server.wait(timeout=5)
+        finally:
+            stop_process(tmux_server)
+            socket.unlink(missing_ok=True)
+        wait_for_models_to_exit(root)
+        print(f"Fixture tmux PID {tmux_server.pid} and model PIDs {model_pids(root)} exited; socket absent: {socket}")
+
+    stack.callback(stop_tmux)
+    wait(lambda: ready(tmux_server, socket), "isolated tmux socket")
+
+    def release_models():
+        (root / "shutdown").touch()
+        wait_for_models_to_exit(root)
+
+    stack.callback(release_models)
     server = subprocess.Popen([binary, "serve"], env=env)
 
     def stop_service():
-        server.terminate()
-        server.wait(timeout=5)
+        stop_process(server)
+        service_socket.unlink(missing_ok=True)
+        print(f"Fixture service PID {server.pid} exited; socket absent: {service_socket}")
 
     stack.callback(stop_service)
-    wait(service_socket.exists, "isolated service socket")
+    wait(lambda: ready(server, service_socket), "isolated service socket")
+    return env, socket, tmux
 
-    def command(*args):
-        return subprocess.check_output(args, text=True, env=env, timeout=8).strip()
 
+def verify(binary, root, env, socket, tmux_bin, induce_failure):
     def api(method, path, body=None):
         response = subprocess.check_output(
             [binary, "api", method, path], input=json.dumps(body) if body is not None else "",
@@ -100,7 +190,6 @@ def verify(binary, root, stack):
         return json.loads(response)
 
     run = api("POST", "/v1/runs", {"task": "COORD", "path": str(root), "client": "claude"})
-    stack.callback(command, binary, "stop", run["id"])
     workers = [api("POST", f"/v1/runs/{run['id']}/workers", {"name": m, "task": m})
                for m in ("ALPHA", "BRAVO")]
     # Worker creation schedules the tmux launch asynchronously.
@@ -114,13 +203,13 @@ def verify(binary, root, stack):
 
     descriptors = [wait(lambda: descriptor(w), f"live tmux target for {w['name']}") for w in workers]
     a, b = descriptors
-    assert a["session_id"] != b["session_id"] and a["socket_path"] == b["socket_path"]
+    assert a["session_id"] != b["session_id"]
     assert [d["worker_id"] for d in descriptors] == [w["id"] for w in workers]
-    socket = a["socket_path"]
-    assert Path(socket).resolve().is_relative_to(root.resolve()), socket
+    assert all(Path(d["socket_path"]).resolve() == socket.resolve() for d in descriptors), descriptors
 
     def tmux(*args):
-        return command("tmux", "-S", socket, *args)
+        return subprocess.check_output([tmux_bin, "-N", "-S", socket, *args],
+                                       text=True, env=env, timeout=8).strip()
 
     def pane(target, format_string):
         return tmux("display-message", "-p", "-t", target, format_string)
@@ -130,6 +219,7 @@ def verify(binary, root, stack):
 
     target, neighbor = a["session_id"], b["session_id"]
     wait(lambda: "LIVE_ALPHA" in text(target) and "LIVE_BRAVO" in text(neighbor), "workers ready")
+    wait(lambda: len(model_pids(root)) == 3, "fixture coordinator and worker model PIDs")
     size = "#{pane_width}x#{pane_height}"
     original_size = pane(target, size)
     pids = [pane(t, "#{pane_pid}") for t in (target, neighbor)]
@@ -141,6 +231,9 @@ def verify(binary, root, stack):
     first = Client(observe, env, 23, 87)
     try:
         first.expect("LIVE_ALPHA")
+        if induce_failure:
+            assert all(alive(pid) for pid in model_pids(root))
+            raise InducedFailure("induced failure with observer attached and all three models running")
         assert pane(target, size) == original_size, "first observer resized a detached worker"
         first.resize(31, 101)
         wait(lambda: any("read-only" in v and v.endswith(" 101") for v in clients()), "PTY resize")
@@ -153,7 +246,7 @@ def verify(binary, root, stack):
 
     # A writable external terminal stays attached when the viewer is reopened.
     with ExitStack() as attached:
-        writer = Client(["tmux", "-S", socket, "attach", "-t", target], env, 36, 108)
+        writer = Client([tmux_bin, "-N", "-S", socket, "attach", "-t", target], env, 36, 108)
         attached.callback(writer.close)
         writer.expect("LIVE_ALPHA")
         writer_size = pane(target, size)
@@ -197,5 +290,13 @@ def verify(binary, root, stack):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="ac-pty-", dir="/tmp") as temp, ExitStack() as cleanup:
-        verify(sys.argv[1], Path(temp), cleanup)
+    induce_failure = sys.argv[2:] == ["--induce-failure"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="ac-pty-", dir="/tmp") as temp, ExitStack() as cleanup:
+            root = Path(temp)
+            env, socket, tmux = start_fixture(sys.argv[1], root, cleanup)
+            verify(sys.argv[1], root, env, socket, tmux, induce_failure)
+    except InducedFailure as exc:
+        print(f"Cleanup verified after {exc}")
+    else:
+        assert not induce_failure, "fixture did not induce the expected failure"
