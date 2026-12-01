@@ -521,6 +521,7 @@ func (a *Agent) connected(parent context.Context, who identity.Session, l contro
 	a.mu.Unlock()
 	go a.syncCoordinatorInboxes(ctx, who, l)
 	go a.syncWorkspaceHandoffs(ctx, who, l)
+	go a.syncChatUploads(ctx, who)
 	go func() {
 		defer cancel()
 		for wait(ctx, 15*time.Second) {

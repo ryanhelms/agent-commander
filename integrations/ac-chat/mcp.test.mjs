@@ -17,17 +17,19 @@ function client(t, socket, channel, nodeArgs = []) {
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const replies = createInterface({ input: process.stdout })[Symbol.asyncIterator]();
-  t.after(async () => {
+  const close = async () => {
     if (process.exitCode === null && process.signalCode === null) {
       const closed = once(process, 'exit');
       process.kill();
       await closed;
     }
-  });
+  };
+  t.after(close);
   let sequence = 0;
   const notices = [];
   const read = async () => JSON.parse((await replies.next()).value);
   return {
+    close,
     receive: async () => notices.shift() ?? read(),
     async call(method, params = {}) {
       const id = ++sequence;
@@ -1101,4 +1103,54 @@ test('a helper window preserves the first gap and retries only a transient part'
   assert.equal(resumed.messageId, pending.messageId);
   assert.deepEqual(windows[1], windows[0], 'window replay uses identical chunk identities and bytes');
   assert.deepEqual(single, [0, 2], 'only the transient failure and the final chunk use the single-part route');
+});
+
+test('a background upload can be queued in one MCP session and read or cancelled in another', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ac-background-tool-'));
+  const socket = join(dir, 'mcp.sock');
+  const path = join(dir, 'source.txt');
+  const capability = ['bound', 'fixture'].join('-');
+  let queued;
+  const server = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    const input = JSON.parse(Buffer.concat(buffers));
+    const answer = data => res.end(JSON.stringify({ ok: true, data }));
+    if (req.url === '/chat/connect-managed') {
+      return answer({ token: capability, handle: input.as, peer: 'nicc', backgroundUploads: true, namedTopics: true, receiveMode: 'commander-managed' });
+    }
+    assert.equal(req.headers.authorization, 'Bearer ' + capability);
+    if (req.url === '/chat/queue-file') {
+      assert.deepEqual(input, { to: 'nicc', id: 'reopen-upload', uploadPath: path, uploadName: 'source.txt',
+        topic: 'AC Chat', expectReply: true });
+      queued = { id: input.id, status: 'queued', nextPart: 0 };
+      return answer(queued);
+    }
+    assert.deepEqual(input, { id: queued.id });
+    assert.ok(['/chat/upload-status', '/chat/cancel-upload'].includes(req.url));
+    if (req.url === '/chat/cancel-upload') queued.status = 'cancelled';
+    return answer(queued);
+  });
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const call = async (who, name, args) => {
+    const response = await who.call('tools/call', { name, arguments: args });
+    assert.equal(response.isError, undefined);
+    return JSON.parse(response.content[0].text);
+  };
+  const first = client(t, socket, false);
+  assert.equal((await call(first, 'ac_chat_connect_managed', { as: 'ryan' })).backgroundUploads, true);
+  const job = await call(first, 'ac_chat_send_file', { to: 'nicc', path, id: 'reopen-upload', background: true,
+    topic: 'AC Chat', expectReply: true });
+  assert.equal(job.status, 'queued');
+  await first.close();
+  const second = client(t, socket, false);
+  await call(second, 'ac_chat_connect_managed', { as: 'ryan' });
+  assert.deepEqual(await call(second, 'ac_chat_upload_status', { id: job.id }), job);
+  assert.equal((await call(second, 'ac_chat_cancel_upload', { id: job.id })).status, 'cancelled');
 });

@@ -59,9 +59,15 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Set topic to a name for a new or existing topic with this peer. Reuse the same name for another message in that topic. Set deliveryOnly for updates without an automatic reply. Set expectReply for a question. If inline delivery is unavailable, updated helpers can send it as a text attachment for a peer who opted in to attachment replies. Reuse the same id when retrying this exact note. For oversized text, partLimit bounds the upload and nextPart, id and SHA-256 let you resume.', {
     to: string, text: string, id: string, topic: string, deliveryOnly: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'text']),
-  tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Set topic to a name for a standalone attachment. Use replyTo with the incoming inbox item ID to send an attachment as a reply in its parent topic. Use a fresh replyId for each separate attachment reply and reuse it for retries. Use expectReply for a UTF-8 file you want the peer to answer.', {
-    to: string, path: string, name: string, id: string, topic: string, replyTo: string, replyId: string, expectReply: { type: 'boolean' }, ...partControls,
+  tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. Set background to let the enrolled Commander helper finish sending after this chat closes. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Set topic to a name for a standalone attachment. Use replyTo with the incoming inbox item ID to send an attachment as a reply in its parent topic. Use a fresh replyId for each separate attachment reply and reuse it for retries. Use expectReply for a UTF-8 file you want the peer to answer.', {
+    to: string, path: string, name: string, id: string, topic: string, replyTo: string, replyId: string, background: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'path']),
+  tool('ac_chat_upload_status', 'Read the persisted progress of a background file upload by its send id. Once submitted, use the messageId and file-part receipts to verify delivery.', {
+    id: string,
+  }, ['id']),
+  tool('ac_chat_cancel_upload', 'Cancel future work on a queued background file upload by its send id. Already submitted chunks stay subject to the recipient’s normal delivery policy.', {
+    id: string,
+  }, ['id']),
   tool('ac_chat_message_status', 'Check an outgoing inline message or reply using its messageId. A verified receipt means the peer stored it in their inbox. Optionally wait up to 10 seconds. Use file status for attachments and oversized text.', {
     messageId: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, ['messageId']),
@@ -491,6 +497,17 @@ async function sendFile(args) {
   if (((args.fromPart ?? 0) > 0 || (args.attempt ?? 0) > 0) && (!(args.id || args.replyId) || !args.sha256)) {
     throw new Error('Resume or retry with the id and SHA-256 returned by the previous upload.');
   }
+  if (args.background) {
+    if (!binding.backgroundUploads) throw new Error('A background upload needs an enrolled AC Chat mailbox on an updated helper.');
+    if ([args.fromPart, args.partLimit, args.attempt, args.parallelParts].some(value => value !== undefined)) {
+      throw new Error('The Commander helper manages part controls for a background upload.');
+    }
+    return daemon('queue-file', {
+      to: args.to, id: args.replyId ?? args.id ?? randomUUID(), uploadPath: resolve(args.path),
+      uploadName: args.name ?? basename(args.path), expectedSha256: args.sha256, topic: args.topic,
+      replyTo: args.replyTo, replyId: args.replyId, expectReply: args.expectReply,
+    }, binding.token);
+  }
   // Read and hash the same opened file. Opening a non-regular path cannot block the bridge.
   const handle = await open(args.path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
@@ -677,6 +694,7 @@ async function call(name, input) {
       ...(next.namedTopics && { namedTopics: true }),
       ...(next.questionFileFallback && { questionFileFallback: true }),
       ...(next.filePartBatches && { filePartBatches: true }),
+      ...(next.backgroundUploads && { backgroundUploads: true }),
       receiveMode: channel ? 'claude-code-channel' : 'tool-wait',
       ...(channel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
@@ -698,6 +716,7 @@ async function call(name, input) {
       ...(next.namedTopics && { namedTopics: true }),
       ...(next.questionFileFallback && { questionFileFallback: true }),
       ...(next.filePartBatches && { filePartBatches: true }),
+      ...(next.backgroundUploads && { backgroundUploads: true }),
       receiveMode: useChannel ? 'claude-code-channel' : next.receiveMode,
       ...(useChannel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
@@ -711,6 +730,10 @@ async function call(name, input) {
     return pageOlderNotes(result, sent ? 'messageId' : 'id');
   }
   if (name === 'ac_chat_send_file') return sendFile(args);
+  if (name === 'ac_chat_upload_status' || name === 'ac_chat_cancel_upload') {
+    if (!binding.backgroundUploads) throw new Error('Background uploads need an enrolled AC Chat mailbox on an updated helper.');
+    return daemon(name === 'ac_chat_upload_status' ? 'upload-status' : 'cancel-upload', args, binding.token);
+  }
   if (name === 'ac_chat_message_status') return waitForMessageStatus(args, binding);
   if (name === 'ac_chat_file_status') {
     return daemon('file-status', { ...args, fromPart: args.fromPart ?? 0, partCount: args.partCount ?? 1 }, binding.token);

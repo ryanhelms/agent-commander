@@ -64,6 +64,8 @@ type chatInput struct {
 	ReplyTo               string                 `json:"replyTo,omitempty"`
 	ReplyID               string                 `json:"replyId,omitempty"`
 	Topic                 string                 `json:"topic,omitempty"`
+	UploadPath            string                 `json:"uploadPath,omitempty"`
+	UploadName            string                 `json:"uploadName,omitempty"`
 }
 
 var errChatBinding = errors.New("bind this AC Chat session first")
@@ -170,7 +172,7 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true, "questionFileFallback": true, "filePartBatches": true}, nil
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true, "questionFileFallback": true, "filePartBatches": true, "backgroundUploads": in.KeepPaired}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
@@ -562,6 +564,10 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		return a.sendChatFilePart(ctx, s, binding, in, nil)
 	case "file-parts":
 		return a.sendChatFileWindow(ctx, s, binding, in)
+	case "queue-file":
+		return a.queueChatUpload(ctx, s, binding, in)
+	case "upload-status", "cancel-upload":
+		return a.inspectChatUpload(ctx, s, binding, in.ID, operation == "cancel-upload")
 	case "message-status":
 		return a.chatMessageStatus(ctx, s, binding, in.MessageID)
 	case "file-status":
