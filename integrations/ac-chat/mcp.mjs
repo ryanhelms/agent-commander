@@ -87,6 +87,72 @@ function write(message) {
   if (!controller.signal.aborted) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 }
 
+// The helper's text for a send it could not route. Older helpers return only this, with no code.
+const unroutedText = 'peer has not bound AC Chat and granted this handle access';
+
+// Explains a structured grant failure from the helper ({code, action, peer, expiresAt, maxUses, used, available}).
+// peer is the grantor who owns the route. available lists actions usable right now. expiresAt is the helper's
+// UTC clock and is only reported, never compared locally. Unknown codes are treated like a missing code.
+function explainGrant(reply) {
+  const peer = reply.peer || 'The peer';
+  const action = reply.action || 'this action';
+  const reasons = {
+    'peer-not-bound': `${peer} has not bound AC Chat for you, or you are no longer friends, or their chat inbox ended.`,
+    'peer-not-offering': `${peer}'s AC Chat does not offer ${action}; their build may be older.`,
+    'action-not-granted': `${peer} offers ${action} but has not granted it to you (never granted or revoked).`,
+    'grant-expired': `${peer}'s ${action} grant to you expired${reply.expiresAt ? ' at ' + reply.expiresAt : ''}.`,
+    'grant-exhausted': `${peer}'s ${action} grant to you is used up` +
+      (Number.isInteger(reply.used) && Number.isInteger(reply.maxUses) ? ` (${reply.used} of ${reply.maxUses}).` : '.'),
+  };
+  const reason = Object.hasOwn(reasons, reply.code) ? reasons[reply.code] : undefined;
+  if (!reason) return undefined;
+  const available = Array.isArray(reply.available) ? reply.available : [];
+  let text = reason + (available.length ? ` Still available: ${available.join(', ')}.` : ' No AC Chat action is available to you.');
+  // A spent or lapsed text grant is a limit the grantor chose, so the bridge does not route around it.
+  if (limitCodes.has(reply.code) && reply.action === 'chat.message' && available.includes('chat.file')) {
+    text += ' The bridge did not resend it as a file; use ac_chat_send_file only if sending a file is appropriate.';
+  }
+  return text;
+}
+
+// Codes that mean chat.message was never routable to this peer, as opposed to a grantor's limit running out.
+const fallbackCodes = new Set(['action-not-granted', 'peer-not-offering']);
+const limitCodes = new Set(['grant-expired', 'grant-exhausted']);
+
+function chatError(reply) {
+  const explained = explainGrant(reply);
+  let text = explained ?? reply.error ?? 'AC rejected the chat operation.';
+  if (!explained && reply.error === unroutedText) {
+    text += '. If files still reach the peer, the text grant may be expired or used up; ac_chat_send_file still works then.';
+  }
+  const error = new Error(text);
+  if (explained) error.grant = reply;
+  return error;
+}
+
+// A text send refused because chat.message was never routable falls back to the file path when chat.file
+// is available now. Expired or used-up grants are explained instead (see limitCodes). Only deliveryOnly
+// sends and correlated replies fall back: a plain note may be a question for a managed receiver, and
+// managed receivers do not answer attachments.
+async function withFileFallback(send, fallback, allowed) {
+  const current = binding;
+  try {
+    return await send();
+  } catch (error) {
+    const grant = error.grant;
+    if (current !== binding || !grant || !fallbackCodes.has(grant.code) || grant.action !== 'chat.message' ||
+        !grant.available?.includes('chat.file')) throw error;
+    if (!allowed) {
+      error.message += ' Not resent as a file: without deliveryOnly this note may expect a managed answer, ' +
+        'and attachments are not answered. Resend with deliveryOnly or use ac_chat_send_file.';
+      throw error;
+    }
+    const result = await fallback();
+    delete result.largeText;
+    return { ...result, fallback: 'chat.file', reason: grant.code, explanation: error.message };
+  }
+}
+
 function daemon(verb, body, token) {
   return new Promise((resolve, reject) => {
     const headers = { 'Content-Type': 'application/json' };
@@ -109,7 +175,7 @@ function daemon(verb, body, token) {
       res.on('end', () => {
         try {
           const reply = JSON.parse(Buffer.concat(chunks));
-          if (!reply.ok) throw new Error(reply.error || 'AC rejected the chat operation.');
+          if (!reply.ok) throw chatError(reply);
           resolve(reply.data);
         } catch (error) {
           reject(error);
@@ -350,10 +416,14 @@ async function call(name, input) {
   }
   if (name === 'ac_chat_send') {
     if (encodedLength(args.text) > inlineLimit) return sendLargeText(args.to, args.text, args.id);
-    return daemon('send', { ...args, id: args.id ?? randomUUID() }, binding.token);
+    const id = args.id ?? randomUUID();
+    return withFileFallback(() => daemon('send', { ...args, id }, binding.token),
+      () => sendLargeText(args.to, args.text, 'text-' + createHash('sha256').update(id).digest('hex')),
+      args.deliveryOnly === true);
   }
   if (encodedLength(args.text) > inlineLimit) return sendLargeText(binding.peer, args.text, undefined, args.messageId);
-  return daemon('reply', args, binding.token);
+  return withFileFallback(() => daemon('reply', args, binding.token),
+    () => sendLargeText(binding.peer, args.text, undefined, args.messageId), true);
 }
 
 async function handle(line) {
