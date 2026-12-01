@@ -22,7 +22,7 @@ Before designing, implementing, or verifying an Agent Commander workflow, read t
 
 Before any design, interface, or native UI verification task, read and follow the [shared design rules](.codex/rules/DESIGN.md). This covers new views, restyles, components, tokens, motion, mockups, and UI defect fixes.
 
-Before every code change, read and follow the [shared design pattern rules](.codex/rules/DESIGN-PATTERNS.md).
+Before every code change, read and follow the [shared design pattern rules](.codex/rules/DESIGN-PATTERNS.md). For app changes, also read the applicable [app pattern decisions](design/decisions/app.md).
 
 Before adding, moving, renaming, or deleting a project rule, follow the [shared rule authoring requirements](.codex/rules/SHARED-RULES.md).
 

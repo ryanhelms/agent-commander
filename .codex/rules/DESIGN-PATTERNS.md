@@ -2,10 +2,10 @@
 
 Check applicable design patterns before every code change, including new features, bug fixes, refactors, and changes to tests or build code. Apply this across the native cockpit, CLI, services, providers, integrations, and multiplayer. Give delegated implementers the same check before they start.
 
-1. Identify the behavior or invariant the change affects. Read the relevant part of the [project decision record](../../design/PATTERN-DECISIONS.md) and inspect the existing implementation and tests.
+1. Identify the behavior or invariant the change affects. Read the relevant part of the [project decision record](../../design/PATTERN-DECISIONS.md), including its [app chapter](../../design/decisions/app.md) for app changes, and inspect the existing implementation and tests.
 2. Check the relevant [catalog entries](../../.context/design-patterns/index.md). Use the Gang of Four catalog for recurring responsibilities and collaboration between components. Use Enterprise Integration Patterns for message exchanges with routing, delivery, ordering, or recovery requirements. Read the applicable “Commonly Used With” links when patterns interact. For relay work, start with the catalog’s relay questions and the applicable [relay architecture](../../design/MULTIPLAYER-RELAY.md).
 3. Reuse the existing decision when it fits. Compare any proposed change with a direct function, query, or state transition. Choose the simplest approach that preserves the required behavior and failure guarantees.
-4. When a design decision changes, put a short note in the issue or PR describing the choice and the behavior or failure it addresses. Update the project decision record in the same change. Record the affected flow and owner, the pattern or direct approach, its implementation status, and source and test evidence. Keep proposed or deferred work explicitly labeled. An unchanged design needs only the pre-change check.
+4. When a design decision changes, put a short note in the issue or PR describing the choice and the behavior or failure it addresses. Update the project decision record in the same change. Record app-specific decisions in the linked app chapter. Record the affected flow and owner, the pattern or direct approach, its implementation status, and source and test evidence. Keep proposed or deferred work explicitly labeled. An unchanged design needs only the pre-change check.
 
 The project decision record tracks Commander’s implementations. The catalog below lists available choices and links to their applicability, examples, and trade-offs.
 

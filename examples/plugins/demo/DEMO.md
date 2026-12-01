@@ -40,7 +40,7 @@ The [implementation plan](../../../design/PLUGIN-PLATFORM-IMPLEMENTATION.md#deci
 
 ## Phase 5 remaining work
 
-The [kernel check allow-list](../../../internal/kernelcheck/allowlist.txt) has **407 entries**. Item 5.17 remains open. Agents and Projects, Needs you, Network and the tray, and Plugins, Settings and Appearance still meet the cockpit code that phase 5 needs to move (5.2, 5.4, 5.6, 5.13). Service state and composition references also remain. The MQTT entries are an exception pending 3.13–3.15. See the [phase 5 breakdown](../../../design/PLUGIN-PLATFORM-IMPLEMENTATION.md#phase-5-stopped-at-the-cockpit-screen-re-planning-needed-plan-only).
+At the time of this demo, the kernel check allow-list had **407 entries**. See the current [app allow-list](../../../internal/kernelcheck/allowlist.app.txt) and [service allow-list](../../../internal/kernelcheck/allowlist.service.txt). Item 5.17 remains open. Agents and Projects, Needs you, Network and the tray, and Plugins, Settings and Appearance still meet the cockpit code that phase 5 needs to move (5.2, 5.4, 5.6, 5.13). Service state and composition references also remain. The MQTT entries are an exception pending 3.13–3.15. See the [phase 5 breakdown](../../../design/PLUGIN-PLATFORM-IMPLEMENTATION.md#phase-5-stopped-at-the-cockpit-screen-re-planning-needed-plan-only).
 
 ## Verification and open checks
 
