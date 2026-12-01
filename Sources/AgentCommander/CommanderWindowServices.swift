@@ -26,7 +26,8 @@ final class CommanderWindowServices {
         hosts.serviceChanged = { [weak service] in service?.serviceSwitched() }
         hosts.serviceInterrupted = { [weak service] in service?.serviceInterrupted(host: $0) }
         hosts.serviceResumed = { [weak service] in service?.serviceResumed() }
-        service.didChange = { [weak agents, weak needsYou] change in
+        service.didChange = { [weak agents, weak needsYou, weak harnessStore] change in
+            if case .switched = change { harnessStore?.harnesses.serviceChanged() }
             agents?.serviceDidChange(change)
             needsYou?.serviceDidChange(change)
         }
