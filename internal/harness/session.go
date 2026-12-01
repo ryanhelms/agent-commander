@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -83,19 +82,6 @@ if [ "$matches" != yes ]; then
     exit 1
 fi
 ` + holdOpen
-
-func (p codexProfile) directoryID() string {
-	if p.info != nil {
-		if stat, ok := p.info.Sys().(*syscall.Stat_t); ok {
-			device := uint64(stat.Dev)
-			if runtime.GOOS == "darwin" {
-				device = uint64(uint32(stat.Dev))
-			}
-			return fmt.Sprintf("%d:%d", device, uint64(stat.Ino))
-		}
-	}
-	return ""
-}
 
 // Login starts the harness's own login command in a dedicated tmux session.
 func (m *Monitor) Login(ctx context.Context, id string) (Attachment, error) {
@@ -189,7 +175,7 @@ func (s *sessions) start(ctx context.Context, tmux, name string, e Entry, purpos
 		dir = home
 	}
 	args := []string{"-L", s.label, "-f", "/dev/null", "new-session", "-d", "-s", name, "-x", "120", "-y", "32", "-c", dir}
-	for _, kv := range s.env.commandEnv(e, home) {
+	for _, kv := range s.env.commandEnv(e, home, s.env.claudeConfigDir(e)) {
 		args = append(args, "-e", kv)
 	}
 	args = append(args, command...)

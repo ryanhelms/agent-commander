@@ -491,3 +491,69 @@ printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@ex
 		t.Fatalf("credential removal produced %+v", auth)
 	}
 }
+
+func TestDarwinClaudeCredentialVnodeFollowsKeychainOnlySelectorReplacement(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	firstProfile, secondProfile := t.TempDir(), t.TempDir()
+	if err := os.Chmod(secondProfile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	selector := filepath.Join(t.TempDir(), "keychain-only")
+	if err := os.Symlink(firstProfile, selector); err != nil {
+		t.Fatal(err)
+	}
+	f.vars["CLAUDE_CONFIG_DIR"] = selector
+	const authStatus = "claude auth status --json"
+	f.outputs[authStatus] = `{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}`
+	m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "claude")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	m.newWatcher = func() (statusChangeWatcher, error) {
+		return vnodeOnlyWatcher{&darwinStatusWatcher{changes: make(chan struct{}, 1)}}, nil
+	}
+	_, updates := monitorSubscription(t, m)
+	receiveMonitorValue(t, m.CredentialChanges())
+	first := m.ClaudeCredential()
+	if first.Profile == "" || first.State != SignedOut {
+		t.Fatalf("initial Keychain-only observation = %+v", first)
+	}
+	f.advance(time.Minute)
+	calls := f.callCount()
+	if err := os.WriteFile(filepath.Join(firstProfile, "fixture.log"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	expectNoMonitorFrame(t, updates)
+	if got := f.callCount(); got != calls {
+		t.Fatalf("an unrelated profile write ran %d extra commands", got-calls)
+	}
+
+	f.mu.Lock()
+	f.outputs[authStatus] = `{"loggedIn":null}`
+	f.mu.Unlock()
+	if err := os.Symlink(secondProfile, selector+".pending"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(selector+".pending", selector); err != nil {
+		t.Fatal(err)
+	}
+	receiveMonitorValue(t, m.CredentialChanges())
+	want := ManagedClaudeProfileID(f.home, selector, f.env.Getenv)
+	if got := m.ClaudeCredential(); want == "" || want == first.Profile || got != (CredentialObservation{Profile: want}) {
+		t.Fatalf("new Keychain-only profile inherited an observation: %+v", got)
+	}
+
+	f.mu.Lock()
+	f.outputs[authStatus] = `{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}`
+	f.mu.Unlock()
+	f.advance(time.Minute)
+	if err := os.Chmod(secondProfile, 0755); err != nil {
+		t.Fatal(err)
+	}
+	receiveMonitorValue(t, m.CredentialChanges())
+	if got := m.ClaudeCredential(); got != (CredentialObservation{Profile: want, State: SignedOut}) {
+		t.Fatalf("mode change did not refresh the same profile: %+v", got)
+	}
+}

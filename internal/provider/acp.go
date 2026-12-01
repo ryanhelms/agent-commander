@@ -99,6 +99,8 @@ func runACP(ctx context.Context, j job, a *api, s *screen) error {
 	source.portable = j.BuiltinInstance != ""
 	config.OnACPUpdate = source.capture
 	profileID := j.managedCredentialProfile()
+	claudeCredential := j.claudeCredentialBinding(config)
+	claudeProfileID := claudeCredential.attestProfile(ctx)
 	rt, err := openSessionRuntime(j, config)
 	if err != nil {
 		return err
@@ -164,6 +166,8 @@ func runACP(ctx context.Context, j job, a *api, s *screen) error {
 	// service's credential monitor. Refuse a profile replaced during open.
 	if profileID != "" && profileID == j.managedCredentialProfile() {
 		j.recordWorkerCredentialProfile(ctx, profileID)
+	} else if claudeProfileID != "" && claudeCredential.confirmsStoredSignIn(ctx, claudeProfileID) {
+		j.recordWorkerCredentialProfile(ctx, claudeProfileID)
 	}
 	if j.Worker.Reattach == nil {
 		binding := struct {

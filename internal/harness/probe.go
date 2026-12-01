@@ -256,10 +256,10 @@ func (e Env) claudeConfigDir(entry Entry) string {
 
 // CommandEnv is the environment a probe, login or install runs with.
 func (e Env) CommandEnv(entry Entry) []string {
-	return e.commandEnv(entry, e.profileHome(entry))
+	return e.commandEnv(entry, e.profileHome(entry), e.claudeConfigDir(entry))
 }
 
-func (e Env) commandEnv(entry Entry, profile string) []string {
+func (e Env) commandEnv(entry Entry, profile, claudeConfig string) []string {
 	env := []string{"PATH=" + e.pathValue(), "HOME=" + e.Home, "TERM=xterm-256color", "NO_COLOR=1"}
 	for _, key := range []string{"USER", "LOGNAME", "SHELL", "LANG", "TMPDIR", "SSH_AUTH_SOCK"} {
 		if v := e.Getenv(key); v != "" {
@@ -274,8 +274,8 @@ func (e Env) commandEnv(entry Entry, profile string) []string {
 	if profile != "" {
 		env = append(env, entry.Profile.HomeEnv+"="+profile)
 	}
-	if config := e.claudeConfigDir(entry); config != "" {
-		env = append(env, "CLAUDE_CONFIG_DIR="+config)
+	if claudeConfig != "" {
+		env = append(env, "CLAUDE_CONFIG_DIR="+claudeConfig)
 	}
 	return env
 }
@@ -374,6 +374,9 @@ func (e Env) appendExecutableWatchPaths(files []string, entry Entry, searchDirs 
 func (e Env) managedCredentialPaths(entry Entry) (files, directories []string) {
 	switch entry.ID {
 	case "claude":
+		// Watch the root's lexical parent as well as its resolved inode. A
+		// Keychain-only selector can be rebound while the old root survives.
+		directories = appendAbsoluteWatchPath(directories, claudeConfigPath(e.Home, e.claudeConfigDir(entry)))
 		for _, path := range e.declaredWatchPaths(entry) {
 			files = appendAbsoluteWatchPath(files, path)
 		}
@@ -439,10 +442,10 @@ var versionPattern = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?(?:[-+.][0-9A-Za-z.-]
 
 // Check probes one harness. It runs at most its version and status commands.
 func Check(ctx context.Context, env Env, entry Entry, settings Settings) Status {
-	return check(ctx, env, entry, settings, observeCodexProfile(env, entry))
+	return check(ctx, env, entry, settings, observeCodexProfile(env, entry), nil)
 }
 
-func check(ctx context.Context, env Env, entry Entry, settings Settings, profile codexProfile) Status {
+func check(ctx context.Context, env Env, entry Entry, settings Settings, profile codexProfile, claude *claudeCredentialProbe) Status {
 	s := Status{ID: entry.ID, Name: entry.Name, Vendor: entry.Vendor, Kind: entry.Kind, Group: entry.Group,
 		Website: entry.Website, Managed: entry.Managed, Verified: entry.Verified, Models: entry.Models,
 		Settings: settings, CheckedAt: env.Now().UTC()}
@@ -460,7 +463,7 @@ func check(ctx context.Context, env Env, entry Entry, settings Settings, profile
 			s.Version = versionPattern.FindString(firstLine(out))
 		}
 	}
-	s.Auth = authState(ctx, env, entry, s, profile)
+	s.Auth = authState(ctx, env, entry, s, profile, claude)
 	return s
 }
 
@@ -485,7 +488,7 @@ func (e Env) run(ctx context.Context, entry Entry, argv []string) ([]byte, int, 
 	if profile != "" {
 		dir = profile
 	}
-	return e.runIn(ctx, dir, e.commandEnv(entry, profile), argv)
+	return e.runIn(ctx, dir, e.commandEnv(entry, profile, e.claudeConfigDir(entry)), argv)
 }
 
 func (e Env) runIn(ctx context.Context, dir string, env, argv []string) ([]byte, int, error) {
@@ -555,7 +558,7 @@ func acpState(env Env, entry Entry) ACP {
 	return a
 }
 
-func authState(ctx context.Context, env Env, entry Entry, s Status, profile codexProfile) Auth {
+func authState(ctx context.Context, env Env, entry Entry, s Status, profile codexProfile, claude *claudeCredentialProbe) Auth {
 	if entry.Kind == "runner" {
 		if !s.Installed {
 			return Auth{State: NotInstalled, Source: "none"}
@@ -570,7 +573,7 @@ func authState(ctx context.Context, env Env, entry Entry, s Status, profile code
 		return Auth{State: Unknown, Source: "none", Detail: "Commander needs a dedicated, private profile. Set " + entry.Profile.Env + " to it."}
 	}
 	if entry.Status != nil && s.Executable != "" {
-		return probeAuth(ctx, env, entry, s.Executable, profile)
+		return probeAuth(ctx, env, entry, s.Executable, profile, claude)
 	}
 	for _, path := range entry.Credentials {
 		if info, err := os.Stat(env.expand(path)); err == nil && info.Size() > 0 {
@@ -588,22 +591,34 @@ func authState(ctx context.Context, env Env, entry Entry, s Status, profile code
 	return Auth{State: Unknown, Source: "none", Detail: "This harness does not report its sign-in."}
 }
 
-func probeAuth(ctx context.Context, env Env, entry Entry, executable string, profile codexProfile) Auth {
+func probeAuth(ctx context.Context, env Env, entry Entry, executable string, profile codexProfile, claude *claudeCredentialProbe) Auth {
 	p := entry.Status
 	argv := append([]string{executable}, p.Args...)
 	var out []byte
 	var code int
 	var err error
-	if profile.info != nil {
+	boundClaude := claude != nil && claude.profile.id != ""
+	switch {
+	case profile.info != nil:
 		if !profile.matches(observeCodexProfile(env, entry)) {
 			return codexProfileChangedAuth()
 		}
-		out, code, err = env.runIn(ctx, profile.path, env.commandEnv(entry, profile.path), argv)
-	} else {
+		out, code, err = env.runIn(ctx, profile.path, env.commandEnv(entry, profile.path, ""), argv)
+	case boundClaude:
+		if claude.profile != observeClaudeProfile(env, entry) {
+			claude.changed = true
+			return claudeProfileChangedAuth()
+		}
+		out, code, err = env.runIn(ctx, env.Home, env.commandEnv(entry, "", claude.profile.configured), argv)
+	default:
 		out, code, err = env.run(ctx, entry, argv)
 	}
 	if !profile.matches(observeCodexProfile(env, entry)) {
 		return codexProfileChangedAuth()
+	}
+	if boundClaude && claude.profile != observeClaudeProfile(env, entry) {
+		claude.changed = true
+		return claudeProfileChangedAuth()
 	}
 	if err != nil {
 		return Auth{State: Unknown, Source: "status_command", Detail: "The status command failed: " + err.Error()}
@@ -651,6 +666,9 @@ func probeAuth(ctx context.Context, env Env, entry Entry, executable string, pro
 					a.State = Expired
 				}
 			}
+		}
+		if boundClaude {
+			claude.record(fields, a)
 		}
 	}
 	return a

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"agentcommander/internal/harness"
@@ -135,7 +136,7 @@ func TestWorkerCredentialWarningsArePrivateWorkspaceOverlays(t *testing.T) {
 		}
 		return observation.Profile, nil
 	})
-	observe := func() harness.CredentialObservation { return observation }
+	observe := func() workerCredentialObservations { return workerCredentialObservations{Codex: observation} }
 	s.refreshCredentialWarnings(observe, resolve, s.credentialWorkers())
 	if _, changed, err := sub.nextFrame(); err != nil || changed {
 		t.Fatalf("inconclusive status changed the workspace: %v", err)
@@ -213,8 +214,50 @@ func TestWorkerCredentialWarningDiscardsADisplacedWorker(t *testing.T) {
 		w.NativeSession = &NativeSession{HarnessInstance: w.NativeSession.HarnessInstance, SessionID: "replacement-session"}
 		return observation.Profile, nil
 	})
-	s.refreshCredentialWarnings(func() harness.CredentialObservation { return observation }, lookup, s.credentialWorkers())
+	s.refreshCredentialWarnings(func() workerCredentialObservations {
+		return workerCredentialObservations{Codex: observation}
+	}, lookup, s.credentialWorkers())
 	if len(s.agentsState().credentialWarnings) != 0 || s.projectCredentialWarning(w).Error != "" {
 		t.Fatal("expired observation attached to a different session after lookup")
+	}
+}
+
+func TestWorkerCredentialWarningsKeepClaudeAndCodexSeparate(t *testing.T) {
+	claude := fixtureCredentialWorker("claude")
+	claude.Client, claude.NativeSession.HarnessInstance = "Claude Code", LocalClaudeHarness
+	codex := fixtureCredentialWorker("codex")
+	remote := fixtureCredentialWorker("remote")
+	remote.Client, remote.Host, remote.NativeSession.HarnessInstance = "claude", "remote-host", "ssh-remote-host-claude"
+	legacy := fixtureCredentialWorker("legacy")
+	legacy.Client, legacy.NativeSession.HarnessInstance = "claude", LegacyClaudeHarness
+	s := newSectionTestService(nil, &Run{ID: claude.RunID, Status: "running", Workers: []*Worker{claude, codex, remote, legacy}})
+	const profile = "fixture-overlapping-profile"
+	observations := workerCredentialObservations{
+		Claude: harness.CredentialObservation{Profile: profile, State: harness.Expired},
+		Codex:  harness.CredentialObservation{Profile: profile, State: harness.SignedIn},
+	}
+	observe := func() workerCredentialObservations { return observations }
+	lookup := fixtureCredentialResolver(func(_ context.Context, id string) (string, error) {
+		if id == remote.ID || id == legacy.ID {
+			t.Errorf("terminal lookup for ineligible Claude worker %s", id)
+		}
+		return profile, nil
+	})
+	refresh := func() { s.refreshCredentialWarnings(observe, lookup, s.credentialWorkers()) }
+	refresh()
+	if got := s.projectCredentialWarning(claude).Error; !strings.Contains(got, "Claude Code profile expired") {
+		t.Fatalf("Claude warning = %q", got)
+	}
+	if got := s.projectCredentialWarning(codex).Error; got != "" {
+		t.Fatalf("Codex received the Claude warning: %q", got)
+	}
+	observations.Codex.State = harness.SignedOut
+	observations.Claude.State = harness.SignedIn
+	refresh()
+	if got := s.projectCredentialWarning(claude).Error; got != "" {
+		t.Fatalf("Claude warning survived recovery: %q", got)
+	}
+	if got := s.projectCredentialWarning(codex).Error; !strings.Contains(got, "Codex profile is signed out") {
+		t.Fatalf("Codex warning = %q", got)
 	}
 }

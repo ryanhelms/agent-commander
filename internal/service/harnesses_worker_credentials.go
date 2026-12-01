@@ -16,18 +16,30 @@ type workerCredentialResolver interface {
 
 type credentialWorker struct {
 	RunID, Binding string
+	Harness        string
 	Session        NativeSession
 	Generation     int
 }
 
 func credentialCandidate(w *Worker) (credentialWorker, bool) {
-	if w == nil || !strings.EqualFold(strings.TrimSpace(w.Client), "codex") || w.NativeSession == nil || w.ProviderBinding == "" ||
+	if w == nil || w.Host != "" && w.Host != "localhost" || w.NativeSession == nil || w.ProviderBinding == "" ||
 		w.ProviderAvailability == providerChecking || w.ProviderAvailability == providerReattaching || w.ProviderAvailability == providerExited {
+		return credentialWorker{}, false
+	}
+	harnessID := strings.ToLower(strings.TrimSpace(w.Client))
+	switch harnessID {
+	case "codex":
+	case "", "claude", "claude code":
+		if w.NativeSession.HarnessInstance != LocalClaudeHarness {
+			return credentialWorker{}, false
+		}
+		harnessID = "claude"
+	default:
 		return credentialWorker{}, false
 	}
 	switch w.State {
 	case "working", "waiting", "idle", "completed":
-		key := credentialWorker{RunID: w.RunID, Binding: w.ProviderBinding, Session: *w.NativeSession}
+		key := credentialWorker{RunID: w.RunID, Binding: w.ProviderBinding, Harness: harnessID, Session: *w.NativeSession}
 		if w.Control != nil {
 			key.Generation = w.Control.Generation
 		}
@@ -40,6 +52,26 @@ func credentialCandidate(w *Worker) (credentialWorker, bool) {
 type credentialWarning struct {
 	worker credentialWorker
 	text   string
+}
+
+type workerCredentialObservations struct {
+	Codex, Claude harness.CredentialObservation
+}
+
+func (o workerCredentialObservations) warning(harnessID string) (string, string) {
+	status, name := o.Codex, "Codex"
+	if harnessID == "claude" {
+		status, name = o.Claude, "Claude Code"
+	}
+	if status.Profile != "" {
+		switch status.State {
+		case harness.SignedOut:
+			return status.Profile, "This worker’s " + name + " profile is signed out. Sign in again from Harnesses."
+		case harness.Expired:
+			return status.Profile, "Sign-in for this worker’s " + name + " profile expired. Sign in again from Harnesses."
+		}
+	}
+	return "", ""
 }
 
 func (s *service) observeWorkerCredentials(routes *harnessRoutes, launcher Launcher) {
@@ -87,7 +119,10 @@ func (s *service) followWorkerCredentials(routes *harnessRoutes, resolver worker
 			monitor.Start()
 		}
 		recheckLivePanes = nil
-		if monitor != nil && s.refreshCredentialWarnings(monitor.CodexCredential, resolver, candidates) {
+		if monitor != nil && s.refreshCredentialWarnings(func() workerCredentialObservations {
+			codex, claude := monitor.WorkerCredentials()
+			return workerCredentialObservations{Codex: codex, Claude: claude}
+		}, resolver, candidates) {
 			// A runner killed externally might not report its exit. Recheck
 			// live panes while a warning is displayed, without probing auth.
 			recheckLivePanes = time.After(2 * time.Second)
@@ -112,26 +147,21 @@ func (s *service) credentialWorkers() map[string]credentialWorker {
 	return workers
 }
 
-func (s *service) refreshCredentialWarnings(observe func() harness.CredentialObservation, resolver workerCredentialResolver, candidates map[string]credentialWorker) bool {
-	observation := observe()
+func (s *service) refreshCredentialWarnings(observe func() workerCredentialObservations, resolver workerCredentialResolver, candidates map[string]credentialWorker) bool {
+	observations := observe()
 	next := map[string]credentialWarning{}
-	var text string
-	switch observation.State {
-	case harness.SignedOut:
-		text = "This worker’s Codex profile is signed out. Sign in again from Harnesses."
-	case harness.Expired:
-		text = "Sign-in for this worker’s Codex profile expired. Sign in again from Harnesses."
-	}
-	if text != "" && observation.Profile != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		for id, worker := range candidates {
-			if profile, err := resolver.ResolveWorkerCredentialProfile(ctx, id); err == nil && profile == observation.Profile {
-				next[id] = credentialWarning{worker: worker, text: text}
-			}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for id, worker := range candidates {
+		profile, text := observations.warning(worker.Harness)
+		if profile == "" {
+			continue
+		}
+		if liveProfile, err := resolver.ResolveWorkerCredentialProfile(ctx, id); err == nil && liveProfile == profile {
+			next[id] = credentialWarning{worker: worker, text: text}
 		}
 	}
-	if observe() != observation {
+	if observe() != observations {
 		return false // The newer observation has its own wake.
 	}
 	s.mu.Lock()

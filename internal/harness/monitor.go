@@ -43,6 +43,7 @@ type Monitor struct {
 	// A fresh Codex probe supersedes any previous optional account lookup.
 	cancelCodexAccount context.CancelFunc
 	codexObservation   CredentialObservation
+	claudeObservation  CredentialObservation
 	runCheck           func(id string) error
 	keychain           map[string]keychainPrint
 	subs               map[chan []Status]struct{}
@@ -298,11 +299,12 @@ func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
 	settings := m.settingsFor(e.ID)
 	m.mu.Unlock()
 	profile := observeCodexProfile(m.env, e)
+	claude := claudeCredentialProbe{profile: observeClaudeProfile(m.env, e)}
 	var next Status
 	if e.Contribution != nil {
 		next = checkContributed(m.env, e, settings)
 	} else {
-		next = check(m.ctx, m.env, e, settings, profile)
+		next = check(m.ctx, m.env, e, settings, profile, &claude)
 	}
 	if e.Managed && m.runCheck != nil {
 		if err := m.runCheck(e.ID); err != nil {
@@ -312,9 +314,21 @@ func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
 	if !profile.matches(observeCodexProfile(m.env, e)) || next.Auth == codexProfileChangedAuth() {
 		next.Auth = codexProfileChangedAuth()
 		profile = codexProfile{}
-		m.markCodexProfileChanged()
+		m.markCredentialProfileChanged("codex")
 	}
-	m.publishEntry(next, &e, &profile)
+	if claude.changed || claude.profile != observeClaudeProfile(m.env, e) {
+		next.Auth = claudeProfileChangedAuth()
+		claude = claudeCredentialProbe{}
+		m.markCredentialProfileChanged("claude")
+	}
+	observation := CredentialObservation{Profile: profile.identity(), State: next.Auth.State}
+	if e.ID == "claude" {
+		observation = CredentialObservation{}
+		if claude.profile.id != "" && !claude.alternate {
+			observation = CredentialObservation{Profile: claude.profile.id, State: claude.state}
+		}
+	}
+	m.publishEntry(next, &e, &observation)
 	return next, profile
 }
 
@@ -322,7 +336,7 @@ func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
 // supersedes its result.
 func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status, profile codexProfile) {
 	if !profile.matches(observeCodexProfile(m.env, e)) {
-		m.markCodexProfileChanged()
+		m.markCredentialProfileChanged("codex")
 		return
 	}
 	account, plan := queryCodexAccount(ctx, m.env, next.Executable, profile.path)
@@ -330,7 +344,7 @@ func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status, p
 		return
 	}
 	if !profile.matches(observeCodexProfile(m.env, e)) {
-		m.markCodexProfileChanged()
+		m.markCredentialProfileChanged("codex")
 		return
 	}
 	if account == "" && plan == "" {
@@ -345,14 +359,14 @@ func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status, p
 	}
 }
 
-func (m *Monitor) markCodexProfileChanged() {
+func (m *Monitor) markCredentialProfileChanged(id string) {
 	m.mu.Lock()
-	m.pending["codex"] = true
+	m.pending[id] = true
 	m.mu.Unlock()
 	wakeMonitor(m.statusChanged)
 }
 
-func (m *Monitor) publishEntry(next Status, expected *Entry, profile *codexProfile) {
+func (m *Monitor) publishEntry(next Status, expected *Entry, observation *CredentialObservation) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// A probe of an entry withdrawn while it ran publishes nothing.
@@ -363,8 +377,13 @@ func (m *Monitor) publishEntry(next Status, expected *Entry, profile *codexProfi
 	if prev, had := m.statuses[next.ID]; had && next.CheckedAt.Before(prev.CheckedAt) {
 		return
 	}
-	if profile != nil && entry.ID == "codex" && entry.Managed {
-		m.recordCredentialObservation(profile.identity(), next.Auth.State)
+	if observation != nil && entry.Managed {
+		switch entry.ID {
+		case "codex":
+			m.recordCredentialObservation(&m.codexObservation, *observation)
+		case "claude":
+			m.recordCredentialObservation(&m.claudeObservation, *observation)
+		}
 	}
 	m.publishLocked(next)
 }
@@ -971,6 +990,10 @@ func (m *Monitor) fingerprint(e Entry) statusFingerprint {
 		}
 	}
 	if e.KeychainService != "" {
+		if profile := observeClaudeProfile(m.env, e); profile.id != "" {
+			// Directory writes such as Claude's logs do not change identity or mode.
+			fmt.Fprintf(&b, "claude-profile=%s:%d;", profile.id, profile.mode)
+		}
 		if config := m.env.claudeConfigDir(e); config != "" {
 			b.WriteString("claude-config=" + config + ";")
 		} else {
