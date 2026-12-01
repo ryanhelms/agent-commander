@@ -179,3 +179,92 @@ func TestChatInboxResumesAfterAnArchivedCursor(t *testing.T) {
 		t.Fatalf("foreign cursor should only show the retained live window with a gap: %+v, %v", page, err)
 	}
 }
+
+func TestChatInboxPagesCorrelatedRepliesAcrossEvictions(t *testing.T) {
+	cfg := Config{StateDir: t.TempDir()}
+	const resource, peer, parent = "chat-test", "paired-peer", "original-request"
+	path := chatPath(cfg, resource)
+	var want []string
+	appendNote := func(index int, owner, correlation string) {
+		t.Helper()
+		id := fmt.Sprintf("note-%03d", index)
+		note := coordinatorNote{ID: id, MessageID: id, Peer: owner, Resource: resource,
+			Text: id, ReplyTo: correlation}
+		if _, err := appendMailboxNote(t.Context(), path, note, false, nil, true); err != nil {
+			t.Fatal(err)
+		}
+		if owner == peer && correlation == parent {
+			want = append(want, id)
+		}
+	}
+	for i := range 112 {
+		switch {
+		case i%11 == 0:
+			appendNote(i, "former-peer", parent)
+		case i%2 == 0:
+			appendNote(i, peer, "other-request")
+		default:
+			appendNote(i, peer, parent)
+		}
+	}
+	live, err := readMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An interrupted eviction can leave the same item in both stores.
+	if err := archiveChatNote(path, live.Messages[1], true); err != nil {
+		t.Fatal(err)
+	}
+	first, err := ChatInbox(t.Context(), cfg, resource, peer, "", parent, 0)
+	if err != nil || first.Truncated || len(first.Messages) != chatHistoryPageLimit {
+		t.Fatalf("first correlation page = %+v, err = %v", first, err)
+	}
+	cursor := first.Messages[len(first.Messages)-1].ID
+	appendNote(112, peer, parent)
+	for i := 113; i < 150; i++ {
+		appendNote(i, peer, "other-request")
+	}
+	appendNote(150, peer, parent)
+
+	through := chatHistoryKey(live.Messages[len(live.Messages)-1])
+	live.Messages = slices.DeleteFunc(live.Messages, func(note coordinatorNote) bool { return note.Peer != peer })
+	stale, err := resumeChatInbox(t.Context(), path, peer, cursor, through, parent, live)
+	if err != nil || len(stale.Messages) == 0 {
+		t.Fatalf("could not resume the earlier snapshot: %+v, %v", stale, err)
+	}
+	for _, note := range stale.Messages {
+		if key := chatHistoryKey(note); key > through {
+			t.Fatalf("the earlier snapshot included a newly archived note: %+v", note)
+		}
+	}
+
+	var seen []string
+	for _, message := range first.Messages {
+		seen = append(seen, message.ID)
+	}
+	for len(seen) < len(want) {
+		page, err := ChatInbox(t.Context(), cfg, resource, peer, cursor, parent, 0)
+		if err != nil || page.Truncated || len(page.Messages) == 0 || len(page.Messages) > chatHistoryPageLimit {
+			t.Fatalf("correlation continuation = %+v, err = %v", page, err)
+		}
+		for _, message := range page.Messages {
+			seen = append(seen, message.ID)
+			cursor = message.ID
+			if message.ReplyTo != parent {
+				t.Fatalf("correlation page included another thread: %+v", message)
+			}
+		}
+	}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("correlated replay skipped, duplicated, or reordered a reply: got %v, want %v", seen, want)
+	}
+	end, err := ChatInbox(t.Context(), cfg, resource, peer, cursor, parent, 0)
+	if err != nil || end.Truncated || len(end.Messages) != 0 {
+		t.Fatalf("expected end of correlated history: %+v, %v", end, err)
+	}
+
+	foreign, err := ChatInbox(t.Context(), cfg, resource, peer, "note-000", parent, 0)
+	if err != nil || !foreign.Truncated || len(foreign.Messages) != 1 || foreign.Messages[0].ID != "note-150" {
+		t.Fatalf("foreign cursor should only show the scoped live window with a gap: %+v, %v", foreign, err)
+	}
+}

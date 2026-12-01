@@ -72,6 +72,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
   let pendingPing;
   let statusChecks = 0;
   const burst = Array.from({ length: 6 }, (_, i) => ({ id: 'burst-' + i, from: 'nicc', text: String(i).repeat(3950) }));
+  const thread = burst.map(note => ({ ...note, replyTo: 'thread-with-many-replies' }));
   const records = burst.toReversed().map((note, i) => ({ ...note, id: 'archive-' + i, messageId: 'sent-' + i }));
 
   const server = createServer(async (req, res) => {
@@ -139,6 +140,11 @@ test('existing chats bind locally, get a channel notification and correlate a re
         assert.deepEqual(input, { messageId: 'inbox-note', text: 'Can you explain?', expectReply: true, replyId: 'separate-question' });
         data = { messageId: 'question-in-thread' };
       }
+    } else if (req.headers.authorization === 'Bearer private-ryan' && input.replyTo === 'thread-with-many-replies') {
+      assert.equal(input.waitSeconds, 0);
+      const offset = input.after ? thread.findIndex(note => note.id === input.after) + 1 : 0;
+      assert.ok(!input.after || offset > 0);
+      data = { messages: thread.slice(offset), truncated: false };
     } else if (req.headers.authorization === 'Bearer private-ryan' && input.after?.startsWith('burst-')) {
       assert.equal(input.waitSeconds, 0);
       const offset = burst.findIndex(note => note.id === input.after) + 1;
@@ -260,6 +266,20 @@ test('existing chats bind locally, get a channel notification and correlate a re
   }
   assert.equal(caughtUp.length, burst.length);
   assert.deepEqual(caughtUp, burst);
+
+  const correlated = [];
+  let threadCursor;
+  for (let pageNumber = 0; pageNumber < thread.length; pageNumber++) {
+    const response = await sender.call('tools/call', {
+      name: 'ac_chat_wait', arguments: { replyTo: 'thread-with-many-replies', after: threadCursor, waitSeconds: 0 },
+    });
+    const page = JSON.parse(response.content[0].text);
+    correlated.push(...page.messages);
+    if (!page.nextAfter) break;
+    assert.equal(page.nextAfter, page.messages.at(-1).id);
+    threadCursor = page.nextAfter;
+  }
+  assert.deepEqual(correlated, thread);
 
   for (const [name, key] of [['ac_chat_history', 'id'], ['ac_chat_sent', 'messageId']]) {
     const collected = [];

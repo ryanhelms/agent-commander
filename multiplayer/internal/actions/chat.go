@@ -93,13 +93,20 @@ func chatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 	path := chatPath(cfg, resource)
 	deadline := time.NewTimer(time.Duration(waitSeconds) * time.Second)
 	defer deadline.Stop()
-	checkArchive := replyTo != "" && after == ""
+	scanAfter := after
+	var sawGap bool
 	for {
 		wake, release := coordinatorInboxWakes.subscribe(path)
 		box, err := readMailbox(path)
 		if err != nil {
 			release()
 			return result, err
+		}
+		// Keep the archive read within this live snapshot. Eviction can
+		// publish newer archive entries while this reader is paging.
+		var through string
+		if box.Truncated && len(box.Messages) > 0 {
+			through = chatHistoryKey(box.Messages[len(box.Messages)-1])
 		}
 		// Scope before interpreting the cursor. A replaced binding cannot read
 		// messages sent by the previous binding's peer.
@@ -112,35 +119,34 @@ func chatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 		box.Messages = notes
 		switch {
 		case !since.IsZero() && box.Truncated:
-			box, err = continueChatInbox(ctx, path, peer, since.UTC().Format(chatHistoryTimestamp), box)
-		case after != "" && replyTo == "" && box.Truncated:
-			box, err = resumeChatInbox(ctx, path, peer, after, box)
+			box, err = continueChatInbox(ctx, path, peer, since.UTC().Format(chatHistoryTimestamp), through, "", box)
+		case scanAfter != "" && box.Truncated:
+			box, err = resumeChatInbox(ctx, path, peer, scanAfter, through, replyTo, box)
+		case replyTo != "" && box.Truncated:
+			box, err = continueChatInbox(ctx, path, peer, "", through, replyTo, box)
+			if err == nil {
+				box.Truncated, err = chatHistoryIncomplete(path, true)
+			}
 		default:
-			box = box.after(after)
+			box = box.after(scanAfter)
 		}
 		if err != nil {
 			release()
 			return result, err
 		}
-		result = ChatResult{Messages: make([]ChatNote, 0, len(box.Messages)), Truncated: box.Truncated}
+		sawGap = sawGap || box.Truncated
+		result = ChatResult{Messages: make([]ChatNote, 0, len(box.Messages)), Truncated: sawGap}
 		for _, note := range box.Messages {
-			if replyTo != "" && note.ReplyTo != replyTo {
-				continue
-			}
-			message := chatNoteView(cfg, note, true)
-			result.Messages = append(result.Messages, message)
-		}
-		if checkArchive && box.Truncated && len(result.Messages) == 0 {
-			checkArchive = false
-			note, found, err := archivedChatReply(ctx, path, peer, replyTo)
-			if err != nil {
-				release()
-				return result, err
-			}
-			if found {
+			if replyTo == "" || note.ReplyTo == replyTo {
 				result.Messages = append(result.Messages, chatNoteView(cfg, note, true))
 			}
 		}
+		// Once caught up, an open correlated wait can continue from the
+		// last observed live item even when that item wasn't a match.
+		if replyTo != "" && len(result.Messages) == 0 && len(notes) > 0 {
+			scanAfter = notes[len(notes)-1].ID
+		}
+
 		if waitSeconds == 0 || len(result.Messages) > 0 {
 			release()
 			return result, ctx.Err()

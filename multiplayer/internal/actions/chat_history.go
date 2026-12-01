@@ -96,39 +96,9 @@ func findChatMailboxNote(path, peer, id string, live []coordinatorNote) (coordin
 	return note, nil
 }
 
-// Look up an explicit correlation in the existing archive, newest first.
-// Archive records are written before eviction and are immutable thereafter.
-func archivedChatReply(ctx context.Context, path, peer, replyTo string) (coordinatorNote, bool, error) {
-	entries, err := os.ReadDir(filepath.Join(chatPeerHistoryDir(path, peer), "index"))
-	if errors.Is(err, os.ErrNotExist) {
-		return coordinatorNote{}, false, nil
-	}
-	if err != nil {
-		return coordinatorNote{}, false, ErrUnavailable
-	}
-	const idOffset = len(chatHistoryTimestamp) + 1
-	for i := len(entries) - 1; i >= 0; i-- {
-		if err := ctx.Err(); err != nil {
-			return coordinatorNote{}, false, err
-		}
-		key, ok := strings.CutSuffix(entries[i].Name(), ".json")
-		if !ok || len(key) <= idOffset {
-			continue
-		}
-		note, found, err := archivedChatNote(path, peer, key[idOffset:])
-		if err != nil || !found || chatHistoryKey(note) != key {
-			return coordinatorNote{}, false, ErrUnavailable
-		}
-		if note.ReplyTo == replyTo {
-			return note, true, nil
-		}
-	}
-	return coordinatorNote{}, false, nil
-}
-
 // Resume a forward read from a retained cursor. The live snapshot wins over
 // any overlapping archive copies left by eviction or an interrupted commit.
-func resumeChatInbox(ctx context.Context, path, peer, after string, live coordinatorMailbox) (coordinatorMailbox, error) {
+func resumeChatInbox(ctx context.Context, path, peer, after, through, replyTo string, live coordinatorMailbox) (coordinatorMailbox, error) {
 	for i, note := range live.Messages {
 		if note.ID == after {
 			return coordinatorMailbox{Messages: live.Messages[i+1:]}, nil
@@ -141,10 +111,10 @@ func resumeChatInbox(ctx context.Context, path, peer, after string, live coordin
 	if !found {
 		return live.after(after), nil
 	}
-	return continueChatInbox(ctx, path, peer, chatHistoryKey(cursor), live)
+	return continueChatInbox(ctx, path, peer, chatHistoryKey(cursor), through, replyTo, live)
 }
 
-func continueChatInbox(ctx context.Context, path, peer, cutoff string, live coordinatorMailbox) (coordinatorMailbox, error) {
+func continueChatInbox(ctx context.Context, path, peer, cutoff, through, replyTo string, live coordinatorMailbox) (coordinatorMailbox, error) {
 	entries, err := os.ReadDir(filepath.Join(chatPeerHistoryDir(path, peer), "index"))
 	if errors.Is(err, os.ErrNotExist) {
 		return live, nil
@@ -163,6 +133,9 @@ func continueChatInbox(ctx context.Context, path, peer, cutoff string, live coor
 			return coordinatorMailbox{}, err
 		}
 		key, valid := strings.CutSuffix(entry.Name(), ".json")
+		if through != "" && key > through {
+			break
+		}
 		if !valid || key <= cutoff || len(key) <= idOffset || liveIDs[key[idOffset:]] {
 			continue
 		}
@@ -170,12 +143,21 @@ func continueChatInbox(ctx context.Context, path, peer, cutoff string, live coor
 		if err != nil || !found || chatHistoryKey(note) != key {
 			return coordinatorMailbox{}, ErrUnavailable
 		}
-		notes = append(notes, note)
-		if len(notes) == chatHistoryPageLimit {
-			break
+		if replyTo == "" || note.ReplyTo == replyTo {
+			notes = append(notes, note)
+			if len(notes) == chatHistoryPageLimit {
+				return coordinatorMailbox{Messages: notes}, nil
+			}
 		}
 	}
-	notes = append(notes, live.Messages[:min(len(live.Messages), chatHistoryPageLimit-len(notes))]...)
+	for _, note := range live.Messages {
+		if replyTo == "" || note.ReplyTo == replyTo {
+			notes = append(notes, note)
+			if len(notes) == chatHistoryPageLimit {
+				break
+			}
+		}
+	}
 	return coordinatorMailbox{Messages: notes}, nil
 }
 
@@ -195,6 +177,18 @@ func FindChatNote(ctx context.Context, cfg Config, resource, peer, id string) (C
 		return ChatNote{}, err
 	}
 	return chatNoteView(cfg, note, false), nil
+}
+
+func chatHistoryIncomplete(path string, fallback bool) (bool, error) {
+	raw, err := os.ReadFile(filepath.Join(chatHistoryDir(path), "incomplete.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return fallback, nil
+	}
+	var incomplete bool
+	if err != nil || strict(raw, &incomplete) != nil {
+		return false, ErrUnavailable
+	}
+	return incomplete, nil
 }
 
 func ChatHistory(ctx context.Context, cfg Config, resource, peer, before string, limit int) (ChatHistoryResult, error) {
@@ -223,14 +217,11 @@ func ChatHistory(ctx context.Context, cfg Config, resource, peer, before string,
 	if err != nil {
 		return result, err
 	}
-	result.Incomplete = live.Truncated
-	if raw, err := os.ReadFile(filepath.Join(chatHistoryDir(path), "incomplete.json")); err == nil {
-		if strict(raw, &result.Incomplete) != nil {
-			return result, ErrUnavailable
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return result, ErrUnavailable
+	result.Incomplete, err = chatHistoryIncomplete(path, live.Truncated)
+	if err != nil {
+		return result, err
 	}
+
 	var cutoff string
 	if before != "" {
 		note, err := findChatMailboxNote(path, peer, before, live.Messages)
