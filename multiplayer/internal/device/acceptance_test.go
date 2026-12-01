@@ -238,6 +238,30 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 				observed["state"], observed["failure"] = "failed", hostkit.ChatProviderThrottled
 			}
 		}
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "verified_message_opening") {
+			_, raw, found := strings.Cut(in.Text, "\n")
+			var body struct {
+				Question string `json:"question"`
+				Page     string `json:"document_page"`
+				Notes    string `json:"earlier_notes"`
+				Opening  string `json:"verified_message_opening"`
+			}
+			if !found || json.Unmarshal([]byte(raw), &body) != nil || body.Question != "" || !strings.HasPrefix(body.Opening, "plan=globe") {
+				http.Error(w, "malformed paged file reply fixture", http.StatusBadRequest)
+				return
+			}
+			switch {
+			case strings.HasPrefix(body.Page, "plan=globe") && body.Notes == "":
+				observed["state"], observed["reply"] = "completed", "verified plan=globe"
+			case strings.HasPrefix(body.Page, "count=1300") && body.Notes == "verified plan=globe":
+				observed["state"], observed["reply"] = "completed", "verified plan=globe; count=1300"
+			case strings.HasPrefix(body.Page, "format=repeat") && body.Notes == "verified plan=globe; count=1300":
+				observed["state"], observed["reply"] = "completed", strings.Repeat("🌐", 1300)
+			default:
+				http.Error(w, "page or retained facts changed", http.StatusBadRequest)
+				return
+			}
+		}
 		if in.ChatReply && in.Text == "Reply with the multibyte sample." {
 			observed["state"], observed["reply"] = "completed", strings.Repeat("🌐", 1300)
 		}

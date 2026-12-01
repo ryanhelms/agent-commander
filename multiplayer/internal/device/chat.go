@@ -475,6 +475,10 @@ func explicitChatReplyID(binding chatBinding, parent, replyID string) string {
 	return key(binding.resource + "\x00" + binding.peer + "\x00manual-reply\x00" + parent + "\x00" + replyID)
 }
 
+func implicitChatFileReplyID(resource, parent string) string {
+	return key(resource + "\x00reply-file\x00" + parent)
+}
+
 func (a *Agent) sendChatFilePart(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, destination *control.Resource) (map[string]any, error) {
 	if in.ReplyID != "" && (!idPattern.MatchString(in.ReplyID) || in.ReplyTo == "") {
 		return nil, actions.ErrInvalid
@@ -495,7 +499,7 @@ func (a *Agent) sendChatFilePart(ctx context.Context, s identity.Session, bindin
 		}
 		part.ReplyTo = parent.MessageID
 		in.inheritedTopic = parent.Topic
-		part.MessageID = key(binding.resource + "\x00reply-file\x00" + in.ReplyTo)
+		part.MessageID = implicitChatFileReplyID(binding.resource, in.ReplyTo)
 		if in.ReplyID != "" {
 			part.MessageID = explicitChatReplyID(binding, in.ReplyTo, in.ReplyID)
 		}
