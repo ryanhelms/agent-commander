@@ -22,6 +22,7 @@ const managedChatTurnLimit = 10
 const managedChatParallelTopics = 2
 const managedChatLookahead = 24
 const managedChatProviderBackoff = 3 * time.Minute
+const managedChatAllowanceReview = "Your question reached the AC Inbox. This pairing has used its automatic reply allowance. The recipient can reply manually."
 const managedChatAttachmentReview = "The attachment reached the AC Inbox. It exceeds the 64 KiB managed reply limit and needs a manual reply."
 
 type managedChatRetry struct {
@@ -325,13 +326,15 @@ func managedChatNoteContent(cfg actions.Config, receiver managedChat, note actio
 			// No model turn is needed to report the Inbox delivery. A
 			// full model-turn budget need not suppress this status.
 			status = managedChatAttachmentReview
-		case (receiver.TurnsSettled < managedChatTurnLimit || slices.Contains(receiver.Pending, note.ID) || receiver.retryFor(note.ID) != nil):
-			switch {
-			case note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping"):
-				text = note.Text
-			case attachmentQuestion:
+		case attachmentQuestion || (note.Attachment == nil && note.Text != "" && (receiver.AnswerMessages || note.Text == "ping")):
+			if receiver.TurnsSettled >= managedChatTurnLimit && !slices.Contains(receiver.Pending, note.ID) && receiver.retryFor(note.ID) == nil {
+				return "", managedChatAllowanceReview
+			}
+			if attachmentQuestion {
 				// Invalid UTF-8 and unreadable bodies stay in the Inbox.
 				text, _ = actions.ManagedChatAttachmentText(cfg, receiver.Resource, receiver.Peer, note)
+			} else {
+				text = note.Text
 			}
 		}
 	}
