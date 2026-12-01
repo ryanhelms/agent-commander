@@ -18,7 +18,6 @@ import (
 	"agentcommander/internal/plugins"
 	"agentcommander/internal/provider"
 	"agentcommander/internal/service"
-	"agentcommander/internal/toolregistry"
 )
 
 func main() {
@@ -218,13 +217,9 @@ func serve(ctx context.Context, p localapi.Paths) error {
 	if err != nil {
 		return err
 	}
-	// Companions are compiled in, so the launcher's registry holds only them.
-	// The service binds scoped tools, installed plugins and grants live.
-	companions := new(toolregistry.Registry)
-	for _, companion := range compiledCompanions() {
-		if err := companions.RegisterCompanion(companion); err != nil {
-			return err
-		}
+	companions, err := systemCompanions()
+	if err != nil {
+		return err
 	}
 	pluginHost := plugins.NewHost(p.State)
 	defer pluginHost.Close()
@@ -238,7 +233,7 @@ func serve(ctx context.Context, p localapi.Paths) error {
 	}
 	defer stopBroker()
 	handler, err := service.NewWithTools(p.State, adapter, service.ToolSource{
-		Compiled: compiledTools(p.State), Plugins: pluginHost,
+		Compiled: service.CompiledTools(p.State), Plugins: pluginHost,
 	})
 	var grantErr service.ToolGrantError
 	if errors.As(err, &grantErr) {
