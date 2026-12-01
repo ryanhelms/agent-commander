@@ -792,7 +792,7 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 		return nil, a.remote(ctx, s, "PUT", "/v1/profile", body, nil)
 	case "relay", "knowledge-share", "knowledge-install", "queue", "queue-add", "queue-merge", "queue-remove", "workspace-prs":
 		return a.teamVerb(ctx, s, verb, in)
-	case "groups", "group-create", "group-add", "group-remove", "group-delete", "workspaces", "workspace-create", "workspace-edit", "workspace-leave", "claim", "release", "knowledge", "admin-members", "admin-requests", "admin-request-decide":
+	case "groups", "group-create", "group-add", "group-remove", "group-delete", "workspaces", "workspace-create", "workspace-edit", "workspace-leave", "board", "claim", "release", "knowledge", "admin-members", "admin-requests", "admin-request-decide":
 		return a.namedTeamRelay(ctx, s, verb, in)
 	case "workspace-combined":
 		return a.combinedWorkspace(ctx, s, in)
