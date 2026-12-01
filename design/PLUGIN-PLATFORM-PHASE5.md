@@ -1,8 +1,8 @@
 # Plugin platform: phase 5 and the remaining work, in two lanes
 
-Status: proposed. Plan only; no product code. Written against `develop` at `30a8bd9`. Tracking: [#358](https://github.com/ryanhelms/agent-commander/issues/358). It replaces the "re-planning needed" steps in the [implementation plan](PLUGIN-PLATFORM-IMPLEMENTATION.md#phase-5-stopped-at-the-cockpit-screen-re-planning-needed-plan-only). The owner has authorized the redesign.
+Status: active. The original redesign was planned against `develop` at `30a8bd9`. Tracking: [#358](https://github.com/ryanhelms/agent-commander/issues/358). It replaces the "re-planning needed" steps in the [implementation plan](PLUGIN-PLATFORM-IMPLEMENTATION.md#phase-5-stopped-at-the-cockpit-screen-re-planning-needed-plan-only). The owner has authorized the redesign.
 
-**Two developers, A and B, each with their own coding agents.** Lane A owns the Mac app. Lane B owns the service, tools, relay, releases and verification. Section 4 defines exclusive file ownership and the coordinated exceptions.
+**One Codex coordinator owns both lanes.** Lane A owns the Mac app. Lane B owns the service, tools, relay, releases and verification. The coordinator assigns independent work to Codex engineering subagents and tmux sessions, and assigns UI and design to Claude sessions. Each issue starts in its own worktree from current `origin/develop`. The coordinator integrates completed items after verification and final CI, using one PR per issue. Section 4 defines exclusive file ownership and the coordinated exceptions.
 
 The Phase 5 issues are linked below and in the [tracking checklist](https://github.com/ryanhelms/agent-commander/issues/358#phase-5-coordination).
 
@@ -13,26 +13,26 @@ Complete the preflight in order before either lane begins changes on shared surf
 | Order | What | Why | Who |
 | --- | --- | --- | --- |
 | 1 | **Record the split of PR [#241](https://github.com/ryanhelms/agent-commander/pull/241).** Complete. | Preserve the original draft as evidence and reapply only the missing behavior in independently scoped follow-ups. | Coordinator |
-| 2 | **[#371](https://github.com/ryanhelms/agent-commander/issues/371) Make Pretty the only transcript view.** Remove Terminal and Console; keep views pluggable. | It deletes code the redesign would otherwise move, and edits the same files. | Its own session (in progress) |
-| 3 | **#374 Split the shared files by lane** (section 4). | Both lanes would otherwise edit the same allow-list. | Lane B, first PR |
+| 2 | **[#371](https://github.com/ryanhelms/agent-commander/issues/371) Make Pretty the only transcript view.** Remove Terminal and Console; keep views pluggable. | It deletes code the redesign would otherwise move, and edits the same files. | Merged in [#373](https://github.com/ryanhelms/agent-commander/pull/373) |
+| 3 | **#374 Split the shared files by lane** (section 4). | Both lanes would otherwise edit the same allow-list. | Merged in [#405](https://github.com/ryanhelms/agent-commander/pull/405) |
 
 After #371, #291 verifies Pretty and the retained harness sign-in sheet. Reconcile the legacy Console wording in implementation item 6.9 and architecture open point 4 with #371. The harness sign-in sheet, SwiftTerm, the read-only terminal service route and `agentctl terminal observe` stay.
 
 ### PR #241 follow-ups
 
-[Draft PR #241](https://github.com/ryanhelms/agent-commander/pull/241) remains open as source evidence. Its split is tracked by [#237](https://github.com/ryanhelms/agent-commander/issues/237). The Pretty-only change remains in [#371](https://github.com/ryanhelms/agent-commander/issues/371) and [draft PR #373](https://github.com/ryanhelms/agent-commander/pull/373). No work from the broad draft must land before the redesign.
+[Draft PR #241](https://github.com/ryanhelms/agent-commander/pull/241) remains open as source evidence. Its split is tracked by [#237](https://github.com/ryanhelms/agent-commander/issues/237). The Pretty-only change for [#371](https://github.com/ryanhelms/agent-commander/issues/371) landed in [PR #373](https://github.com/ryanhelms/agent-commander/pull/373). No work from the broad draft must land before the redesign.
 
 | Lane | Follow-up |
 | --- | --- |
 | A | [#390](https://github.com/ryanhelms/agent-commander/issues/390) approved Quiet rollout, and [#391](https://github.com/ryanhelms/agent-commander/issues/391) native review routing and focus. |
 | A | [#72](https://github.com/ryanhelms/agent-commander/issues/72) retains native Pretty and request rendering. [#19](https://github.com/ryanhelms/agent-commander/issues/19) retains native tray triage and exact window links. |
-| B | [#392](https://github.com/ryanhelms/agent-commander/issues/392) provider evidence, [#393](https://github.com/ryanhelms/agent-commander/issues/393) coordinator-operation receipts, and [#394](https://github.com/ryanhelms/agent-commander/issues/394) phone triage. Lane B coordinates the phone work in its device directory, with Claude on the web UI and Codex on engineering and verification. |
+| B | [#392](https://github.com/ryanhelms/agent-commander/issues/392) provider evidence, [#393](https://github.com/ryanhelms/agent-commander/issues/393) coordinator-operation receipts, and [#394](https://github.com/ryanhelms/agent-commander/issues/394) phone triage. The phone triage follow-up landed in [PR #424](https://github.com/ryanhelms/agent-commander/pull/424). |
 
 ## 2. The cockpit redesign
 
-### What blocks phase 5
+### Where phase 5 stopped
 
-407 kernel references to features remained when phase 5 stopped. Most sit in three files that share one object graph: `CockpitView.swift`, `ShellLive.swift` and `CockpitModel.swift`. `CockpitScreen` (about 1,900 lines) holds the wall, the request drawer and stack, keyboard focus, key handling and the data reactions. `CockpitPresentationState` holds the selection and page state of every feature.
+407 kernel references to features remained at the stop point. Most were in three files that shared one object graph: `CockpitView.swift`, `ShellLive.swift` and `CockpitModel.swift`. `CockpitScreen` (about 1,900 lines) holds the wall, the request drawer and stack, keyboard focus, key handling and the data reactions. `CockpitPresentationState` holds the selection and page state of every feature.
 
 ### Target
 
@@ -64,7 +64,7 @@ Each step keeps the app working and shows no visible change.
 
 Rejected: marking `CockpitView.swift` as a feature file (the check forbids it, and nothing would move); a message bus between plugins (direct calls through the host are enough).
 
-### Decisions this plan takes, open to the owner
+### Shared vocabulary decisions
 
 - `AGUIValue`, `AGUIEventStreamParser`, `AGUIStreamError` and the stream's sleep are kernel types: a JSON value and an event-stream parser.
 - The generic lamp, avatar, band, field and output-well components that the shell and page renderer draw join the kernel vocabulary under neutral names.
@@ -76,13 +76,13 @@ Rejected: marking `CockpitView.swift` as a feature file (the check forbids it, a
 
 ### Gate for steps 4 and 5
 
-#377 records the keyboard focus order and captures after #371 is integrated, before #378. Steps 4 and 5 merge only after a visual and keyboard check against it, in the running app. Do not use VoiceOver.
+The [#377 baseline](verification/phase5-baseline/README.md) records the keyboard focus order and captures taken after #371 landed and before #378. Steps 4 and 5 merge only after a visual and keyboard check against it, in the running app. Do not use VoiceOver.
 
 The kernel check misses feature concepts declared in kernel files. Verify the declarations and responsibilities named below in addition to pruning the corresponding allow-list entries.
 
 ## 3. Items
 
-Roles: **UI** = Claude (loads `frontend-design`; SwiftUI views and design). **Eng** = Codex (everything else, including non-UI Swift). **Verify** = Codex through Computer Use, by the developer who did not write the change.
+Roles: **UI** = Claude (loads `frontend-design`; SwiftUI views and design). **Eng** = Codex (everything else, including non-UI Swift). **Verify** = Codex through Computer Use, with an independent reviewer and a record of the revision tested.
 
 "Check passes" means: `make test` and `make test-native` pass, and the allow-list entries the item names are deleted, not moved.
 
@@ -144,9 +144,9 @@ Verification items, all lane B:
 | --- | --- | --- |
 | [#377](https://github.com/ryanhelms/agent-commander/issues/377) Baseline record | after #371, before #378 | Record the build revision, keyboard focus order, and captures of every mode, tray and PiP |
 | [#389](https://github.com/ryanhelms/agent-commander/issues/389) Commander-to-Commander coordination and defects | after kickoff approval and send | Set up section 6, verify both directions, and log every failure or workaround with its build revision and receipt state |
-| [#285](https://github.com/ryanhelms/agent-commander/issues/285) 1.11 | before #379 | The app-menu differences (failed) |
+| [#285](https://github.com/ryanhelms/agent-commander/issues/285) 1.11 | complete | App-menu differences verified in [PR #415](https://github.com/ryanhelms/agent-commander/pull/415) |
 | [#291](https://github.com/ryanhelms/agent-commander/issues/291) 2.6 | after #371 | Theme, layout and accessibility-setting matrix; tray |
-| [#300](https://github.com/ryanhelms/agent-commander/issues/300) 3.9 | now | Recorded PASS: confirm and close |
+| [#300](https://github.com/ryanhelms/agent-commander/issues/300) 3.9 | after mockup approval | Prior run passed. Confirm against the approved mockup before closing. |
 | [#313](https://github.com/ryanhelms/agent-commander/issues/313) 4.7 | after [#303](https://github.com/ryanhelms/agent-commander/issues/303) | Signed release install |
 | [#346](https://github.com/ryanhelms/agent-commander/issues/346) 6.15 | after lane A moves | The NOT CHECKED rows for 6.3, 6.4, 6.6, 6.8, 6.10, 6.11, 6.13 |
 | [#353](https://github.com/ryanhelms/agent-commander/issues/353) 7.7 | after #347 | Two machines, including the recipient view of 7.4 |
@@ -185,19 +185,19 @@ Rules at the boundary:
 | 4 | #315, #317, #319, #321, #322, #324, #326, #384 | #347, #353 |
 | 5 | #305 when #304 is ready, then hand off client changes for #329 | #329, then #330 and #331; #346 when the phase 6 work is ready |
 
-Dependencies across lanes: finish #371 and #374 before lane refactors. Capture #377 before #378. #330 needs both allow-lists empty, including the MQTT entries from #305; #305 needs #304. If #304 is delayed, report it as a phase 5 closeout blocker while the other work continues.
+Dependencies across lanes: finish #371 and #374 before lane refactors. Capture #377 before #378. #330 needs both allow-lists empty, including the MQTT entries from #305; #305 needs #304. The owner deferred #304 while the MQTT plugin repository is unidentified. Keep #305, #306 and the final closeout check in #330 pending, and continue work whose prerequisites are available.
 
 Run Lane A shell changes in dependency order. After #376, Lane B runs items in parallel where actual file scopes are disjoint. Serialize changes to shared service files and to each lane’s ownership map and allow-list.
 
 ## 6. Coordinate over Commander, and record what fails
 
-The work is also the test of Agent Commander between two people. Email starts it once. After that, requests travel Commander to Commander.
+The two-Mac Commander collaboration pilot is tracked in [#389](https://github.com/ryanhelms/agent-commander/issues/389). The Codex coordinator implements both lanes locally, while the pilot retains its own verification checklist. For the pilot, email starts coordination once, then requests travel Commander to Commander.
 
 ### Who runs where
 
 - **Coordinator and workers are Codex**, except UI work, which is Claude.
-- **Managed Codex currently uses a read-only profile** with shell and network disabled. Managed coding assignments require Claude ACP. Until #375 lands, use managed Codex for coordination and review, run engineering with Codex outside Commander in the item’s Agentflow worktree, and use Claude only for UI and design.
-- The New run form starts Claude Code or a plugin harness only, so start the Codex coordinator from a terminal (not tried while planning):
+- Managed Codex supports coding assignments through [#375](https://github.com/ryanhelms/agent-commander/issues/375). Use the configured profile and the assigned worktree. The Phase 5 coordinator also uses Codex subagents and Codex CLI in tmux for bounded engineering work.
+- Start a Codex coordinator through the CLI until the native New Run flow is verified under #385.
 
 ```bash
 agentctl run --client codex /path/to/checkout "Coordinate lane work and answer the other developer"
@@ -212,23 +212,23 @@ It needs the dedicated Codex profile in the README ("Opt in to managed Codex"), 
 3. Reuse a suitable repository-bound Teams workspace or create one, then offer the workspace resource and grant `agent.handoff`, `agent.status` and `agent.result` in each direction. Admit the other developer to the workspace and verify their recipient view. Add a board card per item through Teams and claim only confirmed assignments.
 4. Run a smoke hand-off in each direction. Check the delivery receipt, report and retrieved result. Record the evidence and any blocked step on #389.
 
-### Per item
+### For each pilot item
 
 1. Take the card. Start the issue's worktree.
 2. Open the PR into `develop`.
-3. Send a workspace hand-off asking the other developer to verify, with the full PR commit as `expectedHead`. The receiving coordinator must be bound to a checkout at that exact commit. Prepare that checkout outside Commander if its current profile cannot switch to it, and record the workaround.
+3. Send a workspace hand-off asking the other developer to verify, with the full PR commit as `expectedHead`. The receiving coordinator must be bound to a checkout at that exact commit. If its current profile cannot switch to the expected checkout, record it as a blocker under #389.
 4. The recipient verifies and supplies a report. The sender reads status and retrieves the result by hand-off ID. For commit-bound work, record whether the receiving coordinator’s own checkout produced the expected-head proof.
-5. Record the result on the PR. The authorized coordinator handles integration under repository policy after CI and verification pass. PR #372 remains a planning draft until its review checklist is complete.
+5. Record the result on the PR. The authorized coordinator handles integration under repository policy after CI and verification pass. Record fixture evidence and physical two-Mac evidence separately.
 
 ### Record defects as they happen
 
 Every refusal, missing control, stale state, unexplained delay or manual workaround gets an issue linked to the coordination tracking issue (#389), with: what you tried, what happened, the build revision, and the receipt state. Leave out names, handles, paths, hosts and addresses. If Commander cannot carry a message, post it on the PR and file that failure.
 
-Found while planning (not yet exercised end to end):
+Findings recorded during the original planning review:
 
 | Finding | Item |
 | --- | --- |
-| Managed Codex cannot write code; coding workers require Claude | [#375](https://github.com/ryanhelms/agent-commander/issues/375) |
+| Managed Codex originally required a separate coding path | Fixed in [#375](https://github.com/ryanhelms/agent-commander/issues/375) |
 | The New run form cannot start a Codex coordinator | [#385](https://github.com/ryanhelms/agent-commander/issues/385) |
-| Owner CLI exposes hand-off history but lacks a first-class board listing | [#387](https://github.com/ryanhelms/agent-commander/issues/387) |
-| Tmux servers from the opt-in terminal test were still running days later (cause not confirmed) | [#388](https://github.com/ryanhelms/agent-commander/issues/388) |
+| The owner CLI originally lacked a first-class board listing | Fixed in [#387](https://github.com/ryanhelms/agent-commander/issues/387) |
+| Tmux servers from the opt-in terminal test remained after the run | Fixed in [#388](https://github.com/ryanhelms/agent-commander/issues/388) |
