@@ -54,6 +54,9 @@ const tools = [
   tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Use replyTo with the incoming inbox item ID to send an attachment as a reply. Use expectReply for a UTF-8 file you want the peer to answer.', {
     to: string, path: string, name: string, id: string, replyTo: string, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'path']),
+  tool('ac_chat_message_status', 'Check an outgoing inline message or reply using its messageId. A verified receipt means the peer stored it in their inbox. Optionally wait up to 10 seconds. Use file status for attachments and oversized text.', {
+    messageId: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
+  }, ['messageId']),
   tool('ac_chat_file_status', 'Check outgoing file-part receipts using the messageId returned by send. An attachment in a completed result confirms that the peer verified and published the whole file. Omit partCount to check one part.', {
     messageId: string, fromPart: offset, attempt: offset, partCount: { type: 'integer', minimum: 1, maximum: 32 },
   }, ['messageId']),
@@ -271,6 +274,18 @@ async function waitForChat(args, current) {
       waits.delete(request);
       if (!waits.size) delivery.waits.delete(args.replyTo);
     }
+  }
+}
+
+async function waitForMessageStatus({ messageId, waitSeconds = 0 }, current) {
+  const deadline = performance.now() + waitSeconds * 1000;
+  while (true) {
+    if (binding !== current) throw new Error('The AC Chat binding changed during the wait.');
+    const result = await daemon('message-status', { messageId }, current.token);
+    if (binding !== current) throw new Error('The AC Chat binding changed during the wait.');
+    const remaining = deadline - performance.now();
+    if (remaining <= 0 || !['pending', 'processing', 'unconfirmed'].includes(result.status)) return result;
+    await delay(Math.min(400, remaining), undefined, { signal: controller.signal });
   }
 }
 
@@ -520,6 +535,7 @@ async function call(name, input) {
   if (name === 'ac_chat_wait') return waitForChat(args, binding);
   if (name === 'ac_chat_history') return daemon('history', { ...args, limit: args.limit ?? 20 }, binding.token);
   if (name === 'ac_chat_send_file') return sendFile(args);
+  if (name === 'ac_chat_message_status') return waitForMessageStatus(args, binding);
   if (name === 'ac_chat_file_status') {
     return daemon('file-status', { ...args, fromPart: args.fromPart ?? 0, partCount: args.partCount ?? 1 }, binding.token);
   }

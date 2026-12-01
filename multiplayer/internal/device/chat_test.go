@@ -101,6 +101,30 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		received.Messages[0].From != ryan.handle || received.Messages[0].MessageID != sent.MessageID {
 		t.Fatalf("unexpected delivery: %+v", received)
 	}
+	type inboxReceipt struct {
+		Status, InboxID, MessageID string
+		DeliveryVerified           bool
+	}
+	var proof inboxReceipt
+	must(nick, "message-status", nickBinding.Token, chatInput{MessageID: sent.MessageID}, &proof)
+	if proof.Status != "unsubmitted" || proof.DeliveryVerified {
+		t.Fatalf("a recipient could read a receipt from the sender's journal: %+v", proof)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		must(ryan, "message-status", ryanBinding.Token, chatInput{MessageID: sent.MessageID}, &proof)
+		if proof.DeliveryVerified {
+			if proof.Status != "completed" || proof.MessageID != sent.MessageID || proof.InboxID != received.Messages[0].ID {
+				t.Fatalf("signed mailbox receipt does not match the note: %+v", proof)
+			}
+			break
+		}
+		if time.Now().After(deadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatalf("sender did not get a signed mailbox receipt: %+v", proof)
+		}
+	}
+	if err := call(ryan, "message-status", nickBinding.Token, chatInput{MessageID: sent.MessageID}, nil); err == "" {
+		t.Fatal("a foreign binding could read an outgoing receipt")
+	}
 	must(nick, "bind", "", chatInput{As: nick.handle, AllowFrom: ryan.handle}, &replacement)
 	if err := call(nick, "wait", nickBinding.Token, chatInput{}, nil); err == "" {
 		t.Fatal("old binding remained active after replacement")
@@ -239,6 +263,11 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 				t.Fatalf("missing part appeared delivered: %+v", before)
 			}
 		}
+	}
+	if err := call(ryan, "message-status", managedSender.Token, chatInput{
+		MessageID: chatFileOperation(transfer.MessageID, 0, 0),
+	}, nil); err == "" {
+		t.Fatal("the inline status tool accepted a file-part operation")
 	}
 	var fileInbox inbox
 	must(nick, "wait", nickSender.Token, chatInput{After: reverseAnswer.Messages[0].ID, WaitSeconds: 10}, &fileInbox)
@@ -654,4 +683,33 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		}
 	}
 
+}
+
+func TestChatMessageStatusRequiresMatchingMailboxProof(t *testing.T) {
+	resources := []control.Resource{{
+		ID: "chat-recipient", Handle: "sam", Kind: "agent", Actions: []string{actions.ChatAction},
+	}}
+	a := newRequester(t, resources, false, func(child control.Child, _ json.RawMessage) any {
+		// Even a valid peer signature cannot prove a different inbox item.
+		return map[string]any{"status": "completed", "messageId": key(child.Sender + "\x00different-child")}
+	})
+	session := a.creds.Session
+	binding := chatBinding{
+		user: session.User, device: session.Device, resource: "chat-local", peer: resources[0].Owner,
+		peerHandle: "sam", token: newID(), expires: time.Now().Add(time.Hour),
+	}
+	a.chat = binding
+	const id = "proof-mismatch-note"
+	if _, err := a.sendChat(t.Context(), session, binding, chatInput{To: "sam", ID: id, Text: "Checking delivery"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	messageID := key(binding.token + "\x00" + id)
+	result, err := a.chatMessageStatus(t.Context(), session, binding, messageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := result.(map[string]any)
+	if status["status"] != "unverified" || status["deliveryVerified"] != false || status["inboxId"] != nil {
+		t.Fatalf("incorrect receipt was accepted: %+v", status)
+	}
 }

@@ -354,6 +354,8 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 			previous = chatFileOperation(part.MessageID, part.Index, in.Attempt-1)
 		}
 		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw)
+	case "message-status":
+		return a.chatMessageStatus(ctx, s, binding, in.MessageID)
 	case "file-status":
 		return a.chatFileStatus(ctx, s, binding, in)
 	case "read-file":
@@ -424,7 +426,7 @@ func (a *Agent) authorizeChatFileRetry(ctx context.Context, s identity.Session, 
 	if record.Digest != key(string(intent)) {
 		return errors.New("An AC Chat file retry must use the original bytes and recipient")
 	}
-	row, err := a.chatFileDelivery(ctx, s, binding, previousOperation)
+	row, err := a.chatDelivery(ctx, s, binding, previousOperation, actions.ChatFileAction)
 	if err != nil {
 		return err
 	}
@@ -439,7 +441,7 @@ func retryableChatFile(status string) bool {
 	return status == "expired" || status == "uncertain"
 }
 
-func (a *Agent) chatFileDelivery(ctx context.Context, s identity.Session, binding chatBinding, operation string) (map[string]any, error) {
+func (a *Agent) chatDelivery(ctx context.Context, s identity.Session, binding chatBinding, operation, action string) (map[string]any, error) {
 	result, err := a.receipt(ctx, s, operation)
 	if errors.Is(err, errUnknownSubmission) {
 		return map[string]any{"status": "unsubmitted"}, nil
@@ -456,7 +458,7 @@ func (a *Agent) chatFileDelivery(ctx context.Context, s identity.Session, bindin
 				a.mu.Lock()
 				peer := a.policy.Pins[child.Device]
 				a.mu.Unlock()
-				if child.Action == actions.ChatFileAction && peer.User == binding.peer {
+				if child.Action == action && peer.User == binding.peer {
 					status := "unconfirmed"
 					if !child.ExpiresAt.After(time.Now()) {
 						status = "expired"
@@ -468,10 +470,40 @@ func (a *Agent) chatFileDelivery(ctx context.Context, s identity.Session, bindin
 		return nil, err
 	}
 	rows := allRows(result)
-	if len(rows) != 1 || rows[0]["action"] != actions.ChatFileAction || rows[0]["peer"] != binding.peer {
+	if len(rows) != 1 || rows[0]["action"] != action || rows[0]["peer"] != binding.peer {
 		return nil, actions.ErrDenied
 	}
 	return rows[0], nil
+}
+
+func (a *Agent) chatMessageStatus(ctx context.Context, s identity.Session, binding chatBinding, messageID string) (any, error) {
+	decoded, err := hex.DecodeString(messageID)
+	if err != nil || len(decoded) != 32 || hex.EncodeToString(decoded) != messageID {
+		return nil, actions.ErrInvalid
+	}
+	row, err := a.chatDelivery(ctx, s, binding, messageID, actions.ChatAction)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.activeChat(s, binding.token); err != nil {
+		return nil, err
+	}
+	status, _ := row["status"].(string)
+	result := map[string]any{"messageId": messageID, "status": status, "deliveryVerified": false}
+	if status != "completed" {
+		return result, nil
+	}
+	proof, _ := row["result"].(map[string]any)
+	child, _ := row["id"].(string)
+	// The recipient's signed mailbox result uses the recipient's action
+	// receipt ID, derived from the original sender and relay child ID.
+	if child == "" || proof["status"] != "completed" || proof["messageId"] != key(s.User+"\x00"+child) {
+		result["status"] = "unverified"
+		return result, nil
+	}
+	result["deliveryVerified"] = true
+	result["inboxId"] = proof["messageId"]
+	return result, nil
 }
 
 func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding chatBinding, in chatInput) (any, error) {
@@ -489,7 +521,7 @@ func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding 
 	}
 	parts := make([]partStatus, 0, in.PartCount)
 	for index := in.FromPart; index < in.FromPart+int64(in.PartCount); index++ {
-		row, err := a.chatFileDelivery(ctx, s, binding, chatFileOperation(in.MessageID, index, in.Attempt))
+		row, err := a.chatDelivery(ctx, s, binding, chatFileOperation(in.MessageID, index, in.Attempt), actions.ChatFileAction)
 		if err != nil {
 			return nil, err
 		}

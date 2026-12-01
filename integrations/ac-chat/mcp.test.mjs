@@ -47,6 +47,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
   const dir = await mkdtemp(join(tmpdir(), 'ac-chat-'));
   const socket = join(dir, 'mcp.sock');
   let pendingPing;
+  let statusChecks = 0;
   const server = createServer(async (req, res) => {
     const buffers = [];
     for await (const chunk of req) buffers.push(chunk);
@@ -77,6 +78,12 @@ test('existing chats bind locally, get a channel notification and correlate a re
       assert.equal(input.text, 'ping');
       assert.equal(input.deliveryOnly, true);
       data = { messageId: 'request' };
+    } else if (req.url === '/chat/message-status') {
+      assert.equal(req.headers.authorization, 'Bearer private-ryan');
+      assert.deepEqual(input, { messageId: 'request' });
+      data = ++statusChecks === 1
+        ? { messageId: 'request', status: 'pending', deliveryVerified: false }
+        : { messageId: 'request', status: 'completed', deliveryVerified: true, inboxId: 'inbox-note' };
     } else if (req.url === '/chat/reply') {
       assert.equal(req.headers.authorization, 'Bearer private-nicc');
       assert.equal(input.messageId, 'inbox-note');
@@ -128,6 +135,13 @@ test('existing chats bind locally, get a channel notification and correlate a re
   const event = await receiver.receive();
   assert.equal(event.method, 'notifications/claude/channel');
   assert.deepEqual(event.params, { content: 'ping', meta: { message_id: 'inbox-note', from: 'ryan', delivery_only: 'true' } });
+  const receipt = await sender.call('tools/call', {
+    name: 'ac_chat_message_status', arguments: { messageId: 'request', waitSeconds: 2 },
+  });
+  assert.deepEqual(JSON.parse(receipt.content[0].text), {
+    messageId: 'request', status: 'completed', deliveryVerified: true, inboxId: 'inbox-note',
+  });
+  assert.equal(statusChecks, 2);
   const reply = await receiver.call('tools/call', { name: 'ac_chat_reply', arguments: { messageId: 'inbox-note', text: 'pong' } });
   assert.equal(JSON.parse(reply.content[0].text).messageId, 'response');
   const result = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { replyTo: 'request' } });
