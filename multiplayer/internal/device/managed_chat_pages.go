@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,12 +74,35 @@ type managedPageEvidence struct {
 	Text   string `json:"text"`
 }
 
-func managedPageWords(text string) []string {
-	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+func managedPageWordSeparator(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+}
+
+const maxManagedPageExcerptBytes = 160
+
+// Excerpts are byte ranges in a verified page. Include context on both
+// sides of the matching words and keep the original UTF-8 bytes.
+func managedPageExcerpt(line string, phraseStart, phraseEnd int) (text string, start int) {
+	if len(line) <= maxManagedPageExcerptBytes {
+		return line, 0
+	}
+	const contextBefore = 48
+	start = max(0, phraseStart-contextBefore, phraseEnd-maxManagedPageExcerptBytes)
+	for !utf8.RuneStart(line[start]) {
+		start++
+	}
+	end := min(len(line), start+maxManagedPageExcerptBytes)
+	for end < len(line) && !utf8.RuneStart(line[end]) {
+		end--
+	}
+	return line[start:end], start
 }
 
 func collectManagedPageEvidence(question string, prior []managedPageEvidence, offset int64, page string) []managedPageEvidence {
-	questionWords := managedPageWords(question)
+	const maxExcerpts = 8
+	const maxEvidenceBytes = 1024
+	const excerptOverhead = 20
+	questionWords := strings.FieldsFunc(strings.ToLower(question), managedPageWordSeparator)
 	phrases := make(map[string]bool)
 	for i := 1; i < len(questionWords); i++ {
 		first, second := questionWords[i-1], questionWords[i]
@@ -88,30 +112,46 @@ func collectManagedPageEvidence(question string, prior []managedPageEvidence, of
 	}
 	used := 0
 	for _, old := range prior {
-		used += len(old.Text) + 20
+		used += len(old.Text) + excerptOverhead
 	}
 	for line := range strings.SplitSeq(page, "\n") {
-		text := strings.TrimSpace(line)
-		words := managedPageWords(text)
-		for i := 1; i < len(words) && len(text) <= 160 && len(prior) < 8 && used+len(text)+20 <= 1024; i++ {
-			phrase := words[i-1] + " " + words[i]
-			if !phrases[phrase] {
-				continue
-			}
-			already := false
-			for _, old := range prior {
-				if old.Phrase == phrase || old.Text == text {
-					already = true
-					break
-				}
-			}
-			if already {
-				continue
-			}
-			prior = append(prior, managedPageEvidence{Phrase: phrase, Offset: offset, Text: text})
-			used += len(text) + 20
+		if len(prior) >= maxExcerpts || used >= maxEvidenceBytes {
+			break
 		}
+		left := strings.TrimLeftFunc(line, unicode.IsSpace)
+		text := strings.TrimRightFunc(left, unicode.IsSpace)
+		lineStart := offset + int64(len(line)-len(left))
 		offset += int64(len(line)) + 1
+		var previous string
+		var previousStart, end int
+		for word := range strings.FieldsFuncSeq(text, managedPageWordSeparator) {
+			start := end + strings.Index(text[end:], word)
+			end = start + len(word)
+			normalized := strings.ToLower(word)
+			phrase, phraseStart := previous+" "+normalized, previousStart
+			previous, previousStart = normalized, start
+			if !phrases[phrase] || end-phraseStart > maxManagedPageExcerptBytes {
+				continue
+			}
+			excerpt, excerptStart := managedPageExcerpt(text, phraseStart, end)
+			cost := len(excerpt) + excerptOverhead
+			if len(prior) >= maxExcerpts {
+				break
+			}
+			if used+cost > maxEvidenceBytes {
+				continue
+			}
+			matchStart := lineStart + int64(phraseStart)
+			matchEnd := lineStart + int64(min(len(text), end+24))
+			if slices.ContainsFunc(prior, func(old managedPageEvidence) bool {
+				return old.Phrase == phrase || old.Text == excerpt ||
+					(old.Offset <= matchStart && old.Offset+int64(len(old.Text)) >= matchEnd)
+			}) {
+				continue
+			}
+			prior = append(prior, managedPageEvidence{Phrase: phrase, Offset: lineStart + int64(excerptStart), Text: excerpt})
+			used += cost
+		}
 	}
 	return prior
 }
@@ -120,7 +160,10 @@ func collectManagedPageEvidence(question string, prior []managedPageEvidence, of
 // could reserve a matched phrase for the request instead of its answer.
 func plainManagedPageEvidence(opening string, prior []managedPageEvidence, start int64, page string) []managedPageEvidence {
 	prefixLen := max(0, min(int64(len(page)), int64(len(opening))-start))
-	return collectManagedPageEvidence(opening, prior, start+prefixLen, page[prefixLen:])
+	// Use the leading request paragraph for matching. Keep the whole
+	// verified opening in the prompt, including any additional context.
+	request, _, _ := strings.Cut(opening, "\n\n")
+	return collectManagedPageEvidence(request, prior, start+prefixLen, page[prefixLen:])
 }
 
 func managedPageScope(stateDir string, receiver managedChat) string {

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/control"
@@ -37,6 +38,27 @@ func TestPlainManagedPageEvidenceKeepsMatchingSourceBeyondOpening(t *testing.T) 
 	carried := plainManagedPageEvidence(opening, earlier, 3072, "Administrative separator.")
 	if len(carried) != 1 || carried[0].Text != color || carried[0].Offset != laterOffset {
 		t.Fatalf("earlier verified source did not survive another page: %+v", carried)
+	}
+}
+
+func TestManagedPageEvidenceKeepsVerbatimContextWithinLongParagraph(t *testing.T) {
+	const offset = int64(1024)
+	const fact = "Azure is the crate color."
+	page := "\t  " + strings.Repeat("Café du Port reviewed the registry. ", 8) +
+		fact + " " + strings.Repeat("🚢 The transfer stayed on schedule. ", 8)
+	opening := "What is the crate color?\n\nCafé du Port reviewed the registry."
+	got := plainManagedPageEvidence(opening, nil, offset, page)
+	if len(got) != 1 || !strings.Contains(got[0].Text, fact) {
+		t.Fatalf("the long paragraph lost its matching fact: %+v", got)
+	}
+	start := got[0].Offset - offset
+	end := start + int64(len(got[0].Text))
+	if start <= 0 || end > int64(len(page)) || got[0].Text != page[start:end] ||
+		len(got[0].Text) > maxManagedPageExcerptBytes || !utf8.ValidString(got[0].Text) {
+		t.Fatalf("the excerpt did not identify the exact bounded source range: %+v", got[0])
+	}
+	if again := collectManagedPageEvidence("What is the crate color?", got, offset, page); len(again) != 1 {
+		t.Fatalf("the repeated verified match duplicated its excerpt: %+v", again)
 	}
 }
 
