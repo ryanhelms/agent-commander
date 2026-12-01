@@ -44,7 +44,7 @@ type stoppedHistoryPolicy interface {
 }
 
 func (s *service) requiresStoppedHistory(ref NativeSession) bool {
-	policy, ok := s.launcher.(stoppedHistoryPolicy)
+	policy, ok := s.agentsState().launcher.(stoppedHistoryPolicy)
 	return ok && policy.RequiresStoppedHistory(ref)
 }
 
@@ -138,16 +138,16 @@ func (s *service) serveNativeHistoryPage(w http.ResponseWriter, req *http.Reques
 			return (protojson.MarshalOptions{EmitDefaultValues: true}).Marshal(page)
 		}
 	} else if source == "journal" {
-		if reader, ok := s.launcher.(nativeJournalPager); ok {
+		if reader, ok := s.agentsState().launcher.(nativeJournalPager); ok {
 			read = reader.ReadNativeJournalPage
 		}
 	} else if recordCursor != "" {
-		if reader, ok := s.launcher.(nativeHistoryRecordReader); ok {
+		if reader, ok := s.agentsState().launcher.(nativeHistoryRecordReader); ok {
 			read = func(ctx context.Context, selected NativeSession, cwd, hint string, _ uint32) (json.RawMessage, error) {
 				return reader.ReadNativeHistoryRecord(ctx, selected, cwd, hint, recordCursor)
 			}
 		}
-	} else if reader, ok := s.launcher.(nativeHistoryPager); ok {
+	} else if reader, ok := s.agentsState().launcher.(nativeHistoryPager); ok {
 		read = reader.ReadNativeHistoryPage
 	}
 	if read == nil {
@@ -258,7 +258,7 @@ func (s *service) bindNativeSession(req *http.Request, actor string) (outcome, e
 	if r.Status != "running" || w.State == "stopping" || ended(w.State) {
 		return outcome{}, conflict("this worker cannot register a new session")
 	}
-	for _, run := range s.state.Runs {
+	for _, run := range s.agentsState().Runs {
 		for _, other := range run.Workers {
 			if other.NativeSession != nil && *other.NativeSession == ref {
 				return outcome{}, conflict("session is already bound to another worker")
@@ -272,21 +272,33 @@ func (s *service) bindNativeSession(req *http.Request, actor string) (outcome, e
 
 // Preserve the old disk format for existing CLI sessions. For SDK sessions
 // the transcript lives with the harness. Output and Console are live views.
-func (s *service) durableState() database {
-	db := s.state
-	if len(db.OutputBatches) != 0 {
-		db.OutputBatches = make(map[string]outputReceipt, len(s.state.OutputBatches))
+func (w *Worker) keepsDurableOutput() bool {
+	return w.NativeSession == nil || w.NativeSession.HarnessInstance == LegacyClaudeHarness
+}
+
+func (state *agentsState) durableOutputBatches() map[string]outputReceipt {
+	if len(state.OutputBatches) == 0 {
+		return nil
 	}
-	db.Runs = make([]*Run, len(s.state.Runs))
-	for i, r := range s.state.Runs {
+	batches := make(map[string]outputReceipt, len(state.OutputBatches))
+	for _, run := range state.Runs {
+		for _, worker := range run.Workers {
+			if receipt, ok := state.OutputBatches[worker.ID]; ok && worker.keepsDurableOutput() {
+				batches[worker.ID] = receipt
+			}
+		}
+	}
+	return batches
+}
+
+func (state *agentsState) durableRuns() []*Run {
+	runs := make([]*Run, len(state.Runs))
+	for i, r := range state.Runs {
 		run := *r
 		run.Workers = make([]*Worker, len(r.Workers))
 		for j, w := range r.Workers {
 			run.Workers[j] = w
-			if w.NativeSession == nil || w.NativeSession.HarnessInstance == LegacyClaudeHarness {
-				if receipt, ok := s.state.OutputBatches[w.ID]; ok {
-					db.OutputBatches[w.ID] = receipt
-				}
+			if w.keepsDurableOutput() {
 				continue
 			}
 			durable := *w
@@ -305,9 +317,9 @@ func (s *service) durableState() database {
 			}
 			run.Workers[j] = &durable
 		}
-		db.Runs[i] = &run
+		runs[i] = &run
 	}
-	return db
+	return runs
 }
 
 type historyTarget struct {
@@ -326,7 +338,7 @@ func lastSequence(w *Worker) int {
 // A reconnect reads an inactive conversation from its native source. Never
 // hold the command lock during I/O or replace newly arrived live events.
 func (s *service) restoreNativeHistories(ctx context.Context) {
-	reader, ok := s.launcher.(nativeHistoryReader)
+	reader, ok := s.agentsState().launcher.(nativeHistoryReader)
 	if !ok {
 		return
 	}
@@ -335,7 +347,7 @@ func (s *service) restoreNativeHistories(ctx context.Context) {
 		s.readingHistory = make(map[string]bool)
 	}
 	var targets []historyTarget
-	for _, run := range s.state.Runs {
+	for _, run := range s.agentsState().Runs {
 		for _, w := range run.Workers {
 			if w.NativeSession == nil || s.readingHistory[w.ID] || len(w.Console) != 0 || w.ProviderAvailability == providerReattaching {
 				continue

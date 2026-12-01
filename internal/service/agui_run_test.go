@@ -187,7 +187,7 @@ func TestAGUIReplaysLegacyJoinedTextReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var db database
+	var db legacyDatabase
 	if err := json.Unmarshal(raw, &db); err != nil {
 		t.Fatal(err)
 	}

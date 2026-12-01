@@ -55,7 +55,7 @@ type legacySessionProof struct {
 // Legacy recovery verifies native evidence outside the service lock and
 // rechecks that the original identity is still selected on redispatch.
 func (s *service) legacyCoordinator(req *http.Request, r *Run, w *Worker) (*legacySessionProof, error) {
-	resolver, supported := s.launcher.(legacyProviderSessionLauncher)
+	resolver, supported := s.agentsState().launcher.(legacyProviderSessionLauncher)
 	if !supported || w.NativeSession != nil || w.ID != r.CoordinatorID || w.Role != "coordinator" ||
 		(w.Host != "" && w.Host != "localhost") ||
 		(!strings.EqualFold(w.Client, "claude") && !strings.EqualFold(w.Client, "claude code")) {
@@ -138,7 +138,7 @@ func (s *service) sessionStatus(r *Run, w *Worker) providerSessionStatus {
 			status.DeliveryUnknown++
 		}
 	}
-	provider, supported := s.launcher.(providerSessionLauncher)
+	provider, supported := s.agentsState().launcher.(providerSessionLauncher)
 	if !supported || w.NativeSession == nil {
 		return status
 	}
@@ -216,7 +216,7 @@ func (s *service) listProviderSessions(w http.ResponseWriter, req *http.Request)
 
 	ctx, cancel := context.WithTimeout(req.Context(), 20*time.Second)
 	defer cancel()
-	page, err := s.launcher.(providerSessionLauncher).ListProviderSessions(ctx, scope, cursor, uint32(limit))
+	page, err := s.agentsState().launcher.(providerSessionLauncher).ListProviderSessions(ctx, scope, cursor, uint32(limit))
 	if err != nil {
 		respondError(w, &apiError{http.StatusServiceUnavailable, "provider session discovery is unavailable"})
 		return
@@ -259,7 +259,7 @@ func (s *service) reattachWorker(req *http.Request, actor string) (outcome, erro
 	}
 
 	if proof != nil {
-		for _, run := range s.state.Runs {
+		for _, run := range s.agentsState().Runs {
 			for _, other := range run.Workers {
 				if other.NativeSession != nil && *other.NativeSession == proof.ref {
 					return outcome{}, conflict("native session is already bound")
@@ -278,19 +278,19 @@ func (s *service) reattachWorker(req *http.Request, actor string) (outcome, erro
 	w.State, w.Error, w.ProviderAvailability = "starting", "", providerReattaching
 	r.Status = "running"
 	r.cancelQuestions(w.ID)
-	for token, id := range s.state.Tokens {
+	for token, id := range s.credentials.Tokens {
 		if id == w.ID {
-			delete(s.state.Tokens, token)
+			delete(s.credentials.Tokens, token)
 		}
 	}
 	spec.Token = randomID("") + randomID("")
-	s.state.Tokens[digest(spec.Token)] = w.ID
+	s.credentials.Tokens[digest(spec.Token)] = w.ID
 	spec.Reattach = &ReattachSpec{
 		Ref: *w.NativeSession, ProviderBinding: w.ProviderBinding, Generation: w.Control.Generation,
 		ProtocolVersion: status.PeerCapabilities.ProtocolVersion,
 	}
 	s.remember(key, intent, w.ID)
-	return outcome{w, http.StatusAccepted, true, func() { s.launch(spec) }}, nil
+	return outcome{body: w, code: http.StatusAccepted, mutated: true, after: func() { s.launch(spec) }}, nil
 }
 
 func (s *service) readyReattachedWorker(req *http.Request, actor string) (outcome, error) {

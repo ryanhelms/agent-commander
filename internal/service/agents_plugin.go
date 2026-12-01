@@ -3,12 +3,88 @@ package service
 import (
 	"fmt"
 	"net/http"
+
+	"agentcommander/internal/toolregistry"
 )
 
 // The Go half of the Agents system plugin: its restart recovery and its run,
 // worker and AG-UI routes. The composition root (system_plugins.go) calls
 // these while NewWithTools builds the service; they moved out of the service
 // API core unchanged.
+
+type agentsState struct {
+	Projects      []*Project
+	OutputBatches map[string]outputReceipt
+	Runs          []*Run
+	PromptParts   map[string][]PromptPart
+
+	launcher Launcher
+}
+
+func (s *service) agentsState() *agentsState { return stateOwner[agentsState](&s.state) }
+
+func (s *service) registerAgentsState(launcher Launcher) {
+	state := &agentsState{Runs: []*Run{}, launcher: launcher}
+	registerStateOwner(&s.state, state)
+	bindStateField(&s.state, "projects", &state.Projects, nil, func(projects []*Project) bool { return len(projects) != 0 })
+	bindStateField(&s.state, "output_batches", &state.OutputBatches, state.durableOutputBatches, hasStateEntries)
+	bindStateField(&s.state, "runs", &state.Runs, state.durableRuns, nil)
+	bindStateField(&s.state, "prompt_parts", &state.PromptParts, nil, hasStateEntries)
+	s.stateCommitted = s.notifyConsole
+	s.activeToolUsers = s.activeCoordinators
+	s.scopedToolAccess = s.agentToolScope
+}
+
+// repairAgentsState supplies the original load-time defaults before startup
+// recovery decides whether it needs to settle changes to disk.
+func (s *service) repairAgentsState() {
+	state := s.agentsState()
+	for _, run := range state.Runs {
+		if run.Title == "" {
+			run.Title = displayTitle(run.Task)
+		}
+		for _, worker := range run.Workers {
+			if worker.Client == "" {
+				worker.Client = run.Client
+			}
+		}
+		if run.WorkerLimit == 0 {
+			run.WorkerLimit = defaultWorkerLimit
+		}
+	}
+	if state.Runs == nil {
+		state.Runs = []*Run{}
+	}
+}
+
+// activeCoordinators lists the coordinators that may still call scoped tools.
+// A worker that is unknown or disconnected may come back, so it stays. The
+// caller holds s.mu.
+func (s *service) activeCoordinators() map[string]bool {
+	active := map[string]bool{}
+	for _, run := range s.agentsState().Runs {
+		for _, w := range run.Workers {
+			if w.Role == "coordinator" && !ended(w.State) {
+				active[w.ID] = true
+			}
+		}
+	}
+	return active
+}
+
+func (s *service) agentToolScope(r *http.Request, actor string) (toolregistry.Scope, error) {
+	run, worker := s.worker(actor)
+	if run == nil || worker == nil || actor != r.PathValue("worker") || run.ID != r.PathValue("run") ||
+		run.Status != "running" || run.CoordinatorID != actor || worker.Role != "coordinator" || worker.Host != "localhost" {
+		return toolregistry.Scope{}, denied()
+	}
+	switch worker.State {
+	case "starting", "working", "waiting", "idle":
+		return toolregistry.Scope{RunID: run.ID, WorkerID: actor, ProjectPath: run.Path}, nil
+	default:
+		return toolregistry.Scope{}, denied()
+	}
+}
 
 // startAgents prepares the agents' in-memory state and recovers the loaded
 // runs after a service restart, before any route serves. It reports whether
@@ -21,7 +97,7 @@ func (s *service) startAgents(stateDir string) (bool, error) {
 	// Agents reattach using their existing credentials. An uncertain launch never
 	// creates a second tmux session. Fresh authenticated worker events restore state.
 	dirty := s.recoverProjects()
-	for _, run := range s.state.Runs {
+	for _, run := range s.agentsState().Runs {
 		dirty = recoverIntegrations(run) || dirty
 		for _, w := range run.Workers {
 			if run.Status == "running" && w.State != "unknown" && w.State != "disconnected" && w.State != "stopping" && !ended(w.State) {
@@ -59,7 +135,7 @@ func (s *service) resumeAgentStops() {
 		workers []string
 	}
 	var interrupted []interruptedStop
-	for _, run := range s.state.Runs {
+	for _, run := range s.agentsState().Runs {
 		if run.Status != "stopping" {
 			continue
 		}
@@ -72,7 +148,7 @@ func (s *service) resumeAgentStops() {
 		interrupted = append(interrupted, item)
 	}
 	var individualStops []string
-	for _, run := range s.state.Runs {
+	for _, run := range s.agentsState().Runs {
 		if run.Status != "stopping" && run.Status != "stopped" {
 			for _, w := range run.Workers {
 				if w.State == "stopping" {

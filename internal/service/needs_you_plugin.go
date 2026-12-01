@@ -7,6 +7,18 @@ package service
 // endpoints in questions.go. The live elicitations (activeElicitation) are
 // still a field of the service struct in store.go.
 
+type needsYouState struct {
+	Permissions map[string]providerPermission
+}
+
+func (s *service) needsYouState() *needsYouState { return stateOwner[needsYouState](&s.state) }
+
+func (s *service) registerNeedsYouState() {
+	state := &needsYouState{}
+	registerStateOwner(&s.state, state)
+	bindStateField(&s.state, "provider_permissions", &state.Permissions, nil, hasStateEntries)
+}
+
 // registerNeedsYouRoutes adds the Needs you system plugin's routes to the
 // service mux, each with the auth class and body limit it had in the API core.
 func (s *service) registerNeedsYouRoutes(mux *routeMux) {

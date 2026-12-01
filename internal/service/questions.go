@@ -10,6 +10,44 @@ import (
 // supervisor replies, and a pending question can be read or withdrawn. They
 // moved out of the service API core unchanged.
 
+type Question struct {
+	ID       string           `json:"id"`
+	WorkerID string           `json:"worker_id"`
+	Question string           `json:"question"`
+	Status   string           `json:"status"`
+	Answer   string           `json:"answer"`
+	Delivery string           `json:"delivery,omitempty"`
+	Choices  []QuestionChoice `json:"choices,omitempty"`
+	// The normalized console tool ID supplied by this provider permission.
+	ProviderToolCallID string `json:"provider_tool_call_id,omitempty"`
+	// Kind is absent for a question or a provider permission, and
+	// tool_approval for a write tool call waiting for the local owner.
+	Kind string `json:"kind,omitempty"`
+	// ToolCall is the exact call a tool_approval request approves.
+	ToolCall *ToolCallApproval `json:"tool_call,omitempty"`
+}
+
+func (s *service) question(id string) (*Run, *Question) {
+	for _, r := range s.agentsState().Runs {
+		for _, q := range r.Requests {
+			if id == q.ID {
+				return r, q
+			}
+		}
+	}
+	return nil, nil
+}
+
+// Any coordinator failure ends delegation immediately. Already-running children
+// may still publish their output and final result until the user stops the run.
+func (r *Run) cancelQuestions(workerID string) {
+	for _, q := range r.Requests {
+		if q.Status == "pending" && (workerID == "" || q.WorkerID == workerID) {
+			q.Status = "cancelled"
+		}
+	}
+}
+
 func (s *service) ask(req *http.Request, actor string) (outcome, error) {
 	r, w, err := s.own(req, actor)
 	if err != nil {
@@ -62,14 +100,14 @@ func (s *service) ask(req *http.Request, actor string) (outcome, error) {
 		if len(in.ProviderToolCallID) <= 256 {
 			q.ProviderToolCallID = in.ProviderToolCallID
 		}
-		if s.state.Permissions == nil {
-			s.state.Permissions = make(map[string]providerPermission)
+		if s.needsYouState().Permissions == nil {
+			s.needsYouState().Permissions = make(map[string]providerPermission)
 		}
-		s.state.Permissions[q.ID] = providerPermission{Turn: in.ProviderTurn, Request: in.ProviderRequest}
+		s.needsYouState().Permissions[q.ID] = providerPermission{Turn: in.ProviderTurn, Request: in.ProviderRequest}
 	}
 	r.Requests = append(r.Requests, q)
 	s.remember(key, intent, q.ID)
-	return outcome{q, 201, true, nil}, nil
+	return outcome{body: q, code: 201, mutated: true}, nil
 }
 func (s *service) getQuestion(req *http.Request, actor string) (outcome, error) {
 	r, q := s.question(req.PathValue("qid"))
@@ -97,7 +135,7 @@ func (s *service) withdrawQuestion(req *http.Request, actor string) (outcome, er
 	if q == nil || q.WorkerID != w.ID {
 		return outcome{}, missing("question")
 	}
-	if _, providerPermission := s.state.Permissions[q.ID]; providerPermission || len(q.Choices) != 0 {
+	if _, providerPermission := s.needsYouState().Permissions[q.ID]; providerPermission || len(q.Choices) != 0 {
 		return outcome{}, conflict("provider permission requests cannot be withdrawn as ordinary questions")
 	}
 	switch q.Status {
@@ -157,7 +195,7 @@ func (s *service) reply(req *http.Request, actor string) (outcome, error) {
 	}
 	backgroundPermission := w.Role == "worker" && w.State == "completed" && w.Control != nil &&
 		r.Status == "running" && !w.providerBlocksControl() &&
-		s.state.Permissions[q.ID].Turn == ACPSessionPermissionScope
+		s.needsYouState().Permissions[q.ID].Turn == ACPSessionPermissionScope
 	if q.Status != "pending" || r.Status == "stopping" || r.Status == "stopped" ||
 		w.State == "stopping" || ended(w.State) && !backgroundPermission {
 		return outcome{}, conflict("the requesting worker is no longer running")

@@ -90,7 +90,7 @@ func TestACPReplayOnlyReadsStoppedWorkers(t *testing.T) {
 	ref := NativeSession{HarnessInstance: "local-profile-fixture:history-replay", SessionID: "session"}
 	worker := &Worker{ID: "worker", State: "completed", Worktree: t.TempDir(), NativeSession: &ref}
 	launcher := &nativeFixtureLauncher{replay: true}
-	s := &service{launcher: launcher, state: database{Runs: []*Run{{Workers: []*Worker{worker}}}}}
+	s := newSectionTestService(launcher, &Run{Workers: []*Worker{worker}})
 	request := func(query string) string {
 		req := httptest.NewRequest("GET", "/v1/workers/worker/history?"+query, nil)
 		req.SetPathValue("worker", worker.ID)
@@ -146,8 +146,8 @@ func TestRestoreHistoryWhileWorkerStopSettles(t *testing.T) {
 				ID: "worker", State: "stopping",
 				NativeSession: &NativeSession{HarnessInstance: "local-codex", SessionID: "conversation"},
 			}
-			s := &service{state: database{Runs: []*Run{{Workers: []*Worker{worker}}}}}
-			s.launcher = transitioningHistory{duringRead: func() {
+			s := newSectionTestService(nil, &Run{Workers: []*Worker{worker}})
+			s.agentsState().launcher = transitioningHistory{duringRead: func() {
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				worker.State = tc.state
@@ -180,7 +180,7 @@ func TestNativeBindingHistoryAndLegacyPersistence(t *testing.T) {
 		t.Fatal("disk snapshot did not preserve the native/legacy storage boundary", err)
 	}
 	reader := &nativeFixtureLauncher{recorder: f.p}
-	reopened := &service{launcher: reader}
+	reopened := newSectionTestService(reader)
 	if err := reopened.load(f.dir); err != nil {
 		t.Fatal(err)
 	}
