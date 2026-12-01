@@ -241,6 +241,10 @@ test('large files and oversized text travel as assembled attachments', { timeout
   const uploads = new Map(); // id -> { file, parts: [] }
   let transientPart;
   let interruptText = true;
+  const parallelRequests = [];
+  const firstWindow = new Map();
+  let releaseWindow;
+  const windowReady = new Promise(resolve => { releaseWindow = resolve; });
   const textPartIndices = [];
   const inbox = [];
   let pendingWait;
@@ -279,6 +283,20 @@ test('large files and oversized text travel as assembled attachments', { timeout
       if (replying) replyParts.push(input.replyTo);
       else assert.equal(input.replyTo, undefined);
       const { name, size, sha256, index, data: part } = input.file;
+      if (input.id === 'parallel-test-upload') {
+        parallelRequests.push(index);
+        if (firstWindow.size < 3) {
+          firstWindow.set(index, input);
+          if (firstWindow.size === 3) releaseWindow();
+          await windowReady;
+          if (index === 0) {
+            res.end(JSON.stringify({ ok: false, error: 'First part interrupted' }));
+            return;
+          }
+        } else if (firstWindow.has(index)) {
+          assert.deepEqual(input, firstWindow.get(index), 'a replay preserves the original part and attachment IDs');
+        }
+      }
       if (input.id === 'text-resume-test') {
         textPartIndices.push(index);
         if (index === 1 && interruptText) {
@@ -512,6 +530,26 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(attempted.attempt, 1);
   assert.equal(attempted.messageId, sent.messageId);
   assert.equal(proof.parts[0].attachment.sha256, 'f'.repeat(64));
+
+  // The lowest part can fail after later parts are accepted. Resume at the
+  // gap, keep their identities, and submit the final part after that window.
+  const parallelArgs = { to: 'nicc', path: source, id: 'parallel-test-upload' };
+  const interruptedParallel = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: parallelArgs,
+  })).content[0].text);
+  assert.deepEqual([...firstWindow.keys()].sort(), [0, 1, 2]);
+  assert.equal(interruptedParallel.complete, false);
+  assert.equal(interruptedParallel.nextPart, 0);
+  assert.equal(interruptedParallel.interruption, 'First part interrupted');
+  assert.deepEqual(parallelRequests.slice().sort(), [0, 1, 2]);
+  assert.equal(uploads.get(parallelArgs.id).parts.filter(Boolean).length, 2);
+  const resumedParallel = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: { ...parallelArgs, fromPart: interruptedParallel.nextPart, sha256: digest },
+  })).content[0].text);
+  assert.equal(resumedParallel.complete, true);
+  assert.equal(resumedParallel.messageId, interruptedParallel.messageId);
+  assert.equal(parallelRequests.at(-1), 3);
+  assert.deepEqual(uploads.get(parallelArgs.id).bytes, original);
 });
 
 test('grant failures are explained and text falls back to files only when chat.file is granted', { timeout: 10000 }, async t => {

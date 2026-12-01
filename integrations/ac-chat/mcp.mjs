@@ -25,9 +25,11 @@ const offset = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
 
 const string = { type: 'string', minLength: 1 };
 const maxPartLimit = 1024;
+const maxParallelParts = 4;
 const partControls = {
   sha256: string, fromPart: offset, attempt: offset,
   partLimit: { type: 'integer', minimum: 1, maximum: maxPartLimit },
+  parallelParts: { type: 'integer', minimum: 1, maximum: maxParallelParts },
 };
 const tools = [
   tool('ac_chat_setup', 'Bind this session as your relay handle for one paired peer. Set keepPaired only when the owner requests a persistent mailbox.', {
@@ -49,7 +51,7 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Set deliveryOnly for updates without an automatic reply. Set expectReply to mark long text for automatic processing by an opted-in peer. Reuse the same id when retrying this exact note. For oversized text, partLimit bounds the upload and nextPart, id and SHA-256 let you resume.', {
     to: string, text: string, id: string, deliveryOnly: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'text']),
-  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Use replyTo with the incoming inbox item ID to send an attachment as a reply. Use expectReply for a UTF-8 file you want the peer to answer.', {
+  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Use replyTo with the incoming inbox item ID to send an attachment as a reply. Use expectReply for a UTF-8 file you want the peer to answer.', {
     to: string, path: string, name: string, id: string, replyTo: string, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'path']),
   tool('ac_chat_file_status', 'Check outgoing file-part receipts using the messageId returned by send. An attachment in a completed result confirms that the peer verified and published the whole file. Omit partCount to check one part.', {
@@ -298,7 +300,7 @@ async function submitFilePart(body, current) {
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
 // replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
 async function sendParts(to, id, file, readPart, {
-  replyTo, fromPart = 0, partLimit = Infinity, attempt = 0, expectReply = false,
+  replyTo, fromPart = 0, partLimit = Infinity, attempt = 0, expectReply = false, parallelParts = 1,
 } = {}) {
   const count = Math.max(1, Math.ceil(file.size / partBytes));
   if (fromPart >= count) throw new Error('AC Chat start part is beyond the file.');
@@ -307,17 +309,33 @@ async function sendParts(to, id, file, readPart, {
   let nextPart = fromPart;
   let result;
   let interruption;
-  try {
-    for (; nextPart < end; nextPart++) {
-      const data = (await readPart(nextPart)).toString('base64');
-      result = await submitFilePart({ to, id, ...(replyTo && { replyTo }), ...(attempt && { attempt }),
-        file: { ...file, index: nextPart, data, ...(expectReply && { expectReply }) } }, current);
+  const submit = async index => {
+    const data = (await readPart(index)).toString('base64');
+    return submitFilePart({ to, id, ...(replyTo && { replyTo }), ...(attempt && { attempt }),
+      file: { ...file, index, data, ...(expectReply && { expectReply }) } }, current);
+  };
+  while (nextPart < end) {
+    // Submit the final part after all earlier submissions have succeeded.
+    // The receiver can still claim those submissions in a different order.
+    const remaining = nextPart === count - 1 ? 1 : Math.min(end, count - 1) - nextPart;
+    const width = attempt > 0 ? 1 : Math.min(parallelParts, remaining);
+    const outcomes = await Promise.allSettled(Array.from({ length: width }, (_, i) => submit(nextPart + i)));
+    if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
+    controller.signal.throwIfAborted();
+    const failed = outcomes.findIndex(outcome => outcome.status === 'rejected');
+    if (failed === -1) {
+      result = outcomes.at(-1).value;
+      nextPart += width;
+      continue;
     }
-  } catch (error) {
-    if (nextPart === fromPart || controller.signal.aborted || binding !== current) throw error;
-    interruption = error.message;
+    // A later part in this window can reach the relay before a part that
+    // failed. Replay from the first gap with the original stable IDs.
+    result = outcomes.findLast(outcome => outcome.status === 'fulfilled')?.value ?? result;
+    if (!result) throw outcomes[failed].reason;
+    nextPart += failed;
+    interruption = outcomes[failed].reason.message;
+    break;
   }
-  if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
   return {
     ...result, id, attempt, parts: count, nextPart, complete: attempt === 0 && nextPart === count,
     deliveryVerified: false, attachment: file, ...(interruption !== undefined && { interruption }),
@@ -337,20 +355,20 @@ async function sendFile(args) {
   const name = args.name ?? basename(args.path);
   const handle = await open(args.path, 'r');
   try {
-    const buffer = Buffer.alloc(partBytes);
     const prefix = args.expectReply ? 'question-file-' : 'file-';
     return await sendParts(args.to, args.id ?? prefix + sha256.slice(0, 56), { name, size, sha256 }, async index => {
+      const buffer = Buffer.alloc(partBytes);
       const { bytesRead } = await handle.read(buffer, 0, partBytes, index * partBytes);
       return buffer.subarray(0, bytesRead);
     }, { replyTo: args.replyTo, fromPart: args.fromPart, partLimit: args.partLimit, attempt: args.attempt,
-      expectReply: args.expectReply });
+      expectReply: args.expectReply, parallelParts: args.parallelParts ?? maxParallelParts });
   } finally {
     await handle.close();
   }
 }
 
 async function sendLargeText(to, text, id, {
-  replyTo, expectReply, sha256: expected, fromPart = 0, partLimit, attempt = 0,
+  replyTo, expectReply, sha256: expected, fromPart = 0, partLimit, attempt = 0, parallelParts,
 } = {}) {
   if (!Number.isSafeInteger(fromPart) || fromPart < 0 || !Number.isSafeInteger(attempt) || attempt < 0 ||
       (partLimit !== undefined && (!Number.isSafeInteger(partLimit) || partLimit < 1 || partLimit > maxPartLimit))) {
@@ -368,7 +386,7 @@ async function sendLargeText(to, text, id, {
   const prefix = replyTo ? 'reply-' : expectReply ? 'question-' : 'text-';
   const result = await sendParts(to, id ?? prefix + sha256.slice(0, 56), file,
     async index => bytes.subarray(index * partBytes, (index + 1) * partBytes),
-    { replyTo, expectReply, fromPart, partLimit, attempt });
+    { replyTo, expectReply, fromPart, partLimit, attempt, parallelParts });
   return { ...result, largeText: true };
 }
 
@@ -513,8 +531,8 @@ async function call(name, input) {
     }
     return readFileText(args);
   }
-  const { sha256, fromPart, partLimit, attempt, ...note } = args;
-  const transfer = { sha256, fromPart, partLimit, attempt };
+  const { sha256, fromPart, partLimit, attempt, parallelParts, ...note } = args;
+  const transfer = { sha256, fromPart, partLimit, attempt, parallelParts };
   const oversized = encodedLength(note.text) > inlineLimit;
   if (!oversized && Object.values(transfer).some(value => value !== undefined)) {
     throw new Error('AC Chat part controls apply only to oversized text.');
