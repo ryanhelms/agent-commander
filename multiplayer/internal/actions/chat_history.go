@@ -129,12 +129,10 @@ func archivedChatReply(ctx context.Context, path, peer, replyTo string) (coordin
 // Resume a forward read from a retained cursor. The live snapshot wins over
 // any overlapping archive copies left by eviction or an interrupted commit.
 func resumeChatInbox(ctx context.Context, path, peer, after string, live coordinatorMailbox) (coordinatorMailbox, error) {
-	liveIDs := make(map[string]bool, len(live.Messages))
 	for i, note := range live.Messages {
 		if note.ID == after {
 			return coordinatorMailbox{Messages: live.Messages[i+1:]}, nil
 		}
-		liveIDs[note.ID] = true
 	}
 	cursor, found, err := archivedChatNote(path, peer, after)
 	if err != nil {
@@ -143,11 +141,21 @@ func resumeChatInbox(ctx context.Context, path, peer, after string, live coordin
 	if !found {
 		return live.after(after), nil
 	}
+	return continueChatInbox(ctx, path, peer, chatHistoryKey(cursor), live)
+}
+
+func continueChatInbox(ctx context.Context, path, peer, cutoff string, live coordinatorMailbox) (coordinatorMailbox, error) {
 	entries, err := os.ReadDir(filepath.Join(chatPeerHistoryDir(path, peer), "index"))
+	if errors.Is(err, os.ErrNotExist) {
+		return live, nil
+	}
 	if err != nil {
 		return coordinatorMailbox{}, ErrUnavailable
 	}
-	cutoff := chatHistoryKey(cursor)
+	liveIDs := make(map[string]bool, len(live.Messages))
+	for _, note := range live.Messages {
+		liveIDs[note.ID] = true
+	}
 	const idOffset = len(chatHistoryTimestamp) + 1
 	notes := make([]coordinatorNote, 0, chatHistoryPageLimit)
 	for _, entry := range entries {

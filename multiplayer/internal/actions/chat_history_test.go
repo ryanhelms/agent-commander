@@ -125,7 +125,12 @@ func TestChatInboxResumesAfterAnArchivedCursor(t *testing.T) {
 	const resource, peer = "chat-test", "paired-peer"
 	path := chatPath(cfg, resource)
 	var want []string
+	var enrolledAt time.Time
+	var firstEnrolled int
 	for i := range 80 {
+		if i == 5 {
+			enrolledAt, firstEnrolled = time.Now().UTC(), len(want)
+		}
 		id := fmt.Sprintf("message-%02d", i)
 		owner := peer
 		if i%10 == 1 {
@@ -159,6 +164,15 @@ func TestChatInboxResumesAfterAnArchivedCursor(t *testing.T) {
 	}
 	if !slices.Equal(seen, want) {
 		t.Fatalf("catch-up reordered, duplicated or skipped messages: got %v, want %v", seen, want)
+	}
+	initialized, err := ManagedChatInbox(t.Context(), cfg, resource, peer, "", enrolledAt)
+	if err != nil || initialized.Truncated || len(initialized.Messages) != chatHistoryPageLimit {
+		t.Fatalf("unexpected initial managed catch-up page: %+v, %v", initialized, err)
+	}
+	for i, message := range initialized.Messages {
+		if message.ID != want[firstEnrolled+i] {
+			t.Fatalf("initial catch-up reordered or crossed enrollment at %d: got %s, want %s", i, message.ID, want[firstEnrolled+i])
+		}
 	}
 	page, err := ChatInbox(t.Context(), cfg, resource, peer, "message-01", "", 0)
 	if err != nil || !page.Truncated || len(page.Messages) > len(live.Messages) {

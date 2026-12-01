@@ -190,7 +190,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 	}
 	receiver := *registered
 	cfg := a.localConfig(s)
-	inbox, err := actions.ChatInbox(ctx, cfg, receiver.Resource, receiver.Peer, receiver.After, "", 0)
+	inbox, err := actions.ManagedChatInbox(ctx, cfg, receiver.Resource, receiver.Peer, receiver.After, receiver.StartsAt)
 	if err != nil || len(inbox.Messages) == 0 {
 		return
 	}

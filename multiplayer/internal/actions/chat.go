@@ -55,6 +55,19 @@ type ChatResult struct {
 }
 
 func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo string, waitSeconds int) (ChatResult, error) {
+	return chatInbox(ctx, cfg, resource, peer, after, replyTo, waitSeconds, time.Time{})
+}
+
+// ManagedChatInbox also covers the first read, before a receiver has a cursor.
+// The owner's enrollment time fences responses to any preceding notes.
+func ManagedChatInbox(ctx context.Context, cfg Config, resource, peer, after string, enrolledAt time.Time) (ChatResult, error) {
+	if after != "" {
+		return ChatInbox(ctx, cfg, resource, peer, after, "", 0)
+	}
+	return chatInbox(ctx, cfg, resource, peer, "", "", 0, enrolledAt)
+}
+
+func chatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo string, waitSeconds int, since time.Time) (ChatResult, error) {
 	var result ChatResult
 	if waitSeconds < 0 || waitSeconds > inboxWaitMaxSeconds || (after != "" && !identifier.MatchString(after)) || (replyTo != "" && !identifier.MatchString(replyTo)) {
 		return result, ErrInvalid
@@ -74,19 +87,22 @@ func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 		// messages sent by the previous binding's peer.
 		notes := box.Messages[:0]
 		for _, note := range box.Messages {
-			if note.Peer == peer {
+			if note.Peer == peer && (since.IsZero() || !note.ReceivedAt.Before(since)) {
 				notes = append(notes, note)
 			}
 		}
 		box.Messages = notes
-		if after != "" && replyTo == "" && box.Truncated {
+		switch {
+		case !since.IsZero() && box.Truncated:
+			box, err = continueChatInbox(ctx, path, peer, since.UTC().Format(chatHistoryTimestamp), box)
+		case after != "" && replyTo == "" && box.Truncated:
 			box, err = resumeChatInbox(ctx, path, peer, after, box)
-			if err != nil {
-				release()
-				return result, err
-			}
-		} else {
+		default:
 			box = box.after(after)
+		}
+		if err != nil {
+			release()
+			return result, err
 		}
 		result = ChatResult{Messages: make([]ChatNote, 0, len(box.Messages)), Truncated: box.Truncated}
 		for _, note := range box.Messages {
