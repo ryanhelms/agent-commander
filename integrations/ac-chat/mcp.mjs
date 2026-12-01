@@ -24,7 +24,7 @@ const tools = [
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use replyTo for a specific sent message, or after to read beyond the last inbox item ID. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, []),
-  tool('ac_chat_reply', 'Reply to the ID of an incoming note from the current binding or a channel event.', {
+  tool('ac_chat_reply', 'Reply to the inbox item ID of an incoming note from the allowed peer.', {
     messageId: string, text: string,
   }, ['messageId', 'text']),
 ];

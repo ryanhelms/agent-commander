@@ -117,6 +117,10 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 		return nil, errors.New("provide the bound peer handle and a stable message ID")
 	}
 	messageID := key(binding.token + "\x00" + in.ID)
+	if replyTo != "" {
+		// A reply belongs to the retained inbox item, even after a rebind.
+		messageID = key(binding.resource + "\x00" + in.ID)
+	}
 	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo}
 	if !payload.Valid() {
 		return nil, actions.ErrInvalid
@@ -171,7 +175,7 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		}
 		return map[string]any{"messages": notes, "truncated": result.Truncated}, nil
 	case "reply":
-		inbox, err := actions.ChatInbox(ctx, a.localConfig(s), binding.resource, binding.peer, binding.after, "", 0)
+		inbox, err := actions.ChatInbox(ctx, a.localConfig(s), binding.resource, binding.peer, "", "", 0)
 		if err != nil {
 			return nil, err
 		}

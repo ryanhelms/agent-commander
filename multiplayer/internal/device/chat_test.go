@@ -81,15 +81,22 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		received.Messages[0].From != ryan.handle || received.Messages[0].MessageID != sent.MessageID {
 		t.Fatalf("unexpected delivery: %+v", received)
 	}
-	must(nick, "reply", nickBinding.Token, chatInput{Text: "pong", MessageID: received.Messages[0].ID}, nil)
+	must(nick, "bind", "", chatInput{As: nick.handle, AllowFrom: ryan.handle}, &replacement)
+	if err := call(nick, "wait", nickBinding.Token, chatInput{}, nil); err == "" {
+		t.Fatal("old binding remained active after replacement")
+	}
+	reply := chatInput{Text: "pong", MessageID: received.Messages[0].ID}
+	var firstReply, retryReply struct{ MessageID string }
+	must(nick, "reply", replacement.Token, reply, &firstReply)
+	must(nick, "bind", "", chatInput{As: nick.handle, AllowFrom: ryan.handle}, &replacement)
+	must(nick, "reply", replacement.Token, reply, &retryReply)
+	if firstReply.MessageID == "" || firstReply.MessageID != retryReply.MessageID {
+		t.Fatal("reply retry changed identity after replacement")
+	}
 	var result inbox
 	must(ryan, "wait", ryanBinding.Token, chatInput{WaitSeconds: 5, ReplyTo: sent.MessageID}, &result)
 	if len(result.Messages) != 1 || result.Messages[0].Text != "pong" ||
 		result.Messages[0].From != nick.handle || result.Messages[0].ReplyTo != sent.MessageID {
 		t.Fatalf("unexpected reply: %+v", result)
-	}
-	must(nick, "bind", "", chatInput{As: nick.handle, AllowFrom: ryan.handle}, &replacement)
-	if err := call(nick, "wait", nickBinding.Token, chatInput{}, nil); err == "" {
-		t.Fatal("old binding remained active after replacement")
 	}
 }
