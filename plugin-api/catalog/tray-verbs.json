@@ -460,6 +460,20 @@
       "read_only": false
     },
     {
+      "verb": "chat-mailboxes",
+      "case": "chatMailboxes",
+      "doc": "List configured AC Chat profiles and retained peers through the owner socket.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "chat-mailbox-page",
+      "case": "chatMailboxPage",
+      "doc": "Read one page of sent or received AC Chat records in an explicit local relay, account, and peer scope.",
+      "app": true,
+      "read_only": true
+    },
+    {
       "verb": "remote-enable",
       "case": "remoteEnable",
       "doc": "Remote (increment 6): the web view this Mac serves on the tailnet. The `remote-` verbs name no server.",

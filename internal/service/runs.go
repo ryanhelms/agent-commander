@@ -36,11 +36,17 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 	if !s.canRead(actor, r) {
 		return outcome{}, denied()
 	}
-	if req.URL.Query().Get("view") == "workspace-anchor" {
-		return read(map[string]string{
+	if query := req.URL.Query(); query.Get("view") == "workspace-anchor" {
+		anchor := map[string]string{
 			"id": r.ID, "path": r.Path, "client": r.Client, "status": r.Status,
 			"coordinator_id": r.CoordinatorID, "workspace_handoff_destination": r.WorkspaceHandoffDestination,
-		}), nil
+		}
+		if query.Get("feature") == "managed-chat" {
+			anchor["managed_chat_reply"] = "supported"
+			anchor["managed_chat_messages"] = "supported"
+			anchor["managed_chat_codex"] = "supported"
+		}
+		return read(anchor), nil
 	}
 	if req.URL.Query().Get("view") == "ag-ui" {
 		projected := aguiRun{Run: *r, Workers: make([]aguiWorker, len(r.Workers))}

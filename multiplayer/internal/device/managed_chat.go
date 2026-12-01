@@ -1,0 +1,237 @@
+package device
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"agentcommander.network/pilot/internal/actions"
+	"agentcommander.network/pilot/internal/control"
+	"agentcommander.network/pilot/internal/identity"
+)
+
+const managedChatTurnLimit = 10
+
+type managedChat struct {
+	Handle                string    `json:"handle"`
+	Peer                  string    `json:"peer"`
+	PeerHandle            string    `json:"peerHandle"`
+	Device                string    `json:"device"`
+	Resource              string    `json:"resource"`
+	PairingID             string    `json:"pairingId,omitempty"`
+	WindowStartsAt        time.Time `json:"windowStartsAt,omitempty"`
+	Anchor                string    `json:"anchor"`
+	AnswerTextAttachments bool      `json:"answerTextAttachments,omitempty"`
+	AnswerMessages        bool      `json:"answerMessages,omitempty"`
+	TurnsSettled          int       `json:"turnsSettled,omitempty"`
+	After                 string    `json:"after,omitempty"`
+	StartsAt              time.Time `json:"startsAt"`
+	ExpiresAt             time.Time `json:"expiresAt"`
+}
+
+// The caller holds managedChatMu while changing enrollment or its cursor.
+func (a *Agent) setManagedChat(s identity.Session, receiver *managedChat) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.creds.Session.User != s.User || a.creds.Session.Device != s.Device {
+		return errors.New("local identity changed")
+	}
+	if receiver == nil && a.policy.ManagedChat == nil {
+		return nil
+	}
+	next := a.policy
+	next.ManagedChat = receiver
+	if err := a.saveManagedChatPolicy(s, next); err != nil {
+		return err
+	}
+	a.policy = next
+	return nil
+}
+
+func managedReceiver(binding chatBinding, in chatInput) managedChat {
+	return managedChat{Handle: binding.handle, Peer: binding.peer, PeerHandle: binding.peerHandle,
+		Device: binding.device, Resource: binding.resource, Anchor: in.Anchor, After: binding.after,
+		AnswerMessages: in.AnswerMessages, AnswerTextAttachments: in.AnswerTextAttachments, StartsAt: time.Now().UTC(), ExpiresAt: binding.expires}
+}
+
+func (a *Agent) bindManagedChat(ctx context.Context, s identity.Session, in chatInput) (any, error) {
+	if in.AnswerTextAttachments && !in.AnswerMessages {
+		return nil, errors.New("Enable automatic text replies before enabling attached questions")
+	}
+	a.edit.Lock()
+	defer a.edit.Unlock()
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	resource := "chat-" + key(s.User+"\x00"+s.Device)
+	if err := actions.ValidateManagedChatAnchor(ctx, a.cfg.CommanderSocket, resource, in.Anchor, in.AnswerMessages); err != nil {
+		if errors.Is(err, actions.ErrInvalid) {
+			return nil, errors.New("select a dedicated local Commander coordinator for Claude or Codex as the managed receiver anchor")
+		}
+		return nil, err
+	}
+	binding, err := a.enrollChat(ctx, s, in)
+	if err != nil {
+		return nil, err
+	}
+	receiver := managedReceiver(binding, in)
+	if in.KeepPaired {
+		if err := a.enrollChatPairing(ctx, s, &receiver); err != nil {
+			return nil, err
+		}
+	} else if err := a.setManagedChat(s, &receiver); err != nil {
+		return nil, err
+	}
+	a.chatMu.Lock()
+	a.chat = chatBinding{}
+	a.chatMu.Unlock()
+	return map[string]any{"handle": receiver.Handle, "peer": receiver.PeerHandle, "receiveMode": "commander-managed", "answerMessages": receiver.AnswerMessages, "answerTextAttachments": receiver.AnswerTextAttachments, "expiresAt": receiver.ExpiresAt, "keepPaired": receiver.PairingID != ""}, nil
+}
+
+func (a *Agent) unbindManagedChat(ctx context.Context, s identity.Session, handle string) error {
+	a.edit.Lock()
+	defer a.edit.Unlock()
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	a.mu.Lock()
+	receiver := a.policy.ManagedChat
+	a.mu.Unlock()
+	if receiver == nil {
+		var err error
+		receiver, err = a.readChatCheckpoint(s)
+		if err != nil || receiver == nil {
+			return err
+		}
+	}
+	if receiver.Handle != handle || receiver.Device != s.Device {
+		return errors.New("use your enrolled AC Chat handle")
+	}
+	if receiver.PairingID != "" {
+		var result struct{ Revoked bool }
+		if err := a.changeChatPairing(ctx, s, *receiver, http.MethodDelete, &result); err != nil {
+			var refusal statusError
+			if !errors.As(err, &refusal) || refusal.code != http.StatusNotFound {
+				return err
+			}
+		}
+		return a.clearChatPairing(s, *receiver, result.Revoked)
+	}
+	return a.setManagedChat(s, nil)
+}
+
+func (a *Agent) connectManagedChat(ctx context.Context, s identity.Session, handle string) (any, error) {
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	a.mu.Lock()
+	receiver := a.policy.ManagedChat
+	a.mu.Unlock()
+	if receiver == nil || receiver.Handle != handle || receiver.Device != s.Device || !receiver.ExpiresAt.After(time.Now()) {
+		return nil, errors.New("no active managed AC Chat receiver for this handle")
+	}
+	binding := chatBinding{user: s.User, device: s.Device, resource: receiver.Resource, handle: receiver.Handle,
+		peer: receiver.Peer, peerHandle: receiver.PeerHandle, token: newID(), expires: receiver.ExpiresAt, pairingID: receiver.PairingID}
+	mode := "commander-managed"
+	if receiver.Anchor == "" {
+		mode = "tool-wait"
+		inbox, err := actions.ChatInbox(ctx, a.localConfig(s), receiver.Resource, receiver.Peer, "", "", 0)
+		if err != nil {
+			return nil, err
+		}
+		if len(inbox.Messages) > 0 {
+			binding.after = inbox.Messages[len(inbox.Messages)-1].ID
+		}
+	}
+	a.chatMu.Lock()
+	a.chat = binding
+	a.chatMu.Unlock()
+	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
+		"after": binding.after, "receiveMode": mode, "keepPaired": receiver.PairingID != ""}, nil
+}
+
+func (a *Agent) managedChatInbox(ctx context.Context, s identity.Session, handle, after string) (any, error) {
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	a.mu.Lock()
+	receiver := a.policy.ManagedChat
+	a.mu.Unlock()
+	if receiver == nil || receiver.Handle != handle || receiver.Device != s.Device {
+		return nil, errors.New("no managed AC Chat receiver for this handle")
+	}
+	result, err := actions.ChatInbox(ctx, a.localConfig(s), receiver.Resource, receiver.Peer, after, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"from": receiver.PeerHandle, "messages": result.Messages, "truncated": result.Truncated}, nil
+}
+
+func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease control.Lease) {
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	a.mu.Lock()
+	registered, current := a.policy.ManagedChat, a.lease
+	a.mu.Unlock()
+	now := time.Now()
+	if registered == nil || registered.Anchor == "" || registered.Device != s.Device || !registered.ExpiresAt.After(now) || current.Generation != lease.Generation || current.Session != lease.Session || !current.ExpiresAt.After(now) {
+		return
+	}
+	receiver := *registered
+	cfg := a.localConfig(s)
+	inbox, err := actions.ChatInbox(ctx, cfg, receiver.Resource, receiver.Peer, receiver.After, "", 0)
+	if err != nil || len(inbox.Messages) == 0 {
+		return
+	}
+	for _, note := range inbox.Messages {
+		if receiver.TurnsSettled < managedChatTurnLimit && !note.DeliveryOnly &&
+			note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
+			var text string
+			switch {
+			case note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping"):
+				text = note.Text
+			case note.Attachment != nil && receiver.AnswerTextAttachments && note.ExpectReply:
+				// Unreadable, binary, or oversized attachments remain ordinary inbox items.
+				text, _ = actions.ManagedChatAttachmentText(cfg, receiver.Resource, receiver.Peer, note)
+			}
+			if text != "" {
+				if !a.processManagedChatNote(ctx, s, receiver, note, text) {
+					return
+				}
+				receiver.TurnsSettled++
+			}
+		}
+		receiver.After = note.ID
+		next := receiver
+		if err := a.setManagedChat(s, &next); err != nil {
+			return
+		}
+	}
+}
+
+func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver managedChat, note actions.ChatNote, text string) (settled bool) {
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	grants, err := a.readGrants(probe, s)
+	if err != nil {
+		return false
+	}
+	action := actions.ChatAction
+	if note.Attachment != nil {
+		action = actions.ChatFileAction
+	}
+	grant := grantID(receiver.Resource, receiver.Peer, action)
+	if !slices.ContainsFunc(grants.rows, func(row trayGrant) bool { return row.ID == grant && row.ExpiresAt.After(time.Now()) }) {
+		return true
+	}
+	expires := note.ReceivedAt.Add(2 * time.Minute)
+	if expires.After(receiver.ExpiresAt) {
+		expires = receiver.ExpiresAt
+	}
+	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
+		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
+	if answer == "" {
+		return terminal
+	}
+	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
+	_, err = a.sendChat(probe, s, binding, chatInput{To: receiver.PeerHandle, Text: answer, ID: "reply-" + note.ID}, note.MessageID)
+	return err == nil
+}

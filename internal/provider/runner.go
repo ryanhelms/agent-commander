@@ -787,6 +787,20 @@ func Runner(jobPath string) error {
 		}
 		return nil
 	}
+	if j.Worker.ChatReplyOnly {
+		defer s.close()
+		answer, err := runChatReply(ctx, j, filepath.Dir(jobPath))
+		if err == nil {
+			err = a.request("POST", "/v1/workers/"+j.Worker.ID+"/result", map[string]string{"result": answer}, nil)
+		}
+		if err != nil {
+			s.line("Chat reply failed: " + err.Error())
+			_ = state("failed", err.Error())
+			return err
+		}
+		s.line(answer)
+		return state("completed", "")
+	}
 	go terminalInput(j, a, s)
 	if j.Worker.Reattach != nil {
 		defer s.close()

@@ -334,7 +334,7 @@ func (p localPolicy) mirrorGroupGrants(s identity.Session, rows []control.Grant)
 }
 
 func grantDefaults(g actions.Grant) actions.Grant {
-	if g.Action == "agent.message" {
+	if g.Action == "agent.message" || g.Action == actions.ChatAction || g.Action == actions.ChatFileAction {
 		g.Approval = "auto"
 	} else if g.Approval == "" {
 		g.Approval = "ask"
@@ -594,6 +594,10 @@ func (a *Agent) ensureDesktopBuildOffer(ctx context.Context, s identity.Session,
 }
 
 func (a *Agent) publishResource(ctx context.Context, s identity.Session, in input, update bool) (any, error) {
+	return a.publishResourceWithChat(ctx, s, in, update, false)
+}
+
+func (a *Agent) publishResourceWithChat(ctx context.Context, s identity.Session, in input, update, chat bool) (any, error) {
 	id := in.ID
 	if update && id == "" {
 		id = in.Resource
@@ -608,7 +612,7 @@ func (a *Agent) publishResource(ctx context.Context, s identity.Session, in inpu
 	resources := slices.Clone(a.policy.Resources)
 	a.mu.Unlock()
 	i := slices.IndexFunc(resources, func(v actions.Resource) bool { return v.ID == id })
-	r := actions.Resource{ID: id, Name: in.Name, Kind: in.Kind, Target: in.Target, Workspace: in.Workspace, Capabilities: in.Capabilities}
+	r := actions.Resource{ID: id, Name: in.Name, Kind: in.Kind, Target: in.Target, Workspace: in.Workspace, Capabilities: in.Capabilities, Chat: chat}
 	if !update && in.AutoStart != nil {
 		r.AutoStart = *in.AutoStart
 	}
@@ -902,7 +906,12 @@ func reply(w http.ResponseWriter, value any, e error) {
 		w.WriteHeader(400)
 		envelope := map[string]any{"ok": false, "error": e.Error()}
 		var status statusError
-		if errors.As(e, &status) {
+		var chat *chatGrantRefusal
+		if errors.As(e, &chat) {
+			for k, v := range chat.fields() {
+				envelope[k] = v
+			}
+		} else if errors.As(e, &status) {
 			for k, v := range status.refusalFields() {
 				envelope[k] = v
 			}
@@ -938,6 +947,7 @@ func (a *Agent) Handler() http.Handler {
 		res, e := a.tray(r.Context(), r.PathValue("verb"), in)
 		reply(w, res, e)
 	})
+	mux.HandleFunc("POST /chat/{verb}", a.serveChat)
 	mux.HandleFunc("POST /coordinator/{verb}", func(w http.ResponseWriter, r *http.Request) {
 		if e := proofCoordinator(r.Context(), a.cfg.CommanderSocket, r.Header); e != nil {
 			reply(w, nil, e)
@@ -971,7 +981,9 @@ func (a *Agent) Handler() http.Handler {
 				var rs []control.Resource
 				rs, e = a.resources(r.Context(), s)
 				if e == nil {
-					rs = slices.DeleteFunc(rs, func(r control.Resource) bool { return r.Owner == s.User })
+					rs = slices.DeleteFunc(rs, func(r control.Resource) bool {
+						return r.Owner == s.User || slices.Contains(r.Actions, actions.ChatAction)
+					})
 					ended := []control.Resource{}
 					rs = slices.DeleteFunc(rs, func(resource control.Resource) bool {
 						if !resource.InboxEnded {
@@ -1019,7 +1031,11 @@ func (a *Agent) Handler() http.Handler {
 		case "submit":
 			var in Submit
 			if e = body(r, &in); e == nil {
-				if in.ID, e = scope(in.ID); e == nil {
+				if slices.ContainsFunc(in.Targets, func(target Target) bool {
+					return target.Action == actions.ChatAction || target.Action == actions.ChatFileAction
+				}) {
+					e = errChatBinding
+				} else if in.ID, e = scope(in.ID); e == nil {
 					res, e = a.submit(r.Context(), s, in)
 				}
 			}

@@ -45,6 +45,7 @@ type workspaceHandoffObservation struct {
 	Failure    string     `json:"failure,omitempty"`
 	Head       string     `json:"head,omitempty"`
 	Code       string     `json:"code,omitempty"`
+	Reply      string     `json:"reply,omitempty"`
 }
 
 func workspaceStore(cfg Config) string {

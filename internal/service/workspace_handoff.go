@@ -25,6 +25,8 @@ type workspaceHandoffInput struct {
 	Text         string    `json:"text"`
 	AutoStart    bool      `json:"autoStart"`
 	ManualStart  bool      `json:"manualStart,omitempty"`
+	CaptureReply bool      `json:"captureReply,omitempty"`
+	ChatReply    bool      `json:"chatReply,omitempty"`
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 }
@@ -36,6 +38,8 @@ type workspaceHandoff struct {
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 	ManualStart  bool      `json:"manualStart,omitempty"`
+	CaptureReply bool      `json:"captureReply,omitempty"`
+	ChatReply    bool      `json:"chatReply,omitempty"`
 	workspaceHandoffStatus
 }
 
@@ -48,6 +52,7 @@ type workspaceHandoffStatus struct {
 	VerifiedAt string `json:"verifiedAt,omitempty"`
 	Head       string `json:"head,omitempty"`
 	Failure    string `json:"failure,omitempty"`
+	Reply      string `json:"reply,omitempty"`
 }
 
 func (s *service) workspaceHandoffView(record *workspaceHandoff) workspaceHandoffStatus {
@@ -93,7 +98,8 @@ func (s *service) getWorkspaceHandoff(req *http.Request, actor string) (outcome,
 // already reserved under this ID is a replay, so it skips the hooks.
 func (s *service) handoffHookSubject(req *http.Request, body []byte) (HookSubject, bool) {
 	var in workspaceHandoffInput
-	if json.Unmarshal(body, &in) != nil {
+	if json.Unmarshal(body, &in) != nil || in.ChatReply {
+		// Reply-only messages are untrusted text, with no project hooks or tools.
 		return HookSubject{}, false
 	}
 	id := req.PathValue("handoff")
@@ -147,8 +153,11 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 	if anchor.WorkspaceHandoffDestination != "" && anchor.WorkspaceHandoffDestination != in.Workspace {
 		return outcome{}, conflict("workspace anchor is assigned to another inbox")
 	}
+	if in.ChatReply && (!in.AutoStart || in.ExpectedHead != "" || (anchor.Client != "claude" && anchor.Client != "codex") || !strings.HasPrefix(in.Workspace, "chat-")) {
+		return outcome{}, bad("invalid reply-only chat handoff")
+	}
 	var run *Run
-	for i := len(s.state.Runs) - 1; i >= 0; i-- {
+	for i := len(s.state.Runs) - 1; !in.ChatReply && i >= 0; i-- {
 		r := s.state.Runs[i]
 		if r.ID != anchor.ID && (r.WorkspaceHandoffDestination != in.Workspace ||
 			r.Path != anchor.Path || r.Client != anchor.Client) {
@@ -167,7 +176,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 			break
 		}
 	}
-	record := &workspaceHandoff{Intent: intent, ExpectedHead: in.ExpectedHead, ExpiresAt: in.ExpiresAt.UTC(), ManualStart: in.ManualStart}
+	record := &workspaceHandoff{Intent: intent, ExpectedHead: in.ExpectedHead, ExpiresAt: in.ExpiresAt.UTC(), ManualStart: in.ManualStart, CaptureReply: in.CaptureReply, ChatReply: in.ChatReply}
 	record.State = "queued"
 	var effect func()
 	if run != nil {
@@ -205,7 +214,8 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 			Status: "running", WorkerLimit: anchor.WorkerLimit, Requests: []*Question{},
 			TestCommand: anchor.TestCommand, WorkspaceHandoffDestination: in.Workspace, InitialWorkspaceHandoffID: id}
 		worker, spec := s.newWorker(run, randomID("w-"), "Coordinator", in.Text, "", "coordinator", run.Client, "localhost", run.Path)
-		spec.WorkspaceCoordinator = true
+		spec.WorkspaceCoordinator = !in.ChatReply
+		spec.ChatReplyOnly = in.ChatReply
 		run.CoordinatorID = worker.ID
 		s.state.Runs = append(s.state.Runs, run)
 		record.Run, record.Worker = run.ID, worker.ID
@@ -263,6 +273,19 @@ func (s *service) finishWorkspaceHandoff(ctx context.Context, id string, worker 
 			h.Failure = "coordinator_turn_" + stopReason
 		}
 		return
+	}
+	if h.ChatReply {
+		reply := strings.TrimSpace(worker.Result)
+		encoded, _ := json.Marshal(reply)
+		if reply == "" || len(encoded) > 4096 {
+			h.State, h.Failure = "failed", "chat_reply_missing_or_too_large"
+			return
+		}
+		h.State, h.Reply = "completed", reply
+		return
+	}
+	if h.CaptureReply && strings.TrimSpace(worker.Result) == "pong" {
+		h.Reply = "pong"
 	}
 	h.State = "unverified"
 	h.Failure = "missing_evidence"

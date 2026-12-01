@@ -115,4 +115,14 @@ var registry, registryErr = register(
 		description:   "Leave a message in the shared coordinator's inbox. The JSON-encoded message, including quotes and escapes, is limited to 4 KiB.",
 		payloadSchema: closedObject + `,"required":["text"],"properties":{"text":{"type":"string","minLength":1,"maxLength":4094}}}`,
 	},
+	descriptor{
+		kind: "chat", name: ChatAction, recoverable: true, run: chatMessage,
+		description:   "Deliver a note or correlated reply to a bound AC Chat mailbox.",
+		payloadSchema: closedObject + `,"required":["text","messageId"],"properties":{"text":{"type":"string","minLength":1,"maxLength":4094},"messageId":{"type":"string"},"replyTo":{"type":"string"}}}`,
+	},
+	descriptor{
+		kind: "chat", name: ChatFileAction, recoverable: true, run: chatFilePart,
+		description:   "Store one bounded encrypted portion of an AC Chat file.",
+		payloadSchema: closedObject + `,"required":["messageId","name","size","sha256","index","data"],"properties":{"messageId":{"type":"string"},"name":{"type":"string"},"size":{"type":"integer"},"replyTo":{"type":"string"},"sha256":{"type":"string"},"expectReply":{"type":"boolean"},"index":{"type":"integer"},"data":{"type":"string"}}}`,
+	},
 )

@@ -709,6 +709,7 @@ var readOnlyVerbs = map[string]bool{"workspace-prs": true,
 	"groups": true, "workspaces": true, "knowledge": true, "queue": true, "threads": true,
 	"admin-members": true, "workspace-combined": true, "admin-requests": true,
 	"sent": true, "handoffs": true, "workspace-plugins": true,
+	"chat-mailboxes": true, "chat-mailbox-page": true,
 }
 
 // Handler serves the tray and coordinator APIs for every server.
@@ -722,6 +723,28 @@ func (m *Manager) Handler() http.Handler {
 		}
 		verb := r.PathValue("verb")
 		switch verb {
+		case "chat-mailboxes":
+			var in chatMailboxCatalogueQuery
+			d := json.NewDecoder(bytes.NewReader(raw))
+			d.DisallowUnknownFields()
+			if e = d.Decode(&in); e != nil {
+				reply(w, nil, errors.New("invalid request"))
+				return
+			}
+			res, err := m.chatMailboxes(r.Context(), in)
+			reply(w, res, err)
+			return
+		case "chat-mailbox-page":
+			var in chatMailboxQuery
+			d := json.NewDecoder(bytes.NewReader(raw))
+			d.DisallowUnknownFields()
+			if e = d.Decode(&in); e != nil {
+				reply(w, nil, errors.New("invalid request"))
+				return
+			}
+			res, err := m.chatMailboxPage(r.Context(), in)
+			reply(w, res, err)
+			return
 		case "remote-enable", "remote-disable", "remote-devices", "remote-revoke", "remote-rename":
 			var in remoteInput
 			d := json.NewDecoder(bytes.NewReader(raw))
@@ -826,6 +849,14 @@ func (m *Manager) Handler() http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(raw))
+		a.Handler().ServeHTTP(w, r)
+	})
+	mux.HandleFunc("POST /chat/{verb}", func(w http.ResponseWriter, r *http.Request) {
+		a, err := m.coordinatorAgent(r.Header.Get("X-Commander-Server"), r.PathValue("verb") != "wait")
+		if err != nil {
+			reply(w, nil, err)
+			return
+		}
 		a.Handler().ServeHTTP(w, r)
 	})
 	mux.HandleFunc("POST /coordinator/{verb}", func(w http.ResponseWriter, r *http.Request) {

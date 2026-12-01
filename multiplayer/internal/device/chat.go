@@ -1,0 +1,602 @@
+package device
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"agentcommander.network/pilot/internal/actions"
+	"agentcommander.network/pilot/internal/control"
+	"agentcommander.network/pilot/internal/identity"
+)
+
+type chatBinding struct {
+	user, device, resource, handle, peer, peerHandle, token, after string
+	expires                                                        time.Time
+	pairingID                                                      string
+}
+
+type chatInput struct {
+	As                    string                `json:"as,omitempty"`
+	Anchor                string                `json:"anchor,omitempty"`
+	File                  *actions.ChatFilePart `json:"file,omitempty"`
+	FromPart              int64                 `json:"fromPart,omitempty"`
+	Attempt               int                   `json:"attempt,omitempty"`
+	PartCount             int                   `json:"partCount,omitempty"`
+	Before                string                `json:"before,omitempty"`
+	Limit                 int                   `json:"limit,omitempty"`
+	Offset                int64                 `json:"offset,omitempty"`
+	AnswerTextAttachments bool                  `json:"answerTextAttachments,omitempty"`
+	AnswerMessages        bool                  `json:"answerMessages,omitempty"`
+	KeepPaired            bool                  `json:"keepPaired,omitempty"`
+	DeliveryOnly          bool                  `json:"deliveryOnly,omitempty"`
+	AllowFrom             string                `json:"allowFrom,omitempty"`
+	To                    string                `json:"to,omitempty"`
+	Text                  string                `json:"text,omitempty"`
+	ID                    string                `json:"id,omitempty"`
+	After                 string                `json:"after,omitempty"`
+	WaitSeconds           int                   `json:"waitSeconds,omitempty"`
+	MessageID             string                `json:"messageId,omitempty"`
+	ReplyTo               string                `json:"replyTo,omitempty"`
+}
+
+var errChatBinding = errors.New("bind this AC Chat session first")
+
+func (a *Agent) activeChat(s identity.Session, token string) (chatBinding, error) {
+	a.chatMu.Lock()
+	defer a.chatMu.Unlock()
+	binding := a.chat
+	if token == "" || subtle.ConstantTimeCompare([]byte(binding.token), []byte(token)) != 1 ||
+		binding.user != s.User || binding.device != s.Device || !binding.expires.After(time.Now()) {
+		return chatBinding{}, errChatBinding
+	}
+	return binding, nil
+}
+
+func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput) (chatBinding, error) {
+	if !idPattern.MatchString(in.As) || !idPattern.MatchString(in.AllowFrom) || in.As == in.AllowFrom {
+		return chatBinding{}, errors.New("provide your signed-in handle and one different peer handle")
+	}
+
+	var owner, peer control.User
+	if err := a.remote(ctx, s, "GET", "/v1/profile", nil, &owner); err != nil {
+		return chatBinding{}, err
+	}
+	if owner.Handle != in.As || owner.User != s.User {
+		return chatBinding{}, errors.New("chat handle must match the signed-in relay identity")
+	}
+	if err := a.remote(ctx, s, "GET", "/v1/users/"+url.PathEscape(in.AllowFrom), nil, &peer); err != nil {
+		return chatBinding{}, err
+	}
+	var social struct{ Friends []Friend }
+	if err := a.remote(ctx, s, "GET", "/v1/friends", nil, &social); err != nil {
+		return chatBinding{}, err
+	}
+	if !slices.ContainsFunc(social.Friends, func(friend Friend) bool {
+		return friend.User == peer.User && friend.Status == "accepted"
+	}) {
+		return chatBinding{}, errors.New("pair with the peer on this relay before binding AC Chat")
+	}
+
+	resource := ownerChatResource(s)
+	_, err := a.publishResourceWithChat(ctx, s, input{
+		ID: resource, Name: owner.Handle + " AC Chat", Kind: "agent", Target: resource,
+	}, false, true)
+	if err != nil {
+		return chatBinding{}, err
+	}
+	// An explicit new peer replaces the previous grant on this mailbox.
+	config := a.localConfig(s)
+	for _, grant := range config.Grants {
+		if grant.Resource == resource && (grant.Action == actions.ChatAction || grant.Action == actions.ChatFileAction) && grant.Peer != peer.User && grant.Group == "" {
+			if err := a.grant(ctx, s, input{ID: grant.ID}, true); err != nil {
+				return chatBinding{}, err
+			}
+		}
+	}
+	inbox, err := actions.ChatInbox(ctx, config, resource, peer.User, "", "", 0)
+	if err != nil {
+		return chatBinding{}, err
+	}
+	binding := chatBinding{
+		user: s.User, device: s.Device, resource: resource, handle: owner.Handle,
+		peer: peer.User, peerHandle: peer.Handle, token: newID(),
+		expires: time.Now().UTC().Add(24 * time.Hour),
+	}
+	if !in.KeepPaired {
+		if err := a.grant(ctx, s, input{
+			Resource: resource, Handle: peer.Handle, Capability: actions.ChatAction, Approval: "auto", ExpiresAt: binding.expires,
+		}, false); err != nil {
+			return chatBinding{}, err
+		}
+		if err := a.grant(ctx, s, input{
+			Resource: resource, Handle: peer.Handle, Capability: actions.ChatFileAction, Approval: "auto",
+			ExpiresAt: binding.expires, MaxUses: control.ChatFileUses,
+		}, false); err != nil {
+			return chatBinding{}, err
+		}
+	}
+	if len(inbox.Messages) > 0 {
+		binding.after = inbox.Messages[len(inbox.Messages)-1].ID
+	}
+	return binding, nil
+}
+
+func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) (any, error) {
+	a.edit.Lock()
+	defer a.edit.Unlock()
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	binding, err := a.enrollChat(ctx, s, in)
+	if err != nil {
+		return nil, err
+	}
+	if in.KeepPaired {
+		receiver := managedReceiver(binding, chatInput{})
+		if err := a.enrollChatPairing(ctx, s, &receiver); err != nil {
+			return nil, err
+		}
+		binding.expires, binding.pairingID = receiver.ExpiresAt, receiver.PairingID
+	} else if err := a.setManagedChat(s, nil); err != nil {
+		return nil, err
+	}
+	a.chatMu.Lock()
+	a.chat = binding
+	a.chatMu.Unlock()
+	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires}, nil
+}
+
+func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
+	if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) {
+		return nil, errors.New("provide the bound peer handle and a stable message ID")
+	}
+	messageID := key(binding.resource + "\x00" + binding.peer + "\x00message\x00" + in.ID)
+	if replyTo != "" {
+		// A reply belongs to the retained inbox item, even after a rebind.
+		messageID = key(binding.resource + "\x00" + in.ID)
+	}
+	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo, DeliveryOnly: in.DeliveryOnly}
+	if !payload.Valid() {
+		return nil, actions.ErrInvalid
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, "", raw)
+}
+
+func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage) (any, error) {
+	var catalog struct {
+		Resources []control.Resource
+		Directory []control.DirectoryResource
+	}
+	s, err := a.readWithRenewal(ctx, s, func(current identity.Session) error {
+		return a.remote(ctx, current, http.MethodGet, "/v1/resources", nil, &catalog)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var destination string
+	for _, r := range catalog.Resources {
+		if !matchesChatPeer(r, binding) || !slices.Contains(r.Actions, action) {
+			continue
+		}
+		if destination != "" {
+			return nil, errors.New("peer has more than one AC Chat device inbox")
+		}
+		destination = r.ID
+	}
+	if destination == "" {
+		return nil, a.chatGrantError(ctx, s, binding, action, catalog.Directory)
+	}
+	target := Target{destination, action, raw}
+	if previousOperation != "" {
+		if err := a.authorizeChatFileRetry(ctx, s, binding, previousOperation, target); err != nil {
+			return nil, err
+		}
+	}
+	sent, err := sentChatIntent(binding.peer, action, raw)
+	if err != nil {
+		return nil, err
+	}
+	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}, chat: &sent})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"messageId": messageID, "submission": result}, nil
+}
+
+type chatGrantRefusal struct {
+	code, action, peer, message string
+	available                   []string
+	limit                       *control.LimitUsage
+}
+
+func (e *chatGrantRefusal) Error() string { return e.message }
+
+func (e *chatGrantRefusal) fields() map[string]any {
+	fields := map[string]any{"code": e.code, "action": e.action, "peer": e.peer, "available": e.available}
+	if e.limit != nil {
+		fields["expiresAt"], fields["maxUses"], fields["used"] = e.limit.ExpiresAt, e.limit.MaxUses, e.limit.Used
+	}
+	return fields
+}
+
+func matchesChatPeer(resource control.Resource, binding chatBinding) bool {
+	return resource.Owner == binding.peer && resource.Handle == binding.peerHandle &&
+		resource.Kind == "agent" && strings.HasPrefix(resource.ID, "chat-") && !resource.InboxEnded
+}
+
+// The catalog omits actions with no available uses. Its directory still
+// includes the offered actions. Consult the grantee's own grant view only
+// when an offered action is missing from the available catalog.
+func (a *Agent) chatGrantError(ctx context.Context, s identity.Session, binding chatBinding, action string, directory []control.DirectoryResource) error {
+	refusal := &chatGrantRefusal{
+		code: "peer-not-bound", action: action, peer: binding.peerHandle,
+		message: "peer has not bound AC Chat and granted this handle access", available: []string{},
+	}
+	var mailbox *control.DirectoryResource
+	for i := range directory {
+		entry := &directory[i]
+		if !matchesChatPeer(entry.Resource, binding) {
+			continue
+		}
+		if mailbox != nil {
+			return errors.New("peer has more than one AC Chat device inbox")
+		}
+		mailbox = entry
+	}
+	if mailbox == nil {
+		return refusal
+	}
+	for _, candidate := range mailbox.GrantedActions {
+		if candidate == actions.ChatAction || candidate == actions.ChatFileAction {
+			refusal.available = append(refusal.available, candidate)
+		}
+	}
+	if !slices.Contains(mailbox.Actions, action) {
+		refusal.code = "peer-not-offering"
+		refusal.message = fmt.Sprintf("%s's AC Chat inbox does not offer %s", binding.peerHandle, action)
+		return refusal
+	}
+	var grants struct{ Grants []control.Grant }
+	if err := a.remote(ctx, s, "GET", "/v1/grants", nil, &grants); err != nil {
+		return err
+	}
+	refusal.code = "action-not-granted"
+	refusal.message = fmt.Sprintf("%s has not granted you AC Chat %s access", binding.peerHandle, action)
+	for _, grant := range grants.Grants {
+		if grant.Resource != mailbox.ID || grant.Owner != binding.peer || grant.Grantee != s.User {
+			continue
+		}
+		limit, ok := chatActionLimit(grant, action)
+		if !ok {
+			continue
+		}
+		switch {
+		case !limit.ExpiresAt.After(time.Now()):
+			refusal.code = "grant-expired"
+			refusal.message = fmt.Sprintf("%s's AC Chat %s grant expired. Ask the peer to renew it", binding.peerHandle, action)
+		case limit.Used >= limit.MaxUses:
+			refusal.code = "grant-exhausted"
+			refusal.message = fmt.Sprintf("%s's AC Chat %s grant is exhausted. Ask the peer to renew it", binding.peerHandle, action)
+		default:
+			// The grant may have been renewed after the catalog was read.
+			return errors.New("AC Chat access changed during the send. Retry with the same message ID")
+		}
+		refusal.limit = &limit
+		return refusal
+	}
+	return refusal
+}
+
+func chatActionLimit(grant control.Grant, action string) (control.LimitUsage, bool) {
+	for _, limit := range grant.Limits {
+		if limit.Action == action {
+			return limit, true
+		}
+	}
+	if len(grant.Limits) == 0 && slices.Contains(grant.Actions, action) {
+		return control.LimitUsage{Limit: control.Limit{
+			Action: action, ExpiresAt: grant.ExpiresAt, MaxUses: grant.MaxUses,
+		}, Used: grant.Used}, true
+	}
+	return control.LimitUsage{}, false
+}
+
+func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding chatBinding, id string) (string, error) {
+	note, err := actions.FindChatNote(ctx, a.localConfig(s), binding.resource, binding.peer, id)
+	if err != nil {
+		return "", err
+	}
+	return note.MessageID, nil
+}
+
+func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding chatBinding, operation string, in chatInput) (any, error) {
+	switch operation {
+	case "send":
+		return a.sendChat(ctx, s, binding, in, "")
+	case "file-part":
+		if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) || in.File == nil || in.Attempt < 0 {
+			return nil, actions.ErrInvalid
+		}
+		part := *in.File
+		part.ReplyTo = ""
+		part.MessageID = key(binding.resource + "\x00" + binding.peer + "\x00file\x00" + in.ID)
+		if in.ReplyTo != "" {
+			replyTo, err := a.chatReplyTarget(ctx, s, binding, in.ReplyTo)
+			if err != nil {
+				return nil, err
+			}
+			part.ReplyTo = replyTo
+			part.MessageID = key(binding.resource + "\x00reply-file\x00" + in.ReplyTo)
+		}
+		if !part.Valid() {
+			return nil, actions.ErrInvalid
+		}
+		raw, err := json.Marshal(part)
+		if err != nil {
+			return nil, err
+		}
+		operation := chatFileOperation(part.MessageID, part.Index, in.Attempt)
+		var previous string
+		if in.Attempt > 0 {
+			previous = chatFileOperation(part.MessageID, part.Index, in.Attempt-1)
+		}
+		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw)
+	case "message-status":
+		return a.chatMessageStatus(ctx, s, binding, in.MessageID)
+	case "file-status":
+		return a.chatFileStatus(ctx, s, binding, in)
+	case "read-file":
+		return actions.ReadChatFile(ctx, a.localConfig(s), binding.resource, binding.peer, in.MessageID, in.Offset)
+	case "sent":
+		return a.chatSentHistory(ctx, s, binding, in.Before, in.Limit)
+	case "history":
+		page, err := actions.ChatHistory(ctx, a.localConfig(s), binding.resource, binding.peer, in.Before, in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := a.activeChat(s, binding.token); err != nil {
+			return nil, err
+		}
+		return struct {
+			actions.ChatHistoryResult
+			From string `json:"from"`
+		}{page, binding.peerHandle}, nil
+	case "wait":
+		result, err := actions.ChatInbox(ctx, a.localConfig(s), binding.resource, binding.peer, in.After, in.ReplyTo, in.WaitSeconds)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := a.activeChat(s, binding.token); err != nil {
+			return nil, err
+		}
+		type note struct {
+			actions.ChatNote
+			From string `json:"from"`
+		}
+		notes := make([]note, 0, len(result.Messages))
+		for _, message := range result.Messages {
+			notes = append(notes, note{ChatNote: message, From: binding.peerHandle})
+		}
+		return map[string]any{"messages": notes, "truncated": result.Truncated}, nil
+	case "reply":
+		replyTo, err := a.chatReplyTarget(ctx, s, binding, in.MessageID)
+		if err != nil {
+			return nil, err
+		}
+		in.To = binding.peerHandle
+		in.ID = "reply-" + in.MessageID
+		return a.sendChat(ctx, s, binding, in, replyTo)
+	default:
+		return nil, errors.New("unknown AC Chat operation")
+	}
+}
+
+func chatFileOperation(messageID string, index int64, attempt int) string {
+	original := messageID + "\x00" + strconv.FormatInt(index, 10)
+	if attempt == 0 {
+		return key(original)
+	}
+	return key(original + "\x00" + strconv.Itoa(attempt))
+}
+
+func (a *Agent) authorizeChatFileRetry(ctx context.Context, s identity.Session, binding chatBinding, previousOperation string, target Target) error {
+	path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(previousOperation)+".json")
+	record, err := readSendRecord(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("The previous AC Chat file attempt was not submitted")
+	}
+	if err != nil {
+		return err
+	}
+	intent, err := json.Marshal(Submit{ID: previousOperation, Targets: []Target{target}})
+	if err != nil {
+		return err
+	}
+	if record.Digest != key(string(intent)) {
+		return errors.New("An AC Chat file retry must use the original bytes and recipient")
+	}
+	row, err := a.chatDelivery(ctx, s, binding, previousOperation, actions.ChatFileAction)
+	if err != nil {
+		return err
+	}
+	status, _ := row["status"].(string)
+	if !retryableChatFile(status) {
+		return errors.New("Only expired or uncertain AC Chat file parts can be resubmitted")
+	}
+	return nil
+}
+
+func retryableChatFile(status string) bool {
+	return status == "expired" || status == "uncertain"
+}
+
+func (a *Agent) chatDelivery(ctx context.Context, s identity.Session, binding chatBinding, operation, action string) (map[string]any, error) {
+	result, err := a.receipt(ctx, s, operation)
+	if errors.Is(err, errUnknownSubmission) {
+		return map[string]any{"status": "unsubmitted"}, nil
+	}
+	if err != nil {
+		var refusal statusError
+		// A submission may have been journaled locally without reaching the
+		// relay. Its sealed deadline still prevents that attempt from delivering.
+		if errors.As(err, &refusal) && refusal.code == http.StatusNotFound {
+			path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(operation)+".json")
+			record, readErr := readSendRecord(path)
+			if readErr == nil && len(record.Wire.Children) == 1 {
+				child := record.Wire.Children[0]
+				a.mu.Lock()
+				peer := a.policy.Pins[child.Device]
+				a.mu.Unlock()
+				if child.Action == action && peer.User == binding.peer {
+					status := "unconfirmed"
+					if !child.ExpiresAt.After(time.Now()) {
+						status = "expired"
+					}
+					return map[string]any{"status": status}, nil
+				}
+			}
+		}
+		return nil, err
+	}
+	rows := allRows(result)
+	if len(rows) != 1 || rows[0]["action"] != action || rows[0]["peer"] != binding.peer {
+		return nil, actions.ErrDenied
+	}
+	return rows[0], nil
+}
+
+func (a *Agent) chatMessageStatus(ctx context.Context, s identity.Session, binding chatBinding, messageID string) (any, error) {
+	if !chatMessageID(messageID) {
+		return nil, actions.ErrInvalid
+	}
+	row, err := a.chatDelivery(ctx, s, binding, messageID, actions.ChatAction)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.activeChat(s, binding.token); err != nil {
+		return nil, err
+	}
+	status, _ := row["status"].(string)
+	result := map[string]any{"messageId": messageID, "status": status, "deliveryVerified": false}
+	if status != "completed" {
+		return result, nil
+	}
+	proof, _ := row["result"].(map[string]any)
+	child, _ := row["id"].(string)
+	// The recipient's signed mailbox result uses the recipient's action
+	// receipt ID, derived from the original sender and relay child ID.
+	if child == "" || proof["status"] != "completed" || proof["messageId"] != key(s.User+"\x00"+child) {
+		result["status"] = "unverified"
+		return result, nil
+	}
+	result["deliveryVerified"] = true
+	result["inboxId"] = proof["messageId"]
+	return result, nil
+}
+
+func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding chatBinding, in chatInput) (any, error) {
+	messageID, decodeErr := hex.DecodeString(in.MessageID)
+	const maxPage = 32
+	if decodeErr != nil || len(messageID) != 32 || in.FromPart < 0 || in.FromPart > math.MaxInt64-maxPage ||
+		in.PartCount < 1 || in.PartCount > maxPage || in.Attempt < 0 {
+		return nil, actions.ErrInvalid
+	}
+	type partStatus struct {
+		Index      int64                   `json:"index"`
+		Status     string                  `json:"status"`
+		Retryable  bool                    `json:"retryable,omitempty"`
+		Attachment *actions.ChatAttachment `json:"attachment,omitempty"`
+	}
+	parts := make([]partStatus, 0, in.PartCount)
+	for index := in.FromPart; index < in.FromPart+int64(in.PartCount); index++ {
+		row, err := a.chatDelivery(ctx, s, binding, chatFileOperation(in.MessageID, index, in.Attempt), actions.ChatFileAction)
+		if err != nil {
+			return nil, err
+		}
+		part := partStatus{Index: index}
+		part.Status, _ = row["status"].(string)
+		part.Retryable = retryableChatFile(part.Status)
+		if part.Status == "completed" {
+			value, _ := json.Marshal(row["result"])
+			var proof struct {
+				MessageID  string
+				Attachment *actions.ChatAttachment
+			}
+			if json.Unmarshal(value, &proof) != nil || proof.MessageID != in.MessageID {
+				part.Status = "unverified"
+			} else {
+				part.Attachment = proof.Attachment
+			}
+		}
+		parts = append(parts, part)
+	}
+	if _, err := a.activeChat(s, binding.token); err != nil {
+		return nil, err
+	}
+	return map[string]any{"messageId": in.MessageID, "parts": parts, "attempt": in.Attempt, "nextPart": in.FromPart + int64(in.PartCount)}, nil
+}
+
+func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	var in chatInput
+	if err := body(r, &in); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	s, err := a.getSession(r.Context())
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	operation := r.PathValue("verb")
+	switch operation {
+	case "bind":
+		out, err := a.bindChat(r.Context(), s, in)
+		reply(w, out, err)
+		return
+	case "bind-managed":
+		out, err := a.bindManagedChat(r.Context(), s, in)
+		reply(w, out, err)
+		return
+	case "connect-managed":
+		out, err := a.connectManagedChat(r.Context(), s, in.As)
+		reply(w, out, err)
+		return
+	case "inbox-managed":
+		out, err := a.managedChatInbox(r.Context(), s, in.As, in.After)
+		reply(w, out, err)
+		return
+	case "unbind-managed":
+		reply(w, nil, a.unbindManagedChat(r.Context(), s, in.As))
+		return
+	}
+	header := r.Header.Values("Authorization")
+	if len(header) != 1 || !strings.HasPrefix(header[0], "Bearer ") {
+		reply(w, nil, errChatBinding)
+		return
+	}
+	binding, err := a.activeChat(s, strings.TrimPrefix(header[0], "Bearer "))
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	out, err := a.chatOperation(r.Context(), s, binding, operation, in)
+	reply(w, out, err)
+}

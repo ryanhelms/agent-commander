@@ -34,6 +34,7 @@ type pilotPeer struct {
 	turns                              atomic.Int32
 	ended                              atomic.Bool
 	workspaceStarts                    atomic.Int32
+	managedChat                        atomic.Bool
 	workspaceRuns                      sync.Map
 }
 
@@ -99,7 +100,11 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		event(map[string]any{"type": "RUN_FINISHED", "runId": in.RunID})
 	})
 	mux.HandleFunc("GET /v1/runs/"+who.run, func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(map[string]string{"id": who.run, "path": socketDir, "client": "codex", "status": "completed"})
+		client := "codex"
+		if who.managedChat.Load() {
+			client = "claude"
+		}
+		json.NewEncoder(w).Encode(map[string]string{"id": who.run, "path": socketDir, "client": client, "status": "completed", "coordinator_id": who.actor, "managed_chat_reply": "supported", "managed_chat_messages": "supported", "managed_chat_codex": "supported"})
 	})
 	mux.HandleFunc("/v1/network/workspace-handoffs/{handoff}", func(w http.ResponseWriter, req *http.Request) {
 		id := req.PathValue("handoff")
@@ -117,6 +122,9 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 			ExpectedHead string
 			ExpiresAt    time.Time
 			ManualStart  bool
+			CaptureReply bool
+			ChatReply    bool
+			Text         string
 		}
 		if json.NewDecoder(req.Body).Decode(&in) != nil || in.Anchor != who.run || !time.Now().Before(in.ExpiresAt) {
 			http.Error(w, "invalid workspace binding or deadline", http.StatusBadRequest)
@@ -129,6 +137,15 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		}
 		now := time.Now().UTC()
 		observed := map[string]any{"run": who.otherRun.run, "state": "unverified", "acceptedAt": now}
+		if in.CaptureReply && who.managedChat.Load() && strings.Contains(in.Text, "result exactly pong") {
+			observed["reply"] = "pong"
+		}
+		if in.ChatReply && in.Text == "What is six times seven?" {
+			observed["state"], observed["reply"] = "completed", "42"
+		}
+		if in.ChatReply && in.Text == strings.Repeat("Long UTF-8 context: café. ", 1500)+"\nWhat is seven times eight?" {
+			observed["state"], observed["reply"] = "completed", "56"
+		}
 		if in.ExpectedHead == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
 			observed["state"], observed["verifiedAt"], observed["head"] = "verified", now, in.ExpectedHead
 		}

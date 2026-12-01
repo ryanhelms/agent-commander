@@ -44,6 +44,7 @@ type Target struct {
 type Submit struct {
 	ID      string   `json:"id"`
 	Targets []Target `json:"targets"`
+	chat    *chatSentIntent
 }
 type outbound struct {
 	ID       string              `json:"id"`
@@ -142,14 +143,17 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 	case errors.Is(e, os.ErrNotExist):
 		discoverStarted := time.Now()
 		onlyHandoffs := !slices.ContainsFunc(in.Targets, func(t Target) bool { return t.Action != "agent.handoff" })
+		retryReads := !slices.ContainsFunc(in.Targets, func(t Target) bool {
+			return t.Action != "agent.handoff" && t.Action != actions.ChatAction && t.Action != actions.ChatFileAction
+		})
 		var resources []control.Resource
 		discover := func(current identity.Session) error {
 			var err error
 			resources, err = a.resources(ctx, current)
 			return err
 		}
-		if onlyHandoffs {
-			s, e = a.readHandoff(ctx, s, discover)
+		if retryReads {
+			s, e = a.readWithRenewal(ctx, s, discover)
 		} else {
 			e = discover(s)
 		}
@@ -178,8 +182,8 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 				p, err = a.pin(ctx, current, r.Owner, r.Device)
 				return err
 			}
-			if onlyHandoffs {
-				s, e = a.readHandoff(ctx, s, lookup)
+			if retryReads {
+				s, e = a.readWithRenewal(ctx, s, lookup)
 			} else {
 				e = lookup(s)
 			}
@@ -224,6 +228,11 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		}
 	default:
 		return nil, e
+	}
+	if in.chat != nil {
+		if err := a.storeChatSent(ctx, s, *in.chat); err != nil {
+			return nil, err
+		}
 	}
 	// A lost HTTP response can still mean the relay accepted these children.
 	if record.pendingAudit() {
@@ -363,6 +372,9 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 	a.updateRequesterAudit(s.User, sub.ID, record.pendingAudit())
 	return map[string]any{"id": sub.ID, "children": out}, nil
 }
+
+var errUnknownSubmission = errors.New("unknown coordinator submission")
+
 func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any, error) {
 	path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(id)+".json")
 	started := time.Now()
@@ -374,7 +386,7 @@ func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any
 	defer unlock()
 	record, e := readSendRecord(path)
 	if errors.Is(e, os.ErrNotExist) {
-		return nil, errors.New("unknown coordinator submission")
+		return nil, errUnknownSubmission
 	}
 	if e != nil {
 		return nil, e
@@ -432,7 +444,10 @@ func (a *Agent) receiveLoop() {
 			continue
 		}
 		var l control.Lease
-		e = a.remote(a.ctx, s, "POST", "/v1/session", nil, &l)
+		e = a.recoverManagedChatPolicy(a.ctx, s)
+		if e == nil {
+			e = a.remote(a.ctx, s, "POST", "/v1/session", nil, &l)
+		}
 		if e == nil {
 			e = a.remote(a.ctx, s, "PUT", "/v1/session", proof(l), &l)
 		}
@@ -630,8 +645,9 @@ func (a *Agent) deliver(ctx context.Context, s identity.Session, l control.Lease
 	}
 	payload, verify := a.keys.Open(peer, header(c, "request"), c.Envelope)
 	var claim struct {
-		Claimed bool
-		Child   struct{ GrantGroup string }
+		Claimed       bool
+		Child         struct{ ID, GrantGroup string }
+		ChatFileDebit *control.ChatFileDebit
 	}
 	claimStarted := time.Now()
 	e = a.remote(ctx, s, "POST", "/v1/children/"+id+"/claim", proof(l), &claim)
@@ -646,6 +662,9 @@ func (a *Agent) deliver(ctx context.Context, s identity.Session, l control.Lease
 	}
 	c.GrantGroup = claim.Child.GrantGroup
 	p := claimedRequest{child: c, payload: payload, peer: peer, arrived: time.Now().UTC()}
+	if claim.Child.ID == c.ID {
+		p.chatFileDebit = claim.ChatFileDebit
+	}
 	if verify == nil && c.Action == "app.build" {
 		challenge, err := actions.ParseDesktopBuildChallenge(payload)
 		if err != nil {
@@ -684,7 +703,9 @@ func (a *Agent) finish(ctx context.Context, s identity.Session, l control.Lease,
 		}
 		task, cancel := context.WithDeadline(ctx, deadline)
 		started := time.Now()
-		result, actionErr = actions.Execute(task, a.localConfig(s), actions.Request{ID: c.ID, Peer: c.Sender, Group: c.GrantGroup, Resource: c.Resource, Action: c.Action, Payload: p.payload, Deadline: c.ExpiresAt})
+		cfg := a.localConfig(s)
+		useChatFileDebit(cfg.Grants, c, p.chatFileDebit)
+		result, actionErr = actions.Execute(task, cfg, actions.Request{ID: c.ID, Peer: c.Sender, Group: c.GrantGroup, Resource: c.Resource, Action: c.Action, Payload: p.payload, Deadline: c.ExpiresAt})
 		if c.Action == "agent.handoff" {
 			a.traceHandoff("recipient", "local_delivery", c.ID, c.Parent, started, time.Now(), actionErr == nil)
 		}
@@ -760,6 +781,8 @@ func (a *Agent) syncWorkspaceHandoffs(ctx context.Context, who identity.Session,
 			}
 			return admission.Allowed, err
 		})
+		a.renewChatPairing(ctx, session)
+		a.syncManagedChat(ctx, session, lease)
 		if !wait(ctx, 500*time.Millisecond) {
 			return
 		}
