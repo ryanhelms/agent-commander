@@ -290,11 +290,13 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
   assert.equal(questionEvent.meta.attachment_name, attachment.name);
 });
 
-test('an upload deadline returns a resume cursor before the client times out', { timeout: 5000 }, async t => {
+test('an interrupted upload returns its resume cursor even before the first acknowledgement', { timeout: 8000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ac-chat-upload-deadline-'));
   const socket = join(dir, 'mcp.sock');
   const received = [];
   const stalled = new Set();
+  let unavailable = true;
+  let rejectedAttempts = 0;
   const binding = randomUUID();
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -303,8 +305,16 @@ test('an upload deadline returns a resume cursor before the client times out', {
     if (req.url === '/chat/file-part') {
       const { id, file } = JSON.parse(Buffer.concat(chunks).toString());
       received.push({ id, index: file.index, sha256: file.sha256 });
+      if (file.expectReply && unavailable) {
+        if (++rejectedAttempts <= 3) {
+          res.end(JSON.stringify({ ok: false, error: 'relay HTTP 503: acknowledgement temporarily unavailable' }));
+        } else {
+          res.destroy();
+        }
+        return;
+      }
       const stopAt = id === 'slow-first' ? 0 : 1;
-      if (file.index === stopAt && !stalled.has(id)) {
+      if (!file.expectReply && file.index === stopAt && !stalled.has(id)) {
         stalled.add(id);
         return;
       }
@@ -345,6 +355,29 @@ test('an upload deadline returns a resume cursor before the client times out', {
     assert.deepEqual(parts.map(part => part.index), cursor === 0 ? [0, 0, 1] : [0, 1, 1]);
     assert.ok(parts.every(part => part.sha256 === partial.attachment.sha256));
   }
+  const normalSender = client(t, socket, false);
+  await normalSender.call('tools/call', { name: 'ac_chat_setup', arguments: { as: 'ryan', allowFrom: 'nicc' } });
+  const send = args => normalSender.call('tools/call', {
+    name: 'ac_chat_send', arguments: { to: 'nicc', text, expectReply: true, ...args },
+  }).then(result => {
+    assert.equal(result.isError, undefined);
+    return JSON.parse(result.content[0].text);
+  });
+  const paused = await send({});
+  assert.equal(paused.complete, false);
+  assert.equal(paused.nextPart, 0);
+  assert.equal(paused.messageId, undefined);
+  assert.match(paused.interruption, /socket hang up/);
+  const unacknowledged = received.filter(part => part.id === paused.id);
+  assert.equal(unacknowledged.length, 5);
+  assert.ok(unacknowledged.every(part => part.index === 0 && part.sha256 === paused.attachment.sha256));
+
+  unavailable = false;
+  const resumed = await send({ id: paused.id, fromPart: paused.nextPart, sha256: paused.attachment.sha256 });
+  assert.equal(resumed.complete, true);
+  assert.equal(resumed.messageId, 'same-message-' + paused.id);
+  assert.deepEqual(received.filter(part => part.id === paused.id).slice(-2).map(part => part.index), [0, 1]);
+
 });
 
 test('large files and oversized text travel as assembled attachments', { timeout: 10000 }, async t => {

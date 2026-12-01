@@ -335,14 +335,20 @@ async function fileDigest(handle, stamp) {
   return digest;
 }
 
+const transientUploadCodes = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOENT', 'EPIPE', 'ETIMEDOUT']);
+
+function canRetryFilePart(error) {
+  return transientUploadCodes.has(error.code) ||
+    /relay HTTP (429|502|503|504):|AC Chat timed out/.test(error.message);
+}
+
 async function submitFilePart(body, current, signal) {
   for (let attempt = 0; ; attempt++) {
     if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
     try {
       return await daemon('file-part', body, current.token, signal);
     } catch (error) {
-      const transient = /relay HTTP (429|502|503|504):|AC Chat timed out/.test(error.message);
-      if (!transient || attempt >= 4) throw error;
+      if (!canRetryFilePart(error) || attempt >= 4) throw error;
       await delay(150 * 2 ** attempt + Math.random() * 75, undefined, { signal });
     }
   }
@@ -387,7 +393,7 @@ async function sendParts(to, id, file, readPart, {
     result = outcomes.findLast(outcome => outcome.status === 'fulfilled')?.value ?? result;
     const failure = outcomes[failed].reason;
     const timedOut = deadline.aborted && (failure === deadline.reason || failure.cause === deadline.reason);
-    if (!result && !timedOut) throw failure;
+    if (!result && !timedOut && !canRetryFilePart(failure)) throw failure;
     nextPart += failed;
     interruption = timedOut ? 'AC Chat upload paused at the batch time limit.' : failure.message;
     break;
