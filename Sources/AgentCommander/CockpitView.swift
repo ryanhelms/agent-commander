@@ -734,7 +734,7 @@ struct CockpitScreen: View {
     private var frame: AnyView {
         guard let shell else {
             return AnyView(CockpitShell {
-                navigation
+                self.navigation
             } banners: {
                 banners
             } canvas: {
@@ -745,9 +745,9 @@ struct CockpitScreen: View {
             })
         }
         // The plugins' environment values and sheets go around the shell, in registration order.
-        let navigation = shellNavigation(shell)
-        let added = surfaces(shell, navigation)
-        return shellFrame(shell, navigation, added).windowSurfaces(added)
+        let liveNavigation = shellNavigation(shell)
+        let added = surfaces(shell, liveNavigation)
+        return shellFrame(shell, liveNavigation, added).windowSurfaces(added)
     }
 
     /// What the system plugins add to this window around its pages: title-bar items, readouts,
