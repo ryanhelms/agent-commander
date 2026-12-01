@@ -13,11 +13,12 @@ import Testing
     /// A model on the fixture with a state file of its own. The fixture reads its state path from
     /// the environment, which every test in the process shares, so each model here runs it through
     /// a launcher that names its own file. Tests that change state can then run side by side.
-    static func fixtureModel(_ name: String, in shared: URL? = nil) async throws -> MultiplayerModel {
+    static func fixtureModel(_ name: String, in shared: URL? = nil, now: Date? = nil) async throws -> MultiplayerModel {
         let folder = shared ?? FileManager.default.temporaryDirectory.appendingPathComponent("multiplayer-remote-\(name)-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let launcher = folder.appendingPathComponent("fixture")
-        let script = "#!/bin/sh\nCOMMANDER_NETWORK_FIXTURE_STATE='\(folder.path)/state.json' exec '\(MultiplayerRenderTests.fixture.path)' \"$@\"\n"
+        let clockAssignment = now.map { "COMMANDER_NETWORK_FIXTURE_NOW=\(Int($0.timeIntervalSince1970)) " } ?? ""
+        let script = "#!/bin/sh\nCOMMANDER_NETWORK_FIXTURE_STATE='\(folder.path)/state.json' \(clockAssignment)exec '\(MultiplayerRenderTests.fixture.path)' \"$@\"\n"
         try script.write(to: launcher, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcher.path)
         let model = MultiplayerModel(client: MultiplayerClient(helper: MultiplayerProcessHelper(executable: launcher)),
