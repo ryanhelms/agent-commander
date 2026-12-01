@@ -529,8 +529,8 @@ func workerObservations(ctx context.Context, client *agentacp.Sessions, ref *mod
 					continue
 				}
 				activity := source.captureObservation(ctx, event)
-				if activity != nil {
-					entry := idleSourcedEvent(event, activity)
+				entry := idleSourcedEvent(event, activity)
+				if activity != nil || isPromptSuggestionEvent(entry) {
 					if source.v2 != nil {
 						if message, ok := acpV2Message(event, activity); ok {
 							entry = message
@@ -659,7 +659,8 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 				}
 			}
 			portableRef := source.captureObservation(ctx, e)
-			if ext := paramsSource(e); ext != nil && portableRef == nil && ctx.Err() == nil {
+			if ext := paramsSource(e); ext != nil && portableRef == nil && ctx.Err() == nil &&
+				!isPromptSuggestionEvent(acpExtensionEvent(e, "live")) {
 				return "failed", false, errors.New("could not publish selected session update source")
 			}
 			if e.GetTurnId() != turnID {
@@ -746,14 +747,7 @@ func runACPTurn(ctx context.Context, client *agentacp.Sessions, request *model.S
 			case e.GetExtension() != nil || typedObservation(e):
 				flushText()
 				event := acpExtensionEvent(e, "live")
-				if event.ACP == nil {
-					event.ACP = portableRef
-				} else if portableRef != nil {
-					event.ACP.Cursor = portableRef.Cursor
-				}
-				if event.ACP != nil {
-					event.ACP.TurnID = e.TurnId
-				}
+				attachACPActivityRef(&event, e, portableRef, e.TurnId)
 				s.line(event.TerminalText())
 				s.recordDetailed(event, planDetail(e, event.ACP))
 			case e.GetText() != nil && e.GetText().Speaker == model.Speaker_SPEAKER_SYSTEM:

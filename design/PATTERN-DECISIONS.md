@@ -494,7 +494,7 @@ The ACP permission preview keeps the IDs, order and captions of the options in t
 
 A replay history gap marks a missing range and has no source cursor. The next original record keeps its own source identity. A child session has an opaque identity scoped to its harness and root session. The preview carries only that identity and the bounded lifecycle state. The original child record stays in the owner-scoped source inspector.
 
-The legacy Claude runner recognizes API errors and hook signals from their structured envelopes and sends a bounded preview to the service. A final error replaces the same addressed transcript row, including when that row has already been published. Ordinary output keeps the existing projection. Prompt suggestion verification remains pending the published SDK with negotiation support.
+The legacy Claude runner recognizes API errors and hook signals from their structured envelopes and sends a bounded preview to the service. A final error replaces the same addressed transcript row, including when that row has already been published. Ordinary output keeps the existing projection. Prompt suggestion previews carry the count. A live source cursor requires the exact retained ACP record for the worker's session, cursor and turn. Composer suggestions are omitted from stopped replay. Live negotiation verification remains pending the published SDK.
 
 ## Pretty conversation
 

@@ -60,9 +60,9 @@ func TestLiveWireRetentionAccountsForEnvelopeAndOriginalIndependently(t *testing
 				Event: &model.Observation_TurnEnded{TurnEnded: &model.TurnEnded{Reason: "failed"}},
 				WireProvenance: &model.WireProvenance{Method: "session/prompt", IdJson: proto.String("2e+0"),
 					Kind: model.WireMessageKind_WIRE_MESSAGE_KIND_ERROR, AdditionalFieldsJson: tc.extras}}
-			raw, err := encodeLiveObservation(obs, 1024)
+			raw, retained, err := encodeLiveObservation(obs, 1024)
 			var got model.Observation
-			if err != nil || len(raw) > 1024 || protojson.Unmarshal(raw, &got) != nil || got.WireProvenance.GetIdJson() != "2e+0" {
+			if err != nil || retained == tc.omitPayload || len(raw) > 1024 || protojson.Unmarshal(raw, &got) != nil || got.WireProvenance.GetIdJson() != "2e+0" {
 				t.Fatalf("lost selected peer identity under retention limit: %v %s", err, raw)
 			}
 			if tc.omitPayload {

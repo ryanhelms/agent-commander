@@ -18,6 +18,8 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 )
 
+const promptSuggestionsKind = "prompt_suggestions_update"
+
 func configureACPActivity(config *runtime.Config) {
 	enabled := os.Getenv("AGENT_COMMANDER_ACP_SESSION_ACTIVITY") == "on"
 	config.ChildSessions = enabled
@@ -29,6 +31,10 @@ func configureACPActivity(config *runtime.Config) {
 // properties and open values are addressable in the worker's scoped history.
 func acpActivityEvent(update *acpprocessor.Update, source, cursor string) service.ConsoleEvent {
 	a := update.Activity(source, cursor)
+	if a.Kind == promptSuggestionsKind {
+		a.Cursor = ""
+		a.ItemCount, _ = promptSuggestionCount(update)
+	}
 	value := "[ACP " + a.Kind + "]"
 	kind := "output"
 	v := &update.Value
@@ -123,6 +129,9 @@ func acpExtensionEvent(obs *model.Observation, source string) service.ConsoleEve
 	if update, ok := acpprocessor.ExtensionUpdate(ext); ok {
 		return acpObservationActivity(&update, obs, source)
 	}
+	if isUnparsedPromptSuggestion(ext) {
+		return unparsedPromptSuggestion(source)
+	}
 	if ext.GetType() == "subagent_update" {
 		return service.ConsoleEvent{Kind: "output", Text: "Provider child session",
 			ACP: acpprocessor.Reference(source, obs.GetCursor(), "subagent_update", "")}
@@ -152,6 +161,79 @@ func acpObservationActivity(update *acpprocessor.Update, obs *model.Observation,
 		event.ACP.Child = rootChildAnnouncement(obs)
 	}
 	return event
+}
+
+// Use the SDK's parsed entries for the preview, but offer an exact source
+// only when it contains no invalid entries. Only an explicit empty array
+// withdraws the previous suggestions.
+func promptSuggestionCount(update *acpprocessor.Update) (count *int, allValid bool) {
+	parsed := update.Value.PromptSuggestionsUpdate
+	var body struct{ Suggestions []json.RawMessage }
+	if update.Disposition != "decoded" || parsed == nil || json.Unmarshal(update.Raw, &body) != nil || body.Suggestions == nil {
+		return nil, false
+	}
+	valid := 0
+	for _, suggestion := range parsed.Suggestions {
+		for _, block := range suggestion.Prompt {
+			if block.Text == nil || strings.TrimSpace(block.Text.Text) != "" {
+				valid++
+				break
+			}
+		}
+	}
+	if valid == 0 && len(body.Suggestions) != 0 {
+		return nil, false
+	}
+	return &valid, valid == len(body.Suggestions)
+}
+
+// A known suggestion with incompatible media must bypass the raw extension
+// preview. Check its discriminator without trusting its payload as a source.
+func isUnparsedPromptSuggestion(ext *model.Extension) bool {
+	switch ext.GetType() {
+	case promptSuggestionsKind:
+		return true
+	case runtime.ACPUpdateParamsSource, runtime.ACPReplaySource, "acp.session_update":
+		var header struct {
+			SessionUpdate string
+			Update        struct{ SessionUpdate string }
+		}
+		return json.Unmarshal(ext.GetData(), &header) == nil &&
+			(header.SessionUpdate == promptSuggestionsKind || header.Update.SessionUpdate == promptSuggestionsKind)
+	default:
+		return false
+	}
+}
+
+func unparsedPromptSuggestion(source string) service.ConsoleEvent {
+	return service.ConsoleEvent{Kind: "output", Text: "[ACP " + promptSuggestionsKind + "]",
+		ACP: acpprocessor.Reference(source, "", promptSuggestionsKind, "")}
+}
+
+func isPromptSuggestionEvent(event service.ConsoleEvent) bool {
+	return event.ACP != nil && event.ACP.Kind == promptSuggestionsKind
+}
+
+// Only captureObservation can supply a fillable suggestion reference. Never
+// attach a generic record cursor to a count-only suggestion preview.
+func attachACPActivityRef(event *service.ConsoleEvent, obs *model.Observation, ref *acpprocessor.Activity, turnID string) {
+	if isPromptSuggestionEvent(*event) {
+		count := event.ACP.ItemCount
+		if ref != nil && ref.Kind == promptSuggestionsKind && ref.Source == "live" &&
+			ref.Cursor != "" && ref.Cursor == obs.GetCursor() && ref.TurnID == obs.GetTurnId() &&
+			count != nil && ref.ItemCount != nil && *count == *ref.ItemCount && ref.Valid() {
+			event.ACP = ref
+		}
+		return
+	}
+	if event.ACP == nil {
+		event.ACP = ref
+	} else if ref != nil {
+		event.ACP.Cursor = ref.Cursor
+	}
+	if event.ACP != nil {
+		event.ACP.TurnID = turnID
+	}
 }
 
 func boundPlanUpdate(update *acpprocessor.Update, obs *model.Observation) (acpprocessor.Update, bool) {
@@ -507,7 +589,7 @@ func idleSourcedEvent(obs *model.Observation, ref *acpprocessor.Activity) servic
 			e = activity
 		} else if decoded, ok := acpprocessor.ExtensionUpdate(ext); ok {
 			e = acpObservationActivity(&decoded, obs, "live")
-		} else if ext.Type == "acp.source_omitted" || ext.Type == "acp.permission_request" {
+		} else if ext.Type == "acp.source_omitted" || ext.Type == "acp.permission_request" || isUnparsedPromptSuggestion(ext) {
 			e = acpExtensionEvent(obs, "live")
 		} else {
 			e = service.ConsoleEvent{Kind: "output", Text: "[Provider event: " + previewText(ext.Type) + "]"}
@@ -515,10 +597,10 @@ func idleSourcedEvent(obs *model.Observation, ref *acpprocessor.Activity) servic
 	default:
 		e = service.ConsoleEvent{Kind: "output", Text: "[Provider session activity]"}
 	}
-	if e.ACP != nil {
-		e.ACP.Cursor, e.ACP.TurnID = ref.Cursor, ref.TurnID
-	} else {
-		e.ACP = ref
+	turnID := obs.GetTurnId()
+	if ref != nil {
+		turnID = ref.TurnID
 	}
+	attachACPActivityRef(&e, obs, ref, turnID)
 	return e
 }

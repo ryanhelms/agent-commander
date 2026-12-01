@@ -269,8 +269,11 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 				typedTail = obs.GetSourceCursor() == ""
 			case obs.GetExtension() != nil:
 				if obs.GetExtension().GetType() == runtime.ACPReplaySource {
-					update, _ := acpprocessor.ExtensionUpdate(obs.GetExtension())
+					update, decoded := acpprocessor.ExtensionUpdate(obs.GetExtension())
 					event = acpObservationActivity(&update, obs, "provider")
+					if isPromptSuggestionEvent(event) || !decoded && isUnparsedPromptSuggestion(obs.GetExtension()) {
+						continue
+					}
 					if typedRow && len(events) > 0 && canReplaceTypedReplay(events[len(events)-1], event) {
 						last := &events[len(events)-1]
 						replacement := previewConsoleEvent(event)
@@ -295,6 +298,10 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 					event = acpExtensionEvent(obs, "provider")
 				}
 			default:
+				continue
+			}
+			if isPromptSuggestionEvent(event) {
+				typedTail = false
 				continue
 			}
 			if event.ACP != nil && (event.ACP.Kind == "subagent_update" || event.ACP.Kind == "child_permission") {
