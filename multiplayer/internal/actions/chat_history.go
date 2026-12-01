@@ -96,6 +96,36 @@ func findChatMailboxNote(path, peer, id string, live []coordinatorNote) (coordin
 	return note, nil
 }
 
+// Look up an explicit correlation in the existing archive, newest first.
+// Archive records are written before eviction and are immutable thereafter.
+func archivedChatReply(ctx context.Context, path, peer, replyTo string) (coordinatorNote, bool, error) {
+	entries, err := os.ReadDir(filepath.Join(chatPeerHistoryDir(path, peer), "index"))
+	if errors.Is(err, os.ErrNotExist) {
+		return coordinatorNote{}, false, nil
+	}
+	if err != nil {
+		return coordinatorNote{}, false, ErrUnavailable
+	}
+	const idOffset = len(chatHistoryTimestamp) + 1
+	for i := len(entries) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return coordinatorNote{}, false, err
+		}
+		key, ok := strings.CutSuffix(entries[i].Name(), ".json")
+		if !ok || len(key) <= idOffset {
+			continue
+		}
+		note, found, err := archivedChatNote(path, peer, key[idOffset:])
+		if err != nil || !found || chatHistoryKey(note) != key {
+			return coordinatorNote{}, false, ErrUnavailable
+		}
+		if note.ReplyTo == replyTo {
+			return note, true, nil
+		}
+	}
+	return coordinatorNote{}, false, nil
+}
+
 // The archive is written before the live snapshot changes. Looking in the
 // live inbox first and the archive second cannot miss a note during eviction.
 func FindChatNote(ctx context.Context, cfg Config, resource, peer, id string) (ChatNote, error) {
