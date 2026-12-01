@@ -226,6 +226,29 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		managedResult.Messages[0].ReplyTo != managedPing.MessageID || nick.workspaceStarts.Load() != 1 {
 		t.Fatalf("managed reply or sole turn missing: %+v, starts=%d", managedResult, nick.workspaceStarts.Load())
 	}
+	// A second local client can use the same managed mailbox without
+	// interrupting the first. The owner's stop applies to both sessions.
+	var managedClients [2]struct{ Token string }
+	for i := range managedClients {
+		must(nick, "connect-managed", "", chatInput{As: nick.handle}, &managedClients[i])
+	}
+	for _, client := range managedClients {
+		var notes inbox
+		must(nick, "wait", client.Token, chatInput{}, &notes)
+		found := false
+		for _, note := range notes.Messages {
+			found = found || note.MessageID == managedPing.MessageID
+		}
+		if !found {
+			t.Fatal("a managed client could not read the shared inbox")
+		}
+	}
+	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
+	for _, client := range managedClients {
+		if err := call(nick, "wait", client.Token, chatInput{}, nil); err == "" {
+			t.Fatal("a managed client retained its local binding after stop")
+		}
+	}
 	var messageMode struct{ AnswerMessages bool }
 	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run, AnswerMessages: true, KeepPaired: true}, &messageMode)
 	if !messageMode.AnswerMessages {
@@ -798,5 +821,97 @@ func TestChatMessageStatusRequiresMatchingMailboxProof(t *testing.T) {
 	status := result.(map[string]any)
 	if status["status"] != "unverified" || status["deliveryVerified"] != false || status["inboxId"] != nil {
 		t.Fatalf("incorrect receipt was accepted: %+v", status)
+	}
+}
+
+func TestChatFileStatusReadsIndependentPartReceiptsConcurrently(t *testing.T) {
+	const partCount = 5
+	body := make([]byte, partCount*(32<<10))
+	sum := sha256.Sum256(body)
+	attachment := actions.ChatAttachment{Name: "receipt-test.txt", Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:])}
+	resources := []control.Resource{{
+		ID: "chat-recipient", Handle: "sam", Kind: "agent", Actions: []string{actions.ChatFileAction},
+	}}
+	a := newRequester(t, resources, false, func(_ control.Child, raw json.RawMessage) any {
+		var part actions.ChatFilePart
+		if err := json.Unmarshal(raw, &part); err != nil {
+			t.Fatal(err)
+		}
+		proof := map[string]any{"status": "completed", "messageId": part.MessageID}
+		if part.Index == 1 {
+			proof["attachment"] = part.ChatAttachment
+		}
+		return proof
+	})
+	session := a.creds.Session
+	binding := chatBinding{user: session.User, device: session.Device, resource: "chat-local", peer: resources[0].Owner,
+		peerHandle: "sam", token: newID(), expires: time.Now().Add(time.Hour)}
+	a.chat = binding
+	messageID := ""
+	for i := range partCount {
+		const partBytes = 32 << 10
+		part := actions.ChatFilePart{ChatAttachment: attachment, Index: int64(i), Data: body[i*partBytes : (i+1)*partBytes]}
+		result, err := a.chatOperation(t.Context(), session, binding, "file-part", chatInput{To: "sam", ID: "receipt-test", File: &part})
+		if err != nil {
+			t.Fatal(err)
+		}
+		messageID = result.(map[string]any)["messageId"].(string)
+	}
+
+	entered := make(chan struct{}, partCount)
+	release := make(chan struct{})
+	relay := a.http.Transport.(relayTransport)
+	a.http.Transport = relayTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/submissions/") {
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		relay.ServeHTTP(w, r)
+	})}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	type receiptPage struct {
+		payload any
+		err     error
+	}
+	done := make(chan receiptPage, 1)
+	go func() {
+		result, err := a.chatFileStatus(ctx, session, binding, chatInput{MessageID: messageID, PartCount: partCount})
+		done <- receiptPage{result, err}
+	}()
+	for range 4 {
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("independent receipt lookups did not overlap")
+		}
+	}
+	select {
+	case <-entered:
+		t.Fatal("more than four lookups started before the first returned")
+	default:
+	}
+	close(release)
+	var page receiptPage
+	select {
+	case page = <-done:
+	case <-ctx.Done():
+		t.Fatal("receipt page did not finish")
+	}
+	if page.err != nil {
+		t.Fatal(page.err)
+	}
+	parts := page.payload.(map[string]any)["parts"].([]chatFilePartStatus)
+	for i, part := range parts {
+		if part.Index != int64(i) || part.Status != "completed" || (part.Attachment != nil) != (i == 1) {
+			t.Fatalf("out-of-order or incorrect receipt at %d: %+v", i, part)
+		}
+	}
+	if *parts[1].Attachment != attachment {
+		t.Fatal("the signed publication metadata did not reach the caller")
 	}
 }

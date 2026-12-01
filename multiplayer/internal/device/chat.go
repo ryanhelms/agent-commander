@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentcommander.network/pilot/internal/actions"
@@ -511,6 +512,36 @@ func (a *Agent) chatMessageStatus(ctx context.Context, s identity.Session, bindi
 	return result, nil
 }
 
+type chatFilePartStatus struct {
+	Index      int64                   `json:"index"`
+	Status     string                  `json:"status"`
+	Retryable  bool                    `json:"retryable,omitempty"`
+	Attachment *actions.ChatAttachment `json:"attachment,omitempty"`
+}
+
+func (a *Agent) chatFilePartStatus(ctx context.Context, s identity.Session, binding chatBinding, messageID string, index int64, attempt int) (chatFilePartStatus, error) {
+	part := chatFilePartStatus{Index: index}
+	row, err := a.chatDelivery(ctx, s, binding, chatFileOperation(messageID, index, attempt), actions.ChatFileAction)
+	if err != nil {
+		return part, err
+	}
+	part.Status, _ = row["status"].(string)
+	part.Retryable = retryableChatFile(part.Status)
+	if part.Status == "completed" {
+		value, _ := json.Marshal(row["result"])
+		var proof struct {
+			MessageID  string
+			Attachment *actions.ChatAttachment
+		}
+		if json.Unmarshal(value, &proof) != nil || proof.MessageID != messageID {
+			part.Status = "unverified"
+		} else {
+			part.Attachment = proof.Attachment
+		}
+	}
+	return part, nil
+}
+
 func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding chatBinding, in chatInput) (any, error) {
 	messageID, decodeErr := hex.DecodeString(in.MessageID)
 	const maxPage = 32
@@ -518,34 +549,26 @@ func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding 
 		in.PartCount < 1 || in.PartCount > maxPage || in.Attempt < 0 {
 		return nil, actions.ErrInvalid
 	}
-	type partStatus struct {
-		Index      int64                   `json:"index"`
-		Status     string                  `json:"status"`
-		Retryable  bool                    `json:"retryable,omitempty"`
-		Attachment *actions.ChatAttachment `json:"attachment,omitempty"`
+	parts := make([]chatFilePartStatus, in.PartCount)
+	errs := make([]error, in.PartCount)
+	workers := min(4, in.PartCount)
+	var readers sync.WaitGroup
+	for start := range workers {
+		readers.Go(func() {
+			for offset := start; offset < len(parts); offset += workers {
+				parts[offset], errs[offset] = a.chatFilePartStatus(ctx, s, binding,
+					in.MessageID, in.FromPart+int64(offset), in.Attempt)
+				if errs[offset] != nil {
+					return
+				}
+			}
+		})
 	}
-	parts := make([]partStatus, 0, in.PartCount)
-	for index := in.FromPart; index < in.FromPart+int64(in.PartCount); index++ {
-		row, err := a.chatDelivery(ctx, s, binding, chatFileOperation(in.MessageID, index, in.Attempt), actions.ChatFileAction)
+	readers.Wait()
+	for _, err := range errs {
 		if err != nil {
 			return nil, err
 		}
-		part := partStatus{Index: index}
-		part.Status, _ = row["status"].(string)
-		part.Retryable = retryableChatFile(part.Status)
-		if part.Status == "completed" {
-			value, _ := json.Marshal(row["result"])
-			var proof struct {
-				MessageID  string
-				Attachment *actions.ChatAttachment
-			}
-			if json.Unmarshal(value, &proof) != nil || proof.MessageID != in.MessageID {
-				part.Status = "unverified"
-			} else {
-				part.Attachment = proof.Attachment
-			}
-		}
-		parts = append(parts, part)
 	}
 	if _, err := a.activeChat(s, binding.token); err != nil {
 		return nil, err
