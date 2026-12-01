@@ -24,13 +24,6 @@ type handoffRecovery struct {
 	Replays   int    `json:"replays,omitempty"`
 }
 
-func handoffUnauthorized(err error) bool {
-	var status statusError
-	var auth identity.HTTPError
-	return errors.As(err, &status) && status.code == http.StatusUnauthorized ||
-		errors.As(err, &auth) && auth.Status == http.StatusUnauthorized
-}
-
 func recoverableHandoffError(err error) bool {
 	if err == nil || errors.Is(err, ErrPinMismatch) {
 		return false
@@ -50,40 +43,6 @@ func recoverableHandoffError(err error) bool {
 	return errors.As(err, &transport) || errors.As(err, &syntax) || errors.As(err, &shape) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-}
-
-// A concurrent refresh may already have replaced the rejected access token.
-// Reuse it only for the same signed-in user and enrolled device.
-func (a *Agent) renewHandoff(ctx context.Context, rejected identity.Session) (identity.Session, error) {
-	a.authMu.Lock()
-	defer a.authMu.Unlock()
-	a.mu.Lock()
-	current := a.creds.Session
-	a.mu.Unlock()
-	if current.User == "" || current.User != rejected.User || current.Device != rejected.Device {
-		return rejected, errors.New("local identity changed")
-	}
-	if err := ctx.Err(); err != nil {
-		return rejected, err
-	}
-	if current.AccessToken != rejected.AccessToken {
-		return current, nil
-	}
-	return a.renew(ctx, current)
-}
-
-// Only reads may be retried directly after renewal. A POST with an ambiguous
-// result always goes through reconcileHandoff.
-func (a *Agent) readHandoff(ctx context.Context, s identity.Session, read func(identity.Session) error) (identity.Session, error) {
-	err := read(s)
-	if !handoffUnauthorized(err) {
-		return s, err
-	}
-	current, err := a.renewHandoff(ctx, s)
-	if err != nil {
-		return s, err
-	}
-	return current, read(current)
 }
 
 // reconcileHandoff uses the normal authenticated, sender-device-scoped
@@ -106,13 +65,13 @@ func (a *Agent) reconcileHandoff(ctx context.Context, s identity.Session, path s
 	read := func(current identity.Session) error {
 		return a.remote(ctx, current, http.MethodGet, "/v1/submissions/"+part, nil, &res)
 	}
-	if handoffUnauthorized(sendErr) {
-		s, err = a.renewHandoff(ctx, s)
+	if isUnauthorized(sendErr) {
+		s, err = a.renewRejectedSession(ctx, s)
 		if err == nil {
 			err = read(s)
 		}
 	} else {
-		s, err = a.readHandoff(ctx, s, read)
+		s, err = a.readWithRenewal(ctx, s, read)
 	}
 	if err == nil {
 		return a.projectSubmission(s, path, record, res)

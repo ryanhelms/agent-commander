@@ -142,14 +142,17 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 	case errors.Is(e, os.ErrNotExist):
 		discoverStarted := time.Now()
 		onlyHandoffs := !slices.ContainsFunc(in.Targets, func(t Target) bool { return t.Action != "agent.handoff" })
+		retryReads := !slices.ContainsFunc(in.Targets, func(t Target) bool {
+			return t.Action != "agent.handoff" && t.Action != actions.ChatAction && t.Action != actions.ChatFileAction
+		})
 		var resources []control.Resource
 		discover := func(current identity.Session) error {
 			var err error
 			resources, err = a.resources(ctx, current)
 			return err
 		}
-		if onlyHandoffs {
-			s, e = a.readHandoff(ctx, s, discover)
+		if retryReads {
+			s, e = a.readWithRenewal(ctx, s, discover)
 		} else {
 			e = discover(s)
 		}
@@ -178,8 +181,8 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 				p, err = a.pin(ctx, current, r.Owner, r.Device)
 				return err
 			}
-			if onlyHandoffs {
-				s, e = a.readHandoff(ctx, s, lookup)
+			if retryReads {
+				s, e = a.readWithRenewal(ctx, s, lookup)
 			} else {
 				e = lookup(s)
 			}

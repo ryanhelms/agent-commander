@@ -184,7 +184,10 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 		Resources []control.Resource
 		Directory []control.DirectoryResource
 	}
-	if err := a.remote(ctx, s, "GET", "/v1/resources", nil, &catalog); err != nil {
+	s, err := a.readWithRenewal(ctx, s, func(current identity.Session) error {
+		return a.remote(ctx, current, http.MethodGet, "/v1/resources", nil, &catalog)
+	})
+	if err != nil {
 		return nil, err
 	}
 	var destination string
