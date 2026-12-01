@@ -706,8 +706,8 @@ func (s *service) stopOne(id string) {
 	if s.agentsState().launcher == nil {
 		return
 	}
-	s.process.Lock()
-	defer s.process.Unlock()
+	s.agentsState().process.Lock()
+	defer s.agentsState().process.Unlock()
 	s.mu.Lock()
 	r, w := s.worker(id)
 	active := w != nil && w.State == "stopping" && r.Status != "stopping" && r.Status != "stopped"

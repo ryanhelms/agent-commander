@@ -1,18 +1,14 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"agentcommander/internal/acpprocessor"
-	"agentcommander/internal/events"
 )
 
 // Commander multiplexes a workspace through AG-UI state events. Each worker
@@ -241,246 +237,14 @@ func appendToolText(out *strings.Builder, text string) {
 	out.WriteString(text)
 }
 
-// Attributes are generated from the service's ordinary wire structs. The feed
-// owns the output and message fields, and encodes each child independently.
-func (p *workspaceProjection) workerAttributes(w *Worker) json.RawMessage {
-	return p.encode(struct {
-		*Worker
-		Output  string         `json:"output,omitempty"`
-		Console []ConsoleEvent `json:"console,omitempty"`
-	}{Worker: w})
-}
-
-func (p *workspaceProjection) runAttributes(r *Run) json.RawMessage {
-	return p.encode(struct {
-		*Run
-		Workers  []*Worker   `json:"workers,omitempty"`
-		Requests []*Question `json:"requests"`
-	}{Run: r, Requests: append([]*Question{}, r.Requests...)})
-}
-
-type consoleProjectionState struct {
-	events []ConsoleEvent
-	plain  bool
-}
-
-func (p *workspaceProjection) reconcileWorker(v *workspaceWorker, w *Worker, initial bool) ([]aguiPatch, bool) {
-	attrs := p.workerAttributes(w)
-	var delta []aguiPatch
-	changed := initial
-	if !bytes.Equal(attrs, v.attributes) {
-		if !initial && p.incrementalReaders > 0 {
-			delta = append(delta, attributePatches(v.path, v.attributes, attrs)...)
-		}
-		v.attributes = attrs
-		changed = true
-	}
-	v.telemetry, v.claudeProgress = w.Telemetry, w.ClaudeProgress
-	if initial || w.Output != v.output {
-		next := splitOutput(w.Output)
-		if !initial && p.incrementalReaders > 0 {
-			delta = append(delta, reconcileChunks(v.path+"/outputChunks", v.chunks, next)...)
-		}
-		v.chunks, v.output = next, w.Output
-		changed = true
-	}
-	console := v.projectionState.(*consoleProjectionState)
-	if initial || !slices.Equal(w.Console, console.events) {
-		next := aguiMessages(w.ID, w.Console)
-		if !initial && p.incrementalReaders > 0 {
-			delta = append(delta, messagePatches(v.path+"/messages", v.messages, next)...)
-		}
-		v.messages = next
-		console.events, console.plain = w.Console, plainConsole(w.Console)
-		changed = true
-	}
-	if changed {
-		v.encoded = [2]json.RawMessage{}
-	}
-	return delta, changed
-}
-
-// Run and worker positions are append-only in the Commander store.
-func (p *workspaceProjection) rebuild(runs []*Run) {
-	initializing := p.workers == nil
-	if initializing {
-		p.workers = make(map[string]*workspaceWorker)
-	}
-	p.err = nil
-	changed := initializing
-	var patches []aguiPatch
-	for i, r := range runs {
-		path := "/runs/" + strconv.Itoa(i)
-		newRun := i == len(p.runs)
-		if newRun {
-			p.runs = append(p.runs, &workspaceRun{id: r.ID})
-			p.structureRevision = p.revision + 1
-		}
-		item := p.runs[i]
-		attributes := p.runAttributes(r)
-		runChanged := newRun || !bytes.Equal(item.attributes, attributes)
-		if !newRun && runChanged && p.incrementalReaders > 0 {
-			patches = append(patches, attributePatches(path, item.attributes, attributes)...)
-		}
-		item.attributes = attributes
-		for j, w := range r.Workers {
-			newWorker := j == len(item.workers)
-			if newWorker {
-				item.workers = append(item.workers, &workspaceWorker{
-					run:             item,
-					path:            path + "/workers/" + strconv.Itoa(j),
-					projectionState: &consoleProjectionState{},
-				})
-			}
-			v := item.workers[j]
-			workerDelta, dirty := p.reconcileWorker(v, w, newWorker)
-			if dirty {
-				runChanged = true
-				if !newRun && p.incrementalReaders > 0 {
-					if newWorker {
-						patches = append(patches, aguiPatch{"add", path + "/workers/-", p.encodeWorker(v, true)})
-					} else {
-						patches = append(patches, workerDelta...)
-					}
-				}
-			}
-			p.workers[w.ID] = v
-		}
-		if runChanged {
-			changed = true
-			item.changed = p.revision + 1
-			item.encoded = [2]json.RawMessage{}
-			if newRun && !initializing && p.incrementalReaders > 0 {
-				patches = append(patches, aguiPatch{"add", "/runs/-", p.encodeRun(item, true)})
-			}
-		}
-	}
-	if changed {
-		p.commit(patches)
-	}
-}
-
-func plainConsole(events []ConsoleEvent) bool {
-	for _, e := range events {
-		// An addressed event can change a message an earlier event created.
-		if e.ACP != nil && e.ACP.MessageOp != "" || e.TextOp != "" {
-			return false
-		}
-		switch e.Kind {
-		case "text", "user", "output":
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func (p *workspaceProjection) updateWorker(w *Worker, appended string, events []ConsoleEvent) {
-	v := p.workers[w.ID]
-	if v == nil {
-		return
-	} // a structural commit publishes membership before output is accepted
-	var patches []aguiPatch
-	if v.output != w.Output || appended != "" {
-		v.chunks, patches = outputPatches(v.path+"/outputChunks", v.chunks, len(v.output), appended, w.Output)
-		v.output = w.Output
-	}
-	if v.telemetry != w.Telemetry || v.claudeProgress != w.ClaudeProgress {
-		attrs := p.workerAttributes(w)
-		if p.incrementalReaders > 0 {
-			patches = append(patches, attributePatches(v.path, v.attributes, attrs)...)
-		}
-		v.telemetry, v.claudeProgress, v.attributes = w.Telemetry, w.ClaudeProgress, attrs
-	}
-	console := v.projectionState.(*consoleProjectionState)
-	if len(events) > 0 {
-		var next []aguiMessage
-		extendsLast := len(console.events) > 0 && events[0].Sequence <= console.events[len(console.events)-1].Sequence
-		if console.plain && !extendsLast && plainConsole(events) && len(w.Console) > 0 {
-			first := w.Console[0].Sequence
-			keep := 0
-			for keep < len(v.messages) && v.messages[keep].sequence < first {
-				keep++
-			}
-			start := len(w.Console)
-			for start > 0 && w.Console[start-1].Sequence >= events[0].Sequence {
-				start--
-			}
-			next = append(v.messages[keep:], aguiMessages(w.ID, w.Console[start:])...)
-		} else {
-			next = aguiMessages(w.ID, w.Console)
-			console.plain = plainConsole(w.Console)
-		}
-		if p.incrementalReaders > 0 {
-			patches = append(patches, messagePatches(v.path+"/messages", v.messages, next)...)
-		}
-		v.messages = next
-	}
-	console.events = w.Console
-	v.encoded = [2]json.RawMessage{}
-	v.run.encoded = [2]json.RawMessage{}
-	v.run.changed = p.revision + 1
-	p.commit(patches)
-}
-
-func (s *service) notifyConsole() {
-	if s.workspace != nil {
-		s.workspace.rebuild(s.agentsState().Runs)
-	}
-	s.notifyOperations("")
-	s.publish(topicWorkspaceChanged)
-}
-
-func (s *service) notifyConsoleOutput(worker *Worker, appendedText string, appendedEvents []ConsoleEvent) {
-	if s.workspace != nil {
-		s.workspace.updateWorker(worker, appendedText, appendedEvents)
-	}
-	s.notifyOperations(worker.ID)
-	s.publish(topicWorkspaceOutput)
-}
-
 func (s *service) streamConsole(w http.ResponseWriter, r *http.Request) {
 	incremental := r.URL.Query().Get("projection") == "incremental"
-	s.mu.Lock()
-	// One slot: wakes coalesce, and each wake drains the feed to its latest frame.
-	notify, unsubscribe, err := s.eventBus().Subscribe(events.Subscription{Pattern: "workspace.*"})
-	if err != nil {
-		s.mu.Unlock()
-		respondError(w, err)
-		return
-	}
-	if s.workspace == nil {
-		s.workspace = &workspaceProjection{plugins: s.pluginProjectionsCopy()}
-		s.workspace.rebuild(s.agentsState().Runs)
-	}
-	feed := s.workspace
-	feed.readers++
-	if incremental {
-		feed.incrementalReaders++
-	}
-	cursor := feed.revision
-	initial, err := feed.snapshot(incremental, false)
-	s.mu.Unlock()
-	defer func() {
-		unsubscribe()
-		s.mu.Lock()
-		feed.readers--
-		if incremental {
-			feed.incrementalReaders--
-			if feed.incrementalReaders == 0 {
-				feed.frames = nil
-				feed.frameBytes = 0
-			}
-		}
-		if feed.readers == 0 {
-			s.workspace = nil
-		}
-		s.mu.Unlock()
-	}()
+	sub, initial, err := s.subscribeWorkspace(incremental)
 	if err != nil {
 		respondError(w, err)
 		return
 	}
+	defer sub.close()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	controller := http.NewResponseController(w)
@@ -505,18 +269,15 @@ func (s *service) streamConsole(w http.ResponseWriter, r *http.Request) {
 			if write([]byte(": heartbeat\n\n")) != nil {
 				return
 			}
-		case <-notify:
+		case <-sub.wake:
 			for {
-				s.mu.Lock()
-				frame, next, err := feed.next(cursor, incremental)
-				s.mu.Unlock()
+				frame, advanced, err := sub.nextFrame()
 				if err != nil {
 					return
 				}
-				if next == cursor {
+				if !advanced {
 					break
 				}
-				cursor = next
 				if len(frame) > 0 && write(frame) != nil {
 					return
 				}

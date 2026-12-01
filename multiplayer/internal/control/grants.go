@@ -304,6 +304,21 @@ type grantUse struct {
 // Consume under the same serializable transaction as the child execution claim.
 // A refused claim leaves both usage ledgers unchanged.
 func consume(ctx context.Context, tx pgx.Tx, c Child) (grantUse, bool, error) {
+	if c.Action == chatMessageAction || c.Action == chatFileAction {
+		var enabled bool
+		err := tx.QueryRow(ctx, `SELECT true FROM mp_friend_chat m
+			JOIN mp_resources r ON r.id=m.resource
+			JOIN mp_friends f ON f.a=least(r.owner_id,$1) AND f.b=greatest(r.owner_id,$1) AND f.accepted
+			WHERE r.id=$2 AND r.device=$3 AND r.owner_id=$4 AND $5=ANY(r.actions)
+			  AND NOT r.coordinator_inbox_ended AND $6::timestamptz>clock_timestamp()
+			FOR SHARE OF m,r,f`, c.Sender, c.Resource, c.Device, c.Owner, c.Action, c.ExpiresAt).Scan(&enabled)
+		if err == nil {
+			return grantUse{source: FriendChatSource}, enabled, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return grantUse{}, false, err
+		}
+	}
 	var perAction, spendsUse bool
 	var pairingID string
 	var debit grantUse

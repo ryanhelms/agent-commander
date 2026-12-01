@@ -139,20 +139,21 @@ func (s *service) frontendToolReady(req *http.Request, actor string) (outcome, e
 func (s *service) addFrontendRound(worker, operation, actor string, access *hosted.Access, tools []frontendTool) {
 	var rounds []*frontendRound
 	_, w := s.worker(worker)
-	for _, round := range s.frontendRounds[worker] {
+	frontends := s.agentsState().frontendRounds
+	for _, round := range frontends[worker] {
 		message := w.Control.message(round.operation)
 		if message != nil && (message.Status == "queued" || message.Status == "processing") {
 			rounds = append(rounds, round)
 		}
 	}
-	s.frontendRounds[worker] = append(rounds, &frontendRound{operation: operation, actor: actor, access: access, tools: tools})
+	frontends[worker] = append(rounds, &frontendRound{operation: operation, actor: actor, access: access, tools: tools})
 }
 
 func (s *service) processingFrontendRound(worker *Worker) *frontendRound {
 	if worker.Control == nil || !worker.Control.Held || worker.Control.InterruptRequested || !turnActive(worker.State) {
 		return nil
 	}
-	for _, round := range s.frontendRounds[worker.ID] {
+	for _, round := range s.agentsState().frontendRounds[worker.ID] {
 		if message := worker.Control.message(round.operation); message != nil &&
 			message.Status == "processing" && message.Generation == worker.Control.Generation {
 			return round
@@ -260,7 +261,7 @@ func (s *service) cancelFrontendCall(req *http.Request, actor string) (outcome, 
 	if err != nil {
 		return outcome{}, err
 	}
-	for _, round := range s.frontendRounds[worker.ID] {
+	for _, round := range s.agentsState().frontendRounds[worker.ID] {
 		for i := range round.calls {
 			call := &round.calls[i]
 			if call.ID != req.PathValue("call") {
@@ -292,7 +293,7 @@ func (s *service) resolveFrontendCall(req *http.Request, actor string) (outcome,
 		return outcome{}, missing("worker")
 	}
 	operation, callID, principal := req.PathValue("operation"), req.PathValue("call"), receiptActor(req, "")
-	for _, round := range s.frontendRounds[worker.ID] {
+	for _, round := range s.agentsState().frontendRounds[worker.ID] {
 		if round.operation != operation || round.actor != principal {
 			continue
 		}
@@ -401,7 +402,7 @@ func (s *service) frontendCalls(r *http.Request, worker, operation string) ([]fr
 	}
 	actor := receiptActor(r, "")
 	s.mu.Lock()
-	for _, round := range s.frontendRounds[worker] {
+	for _, round := range s.agentsState().frontendRounds[worker] {
 		if round.operation != operation || round.actor != actor {
 			continue
 		}

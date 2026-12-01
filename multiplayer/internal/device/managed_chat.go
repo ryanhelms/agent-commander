@@ -29,6 +29,7 @@ type managedChatRetry struct {
 }
 
 type managedChat struct {
+	FriendClient          string                 `json:"-"`
 	FileReplies           []managedChatFileReply `json:"fileReplies,omitempty"`
 	Retries               []managedChatRetry     `json:"retries,omitempty"`
 	Pending               []string               `json:"pending,omitempty"`
@@ -231,12 +232,16 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 	defer a.managedChatMu.Unlock()
 	a.mu.Lock()
 	registered, current := a.policy.ManagedChat, a.lease
+	friendChatActive := a.automaticFriendChatClient != "" && a.friendChatAppliedFor == s.User
 	a.mu.Unlock()
 	now := time.Now()
-	if registered == nil || registered.Anchor == "" || registered.Device != s.Device || !registered.ExpiresAt.After(now) || current.Generation != lease.Generation || current.Session != lease.Session || !current.ExpiresAt.After(now) {
+	if friendChatActive || registered == nil || registered.Anchor == "" || registered.Device != s.Device || !registered.ExpiresAt.After(now) || current.Generation != lease.Generation || current.Session != lease.Session || !current.ExpiresAt.After(now) {
 		return
 	}
-	receiver := registered.clone()
+	a.scanManagedChat(ctx, s, registered.clone())
+}
+
+func (a *Agent) scanManagedChat(ctx context.Context, s identity.Session, receiver managedChat) {
 	cfg := a.localConfig(s)
 	inbox, err := actions.ManagedChatInbox(ctx, cfg, receiver.Resource, receiver.Peer, receiver.After, receiver.StartsAt)
 	if err != nil || len(inbox.Messages) == 0 {
@@ -244,7 +249,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 	}
 	persist := func() bool {
 		next := receiver.clone()
-		return a.setManagedChat(s, &next) == nil
+		return a.persistManagedReceiver(s, &next) == nil
 	}
 	// Read ahead across topics, but only advance the stable mailbox cursor
 	// up to the first question whose reply is still pending.
@@ -289,7 +294,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 		}
 		if text != "" && !slices.Contains(receiver.Pending, note.ID) {
 			if len(receiver.Pending) == managedChatParallelTopics ||
-				(retry == nil && receiver.reservedTurns() >= managedChatTurnLimit) {
+				(receiver.FriendClient == "" && retry == nil && receiver.reservedTurns() >= managedChatTurnLimit) {
 				blocked[topic] = true
 				continue
 			}
@@ -305,7 +310,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 		receiver.Pending = deleteManagedNote(receiver.Pending, note.ID)
 		receiver.FileReplies = slices.DeleteFunc(receiver.FileReplies, func(reply managedChatFileReply) bool { return reply.InboxID == note.ID })
 		receiver.Retries = slices.DeleteFunc(receiver.Retries, func(retry managedChatRetry) bool { return retry.InboxID == note.ID })
-		if text != "" {
+		if text != "" && receiver.FriendClient == "" {
 			receiver.TurnsSettled++
 		}
 		if len(blocked) == 0 {
@@ -333,7 +338,7 @@ func managedChatNoteContent(cfg actions.Config, receiver managedChat, note actio
 			// full model-turn budget need not suppress this status.
 			status = managedChatAttachmentReview
 		case attachmentQuestion || (note.Attachment == nil && note.Text != "" && (receiver.AnswerMessages || note.Text == "ping")):
-			if receiver.TurnsSettled >= managedChatTurnLimit && !slices.Contains(receiver.Pending, note.ID) && receiver.retryFor(note.ID) == nil {
+			if receiver.FriendClient == "" && receiver.TurnsSettled >= managedChatTurnLimit && !slices.Contains(receiver.Pending, note.ID) && receiver.retryFor(note.ID) == nil {
 				return "", managedChatAllowanceReview
 			}
 			if attachmentQuestion {
@@ -350,17 +355,33 @@ func managedChatNoteContent(cfg actions.Config, receiver managedChat, note actio
 func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver *managedChat, note actions.ChatNote, text, status string) (settled bool) {
 	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	grants, err := a.readGrants(probe, s)
-	if err != nil {
-		return false
-	}
-	action := actions.ChatAction
-	if note.Attachment != nil {
-		action = actions.ChatFileAction
-	}
-	grant := grantID(receiver.Resource, receiver.Peer, action)
-	if !slices.ContainsFunc(grants.rows, func(row trayGrant) bool { return row.ID == grant && row.ExpiresAt.After(time.Now()) }) {
-		return true
+	if receiver.FriendClient != "" {
+		friends, err := a.chatFriends(probe, s)
+		if err != nil {
+			return false
+		}
+		if !slices.ContainsFunc(friends, func(friend Friend) bool { return friend.User == receiver.Peer }) {
+			return true
+		}
+		a.mu.Lock()
+		active := a.automaticFriendChatClient == receiver.FriendClient && a.friendChatAppliedFor == s.User
+		a.mu.Unlock()
+		if !active {
+			return false
+		}
+	} else {
+		grants, err := a.readGrants(probe, s)
+		if err != nil {
+			return false
+		}
+		action := actions.ChatAction
+		if note.Attachment != nil {
+			action = actions.ChatFileAction
+		}
+		grant := grantID(receiver.Resource, receiver.Peer, action)
+		if !slices.ContainsFunc(grants.rows, func(row trayGrant) bool { return row.ID == grant && row.ExpiresAt.After(time.Now()) }) {
+			return true
+		}
 	}
 	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
 	input := chatInput{To: receiver.PeerHandle, ID: "reply-" + note.ID, inheritedTopic: note.Topic}
@@ -372,6 +393,11 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 		return a.sendManagedChatText(probe, s, binding, note, input)
 	}
 	expires := note.ReceivedAt.Add(2 * time.Minute)
+	if receiver.FriendClient != "" {
+		// Starting a provider turn is bounded, even if the message spent time
+		// waiting for this app to come back online.
+		expires = time.Now().Add(2 * time.Minute)
+	}
 	if expires.After(receiver.ExpiresAt) {
 		expires = receiver.ExpiresAt
 	}
@@ -392,10 +418,17 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 			expires = receiver.ExpiresAt
 		}
 	}
-	answer, failure, terminal := actions.ManagedChatTurnOutcome(probe, a.cfg.CommanderSocket, attempt,
-		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
+	var answer, failure string
+	var terminal bool
+	if receiver.FriendClient != "" {
+		answer, failure, terminal = actions.ManagedFriendChatTurn(probe, a.cfg.CommanderSocket, attempt,
+			receiver.Resource, receiver.FriendClient, text, expires)
+	} else {
+		answer, failure, terminal = actions.ManagedChatTurnOutcome(probe, a.cfg.CommanderSocket, attempt,
+			receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
+	}
 	if failure == hostkit.ChatProviderThrottled && receiver.AnswerMessages && !retrying &&
-		receiver.reservedTurns() < managedChatTurnLimit {
+		(receiver.FriendClient != "" || receiver.reservedTurns() < managedChatTurnLimit) {
 		delay := managedChatProviderBackoff
 		if a.cfg.managedChatRetryDelay > 0 {
 			delay = a.cfg.managedChatRetryDelay
@@ -406,8 +439,10 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 			next.Retries = append(next.Retries, managedChatRetry{InboxID: note.ID, NotBefore: notBefore, Deadline: notBefore.Add(2 * time.Minute)})
 			// A delayed retry reserves budget, but takes no running-provider slot.
 			next.Pending = deleteManagedNote(next.Pending, note.ID)
-			next.TurnsSettled++
-			if err := a.setManagedChat(s, &next); err != nil {
+			if receiver.FriendClient == "" {
+				next.TurnsSettled++
+			}
+			if err := a.persistManagedReceiver(s, &next); err != nil {
 				return false
 			}
 			*receiver = next.clone()
@@ -433,7 +468,7 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	if actions.ChatInlineTextFits(answer) {
 		return a.sendManagedChatTextOrFile(probe, s, binding, note, input, stage)
 	}
-	err = stage("")
+	err := stage("")
 	var refusal *chatGrantRefusal
 	if errors.As(err, &refusal) && refusal.action == actions.ChatFileAction && slices.Contains(refusal.available, actions.ChatAction) {
 		// The relay did not admit the attachment. Only the separately granted
