@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -153,6 +154,168 @@ func TestDarwinStatusWatcherFSEvents(t *testing.T) {
 	watcher.Close()
 	if watcher.stream != nil {
 		t.Fatal("Close did not release the stream")
+	}
+}
+
+func TestDarwinCredentialVnodeSignalsInPlaceWrite(t *testing.T) {
+	watcher := &darwinStatusWatcher{changes: make(chan struct{}, 1)}
+	t.Cleanup(watcher.Close)
+	file := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(file, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Subscribe to only the file. Its directory cannot report an in-place
+	// content change, and neither FSEvents nor Keychain is attached.
+	watcher.vnodes = make(map[credentialVnodeIdentity]credentialVnode)
+	if err := watcher.followCredentialVnode(watcher.vnodes, file, info); err != nil {
+		t.Fatal(err)
+	}
+	if len(watcher.vnodes) != 1 {
+		t.Fatalf("expected a file watch, got %d", len(watcher.vnodes))
+	}
+	if err := os.WriteFile(file, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	receiveMonitorValue(t, watcher.Changes())
+}
+
+func TestDarwinCredentialVnodeRebindsAfterParentAndFileReplacement(t *testing.T) {
+	watcher := &darwinStatusWatcher{changes: make(chan struct{}, 1)}
+	t.Cleanup(watcher.Close)
+	dir := filepath.Join(t.TempDir(), "profile")
+	file := filepath.Join(dir, "auth.json")
+	bind := func(count int) {
+		t.Helper()
+		// Duplicate spellings of the same vnode share the same subscription.
+		if err := watcher.SetCredentials([]string{file, file}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(watcher.vnodes) != count || watcher.stream != nil || watcher.keychain != nil {
+			t.Fatalf("wanted %d vnode watches and no other native subscriptions, got %d", count, len(watcher.vnodes))
+		}
+		select {
+		case <-watcher.Changes(): // SetCredentials also requests a reconciliation after a rebind.
+		default:
+		}
+	}
+	activeFileID := func() uintptr {
+		t.Helper()
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stat := info.Sys().(*syscall.Stat_t)
+		id := watcher.vnodes[credentialVnodeIdentity{device: uint64(stat.Dev), inode: stat.Ino}].id
+		if id == 0 {
+			t.Fatal("the current credential inode is not watched")
+		}
+		return id
+	}
+	assertRetired := func(id uintptr) {
+		t.Helper()
+		if _, ok := statusCallbacks.Load(id); ok {
+			t.Fatalf("retired credential callback %d is still registered", id)
+		}
+	}
+
+	bind(1)
+	writeFixtureCredential(t, file)
+	receiveMonitorValue(t, watcher.Changes())
+	bind(2)
+	first := activeFileID()
+
+	writeFixtureCredential(t, file)
+	receiveMonitorValue(t, watcher.Changes())
+	bind(2)
+	assertRetired(first)
+	replacement := activeFileID()
+
+	if err := os.Rename(dir, dir+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	receiveMonitorValue(t, watcher.Changes())
+	bind(1)
+	assertRetired(replacement)
+	writeFixtureCredential(t, file)
+	receiveMonitorValue(t, watcher.Changes())
+	bind(2)
+	recreated := activeFileID()
+
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	receiveMonitorValue(t, watcher.Changes())
+	bind(1)
+	assertRetired(recreated)
+	if watcher.TakeKeychainChange() {
+		t.Fatal("file notifications marked the Keychain dirty")
+	}
+
+	var remaining uintptr
+	for _, vnode := range watcher.vnodes {
+		remaining = vnode.id
+	}
+	watcher.Close()
+	assertRetired(remaining)
+	if len(watcher.vnodes) != 0 {
+		t.Fatal("Close retained vnode watches")
+	}
+}
+
+type credentialVnodeOnlyWatcher struct{ *darwinStatusWatcher }
+
+func (credentialVnodeOnlyWatcher) SetPaths([]string) error { return nil }
+
+func TestDarwinCredentialVnodeFindsNewPrivateCodexProfile(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		hasProfile bool
+	}{
+		{name: "missing"},
+		{name: "not private", hasProfile: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "codex")
+			profile := filepath.Join(f.home, "managed-codex")
+			credential := filepath.Join(profile, "auth.json")
+			f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+			f.outputs["codex login status"] = "Logged in using ChatGPT"
+			if test.hasProfile {
+				if err := os.Mkdir(profile, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeFixtureCredential(t, credential)
+			}
+
+			m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "codex")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(m.Close)
+			m.newWatcher = func() (statusChangeWatcher, error) {
+				return credentialVnodeOnlyWatcher{&darwinStatusWatcher{changes: make(chan struct{}, 1)}}, nil
+			}
+			first, updates := monitorSubscription(t, m)
+			if first[0].Auth.State != Unknown {
+				t.Fatalf("unavailable managed profile returned %+v", first[0].Auth)
+			}
+			f.advance(time.Minute)
+			if test.hasProfile {
+				if err := os.Chmod(profile, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeFixtureCredential(t, credential)
+			}
+			if auth := receiveMonitorValue(t, updates)[0].Auth; auth.State != SignedIn {
+				t.Fatalf("new private managed profile returned %+v", auth)
+			}
+		})
 	}
 }
 

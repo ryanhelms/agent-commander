@@ -608,9 +608,21 @@ func (m *Monitor) watch() {
 	var changes <-chan struct{}
 	var ticks <-chan time.Time
 	var paths []string
+	credentialWatcher, _ := watcher.(credentialChangeWatcher)
 	setPaths := func() {
 		if watcher == nil {
 			return
+		}
+		if credentialWatcher != nil {
+			var files, directories []string
+			for _, entry := range m.all() {
+				credentials, profiles := m.env.managedCredentialPaths(entry)
+				files = append(files, credentials...)
+				directories = append(directories, profiles...)
+			}
+			if err := credentialWatcher.SetCredentials(files, directories); err != nil {
+				log.Printf("harness status watcher: cannot follow managed credentials: %v", err)
+			}
 		}
 		next := m.watchDirectories()
 		if slices.Equal(paths, next) {

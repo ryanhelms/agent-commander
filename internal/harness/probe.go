@@ -276,9 +276,7 @@ func (e Env) WatchPaths(entry Entry) []string {
 	return unique(append(append(profileFiles, paths...), profileRoots...))
 }
 
-// Keep profile roots separate from credentials. Native notifications need both,
-// while fingerprints read only the root's identity and mode.
-func (e Env) watchPaths(entry Entry) (paths, profileFiles, profileRoots []string) {
+func (e Env) declaredWatchPaths(entry Entry) (paths []string) {
 	if entry.Profile == nil {
 		config := e.claudeConfigDir(entry)
 		for _, p := range entry.Watch {
@@ -293,6 +291,13 @@ func (e Env) watchPaths(entry Entry) (paths, profileFiles, profileRoots []string
 			}
 		}
 	}
+	return paths
+}
+
+// Keep profile roots separate from credentials. Native notifications need both,
+// while fingerprints read only the root's identity and mode.
+func (e Env) watchPaths(entry Entry) (paths, profileFiles, profileRoots []string) {
+	paths = e.declaredWatchPaths(entry)
 	for _, p := range entry.Credentials {
 		paths = append(paths, e.expand(p))
 	}
@@ -320,6 +325,28 @@ func (e Env) watchPaths(entry Entry) (paths, profileFiles, profileRoots []string
 		}
 	}
 	return unique(paths), unique(profileFiles), unique(profileRoots)
+}
+
+func (e Env) managedCredentialPaths(entry Entry) (files, directories []string) {
+	switch entry.ID {
+	case "claude":
+		for _, path := range e.declaredWatchPaths(entry) {
+			files = appendAbsoluteWatchPath(files, path)
+		}
+	case "codex":
+		if entry.Profile == nil {
+			break
+		}
+		// Keep the directory observable until it exists and is private.
+		// Only a validated managed profile contributes credential files.
+		directories = appendAbsoluteWatchPath(directories, e.Getenv(entry.Profile.Env))
+		if profile := e.profileHome(entry); profile != "" {
+			for _, path := range entry.Profile.Watch {
+				files = appendAbsoluteWatchPath(files, filepath.Join(profile, path))
+			}
+		}
+	}
+	return unique(files), unique(directories)
 }
 
 // Watch the configured spelling for replacement and the underlying path for

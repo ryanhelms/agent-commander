@@ -26,6 +26,7 @@ type darwinStatusWatcher struct {
 	stream   C.FSEventStreamRef
 	streamID uintptr
 	keychain *keychainStatusSubscription
+	vnodes   map[credentialVnodeIdentity]credentialVnode
 
 	signalMu sync.Mutex // native callbacks never need mu
 	changes  chan struct{}
@@ -138,6 +139,10 @@ func (w *darwinStatusWatcher) Close() {
 	w.signalMu.Unlock()
 
 	w.stopStream()
+	for _, vnode := range w.vnodes {
+		vnode.close()
+	}
+	w.vnodes = nil
 	if w.keychain != nil {
 		w.keychain.unsubscribe(w)
 		w.keychain = nil

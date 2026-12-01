@@ -9,3 +9,9 @@ type statusChangeWatcher interface {
 	TakeKeychainChange() bool
 	Close()
 }
+
+// A native watcher can also follow the exact managed credential files and
+// their parents without relying on delivery from the FSEvents daemon.
+type credentialChangeWatcher interface {
+	SetCredentials(files, directories []string) error
+}
