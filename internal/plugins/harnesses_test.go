@@ -50,6 +50,17 @@ func installHarnessPlugin(t *testing.T, stateDir, id, harnessID, adapter string)
 	return record
 }
 
+func TestManifestRejectsHarnessOutsideItsPluginNamespace(t *testing.T) {
+	raw := []byte(`{
+		"schema":2,"id":"acme.echo","version":"1.0.0","api":"1","name":"Echo",
+		"contributes":{"harnesses.entries":[{"id":"other.plugin.agent","name":"Echo","acp":{"command":"bin/adapter"}}]}
+	}`)
+	_, err := ParseManifest(raw)
+	if err == nil || !strings.Contains(err.Error(), `harness id "other.plugin.agent" must start with the plugin id "acme.echo."`) {
+		t.Fatalf("ParseManifest = %v", err)
+	}
+}
+
 func TestHarnessEntriesKeepEachOwnersNamespace(t *testing.T) {
 	entry := func(owner, id string, system bool) pluginapi.Contribution {
 		return pluginapi.Contribution{Point: HarnessPoint, Owner: owner, OwnerVersion: "1.0.0", System: system,

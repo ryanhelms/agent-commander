@@ -116,7 +116,7 @@ func (p *pluginRoutes) page(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return pageError(err)
 	}
-	writeHarnessJSON(w, view)
+	writeJSON(w, view)
 	return nil
 }
 
@@ -145,7 +145,7 @@ func (p *pluginRoutes) pageCommand(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return pageError(err)
 	}
-	writeHarnessJSON(w, struct {
+	writeJSON(w, struct {
 		Result json.RawMessage `json:"result"`
 	}{result})
 	return nil

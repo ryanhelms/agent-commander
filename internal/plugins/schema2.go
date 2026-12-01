@@ -16,6 +16,14 @@ import (
 // SupportedAPI is the contract major version this host speaks.
 const SupportedAPI = "1"
 
+// extensionPolicy applies host rules that cannot be expressed in the point's
+// schema. Standalone plugin commands use the same policies as the service.
+type extensionPolicy struct {
+	point       string
+	runsProgram bool
+	check       func(owner string, entries []json.RawMessage) error
+}
+
 // ParseManifest decodes a manifest of either schema into the schema 2 form the
 // host works with.
 func ParseManifest(raw []byte) (pluginapi.ManifestV2, error) {
@@ -136,23 +144,14 @@ func checkSchema2(m pluginapi.ManifestV2) error {
 	if err := checkRequires(m); err != nil {
 		return err
 	}
-	// A harness outside the plugin's namespace would install and never appear.
-	if m.Contributes != nil {
-		for _, raw := range m.Contributes.Extensions[HarnessPoint] {
-			var entry struct {
-				ID string `json:"id"`
-			}
-			if err := json.Unmarshal(raw, &entry); err != nil {
-				return fmt.Errorf("%s entry: %w", HarnessPoint, err)
-			}
-			if err := CheckHarnessID(m.ID, entry.ID); err != nil {
-				return err
-			}
-		}
-	}
 	c := m.Contributes
 	if c == nil {
 		return nil
+	}
+	for _, policy := range systemExtensionPolicies {
+		if err := policy.check(m.ID, c.Extensions[policy.point]); err != nil {
+			return err
+		}
 	}
 	ids := map[string][]string{}
 	for _, v := range c.NavModes {
