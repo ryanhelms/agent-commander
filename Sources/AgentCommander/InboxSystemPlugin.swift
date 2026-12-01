@@ -11,9 +11,8 @@ import SwiftUI
 //   InboxSystemPlugin    the mode, the page and the key
 //   LiveChatInboxPage    the page bound to a model of its own
 //
-// The seam to a backend is `ShellContext.chatSource`, one `ChatInboxSource`. The live window has
-// none yet, so the page says the inbox can't be read and lists nothing. Nothing here seeds a
-// message, and nothing here reads a mailbox, a file or a relay.
+// The composition root supplies the plugin's ChatInboxSource. A nil source shows the Inbox
+// as unavailable.
 
 enum ChatPlace {
     /// The Inbox mode and its one place share the ID.
@@ -35,6 +34,14 @@ enum ChatPlace {
 struct InboxSystemPlugin: CommanderSystemPlugin {
     let id = "commander.inbox"
     let name = ChatPlace.title
+    /// Where the page reads AC Chat messages from. The source hands over only what the owner
+    /// authorized it to read. Nil shows the inbox as unavailable, with no message.
+    let source: (any ChatInboxSource)?
+
+    /// The source is always stated: pass nil for an inbox that can't be read.
+    init(source: (any ChatInboxSource)?) {
+        self.source = source
+    }
 
     /// After Plugins, so every mode above keeps its cell and its key. Settings stays at the foot.
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
@@ -43,12 +50,10 @@ struct InboxSystemPlugin: CommanderSystemPlugin {
 
     // MARK: Pages
 
-    /// The page starts again when a source arrives or leaves, so it never shows one source's
-    /// messages under another's state.
+    /// The page reads the plugin's one source for as long as the plugin is registered.
     var pages: [PageContribution] {
-        [PageContribution("\(id).chat", places: [ChatPlace.inbox]) { context in
-            AnyView(LiveChatInboxPage(crumbs: context.crumbs, source: context.shell.chatSource)
-                .id(context.shell.chatSource != nil))
+        [PageContribution("\(id).chat", places: [ChatPlace.inbox]) { [source] context in
+            AnyView(LiveChatInboxPage(crumbs: context.crumbs, source: source))
         }]
     }
 

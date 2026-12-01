@@ -9,6 +9,8 @@ extension SystemPlugins {
     static let all: [any CommanderSystemPlugin] = [
         AgentsSystemPlugin(), NeedsYouSystemPlugin(), HostsSystemPlugin(), NetworkSystemPlugin(),
         PeopleSystemPlugin(), TeamsSystemPlugin(), HarnessesSystemPlugin(), PluginsSystemPlugin(),
-        InboxSystemPlugin(), SettingsSystemPlugin(), AppearanceSystemPlugin()
+        // The Inbox reads AC Chat history through the owner-local network helper.
+        InboxSystemPlugin(source: nil),
+        SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
 }

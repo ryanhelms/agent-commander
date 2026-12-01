@@ -398,14 +398,22 @@ import Testing
         #expect(registry.pages(for: ChatPlace.inbox).map(\.id) == ["commander.inbox.chat"])
         // A system place: no third-party plugin can take its ID.
         #expect(registry.isSystemPlace(ChatPlace.inbox))
-        // The live window gives no source, and the route still draws the page, not the placeholder.
-        let bare = ShellContext(network: ShellLiveTests.network)
-        #expect(bare.chatSource == nil)
-        #expect(registry.page(for: ShellPagesTests.context(ChatPlace.inbox, shell: bare)).id == "commander.inbox.chat")
-        // A source enters through the shell's context and nowhere else.
-        var sourced = bare
-        sourced.chatSource = ChatInboxFixture()
-        #expect(registry.page(for: ShellPagesTests.context(ChatPlace.inbox, shell: sourced)).id == "commander.inbox.chat")
+        let shell = ShellContext(network: ShellLiveTests.network)
+        #expect(registry.page(for: ShellPagesTests.context(ChatPlace.inbox, shell: shell)).id == "commander.inbox.chat")
+        // The Inbox plugin is composed once in the root.
+        let live = SystemPlugins.all.compactMap { $0 as? InboxSystemPlugin }
+        #expect(live.count == 1)
+        // A source enters through the Inbox plugin and nowhere else. With an explicit nil the
+        // inbox is unavailable, and the route still draws the page, not the placeholder.
+        let bare = InboxSystemPlugin(source: nil)
+        #expect(bare.source == nil)
+        let sourced = InboxSystemPlugin(source: ChatInboxFixture())
+        #expect(sourced.source is ChatInboxFixture)
+        for plugin in [bare, sourced] {
+            let injected = ContributionRegistry(system: [plugin])
+            #expect(injected.pages(for: ChatPlace.inbox).map(\.id) == ["commander.inbox.chat"])
+            #expect(injected.page(for: ShellPagesTests.context(ChatPlace.inbox, shell: shell)).id == "commander.inbox.chat")
+        }
         // The preview opens the same place.
         for scenario in [DesignPreviewScenario.chatInbox, .chatInboxEmpty, .chatInboxUnavailable] {
             #expect(scenario.chatPlace == ChatPlace.inbox && scenario.isShell)

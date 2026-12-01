@@ -124,8 +124,7 @@ struct ChatInboxSnapshot: Equatable, Sendable {
 /// the owner authorized it to read. The model and the page show everything in a snapshot and ask
 /// for nothing more, so nothing above this call reads a mailbox, a file or a relay.
 ///
-/// The live window takes its source from `ShellContext.chatSource` (ShellLive.swift). While that is
-/// nil the inbox is unavailable and lists nothing.
+/// The Inbox plugin receives its source at composition. A nil source leaves the Inbox unavailable.
 protocol ChatInboxSource: Sendable {
     func snapshot() async throws -> ChatInboxSnapshot
 }

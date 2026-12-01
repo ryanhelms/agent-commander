@@ -167,10 +167,6 @@ struct ShellContext {
     var registry: ContributionRegistry = .system
     /// The feed of a third-party place's page (PluginPlacePage.swift). Nil leaves the placeholder.
     var pluginPages: PluginPagesContext? = nil
-    /// Where the Inbox reads AC Chat messages from (InboxSystemPlugin.swift). The source hands
-    /// over only what the owner authorized it to read. Nil shows the inbox as unavailable, with
-    /// no message: the live window gives none until a production source exists.
-    var chatSource: (any ChatInboxSource)? = nil
 }
 
 enum LiveShell {

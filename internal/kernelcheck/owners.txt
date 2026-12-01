@@ -18,7 +18,7 @@
 #   feature    One of the system plugins in "System plugins: every nav option
 #              as a plugin", plus three backend features of item 5.14:
 #              agents, needs-you, hosts, network, people, teams, harnesses,
-#              plugins, appearance, settings, linear, companions, core-tools.
+#              plugins, appearance, settings, inbox, linear, companions, core-tools.
 #              mqtt is the adag.mqtt panel that item 3.14 removes.
 #              A feature file may name anything; it is not checked.
 #
@@ -195,6 +195,8 @@ Sources/AgentCommander/ServiceClient.swift          kernel   # the service clien
 Sources/AgentCommander/ServiceEventStream.swift     kernel   # the stream client (item 5.16)
 
 # Swift features.
+Sources/AgentCommander/ChatInbox*.swift             inbox    # the Inbox plugin's model, presentation and preview
+Sources/AgentCommander/InboxSystemPlugin.swift      inbox    # registration, navigation and the page host
 Sources/AgentCommander/MQTT*.swift                  mqtt
 Sources/AgentCommander/SetupPages.swift             settings
 Sources/AgentCommander/SingleInstanceSettings.swift settings
