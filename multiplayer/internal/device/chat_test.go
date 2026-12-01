@@ -1318,3 +1318,154 @@ func TestChatFileStatusReadsIndependentPartReceiptsConcurrently(t *testing.T) {
 		t.Fatal("the signed publication metadata did not reach the caller")
 	}
 }
+
+func TestManagedThrottleDoesNotBlockIndependentTopic(t *testing.T) {
+	pilot := testpilot.Start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ryan := startPeerWithConfig(t, ctx, pilot, 0, "alice", func(cfg *Config) { cfg.managedChatRetryDelay = 8 * time.Second })
+	nick := startPeer(t, ctx, pilot, 1, "bob", nil)
+	for _, who := range []*pilotPeer{ryan, nick} {
+		who.must(t, ctx, "/tray/login", input{Handle: who.handle}, nil)
+		who.waitOnline(t, ctx)
+	}
+	ryan.must(t, ctx, "/tray/request", input{Handle: nick.handle}, nil)
+	nick.must(t, ctx, "/tray/accept", input{Handle: ryan.handle}, nil)
+
+	call := func(who *pilotPeer, verb, token string, in chatInput, out any) string {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "/chat/"+verb, bytes.NewReader(raw)).WithContext(ctx)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		who.api.ServeHTTP(res, req)
+		var envelope struct {
+			Data  json.RawMessage
+			Error string
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if out != nil {
+			data := envelope.Data
+			if envelope.Error != "" {
+				data = res.Body.Bytes()
+			}
+			if err := json.Unmarshal(data, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return envelope.Error
+	}
+	must := func(who *pilotPeer, verb, token string, in chatInput, out any) {
+		t.Helper()
+		if err := call(who, verb, token, in, out); err != "" {
+			t.Fatalf("%s %s: %s", who.handle, verb, err)
+		}
+	}
+
+	ryan.managedChat.Store(true)
+	nick.managedChat.Store(true)
+	must(ryan, "bind-managed", "", chatInput{As: ryan.handle, AllowFrom: nick.handle, Anchor: ryan.run, AnswerMessages: true, KeepPaired: true}, nil)
+	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run, KeepPaired: true}, nil)
+	var sender struct{ Token string }
+	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &sender)
+	const topic = "Rate limit fixture"
+	send := func(id, topic, text string) string {
+		var submission struct{ MessageID string }
+		must(nick, "send", sender.Token, chatInput{To: ryan.handle, Text: text, ID: id, Topic: topic, ExpectReply: true}, &submission)
+		return submission.MessageID
+	}
+	waitReply := func(parent, topic string) actions.ChatNote {
+		t.Helper()
+		var result struct{ Messages []actions.ChatNote }
+		must(nick, "wait", sender.Token, chatInput{ReplyTo: parent, WaitSeconds: 10}, &result)
+		if len(result.Messages) != 1 || result.Messages[0].ReplyTo != parent || result.Messages[0].Topic == nil || result.Messages[0].Topic.Name != topic {
+			t.Fatalf("missing one correlated original topic result: %+v", result)
+		}
+		return result.Messages[0]
+	}
+	limited := send("throttled", topic, "Rate-limit this fixture question.")
+	var retry managedChatRetry
+	for end := time.Now().Add(10 * time.Second); ; {
+		ryan.agent.mu.Lock()
+		var found *managedChatRetry
+		if len(ryan.agent.policy.ManagedChat.Retries) > 0 {
+			found = &ryan.agent.policy.ManagedChat.Retries[0]
+		}
+		if found != nil {
+			retry = *found
+		}
+		ryan.agent.mu.Unlock()
+		if retry.InboxID != "" {
+			break
+		}
+		if time.Now().After(end) || !wait(ctx, 50*time.Millisecond) {
+			t.Fatal("rate-limit retry was not saved")
+		}
+	}
+	if !retry.NotBefore.After(time.Now()) {
+		t.Fatal("retry did not wait")
+	}
+	const independentTopic = "Independent question"
+	same := send("same-behind-retry", topic, "What is six times seven?")
+	independent := send("independent-fast", independentTopic, "What is six times seven?")
+	fast := waitReply(independent, independentTopic)
+	if fast.Text != "42" || !fast.ReceivedAt.Before(retry.NotBefore) {
+		t.Fatalf("independent topic did not complete during the first topic's delay: %+v", fast)
+	}
+	var behind struct{ Messages []actions.ChatNote }
+	must(nick, "wait", sender.Token, chatInput{ReplyTo: same}, &behind)
+	if len(behind.Messages) != 0 {
+		t.Fatal("the newer question overtook the backed-off question in the same topic")
+	}
+	var before struct{ Messages []actions.ChatNote }
+	must(nick, "wait", sender.Token, chatInput{ReplyTo: limited}, &before)
+	if len(before.Messages) != 0 {
+		t.Fatal("receiver sent an early terminal answer")
+	}
+	cfg := ryan.agent.cfg
+	ryan.agent.Close()
+	newHelper, err := New(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(newHelper.Close)
+	ryan.agent, ryan.api = newHelper, newHelper.Handler()
+	ryan.waitOnline(t, ctx)
+	ryan.agent.mu.Lock()
+	found := ryan.agent.policy.ManagedChat.retryFor(retry.InboxID)
+	ryan.agent.mu.Unlock()
+	if found == nil || found.InboxID != retry.InboxID || !found.NotBefore.Equal(retry.NotBefore) {
+		t.Fatalf("restart changed the retry schedule: %+v", found)
+	}
+	reply := waitReply(limited, topic)
+	if reply.DeliveryOnly || reply.Text != "42" || reply.ReceivedAt.Before(retry.NotBefore) {
+		t.Fatalf("retry did not honor its schedule or reply correlation: %+v", reply)
+	}
+	var proof struct {
+		InboxID          string
+		DeliveryVerified bool
+	}
+	must(nick, "message-status", sender.Token, chatInput{MessageID: limited}, &proof)
+	if !proof.DeliveryVerified || proof.InboxID != retry.InboxID {
+		t.Fatalf("reply was retried against a different original delivery: %+v", proof)
+	}
+	again := waitReply(limited, topic)
+	if again.ID != reply.ID {
+		t.Fatal("retry produced a second reply")
+	}
+	follow := waitReply(same, topic)
+	if follow.Text != "42" || follow.ReceivedAt.Before(reply.ReceivedAt) {
+		t.Fatal("same-topic order was lost")
+	}
+	if got := ryan.workspaceStarts.Load(); got != 4 {
+		t.Fatalf("expected one retry and one turn per other question, got %d turns", got)
+	}
+	t.Log("an independent topic answered during backoff, and restart preserved the retry and same-topic ordering")
+}

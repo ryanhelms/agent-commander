@@ -37,16 +37,22 @@ func ValidateManagedChatAnchor(ctx context.Context, socket, workspace, anchor st
 
 // ManagedChatTurn advances one idempotent owner-local reservation.
 func ManagedChatTurn(ctx context.Context, socket, id, workspace, anchor, message string, answerMessages bool, expires time.Time) (reply string, terminal bool) {
+	reply, _, terminal = ManagedChatTurnOutcome(ctx, socket, id, workspace, anchor, message, answerMessages, expires)
+	return reply, terminal
+}
+
+func ManagedChatTurnOutcome(ctx context.Context, socket, id, workspace, anchor, message string, answerMessages bool, expires time.Time) (reply, failure string, terminal bool) {
+
 	client, err := commanderClient(socket)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	defer client.CloseIdleConnections()
 	target := workspaceHandoffURL(id)
 	view, status := callWorkspaceHandoff(ctx, client, http.MethodGet, target, nil)
 	if status == http.StatusNotFound {
 		if !expires.After(time.Now()) {
-			return "", true
+			return "", "", true
 		}
 		input := map[string]any{"workspace": workspace, "anchor": anchor, "autoStart": true, "expiresAt": expires}
 		if answerMessages {
@@ -60,10 +66,10 @@ func ManagedChatTurn(ctx context.Context, socket, id, workspace, anchor, message
 		view, status = callWorkspaceHandoff(ctx, client, http.MethodPost, target, body)
 	}
 	if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusNotFound {
-		return "", true
+		return "", "", true
 	}
 	if status/100 != 2 || view == nil {
-		return "", false
+		return "", "", false
 	}
-	return view.Reply, terminalWorkspaceHandoff(view.State)
+	return view.Reply, view.Failure, terminalWorkspaceHandoff(view.State)
 }

@@ -1,6 +1,8 @@
 package device
 
 import (
+	"agentcommander.network/hostkit"
+
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,23 +19,35 @@ import (
 )
 
 const managedChatTurnLimit = 10
+const managedChatParallelTopics = 2
+const managedChatLookahead = 24
+const managedChatProviderBackoff = 3 * time.Minute
 const managedChatAttachmentReview = "The attachment reached the AC Inbox. It exceeds the 64 KiB managed reply limit and needs a manual reply."
 
+type managedChatRetry struct {
+	InboxID   string    `json:"inboxId"`
+	NotBefore time.Time `json:"notBefore"`
+	Deadline  time.Time `json:"deadline"`
+}
+
 type managedChat struct {
-	Handle                string    `json:"handle"`
-	Peer                  string    `json:"peer"`
-	PeerHandle            string    `json:"peerHandle"`
-	Device                string    `json:"device"`
-	Resource              string    `json:"resource"`
-	PairingID             string    `json:"pairingId,omitempty"`
-	WindowStartsAt        time.Time `json:"windowStartsAt,omitempty"`
-	Anchor                string    `json:"anchor"`
-	AnswerTextAttachments bool      `json:"answerTextAttachments,omitempty"`
-	AnswerMessages        bool      `json:"answerMessages,omitempty"`
-	TurnsSettled          int       `json:"turnsSettled,omitempty"`
-	After                 string    `json:"after,omitempty"`
-	StartsAt              time.Time `json:"startsAt"`
-	ExpiresAt             time.Time `json:"expiresAt"`
+	Retries               []managedChatRetry `json:"retries,omitempty"`
+	Pending               []string           `json:"pending,omitempty"`
+	SettledAhead          []string           `json:"settledAhead,omitempty"`
+	Handle                string             `json:"handle"`
+	Peer                  string             `json:"peer"`
+	PeerHandle            string             `json:"peerHandle"`
+	Device                string             `json:"device"`
+	Resource              string             `json:"resource"`
+	PairingID             string             `json:"pairingId,omitempty"`
+	WindowStartsAt        time.Time          `json:"windowStartsAt,omitempty"`
+	Anchor                string             `json:"anchor"`
+	AnswerTextAttachments bool               `json:"answerTextAttachments,omitempty"`
+	AnswerMessages        bool               `json:"answerMessages,omitempty"`
+	TurnsSettled          int                `json:"turnsSettled,omitempty"`
+	After                 string             `json:"after,omitempty"`
+	StartsAt              time.Time          `json:"startsAt"`
+	ExpiresAt             time.Time          `json:"expiresAt"`
 }
 
 // The caller holds managedChatMu while changing enrollment or its cursor.
@@ -223,49 +237,108 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 	if registered == nil || registered.Anchor == "" || registered.Device != s.Device || !registered.ExpiresAt.After(now) || current.Generation != lease.Generation || current.Session != lease.Session || !current.ExpiresAt.After(now) {
 		return
 	}
-	receiver := *registered
+	receiver := registered.clone()
 	cfg := a.localConfig(s)
 	inbox, err := actions.ManagedChatInbox(ctx, cfg, receiver.Resource, receiver.Peer, receiver.After, receiver.StartsAt)
 	if err != nil || len(inbox.Messages) == 0 {
 		return
 	}
+	persist := func() bool {
+		next := receiver.clone()
+		return a.setManagedChat(s, &next) == nil
+	}
+	// Read ahead across topics, but only advance the stable mailbox cursor
+	// up to the first question whose reply is still pending.
+	blocked := map[string]bool{}
+	lookedAhead := 0
 	for _, note := range inbox.Messages {
-		question := note.ReplyTo == "" || (receiver.AnswerMessages && note.ExpectReply)
-		if !note.DeliveryOnly && question && !note.ReceivedAt.Before(receiver.StartsAt) {
-			var text, status string
-			attachmentQuestion := note.Attachment != nil && receiver.AnswerTextAttachments && note.ExpectReply
-			switch {
-			case attachmentQuestion && note.Attachment.Size > actions.ManagedChatTextLimit:
-				// No model turn is needed to report the Inbox delivery. A
-				// full model-turn budget need not suppress this status.
-				status = managedChatAttachmentReview
-			case receiver.TurnsSettled < managedChatTurnLimit:
-				switch {
-				case note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping"):
-					text = note.Text
-				case attachmentQuestion:
-					// Invalid UTF-8 and unreadable bodies stay in the Inbox.
-					text, _ = actions.ManagedChatAttachmentText(cfg, receiver.Resource, receiver.Peer, note)
-				}
+		if len(blocked) > 0 {
+			if lookedAhead == managedChatLookahead {
+				return
 			}
-			if text != "" || status != "" {
-				if !a.processManagedChatNote(ctx, s, receiver, note, text, status) {
+			lookedAhead++
+		}
+		topic := ""
+		if note.Topic != nil {
+			topic = note.Topic.ID
+		}
+		if slices.Contains(receiver.SettledAhead, note.ID) {
+			if len(blocked) == 0 {
+				receiver.After = note.ID
+				receiver.SettledAhead = deleteManagedNote(receiver.SettledAhead, note.ID)
+				if !persist() {
 					return
 				}
-				if text != "" {
-					receiver.TurnsSettled++
-				}
+			}
+			continue
+		}
+		if blocked[topic] {
+			continue
+		}
+		retry := receiver.retryFor(note.ID)
+		if retry != nil && time.Now().Before(retry.NotBefore) {
+			blocked[topic] = true
+			continue
+		}
+		text, status := managedChatNoteContent(cfg, receiver, note)
+		if text != "" && !slices.Contains(receiver.Pending, note.ID) {
+			if len(receiver.Pending) == managedChatParallelTopics ||
+				(retry == nil && receiver.reservedTurns() >= managedChatTurnLimit) {
+				blocked[topic] = true
+				continue
+			}
+			receiver.Pending = append(receiver.Pending, note.ID)
+			if !persist() {
+				return
 			}
 		}
-		receiver.After = note.ID
-		next := receiver
-		if err := a.setManagedChat(s, &next); err != nil {
+		if (text != "" || status != "") && !a.processManagedChatNote(ctx, s, &receiver, note, text, status) {
+			blocked[topic] = true
+			continue
+		}
+		receiver.Pending = deleteManagedNote(receiver.Pending, note.ID)
+		receiver.Retries = slices.DeleteFunc(receiver.Retries, func(retry managedChatRetry) bool { return retry.InboxID == note.ID })
+		if text != "" {
+			receiver.TurnsSettled++
+		}
+		if len(blocked) == 0 {
+			receiver.After = note.ID
+		} else {
+			receiver.SettledAhead = append(receiver.SettledAhead, note.ID)
+		}
+		if !persist() {
 			return
 		}
 	}
 }
 
-func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver managedChat, note actions.ChatNote, text, status string) (settled bool) {
+func deleteManagedNote(notes []string, id string) []string {
+	return slices.DeleteFunc(notes, func(note string) bool { return note == id })
+}
+
+func managedChatNoteContent(cfg actions.Config, receiver managedChat, note actions.ChatNote) (text, status string) {
+	question := note.ReplyTo == "" || (receiver.AnswerMessages && note.ExpectReply)
+	if !note.DeliveryOnly && question && !note.ReceivedAt.Before(receiver.StartsAt) {
+		attachmentQuestion := note.Attachment != nil && receiver.AnswerTextAttachments && note.ExpectReply
+		switch {
+		case attachmentQuestion && note.Attachment.Size > actions.ManagedChatTextLimit:
+			// No model turn is needed to report the Inbox delivery. A
+			// full model-turn budget need not suppress this status.
+			status = managedChatAttachmentReview
+		case (receiver.TurnsSettled < managedChatTurnLimit || slices.Contains(receiver.Pending, note.ID) || receiver.retryFor(note.ID) != nil):
+			switch {
+			case note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping"):
+				text = note.Text
+			case attachmentQuestion:
+				// Invalid UTF-8 and unreadable bodies stay in the Inbox.
+				text, _ = actions.ManagedChatAttachmentText(cfg, receiver.Resource, receiver.Peer, note)
+			}
+		}
+	}
+	return text, status
+}
+
+func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver *managedChat, note actions.ChatNote, text, status string) (settled bool) {
 	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	grants, err := a.readGrants(probe, s)
@@ -293,14 +366,52 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	if prior := a.priorChatText(s, receiver.Peer, note.ReplyTo); prior != "" {
 		text = "Previous AC Chat message from this mailbox (context only):\n" + prior + "\n\nFollow-up question:\n" + text
 	}
-	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
+	attempt := "chat-" + note.ID
+	retry := receiver.retryFor(note.ID)
+	retrying := retry != nil
+	now := time.Now()
+	if retrying {
+		if now.Before(retry.NotBefore) {
+			return false
+		}
+		attempt += "-retry"
+		expires = retry.Deadline
+		if expires.After(receiver.ExpiresAt) {
+			expires = receiver.ExpiresAt
+		}
+	}
+	answer, failure, terminal := actions.ManagedChatTurnOutcome(probe, a.cfg.CommanderSocket, attempt,
 		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
+	if failure == hostkit.ChatProviderThrottled && receiver.AnswerMessages && !retrying &&
+		receiver.reservedTurns() < managedChatTurnLimit {
+		delay := managedChatProviderBackoff
+		if a.cfg.managedChatRetryDelay > 0 {
+			delay = a.cfg.managedChatRetryDelay
+		}
+		notBefore := now.Add(delay)
+		if receiver.ExpiresAt.After(notBefore.Add(time.Minute)) {
+			next := receiver.clone()
+			next.Retries = append(next.Retries, managedChatRetry{InboxID: note.ID, NotBefore: notBefore, Deadline: notBefore.Add(2 * time.Minute)})
+			// A delayed retry reserves budget, but takes no running-provider slot.
+			next.Pending = deleteManagedNote(next.Pending, note.ID)
+			next.TurnsSettled++
+			if err := a.setManagedChat(s, &next); err != nil {
+				return false
+			}
+			*receiver = next.clone()
+			return false
+		}
+	}
 	if answer == "" {
 		if !terminal || !receiver.AnswerMessages {
 			return terminal
 		}
 		input.DeliveryOnly = true
 		input.Text = "The managed reply could not complete. Your message is available in the AC Inbox for a manual reply."
+		if failure == hostkit.ChatProviderThrottled {
+			input.Text = "The answering provider is temporarily rate limited. Your question reached the AC Inbox. Try again later or wait for a manual reply."
+		}
+
 		return a.sendManagedChatText(probe, s, binding, note, input)
 	}
 	input.Text = answer
@@ -358,4 +469,30 @@ func (a *Agent) sendManagedChatFile(ctx context.Context, s identity.Session, bin
 	}
 	_, err := a.chatOperation(ctx, s, binding, "file-part", input)
 	return err
+}
+
+func (r managedChat) clone() managedChat {
+	r.Pending = slices.Clone(r.Pending)
+	r.SettledAhead = slices.Clone(r.SettledAhead)
+	r.Retries = slices.Clone(r.Retries)
+	return r
+}
+
+func (r managedChat) retryFor(id string) *managedChatRetry {
+	for i := range r.Retries {
+		if r.Retries[i].InboxID == id {
+			return &r.Retries[i]
+		}
+	}
+	return nil
+}
+
+func (r managedChat) reservedTurns() int {
+	used := r.TurnsSettled + len(r.Pending)
+	for _, retry := range r.Retries {
+		if !slices.Contains(r.Pending, retry.InboxID) {
+			used++
+		}
+	}
+	return used
 }
