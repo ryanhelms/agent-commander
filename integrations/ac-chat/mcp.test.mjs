@@ -436,10 +436,11 @@ test('an interrupted upload returns its resume cursor even before the first ackn
 
 test('large files and oversized text travel as assembled attachments', { timeout: 10000 }, async t => {
   const { createHash } = await import('node:crypto');
-  const { readFile, writeFile } = await import('node:fs/promises');
+  const { access, readFile, writeFile } = await import('node:fs/promises');
   const dir = await mkdtemp(join(tmpdir(), 'ac-chat-file-'));
   const socket = join(dir, 'mcp.sock');
   let corruptNextRead = false;
+  let onDownloadSecondPage;
   let changeSourceAfterFirstPart;
   const uploads = new Map(); // id -> { file, parts: [] }
   let transientPart;
@@ -544,6 +545,11 @@ test('large files and oversized text travel as assembled attachments', { timeout
       assert.equal(req.headers.authorization, 'Bearer private-nicc');
       const upload = uploads.get(input.messageId.slice('item-'.length));
       const page = Buffer.from(upload.bytes.subarray(input.offset, input.offset + 32768));
+      if (input.offset === 32768 && onDownloadSecondPage) {
+        const observe = onDownloadSecondPage;
+        onDownloadSecondPage = undefined;
+        await observe();
+      }
       if (corruptNextRead) {
         page[0] ^= 1;
         corruptNextRead = false;
@@ -649,11 +655,25 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(emptyPage.eof, true);
 
   const target = join(dir, 'received.bin');
+  let destinationSeen;
+  onDownloadSecondPage = async () => {
+    destinationSeen = await access(target).then(() => true, () => false);
+  };
   const saved = JSON.parse((await receiver.call('tools/call', {
     name: 'ac_chat_read_file', arguments: { messageId: itemId, path: target },
   })).content[0].text);
   assert.deepEqual(saved, { path: target, size: original.length, sha256: digest, verified: true });
   assert.ok((await readFile(target)).equals(original));
+  assert.equal(destinationSeen, false, 'the final path stays absent until verification');
+
+  const collisionPath = join(dir, 'concurrent.bin');
+  onDownloadSecondPage = () => writeFile(collisionPath, 'existing file', { flag: 'wx' });
+  const collision = await receiver.call('tools/call', {
+    name: 'ac_chat_read_file', arguments: { messageId: itemId, path: collisionPath },
+  });
+  assert.equal(collision.isError, true);
+  assert.match(collision.content[0].text, /EEXIST/);
+  assert.equal(await readFile(collisionPath, 'utf8'), 'existing file');
   const wrong = await receiver.call('tools/call', {
     name: 'ac_chat_read_file', arguments: { messageId: itemId, path: join(dir, 'bad.bin'), sha256: '0'.repeat(64) },
   });

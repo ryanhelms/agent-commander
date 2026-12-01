@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, rm } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdtemp, open, rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -509,14 +509,12 @@ async function readPage(messageId, from, current = binding) {
   return { ...page, bytes };
 }
 
-async function readFileTo(args) {
-  const current = binding;
+async function downloadAttachment(args, staged, current) {
   const hash = createHash('sha256');
-  const output = await open(args.path, 'wx');
+  const output = await open(staged, 'wx', 0o600);
   let position = 0;
   let size;
   let inboxDigest;
-  let complete = false;
   try {
     for (;;) {
       const page = await readPage(args.messageId, position, current);
@@ -535,11 +533,35 @@ async function readFileTo(args) {
     if ((args.sha256 && args.sha256 !== sha256) || (inboxDigest && inboxDigest !== sha256)) {
       throw new Error('The AC Chat attachment did not match its sha256.');
     }
-    complete = true;
+    await output.sync();
     return { path: args.path, size, sha256, verified: Boolean(args.sha256 || inboxDigest) };
   } finally {
     await output.close();
-    if (!complete) await rm(args.path, { force: true });
+  }
+}
+
+async function readFileTo(args) {
+  const current = binding;
+  const existing = await lstat(args.path).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (existing) throw new Error('A file already exists at the AC Chat save path.');
+  const staging = await mkdtemp(join(dirname(args.path), '.ac-chat-'));
+  const staged = join(staging, 'attachment');
+  try {
+    const result = await downloadAttachment(args, staged, current);
+    if (current !== binding) throw new Error('The AC Chat binding changed during the download.');
+    controller.signal.throwIfAborted();
+    try {
+      await link(staged, args.path);
+    } catch (error) {
+      if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes(error.code)) throw error;
+      // Volumes without hard links can still copy verified data without replacing a target.
+      await copyFile(staged, args.path, constants.COPYFILE_EXCL);
+    }
+    return result;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
   }
 }
 
