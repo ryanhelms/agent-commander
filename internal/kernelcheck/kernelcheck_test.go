@@ -1,9 +1,9 @@
 // Package kernelcheck holds the kernel check of the plugin platform (item 5.17,
 // design/PLUGIN-PLATFORM-IMPLEMENTATION.md): a test that fails when a kernel
-// file names a feature. owners.txt says which files are kernel and which
-// feature owns the rest; allowlist.txt lists the references that phase 5
-// still has to move, grouped by the plan item that moves them. The list can
-// only shrink: a reference it does not hold fails, and so does an entry that
+// file names a feature. The app and service owner maps say which files are
+// kernel and which feature owns the rest. Each allow-list records the
+// references its lane still has to move, grouped by the item that moves
+// them. The lists can only shrink: a reference it does not hold fails, and so does an entry that
 // no longer matches a reference.
 //
 // The matching rule. A kernel file names a feature when it refers to a
@@ -164,6 +164,22 @@ func (r ref) key() string { return r.file + "\x00" + r.symbol }
 
 // --- owners ---
 
+const (
+	appOwnersFile     = "owners.app.txt"
+	serviceOwnersFile = "owners.service.txt"
+	appAllowFile      = "allowlist.app.txt"
+	serviceAllowFile  = "allowlist.service.txt"
+)
+
+// ownerMap selects the lane before matching any pattern. Generated Swift
+// belongs to the service lane even when a broad app rule would also match it.
+func ownerMap(file string) string {
+	if strings.HasSuffix(file, ".swift") && !strings.HasSuffix(file, ".generated.swift") {
+		return appOwnersFile
+	}
+	return serviceOwnersFile
+}
+
 type ownerRule struct {
 	pattern, owner string
 	line           int
@@ -188,14 +204,14 @@ func readOwners(file string) ([]*ownerRule, error) {
 			continue
 		}
 		if len(fields) != 2 {
-			return nil, fmt.Errorf("owners.txt:%d: want a pattern and an owner", n)
+			return nil, fmt.Errorf("%s:%d: want a pattern and an owner", file, n)
 		}
 		owner := fields[1]
 		if owner != ownerKernel && owner != ownerRoot && owner != ownerExempt && !features[owner] {
-			return nil, fmt.Errorf("owners.txt:%d: unknown owner %q", n, owner)
+			return nil, fmt.Errorf("%s:%d: unknown owner %q", file, n, owner)
 		}
 		if _, err := path.Match(fields[0], ""); err != nil {
-			return nil, fmt.Errorf("owners.txt:%d: %v", n, err)
+			return nil, fmt.Errorf("%s:%d: %v", file, n, err)
 		}
 		rules = append(rules, &ownerRule{pattern: fields[0], owner: owner, line: n})
 	}
@@ -861,18 +877,14 @@ const allowHeader = `# Kernel check allow-list (plugin platform, item 5.17).
 # the wrong item. The list only shrinks, and is empty when phase 5 ends.
 #
 # The matching rule is in internal/kernelcheck/kernelcheck_test.go and the file
-# owners are in internal/kernelcheck/owners.txt.
+# owners are in internal/kernelcheck/owners.app.txt and owners.service.txt.
 #
 # After moving a feature out of the kernel, delete the entries the test reports
 # as stale, or run:
 #
 #   KERNELCHECK_PRUNE=1 go test ./internal/kernelcheck
 #
-# which rewrites this file without the stale entries and never adds one.
-#
-# SystemPlugins.all is in SystemPluginList.swift, marked root in owners.txt, so
-# an item can move its system plugin's struct out of ShellSystemPlugins.swift
-# into a feature file.
+# which rewrites only an allow-list with stale entries and never adds one.
 `
 
 type allowEntry struct {
@@ -881,19 +893,24 @@ type allowEntry struct {
 	line    int
 }
 
-func readAllow(file string) (map[string]allowEntry, error) {
+type allowList struct {
+	sections []string
+	entries  map[string]allowEntry
+}
+
+func readAllow(file, extension string) (allowList, error) {
 	b, err := os.ReadFile(file)
 	if err != nil {
-		return nil, err
+		return allowList{}, err
 	}
-	return parseAllow(string(b))
+	return parseAllow(file, extension, string(b))
 }
 
 var sectionLine = regexp.MustCompile(`^\[([^\]]+)\] .*: (\d+) entries in (\d+) files$`)
 
 // parseAllow reads the allow-list. A section line states its entry and file
 // counts, and they must be right, so the sizes a reader sees are true.
-func parseAllow(text string) (map[string]allowEntry, error) {
+func parseAllow(file, extension, text string) (allowList, error) {
 	keys := map[string]bool{}
 	for _, s := range sections {
 		keys[s.key] = true
@@ -915,7 +932,7 @@ func parseAllow(text string) (map[string]allowEntry, error) {
 		case strings.HasPrefix(line, "["):
 			m := sectionLine.FindStringSubmatch(line)
 			if m == nil || !keys[m[1]] || counts[m[1]] != nil {
-				return nil, fmt.Errorf("allowlist.txt:%d: want a known section once, as [item] title: N entries in M files", n)
+				return allowList{}, fmt.Errorf("%s:%d: want a known section once, as [item] title: N entries in M files", file, n)
 			}
 			c := &count{line: n, seen: map[string]bool{}}
 			fmt.Sscan(m[2], &c.entries)
@@ -925,16 +942,19 @@ func parseAllow(text string) (map[string]allowEntry, error) {
 			section, kernelFile = m[1], ""
 		case !strings.HasPrefix(raw, " "):
 			if section == "" {
-				return nil, fmt.Errorf("allowlist.txt:%d: file outside a section", n)
+				return allowList{}, fmt.Errorf("%s:%d: file outside a section", file, n)
+			}
+			if !strings.HasSuffix(line, extension) {
+				return allowList{}, fmt.Errorf("%s:%d: %s belongs in the other lane; this list holds %s sources", file, n, line, extension)
 			}
 			kernelFile = line
 		default:
 			if kernelFile == "" {
-				return nil, fmt.Errorf("allowlist.txt:%d: symbol outside a file", n)
+				return allowList{}, fmt.Errorf("%s:%d: symbol outside a file", file, n)
 			}
 			e := allowEntry{ref: ref{file: kernelFile, symbol: line}, section: section, line: n}
 			if _, dup := entries[e.key()]; dup {
-				return nil, fmt.Errorf("allowlist.txt:%d: duplicate entry %s %s", n, kernelFile, line)
+				return allowList{}, fmt.Errorf("%s:%d: duplicate entry %s %s", file, n, kernelFile, line)
 			}
 			entries[e.key()] = e
 			c := counts[section]
@@ -945,23 +965,28 @@ func parseAllow(text string) (map[string]allowEntry, error) {
 	for _, k := range order {
 		c := counts[k]
 		if c.got != c.entries || len(c.seen) != c.files {
-			return nil, fmt.Errorf("allowlist.txt:%d: [%s] holds %d entries in %d files, not %d in %d; "+
-				"correct the line or run KERNELCHECK_PRUNE=1 go test ./internal/kernelcheck", c.line, k, c.got, len(c.seen), c.entries, c.files)
+			return allowList{}, fmt.Errorf("%s:%d: [%s] holds %d entries in %d files, not %d in %d; "+
+				"correct the line or run KERNELCHECK_PRUNE=1 go test ./internal/kernelcheck", file, c.line, k, c.got, len(c.seen), c.entries, c.files)
 		}
 	}
-	return entries, nil
+	return allowList{sections: order, entries: entries}, nil
 }
 
-func formatAllow(refs []ref) string {
+func formatAllow(list allowList) string {
 	var b strings.Builder
 	b.WriteString(allowHeader)
 	bySection := map[string][]ref{}
-	for _, r := range refs {
-		s := itemFor(r.file, r.feature)
-		bySection[s] = append(bySection[s], r)
+	for _, section := range list.sections {
+		bySection[section] = nil
+	}
+	for _, e := range list.entries {
+		bySection[e.section] = append(bySection[e.section], e.ref)
 	}
 	for _, s := range sections {
-		rs := bySection[s.key]
+		rs, present := bySection[s.key]
+		if !present {
+			continue
+		}
 		files := map[string]bool{}
 		for _, r := range rs {
 			files[r.file] = true
@@ -1011,30 +1036,33 @@ func readAll(t *testing.T, root string, files []string) map[string][]byte {
 
 func TestKernelNamesNoFeature(t *testing.T) {
 	root := repoRoot(t)
-	rules, err := readOwners("owners.txt")
-	if err != nil {
-		t.Fatal(err)
+	rules := map[string][]*ownerRule{}
+	for _, file := range []string{appOwnersFile, serviceOwnersFile} {
+		var err error
+		rules[file], err = readOwners(file)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	goFiles, swiftFiles, err := sourceFiles(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	owners := map[string]string{}
-	var unowned []string
-	for _, f := range append(append([]string(nil), goFiles...), swiftFiles...) {
-		o := ownerOf(rules, f)
-		if o == "" {
-			unowned = append(unowned, f)
+	for _, files := range [][]string{goFiles, swiftFiles} {
+		for _, f := range files {
+			file := ownerMap(f)
+			owners[f] = ownerOf(rules[file], f)
+			if owners[f] == "" {
+				t.Errorf("%s: %s has no owner; add a kernel or feature owner rule", file, f)
+			}
 		}
-		owners[f] = o
 	}
-	if len(unowned) > 0 {
-		t.Errorf("internal/kernelcheck/owners.txt names no owner for these files. Add a line for each, "+
-			"kernel or the feature that owns it:\n  %s", strings.Join(unowned, "\n  "))
-	}
-	for _, r := range rules {
-		if !r.used {
-			t.Errorf("owners.txt:%d: %s matches no file; remove the line", r.line, r.pattern)
+	for _, file := range []string{appOwnersFile, serviceOwnersFile} {
+		for _, r := range rules[file] {
+			if !r.used {
+				t.Errorf("%s:%d: %s matches no file in this lane; remove the line", file, r.line, r.pattern)
+			}
 		}
 	}
 	owner := func(f string) string { return owners[f] }
@@ -1043,39 +1071,62 @@ func TestKernelNamesNoFeature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refs := append(goRefs, scanSwift(readAll(t, root, swiftFiles), owner)...)
+	swiftRefs := scanSwift(readAll(t, root, swiftFiles), owner)
+	prune := os.Getenv("KERNELCHECK_PRUNE") != ""
+	checkAllow(t, appAllowFile, ".swift", appOwnersFile, swiftRefs, prune)
+	checkAllow(t, serviceAllowFile, ".go", serviceOwnersFile, goRefs, prune)
+}
 
-	allowFile := "allowlist.txt"
-	allow, err := readAllow(allowFile)
+// pruneAllow deletes only entries the scanner no longer sees. In particular,
+// a misplaced entry keeps its section so the checker still reports it.
+func pruneAllow(file string, refs []ref, list allowList) (bool, error) {
+	live := map[string]bool{}
+	for _, r := range refs {
+		live[r.key()] = true
+	}
+	keep := allowList{sections: list.sections, entries: map[string]allowEntry{}}
+	for k, e := range list.entries {
+		if live[k] {
+			keep.entries[k] = e
+		}
+	}
+	if len(keep.entries) == len(list.entries) {
+		return false, nil
+	}
+	return true, os.WriteFile(file, []byte(formatAllow(keep)), 0o644)
+}
+
+func checkAllow(t *testing.T, file, extension, ownerFile string, refs []ref, prune bool) {
+	t.Helper()
+	list, err := readAllow(file, extension)
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
+		return
 	}
-
-	if os.Getenv("KERNELCHECK_PRUNE") != "" {
-		var keep []ref
-		for _, r := range refs {
-			if _, ok := allow[r.key()]; ok {
-				keep = append(keep, r)
-			}
-		}
-		if err := os.WriteFile(allowFile, []byte(formatAllow(keep)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("wrote %s with %d entries", allowFile, len(keep))
-		allow, err = readAllow(allowFile)
+	if prune {
+		changed, err := pruneAllow(file, refs, list)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
+		}
+		if changed {
+			list, err = readAllow(file, extension)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			t.Logf("wrote %s with %d entries", file, len(list.entries))
 		}
 	}
 
-	added, stale, misplaced := compareAllow(refs, allow)
+	added, stale, misplaced := compareAllow(file, refs, list.entries)
 	for _, m := range misplaced {
 		t.Error(m)
 	}
 	if len(added) > 0 {
-		t.Errorf("a kernel file names a feature. Move the reference into the feature's system plugin, "+
-			"or make the file a feature file in owners.txt if it belongs to one. The allow-list only shrinks.\n  %s",
-			strings.Join(added, "\n  "))
+		t.Errorf("%s: a kernel file names a feature. Move the reference into the feature's system plugin, "+
+			"or make the file a feature file in %s if it belongs to one. The allow-list only shrinks.\n  %s",
+			file, ownerFile, strings.Join(added, "\n  "))
 	}
 	if len(stale) > 0 {
 		t.Errorf("these allow-list entries no longer match a reference. Delete them, or run "+
@@ -1085,7 +1136,7 @@ func TestKernelNamesNoFeature(t *testing.T) {
 
 // compareAllow returns the references the allow-list does not hold, the
 // entries that match no reference, and the entries under the wrong item.
-func compareAllow(refs []ref, allow map[string]allowEntry) (added, stale, misplaced []string) {
+func compareAllow(file string, refs []ref, allow map[string]allowEntry) (added, stale, misplaced []string) {
 	current := map[string]bool{}
 	for _, r := range refs {
 		current[r.key()] = true
@@ -1095,12 +1146,12 @@ func compareAllow(refs []ref, allow map[string]allowEntry) (added, stale, mispla
 			continue
 		}
 		if want := itemFor(r.file, r.feature); e.section != want {
-			misplaced = append(misplaced, fmt.Sprintf("allowlist.txt:%d: %s %s belongs under [%s], not [%s]", e.line, r.file, r.symbol, want, e.section))
+			misplaced = append(misplaced, fmt.Sprintf("%s:%d: %s %s belongs under [%s], not [%s]", file, e.line, r.file, r.symbol, want, e.section))
 		}
 	}
 	for k, e := range allow {
 		if !current[k] {
-			stale = append(stale, fmt.Sprintf("allowlist.txt:%d: [%s] %s %s", e.line, e.section, e.file, e.symbol))
+			stale = append(stale, fmt.Sprintf("%s:%d: [%s] %s %s", file, e.line, e.section, e.file, e.symbol))
 		}
 	}
 	sort.Strings(added)

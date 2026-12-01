@@ -1,6 +1,8 @@
 package kernelcheck
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -143,29 +145,29 @@ extension InboxStore {}              // counts
 
 func TestAllowListOnlyShrinks(t *testing.T) {
 	refs := []ref{
-		{"Sources/AgentCommander/CockpitView.swift", "NeedsYouItem", "needs-you"},
+		{"internal/service/other.go", "teamsSupport", "teams"},
 		{"internal/service/api.go", "service.postWorkspaceHandoff", "teams"},
 	}
-	text := formatAllow(refs)
-	allow, err := parseAllow(text)
+	text := formatAllow(fixtureAllowList(refs...))
+	list, err := parseAllow(serviceAllowFile, ".go", text)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if added, stale, misplaced := compareAllow(refs, allow); len(added)+len(stale)+len(misplaced) != 0 {
+	allow := list.entries
+	if added, stale, misplaced := compareAllow(serviceAllowFile, refs, allow); len(added)+len(stale)+len(misplaced) != 0 {
 		t.Fatalf("a fresh list should match: %v %v %v", added, stale, misplaced)
 	}
-	if !strings.Contains(text, "[5.4] Needs you, app half: 1 entries in 1 files\nSources/AgentCommander/CockpitView.swift\n    NeedsYouItem\n") ||
-		!strings.Contains(text, "[5.10] Teams, service half: 1 entries in 1 files\ninternal/service/api.go\n    service.postWorkspaceHandoff\n") {
-		t.Fatalf("entries are not grouped by item:\n%s", text)
+	if !strings.Contains(text, "[5.10] Teams, service half: 2 entries in 2 files\ninternal/service/api.go\n    service.postWorkspaceHandoff\n") {
+		t.Fatalf("entries are not grouped by item and sorted by file:\n%s", text)
 	}
 
 	// A new reference fails.
 	grown := append(append([]ref(nil), refs...), ref{"internal/service/api.go", "networkCoordinator", "network"})
-	if added, _, _ := compareAllow(grown, allow); len(added) != 1 || !strings.Contains(added[0], "item 5.7") {
+	if added, _, _ := compareAllow(serviceAllowFile, grown, allow); len(added) != 1 || !strings.Contains(added[0], "item 5.7") {
 		t.Fatalf("a new reference should fail with its item, got %v", added)
 	}
 	// An entry with no reference left fails as stale.
-	if _, stale, _ := compareAllow(refs[:1], allow); len(stale) != 1 || !strings.Contains(stale[0], "postWorkspaceHandoff") {
+	if _, stale, _ := compareAllow(serviceAllowFile, refs[:1], allow); len(stale) != 1 || !strings.Contains(stale[0], "postWorkspaceHandoff") {
 		t.Fatalf("a moved reference should leave a stale entry, got %v", stale)
 	}
 	// An entry under another item fails.
@@ -176,12 +178,95 @@ func TestAllowListOnlyShrinks(t *testing.T) {
 		}
 		movedAllow[k] = e
 	}
-	if _, _, misplaced := compareAllow(refs, movedAllow); len(misplaced) != 1 || !strings.Contains(misplaced[0], "belongs under [5.10]") {
+	if _, _, misplaced := compareAllow(serviceAllowFile, refs, movedAllow); len(misplaced) != 1 || !strings.Contains(misplaced[0], "belongs under [5.10]") {
 		t.Fatalf("a misplaced entry should fail, got %v", misplaced)
 	}
 	// A wrong count fails, so the sizes a reader sees stay true.
-	if _, err := parseAllow(strings.Replace(text, "[5.4] Needs you, app half: 1 entries", "[5.4] Needs you, app half: 2 entries", 1)); err == nil {
+	if _, err := parseAllow(serviceAllowFile, ".go", strings.Replace(text, "[5.10] Teams, service half: 2 entries", "[5.10] Teams, service half: 1 entries", 1)); err == nil {
 		t.Fatal("a wrong count should fail")
+	}
+	if _, err := parseAllow(appAllowFile, ".swift", text); err == nil || !strings.Contains(err.Error(), "other lane") {
+		t.Fatalf("the app list must reject a Go source, got %v", err)
+	}
+}
+
+func fixtureAllowList(refs ...ref) allowList {
+	list := allowList{entries: map[string]allowEntry{}}
+	for _, r := range refs {
+		list.entries[r.key()] = allowEntry{ref: r, section: itemFor(r.file, r.feature)}
+	}
+	return list
+}
+
+func TestPruneRewritesOnlyChangedAllowList(t *testing.T) {
+	dir := t.TempDir()
+	swift := ref{"Sources/AgentCommander/CockpitView.swift", "NeedsYouItem", "needs-you"}
+	newSwift := ref{"Sources/AgentCommander/CockpitView.swift", "TeamItem", "teams"}
+	service := ref{"internal/service/api.go", "service.postWorkspaceHandoff", "teams"}
+	app := filepath.Join(dir, appAllowFile)
+	backend := filepath.Join(dir, serviceAllowFile)
+	serviceText := formatAllow(fixtureAllowList(service)) + "# Keep this byte-for-byte.\n"
+	for name, content := range map[string]string{
+		app:     formatAllow(fixtureAllowList(swift)),
+		backend: serviceText,
+	} {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		file, extension string
+		live            []ref
+		wantChange      bool
+	}{
+		{app, ".swift", []ref{newSwift}, true},
+		{backend, ".go", []ref{service}, false},
+	} {
+		list, err := readAllow(c.file, c.extension)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err := pruneAllow(c.file, c.live, list)
+		if err != nil || changed != c.wantChange {
+			t.Fatalf("prune %s = %t, %v; want changed %t", c.file, changed, err, c.wantChange)
+		}
+	}
+	if got, err := os.ReadFile(backend); err != nil || string(got) != serviceText {
+		t.Fatalf("app prune changed the service list: %s (%v)", got, err)
+	}
+	list, err := readAllow(app, ".swift")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.entries) != 0 || !reflect.DeepEqual(list.sections, []string{"5.4"}) {
+		t.Fatalf("prune must drop only the stale entry and keep the empty section: %+v", list)
+	}
+	if added, _, _ := compareAllow(app, []ref{newSwift}, list.entries); len(added) != 1 {
+		t.Fatalf("the new reference must still fail after prune, got %v", added)
+	}
+}
+
+func TestGeneratedSwiftUsesServiceOwnerMap(t *testing.T) {
+	rules := map[string][]*ownerRule{
+		appOwnersFile: {
+			{pattern: "Sources/AgentCommander/PluginPage.swift", owner: ownerKernel},
+			{pattern: "Sources/AgentCommander/Plugin*.swift", owner: "plugins"},
+		},
+		serviceOwnersFile: {
+			{pattern: "Sources/AgentCommander/*.generated.swift", owner: ownerExempt},
+			{pattern: "internal/service/*.go", owner: ownerKernel},
+		},
+	}
+	for file, want := range map[string]string{
+		"Sources/AgentCommander/PluginContract.generated.swift":  ownerExempt,
+		"Sources/AgentCommander/ContractCatalog.generated.swift": ownerExempt,
+		"Sources/AgentCommander/PluginPage.swift":                ownerKernel,
+		"Sources/AgentCommander/PluginInspector.swift":           "plugins",
+		"internal/service/api.go":                                ownerKernel,
+	} {
+		if got := ownerOf(rules[ownerMap(file)], file); got != want {
+			t.Errorf("owner of %s = %q, want %q", file, got, want)
+		}
 	}
 }
 
