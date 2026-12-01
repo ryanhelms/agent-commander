@@ -257,8 +257,8 @@ async function pump(current) {
 function channelEvent(note) {
   const meta = { message_id: note.id, from: note.from };
   if (note.replyTo) meta.reply_to = note.replyTo;
-  if (note.deliveryOnly || note.replyTo) meta.delivery_only = 'true';
-  if (note.expectReply) meta.reply_requested = 'true';
+  if (note.deliveryOnly || note.replyTo || (note.attachment && !note.expectReply)) meta.delivery_only = 'true';
+  else if (note.expectReply) meta.reply_requested = 'true';
   if (!note.attachment) return { content: note.text, meta };
   const { name, size, sha256 } = note.attachment;
   const preview = `[AC Chat attachment ${name}, ${size} bytes, sha256 ${sha256}. Read it with ac_chat_read_file messageId ${note.id}.]`;

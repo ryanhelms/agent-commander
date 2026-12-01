@@ -270,10 +270,24 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
   const timeoutResponse = await take('reply:slow-parent');
   const late = { id: 'late-reply', from: 'ryan', text: 'Still deliver me', replyTo: 'slow-parent' };
   send(await take('channel:marker'), { messages: [late] });
-  await take('channel:late-reply');
+  const afterLate = await take('channel:late-reply');
   send(timeoutResponse, { messages: [] });
   assert.deepEqual(JSON.parse((await timeout).content[0].text).messages, []);
   assert.equal((await receiver.receive()).params.meta.message_id, 'late-reply');
+
+  const attachment = { name: 'message.txt', size: 8192, sha256: 'f'.repeat(64) };
+  const update = { id: 'long-update', from: 'ryan', attachment };
+  const question = { id: 'long-question', from: 'ryan', attachment, expectReply: true };
+  send(afterLate, { messages: [update, question] });
+  const updateEvent = (await receiver.receive()).params;
+  const questionEvent = (await receiver.receive()).params;
+  assert.equal(updateEvent.meta.message_id, 'long-update');
+  assert.equal(updateEvent.meta.delivery_only, 'true');
+  assert.equal(updateEvent.meta.reply_requested, undefined);
+  assert.equal(questionEvent.meta.message_id, 'long-question');
+  assert.equal(questionEvent.meta.reply_requested, 'true');
+  assert.equal(questionEvent.meta.delivery_only, undefined);
+  assert.equal(questionEvent.meta.attachment_name, attachment.name);
 });
 
 test('an upload deadline returns a resume cursor before the client times out', { timeout: 5000 }, async t => {
