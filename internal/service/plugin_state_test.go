@@ -27,7 +27,7 @@ func testSection() pluginstate.Section {
 // written before or during the mutation, and the plugin's projection, stay.
 func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 	dir := t.TempDir()
-	s := &service{}
+	s := newSectionTestService(nil)
 	if err := s.load(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 	// The core state file cannot be written: its folder does not exist.
 	s.path = filepath.Join(dir, "missing", "state.json")
 	mutate := s.handle(func(*http.Request, string) (outcome, error) {
-		s.state.Runs = append(s.state.Runs, &Run{ID: "unsaved"})
+		s.agentsState().Runs = append(s.agentsState().Runs, &Run{ID: "unsaved"})
 		if err := section.Set("", json.RawMessage(`{"count":2}`)); err != nil {
 			return outcome{}, err
 		}
@@ -57,8 +57,8 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("failed mutation = %d: %s", w.Code, w.Body.String())
 	}
-	if len(s.state.Runs) != 0 {
-		t.Fatalf("the run state was not rolled back: %d runs", len(s.state.Runs))
+	if len(s.agentsState().Runs) != 0 {
+		t.Fatalf("the run state was not rolled back: %d runs", len(s.agentsState().Runs))
 	}
 	if v, err := section.Get(""); err != nil || string(v) != `{"count":2}` {
 		t.Fatalf("section after the failed mutation = %s, %v", v, err)
@@ -67,7 +67,7 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 		t.Fatalf("projection after the failed mutation = %s", got)
 	}
 	// The section is on disk, outside state.json, for the next service.
-	reopened := &service{}
+	reopened := newSectionTestService(nil)
 	if err := reopened.load(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -79,18 +79,18 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 	if v, err := again.Get(""); err != nil || string(v) != `{"count":2}` {
 		t.Fatalf("section after reopening = %s, %v", v, err)
 	}
-	if len(reopened.state.Runs) != 0 {
+	if len(reopened.agentsState().Runs) != 0 {
 		t.Fatal("the failed run reached state.json")
 	}
 	// A later core mutation that succeeds leaves the section alone.
 	s.path = statePath
 	w = httptest.NewRecorder()
 	s.handle(func(*http.Request, string) (outcome, error) {
-		s.state.Runs = append(s.state.Runs, &Run{ID: "saved"})
+		s.agentsState().Runs = append(s.agentsState().Runs, &Run{ID: "saved"})
 		return changed(map[string]string{}), nil
 	}).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/example", strings.NewReader(`{}`)))
-	if w.Code != http.StatusOK || len(s.state.Runs) != 1 {
-		t.Fatalf("later mutation = %d, %d runs", w.Code, len(s.state.Runs))
+	if w.Code != http.StatusOK || len(s.agentsState().Runs) != 1 {
+		t.Fatalf("later mutation = %d, %d runs", w.Code, len(s.agentsState().Runs))
 	}
 	if v, _ := section.Get(""); string(v) != `{"count":2}` {
 		t.Fatalf("section after a later mutation = %s", v)
@@ -99,19 +99,30 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 
 func TestPluginProjectionSectionsInTheWorkspaceFeed(t *testing.T) {
 	run := &Run{ID: "r", Workers: []*Worker{{ID: "w", RunID: "r"}}}
-	s := &service{state: database{Runs: []*Run{run}}}
-	s.workspace = &workspaceProjection{incrementalReaders: 1, readers: 2, plugins: s.pluginProjectionsCopy()}
-	s.workspace.rebuild(s.state.Runs)
-	p := s.workspace
-	before, _ := p.snapshot(true, false)
+	s := newSectionTestService(nil, run)
+	incremental, before, err := s.subscribeWorkspace(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer incremental.close()
+	legacy, _, err := s.subscribeWorkspace(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.close()
 	if bytes.Contains(before, []byte(`"plugins"`)) {
 		t.Fatalf("the snapshot has a plugins member before any plugin projects: %s", before)
 	}
-	delta := func(after uint64, incremental bool) []aguiPatch {
+	delta := func(sub *workspaceSubscription) []aguiPatch {
 		t.Helper()
-		frame, _, err := p.next(after, incremental)
-		if err != nil {
-			t.Fatal(err)
+		select {
+		case <-sub.wake:
+		default:
+			t.Fatal("workspace subscriber missed a projection change")
+		}
+		frame, advanced, err := sub.nextFrame()
+		if err != nil || !advanced {
+			t.Fatalf("workspace frame did not advance: %v", err)
 		}
 		var event struct{ Delta []aguiPatch }
 		if err := json.Unmarshal(bytes.TrimSpace(bytes.TrimPrefix(frame, []byte("data: "))), &event); err != nil {
@@ -119,41 +130,41 @@ func TestPluginProjectionSectionsInTheWorkspaceFeed(t *testing.T) {
 		}
 		return event.Delta
 	}
-	start := p.revision
 	if err := s.projectPlugin(testPlugin, map[string]int{"count": 1}); err != nil {
 		t.Fatal(err)
 	}
-	if d := delta(start, true); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins" {
+	if d := delta(incremental); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins" {
 		t.Fatalf("first projection = %+v", d)
 	}
-	first := p.revision
 	if err := s.projectPlugin("commander.other", []string{"a"}); err != nil {
 		t.Fatal(err)
 	}
-	if d := delta(first, true); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins/commander.other" {
+	if d := delta(incremental); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins/commander.other" {
 		t.Fatalf("second plugin = %+v", d)
 	}
-	second := p.revision
-	if err := s.projectPlugin("commander.other", []string{"a"}); err != nil || p.revision != second {
+	if err := s.projectPlugin("commander.other", []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, advanced, err := incremental.nextFrame(); err != nil || advanced {
 		t.Fatalf("an unchanged projection advanced the feed: %v", err)
 	}
 	if err := s.projectPlugin("commander.other", nil); err != nil {
 		t.Fatal(err)
 	}
-	if d := delta(second, true); len(d) != 1 || d[0].Op != "remove" || d[0].Path != "/plugins/commander.other" {
+	if d := delta(incremental); len(d) != 1 || d[0].Op != "remove" || d[0].Path != "/plugins/commander.other" {
 		t.Fatalf("removed plugin = %+v", d)
 	}
 	// A legacy reader receives the whole member.
-	if d := delta(start, false); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins" {
+	if d := delta(legacy); len(d) != 1 || d[0].Op != "add" || d[0].Path != "/plugins" {
 		t.Fatalf("legacy delta = %+v", d)
 	}
-	snapshot, _ := p.snapshot(true, false)
+	snapshot, _ := incremental.feed.snapshot(true, false)
 	if !bytes.Contains(snapshot, []byte(`"runs":[`)) || !bytes.Contains(snapshot, []byte(`,"plugins":{"commander.example":{"count":1}}}}`)) {
 		t.Fatalf("snapshot = %s", snapshot)
 	}
 	// A new feed starts from the plugins' current sections.
 	fresh := &workspaceProjection{plugins: s.pluginProjectionsCopy()}
-	fresh.rebuild(s.state.Runs)
+	fresh.rebuild(s.agentsState().Runs)
 	if again, _ := fresh.snapshot(false, false); !bytes.Contains(again, []byte(`"plugins":{"commander.example":{"count":1}}`)) {
 		t.Fatalf("fresh snapshot = %s", again)
 	}

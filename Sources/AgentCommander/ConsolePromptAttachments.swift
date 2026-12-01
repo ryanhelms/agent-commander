@@ -2,8 +2,7 @@ import Observation
 import SwiftUI
 
 // PROMPT ATTACHMENTS
-// The images and audio a developer's prompt carried, opened from that prompt's own entry in
-// Console and in Pretty mode.
+// The images and audio a developer's prompt carried, opened from that prompt's own entry.
 //
 //   Values          PromptAttachmentReference   the worker and turn one prompt's media is read by
 //                   PromptAttachmentOffer       what a user entry can offer: this prompt's media, or
@@ -12,7 +11,7 @@ import SwiftUI
 //                   PromptAttachmentInspection  what the panel draws
 //   Feature layer   PromptAttachmentModel       the one open read, its pages and its cancellation
 //                   PromptAttachmentIntents     the operations the cockpit emits
-//   Molecules       PromptAttachmentButton      "View attachment" on the entry, in either face
+//   Molecules       PromptAttachmentButton      "View attachment" on the entry
 //                   PromptAttachmentRow         one item: its preview, and its fields on request
 //   Organism        PromptAttachmentsPanel      provenance, items, gaps, errors, paging
 //                   PromptAttachmentHost        puts the action and the panel on a user entry
@@ -477,8 +476,8 @@ extension CockpitModel {
 
 // MARK: - Molecules
 
-/// The action on a user entry. It is always drawn, in the entry's own face, so it reads as part
-/// of the prompt: a bracketed terminal action in Console, a native bordered button in Pretty.
+/// The action on a user entry. It is always drawn, as a native bordered button, so it reads as
+/// part of the prompt.
 struct PromptAttachmentButton: View {
     let title: String
     let isOpen: Bool
@@ -488,19 +487,11 @@ struct PromptAttachmentButton: View {
     let action: () -> Void
 
     var body: some View {
-        Group {
-            switch face {
-            case .terminal:
-                Button(isOpen ? "hide attachments" : title.lowercased(), action: action)
-                    .buttonStyle(TermButtonStyle(ink: Term.cyan, size: 10.5))
-            case .pretty:
-                Button(action: action) {
-                    Label(isOpen ? "Hide attachments" : title, systemImage: "paperclip")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(density == .regular ? .small : .mini)
-            }
+        Button(action: action) {
+            Label(isOpen ? "Hide attachments" : title, systemImage: "paperclip")
         }
+        .buttonStyle(.bordered)
+        .controlSize(density == .regular ? .small : .mini)
         .help(help)
         .accessibilityLabel(isOpen ? "Hide this prompt's attachments" : "\(title) of this prompt")
     }
@@ -890,8 +881,8 @@ struct PromptAttachmentsPanel: View {
 // MARK: - Per-entry host
 
 /// Puts the attachments action on a user entry, and the panel it opens: beneath the entry in a
-/// roomy console, in a popover on a wall tile and the PiP. Console and Pretty both get it through
-/// `recordDetail`, so the action and the panel are the same in either mode.
+/// roomy console, in a popover on a wall tile and the PiP. Every entry gets it through
+/// `recordDetail`, so the action and the panel are the same on every surface.
 struct PromptAttachmentHost: ViewModifier {
     @Environment(\.consoleRecordAccess) private var access
 

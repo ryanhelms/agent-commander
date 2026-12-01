@@ -18,12 +18,12 @@ The main Agent Commander window takes on the Commander network tray's design and
 [`DESIGN.md`](../DESIGN.md) at the repository root governs the look. It was committed on `main` (`ef967a1`) and merged here. Build every main-window view from its tokens, components, layout patterns and behaviour, as `.claude/rules/design.md` requires.
 
 - **Console theme.** `DESIGN.md` defines the console theme. Black glass is the alternate theme and keeps today's main-window look. `DESIGN.md` §6 already asks for this: "a skin redefines one token layer".
-- **Exempt.** The console, terminal and pretty view keep their current rendering, as `DESIGN.md` itself says.
+- **Exempt.** The console, terminal and pretty view keep their current rendering, as `DESIGN.md` itself says. *Superseded by issue #371: the Console and Terminal views are removed and Pretty is the only view.*
 - **Not covered.** `DESIGN.md` doesn't cover everything the main window needs. Those parts are proposed as additions to it in [Proposed additions to DESIGN.md](#proposed-additions-to-designmd) below, not invented in code.
 
 ## Fixed constraints
 
-- **Never redesign the console, terminal, pretty view, their controls or their shell.** That covers `NativeTerminal*`, `Console*`, `FocusedPrettyConsole`, the harness console tile and header, and their controls. A theme switch leaves them as they are. Everything else may change.
+- **Never redesign the console, terminal, pretty view, their controls or their shell.** That covers `NativeTerminal*`, `Console*`, `FocusedPrettyConsole`, the harness console tile and header, and their controls. A theme switch leaves them as they are. Everything else may change. *Superseded by issue #371 (owner decision): the Console and Terminal views and the `NativeTerminal*` viewer are removed, Pretty is the only console view, and consoles are drawn through `ConsoleHost` (`ConsoleViews.swift`). The rule now protects only the Pretty view and its shell; see the [Pretty transcript section](../DESIGN.md#pretty-transcript).*
 - **`migration/port-branch-leftovers` is merged.** Its 42 commits came in through `main`, so this branch already has its changes to `CockpitView`, `Molecules`, `Organisms`, `Components`, `CockpitModel` and `ServiceClient`, and its new `Elicitation`, `FollowUpContext` and `ProviderSession` files.
 - **Don't edit the tray session's files until it hands them over:**
   - every `Sources/AgentCommander/Multiplayer*.swift`
@@ -58,7 +58,7 @@ The main Agent Commander window takes on the Commander network tray's design and
   - `blackGlass`: today's values.
   - `console`: exactly the tokens in [`DESIGN.md`](../DESIGN.md) §2, plus the additions proposed below once the owner approves them.
 - A `Theme` value in new `Theme*.swift` files supplies the roles that components read: colour, type, radius, material, density and motion. It reaches views through the SwiftUI environment. `DesignTokens.swift` keeps its current names as the black-glass values, so existing views compile unchanged.
-- The console, terminal and pretty view don't read `Theme`. A test enforces that boundary.
+- The console and pretty view don't read `Theme`. A test enforces that boundary. (The terminal view is removed, issue #371.)
 - Preferences gains a Theme choice. Use Increase Contrast and Reduce Transparency as they work today.
 - Later, `MultiplayerTheme` becomes a view of the console theme. That change touches tray files, so it waits for the tray session's agreement.
 

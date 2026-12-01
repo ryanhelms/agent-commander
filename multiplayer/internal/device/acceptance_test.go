@@ -18,11 +18,17 @@ import (
 	"testing"
 	"time"
 
+	"agentcommander.network/hostkit"
 	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/control"
 	"agentcommander.network/pilot/internal/devicekeys"
 	"agentcommander.network/pilot/internal/testpilot"
 )
+
+func maximumManagedQuestion() string {
+	const question = "\nWhat is seven times eight?"
+	return strings.Repeat("<", actions.ManagedChatTextLimit-len(question)) + question
+}
 
 // The test uses the tray's and coordinator's public request handlers. Its only
 // substitute for a local Commander is the worker/actor Unix socket on each Mac.
@@ -34,6 +40,7 @@ type pilotPeer struct {
 	turns                              atomic.Int32
 	ended                              atomic.Bool
 	workspaceStarts                    atomic.Int32
+	managedChat                        atomic.Bool
 	workspaceRuns                      sync.Map
 }
 
@@ -99,7 +106,11 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		event(map[string]any{"type": "RUN_FINISHED", "runId": in.RunID})
 	})
 	mux.HandleFunc("GET /v1/runs/"+who.run, func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(map[string]string{"id": who.run, "path": socketDir, "client": "codex", "status": "completed"})
+		client := "codex"
+		if who.managedChat.Load() {
+			client = "claude"
+		}
+		json.NewEncoder(w).Encode(map[string]string{"id": who.run, "path": socketDir, "client": client, "status": "completed", "coordinator_id": who.actor, "managed_chat_reply": "supported", "managed_chat_messages": "supported", "managed_chat_codex": "supported"})
 	})
 	mux.HandleFunc("/v1/network/workspace-handoffs/{handoff}", func(w http.ResponseWriter, req *http.Request) {
 		id := req.PathValue("handoff")
@@ -117,6 +128,9 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 			ExpectedHead string
 			ExpiresAt    time.Time
 			ManualStart  bool
+			CaptureReply bool
+			ChatReply    bool
+			Text         string
 		}
 		if json.NewDecoder(req.Body).Decode(&in) != nil || in.Anchor != who.run || !time.Now().Before(in.ExpiresAt) {
 			http.Error(w, "invalid workspace binding or deadline", http.StatusBadRequest)
@@ -129,6 +143,37 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		}
 		now := time.Now().UTC()
 		observed := map[string]any{"run": who.otherRun.run, "state": "unverified", "acceptedAt": now}
+		if in.CaptureReply && who.managedChat.Load() && strings.Contains(in.Text, "result exactly pong") {
+			observed["reply"] = "pong"
+		}
+		if in.ChatReply && (in.Text == "What is six times seven?" || strings.HasSuffix(in.Text, "\n\nFollow-up question:\nWhat is six times seven?")) {
+			observed["state"], observed["reply"] = "completed", "42"
+		}
+		if in.ChatReply && in.Text == "Rate-limit this fixture question." {
+			if strings.HasSuffix(id, "-retry") {
+				observed["state"], observed["reply"] = "completed", "42"
+			} else {
+				observed["state"], observed["failure"] = "failed", hostkit.ChatProviderThrottled
+			}
+		}
+		if in.ChatReply && in.Text == "Reply with the multibyte sample." {
+			observed["state"], observed["reply"] = "completed", strings.Repeat("🌐", 1300)
+		}
+		if in.ChatReply && in.Text == "Previous AC Chat message from this mailbox (context only):\n"+strings.Repeat("🌐", 1300)+"\n\nFollow-up question:\nHow many globes were in that reply?" {
+			observed["state"], observed["reply"] = "completed", "1300"
+		}
+		if in.ChatReply && in.Text == "Previous AC Chat message from this mailbox (context only):\n42\n\nFollow-up question:\nWhat is one more?" {
+			observed["state"], observed["reply"] = "completed", "43"
+		}
+		if in.ChatReply && in.Text == "Previous AC Chat message from this mailbox (context only):\n43\n\nFollow-up question:\nWhat is one more again?" {
+			observed["state"], observed["reply"] = "completed", "44"
+		}
+		if in.ChatReply && in.Text == maximumManagedQuestion() {
+			observed["state"], observed["reply"] = "completed", "56"
+		}
+		if in.ChatReply && strings.HasSuffix(in.Text, "Could you try the failing fixture?") {
+			observed["state"], observed["failure"] = "failed", "private provider diagnostic"
+		}
 		if in.ExpectedHead == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
 			observed["state"], observed["verifiedAt"], observed["head"] = "verified", now, in.ExpectedHead
 		}

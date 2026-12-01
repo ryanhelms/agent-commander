@@ -79,7 +79,7 @@ import Testing
     }
 
     @Test func systemPluginsKeepTheirModesAndNumbersInAnyRegistrationOrder() {
-        let expected = ["agents": 1, "network": 2, "people": 3, "teams": 4, "harnesses": 5, "plugins": 6, "settings": 7]
+        let expected = ["agents": 1, "network": 2, "people": 3, "teams": 4, "harnesses": 5, "plugins": 6, "inbox": 7, "settings": 8]
         let baseline = Self.live()
         #expect(Self.shortcuts(baseline) == expected)
         #expect(baseline.modeItems.map(\.mode.title) == CockpitShortcuts.modeTitles)

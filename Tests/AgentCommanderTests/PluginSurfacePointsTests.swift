@@ -588,7 +588,7 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
                 wire.say("Done.")
                 let entries = CommanderActivity.annotate(wire.entries, live: CommanderLiveState())
                 var open: [String] = []
-                for item in ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty))) {
+                for item in ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries))) {
                     if case .group(let group) = item { open += [group.id] + group.lines.map(\.id) }
                 }
                 let size = CGSize(width: 820, height: height)

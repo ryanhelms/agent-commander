@@ -230,7 +230,7 @@ let multiplayerRenderDirectory = ProcessInfo.processInfo.environment["MULTIPLAYE
             if let page = try? await model.client?.scoped(to: worker.server).watch(resource: worker.resource, after: watch.cursor) {
                 watch.take(page, at: now)
             }
-            let zoom = RemoteWorkerZoom(worker: worker, watch: watch, entry: entry, color: MultiplayerTheme.swatch(for: worker.server),
+            let zoom = RemoteWorkerZoom(worker: worker, watch: watch, entry: entry, color: ThemeRole.swatch(for: worker.server),
                                         interval: 2, now: now, footerTitle: nil, allowsSuggestion: true,
                                         suggestion: .constant("Pin the lease clock instead of sleeping."),
                                         onSuggest: {}, onRetry: {}, onOpenTray: {})
@@ -240,7 +240,7 @@ let multiplayerRenderDirectory = ProcessInfo.processInfo.environment["MULTIPLAYE
         if let held = live.activeHandovers.first {
             let row = MultiplayerHolderRow(handover: held.item, resourceName: share.resourceName(held.item.resource, on: held.server),
                                            serverName: model.server(held.server)?.displayName,
-                                           color: MultiplayerTheme.swatch(for: held.server), now: now, isBusy: false, onTakeBack: {})
+                                           color: ThemeRole.swatch(for: held.server), now: now, isBusy: false, onTakeBack: {})
             try await Self.write(view: ThemeCanvas { row.padding(12) }, "dock-holder-row", to: folder, settling: model, theme: theme)
         }
         let waiting = share.pendingApprovals

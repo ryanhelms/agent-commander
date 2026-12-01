@@ -59,7 +59,7 @@ private func message(_ json: String) throws -> AGUIMessage {
     }
     let reply = try message(#"{"id":"w:9","role":"assistant","content":"Done.","metadata":{"acp":{"source":"live","kind":"agent_message_chunk","messageId":"m1","turnId":"t1"}}}"#)
     let messages = [try thought(1, "Check the "), try thought(2, "timeouts."), reply, try thought(3, "Again", messageID: "m2")]
-    let shown = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages), mode: .pretty)
+    let shown = TranscriptEntry.displayed(TranscriptEntry.entries(from: messages))
     #expect(shown.count == 3)
     #expect(shown[0].isThought)
     #expect(shown[0].kind == .other(role: "system", text: "Check the timeouts."))

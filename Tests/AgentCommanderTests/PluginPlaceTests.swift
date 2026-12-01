@@ -310,8 +310,9 @@ let pluginPlaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_PLA
         for offline in [false, true] {
             let navigation = ShellContributionsTests.live(Self.liveRegistry(offline: offline), place: PluginPageFixture.place)
             let spoken = offline ? "Line 1, Offline" : "Line 1"
-            // The list sidebars draw one group per plugin, after the system's groups.
-            #expect(navigation.groups.last?.title == "Plant Monitor" && navigation.groups.last?.placeIDs == [PluginPageFixture.place])
+            // The list sidebars draw one group per plugin.
+            let pluginGroups = navigation.groups.filter { $0.title == "Plant Monitor" }
+            #expect(pluginGroups.map(\.placeIDs) == [[PluginPageFixture.place]])
             for template in NavigationTemplate.allCases {
                 let nodes = try await LayoutContributionsTests.labels(NavigationLayout(template: template), navigation: navigation)
                 #expect(nodes.contains { $0.label == spoken }, "\(template.rawValue), offline \(offline)")

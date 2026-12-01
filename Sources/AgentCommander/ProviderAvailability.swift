@@ -166,26 +166,33 @@ struct ReservedInputCue: View {
 // MARK: - Molecule
 
 /// The availability strip of one worker, in its own row of the lower status area beside the Claude
-/// progress row, in every display mode. The task status line below it is unchanged.
+/// progress row. The task status line below it is unchanged.
 ///
 ///   exited    `○ Claude adapter exited  [ Inspect source ]`
 ///   checking  `↻ Checking Claude session  Service restarted. Waiting for evidence from the original worker.
-///              [ Watch Terminal in Window… ] [ Inspect source ]`
+///              [ Copy terminal command ] [ Inspect source ]`
 ///             on one row where it fits; otherwise the label, the wrapped reason, then the actions
 ///             (stacked on a narrow tile)
 ///
-/// Both actions are the existing passive routes: the standalone read-only terminal window and the
-/// read-only source inspector. Neither sends anything to the worker. Each is drawn only when given.
+/// Both actions are passive: one copies the command that watches the worker's terminal read-only
+/// from a shell, the other opens the read-only source inspector. Neither sends anything to the
+/// worker. Each is drawn only when given.
 struct ProviderAvailabilityNotice: View {
     let statement: ProviderAvailabilityStatement
     var size: CGFloat = 11
-    /// Opens this worker's standalone read-only terminal window. Offered while checking.
-    var watchTerminal: (() -> Void)? = nil
+    /// The command that watches this worker's terminal read-only (`observeCommand(workerID:)`).
+    /// Offered to copy while checking. The app runs nothing.
+    var observeCommand: String? = nil
     /// Opens this worker's read-only source inspector.
     var inspectSource: (() -> Void)? = nil
 
     private var isChecking: Bool { statement.availability == .checking }
-    private var watch: (() -> Void)? { isChecking ? watchTerminal : nil }
+    private var command: String? { isChecking ? observeCommand : nil }
+    /// True for a moment after the command is copied, so the button says so.
+    @State private var copied = false
+
+    /// The CLI's read-only terminal viewer for one worker. The worker ID is the only argument.
+    static func observeCommand(workerID: String) -> String { "agentctl terminal observe \(workerID)" }
 
     var body: some View {
         let gap = size * 0.9
@@ -237,12 +244,21 @@ struct ProviderAvailabilityNotice: View {
 
     @ViewBuilder
     private var actions: some View {
-        if let watch {
-            Button("Watch Terminal in Window…", action: watch)
-                .buttonStyle(TermButtonStyle(ink: Term.text, size: size))
-                .fixedSize()
-                .help("Open \(statement.workerName)'s terminal in a read-only window. Keys and paste are not sent.")
-                .accessibilityLabel("Watch the terminal of \(statement.workerName) in a window")
+        if let command {
+            Button(copied ? "Copied" : "Copy terminal command") {
+                RecordPasteboard.copy(command)
+                copied = true
+            }
+            .buttonStyle(TermButtonStyle(ink: Term.text, size: size))
+            .fixedSize()
+            .help("Copy “\(command)”. Run it in Terminal to watch \(statement.workerName) read-only.")
+            .accessibilityLabel("Copy the command that watches the terminal of \(statement.workerName)")
+            .accessibilityValue(copied ? "Copied" : command)
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(2))
+                copied = false
+            }
         }
         if let inspectSource {
             Button("Inspect source", action: inspectSource)

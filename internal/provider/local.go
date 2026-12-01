@@ -24,7 +24,7 @@ type Local struct {
 	replaySlot                          chan struct{}
 	replayCache                         replayCache
 	acpBroker                           *acpBrokerService
-	tools                               *toolregistry.Registry
+	companions                          *toolregistry.CompanionRegistry
 }
 
 type job struct {
@@ -49,7 +49,7 @@ func New(stateDir, socketPath, executable string) (*Local, error) {
 	return NewWithToolRegistry(stateDir, socketPath, executable, nil)
 }
 
-func NewWithToolRegistry(stateDir, socketPath, executable string, registry *toolregistry.Registry) (*Local, error) {
+func NewWithToolRegistry(stateDir, socketPath, executable string, registry *toolregistry.CompanionRegistry) (*Local, error) {
 	dir, err := filepath.Abs(stateDir)
 	if err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func NewWithToolRegistry(stateDir, socketPath, executable string, registry *tool
 	}
 	sum := sha256.Sum256([]byte(dir))
 	return &Local{stateDir: dir, socket: socket, executable: binary, label: fmt.Sprintf("ac-%x", sum[:6]),
-		acpProfiles: profiles, replaySlot: make(chan struct{}, 1), tools: registry}, nil
+		acpProfiles: profiles, replaySlot: make(chan struct{}, 1), companions: registry}, nil
 }
 
 // A Finder-launched process may lack the PATH entries used by a login shell.
@@ -241,6 +241,17 @@ func (l *Local) prepareLaunch(w service.LaunchSpec) (job, error) {
 // plugin contributes, then the managed harness for the client, and last the
 // old runner choice, which refuses.
 func (l *Local) planLaunch(w service.LaunchSpec) (harnessLaunch, error) {
+	if w.ChatReplyOnly {
+		if w.Client == "codex" {
+			profile, err := configuredManagedCodex()
+			if err != nil {
+				return harnessLaunch{}, err
+			}
+			return harnessLaunch{codex: &profile}, nil
+		}
+		executable, err := executablePath("claude", "AGENT_COMMANDER_CLAUDE")
+		return harnessLaunch{executable: executable}, err
+	}
 	if h := claimingHarness(w); h != nil {
 		return h.prepare(l, w)
 	}
@@ -290,7 +301,9 @@ func (l *Local) startLaunch(ctx context.Context, launch job) error {
 		return err
 	}
 	jobPath := filepath.Join(dir, "launch.json")
-	launch.Companions = l.tools.BindCompanions(ctx, launch.companionScope())
+	if !w.ChatReplyOnly {
+		launch.Companions = l.companions.BindCompanions(ctx, launch.companionScope())
+	}
 	launch.ACPBroker, err = l.acpBroker.register(launch)
 	if err != nil {
 		return fmt.Errorf("register ACP adapter launch: %w", err)
@@ -356,7 +369,7 @@ func (l *Local) CheckCodingClient(client string) error {
 	if h := servingHarness(client); h != nil && h.checkCoding != nil {
 		return h.checkCoding(client)
 	}
-	return errCodingNeedsClaudeACP
+	return errCodingNeedsManagedACP
 }
 
 func (l *Local) Stop(ctx context.Context, id string) error {

@@ -353,7 +353,7 @@ struct BackgroundTurn {
     init(_ entries: [TranscriptEntry], hidesSecrets: Bool = false) {
         var facts = ActivityFacts.none
         facts.hidesSecrets = hidesSecrets
-        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty)),
+        let items = ActivityConversation.items(ConversationActivity.items(TranscriptEntry.displayed(entries)),
                                                facts: facts)
         for item in items.reversed() {
             if case .group(let group) = item {

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,18 +25,20 @@ import (
 )
 
 type Resource struct {
-	ID           string                `json:"id"`
-	Name         string                `json:"name"`
-	Kind         string                `json:"kind"`
-	Target       string                `json:"target"`
-	Branch       string                `json:"branch,omitempty"`
-	Repository   string                `json:"repository,omitempty"`
-	Base         string                `json:"base,omitempty"`
-	Run          string                `json:"run,omitempty"`
-	Workspace    string                `json:"workspace,omitempty"`
-	AutoStart    bool                  `json:"autoStart,omitempty"`
-	Coordinator  bool                  `json:"coordinator,omitempty"`
-	Capabilities *sharing.Capabilities `json:"capabilities,omitempty"`
+	ID               string                `json:"id"`
+	Name             string                `json:"name"`
+	Kind             string                `json:"kind"`
+	Target           string                `json:"target"`
+	Branch           string                `json:"branch,omitempty"`
+	Repository       string                `json:"repository,omitempty"`
+	Base             string                `json:"base,omitempty"`
+	Run              string                `json:"run,omitempty"`
+	Workspace        string                `json:"workspace,omitempty"`
+	WorkspaceAnchors string                `json:"workspaceAnchors,omitempty"`
+	AutoStart        bool                  `json:"autoStart,omitempty"`
+	Chat             bool                  `json:"chat,omitempty"`
+	Coordinator      bool                  `json:"coordinator,omitempty"`
+	Capabilities     *sharing.Capabilities `json:"capabilities,omitempty"`
 }
 type Grant struct {
 	ID string `json:"id,omitempty"`
@@ -200,6 +203,12 @@ func registeredKind(r Resource) string {
 	case "host":
 		return "host"
 	case "agent":
+		if r.Chat {
+			if r.Target == r.ID && !r.Coordinator && r.Workspace == "" {
+				return "chat"
+			}
+			return ""
+		}
 		if !r.Coordinator {
 			return "agent"
 		}
@@ -322,7 +331,7 @@ func load(path string) (receipt, error) {
 
 // reserve serializes admissions only. A process death after reservation never causes
 // another mutating call. Completed results remain retrievable while access is authorized.
-func reserve(dir, path, digest string, grant Grant) (receipt, bool, error) {
+func reserve(dir, path, digest string, grant Grant, priorDigests ...string) (receipt, bool, error) {
 	lock, e := os.OpenFile(filepath.Join(dir, ".lock"), os.O_RDWR|os.O_CREATE, 0600)
 	if e != nil {
 		return receipt{}, false, e
@@ -333,7 +342,7 @@ func reserve(dir, path, digest string, grant Grant) (receipt, bool, error) {
 	}
 	r, e := load(path)
 	if e == nil {
-		if r.Digest != digest {
+		if r.Digest != digest && !slices.Contains(priorDigests, r.Digest) {
 			return r, false, ErrConflict
 		}
 		return r, false, nil
@@ -458,6 +467,17 @@ func CheckBudget(cfg Config, req Request) error {
 	return checkLimits(dir, g)
 }
 
+// A display ID can be reused. Bind a receipt to the original target and only
+// recognize an earlier binding when the owner retained it during a workspace rebind.
+func actionReceiptDigest(req Request, resource Resource, anchor string) string {
+	binding := []any{req, resource.Kind, anchor, resource.Repository, resource.Branch, resource.Base, resource.Run, resource.Coordinator}
+	if resource.Workspace != "" {
+		binding = append(binding, resource.Workspace)
+	}
+	raw, _ := json.Marshal(binding)
+	return hash(raw)
+}
+
 func Execute(ctx context.Context, cfg Config, req Request) (json.RawMessage, error) {
 	if !identifier.MatchString(req.ID) || !identifier.MatchString(req.Peer) || !identifier.MatchString(req.Resource) || len(req.Payload) > 128<<10 || len(req.Payload) == 0 || !json.Valid(req.Payload) {
 		return nil, ErrInvalid
@@ -492,14 +512,18 @@ func Execute(ctx context.Context, cfg Config, req Request) (json.RawMessage, err
 		return nil, ErrInvalid
 	}
 	req.Payload, _ = json.Marshal(canonical)
-	// An owner may remove and later reuse a display ID. Old receipts belong
-	// only to the original target. Display names and refreshed grants may change.
-	binding := []any{req, resource.Kind, resource.Target, resource.Repository, resource.Branch, resource.Base, resource.Run, resource.Coordinator}
-	if resource.Workspace != "" {
-		binding = append(binding, resource.Workspace)
+	digest := actionReceiptDigest(req, resource, resource.Target)
+	var priorDigests []string
+	var priorTargets map[string]string
+	if resource.Workspace != "" && resource.WorkspaceAnchors != "" {
+		priorTargets = make(map[string]string)
+		for _, anchor := range strings.Split(resource.WorkspaceAnchors, ",") {
+			prior := actionReceiptDigest(req, resource, anchor)
+			priorDigests = append(priorDigests, prior)
+			priorTargets[prior] = anchor
+		}
 	}
-	raw, _ := json.Marshal(binding)
-	r, fresh, e := reserve(dir, path, hash(raw), grant)
+	r, fresh, e := reserve(dir, path, digest, grant, priorDigests...)
 	if e != nil {
 		if errors.Is(e, ErrConflict) || errors.Is(e, ErrDenied) || errors.Is(e, ErrBudgetExhausted) {
 			return nil, e
@@ -523,6 +547,10 @@ func Execute(ctx context.Context, cfg Config, req Request) (json.RawMessage, err
 		}
 		if !implementation.recoverable {
 			return nil, ErrUncertain
+		}
+		// Recovery keeps using the anchor pinned when this operation was reserved.
+		if original, ok := priorTargets[r.Digest]; ok {
+			resource.Target = original
 		}
 		// Read-only handlers and worker receipt lookup can reconcile a started record.
 	}

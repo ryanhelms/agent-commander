@@ -28,7 +28,7 @@ func existingProjectDirectory(path string) (string, error) {
 }
 
 func (s *service) projectByID(id string) *Project {
-	for _, p := range s.state.Projects {
+	for _, p := range s.agentsState().Projects {
 		if p.ID == id {
 			return p
 		}
@@ -37,7 +37,7 @@ func (s *service) projectByID(id string) *Project {
 }
 
 func (s *service) ensureProject(path, name string) (*Project, bool) {
-	for _, p := range s.state.Projects {
+	for _, p := range s.agentsState().Projects {
 		if p.Path == path {
 			return p, false
 		}
@@ -46,13 +46,13 @@ func (s *service) ensureProject(path, name string) (*Project, bool) {
 		name = filepath.Base(path)
 	}
 	p := &Project{ID: randomID("p-"), Path: path, Name: name}
-	s.state.Projects = append(s.state.Projects, p)
+	s.agentsState().Projects = append(s.agentsState().Projects, p)
 	return p, true
 }
 
 func (s *service) recoverProjects() bool {
 	dirty := false
-	for _, run := range s.state.Runs {
+	for _, run := range s.agentsState().Runs {
 		if run.ProjectID != "" || !filepath.IsAbs(run.Path) {
 			continue
 		}
@@ -68,7 +68,7 @@ func (s *service) recoverProjects() bool {
 }
 
 func (s *service) listProjects(req *http.Request, actor string) (outcome, error) {
-	return read(map[string][]*Project{"projects": append([]*Project{}, s.state.Projects...)}), nil
+	return read(map[string][]*Project{"projects": append([]*Project{}, s.agentsState().Projects...)}), nil
 }
 
 func (s *service) openProject(req *http.Request, actor string) (outcome, error) {

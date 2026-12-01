@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"agentcommander/internal/acpprocessor"
-	"agentcommander/internal/events"
 )
 
 // Commander multiplexes a workspace through AG-UI state events. Each worker
@@ -240,46 +239,12 @@ func appendToolText(out *strings.Builder, text string) {
 
 func (s *service) streamConsole(w http.ResponseWriter, r *http.Request) {
 	incremental := r.URL.Query().Get("projection") == "incremental"
-	s.mu.Lock()
-	// One slot: wakes coalesce, and each wake drains the feed to its latest frame.
-	notify, unsubscribe, err := s.eventBus().Subscribe(events.Subscription{Pattern: "workspace.*"})
-	if err != nil {
-		s.mu.Unlock()
-		respondError(w, err)
-		return
-	}
-	if s.workspace == nil {
-		s.workspace = &workspaceProjection{plugins: s.pluginProjectionsCopy()}
-		s.workspace.rebuild(s.state.Runs)
-	}
-	feed := s.workspace
-	feed.readers++
-	if incremental {
-		feed.incrementalReaders++
-	}
-	cursor := feed.revision
-	initial, err := feed.snapshot(incremental, false)
-	s.mu.Unlock()
-	defer func() {
-		unsubscribe()
-		s.mu.Lock()
-		feed.readers--
-		if incremental {
-			feed.incrementalReaders--
-			if feed.incrementalReaders == 0 {
-				feed.frames = nil
-				feed.frameBytes = 0
-			}
-		}
-		if feed.readers == 0 {
-			s.workspace = nil
-		}
-		s.mu.Unlock()
-	}()
+	sub, initial, err := s.subscribeWorkspace(incremental)
 	if err != nil {
 		respondError(w, err)
 		return
 	}
+	defer sub.close()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	controller := http.NewResponseController(w)
@@ -304,18 +269,15 @@ func (s *service) streamConsole(w http.ResponseWriter, r *http.Request) {
 			if write([]byte(": heartbeat\n\n")) != nil {
 				return
 			}
-		case <-notify:
+		case <-sub.wake:
 			for {
-				s.mu.Lock()
-				frame, next, err := feed.next(cursor, incremental)
-				s.mu.Unlock()
+				frame, advanced, err := sub.nextFrame()
 				if err != nil {
 					return
 				}
-				if next == cursor {
+				if !advanced {
 					break
 				}
-				cursor = next
 				if len(frame) > 0 && write(frame) != nil {
 					return
 				}

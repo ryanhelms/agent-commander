@@ -11,6 +11,7 @@ import SwiftUI
 //              PluginGrantRow      one checkout a tool is granted to, with its settings and verbs
 //              PluginToolBlock     a tool: its name, what it does, its grants, and Grant
 //              PluginSettingField  one settings field with the control for its kind
+//                                  (declared in PluginPageViews.swift, with PluginBufferedTextArea)
 //              (install from GitHub, staged releases, consent and rollback: PluginInstallViews.swift)
 //   Organisms  PluginList          one place's plugins on a panel; choosing a row shows it
 //              PluginDetail        the inspector: problem, plugin, tools and grants, log
@@ -56,7 +57,7 @@ struct PluginRow: View {
                         .foregroundStyle(.theme(plugin.hasProblem || plugin.isDisabled ? \.surface.softInk : \.color.foreground))
                         .lineLimit(1).truncationMode(.middle)
                     if plugin.grantCount > 0 {
-                        MultiplayerBadge(text: Plugin.count(plugin.grantCount, "grant"), tone: plugin.pendingGrantCount > 0 ? .attention : .neutral)
+                        ThemeBadge(text: Plugin.count(plugin.grantCount, "grant"), tone: plugin.pendingGrantCount > 0 ? .attention : .neutral)
                     }
                 }
                 Text(plugin.kindLine).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
@@ -167,7 +168,7 @@ struct PluginSharePagesRow: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("plugin-share-pages-reach")
             if !pages.isEmpty {
-                MultiplayerSummaryLine(label: pages.count == 1 ? "Page" : "Pages", value: Self.pageList(pages))
+                ThemeSummaryLine(label: pages.count == 1 ? "Page" : "Pages", value: Self.pageList(pages))
                     .help(pages.joined(separator: ", "))
             }
             Text(Self.standing(isOn: plugin.sharesPages) + " " + Self.lapses)
@@ -235,7 +236,7 @@ struct PluginGrantRow: View {
                     HStack(spacing: Space.s) {
                         Text(grant.projectName).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
                             .lineLimit(1).truncationMode(.middle)
-                        if let badge = standing.badge { MultiplayerBadge(text: badge.text, symbol: badge.symbol, tone: .attention) }
+                        if let badge = standing.badge { ThemeBadge(text: badge.text, symbol: badge.symbol, tone: .attention) }
                     }
                     Text(grant.project).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
                         .lineLimit(1).truncationMode(.head).help(grant.project)
@@ -281,7 +282,7 @@ struct PluginToolBlock: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                 Text(tool.mcpTool.isEmpty ? tool.id : tool.mcpTool).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
                     .lineLimit(1).truncationMode(.middle)
-                MultiplayerBadge(text: "v\(tool.version)")
+                ThemeBadge(text: "v\(tool.version)")
                 Spacer(minLength: Space.s)
                 Button(action: grant) { Label("Grant…", systemImage: "plus") }
                     .buttonStyle(ThemeButtonStyle(compact: true))
@@ -301,7 +302,7 @@ struct PluginToolBlock: View {
             } else {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ForEach(tool.grants) { item in
-                        MultiplayerWell(edge: MultiplayerTheme.hair) {
+                        ThemeWell(edge: ThemeRole.hair) {
                             PluginGrantRow(grant: item, applies: applies, canEdit: canEdit,
                                            isBusy: busy.contains(PluginFeed.key(tool: tool.id, project: item.project)),
                                            edit: { edit(item.project) }, revoke: { revoke(item.project) })
@@ -315,72 +316,13 @@ struct PluginToolBlock: View {
     }
 }
 
-/// One settings field: its name, the control for its kind, and its description and bounds, or
-/// the problem the last Save found in their place.
-struct PluginSettingField: View {
-    let field: PluginSettingsSchema.Field
-    @Binding var input: PluginSettingsInput
-    var problem: String? = nil
-    @Environment(\.theme) private var theme
-
-    private var text: Binding<String> {
-        Binding(get: { input.text[field.name] ?? "" }, set: { input.text[field.name] = $0.isEmpty ? nil : $0 })
-    }
-
-    private var hint: String? {
-        let parts = [field.detail, field.hint.map { $0 + "." }].compactMap { $0 }.filter { !$0.isEmpty }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
-    }
-
-    var body: some View {
-        MultiplayerField(label: field.isRequired ? "\(field.title) · required" : field.title, hint: hint, problem: problem) {
-            switch field.kind {
-            case .text:
-                MultiplayerTextField(label: field.title, placeholder: field.isRequired ? "" : "Not set", text: text)
-            case .number(let integer):
-                MultiplayerTextField(label: field.title, placeholder: integer ? "42" : "2.5", text: text, monospaced: true)
-                    .frame(maxWidth: 180, alignment: .leading)
-            case .boolean:
-                HStack(spacing: Space.s) {
-                    Toggle(field.title, isOn: Binding(get: { input.flags[field.name] ?? false }, set: { input.flags[field.name] = $0 }))
-                        .labelsHidden().themeSwitch()
-                        .accessibilityLabel(field.title)
-                    Text(input.flags[field.name].map { $0 ? "On" : "Off" } ?? (field.isRequired ? "Off" : "Not set"))
-                        .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-                }
-            case .choice(let options):
-                MultiplayerMenuField(label: field.title, placeholder: "Not set",
-                                     options: (field.isRequired ? [] : [(value: "", title: "Not set")]) + options.map { (value: $0, title: $0) },
-                                     selection: text)
-            case .list:
-                PluginBufferedTextArea(label: field.title, text: text, lines: 4)
-            }
-        }
-        .accessibilityIdentifier("plugin-setting-\(field.name)")
-    }
-}
-
-/// A `MultiplayerTextArea` whose text the view itself holds while the person types. The sheet's
-/// draft round-trips through the plugin feed, and a text view fed that echo can overwrite
-/// keystrokes typed before it arrives. The draft still receives every change.
-private struct PluginBufferedTextArea: View {
-    let label: String
-    @Binding var text: String
-    var lines = 3
-    @State private var typed: String? = nil
-
-    var body: some View {
-        MultiplayerTextArea(label: label, text: Binding(get: { typed ?? text }, set: { typed = $0; text = $0 }), lines: lines)
-    }
-}
-
 // MARK: - Organisms
 
 /// One place's plugins: a heading with the count, then a row per plugin.
 struct PluginList: View {
     let title: String
     let plugins: [Plugin]
-    let empty: (text: String, lamp: MultiplayerLamp.Kind)
+    let empty: (text: String, lamp: ThemeLamp.Kind)
     let shown: String?
     /// Plugins with an enable or disable in flight, each with what was asked for.
     var switching: [String: Bool] = [:]
@@ -533,7 +475,7 @@ struct PluginDetail: View {
                 if !hooks.hooks(of: plugin.id).isEmpty || !hooks.blocks(of: plugin.id).isEmpty {
                     PluginHookBand(plugin: plugin, hooks: hooks)
                 }
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: Space.m) {
                         ShellBandHeading(title: "Tools", count: "\(plugin.tools.count)")
                         if plugin.tools.isEmpty { sentence("This plugin contributes no tools.") }
@@ -548,7 +490,7 @@ struct PluginDetail: View {
                         }
                     }
                 }
-                MultiplayerBand {
+                ThemeBand{
                     VStack(alignment: .leading, spacing: Space.s) {
                         ShellBandHeading(title: "Log", note: log.log.flatMap { $0.isEmpty ? nil : $0.sizeLine }) {
                             Button { Task { await actions.readLog(plugin.id) } } label: {
@@ -564,7 +506,7 @@ struct PluginDetail: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         if let read = log.log, !read.isEmpty {
-                            MultiplayerOutputWell(text: read.text, lines: 14)
+                            ThemeOutputWell(text: read.text, lines: 14)
                                 .accessibilityIdentifier("plugin-log")
                             Text(read.path).themeType(theme.type.fingerprint).foregroundStyle(.theme(\.color.secondary))
                                 .lineLimit(1).truncationMode(.head).textSelection(.enabled).help(read.path)
@@ -581,7 +523,7 @@ struct PluginDetail: View {
     }
 
     private func band(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 ThemeHeading(text: title).accessibilityAddTraits(.isHeader)
                 content()
@@ -590,7 +532,7 @@ struct PluginDetail: View {
     }
 
     private func line(_ label: String, _ value: String, mono: Bool = false, time: Bool = false, help: String? = nil) -> some View {
-        MultiplayerSummaryLine(label: label, value: value, monospaced: mono, isTime: time)
+        ThemeSummaryLine(label: label, value: value, monospaced: mono, isTime: time)
             .textSelection(.enabled)
             .help(help ?? (mono ? value : ""))
     }
@@ -677,24 +619,24 @@ struct PluginGrantSheet: View {
     }
 
     @ViewBuilder private var project: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 ThemeHeading(text: "Project").accessibilityAddTraits(.isHeader)
                 if draft.isEdit {
-                    MultiplayerSummaryLine(label: "Name", value: PluginProject.name(of: draft.project))
-                    MultiplayerSummaryLine(label: "Path", value: draft.project, monospaced: true).help(draft.project)
+                    ThemeSummaryLine(label: "Name", value: PluginProject.name(of: draft.project))
+                    ThemeSummaryLine(label: "Path", value: draft.project, monospaced: true).help(draft.project)
                 } else {
-                    MultiplayerField(label: "Checkout", hint: "The absolute path of an existing directory. Agents working in it can call the tool.",
+                    ThemeLabeledField(label: "Checkout", hint: "The absolute path of an existing directory. Agents working in it can call the tool.",
                                      problem: draft.projectProblem) {
                         VStack(alignment: .leading, spacing: Space.s) {
                             if !projects.isEmpty {
-                                MultiplayerMenuField(label: "Known projects", placeholder: "Choose a project",
+                                ThemeMenuField(label: "Known projects", placeholder: "Choose a project",
                                                      options: projects.map { (value: $0.path, title: $0.name) },
                                                      selection: Binding(get: { draft.project }, set: { path in edit { $0.project = path; $0.projectProblem = nil } }))
                                     .accessibilityIdentifier("plugin-grant-project-menu")
                             }
                             HStack(spacing: Space.s) {
-                                MultiplayerTextField(label: "Project path", placeholder: "/Users/me/repo",
+                                ThemeTextField(label: "Project path", placeholder: "/Users/me/repo",
                                                      text: Binding(get: { draft.project }, set: { path in edit { $0.project = path; $0.projectProblem = nil } }),
                                                      monospaced: true)
                                     .accessibilityIdentifier("plugin-grant-project-path")
@@ -710,7 +652,7 @@ struct PluginGrantSheet: View {
     }
 
     @ViewBuilder private var settings: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
                 HStack(spacing: Space.s) {
                     ThemeHeading(text: "Settings").accessibilityAddTraits(.isHeader)

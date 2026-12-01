@@ -45,14 +45,14 @@ private struct ACPWire {
 
     func flows(live: [Question] = []) -> [CommanderWorkflow] {
         let entries = CommanderActivity.annotate(TranscriptEntry.entries(from: messages), requests: live)
-        return CommanderActivity.items(TranscriptEntry.displayed(entries, mode: .pretty)).compactMap {
+        return CommanderActivity.items(TranscriptEntry.displayed(entries)).compactMap {
             if case .workflow(let flow) = $0 { flow } else { nil }
         }
     }
 
     func groups(live: [Question] = []) -> [ActivityGroup] {
         let entries = CommanderActivity.annotate(TranscriptEntry.entries(from: messages), requests: live)
-        let items = ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty))
+        let items = ConversationActivity.items(TranscriptEntry.displayed(entries))
         return ActivityConversation.items(items).compactMap { if case .group(let group) = $0 { group } else { nil } }
     }
 }

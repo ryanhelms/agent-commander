@@ -1,25 +1,15 @@
 import Foundation
 
-// A plugin's `settings_schema`, as the grant form reads it (design/PLUGINS.md).
-//
-//   PluginSchemaCheck      checks a JSON value against the part of JSON Schema plugins use
-//   PluginSettingsSchema   the schema as form fields, where every property is one the form has a
-//                          control for; anything else is edited as JSON
-//   PluginSettingsInput    what the form holds
-//   PluginSettingsProblems why a grant can't be sent yet, by field
-//
-// The app checks before it sends so a mistake is shown beside its field. The service checks the
-// whole schema again and its answer is final.
+// The Foundation model for editing a JSON object defined by a schema.
 
-/// Why settings can't be sent yet, by field name. `PluginSettingsSchema.general` holds what
-/// belongs to no single field.
+/// Validation problems by field. `PluginSettingsSchema.general` holds problems for the whole form.
 struct PluginSettingsProblems: Error, Equatable {
     var byField: [String: String] = [:]
 
     var isEmpty: Bool { byField.isEmpty }
 }
 
-/// What the settings form holds, by field name. A field with no entry is left out of the grant.
+/// What the settings form holds, by field name. A field with no entry is omitted.
 struct PluginSettingsInput: Equatable, Sendable {
     /// Text, numbers as typed, the chosen value of a choice, and a list with one entry per line.
     var text: [String: String] = [:]
@@ -157,7 +147,7 @@ enum PluginSchemaCheck {
     }
 }
 
-/// A plugin's settings as a form. The common shapes get a control each: text, a whole or
+/// A JSON object schema represented as a form. The common shapes get a control each: text, a whole or
 /// decimal number, a switch, one of a few text values, and a list of text values. A schema with
 /// anything else is edited as JSON and checked the same way.
 struct PluginSettingsSchema: Equatable, Sendable {
@@ -185,7 +175,7 @@ struct PluginSettingsSchema: Equatable, Sendable {
         var id: String { name }
     }
 
-    /// The schema as the plugin declared it.
+    /// The original JSON schema.
     let source: AGUIValue
     /// Required fields in the schema's `required` order, then the others by name.
     let fields: [Field]
@@ -307,7 +297,7 @@ struct PluginSettingsSchema: Equatable, Sendable {
         return (members, problems)
     }
 
-    /// The settings for a grant, checked against the schema. An empty optional field is left out.
+    /// The form values checked against the schema. An empty optional field is left out.
     func value(from input: PluginSettingsInput) -> Result<AGUIValue, PluginSettingsProblems> {
         let (members, unread) = object(from: input)
         var problems = PluginSettingsProblems(byField: unread)

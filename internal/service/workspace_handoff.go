@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"agentcommander.network/hostkit"
 )
 
 var (
@@ -18,6 +20,10 @@ var (
 
 const workspaceHandoffTextLimit = 116 << 10
 
+// ManagedChatReplyMaxBytes leaves enough room for even a fully escaped
+// reply inside the device helper's bounded workspace-handoff response.
+const ManagedChatReplyMaxBytes = hostkit.ManagedChatReplyMaxBytes
+
 type workspaceHandoffInput struct {
 	Workspace    string    `json:"workspace"`
 	Anchor       string    `json:"anchor"`
@@ -25,6 +31,8 @@ type workspaceHandoffInput struct {
 	Text         string    `json:"text"`
 	AutoStart    bool      `json:"autoStart"`
 	ManualStart  bool      `json:"manualStart,omitempty"`
+	CaptureReply bool      `json:"captureReply,omitempty"`
+	ChatReply    bool      `json:"chatReply,omitempty"`
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 }
@@ -36,6 +44,8 @@ type workspaceHandoff struct {
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 	ManualStart  bool      `json:"manualStart,omitempty"`
+	CaptureReply bool      `json:"captureReply,omitempty"`
+	ChatReply    bool      `json:"chatReply,omitempty"`
 	workspaceHandoffStatus
 }
 
@@ -48,6 +58,7 @@ type workspaceHandoffStatus struct {
 	VerifiedAt string `json:"verifiedAt,omitempty"`
 	Head       string `json:"head,omitempty"`
 	Failure    string `json:"failure,omitempty"`
+	Reply      string `json:"reply,omitempty"`
 }
 
 func (s *service) workspaceHandoffView(record *workspaceHandoff) workspaceHandoffStatus {
@@ -81,7 +92,7 @@ func (s *service) workspaceHandoffView(record *workspaceHandoff) workspaceHandof
 }
 
 func (s *service) getWorkspaceHandoff(req *http.Request, actor string) (outcome, error) {
-	record := s.state.WorkspaceHandoffs[req.PathValue("handoff")]
+	record := s.teamsState().WorkspaceHandoffs[req.PathValue("handoff")]
 	if record == nil {
 		return outcome{}, missing("workspace handoff")
 	}
@@ -93,13 +104,14 @@ func (s *service) getWorkspaceHandoff(req *http.Request, actor string) (outcome,
 // already reserved under this ID is a replay, so it skips the hooks.
 func (s *service) handoffHookSubject(req *http.Request, body []byte) (HookSubject, bool) {
 	var in workspaceHandoffInput
-	if json.Unmarshal(body, &in) != nil {
+	if json.Unmarshal(body, &in) != nil || in.ChatReply {
+		// Reply-only messages are untrusted text, with no project hooks or tools.
 		return HookSubject{}, false
 	}
 	id := req.PathValue("handoff")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state.WorkspaceHandoffs[id] != nil {
+	if s.teamsState().WorkspaceHandoffs[id] != nil {
 		return HookSubject{}, false
 	}
 	subject := HookSubject{HandoffID: id, Workspace: in.Workspace, RunID: in.Anchor, Title: hookText(in.Title), Text: hookText(in.Text)}
@@ -129,7 +141,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 	intentInput.ExpiresAt = in.ExpiresAt.UTC()
 	payload, _ := json.Marshal(intentInput)
 	intent := digest(string(payload))
-	if existing := s.state.WorkspaceHandoffs[id]; existing != nil {
+	if existing := s.teamsState().WorkspaceHandoffs[id]; existing != nil {
 		if existing.Intent != intent {
 			return outcome{}, conflict("workspace handoff ID is already reserved for a different request")
 		}
@@ -147,15 +159,18 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 	if anchor.WorkspaceHandoffDestination != "" && anchor.WorkspaceHandoffDestination != in.Workspace {
 		return outcome{}, conflict("workspace anchor is assigned to another inbox")
 	}
+	if in.ChatReply && (!in.AutoStart || in.ExpectedHead != "" || (anchor.Client != "claude" && anchor.Client != "codex") || !strings.HasPrefix(in.Workspace, "chat-")) {
+		return outcome{}, bad("invalid reply-only chat handoff")
+	}
 	var run *Run
-	for i := len(s.state.Runs) - 1; i >= 0; i-- {
-		r := s.state.Runs[i]
+	for i := len(s.agentsState().Runs) - 1; !in.ChatReply && i >= 0; i-- {
+		r := s.agentsState().Runs[i]
 		if r.ID != anchor.ID && (r.WorkspaceHandoffDestination != in.Workspace ||
 			r.Path != anchor.Path || r.Client != anchor.Client) {
 			continue
 		}
 		if r.ID != anchor.ID && !in.AutoStart && !in.ManualStart {
-			if initial := s.state.WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; initial != nil && initial.ManualStart {
+			if initial := s.teamsState().WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; initial != nil && initial.ManualStart {
 				continue
 			}
 		}
@@ -167,9 +182,9 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 			break
 		}
 	}
-	record := &workspaceHandoff{Intent: intent, ExpectedHead: in.ExpectedHead, ExpiresAt: in.ExpiresAt.UTC(), ManualStart: in.ManualStart}
+	record := &workspaceHandoff{Intent: intent, ExpectedHead: in.ExpectedHead, ExpiresAt: in.ExpiresAt.UTC(), ManualStart: in.ManualStart, CaptureReply: in.CaptureReply, ChatReply: in.ChatReply}
 	record.State = "queued"
-	var effect func()
+	var effect, commit func()
 	if run != nil {
 		_, coordinator := s.worker(run.CoordinatorID)
 		if coordinator == nil || coordinator.Role != "coordinator" || coordinator.Host != "localhost" ||
@@ -179,7 +194,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 			return outcome{}, conflict("workspace coordinator cannot accept a handoff right now")
 		}
 		if pending := coordinator.Control.next(); pending != nil {
-			prior := s.state.WorkspaceHandoffs[pending.WorkspaceHandoffID]
+			prior := s.teamsState().WorkspaceHandoffs[pending.WorkspaceHandoffID]
 			if prior == nil || !prior.expiredBeforeClaim(time.Now()) {
 				return outcome{}, conflict("workspace coordinator already has a queued turn")
 			}
@@ -196,7 +211,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 				"code": "workspace_auto_start_disabled", "error": "workspace coordinator auto-start is disabled",
 			}, code: http.StatusConflict}, nil
 		}
-		prepared, err := s.prepareLaunch(req.Context(), launchPrerequisites{path: anchor.Path, client: anchor.Client})
+		prepared, err := s.prepareLaunch(req.Context(), launchPrerequisites{path: anchor.Path, client: anchor.Client, chatReplyOnly: in.ChatReply})
 		if err != nil {
 			return outcome{}, err
 		}
@@ -205,17 +220,19 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 			Status: "running", WorkerLimit: anchor.WorkerLimit, Requests: []*Question{},
 			TestCommand: anchor.TestCommand, WorkspaceHandoffDestination: in.Workspace, InitialWorkspaceHandoffID: id}
 		worker, spec := s.newWorker(run, randomID("w-"), "Coordinator", in.Text, "", "coordinator", run.Client, "localhost", run.Path)
-		spec.WorkspaceCoordinator = true
+		spec.WorkspaceCoordinator = !in.ChatReply
+		spec.ChatReplyOnly = in.ChatReply
 		run.CoordinatorID = worker.ID
-		s.state.Runs = append(s.state.Runs, run)
+		s.agentsState().Runs = append(s.agentsState().Runs, run)
 		record.Run, record.Worker = run.ID, worker.ID
 		effect = func() { s.launch(spec) }
+		commit = func() { s.tools.pin(worker.ID) }
 	}
-	if s.state.WorkspaceHandoffs == nil {
-		s.state.WorkspaceHandoffs = make(map[string]*workspaceHandoff)
+	if s.teamsState().WorkspaceHandoffs == nil {
+		s.teamsState().WorkspaceHandoffs = make(map[string]*workspaceHandoff)
 	}
-	s.state.WorkspaceHandoffs[id] = record
-	return outcome{record.workspaceHandoffStatus, http.StatusAccepted, true, effect}, nil
+	s.teamsState().WorkspaceHandoffs[id] = record
+	return outcome{body: record.workspaceHandoffStatus, code: http.StatusAccepted, mutated: true, after: effect, commit: commit}, nil
 }
 
 func (h *workspaceHandoff) expiredBeforeClaim(now time.Time) bool {
@@ -223,7 +240,7 @@ func (h *workspaceHandoff) expiredBeforeClaim(now time.Time) bool {
 }
 
 func (s *service) failWorkspaceHandoff(id string, worker *Worker, failure string) {
-	if h := s.state.WorkspaceHandoffs[id]; h != nil && h.Worker == worker.ID &&
+	if h := s.teamsState().WorkspaceHandoffs[id]; h != nil && h.Worker == worker.ID &&
 		(h.State == "queued" || h.State == "accepted") {
 		h.State, h.Failure = "failed", failure
 	}
@@ -243,17 +260,17 @@ func (s *service) expireWorkspaceHandoff(run *Run, worker *Worker, pending *Work
 		s.failWorkspaceHandoff(run.InitialWorkspaceHandoffID, worker, "handoff_expired")
 	}
 	run.refreshOutcome()
-	return outcome{map[string]string{"error": "workspace handoff expired before claim"}, http.StatusConflict, true, nil}
+	return outcome{body: map[string]string{"error": "workspace handoff expired before claim"}, code: http.StatusConflict, mutated: true}
 }
 
 func (s *service) acceptWorkspaceHandoff(id string, worker *Worker) {
-	if h := s.state.WorkspaceHandoffs[id]; h != nil && h.Worker == worker.ID && h.State == "queued" {
+	if h := s.teamsState().WorkspaceHandoffs[id]; h != nil && h.Worker == worker.ID && h.State == "queued" {
 		h.State, h.AcceptedAt = "accepted", time.Now().UTC().Format(time.RFC3339Nano)
 	}
 }
 
 func (s *service) finishWorkspaceHandoff(ctx context.Context, id string, worker *Worker, state, stopReason string) {
-	h := s.state.WorkspaceHandoffs[id]
+	h := s.teamsState().WorkspaceHandoffs[id]
 	if h == nil || h.Worker != worker.ID || h.State != "accepted" {
 		return
 	}
@@ -263,6 +280,18 @@ func (s *service) finishWorkspaceHandoff(ctx context.Context, id string, worker 
 			h.Failure = "coordinator_turn_" + stopReason
 		}
 		return
+	}
+	if h.ChatReply {
+		reply := strings.TrimSpace(worker.Result)
+		if reply == "" || len(reply) > ManagedChatReplyMaxBytes {
+			h.State, h.Failure = "failed", "chat_reply_missing_or_too_large"
+			return
+		}
+		h.State, h.Reply = "completed", reply
+		return
+	}
+	if h.CaptureReply && strings.TrimSpace(worker.Result) == "pong" {
+		h.Reply = "pong"
 	}
 	h.State = "unverified"
 	h.Failure = "missing_evidence"

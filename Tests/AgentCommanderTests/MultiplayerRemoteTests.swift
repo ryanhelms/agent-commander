@@ -13,11 +13,12 @@ import Testing
     /// A model on the fixture with a state file of its own. The fixture reads its state path from
     /// the environment, which every test in the process shares, so each model here runs it through
     /// a launcher that names its own file. Tests that change state can then run side by side.
-    static func fixtureModel(_ name: String, in shared: URL? = nil) async throws -> MultiplayerModel {
+    static func fixtureModel(_ name: String, in shared: URL? = nil, now: Date? = nil) async throws -> MultiplayerModel {
         let folder = shared ?? FileManager.default.temporaryDirectory.appendingPathComponent("multiplayer-remote-\(name)-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let launcher = folder.appendingPathComponent("fixture")
-        let script = "#!/bin/sh\nCOMMANDER_NETWORK_FIXTURE_STATE='\(folder.path)/state.json' exec '\(MultiplayerRenderTests.fixture.path)' \"$@\"\n"
+        let clockAssignment = now.map { "COMMANDER_NETWORK_FIXTURE_NOW=\(Int($0.timeIntervalSince1970)) " } ?? ""
+        let script = "#!/bin/sh\nCOMMANDER_NETWORK_FIXTURE_STATE='\(folder.path)/state.json' \(clockAssignment)exec '\(MultiplayerRenderTests.fixture.path)' \"$@\"\n"
         try script.write(to: launcher, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcher.path)
         let model = MultiplayerModel(client: MultiplayerClient(helper: MultiplayerProcessHelper(executable: launcher)),
@@ -411,11 +412,11 @@ import Testing
         // The copy cell's focus ring, drawn as it is with keyboard focus on it.
         let chips = VStack(alignment: .leading, spacing: Space.s) {
             MultiplayerCopyChip(label: "address", value: "http://100.64.0.7:8780", showsFocus: true, onCopy: { _ in })
-            MultiplayerCopyChip(label: "code", value: "ABCD 2345", font: MultiplayerTheme.figure, height: 28, showsFocus: true, onCopy: { _ in })
+            MultiplayerCopyChip(label: "code", value: "ABCD 2345", font: ThemeRole.figure, height: 28, showsFocus: true, onCopy: { _ in })
             MultiplayerCopyChip(label: "link", value: "http://100.64.0.7:8780/pair?code=ABCD2345", onCopy: { _ in })
         }
         .padding(14)
-        .background(MultiplayerTheme.panel)
+        .background(ThemeRole.panel)
         try await Self.write(chips, size: CGSize(width: 372, height: 120), "remote-copy-chip-focus", to: folder)
 
         // The tray pages the increment 4 fixes changed.
@@ -435,7 +436,7 @@ import Testing
         live.beginZoomWatch(worker.resource, on: worker.server)
         _ = await MultiplayerLiveFixture.eventually { live.zoomWatch.total > 0 }
         let zoom = RemoteWorkerZoom(worker: worker, watch: live.zoomWatch, entry: model.share.entry(worker.resource, on: worker.server),
-                                    color: MultiplayerTheme.swatch(for: worker.server), interval: 2, now: model.currentDate(),
+                                    color: ThemeRole.swatch(for: worker.server), interval: 2, now: model.currentDate(),
                                     onRetry: {}, onOpenTray: {})
             .padding(17)
             .background(Palette.window)
@@ -444,7 +445,7 @@ import Testing
         var unshared = worker
         unshared.canWatch = false
         let closed = RemoteWorkerZoom(worker: unshared, watch: MultiplayerWatchState(), entry: nil,
-                                      color: MultiplayerTheme.swatch(for: worker.server), interval: 2, now: model.currentDate(),
+                                      color: ThemeRole.swatch(for: worker.server), interval: 2, now: model.currentDate(),
                                       onRetry: {}, onOpenTray: {})
             .padding(17)
             .background(Palette.window)

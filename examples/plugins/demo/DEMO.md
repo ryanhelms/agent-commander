@@ -17,7 +17,7 @@ demo_home=…  # Paste the Demo home path printed by start.
 | Web panel | In **Plugins**, open **QA web panel**. Click **Say ready** and **Send qa.panel.ping**. The panel prints the bridge responses. |
 | Write approval | Run `"$demo" scenario "$demo_home" write`. Within five minutes, open **Needs you**, select the pending tool call, review the arguments and click **Allow** or **Refuse**. **QA guard log** shows whether the note was written. |
 | Observe and veto hooks | Run `"$demo" scenario "$demo_home" block-tool` or `"$demo" scenario "$demo_home" block-run`. Open **Needs you** for the block and **Plugins → QA guard log** for the decisions and observed run outcomes. For a timeout, use `slow-run`, click **Allow once** on that block, then repeat `slow-run` within ten minutes. |
-| Pretty results | Run `"$demo" scenario "$demo_home" render`. In **Agents**, open the new run, select its coordinator and switch the transcript to **Pretty**. Expand the tool results to see a table, link list, key-value list, diff, tree and image. The links are sample data. |
+| Pretty results | Run `"$demo" scenario "$demo_home" render`. In **Agents**, open the new run, select its coordinator. Its console is Pretty, the only console view. Expand the tool results to see a table, link list, key-value list, diff, tree and image. The links are sample data. |
 | Toolbar readouts | Look for **QA sync** and **QA build** in the main toolbar. Click **QA sync** to open the board and watch the readout change. |
 | Shared declarative page | Open **Plugins → QA shared notes**. Then open **Plugins → Installed**, select **QA surfaces**, and toggle **Share its pages with people** in the inspector. This walkthrough shows the owner's page and setting. A recipient view requires a relay, another account and a Watch grant. |
 
@@ -40,7 +40,7 @@ The [implementation plan](../../../design/PLUGIN-PLATFORM-IMPLEMENTATION.md#deci
 
 ## Phase 5 remaining work
 
-The [kernel check allow-list](../../../internal/kernelcheck/allowlist.txt) has **407 entries**. Item 5.17 remains open. Agents and Projects, Needs you, Network and the tray, and Plugins, Settings and Appearance still meet the cockpit code that phase 5 needs to move (5.2, 5.4, 5.6, 5.13). Service state and composition references also remain. The MQTT entries are an exception pending 3.13–3.15. See the [phase 5 breakdown](../../../design/PLUGIN-PLATFORM-IMPLEMENTATION.md#phase-5-stopped-at-the-cockpit-screen-re-planning-needed-plan-only).
+At the time of this demo, the kernel check allow-list had **407 entries**. See the current [app allow-list](../../../internal/kernelcheck/allowlist.app.txt) and [service allow-list](../../../internal/kernelcheck/allowlist.service.txt). Item 5.17 remains open. Agents and Projects, Needs you, Network and the tray, and Plugins, Settings and Appearance still meet the cockpit code that phase 5 needs to move (5.2, 5.4, 5.6, 5.13). Service state and composition references also remain. The MQTT entries are an exception pending 3.13–3.15. See the [phase 5 breakdown](../../../design/PLUGIN-PLATFORM-IMPLEMENTATION.md#phase-5-stopped-at-the-cockpit-screen-re-planning-needed-plan-only).
 
 ## Verification and open checks
 

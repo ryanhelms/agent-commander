@@ -295,14 +295,14 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
         let asks = [Question(id: "q-1", workerID: "w-reviewer", question: "Which?", status: "pending", answer: "")]
         let jobs = BackgroundJobs.jobs(entries: wire.entries, records: Self.records(workers, requests: asks))
         func console(_ density: PrettyDensity, connected: Bool = true, open: [String] = [], size: CGSize) -> some View {
-            let modes = ConsoleModeStore()
-            for id in open { modes.toggleTool(console: "c", entry: id) }
+            let disclosures = ConsoleDisclosureStore()
+            for id in open { disclosures.toggleTool(console: "c", entry: id) }
             return PrettyACPConsole(consoleID: "c", name: "Coordinator", client: .claude, state: connected ? .working : .disconnected,
                                     entries: wire.entries, session: PrettyRenderTests.session, density: density,
                                     isCoordinator: true, background: jobs)
                 .frame(width: size.width, height: size.height)
                 .background(Palette.panel)
-                .environment(modes).environment(ToolDetailStore())
+                .environment(disclosures).environment(ToolDetailStore())
                 .environment(\.backgroundWork, BackgroundWorkAccess(isConnected: connected, openWorker: { _ in }, openRequest: { _ in }))
         }
         func write(_ view: some View, _ name: String, _ size: CGSize) async throws {

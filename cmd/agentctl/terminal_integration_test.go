@@ -17,7 +17,18 @@ func TestNativeTerminalObserver(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
-	if out, err := exec.CommandContext(t.Context(), "python3", "testdata/observe_terminal.py", binary).CombinedOutput(); err != nil {
+	t.Run("success", func(t *testing.T) { exerciseNativeTerminalObserver(t, binary) })
+	t.Run("induced_failure", func(t *testing.T) {
+		exerciseNativeTerminalObserver(t, binary, "--induce-failure")
+	})
+}
+
+func exerciseNativeTerminalObserver(t *testing.T, binary string, options ...string) {
+	t.Helper()
+	args := append([]string{"testdata/observe_terminal.py", binary}, options...)
+	out, err := exec.CommandContext(t.Context(), "python3", args...).CombinedOutput()
+	if err != nil {
 		t.Fatalf("exercise native terminal: %v\n%s", err, out)
 	}
+	t.Logf("%s", out)
 }

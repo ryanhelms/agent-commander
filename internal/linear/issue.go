@@ -42,6 +42,11 @@ var (
 	errResponse = errors.New("invalid Linear response")
 )
 
+// Tools contributes Linear's scoped tool registrations.
+func Tools(stateDir string) []toolregistry.Tool {
+	return []toolregistry.Tool{IssueRead(stateDir, nil)}
+}
+
 // IssueRead registers one exact issue lookup. The optional transport is supplied
 // by trusted Go code. The API origin and query are fixed.
 func IssueRead(stateDir string, transport http.RoundTripper) toolregistry.Tool {

@@ -9,7 +9,7 @@ import Testing
 private func prettyItems(_ wire: Wire, awaiting: String? = nil, facts: ActivityFacts = .none,
                          coordinator: Bool = false, live: CommanderLiveState = CommanderLiveState()) -> [PrettyItem] {
     let entries = CommanderActivity.annotate(wire.entries, live: live)
-    let items = ConversationActivity.items(TranscriptEntry.displayed(entries, mode: .pretty), awaitingToolID: awaiting)
+    let items = ConversationActivity.items(TranscriptEntry.displayed(entries), awaitingToolID: awaiting)
     return ActivityConversation.items(items, awaitingToolID: awaiting, facts: facts, reportsAsCoordinator: coordinator)
 }
 
@@ -560,10 +560,10 @@ private let denial = "Permission to use mcp__commander__commander_network_online
         #expect(group.lines.flatMap(\.entries).map(\.kind) == lines.map { .other(role: "system", text: $0) })
         #expect(group.lines.map(\.sentence.plain) == lines.map { "stderr " + $0.dropFirst("[Provider stderr] ".count) })
         #expect(group.lines.map(\.accessibilityLabel) == group.lines.map(\.sentence.plain))
-        // Nothing is dropped, and Console keeps every line as its own entry.
+        // Pretty keeps every diagnostic as its own entry.
         #expect(items.flatMap(\.entries).map(\.id) == wire.entries.map(\.id))
-        let console = TranscriptEntry.displayed(wire.entries, mode: .console)
-        #expect(console.filter { ConversationActivity.isRoutine($0) }.map(\.kind) == lines.map { .other(role: "system", text: $0) })
+        let shown = TranscriptEntry.displayed(wire.entries)
+        #expect(shown.filter { ConversationActivity.isRoutine($0) }.map(\.kind) == lines.map { .other(role: "system", text: $0) })
         // The line is still harness stderr wherever it is read on its own.
         #expect(group.lines.compactMap { ActivityEvent(entry: $0.entries[0]) }.allSatisfy { $0.tone == .attention && !$0.folds })
     }
@@ -830,7 +830,7 @@ private let denial = "Permission to use mcp__commander__commander_network_online
         let tail = TranscriptEntry.recent(wire.entries)
         #expect(tail.count == 4)
         let tailGroups = groups(ActivityConversation.items(
-            ConversationActivity.items(TranscriptEntry.displayed(tail, mode: .pretty))))
+            ConversationActivity.items(TranscriptEntry.displayed(tail))))
         #expect(tailGroups.allSatisfy { $0.failures.isEmpty })
 
         let full = prettyItems(wire)

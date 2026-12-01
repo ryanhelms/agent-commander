@@ -30,7 +30,7 @@ func (s *service) serveTerminalAttachment(w http.ResponseWriter, req *http.Reque
 		respondError(w, missing("worker"))
 		return
 	}
-	resolver, ok := s.launcher.(terminalResolver)
+	resolver, ok := s.agentsState().launcher.(terminalResolver)
 	if !ok {
 		respondError(w, &apiError{http.StatusNotImplemented, "native terminal viewing requires a managed tmux runner"})
 		return

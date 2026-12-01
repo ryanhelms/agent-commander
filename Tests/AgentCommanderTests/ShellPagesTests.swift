@@ -59,6 +59,7 @@ import Testing
         if showsProject, LiveShell.projectKey(of: place) != nil { return "commander.agents.project" }
         if LiveShell.showsWall(place) { return "commander.agents.wall" }
         if place == LiveShell.needsYou { return "commander.needs-you.inbox" }
+        if place == ChatPlace.inbox { return "commander.inbox.chat" }
         if place == LiveShell.settings { return "commander.settings.preferences" }
         if place == LiveShell.hosts, shell.hosts != nil { return "commander.hosts.hosts" }
         if HarnessPlace.hasPage(place) { return "commander.harnesses.harnesses" }
@@ -78,7 +79,7 @@ import Testing
         let listed = Self.navigation.places.map(\.id)
         #expect(listed.count > 25, "the fixture lists every mode's places")
         for expected in [HarnessPlace.signIn, PluginPlace.problems, PluginPlace.mqtt, LiveShell.hosts, LiveShell.openFolder,
-                         TeamsPlace.admin, LiveShell.people] {
+                         TeamsPlace.admin, LiveShell.people, ChatPlace.inbox] {
             #expect(listed.contains(expected), "\(expected) is listed")
         }
         // Places the window can be on without a row: a workspace that is gone, an unlisted
@@ -185,13 +186,13 @@ import Testing
         var registry = ContributionRegistry.system
         registry.register(Plugin(id: "commander.test", commands: [
             // ⌘1 is the coordinator's, ⌘K is the window's search, and New run is already named.
-            CockpitShortcut(.mode(8), "Taken key", "1", .command),
-            CockpitShortcut(.mode(9), "Search", "k", .command),
+            CockpitShortcut(.mode(9), "Taken key", "1", .command),
+            CockpitShortcut(.mode(10), "Search", "k", .command),
             CockpitShortcut(.newRun, "New run again", "r", [.command, .control]),
-            .mode(7, "Extra")
+            .mode(8, "Extra")
         ]))
         #expect(registry.commands.count == CockpitShortcuts.all.count + 1)
-        #expect(registry.commands.filter { $0.modeSlot != nil } == CockpitShortcuts.modes + [.mode(7, "Extra")])
+        #expect(registry.commands.filter { $0.modeSlot != nil } == CockpitShortcuts.modes + [.mode(8, "Extra")])
         #expect(registry.commands.filter { $0.modeSlot == nil } == CockpitShortcuts.actions)
         #expect(registry.commandCollisions == ["⌘1", "⌘K"])
         // The live table is untouched.

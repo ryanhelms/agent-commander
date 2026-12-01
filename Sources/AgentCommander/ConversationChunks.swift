@@ -3,15 +3,12 @@ import Foundation
 // CONVERSATION CHUNKS
 // A live ACP agent streams one reply as many `agent_message_chunk` updates, and the service
 // projects each as its own assistant message. `TranscriptEntry.entries(from:)` keeps one entry per
-// message. Console and Pretty both read a run of them as one turn, so a reply is the characters
-// the agent streamed and not one token per row. They differ only by display policy: Console keeps
-// every other entry and its text as the service wrote it, Pretty summarises operational notes.
+// message. A console reads a run of them as one turn, so a reply is the characters the agent
+// streamed instead of one token per row. Pretty also summarises operational notes.
 //
 //   Values          TranscriptOrigin              what `metadata.acp` says about an entry's record
-//                   ConversationChunks.DisplayPolicy  what a display mode does beyond joining chunks
 //   Feature layer   ConversationChunks.key        whether a message is a live chunk, and of which reply
-//                   TranscriptEntry.folded        chunk runs joined, under a display policy
-//                   TranscriptEntry.displayed     the entries a display mode lays out; both views call it
+//                   TranscriptEntry.displayed     the entries the console lays out
 //                   TranscriptEntry.conversation  Pretty's fold: chunk runs joined, notes summarised
 //                   ConversationChunks.turn       the original messages behind a joined turn
 //                   ConsoleRecordDetail.messageIDs  the messages an entry's fields reach
@@ -118,7 +115,7 @@ enum ConversationChunks {
     ]
 
     /// The single proof of continuity shared by folding (`TranscriptEntry.entries(from:)` and
-    /// `folded`), the recent window (`TranscriptEntry.recent`) and source lookup (`turn`): an open,
+    /// `conversation`), the recent window (`TranscriptEntry.recent`) and source lookup (`turn`): an open,
     /// explicitly identified reply continues past a note of `kind` that is not a chunk and not the
     /// developer's. The note itself stays its own entry.
     static func bridges(open: Key?, noteKind: String?, role: String, isChunk: Bool) -> Bool {
@@ -165,19 +162,6 @@ enum ConversationChunks {
     private static func bridgesAmbient(open: Key?, role: String, isChunk: Bool) -> Bool {
         guard let open, open.isIdentified, !isChunk else { return false }
         return role != "user" && role != "assistant" && role != "tool"
-    }
-
-    /// What a display mode does to a transcript beyond joining the chunks of a reply. Joining is
-    /// the same in every mode: same runs, same turn IDs, same exact text, same source IDs.
-    struct DisplayPolicy: Equatable, Sendable {
-        /// An operational note (usage, mode, session info) reads as its one-line summary. When
-        /// false the note keeps the text the service wrote.
-        var summarisesNotes: Bool
-
-        /// Console: chunks joined, every other entry exactly as built, nothing left out.
-        static let console = DisplayPolicy(summarisesNotes: false)
-        /// Pretty: chunks joined and operational notes summarised.
-        static let pretty = DisplayPolicy(summarisesNotes: true)
     }
 
     /// The key of a live assistant text chunk, or of a live thought chunk from any role but the
@@ -331,7 +315,7 @@ extension TranscriptEntry {
     var continuesTurn: Bool { origin?.chunk?.joinsPrevious ?? false }
 
     /// How each entry stands to the reply open before it, from one forward pass that applies
-    /// `ConversationChunks.bridges`. Both `folded` and `recent` read it.
+    /// `ConversationChunks.bridges`. Both `conversation` and `recent` read it.
     enum Continuity: Equatable { case opens, joins, bridgedNote }
 
     static func continuity(_ entries: [TranscriptEntry]) -> [Continuity] {
@@ -361,37 +345,22 @@ extension TranscriptEntry {
     /// Reasoning the provider emitted as live ACP thought chunks, joined like a reply.
     var isThought: Bool { origin?.kind == ConversationChunks.thoughtKind }
 
-    /// The entries Pretty shows: `folded` under the Pretty policy, so chunk runs are joined and
-    /// an operational note reads as its one-line summary.
-    static func conversation(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
-        folded(entries, policy: .pretty)
-    }
-
-    /// The entries a console lays out in `mode`, from the entries built from its messages. Both
-    /// renderers call this: `TranscriptView` with `.console`, `PrettyConsoleView` with `.pretty`.
-    ///
-    /// Console is every entry in the order it arrived, with each run of live chunks of one reply
-    /// as one turn; diagnostics, usage notes, orphan results and records with no text keep their
-    /// own entry and the service's text. Pretty is the same turns with operational notes
-    /// summarised and blank prose left out; it then groups routine entries into activities,
-    /// which hold every entry they stand for.
-    static func displayed(_ entries: [TranscriptEntry], mode: ConsoleDisplayMode) -> [TranscriptEntry] {
-        switch mode {
-        // Terminal mode's fallback is the Console transcript.
-        case .terminal, .console: folded(entries, policy: .console)
-        case .pretty: folded(entries, policy: .pretty).filter(PrettyContent.isSubstantive)
-        }
+    /// The entries a console lays out, from the entries built from its messages: each run of
+    /// live chunks of one reply as one turn, operational notes summarised and blank prose left
+    /// out. The view then groups routine entries into activities, which hold every entry they
+    /// stand for.
+    static func displayed(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
+        conversation(entries).filter(PrettyContent.isSubstantive)
     }
 
     /// Joins live chunks into turns. Each run of live chunks of one reply is one assistant turn
     /// whose text is the chunks' content end to end, whitespace included. The turn's ID comes
     /// from its first chunk and its origin lists every chunk's message ID. A turn of only
-    /// whitespace is the assistant's record with that exact text and nothing to read. Under a
-    /// policy that summarises notes, an operational note reads as its one-line summary. Every
-    /// other entry is passed through as it is, in order; none is dropped or moved.
-    static func folded(_ entries: [TranscriptEntry], policy: ConversationChunks.DisplayPolicy) -> [TranscriptEntry] {
+    /// whitespace keeps the assistant's exact text for inspection. An operational note reads
+    /// as its one-line summary. Every other entry keeps its original content and place.
+    static func conversation(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
         guard entries.contains(where: {
-            $0.origin?.chunk != nil || (policy.summarisesNotes && $0.origin?.summary != nil)
+            $0.origin?.chunk != nil || $0.origin?.summary != nil
         }) else { return entries }
         var shown: [TranscriptEntry] = []
         shown.reserveCapacity(entries.count)
@@ -403,7 +372,7 @@ extension TranscriptEntry {
         let standings = continuity(entries)
 
         func note(_ entry: TranscriptEntry) -> TranscriptEntry {
-            if policy.summarisesNotes, let origin = entry.origin, let summary = origin.summary,
+            if let origin = entry.origin, let summary = origin.summary,
                case .other(let role, _) = entry.kind {
                 return TranscriptEntry(id: entry.id, kind: .other(role: role, text: summary), origin: origin)
             }
@@ -420,9 +389,8 @@ extension TranscriptEntry {
                 return
             }
             // A reply that is only whitespace has nothing to read as prose. It stays as the
-            // assistant's record with no text, as Console shows such a chunk, so its fields are
-            // still reached from the turn. The text is kept exactly; whitespace beside other
-            // chunks of a reply is part of that reply's prose and is not touched.
+            // assistant's record so its fields stay reachable from the turn. Whitespace is kept
+            // exactly, including beside the other chunks of a reply.
             let kind: Kind = open.text.contains(where: { !$0.isWhitespace })
                 ? .prose(open.text, fromUser: false)
                 : .other(role: "assistant", text: open.text)
@@ -478,7 +446,7 @@ extension TranscriptEntry {
     /// The current conversation turn: the developer's latest prompt and everything after it, or
     /// every entry when there is no prompt. A prompt is never a chunk of a streamed reply, so the
     /// turn never opens inside one. Pretty in the PiP reads its items from this
-    /// (`ActivityConversation.recent`); Console and Terminal keep `recent(_:count:)`.
+    /// (`ActivityConversation.recent`).
     static func currentTurn(_ entries: [TranscriptEntry]) -> [TranscriptEntry] {
         guard let prompt = entries.lastIndex(where: \.isFromUser), prompt > 0 else { return entries }
         return Array(entries[prompt...])
@@ -491,8 +459,8 @@ extension ConsoleRecordDetail {
     /// message entry reaches that message; a tool call reaches the message that made the call,
     /// then every result that answers it. Empty when the ID names nothing in `messages`.
     ///
-    /// Taken over every entry of `TranscriptEntry.displayed(_:mode:)`, in either mode, the IDs
-    /// cover every message: nothing the service sent is out of reach of a disclosure.
+    /// Taken over every entry of `TranscriptEntry.conversation(_:)`, the IDs cover every
+    /// message: nothing the service sent is out of reach of a disclosure.
     static func messageIDs(entryID: String, in messages: [AGUIMessage]) -> [String] {
         if let chunks = ConversationChunks.turn(entryID: entryID, in: messages) { return chunks.map(\.id) }
         if messages.contains(where: { $0.id == entryID }) { return [entryID] }
@@ -709,8 +677,8 @@ struct ActivityEvent: Equatable, Sendable {
 
 /// The stderr lines the Claude ACP adapter writes on every session start, which Pretty folds with
 /// the session updates beside them instead of drawing each in the open. Pretty alone reads this
-/// (`ActivityConversation.items`): the entry, its text, its record, Console and Terminal are
-/// unchanged, and `ActivityEvent` still names the line harness stderr.
+/// (`ActivityConversation.items`): the entry and record keep their text, and `ActivityEvent` still
+/// names the line harness stderr.
 ///
 /// Only these whole lines match, each anchored at both ends; a line that merely starts like one
 /// stays in the open, as every other stderr does:

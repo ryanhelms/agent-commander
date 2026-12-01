@@ -10,8 +10,8 @@ import SwiftUI
 //   open "dist/Agent Commander.app" --args --design-preview <state>
 //
 //   <state>: any slug in DesignPreviewScenario (coordinator-wall … accessible-worker, then the
-//            redesigned shell: shell-a, shell-b, shell-c, needs-you), or "gallery" to start at the
-//            first view.
+//            redesigned shell: shell-a, shell-b, shell-c, needs-you, … chat-inbox), or "gallery" to
+//            start at the first view.
 //
 // Inside the window, the title-bar gallery control (and ⌥⌘← / ⌥⌘→) browses all states, and the
 // navigation rail moves between views. Interactions change in-memory sample state only; choosing a
@@ -132,6 +132,11 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     case pluginsPageStale = "plugins-page-stale"
     // The same place opened while the service is down: the row reads "Offline" and the page says so.
     case pluginsPageOffline = "plugins-page-offline"
+    // The AC Chat inbox on the rail's Inbox cell, in sidebar B (ChatInboxPage.swift), from
+    // ChatInboxFixture (issue #400). The last has no source, as the live window is today.
+    case chatInbox = "chat-inbox"
+    case chatInboxEmpty = "chat-inbox-empty"
+    case chatInboxUnavailable = "chat-inbox-unavailable"
 
     /// The Plugins place a scenario opens on.
     var pluginPlace: String? {
@@ -184,7 +189,7 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     /// States drawn by the redesigned shell: its own navigation, toolbar and canvas.
     var isShell: Bool {
         self == .shellA || self == .shellB || self == .shellC || self == .needsYou || self == .needsYouReview
-            || networkPlace != nil || teamsPlace != nil || harnessPlace != nil || pluginPlace != nil
+            || networkPlace != nil || teamsPlace != nil || harnessPlace != nil || pluginPlace != nil || chatPlace != nil
     }
 
     /// States shown with the reduced-transparency and increased-contrast roles.
@@ -387,6 +392,15 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .pluginsPageOffline:
             Info(title: "Plugins · Declarative page, offline", group: "Main window redesign", crumbs: ["Plugins", "Plant Monitor", "Line 1"], active: "Line 1",
                  summary: "A third-party place opened while the service is down: the row reads Offline and the page says why.")
+        case .chatInbox:
+            Info(title: "Inbox · AC Chat", group: "Main window redesign", crumbs: ["Inbox"], active: "Inbox",
+                 summary: "One inbox for every account and relay, on the rail's envelope cell: topics or conversations beside the open one. Sample messages only.")
+        case .chatInboxEmpty:
+            Info(title: "Inbox · Empty", group: "Main window redesign", crumbs: ["Inbox"], active: "Inbox",
+                 summary: "The inbox signed in with no message yet.")
+        case .chatInboxUnavailable:
+            Info(title: "Inbox · Unavailable", group: "Main window redesign", crumbs: ["Inbox"], active: "Inbox",
+                 summary: "The inbox with no source to read from, as the live window shows it until one is connected. No message is listed.")
         }
     }
 
@@ -678,13 +692,12 @@ final class PreviewStore {
 
 struct DesignPreviewPage: View {
     @State private var store: PreviewStore
-    @Environment(ConsoleModeStore.self) private var consoleModes: ConsoleModeStore?
+    @Environment(ConsoleDisclosureStore.self) private var disclosures: ConsoleDisclosureStore?
     // Handed to the floating PiP fixture's panel, as the live cockpit hands over its model's.
     @Environment(ToolDetailStore.self) private var toolDetails: ToolDetailStore?
     @Environment(CompactionSummaryStore.self) private var compactions: CompactionSummaryStore?
     @Environment(ReplyAttachmentStore.self) private var replyAttachments: ReplyAttachmentStore?
     @Environment(SessionMessageStore.self) private var sessionMessages: SessionMessageStore?
-    @Environment(NativeTerminalLedger.self) private var nativeTerminals: NativeTerminalLedger?
 
     init(scenario: DesignPreviewScenario) {
         _store = State(initialValue: PreviewStore(scenario: scenario))
@@ -704,9 +717,6 @@ struct DesignPreviewPage: View {
             .task { await store.runActivity() }
             .task(id: store.visit) { await store.settle(visit: store.visit) }
             .task(id: store.visit) { await floatPiP() }
-            .onAppear {
-                if let display = ConversationFixture.display { consoleModes?.applyGlobal(display) }
-            }
     }
 
     /// The floating PiP fixture: the live app's panel, fed from this visit's sample state, for as
@@ -716,9 +726,8 @@ struct DesignPreviewPage: View {
         let store = self.store
         let controller = FloatingAttentionController(
             content: { DesignFixture.content(for: store) }, ui: store.ui, actions: DesignFixture.actions(for: store),
-            stores: AttentionPanelStores(consoleModes: consoleModes, toolDetails: toolDetails, compactions: compactions,
-                                         replyAttachments: replyAttachments, sessionMessages: sessionMessages,
-                                         nativeTerminals: nativeTerminals),
+            stores: AttentionPanelStores(disclosures: disclosures, toolDetails: toolDetails, compactions: compactions,
+                                         replyAttachments: replyAttachments, sessionMessages: sessionMessages),
             defaults: FloatingPiPFixture.defaults)
         controller.start()
         while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
@@ -941,7 +950,8 @@ struct PreviewCanvas: View {
              .networkThreads, .networkAudit, .networkFanout, .networkShared, .people,
              .teamsWorkspace, .teamsBoard, .teamsGroups, .teamsHosts, .teamsKnowledge, .teamsDirectory, .teamsAdmin,
              .harnesses, .harnessesAvailable, .harnessesPlugin,
-             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsBrowse, .pluginsUpdates, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline:
+             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsBrowse, .pluginsUpdates, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline,
+             .chatInbox, .chatInboxEmpty, .chatInboxUnavailable:
             // Drawn by CockpitScreen or ShellPreviewPage in DesignPreviewPage.
             EmptyView()
         }
@@ -1245,7 +1255,7 @@ enum DesignFixture {
     }
 
     private static var sampleRecordDetail: (@MainActor (String, String) -> ConsoleRecordDetail?)? {
-        guard ConversationFixture.display != nil else { return nil }
+        guard ConversationFixture.isRequested else { return nil }
         return { workerID, entryID in
             ConversationFixture.detail(workerID: workerID, entryID: entryID, name: workerID,
                                        host: HostPlatform.serviceLocalMarker)

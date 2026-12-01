@@ -26,6 +26,11 @@ var errACPObservationGap = errors.New("live provider observations expired")
 
 const managedClaudeModel = "opus"
 
+func managesACPTurns(j job) bool {
+	return j.Worker.Role == "worker" || j.Worker.Reattach != nil || j.Worker.WorkspaceCoordinator ||
+		(j.Worker.Role == "coordinator" && j.Codex != nil)
+}
+
 // The runner owns the session, scopes MCP to this job and passes only the
 // native session identity to Commander. Output is a live projection.
 func runACP(ctx context.Context, j job, a *api, s *screen) error {
@@ -131,7 +136,7 @@ func runACP(ctx context.Context, j job, a *api, s *screen) error {
 	}
 	path := "/v1/workers/" + j.Worker.ID
 	nativeSession := service.NativeSession{HarnessInstance: ref.HarnessInstance, SessionID: ref.SessionId}
-	managed := j.Worker.Role == "worker" || j.Worker.Reattach != nil || j.Worker.WorkspaceCoordinator
+	managed := managesACPTurns(j)
 	capabilities := session.GetCapabilities()
 	protocolVersion := 1
 	if negotiated, ok := rt.(interface {

@@ -17,9 +17,9 @@ func BenchmarkAGUIWorkspaceUpdate(b *testing.B) {
 				payload := strings.Repeat("x", 255) + "\n"
 				for i := 0; i < workers; i++ {
 					if i%10 == 0 {
-						svc.state.Runs = append(svc.state.Runs, &Run{ID: fmt.Sprintf("r%d", i/10)})
+						svc.agentsState().Runs = append(svc.agentsState().Runs, &Run{ID: fmt.Sprintf("r%d", i/10)})
 					}
-					run := svc.state.Runs[i/10]
+					run := svc.agentsState().Runs[i/10]
 					w := &Worker{ID: fmt.Sprintf("w%d", i), Output: strings.Repeat(payload, records)}
 					for seq := 1; seq <= records; seq++ {
 						w.Console = append(w.Console, ConsoleEvent{Sequence: seq, Kind: "text", Text: payload})
@@ -27,8 +27,8 @@ func BenchmarkAGUIWorkspaceUpdate(b *testing.B) {
 					run.Workers = append(run.Workers, w)
 				}
 				feed := workspaceProjection{incrementalReaders: 1}
-				feed.rebuild(svc.state.Runs)
-				first := svc.state.Runs[0].Workers[0]
+				feed.rebuild(svc.agentsState().Runs)
+				first := svc.agentsState().Runs[0].Workers[0]
 				originals := first.Console
 				edited := slices.Clone(originals)
 				edited[records-1].Text = "y" + payload[1:]
@@ -44,7 +44,7 @@ func BenchmarkAGUIWorkspaceUpdate(b *testing.B) {
 						first.Console, first.Output = originals, originalOutput
 					}
 					cursor := feed.revision
-					feed.rebuild(svc.state.Runs)
+					feed.rebuild(svc.agentsState().Runs)
 					if feed.revision == cursor {
 						b.Fatal("projection missed a changed record")
 					}

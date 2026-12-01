@@ -1,16 +1,16 @@
 # Kernel check: who owns each source file (plugin platform, item 5.17).
 #
-# Every non-test Go file of the service module (cmd/, internal/, harness/,
-# plugin-api/) and every Swift file under Sources/ must match one line. The
-# first matching line wins. A file that matches no line, or a line that
-# matches no file, fails TestKernelNamesNoFeature.
+# This map owns non-test Go sources in the service module and generated
+# Swift under Sources/. Once the lane is selected, the first matching
+# line wins. A source without a match or a rule that never wins fails
+# TestKernelNamesNoFeature.
 #
 # Owners, from design/PLUGIN-PLATFORM.md:
 #   kernel     "The parts": the registry, the plugin host, the window shell,
 #              the theme and layout engine, the declarative page renderer, the
 #              service API core, auth, the state store and the event bus, and
 #              the shared component vocabulary they draw with. A kernel file
-#              must not name a feature; see allowlist.txt for the debt.
+#              must not name a feature; see the allow-list for this lane.
 #   root       A file whose job is to name every feature: a design gallery or
 #              a build tool. Not checked. Keep this set tiny.
 #   exempt     Generated code and test fixtures. Not checked; what they
@@ -63,6 +63,7 @@ internal/hosted/*.go                        kernel      # auth for hosted HTTPS 
 internal/notices/*.go                       kernel      # the notice bus (item 6.1)
 internal/plugins/pluginfixture/*.go         exempt      # test fixture
 internal/plugins/releasefixture/*.go        exempt      # test fixture
+internal/plugins/system_extensions.go       root        # compiled-in manifest validation and consent policies
 internal/plugins/harnesses.go               harnesses   # the harnesses.entries point
 internal/plugins/integrations.go            agents      # the integrations.tasks and integrations.vcs points (item 6.14)
 internal/plugins/agent_packs.go             teams       # the agent.packs point (item 6.14)
@@ -156,90 +157,5 @@ cmd/agentctl/hosts_commands.go              hosts       # host and relay
 cmd/agentctl/core_tools_commands.go         core-tools  # mcp
 cmd/agentctl/*.go                           kernel      # main.go, the command type, and the plugin and conformance commands
 
-# --- Swift ---
+# --- Generated Swift ---
 Sources/AgentCommander/*.generated.swift    exempt      # generated from plugin-api/
-Sources/AgentCommander/DesignPreview.swift  root        # the design gallery
-Sources/AgentCommander/ShellPreview.swift   root        # the design gallery
-Sources/AgentCommander/PreviewSamples.swift root        # the design gallery's sample values
-Sources/AgentCommander/SystemPluginList.swift root      # SystemPlugins.all: the one list of the compiled-in system plugins
-
-# Swift kernel: the window shell, registry, themes and layouts, renderer, client, components.
-Sources/AgentCommander/AgentCommander.swift         kernel   # the app's scenes
-Sources/AgentCommander/AppRestart.swift             kernel
-Sources/AgentCommander/SingleInstanceLaunch.swift   kernel
-Sources/AgentCommander/SingleInstanceStore.swift    kernel
-Sources/AgentCommander/LaunchEvidence.swift         kernel
-Sources/AgentCommander/CockpitModel.swift           kernel   # the window's model
-Sources/AgentCommander/CockpitView.swift            kernel   # the window
-Sources/AgentCommander/CockpitShortcuts.swift       kernel   # commands and shortcuts
-Sources/AgentCommander/CommanderWindowRouter.swift  kernel
-Sources/AgentCommander/Shell*.swift                 kernel   # navigation, templates, page router, system plugin list
-Sources/AgentCommander/ContributionMirror.swift     kernel   # the registry's mirror
-Sources/AgentCommander/Theme*.swift                 kernel   # the theme engine
-Sources/AgentCommander/Layout*.swift                kernel   # the layout engine
-Sources/AgentCommander/DesignTokens.swift           kernel
-Sources/AgentCommander/Atoms.swift                  kernel   # the component vocabulary
-Sources/AgentCommander/Molecules.swift              kernel
-Sources/AgentCommander/Organisms.swift              kernel
-Sources/AgentCommander/Templates.swift              kernel
-Sources/AgentCommander/Components.swift             kernel
-Sources/AgentCommander/PageAside.swift              kernel
-Sources/AgentCommander/WorkspaceMolecules.swift     kernel   # page header, callout, setting row, filter chip: the page vocabulary
-Sources/AgentCommander/NetworkPageMolecules.swift   kernel   # the shell's band heading, table row and note, shared by every mode's pages
-Sources/AgentCommander/PluginPage.swift             kernel   # the declarative page renderer
-Sources/AgentCommander/PluginPageViews.swift        kernel
-Sources/AgentCommander/PluginPageFixture.swift      kernel
-Sources/AgentCommander/PluginPlacePage.swift        kernel
-Sources/AgentCommander/WebPanel*.swift              kernel   # the web panel host (item 6.8)
-Sources/AgentCommander/ServiceClient.swift          kernel   # the service client (item 5.16)
-Sources/AgentCommander/ServiceEventStream.swift     kernel   # the stream client (item 5.16)
-
-# Swift features.
-Sources/AgentCommander/MQTT*.swift                  mqtt
-Sources/AgentCommander/SetupPages.swift             settings
-Sources/AgentCommander/SingleInstanceSettings.swift settings
-Sources/AgentCommander/SettingsSystemPlugin.swift   settings # the Settings plugin: its navigation, page, command and preference sections (item 5.13)
-Sources/AgentCommander/Appearance*.swift            appearance # the Appearance plugin: its themes, layouts and preference sections (item 5.13)
-Sources/AgentCommander/Plugin*.swift                plugins
-Sources/AgentCommander/NeedsYou*.swift              needs-you
-Sources/AgentCommander/FloatingAttentionPanel.swift needs-you
-Sources/AgentCommander/Elicitation.swift            needs-you
-Sources/AgentCommander/CommanderHosts*.swift        hosts
-Sources/AgentCommander/Harness*.swift               harnesses
-Sources/AgentCommander/AdapterUpdates.swift         harnesses
-Sources/AgentCommander/ProviderAvailability.swift   harnesses
-Sources/AgentCommander/PeoplePage.swift             people
-Sources/AgentCommander/PeopleSystemPlugin.swift     people   # the People plugin: its navigation, page and command (item 5.8)
-Sources/AgentCommander/MultiplayerSocial*.swift     people
-Sources/AgentCommander/Teams*.swift                 teams
-Sources/AgentCommander/MultiplayerTeams*.swift      teams
-Sources/AgentCommander/Network*.swift               network
-Sources/AgentCommander/Multiplayer*.swift           network  # the tray and the relay session
-Sources/AgentCommander/Activity*.swift              agents
-Sources/AgentCommander/AGUI*.swift                  agents
-Sources/AgentCommander/AgentsSystemPlugin.swift     agents   # the Agents plugin: its navigation, pages and commands (item 5.2)
-Sources/AgentCommander/Background*.swift            agents
-Sources/AgentCommander/ClaudeProgress.swift         agents
-Sources/AgentCommander/CommanderActivity*.swift     agents
-Sources/AgentCommander/CommanderToolCatalog.swift   agents
-Sources/AgentCommander/Console*.swift               agents
-Sources/AgentCommander/Conversation*.swift          agents
-Sources/AgentCommander/CoordinatorAssignment.swift  agents
-Sources/AgentCommander/DelegationPages.swift        agents
-Sources/AgentCommander/FocusedPrettyConsole.swift   agents
-Sources/AgentCommander/FollowUp*.swift              agents
-Sources/AgentCommander/GroupZoom.swift              agents
-Sources/AgentCommander/InterruptReceipt.swift       agents
-Sources/AgentCommander/NativeTerminal*.swift        agents
-Sources/AgentCommander/Pretty*.swift                agents
-Sources/AgentCommander/Projects.swift               agents
-Sources/AgentCommander/Provider*.swift              agents
-Sources/AgentCommander/RecordFieldRows.swift        agents
-Sources/AgentCommander/ReplyAttachments.swift       agents
-Sources/AgentCommander/Result*.swift                agents
-Sources/AgentCommander/RunViews.swift               agents
-Sources/AgentCommander/SessionMessages.swift        agents
-Sources/AgentCommander/Tool*.swift                  agents
-Sources/AgentCommander/Wall*.swift                  agents
-Sources/AgentCommander/WorkerInputRoute.swift       agents
-Sources/AgentCommander/Workspace*.swift             agents

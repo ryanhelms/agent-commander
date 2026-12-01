@@ -111,6 +111,19 @@ func buildServer(ctx context.Context, c *localapi.Client, env map[string]string,
 	runPath := "/v1/runs/" + run
 	workerPath := "/v1/workers/" + actor
 	s := mcp.NewServer(&mcp.Implementation{Name: "agent-commander", Version: "0.1.0"}, options)
+	registerCoreTools(s, c, runPath, workerPath, actor, env["AGENT_COMMANDER_PERSISTENT_SSH_WAIT"] == "1")
+	if env["AGENT_COMMANDER_ROLE"] == "coordinator" {
+		registerScopedTools(s, c, runPath+"/workers/"+actor+"/tools")
+		if err := registerNetworkTools(s, run, actor, env["AGENT_COMMANDER_TOKEN"], env["COMMANDER_NETWORK_SOCKET"]); err != nil {
+			return nil, err
+		}
+	}
+	registerFrontendTools(ctx, s, c, workerPath)
+	return s, nil
+}
+
+// registerCoreTools contributes the operations shared by all managed roles.
+func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, actor string, persistentWait bool) {
 	register(s, "commander_delegate", "Launch a managed worker under your assignment in this run.", func(ctx context.Context, in delegate) (json.RawMessage, error) {
 		return c.Do(ctx, "POST", runPath+"/workers", map[string]string{"parent_id": actor, "name": in.Name, "task": in.Task, "client": in.Client, "host": in.Host, "kind": in.Kind, "idempotency_key": in.Key})
 	})
@@ -133,13 +146,12 @@ func buildServer(ctx context.Context, c *localapi.Client, env map[string]string,
 		defer deadline.Stop()
 		ticker := time.NewTicker(450 * time.Millisecond)
 		defer ticker.Stop()
-		persistent := env["AGENT_COMMANDER_PERSISTENT_SSH_WAIT"] == "1"
 		var last json.RawMessage
 		for {
 			b, err := c.Do(ctx, "GET", workerPath+"/questions/"+id, nil)
 			if err != nil {
 				var transport *url.Error
-				if !persistent || !errors.As(err, &transport) {
+				if !persistentWait || !errors.As(err, &transport) {
 					return nil, err
 				}
 			} else {
@@ -208,14 +220,6 @@ func buildServer(ctx context.Context, c *localapi.Client, env map[string]string,
 	register(s, "commander_status", "Read worker assignments, findings and questions. Set wait_seconds to wait for a change. When waiting for your delegated workers, also set wait_for_workers to skip the wait if their current turns have already ended.", func(ctx context.Context, in statusInput) (json.RawMessage, error) {
 		return runStatus(ctx, c, runPath, actor, in)
 	})
-	if env["AGENT_COMMANDER_ROLE"] == "coordinator" {
-		registerScopedTools(s, c, runPath+"/workers/"+actor+"/tools")
-		if err := registerNetworkTools(s, run, actor, env["AGENT_COMMANDER_TOKEN"], env["COMMANDER_NETWORK_SOCKET"]); err != nil {
-			return nil, err
-		}
-	}
-	registerFrontendTools(ctx, s, c, workerPath)
-	return s, nil
 }
 
 func workerCommand(c *localapi.Client, action string) func(context.Context, workerTarget) (json.RawMessage, error) {

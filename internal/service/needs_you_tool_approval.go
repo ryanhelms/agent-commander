@@ -61,19 +61,20 @@ func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scop
 	q.Question = text + "\nReply with one of the IDs in brackets.\nAllow this call [allow]\nRefuse [deny]"
 
 	s.mu.Lock()
+	state := s.needsYouState()
 	run := s.run(scope.RunID)
 	if run == nil {
 		s.mu.Unlock()
 		return false, refusedBy("cancelled", "The run ended before the call could be approved.", "")
 	}
 	run.Requests = append(run.Requests, q)
-	if s.toolApprovals == nil {
-		s.toolApprovals = map[string]string{}
+	if state.toolApprovals == nil {
+		state.toolApprovals = map[string]string{}
 	}
-	s.toolApprovals[q.ID] = callDigest
+	state.toolApprovals[q.ID] = callDigest
 	if err := s.persist(); err != nil {
 		run.Requests = run.Requests[:len(run.Requests)-1]
-		delete(s.toolApprovals, q.ID)
+		delete(state.toolApprovals, q.ID)
 		s.mu.Unlock()
 		return false, refusedBy("commander", "Commander could not record the approval request, so the call did not run.", "")
 	}
@@ -107,7 +108,7 @@ func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scop
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.toolApprovals, q.ID)
+	delete(state.toolApprovals, q.ID)
 	_, current := s.question(q.ID)
 	if current == nil {
 		return false, refusedBy("cancelled", "The approval request is gone, so the call did not run.", q.ID)
@@ -145,7 +146,7 @@ func (s *service) checkToolApprovalReply(req *http.Request, actor string, q *Que
 	if actor != "" || hosted.From(req.Context()) != nil || device {
 		return denied()
 	}
-	if _, waiting := s.toolApprovals[q.ID]; !waiting && q.Status == "pending" {
+	if _, waiting := s.needsYouState().toolApprovals[q.ID]; !waiting && q.Status == "pending" {
 		return conflict("the tool call is no longer waiting for approval")
 	}
 	return nil
@@ -156,7 +157,7 @@ func (s *service) checkToolApprovalReply(req *http.Request, actor string, q *Que
 // reports whether it changed the state. Call it after load.
 func (s *service) retireToolApprovals() bool {
 	changed := false
-	for _, run := range s.state.Runs {
+	for _, run := range s.agentsState().Runs {
 		for _, q := range run.Requests {
 			if q.Kind == ToolApprovalKind && q.Status == "pending" {
 				q.Status, changed = "cancelled", true

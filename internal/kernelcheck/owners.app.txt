@@ -1,0 +1,142 @@
+# Kernel check: who owns each source file (plugin platform, item 5.17).
+#
+# This map owns Swift sources under Sources/ except generated Swift, which
+# belongs to owners.service.txt. Once the lane is selected, the first
+# matching line wins. A source without a match or a rule that never wins
+# fails TestKernelNamesNoFeature.
+#
+# Owners, from design/PLUGIN-PLATFORM.md:
+#   kernel     "The parts": the registry, the plugin host, the window shell,
+#              the theme and layout engine, the declarative page renderer, the
+#              service API core, auth, the state store and the event bus, and
+#              the shared component vocabulary they draw with. A kernel file
+#              must not name a feature; see the allow-list for this lane.
+#   root       A file whose job is to name every feature: a design gallery or
+#              a build tool. Not checked. Keep this set tiny.
+#   exempt     Generated code and test fixtures. Not checked; what they
+#              declare counts as kernel.
+#   feature    One of the system plugins in "System plugins: every nav option
+#              as a plugin", plus three backend features of item 5.14:
+#              agents, needs-you, hosts, network, people, teams, harnesses,
+#              plugins, appearance, settings, inbox, linear, companions, core-tools.
+#              mqtt is the adag.mqtt panel that item 3.14 removes.
+#              A feature file may name anything; it is not checked.
+#
+# The check finds kernel files that refer to feature declarations. It does not
+# find a feature concept still declared inside a kernel file (the run Worker in
+# internal/service/store.go, the window model in CockpitModel.swift). So a
+# phase 5 item must not empty its allow-list entries by turning a kernel file
+# into a feature file here; it moves the feature code out instead. Changing a
+# kernel line in this file is a design decision for the PR description.
+#
+# ShellSystemPlugins.swift declares the system plugins that have not moved yet
+# (Needs you and Network). SystemPluginList.swift lists every one in
+# SystemPlugins.all and is root, so an item can move its plugin's struct into a
+# feature file (the other eight have) without the shell naming a feature. The Go side's composition root is
+# internal/service/system_plugins.go, root for the same reason: it calls each
+# system plugin's Go half, and nothing else in the kernel names one.
+# cmd/agentctl/system_plugins.go is agentctl's, root for the same reason: it
+# lists each system plugin's subcommands and the compiled-in tools and
+# companions. Both still list by name; reading the registry instead is open.
+#
+# Patterns are slash-separated paths from the repository root, matched with
+# Go's path.Match, so * stays inside one folder.
+#
+# The relay module (multiplayer/) is out of scope: it is a separate Go module,
+# its registries are item 7.2, and its kernel is not a phase 5 concern. So are
+# deploy/, packaging/ and design/verification/, which hold tools and checks
+# that are not linked into agentctl or the app.
+
+# --- Swift ---
+Sources/AgentCommander/DesignPreview.swift  root        # the design gallery
+Sources/AgentCommander/ShellPreview.swift   root        # the design gallery
+Sources/AgentCommander/PreviewSamples.swift root        # the design gallery's sample values
+Sources/AgentCommander/SystemPluginList.swift root      # SystemPlugins.all: the one list of the compiled-in system plugins
+
+# Swift kernel: the window shell, registry, themes and layouts, renderer, client, components.
+Sources/AgentCommander/AgentCommander.swift         kernel   # the app's scenes
+Sources/AgentCommander/AppRestart.swift             kernel
+Sources/AgentCommander/SingleInstanceLaunch.swift   kernel
+Sources/AgentCommander/SingleInstanceStore.swift    kernel
+Sources/AgentCommander/LaunchEvidence.swift         kernel
+Sources/AgentCommander/CockpitModel.swift           kernel   # the window's model
+Sources/AgentCommander/CockpitView.swift            kernel   # the window
+Sources/AgentCommander/CockpitCommandRegistry.swift kernel   # command identities and window action contract
+Sources/AgentCommander/CockpitShortcuts.swift       kernel   # commands and shortcuts
+Sources/AgentCommander/CommanderWindowRouter.swift  kernel
+Sources/AgentCommander/Shell*.swift                 kernel   # navigation, templates, page router, system plugin list
+Sources/AgentCommander/ContributionMirror.swift     kernel   # the registry's mirror
+Sources/AgentCommander/DisplayText.swift            kernel   # bounded text for shared views
+Sources/AgentCommander/EventStreamParser.swift      kernel   # event framing and retry timing
+Sources/AgentCommander/JSONValue.swift              kernel   # exact JSON values
+Sources/AgentCommander/SettingsFormSchema.swift     kernel   # declarative settings validation
+Sources/AgentCommander/Theme*.swift                 kernel   # the theme engine
+Sources/AgentCommander/Layout*.swift                kernel   # the layout engine
+Sources/AgentCommander/DesignTokens.swift           kernel
+Sources/AgentCommander/Atoms.swift                  kernel   # the component vocabulary
+Sources/AgentCommander/Molecules.swift              kernel
+Sources/AgentCommander/Organisms.swift              kernel
+Sources/AgentCommander/Templates.swift              kernel
+Sources/AgentCommander/Components.swift             kernel
+Sources/AgentCommander/PageAside.swift              kernel
+Sources/AgentCommander/WorkspaceMolecules.swift     kernel   # page header, callout, setting row, filter chip: the page vocabulary
+Sources/AgentCommander/NetworkPageMolecules.swift   kernel   # the shell's band heading, table row and note, shared by every mode's pages
+Sources/AgentCommander/PluginPage.swift             kernel   # the declarative page renderer
+Sources/AgentCommander/PluginPageViews.swift        kernel
+Sources/AgentCommander/PluginPageFixture.swift      kernel
+Sources/AgentCommander/PluginPlacePage.swift        kernel
+Sources/AgentCommander/WebPanel*.swift              kernel   # the web panel host (item 6.8)
+Sources/AgentCommander/ServiceClient.swift          kernel   # the service client (item 5.16)
+Sources/AgentCommander/ServiceEventStream.swift     kernel   # the stream client (item 5.16)
+
+# Swift features.
+Sources/AgentCommander/ChatInbox*.swift             inbox    # the Inbox plugin's model, presentation and preview
+Sources/AgentCommander/InboxSystemPlugin.swift      inbox    # registration, navigation and the page host
+Sources/AgentCommander/ChatMailboxSource.swift      inbox    # owner-local mail history adapter
+Sources/AgentCommander/MQTT*.swift                  mqtt
+Sources/AgentCommander/SetupPages.swift             settings
+Sources/AgentCommander/SingleInstanceSettings.swift settings
+Sources/AgentCommander/SettingsSystemPlugin.swift   settings # the Settings plugin: its navigation, page, command and preference sections (item 5.13)
+Sources/AgentCommander/Appearance*.swift            appearance # the Appearance plugin: its themes, layouts and preference sections (item 5.13)
+Sources/AgentCommander/Plugin*.swift                plugins
+Sources/AgentCommander/NeedsYou*.swift              needs-you
+Sources/AgentCommander/FloatingAttentionPanel.swift needs-you
+Sources/AgentCommander/Elicitation.swift            needs-you
+Sources/AgentCommander/CommanderHosts*.swift        hosts
+Sources/AgentCommander/Harness*.swift               harnesses
+Sources/AgentCommander/AdapterUpdates.swift         harnesses
+Sources/AgentCommander/ProviderAvailability.swift   harnesses
+Sources/AgentCommander/PeoplePage.swift             people
+Sources/AgentCommander/PeopleSystemPlugin.swift     people   # the People plugin: its navigation, page and command (item 5.8)
+Sources/AgentCommander/MultiplayerSocial*.swift     people
+Sources/AgentCommander/Teams*.swift                 teams
+Sources/AgentCommander/MultiplayerTeams*.swift      teams
+Sources/AgentCommander/Network*.swift               network
+Sources/AgentCommander/Multiplayer*.swift           network  # the tray and the relay session
+Sources/AgentCommander/Activity*.swift              agents
+Sources/AgentCommander/AGUI*.swift                  agents
+Sources/AgentCommander/AgentsSystemPlugin.swift     agents   # the Agents plugin: its navigation, pages and commands (item 5.2)
+Sources/AgentCommander/Background*.swift            agents
+Sources/AgentCommander/ClaudeProgress.swift         agents
+Sources/AgentCommander/CommanderActivity*.swift     agents
+Sources/AgentCommander/CommanderToolCatalog.swift   agents
+Sources/AgentCommander/Console*.swift               agents
+Sources/AgentCommander/Conversation*.swift          agents
+Sources/AgentCommander/CoordinatorAssignment.swift  agents
+Sources/AgentCommander/DelegationPages.swift        agents
+Sources/AgentCommander/FocusedPrettyConsole.swift   agents
+Sources/AgentCommander/FollowUp*.swift              agents
+Sources/AgentCommander/GroupZoom.swift              agents
+Sources/AgentCommander/InterruptReceipt.swift       agents
+Sources/AgentCommander/Pretty*.swift                agents
+Sources/AgentCommander/Projects.swift               agents
+Sources/AgentCommander/Provider*.swift              agents
+Sources/AgentCommander/RecordFieldRows.swift        agents
+Sources/AgentCommander/ReplyAttachments.swift       agents
+Sources/AgentCommander/Result*.swift                agents
+Sources/AgentCommander/RunViews.swift               agents
+Sources/AgentCommander/SessionMessages.swift        agents
+Sources/AgentCommander/Tool*.swift                  agents
+Sources/AgentCommander/Wall*.swift                  agents
+Sources/AgentCommander/WorkerInputRoute.swift       agents
+Sources/AgentCommander/Workspace*.swift             agents

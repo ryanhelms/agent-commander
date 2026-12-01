@@ -380,15 +380,15 @@ struct MultiplayerQRCode: View {
                     Rectangle().frame(height: reduceMotion || printed ? side : 0)
                 }
                 .opacity(reduceMotion && !printed ? 0 : 1)
-                .background(MultiplayerTheme.foreground)
+                .background(ThemeRole.foreground)
                 .clipShape(shape)
-                .overlay { shape.strokeBorder(MultiplayerTheme.hair) }
+                .overlay { shape.strokeBorder(ThemeRole.hair) }
                 .onAppear {
-                    withAnimation(.easeOut(duration: MultiplayerTheme.Motion.slow)) { printed = true }
+                    withAnimation(.easeOut(duration: ThemeRole.Motion.slow)) { printed = true }
                 }
             } else {
                 Text("This link is too long for a QR code. Copy it instead.")
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(width: Self.maxSide, alignment: .leading)
@@ -414,7 +414,7 @@ struct MultiplayerInsetFocusRing: ViewModifier {
             .focusEffectDisabled()
             .overlay {
                 if focused || forced {
-                    Rectangle().strokeBorder(MultiplayerTheme.focus, lineWidth: 2).allowsHitTesting(false)
+                    Rectangle().strokeBorder(ThemeRole.focus, lineWidth: 2).allowsHitTesting(false)
                 }
             }
     }
@@ -427,7 +427,7 @@ struct MultiplayerCopyChip: View {
     let value: String
     /// What VoiceOver says for the value, when the drawn text would be read badly.
     var spoken: String? = nil
-    var font: MultiplayerType = MultiplayerTheme.data
+    var font: ThemeRoleType = ThemeRole.data
     var height: CGFloat = 22
     /// Draws the copy cell's focus ring without focus, for a headless picture.
     var showsFocus = false
@@ -440,21 +440,21 @@ struct MultiplayerCopyChip: View {
         let shape = theme.trayChip
         HStack(spacing: 0) {
             Text(label)
-                .font(MultiplayerTheme.label)
+                .font(ThemeRole.label)
                 .foregroundStyle(.inkSecondary)
                 .padding(.horizontal, 6)
                 .frame(maxHeight: .infinity)
-                .background(MultiplayerTheme.well)
-            Rectangle().fill(MultiplayerTheme.border).frame(width: 1)
+                .background(ThemeRole.well)
+            Rectangle().fill(ThemeRole.border).frame(width: 1)
             Text(value)
                 .font(font)
-                .foregroundStyle(MultiplayerTheme.foreground)
+                .foregroundStyle(ThemeRole.foreground)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
                 .padding(.horizontal, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Rectangle().fill(MultiplayerTheme.border).frame(width: 1)
+            Rectangle().fill(ThemeRole.border).frame(width: 1)
             Button {
                 onCopy(value)
                 copied = true
@@ -465,7 +465,7 @@ struct MultiplayerCopyChip: View {
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(copied ? MultiplayerTheme.working : MultiplayerTheme.secondary)
+                    .foregroundStyle(copied ? ThemeRole.working : ThemeRole.secondary)
                     .frame(width: 24)
                     .frame(maxHeight: .infinity)
                     .contentShape(Rectangle())
@@ -477,8 +477,8 @@ struct MultiplayerCopyChip: View {
         }
         .frame(height: height)
         .clipShape(shape)
-        .overlay { shape.strokeBorder(MultiplayerTheme.border) }
-        .animation(reduceMotion ? nil : MultiplayerTheme.Motion.ease(MultiplayerTheme.Motion.fast), value: copied)
+        .overlay { shape.strokeBorder(ThemeRole.border) }
+        .animation(reduceMotion ? nil : ThemeRole.Motion.ease(ThemeRole.Motion.fast), value: copied)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(label), \(spoken ?? value)")
     }
@@ -506,12 +506,12 @@ struct MultiplayerRemoteDeviceRow: View {
                 MultiplayerMark(symbol: "iphone", tone: .neutral, size: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
-                        .font(MultiplayerTheme.name)
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .font(ThemeRole.name)
+                        .foregroundStyle(ThemeRole.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(Self.dates(device, now: now))
-                        .font(MultiplayerTheme.fingerprint)
+                        .font(ThemeRole.fingerprint)
                         .foregroundStyle(.inkSecondary)
                         .lineLimit(1)
                 }
@@ -542,7 +542,7 @@ struct MultiplayerRemoteDeviceRow: View {
             }
         }
         .padding(.vertical, 5)
-        .overlay(alignment: .top) { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
     }
 
     /// "paired Nov 25, ends Dec 25".
@@ -567,10 +567,10 @@ struct MultiplayerRemoteNameEditor: View {
     private var sendable: String? { MultiplayerRemoteDevice.sendable(name: draft) }
 
     var body: some View {
-        MultiplayerWell {
+        ThemeWell {
             VStack(alignment: .leading, spacing: Space.s) {
-                MultiplayerField(label: "Device name", problem: MultiplayerRemoteDevice.problem(name: draft)) {
-                    MultiplayerTextField(label: "Device name", placeholder: "Kitchen iPad", text: $draft, isFocused: focused)
+                ThemeLabeledField(label: "Device name", problem: MultiplayerRemoteDevice.problem(name: draft)) {
+                    ThemeTextField(label: "Device name", placeholder: "Kitchen iPad", text: $draft, isFocused: focused)
                         .focused($focused)
                         .onSubmit { if let sendable, !isBusy { onSave(sendable) } }
                 }
@@ -621,11 +621,11 @@ struct MultiplayerRemoteBand: View {
     private var devices: [MultiplayerRemoteDevice] { status?.devices ?? [] }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerBandHeading(title: "Remote", count: devices.isEmpty ? nil : "\(devices.count)") {
                     Toggle("Remote web view", isOn: Binding(get: { isRunning }, set: onSetRunning))
-                        .toggleStyle(MultiplayerSwitchStyle())
+                        .toggleStyle(ThemeSwitchStyle())
                         .disabled(isBusy || status == nil)
                         .help(isRunning ? "Stop serving the web view. Paired devices stay paired."
                                         : "Serve the web view on this Mac’s tailnet address")
@@ -655,7 +655,7 @@ struct MultiplayerRemoteBand: View {
                                   tone: isRunning ? .working : .neutral)
             Text(isRunning ? "Approve requests and watch workers from a paired phone, on your tailnet only."
                            : "A web page this Mac serves on your tailnet, for approving and watching from a phone.")
-                .font(MultiplayerTheme.sub)
+                .font(ThemeRole.sub)
                 .foregroundStyle(.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -673,14 +673,14 @@ struct MultiplayerRemoteBand: View {
                     .id(pairing.code)
                 VStack(alignment: .leading, spacing: Space.s) {
                     Text("Scan with a phone on your tailnet")
-                        .font(MultiplayerTheme.name)
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .font(ThemeRole.name)
+                        .foregroundStyle(ThemeRole.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                     MultiplayerCopyChip(label: "code", value: pairing.spacedCode, spoken: pairing.spokenCode,
-                                        font: MultiplayerTheme.figure, height: 28, onCopy: { _ in onCopy(pairing.code) })
+                                        font: ThemeRole.figure, height: 28, onCopy: { _ in onCopy(pairing.code) })
                     HStack(alignment: .top, spacing: Space.s) {
                         Text("The code pairs one device, then ends.")
-                            .font(MultiplayerTheme.sub)
+                            .font(ThemeRole.sub)
                             .foregroundStyle(.inkSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -701,7 +701,7 @@ struct MultiplayerRemoteBand: View {
                                       text: pairingExpired ? "Code expired" : "No code",
                                       tone: pairingExpired ? .attention : .neutral)
                 Text(pairingExpired ? "It lasted ten minutes and paired nothing." : "Make a code to pair a phone or tablet.")
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -717,12 +717,12 @@ struct MultiplayerRemoteBand: View {
         if devices.isEmpty {
             if isRunning {
                 HStack(spacing: Space.s) {
-                    MultiplayerLamp(kind: .off)
-                    Text("No device is paired yet.").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                    ThemeLamp(kind: .off)
+                    Text("No device is paired yet.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                 }
                 .padding(.top, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .top) { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+                .overlay(alignment: .top) { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                 .accessibilityElement(children: .combine)
             }
         } else {

@@ -6,13 +6,14 @@ import SwiftUI
 // two points or less, monospace for anything that is data, a lamp and a word for every state.
 // Identity is shown as it is verified: pins and fingerprints as hash chips with copy. Agents are
 // square, people are round. Every colour, radius, face and pace is a role of the app theme, read
-// from `@Environment(\.theme)` directly or through `MultiplayerTheme`, so a theme restyles the
+// from `@Environment(\.theme)` directly or through `ThemeRole`, so a theme restyles the
 // skin and no atom asks which theme is active.
 // No stock macOS control is drawn here. Each control is a Button, Menu, Toggle or text field
 // underneath, so keyboard focus, the focus ring, VoiceOver and the menu bar panel behave natively.
-//   Atoms:      MultiplayerSpinner, MultiplayerMark, MultiplayerMeter, MultiplayerFieldBox
-//   Molecules:  MultiplayerSegments, MultiplayerMenuField, MultiplayerHashChip, MultiplayerAgentChip,
+//   Atoms:      MultiplayerSpinner, MultiplayerMark, MultiplayerMeter
+//   Molecules:  MultiplayerSegments, MultiplayerHashChip, MultiplayerAgentChip,
 //               MultiplayerStatusStrip, MultiplayerTabBar, MultiplayerReadout
+// The field box, the menu field and the lamp's pulse are in ThemeVocabulary.swift.
 
 // MARK: - Atoms
 
@@ -26,7 +27,7 @@ struct MultiplayerSpinner: View {
             let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1
             Circle()
                 .trim(from: 0.08, to: 0.7)
-                .stroke(MultiplayerTheme.focus, style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
+                .stroke(ThemeRole.focus, style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
                 .rotationEffect(.degrees(turn * 360))
         }
         .frame(width: size, height: size)
@@ -49,8 +50,8 @@ struct MultiplayerMark: View {
             .font(.system(size: size * 0.42, weight: .medium))
             .foregroundStyle(tone == .neutral ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(tone.color))
             .frame(width: size, height: size)
-            .background(MultiplayerTheme.markFill, in: shape)
-            .overlay { shape.strokeBorder(tone == .neutral ? MultiplayerTheme.markEdge : tone.color.opacity(0.55)) }
+            .background(ThemeRole.markFill, in: shape)
+            .overlay { shape.strokeBorder(tone == .neutral ? ThemeRole.markEdge : tone.color.opacity(0.55)) }
             .accessibilityHidden(true)
     }
 }
@@ -68,11 +69,11 @@ struct MultiplayerMeter: View {
 
     var body: some View {
         let lit = Int((fraction * Double(cells)).rounded(.up))
-        let color = isGood ? MultiplayerTheme.working : fraction >= 1 ? MultiplayerTheme.failure : fraction >= 0.8 ? MultiplayerTheme.attention : MultiplayerTheme.working
+        let color = isGood ? ThemeRole.working : fraction >= 1 ? ThemeRole.failure : fraction >= 0.8 ? ThemeRole.attention : ThemeRole.working
         HStack(spacing: 2) {
             ForEach(0..<cells, id: \.self) { index in
                 Rectangle()
-                    .fill(index < lit ? color : MultiplayerTheme.hair)
+                    .fill(index < lit ? color : ThemeRole.hair)
                     .frame(width: 5, height: 9)
             }
         }
@@ -80,33 +81,6 @@ struct MultiplayerMeter: View {
         .accessibilityElement()
         .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel("\(Int((fraction * 100).rounded())) percent\(isGood ? "" : " used")")
-    }
-}
-
-/// The tray's field: a sunken box with a hard edge that takes the focus colour.
-struct MultiplayerFieldBox: ViewModifier {
-    var focused = false
-    /// The least height. The standard field takes the theme's field height.
-    var height: CGFloat? = MultiplayerLayout.fieldHeight
-    @Environment(\.theme) private var theme
-
-    func body(content: Content) -> some View {
-        let shape = theme.trayControl
-        content
-            .padding(.horizontal, 9)
-            .frame(maxWidth: .infinity, minHeight: height == MultiplayerLayout.fieldHeight ? theme.space.fieldHeight : height,
-                   alignment: .leading)
-            .background(MultiplayerTheme.fieldFill, in: shape)
-            .overlay {
-                shape.strokeBorder(focused ? MultiplayerTheme.focus : MultiplayerTheme.fieldEdge,
-                                   lineWidth: focused ? theme.line.focusedField : theme.line.hairline)
-            }
-    }
-}
-
-extension View {
-    func multiplayerFieldBox(focused: Bool = false, height: CGFloat? = MultiplayerLayout.fieldHeight) -> some View {
-        modifier(MultiplayerFieldBox(focused: focused, height: height))
     }
 }
 
@@ -125,15 +99,15 @@ struct MultiplayerSegments<Option: Hashable>: View {
         HStack(spacing: 0) {
             ForEach(Array(options.enumerated()), id: \.element) { index, option in
                 let isOn = option == selection
-                if index > 0 { Rectangle().fill(MultiplayerTheme.controlEdge).frame(width: 1) }
+                if index > 0 { Rectangle().fill(ThemeRole.controlEdge).frame(width: 1) }
                 Button { selection = option } label: {
                     Text(title(option))
-                        .font(MultiplayerTheme.data)
-                        .foregroundStyle(isOn ? MultiplayerTheme.onAccent : MultiplayerTheme.controlInk)
+                        .font(ThemeRole.data)
+                        .foregroundStyle(isOn ? ThemeRole.onAccent : ThemeRole.controlInk)
                         .lineLimit(1)
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity, minHeight: theme.space.controlHeight)
-                        .background { if isOn { Rectangle().fill(MultiplayerTheme.primaryFill) } }
+                        .background { if isOn { Rectangle().fill(ThemeRole.primaryFill) } }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(MultiplayerRowButtonStyle())
@@ -143,54 +117,10 @@ struct MultiplayerSegments<Option: Hashable>: View {
             }
         }
         .clipShape(shape)
-        .overlay { shape.strokeBorder(MultiplayerTheme.controlEdge) }
+        .overlay { shape.strokeBorder(ThemeRole.controlEdge) }
         .animation(theme.motion.animation(theme.motion.fast), value: selection)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
-    }
-}
-
-/// One value chosen from a list: a field that opens a menu.
-struct MultiplayerMenuField<Option: Hashable>: View {
-    let label: String
-    let placeholder: String
-    let options: [(value: Option, title: String)]
-    @Binding var selection: Option
-    var isEnabled = true
-
-    var body: some View {
-        let current = options.first { $0.value == selection }?.title
-        Menu {
-            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                Button { selection = option.value } label: {
-                    if option.value == selection { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
-                }
-            }
-        } label: {
-            HStack(spacing: Space.s) {
-                Text(current ?? placeholder)
-                    .font(MultiplayerTheme.name)
-                    .foregroundStyle(current == nil ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.foreground))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: Space.s)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.inkSecondary)
-            }
-            .multiplayerFieldBox()
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .disabled(!isEnabled || options.isEmpty)
-        .opacity(isEnabled && !options.isEmpty ? 1 : 0.5)
-        // The menu and its drawn label would otherwise each be offered as a menu button.
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(label)
-        .accessibilityValue(current ?? placeholder)
-        .accessibilityHint("Opens a list to choose from")
     }
 }
 
@@ -219,9 +149,9 @@ struct MultiplayerHashChip: View {
 
         var color: Color {
             switch self {
-            case .pinned, .system: MultiplayerTheme.working
-            case .changed: MultiplayerTheme.failure
-            case .plain: MultiplayerTheme.secondary
+            case .pinned, .system: ThemeRole.working
+            case .changed: ThemeRole.failure
+            case .plain: ThemeRole.secondary
             }
         }
     }
@@ -246,7 +176,7 @@ struct MultiplayerHashChip: View {
         HStack(spacing: 0) {
             HStack(spacing: 4) {
                 Image(systemName: trust.symbol).font(.system(size: 8.5, weight: .semibold))
-                Text(trust.title ?? label).font(MultiplayerTheme.label)
+                Text(trust.title ?? label).font(ThemeRole.label)
             }
             .foregroundStyle(trust.color)
             .padding(.horizontal, 5)
@@ -255,19 +185,19 @@ struct MultiplayerHashChip: View {
             if !hash.isEmpty {
                 Rectangle().fill(trust.color.opacity(0.45)).frame(width: 1)
                 Text(Self.short(hash))
-                    .font(MultiplayerTheme.fingerprint)
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .font(ThemeRole.fingerprint)
+                    .foregroundStyle(ThemeRole.foreground)
                     .lineLimit(1)
                     .padding(.horizontal, 6)
                 if let onCopy {
-                    Rectangle().fill(MultiplayerTheme.tagEdge).frame(width: 1)
+                    Rectangle().fill(ThemeRole.tagEdge).frame(width: 1)
                     Button {
                         onCopy(hash)
                         copied = true
                     } label: {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(copied ? MultiplayerTheme.working : MultiplayerTheme.secondary)
+                            .foregroundStyle(copied ? ThemeRole.working : ThemeRole.secondary)
                             .frame(width: 20)
                             .frame(maxHeight: .infinity)
                             .contentShape(Rectangle())
@@ -303,18 +233,18 @@ struct MultiplayerAgentChip: View {
                      capabilities.model.isEmpty ? nil : capabilities.model.multiplayerDisplay].compactMap { $0 }
         HStack(spacing: 0) {
             ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-                if index > 0 { Rectangle().fill(MultiplayerTheme.tagEdge).frame(width: 1) }
+                if index > 0 { Rectangle().fill(ThemeRole.tagEdge).frame(width: 1) }
                 Text(part)
-                    .font(MultiplayerTheme.label)
-                    .foregroundStyle(index == 0 ? MultiplayerTheme.focus : MultiplayerTheme.foreground)
+                    .font(ThemeRole.label)
+                    .foregroundStyle(index == 0 ? ThemeRole.focus : ThemeRole.foreground)
                     .padding(.horizontal, 5)
                     .frame(maxHeight: .infinity)
-                    .background(index == 0 ? MultiplayerTheme.selection : Color.clear)
+                    .background(index == 0 ? ThemeRole.selection : Color.clear)
             }
             if let slots = capabilities.slots {
-                Rectangle().fill(MultiplayerTheme.tagEdge).frame(width: 1)
+                Rectangle().fill(ThemeRole.tagEdge).frame(width: 1)
                 Text("×\(slots)")
-                    .font(MultiplayerTheme.label)
+                    .font(ThemeRole.label)
                     .foregroundStyle(.inkSecondary)
                     .padding(.horizontal, 5)
             }
@@ -322,7 +252,7 @@ struct MultiplayerAgentChip: View {
         .frame(height: theme.space.chipHeightMin)
         .fixedSize()
         .clipShape(shape)
-        .overlay { shape.strokeBorder(MultiplayerTheme.tagEdge) }
+        .overlay { shape.strokeBorder(ThemeRole.tagEdge) }
         .accessibilityElement()
         .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel(capabilities.headline ?? "Agent")
@@ -334,7 +264,7 @@ struct MultiplayerReadout: Identifiable {
     let id: String
     let label: String
     let value: String
-    var lamp: MultiplayerLamp.Kind? = nil
+    var lamp: ThemeLamp.Kind? = nil
     var tone: Tone = .neutral
     /// What VoiceOver says for the whole cell.
     var spoken: String? = nil
@@ -348,17 +278,17 @@ struct MultiplayerStatusStrip<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
-                if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(width: 1) }
+                if index > 0 { Rectangle().fill(ThemeRole.hair).frame(width: 1) }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(cell.label)
-                        .font(MultiplayerTheme.label)
+                        .font(ThemeRole.label)
                         .foregroundStyle(.inkSecondary)
                         .lineLimit(1)
                     HStack(spacing: 5) {
-                        if let lamp = cell.lamp { MultiplayerLamp(kind: lamp, size: 8, pulses: true) }
+                        if let lamp = cell.lamp { ThemeLamp(kind: lamp, size: 8, pulses: true) }
                         Text(cell.value)
-                            .font(MultiplayerTheme.figure)
-                            .foregroundStyle(cell.tone == .neutral ? MultiplayerTheme.foreground : cell.tone.color)
+                            .font(ThemeRole.figure)
+                            .foregroundStyle(cell.tone == .neutral ? ThemeRole.foreground : cell.tone.color)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .multiplayerTicking(cell.value)
@@ -373,8 +303,8 @@ struct MultiplayerStatusStrip<Trailing: View>: View {
             }
             trailing
         }
-        .background(MultiplayerTheme.footerFill)
-        .overlay(alignment: .bottom) { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+        .background(ThemeRole.footerFill)
+        .overlay(alignment: .bottom) { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
     }
 }
 
@@ -400,29 +330,29 @@ struct MultiplayerTabBar: View {
         HStack(spacing: 0) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isOn = tab.id == selection
-                if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(width: 1) }
+                if index > 0 { Rectangle().fill(ThemeRole.hair).frame(width: 1) }
                 Button { selection = tab.id } label: {
                     HStack(spacing: 6) {
                         Image(systemName: tab.id.symbol).font(.system(size: 11, weight: .medium))
-                        Text(tab.id.title).font(MultiplayerTheme.heading)
+                        Text(tab.id.title).font(ThemeRole.heading)
                         if tab.count > 0 {
                             Text("\(tab.count)")
                                 .multiplayerTicking(tab.count)
-                                .font(MultiplayerTheme.label)
-                                .foregroundStyle(tab.isHot ? MultiplayerTheme.highlightInk : MultiplayerTheme.foreground)
+                                .font(ThemeRole.label)
+                                .foregroundStyle(tab.isHot ? ThemeRole.highlightInk : ThemeRole.foreground)
                                 .padding(.horizontal, 4)
                                 .frame(minWidth: 16, minHeight: 14)
-                                .background(tab.isHot ? MultiplayerTheme.highlightFill : MultiplayerTheme.hair, in: theme.trayChip)
+                                .background(tab.isHot ? ThemeRole.highlightFill : ThemeRole.hair, in: theme.trayChip)
                         }
                     }
-                    .foregroundStyle(isOn ? MultiplayerTheme.foreground : MultiplayerTheme.secondary)
+                    .foregroundStyle(isOn ? ThemeRole.foreground : ThemeRole.secondary)
                     .frame(maxWidth: .infinity, minHeight: theme.space.tabHeight)
-                    .background { if isOn { Rectangle().fill(MultiplayerTheme.panelFill) } else { MultiplayerTheme.unselectedFill } }
+                    .background { if isOn { Rectangle().fill(ThemeRole.panelFill) } else { ThemeRole.unselectedFill } }
                     .overlay(alignment: .bottom) {
                         // The chosen tab's marker is as thick as the theme's selection marker; a theme
                         // without one keeps the hairline and tells the tabs apart by their fills.
                         let marked = isOn && theme.line.selectedMarker > 0
-                        Rectangle().fill(marked ? MultiplayerTheme.focus : MultiplayerTheme.hair)
+                        Rectangle().fill(marked ? ThemeRole.focus : ThemeRole.hair)
                             .frame(height: marked ? theme.line.selectedMarker : theme.line.hairline)
                     }
                     .contentShape(Rectangle())
@@ -489,7 +419,7 @@ enum MultiplayerTrayTab: String, CaseIterable, Identifiable, Sendable {
 /// becomes a fade or nothing. The motion modifiers below read the pace of the current theme
 /// (`theme.motion`). These constants are the console theme's, for code that animates outside a
 /// view, such as a model's `withAnimation`.
-extension MultiplayerTheme {
+extension ThemeRole {
     enum Motion {
         private static let motion = Theme.console.motion
 
@@ -554,7 +484,7 @@ struct MultiplayerResponsive: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(MultiplayerTheme.foreground.opacity(!isEnabled ? 0 : isPressed ? 0.10 : hovering ? 0.06 : 0))
+            .background(ThemeRole.foreground.opacity(!isEnabled ? 0 : isPressed ? 0.10 : hovering ? 0.06 : 0))
             .onHover { hovering = $0 }
             .animation(theme.motion.animation(theme.motion.fast), value: hovering)
             .animation(theme.motion.animation(theme.motion.fast), value: isPressed)
@@ -565,30 +495,6 @@ struct MultiplayerResponsive: ViewModifier {
 struct MultiplayerRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.modifier(MultiplayerResponsive(isPressed: configuration.isPressed))
-    }
-}
-
-/// A live lamp's beat: a ring that swells and fades around it. Still with Reduce Motion.
-struct MultiplayerPulse: ViewModifier {
-    let isLive: Bool
-    let color: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var beat = false
-    @Environment(\.theme) private var theme
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                if isLive, !reduceMotion {
-                    Circle()
-                        .stroke(color, lineWidth: 1)
-                        .scaleEffect(beat ? 2.1 : 1)
-                        .opacity(beat ? 0 : 0.7)
-                        .onAppear {
-                            withAnimation(.easeOut(duration: theme.motion.pulse).repeatForever(autoreverses: false)) { beat = true }
-                        }
-                }
-            }
     }
 }
 

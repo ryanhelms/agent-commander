@@ -221,9 +221,11 @@ func (s *Service) claim(ctx context.Context, p Principal, r *http.Request) (any,
 		return nil, err
 	}
 	var child Child
+	var fileDebit *ChatFileDebit
 	claimed := false
 	err := s.write(ctx, func(tx pgx.Tx) error {
 		claimed = false
+		fileDebit = nil
 		if err := s.guardLease(ctx, tx, p, in); err != nil {
 			return err
 		}
@@ -251,7 +253,7 @@ func (s *Service) claim(ctx context.Context, p Principal, r *http.Request) (any,
 		if child.Status != "pending" {
 			return nil
 		}
-		source, allowed, err := consume(ctx, tx, child)
+		debit, allowed, err := consume(ctx, tx, child)
 		if err != nil {
 			return err
 		}
@@ -259,12 +261,13 @@ func (s *Service) claim(ctx context.Context, p Principal, r *http.Request) (any,
 			return tx.QueryRow(ctx, `UPDATE mp_children SET status=CASE WHEN expires_at<=clock_timestamp()
 				THEN 'expired' ELSE 'denied' END WHERE id=$1 RETURNING status`, child.ID).Scan(&child.Status)
 		}
-		_, err = tx.Exec(ctx, "UPDATE mp_children SET status='processing',grant_source=$2 WHERE id=$1", child.ID, source)
+		_, err = tx.Exec(ctx, "UPDATE mp_children SET status='processing',grant_source=$2 WHERE id=$1", child.ID, debit.source)
 		if err != nil {
 			return err
 		}
 		child.Status = "processing"
-		child.GrantGroup = source
+		child.GrantGroup = debit.source
+		fileDebit = debit.fileDebit
 		claimed = true
 		// A final use can settle siblings from other submissions. A later grant
 		// extension cannot revive them, and polling clients can stop waiting.
@@ -273,7 +276,11 @@ func (s *Service) claim(ctx context.Context, p Principal, r *http.Request) (any,
 	if err == nil && claimed && child.workspaceHandoff {
 		s.logHandoffStage("claim_commit", child.ID, started, time.Now())
 	}
-	return map[string]any{"claimed": claimed, "child": child}, err
+	result := map[string]any{"claimed": claimed, "child": child}
+	if err == nil && claimed && fileDebit != nil {
+		result["chatFileDebit"] = fileDebit
+	}
+	return result, err
 }
 func (s *Service) receipt(ctx context.Context, p Principal, r *http.Request) (any, error) {
 	started := time.Now()

@@ -22,18 +22,18 @@ import Testing
 @MainActor @Suite struct MultiplayerTrayThemeTests {
     @Test func aColourTokenIsTheRoleOfTheThemeItIsDrawnIn() {
         for theme in [Theme.console, Theme.blackGlass] {
-            #expect(resolved(MultiplayerTheme.hair, in: theme) == resolved(theme.color.hair))
-            #expect(resolved(MultiplayerTheme.focus, in: theme) == resolved(theme.color.focus))
-            #expect(resolved(MultiplayerTheme.fieldFill, in: theme) == resolved(theme.surface.fieldFill))
-            #expect(resolved(MultiplayerTheme.controlEdge, in: theme) == resolved(theme.surface.controlEdge))
-            #expect(resolved(MultiplayerTheme.groupFill, in: theme) == resolved(theme.wall.groupFill))
+            #expect(resolved(ThemeRole.hair, in: theme) == resolved(theme.color.hair))
+            #expect(resolved(ThemeRole.focus, in: theme) == resolved(theme.color.focus))
+            #expect(resolved(ThemeRole.fieldFill, in: theme) == resolved(theme.surface.fieldFill))
+            #expect(resolved(ThemeRole.controlEdge, in: theme) == resolved(theme.surface.controlEdge))
+            #expect(resolved(ThemeRole.groupFill, in: theme) == resolved(theme.wall.groupFill))
             // A token with its opacity changed still follows the theme.
-            #expect(resolved(MultiplayerTheme.failure.opacity(0.45), in: theme) == resolved(theme.color.failure.opacity(0.45)))
+            #expect(resolved(ThemeRole.failure.opacity(0.45), in: theme) == resolved(theme.color.failure.opacity(0.45)))
         }
         // The two themes differ where their tokens do, so the token is not a fixed colour.
-        #expect(resolved(MultiplayerTheme.hair, in: .console) != resolved(MultiplayerTheme.hair, in: .blackGlass))
+        #expect(resolved(ThemeRole.hair, in: .console) != resolved(ThemeRole.hair, in: .blackGlass))
         // Increase Contrast swaps the rule and outline roles, as it does in the main window.
-        #expect(resolved(MultiplayerTheme.border, in: .console, contrast: true) == resolved(Theme.console.contrast.strongBorder))
+        #expect(resolved(ThemeRole.border, in: .console, contrast: true) == resolved(Theme.console.contrast.strongBorder))
     }
 
     @Test func consoleKeepsTheValuesTheTrayAlwaysDrew() {
@@ -60,16 +60,16 @@ import Testing
     }
 
     @Test func aTypeTokenIsTheRoleOfTheThemeItIsDrawnIn() {
-        #expect(MultiplayerTheme.sub.font(in: .console) == Theme.console.type.sub.font)
-        #expect(MultiplayerTheme.sub.font(in: .blackGlass) == Theme.blackGlass.type.sub.font)
-        #expect(MultiplayerTheme.heading.font(in: .console) != MultiplayerTheme.heading.font(in: .blackGlass))
-        #expect(MultiplayerTheme.figure.monospacedDigit().font(in: .console) == Theme.console.type.figure.font.monospacedDigit())
-        #expect(MultiplayerTheme.groupTitle.font(in: .blackGlass) == Theme.blackGlass.wall.groupTitleType.font)
+        #expect(ThemeRole.sub.font(in: .console) == Theme.console.type.sub.font)
+        #expect(ThemeRole.sub.font(in: .blackGlass) == Theme.blackGlass.type.sub.font)
+        #expect(ThemeRole.heading.font(in: .console) != ThemeRole.heading.font(in: .blackGlass))
+        #expect(ThemeRole.figure.monospacedDigit().font(in: .console) == Theme.console.type.figure.font.monospacedDigit())
+        #expect(ThemeRole.groupTitle.font(in: .blackGlass) == Theme.blackGlass.wall.groupTitleType.font)
     }
 
     @Test func theSwitchIsTheThemesOwnFormAndStillSaysItsLabel() async throws {
         for theme in [Theme.console, Theme.blackGlass] {
-            let toggle = Toggle("Remote access", isOn: .constant(true)).toggleStyle(MultiplayerSwitchStyle())
+            let toggle = Toggle("Remote access", isOn: .constant(true)).toggleStyle(ThemeSwitchStyle())
                 .environment(\.theme, theme)
             let nodes = try await MultiplayerAX.nodes(of: toggle)
             #expect(nodes.contains { $0.label == "Remote access" }, "\(theme.name): \(nodes)")

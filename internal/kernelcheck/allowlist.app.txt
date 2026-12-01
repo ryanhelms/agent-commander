@@ -7,26 +7,19 @@
 # the wrong item. The list only shrinks, and is empty when phase 5 ends.
 #
 # The matching rule is in internal/kernelcheck/kernelcheck_test.go and the file
-# owners are in internal/kernelcheck/owners.txt.
+# owners are in internal/kernelcheck/owners.app.txt and owners.service.txt.
 #
 # After moving a feature out of the kernel, delete the entries the test reports
 # as stale, or run:
 #
 #   KERNELCHECK_PRUNE=1 go test ./internal/kernelcheck
 #
-# which rewrites this file without the stale entries and never adds one.
-#
-# SystemPlugins.all is in SystemPluginList.swift, marked root in owners.txt, so
-# an item can move its system plugin's struct out of ShellSystemPlugins.swift
-# into a feature file.
+# which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 151 entries in 13 files
+[5.2] Agents and Projects, app half: 132 entries in 10 files
 Sources/AgentCommander/AgentCommander.swift
-    ConsoleModeStore
-    NativeTerminalLedger
-    NativeTerminalScene
+    ConsoleDisclosureStore
 Sources/AgentCommander/CockpitModel.swift
-    AGUIStreamError
     CommanderLink
     CompactionFixture
     CompactionSummaryStore
@@ -59,8 +52,7 @@ Sources/AgentCommander/CockpitView.swift
     CockpitModel.providerSessionIntents
     CockpitModel.toolLocationIntents
     CommanderLink
-    ConsoleModeStore
-    ConsoleModeToolbarItem
+    ConsoleDisclosureStore
     ConsoleSourceAccess
     ConsoleSourceIntents
     FollowUpContextAccess
@@ -70,7 +62,6 @@ Sources/AgentCommander/CockpitView.swift
     GroupZoomFrame
     GroupZoomLevel
     GroupZoomPlan
-    NativeTerminalLedger
     NewRunDraft
     NewRunProject
     NewRunView
@@ -129,34 +120,25 @@ Sources/AgentCommander/Components.swift
     TranscriptOrigin
     WorkerInputOwner
     WorkerPromptCapabilities
-Sources/AgentCommander/ContributionMirror.swift
-    AGUIEventStreamParser
 Sources/AgentCommander/Molecules.swift
     FollowUpContextAccess
     FollowUpContextChip
     FollowUpContextItem
     FollowUpContextKind
     FollowUpContextMenu
-    PrettyDensity
-    TranscriptEntry.displayed
 Sources/AgentCommander/Organisms.swift
     ActivityStoryContext
     ClaudeProgressDisplay
     ClaudeProgressStatus
     ConsoleAssignment
-    ConsoleModeStore
-    ConsoleModeTitlebarControl
-    ConsoleScrollback
+    ConsoleHost
     ConsoleSourceAccess
+    ConsoleTitlebarMenu
     CoordinatorAssignmentButton
     FollowUpContextAccess
     FollowUpReceiptStatus
     InterruptReceiptStatement
     InterruptReceiptStatus
-    NativeTerminalRegion
-    NativeTerminalScene
-    NativeTerminalTarget
-    NativeTerminalTranscriptOnly
     PrettyACPConsole
     PrettyACPScope
     PrettyComposer
@@ -169,14 +151,6 @@ Sources/AgentCommander/Organisms.swift
     WallFrames
     WallPlan
     WallReveal
-Sources/AgentCommander/PluginPage.swift
-    AGUIEventStreamParser
-    AGUIValue
-    AGUIValue.compactText
-Sources/AgentCommander/PluginPageViews.swift
-    AGUIValue
-    AGUIValue.compactText
-    AGUIValue.prettyText
 Sources/AgentCommander/ShellContributions.swift
     ProjectEntry
 Sources/AgentCommander/ShellLive.swift
@@ -185,37 +159,6 @@ Sources/AgentCommander/ShellLive.swift
     WallLiveWorkActions
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
-
-[5.3] Agents and Projects, service half: 26 entries in 3 files
-internal/service/api.go
-    launchCheck
-    launchCheckKey
-internal/service/store.go
-    ClaudeProgress
-    CodingHandoff
-    Integration
-    NativeSession
-    Project
-    PromptPart
-    QuestionChoice
-    ReattachSpec
-    SessionCapabilities
-    WorkerControl
-    WorkerTelemetry
-    frontendRound
-    liveSourceStore
-    outputReceipt
-    service.durableState
-    service.notifyOperations
-    toolDetailStore
-    worktrees.Checkout
-internal/service/workspace_projection.go
-    ClaudeProgress
-    WorkerTelemetry
-    aguiMessage
-    aguiMessages
-    aguiPatch
-    aguiStateEvent
 
 [5.4] Needs you, app half: 23 entries in 7 files
 Sources/AgentCommander/CockpitModel.swift
@@ -249,11 +192,7 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/SingleInstanceLaunch.swift
     CommanderExternalLink
 
-[5.5] Needs you, service half: 1 entries in 1 files
-internal/service/store.go
-    activeElicitation
-
-[5.6] Network and the tray, app half: 72 entries in 12 files
+[5.6] Network and the tray, app half: 55 entries in 9 files
 Sources/AgentCommander/AgentCommander.swift
     MultiplayerLaunch
     MultiplayerMenuBarLabel
@@ -287,27 +226,14 @@ Sources/AgentCommander/ContributionMirror.swift
     MultiplayerHelperLocator
 Sources/AgentCommander/NetworkPageMolecules.swift
     MultiplayerAnswer
-    MultiplayerAvatar
-    MultiplayerBand
-    MultiplayerLamp
     MultiplayerRowVerb
     MultiplayerSpinner
     MultiplayerStateLabel
-    MultiplayerSummaryLine
     MultiplayerSwatch
-    MultiplayerTheme
     MultiplayerVerbStrip
     NetworkActionResult
     NetworkPages
     NetworkPlace
-Sources/AgentCommander/PluginPageViews.swift
-    MultiplayerBadge
-    MultiplayerBand
-    MultiplayerField
-    MultiplayerLamp
-    MultiplayerMenuField
-    MultiplayerSummaryLine
-    MultiplayerTextArea
 Sources/AgentCommander/ShellLive.swift
     MultiplayerAccessRequest
     MultiplayerAnswer
@@ -326,20 +252,11 @@ Sources/AgentCommander/ShellLive.swift
     NetworkSentTally
     String.multiplayerDisplay
 Sources/AgentCommander/ShellMolecules.swift
-    MultiplayerAvatar
     MultiplayerHostSummary
-    MultiplayerLamp
-Sources/AgentCommander/ShellNeedsYouSidebar.swift
-    MultiplayerLamp
 Sources/AgentCommander/ShellPages.swift
     NetworkPlace
 Sources/AgentCommander/SingleInstanceLaunch.swift
     MultiplayerModel
-Sources/AgentCommander/ThemeAtoms.swift
-    MultiplayerLamp
-    MultiplayerSwitchStyle
-
-[5.7] Network, service half: 0 entries in 0 files
 
 [5.8] People: 11 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
@@ -359,7 +276,7 @@ Sources/AgentCommander/SingleInstanceLaunch.swift
     MultiplayerLinkWindow
     MultiplayerModel.startActivityWatch
 
-[5.9] Teams, app half: 8 entries in 4 files
+[5.9] Teams, app half: 7 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
     LiveTeamsPage
     TeamsPagesLiveState
@@ -367,15 +284,9 @@ Sources/AgentCommander/CommanderWindowRouter.swift
     TeamsBand
     TeamsKey
     TeamsPlace
-Sources/AgentCommander/PluginPageViews.swift
-    MultiplayerOutputWell
 Sources/AgentCommander/ShellLive.swift
     LiveShell.isTeamsPlace
     MultiplayerWorkspace
-
-[5.10] Teams, service half: 1 entries in 1 files
-internal/service/store.go
-    workspaceHandoff
 
 [5.11] Hosts, app half: 3 entries in 3 files
 Sources/AgentCommander/CockpitModel.swift
@@ -385,9 +296,7 @@ Sources/AgentCommander/CockpitView.swift
 Sources/AgentCommander/ShellLive.swift
     CommanderHostsContext
 
-[5.12] Hosts, service half: 0 entries in 0 files
-
-[5.13] Plugins, Settings and Appearance: 38 entries in 8 files
+[5.13] Plugins, Settings and Appearance: 34 entries in 7 files
 Sources/AgentCommander/AgentCommander.swift
     SingleInstanceSettingsPage
 Sources/AgentCommander/CockpitModel.swift
@@ -421,11 +330,6 @@ Sources/AgentCommander/CockpitView.swift
     PluginsPage
 Sources/AgentCommander/ContributionMirror.swift
     Plugin
-Sources/AgentCommander/PluginPageViews.swift
-    PluginSettingField
-    PluginSettingsInput
-    PluginSettingsProblems
-    PluginSettingsSchema
 Sources/AgentCommander/ShellContributions.swift
     PluginTally
 Sources/AgentCommander/ShellLive.swift
@@ -435,26 +339,12 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/SingleInstanceLaunch.swift
     SingleInstancePreference
 
-[5.14] Linear, companions and core tools as contributions: 1 entries in 1 files
-internal/toolregistry/registry.go
-    Companion
-
-[5.15] agentctl subcommands as contributions: 2 entries in 1 files
-cmd/agentctl/main.go
-    prepareHosted
-    provider.NewWithToolRegistry
-
-[5.16] One generated service client and one stream client: 16 entries in 1 files
+[5.16] One generated service client and one stream client: 11 entries in 1 files
 Sources/AgentCommander/ServiceClient.swift
     AGUIMessage
     AGUINode
     AGUIRunNode
     AGUIStamp
-    AGUIValue
-    AGUIValue.arrayValue
-    AGUIValue.compactText
-    AGUIValue.prettyText
-    AGUIValueError
     AGUIWorkerNode
     Dictionary.optionalBool
     Dictionary.optionalInt
@@ -463,7 +353,7 @@ Sources/AgentCommander/ServiceClient.swift
     WorkerInterruptReceipt
     WorkerPromptCapabilities
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 49 entries in 19 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 36 entries in 8 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -492,8 +382,6 @@ Sources/AgentCommander/Components.swift
     ContributedHarnessNames
     ProviderAvailability
     ProviderAvailabilityStatement
-Sources/AgentCommander/ContributionMirror.swift
-    AdapterUpdateFeed
 Sources/AgentCommander/Molecules.swift
     HarnessAccent.headerRule
     HarnessAccentStore
@@ -504,34 +392,12 @@ Sources/AgentCommander/Organisms.swift
     ReservedInputCue
     ShapeStyle.consoleHeaderControlInk
     View.harnessConsoleSurface
-Sources/AgentCommander/PluginPage.swift
-    AdapterUpdateFeed
 Sources/AgentCommander/ShellContributions.swift
     HarnessTally
 Sources/AgentCommander/ShellLive.swift
     HarnessAlert
     HarnessTally
     HarnessesContext
-internal/notices/notices.go
-    catalog.RefreshNotices
-internal/plugins/consent.go
-    HarnessPoint
-internal/plugins/schema2.go
-    CheckHarnessID
-    HarnessPoint
-internal/service/contributions.go
-    writeHarnessJSON
-internal/service/notices.go
-    writeHarnessJSON
-internal/service/plugin_pages.go
-    writeHarnessJSON
-internal/service/plugin_releases.go
-    writeHarnessJSON
-internal/service/plugins.go
-    plugins.HarnessEntries
-    writeHarnessJSON
-internal/service/store.go
-    acpprocessor.Activity
 
 [3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 5 entries in 3 files
 Sources/AgentCommander/CockpitModel.swift

@@ -82,8 +82,9 @@ func (s *service) recordLiveSource(req *http.Request, actor string) (outcome, er
 	if err := update.prepare(worker.NativeSession); err != nil {
 		return outcome{}, err
 	}
-	if s.liveSource.append(worker.ID, update) {
-		s.liveSource.wake(worker.ID)
+	source := &s.agentsState().liveSource
+	if source.append(worker.ID, update) {
+		source.wake(worker.ID)
 	}
 	return read(map[string]string{"id": worker.ID}), nil
 }
@@ -126,14 +127,15 @@ func (s *service) recordLiveSourceBatch(req *http.Request, actor string) (outcom
 	if _, err := dec.Token(); err != io.EOF {
 		return outcome{}, bad("unexpected data after ACP source batch")
 	}
+	source := &s.agentsState().liveSource
 	published := false
 	for i := range count {
-		if s.liveSource.append(worker.ID, updates[i]) {
+		if source.append(worker.ID, updates[i]) {
 			published = true
 		}
 	}
 	if published {
-		s.liveSource.wake(worker.ID)
+		source.wake(worker.ID)
 	}
 	return read(map[string]string{"id": worker.ID}), nil
 }

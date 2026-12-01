@@ -97,7 +97,7 @@ func registerShellPoints(registry *contributions.Registry) error {
 }
 
 func (p *pluginRoutes) listContributions(w http.ResponseWriter, _ *http.Request) error {
-	writeHarnessJSON(w, p.contributions.Snapshot())
+	writeJSON(w, p.contributions.Snapshot())
 	return nil
 }
 

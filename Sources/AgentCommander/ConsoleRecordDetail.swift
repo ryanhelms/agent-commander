@@ -3,7 +3,7 @@ import SwiftUI
 import Synchronization
 
 // CONSOLE RECORD FIELDS
-// Every field behind one transcript entry, opened from that entry in Console and in Pretty mode.
+// Every field behind one transcript entry, opened from that entry in its console.
 //
 //   Feature layer   ConsoleRecordDetail.resolve   the entry's message, tool call, results, worker, feed and run
 //   Values          ConsoleRecordDetail           titled sections of JSON, each with its provenance
@@ -105,7 +105,7 @@ extension ConsoleRecordDetail {
         var sources: [AGUISource] = []
 
         if let chunks = ConversationChunks.turn(entryID: entryID, in: messages) {
-            // A turn joined from live chunks, in Console or Pretty: the turn, then each chunk's
+            // A turn joined from live chunks: the turn, then each chunk's
             // own message.
             title = "Assistant turn"
             sections += turnSections(chunks)
@@ -642,21 +642,18 @@ private struct RecordJSONText: View {
 
 // MARK: - Per-entry host
 
-/// Gives a transcript entry its actions and its fields. Console and Pretty both apply it, so an
-/// entry offers the same copy action and the same fields in either mode. A roomy console opens the
-/// fields beneath the entry; a wall tile and the PiP open them in a popover.
+/// Gives a transcript entry its actions and its fields, the same on every surface. A roomy
+/// console opens the fields beneath the entry; a wall tile and the PiP open them in a popover.
 struct RecordDetailHost: ViewModifier {
     enum Face {
-        /// Terminal transcript: a bracketed action at the entry's trailing edge.
-        case terminal
         /// Pretty conversation: symbol actions. `below` keeps them on a line under the entry.
         case pretty(below: Bool)
     }
 
-    @Environment(ConsoleModeStore.self) private var modes: ConsoleModeStore?
+    @Environment(ConsoleDisclosureStore.self) private var disclosures: ConsoleDisclosureStore?
     @Environment(\.consoleRecordAccess) private var access
     /// The contribution registry and its host, for the actions a plugin offers on its own tool's
-    /// result. Pretty only: the Terminal transcript's menu is unchanged.
+    /// result.
     @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
     @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
     @State private var localOpen = false
@@ -679,13 +676,13 @@ struct RecordDetailHost: ViewModifier {
     private var trailing: Bool { if case .pretty = face { return entry.isFromUser }; return false }
 
     private var isOpen: Bool {
-        if inline, let modes { return modes.isDetailExpanded(console: consoleID, entry: entry.id) }
+        if inline, let disclosures { return disclosures.isDetailExpanded(console: consoleID, entry: entry.id) }
         return localOpen
     }
 
     private func setOpen(_ open: Bool) {
-        if inline, let modes {
-            modes.setDetailExpanded(open, console: consoleID, entry: entry.id)
+        if inline, let disclosures {
+            disclosures.setDetailExpanded(open, console: consoleID, entry: entry.id)
         } else {
             localOpen = open
         }
@@ -704,7 +701,7 @@ struct RecordDetailHost: ViewModifier {
             case .pretty(below: true):
                 content
                 actions.opacity(isOpen || hovered || actionsFocused ? 1 : 0.62)
-            case .pretty(below: false), .terminal:
+            case .pretty(below: false):
                 content.overlay(alignment: trailing ? .topLeading : .topTrailing) {
                     actions
                         .background(Term.background.opacity(0.92))
@@ -731,21 +728,12 @@ struct RecordDetailHost: ViewModifier {
     }
 
     @ViewBuilder private var actions: some View {
-        switch face {
-        case .terminal:
-            Button(isOpen ? "hide fields" : "fields") { setOpen(!isOpen) }
-                .buttonStyle(TermButtonStyle(ink: Term.text, size: 10))
-                .focused($actionsFocused)
-                .help("Every field of this entry: the message, tool arguments and result, worker and run")
-                .accessibilityLabel(isOpen ? "Hide this entry's fields" : "Show all fields of this entry")
-        case .pretty:
-            HStack(spacing: 2) {
-                action("square.on.square", "Copy text") { copy(entry.plainText) }
-                action(isOpen ? "curlybraces.square.fill" : "curlybraces.square",
-                       isOpen ? "Hide fields" : "Show all fields") { setOpen(!isOpen) }
-            }
-            .focused($actionsFocused)
+        HStack(spacing: 2) {
+            action("square.on.square", "Copy text") { copy(entry.plainText) }
+            action(isOpen ? "curlybraces.square.fill" : "curlybraces.square",
+                   isOpen ? "Hide fields" : "Show all fields") { setOpen(!isOpen) }
         }
+        .focused($actionsFocused)
     }
 
     private func action(_ symbol: String, _ label: String, perform: @escaping () -> Void) -> some View {

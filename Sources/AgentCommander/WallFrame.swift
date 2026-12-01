@@ -197,7 +197,7 @@ struct WallSuggestionRow: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            MultiplayerBadge(text: "Suggestion", symbol: "lightbulb.fill", tone: .attention)
+            ThemeBadge(text: "Suggestion", symbol: "lightbulb.fill", tone: .attention)
             Text(suggestion.sentence)
                 .themeType(theme.type.sub)
                 .foregroundStyle(.theme(\.color.secondary))
@@ -409,7 +409,7 @@ struct WallControlDock: View {
                 ForEach(controls) { control in
                     if control.id != controls.first?.id { ThemeRule() }
                     MultiplayerHolderRow(handover: control.handover, resourceName: control.resourceName.multiplayerDisplay,
-                                         serverName: control.serverName, color: MultiplayerTheme.swatch(for: control.server),
+                                         serverName: control.serverName, color: ThemeRole.swatch(for: control.server),
                                          now: now, isBusy: isBusy, onOpen: openShared, onTakeBack: { takeBack(control) })
                 }
                 ForEach(suggestions) { suggestion in

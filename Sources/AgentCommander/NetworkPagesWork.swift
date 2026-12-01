@@ -160,7 +160,7 @@ struct NetworkApplyOutcome: Identifiable, Equatable {
 
     var id: Int { index }
 
-    var lamp: MultiplayerLamp.Kind {
+    var lamp: ThemeLamp.Kind {
         switch state {
         case .running: .waiting
         case .done: .on
@@ -226,21 +226,21 @@ struct NetworkApplyBand: View {
 
     var body: some View {
         if draft != nil || !outcomes.isEmpty {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     MultiplayerBandHeading(title: outcomes.isEmpty ? "Apply to a checkout" : "Applied", count: outcomes.isEmpty ? nil : "\(outcomes.count)")
                     ForEach(outcomes) { outcome in
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                                Text(outcome.name).font(MultiplayerTheme.data).foregroundStyle(MultiplayerTheme.foreground)
+                                Text(outcome.name).font(ThemeRole.data).foregroundStyle(ThemeRole.foreground)
                                     .lineLimit(1).truncationMode(.middle)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 if outcome.state == .running { MultiplayerSpinner() }
                                 MultiplayerStateLabel(lamp: outcome.lamp, text: outcome.word, tone: outcome.tone)
                             }
                             Text(outcome.sentence)
-                                .font(MultiplayerTheme.sub)
-                                .foregroundStyle(outcome.tone == .failure ? AnyShapeStyle(MultiplayerTheme.failure) : AnyShapeStyle(.inkSecondary))
+                                .font(ThemeRole.sub)
+                                .foregroundStyle(outcome.tone == .failure ? AnyShapeStyle(ThemeRole.failure) : AnyShapeStyle(.inkSecondary))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
@@ -249,21 +249,21 @@ struct NetworkApplyBand: View {
                         .multiplayerArriving()
                     }
                     if let draft {
-                        MultiplayerWell(edge: MultiplayerTheme.attention.opacity(0.6)) {
+                        ThemeWell(edge: ThemeRole.attention.opacity(0.6)) {
                             VStack(alignment: .leading, spacing: Space.s) {
                                 Text(draft.question)
-                                    .font(MultiplayerTheme.name)
-                                    .foregroundStyle(MultiplayerTheme.foreground)
+                                    .font(ThemeRole.name)
+                                    .foregroundStyle(ThemeRole.foreground)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityAddTraits(.isHeader)
                                 Text(draft.shownPath)
-                                    .font(MultiplayerTheme.mono)
-                                    .foregroundStyle(MultiplayerTheme.focus)
+                                    .font(ThemeRole.mono)
+                                    .foregroundStyle(ThemeRole.focus)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .textSelection(.enabled)
                                     .accessibilityLabel("Checkout folder: \(draft.shownPath)")
                                 Text(draft.consequence)
-                                    .font(MultiplayerTheme.sub)
+                                    .font(ThemeRole.sub)
                                     .foregroundStyle(.inkSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                                 HStack(spacing: Space.s) {
@@ -373,7 +373,7 @@ struct NetworkAuditTable: View {
             ShellTableRow(spoken: spoken(entry)) {
                 ShellCellFigure(text: MultiplayerActivityRow.time(entry.started ?? entry.ended, now: now)).shellCell(Self.when)
                 HStack(spacing: Space.xs + 2) {
-                    MultiplayerAvatar(image: nil, name: entry.peer.isEmpty ? "?" : entry.peer, size: 18)
+                    ThemeAvatar(image: nil, name: entry.peer.isEmpty ? "?" : entry.peer, size: 18)
                     ShellCellFigure(text: entry.peer.isEmpty ? "someone" : entry.peer.multiplayerDisplay)
                 }
                 .shellCell(Self.who)
@@ -637,7 +637,7 @@ struct NetworkFanoutPage: View {
         }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                MultiplayerSwatch(color: MultiplayerTheme.swatch(for: server))
+                MultiplayerSwatch(color: ThemeRole.swatch(for: server))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(fanout.title.isEmpty ? "Untitled fan-out" : fanout.title.multiplayerDisplay)
                         .themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))

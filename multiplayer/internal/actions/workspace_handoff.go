@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -44,6 +45,7 @@ type workspaceHandoffObservation struct {
 	Failure    string     `json:"failure,omitempty"`
 	Head       string     `json:"head,omitempty"`
 	Code       string     `json:"code,omitempty"`
+	Reply      string     `json:"reply,omitempty"`
 }
 
 func workspaceStore(cfg Config) string {
@@ -96,7 +98,7 @@ func workspaceHandoff(cfg Config, r Resource, req Request) (json.RawMessage, err
 		}
 		record, _, err := loadWorkspaceHandoff(cfg, in.Run)
 		if err != nil || record.Peer != req.Peer || record.Resource != r.ID ||
-			record.Workspace != r.Workspace || record.Anchor != r.Target {
+			record.Workspace != r.Workspace || !r.hasWorkspaceAnchor(record.Anchor) {
 			return nil, ErrDenied
 		}
 		return answer(struct {
@@ -201,9 +203,14 @@ type WorkspaceApproval struct {
 	DeliveredAt, ExpiresAt    time.Time
 }
 
+func (r Resource) hasWorkspaceAnchor(anchor string) bool {
+	return r.Target == anchor ||
+		(anchor != "" && slices.Contains(strings.Split(r.WorkspaceAnchors, ","), anchor))
+}
+
 func workspaceHandoffResource(cfg Config, r workspaceHandoffRecord) Resource {
 	for _, resource := range cfg.Resources {
-		if resource.ID == r.Resource && resource.Workspace == r.Workspace && resource.Target == r.Anchor {
+		if resource.ID == r.Resource && resource.Workspace == r.Workspace && resource.hasWorkspaceAnchor(r.Anchor) {
 			return resource
 		}
 	}

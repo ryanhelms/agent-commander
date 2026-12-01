@@ -11,12 +11,27 @@ import (
 	"strings"
 	"time"
 
+	"agentcommander/internal/service"
+	"agentcommander/internal/worktrees"
+
 	model "agent-acp.local/sdks/go/model"
 	"agent-acp.local/sdks/go/runtime"
 )
 
 type managedCodex struct {
 	Profile, Executable string
+}
+
+const codexCodingVersion = "codex-cli 0.171.0"
+
+func (m managedCodex) checkCodingVersion(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, m.Executable, "--version").Output()
+	if err != nil || strings.TrimSpace(string(output)) != codexCodingVersion {
+		return fmt.Errorf("managed Codex coding requires %s", codexCodingVersion)
+	}
+	return nil
 }
 
 // Check the native sign-in without opening a thread or reading credentials.
@@ -57,7 +72,7 @@ func configuredManagedCodex() (managedCodex, error) {
 	if err != nil {
 		return managedCodex{}, err
 	}
-	binary, err := executablePath("codex", "AGENT_COMMANDER_CODEX")
+	binary, err := localAdapter("codex", "AGENT_COMMANDER_CODEX")
 	if err != nil {
 		return managedCodex{}, err
 	}
@@ -98,7 +113,27 @@ func (m managedCodex) config(j job) (runtime.Config, error) {
 	if err != nil {
 		return runtime.Config{}, err
 	}
+	var coding *codexCodingBinding
+	var resumeThread string
+	if j.Worker.CodingSource != nil {
+		coding, err = verifyCodexCodingWorktree(j.Worker, checkout)
+		if err != nil {
+			return runtime.Config{}, err
+		}
+		if j.ProviderBinding != "" {
+			fingerprint, err := providerBindingFingerprintWithCoding(j, coding)
+			if err != nil || fingerprint != j.ProviderBinding {
+				return runtime.Config{}, errors.New("the managed Codex coding provider binding changed")
+			}
+		}
+		if j.Worker.Reattach != nil {
+			resumeThread = j.Worker.Reattach.Ref.SessionID
+		}
+	}
 	servers, instructions, allowed := agentPolicy(j)
+	if coding != nil {
+		instructions += " Run the requested local tests in the assigned worktree. Keep test output and scratch files inside that worktree, and report outcomes through commander_result."
+	}
 	var toolNames []string
 	for _, tool := range strings.Split(allowed, ",") {
 		if name, ok := strings.CutPrefix(tool, "mcp__commander__"); ok {
@@ -107,7 +142,8 @@ func (m managedCodex) config(j job) (runtime.Config, error) {
 	}
 	bridge := codexBridgeConfig{
 		Executable: m.Executable, Profile: m.Profile,
-		Policy: codexPolicy{Checkout: checkout, Server: servers["commander"], Tools: toolNames, Instructions: instructions},
+		Policy: codexPolicy{Checkout: checkout, Server: servers["commander"], Tools: toolNames, Instructions: instructions,
+			Coding: coding, ResumeThread: resumeThread},
 	}
 	if err := bridge.validate(); err != nil {
 		return runtime.Config{}, err
@@ -122,4 +158,123 @@ func (m managedCodex) config(j job) (runtime.Config, error) {
 		},
 	}
 	return config, nil
+}
+
+type codexCodingBinding struct {
+	Checkout, GitFile, GitDir, CommonDir providerFileIdentity
+	Base, Branch                         string
+}
+
+func (b codexCodingBinding) matchesCheckout(ctx context.Context, checkout string) bool {
+	current, err := readCodexCodingBinding(checkout)
+	current.Base, current.Branch = b.Base, b.Branch
+	if err != nil || current != b {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	head, err := worktrees.Source(ctx, checkout)
+	assignment := worktrees.Checkout{Path: checkout, Branch: b.Branch, Base: b.Base}
+	return err == nil && worktrees.VerifyRevision(ctx, assignment, head.Base) == nil
+}
+
+func verifyCodexCodingWorktree(w service.LaunchSpec, checkout string) (*codexCodingBinding, error) {
+	refused := errors.New("managed Codex coding requires the worker's assigned local linked worktree")
+	if w.Role != "worker" || w.Host != "localhost" || !filepath.IsAbs(w.Worktree) || !validID.MatchString(w.ID) {
+		return nil, refused
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(w.Worktree))
+	if err != nil || filepath.Join(parent, filepath.Base(w.Worktree)) != checkout {
+		return nil, refused
+	}
+	binding, err := readCodexCodingBinding(checkout)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", refused, err)
+	}
+	assignment := worktrees.Checkout{Path: checkout, Branch: "commander/" + w.ID, Base: w.CodingSource.Base}
+	binding.Base, binding.Branch = assignment.Base, assignment.Branch
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	revision := assignment.Base
+	recordedAssignment := w.CodingSource.Path == w.Worktree
+	if w.Reattach != nil && (!recordedAssignment || w.Reattach.Ref.SessionID == "") {
+		return nil, refused
+	}
+	if recordedAssignment {
+		if w.CodingSource.Branch != assignment.Branch {
+			return nil, refused
+		}
+		current, err := worktrees.Source(ctx, checkout)
+		if err != nil {
+			return nil, refused
+		}
+		revision = current.Base
+	} else {
+		sourceRoot, err := filepath.EvalSymlinks(w.CodingSource.Path)
+		if err != nil || sourceRoot == checkout {
+			return nil, refused
+		}
+		if sourceGitDir, err := filepath.EvalSymlinks(filepath.Join(sourceRoot, ".git")); err != nil || sourceGitDir != binding.CommonDir.Path {
+			source, err := readCodexCodingBinding(sourceRoot)
+			if err != nil || source.CommonDir != binding.CommonDir {
+				return nil, refused
+			}
+		}
+	}
+	if err := worktrees.VerifyRevision(ctx, assignment, revision); err != nil {
+		return nil, fmt.Errorf("%w: %v", refused, err)
+	}
+	return &binding, nil
+}
+
+func readCodexCodingBinding(checkout string) (codexCodingBinding, error) {
+	root, err := providerIdentity(checkout)
+	if err != nil || root.Path != checkout {
+		return codexCodingBinding{}, errors.New("invalid canonical linked Git checkout")
+	}
+	gitFile := filepath.Join(checkout, ".git")
+	gitDir, err := resolveCodexGitLink(gitFile, "gitdir: ")
+	if err != nil {
+		return codexCodingBinding{}, err
+	}
+	backlink, err := resolveCodexGitLink(filepath.Join(gitDir, "gitdir"), "")
+	if err != nil || backlink != gitFile {
+		return codexCodingBinding{}, errors.New("linked Git metadata points to a different worktree")
+	}
+	commonDir, err := resolveCodexGitLink(filepath.Join(gitDir, "commondir"), "")
+	if err != nil || filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
+		return codexCodingBinding{}, errors.New("linked Git metadata is outside the common worktree directory")
+	}
+	file, err := providerIdentity(gitFile)
+	if err != nil {
+		return codexCodingBinding{}, err
+	}
+	metadata, err := providerIdentity(gitDir)
+	if err != nil {
+		return codexCodingBinding{}, err
+	}
+	common, err := providerIdentity(commonDir)
+	if err != nil {
+		return codexCodingBinding{}, err
+	}
+	return codexCodingBinding{Checkout: root, GitFile: file, GitDir: metadata, CommonDir: common}, nil
+}
+
+func resolveCodexGitLink(file, prefix string) (string, error) {
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return "", errors.New("invalid linked Git metadata file")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", err
+	}
+	path, ok := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), prefix)
+	if !ok || path == "" || strings.ContainsAny(path, "\x00\r\n") {
+		return "", errors.New("invalid linked Git metadata path")
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(file), path)
+	}
+	return filepath.EvalSymlinks(path)
 }

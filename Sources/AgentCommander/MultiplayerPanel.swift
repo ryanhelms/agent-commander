@@ -50,7 +50,7 @@ struct MultiplayerAccountCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(MultiplayerTheme.foreground)
+                        .foregroundStyle(ThemeRole.foreground)
                         .accessibilityAddTraits(.isHeader)
                     Text(message)
                         .font(.system(size: 12))
@@ -70,14 +70,14 @@ struct MultiplayerAccountCard: View {
         case .checking:
             HStack(spacing: Space.s) {
                 MultiplayerSpinner()
-                Text("Asking the network helper…").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                Text("Asking the network helper…").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
             }
             .accessibilityElement(children: .combine)
         case .keychainPending:
             // Nothing to press here: macOS asks, and the device agent continues on its own.
             HStack(spacing: Space.s) {
                 MultiplayerSpinner()
-                Text("Waiting for macOS…").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                Text("Waiting for macOS…").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
             }
             .accessibilityElement(children: .combine)
         case .offline:
@@ -95,9 +95,9 @@ struct MultiplayerAccountCard: View {
                     .disabled(isBusy)
             }
         case .needsHandle:
-            MultiplayerField(label: "Handle", hint: "Friends add you by typing this exactly.", problem: handleProblem) {
+            ThemeLabeledField(label: "Handle", hint: "Friends add you by typing this exactly.", problem: handleProblem) {
                 HStack(spacing: Space.s) {
-                    MultiplayerTextField(label: "Handle", placeholder: "Your handle", text: $handleDraft,
+                    ThemeTextField(label: "Handle", placeholder: "Your handle", text: $handleDraft,
                                          monospaced: true, isFocused: handleFocused)
                         .focused($handleFocused)
                         .onSubmit { if canClaim { onClaim() } }
@@ -255,7 +255,7 @@ struct MultiplayerHomeLists: View {
                             // The caption names the switch: "Auto-start on" or "Auto-start off".
                             Toggle("Auto-start for \(resource.name.multiplayerDisplay)",
                                    isOn: Binding(get: { resource.autoStart }, set: { onSetAutoStart(resource, $0) }))
-                                .toggleStyle(MultiplayerSwitchStyle())
+                                .toggleStyle(ThemeSwitchStyle())
                                 .disabled(isBusy)
                                 .help(resource.autoStart
                                       ? "Auto-start is on: Commander starts this workspace’s coordinator for a waiting hand-off."
@@ -265,14 +265,14 @@ struct MultiplayerHomeLists: View {
                             SymbolButton(symbol: "key", label: "Set GitHub token for \(resource.name.multiplayerDisplay)") {
                                 onSetCredential(resource.id)
                             }
-                            .foregroundStyle(isBusy ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.foreground))
+                            .foregroundStyle(isBusy ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(ThemeRole.foreground))
                             .disabled(isBusy)
                         }
                         if let onAudit {
                             SymbolButton(symbol: "list.bullet.rectangle", label: "Audit for \(resource.name.multiplayerDisplay)") {
                                 onAudit(resource.id)
                             }
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .foregroundStyle(ThemeRole.foreground)
                             .help("Every use of \(resource.name.multiplayerDisplay)")
                         }
                         Button("Share") { onShare(nil, resource.id) }
@@ -362,7 +362,7 @@ struct MultiplayerPanelShell<Header: View, Content: View, Footer: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(MultiplayerTheme.hair).frame(height: 1)
+            Rectangle().fill(ThemeRole.hair).frame(height: 1)
             ScrollView(.vertical) {
                 content
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -377,7 +377,7 @@ struct MultiplayerPanelShell<Header: View, Content: View, Footer: View>: View {
             footer
         }
         .frame(width: MultiplayerLayout.width)
-        .background(MultiplayerTheme.panelFill)
+        .background(ThemeRole.panelFill)
     }
 }
 
@@ -410,12 +410,12 @@ struct MultiplayerEditorTemplate<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
           VStack(alignment: .leading, spacing: Space.m) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .foregroundStyle(ThemeRole.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 if let intro {
@@ -479,9 +479,9 @@ struct MultiplayerAddFriendEditor: View {
     var body: some View {
         MultiplayerEditorTemplate(title: "Add a friend",
                                   intro: "Look up one person by their exact handle. Nothing is sent until you choose Send request.") {
-            MultiplayerField(label: "Handle", hint: "Commander looks up the handle exactly as typed.") {
+            ThemeLabeledField(label: "Handle", hint: "Commander looks up the handle exactly as typed.") {
                 HStack(spacing: Space.s) {
-                    MultiplayerTextField(label: "Friend’s handle", placeholder: "Exact handle", text: $handle,
+                    ThemeTextField(label: "Friend’s handle", placeholder: "Exact handle", text: $handle,
                                          monospaced: true, isFocused: fieldFocused)
                         .focused($fieldFocused)
                         .onSubmit { if canLookUp { onLookUp() } }
@@ -508,7 +508,7 @@ struct MultiplayerAddFriendEditor: View {
         case .searching(let handle):
             HStack(spacing: Space.s) {
                 MultiplayerSpinner()
-                Text("Looking up \(handle.multiplayerDisplay)…").font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                Text("Looking up \(handle.multiplayerDisplay)…").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
             }
             .accessibilityElement(children: .combine)
         case .found(let handle):
@@ -567,14 +567,14 @@ struct MultiplayerAddResourceEditor: View {
             MultiplayerSegments(label: "Resource kind", options: MultiplayerResourceKind.allCases, title: \.title,
                                 selection: $draft.kind)
 
-            MultiplayerField(label: "Name", hint: "Friends see this name.", problem: nameProblem) {
-                MultiplayerTextField(label: "Name", placeholder: "Name", text: $draft.name, isFocused: focus == .name)
+            ThemeLabeledField(label: "Name", hint: "Friends see this name.", problem: nameProblem) {
+                ThemeTextField(label: "Name", placeholder: "Name", text: $draft.name, isFocused: focus == .name)
                     .focused($focus, equals: .name)
                     .onSubmit { focus = .target }
             }
 
             if draft.kind == .agent, !workspaces.isEmpty {
-                MultiplayerField(label: "Takes hand-offs for",
+                ThemeLabeledField(label: "Takes hand-offs for",
                                  hint: draft.isWorkspaceInbox
                                      ? "A friend’s hand-off waits in this workspace’s inbox until its coordinator takes it."
                                      : "Choose a workspace to queue its hand-offs here. One worker runs each hand-off as it arrives.") {
@@ -589,8 +589,8 @@ struct MultiplayerAddResourceEditor: View {
                 }
             }
 
-            MultiplayerField(label: draft.targetLabel, hint: draft.targetHint, problem: targetProblem) {
-                MultiplayerTextField(label: draft.targetLabel, placeholder: draft.targetPlaceholder,
+            ThemeLabeledField(label: draft.targetLabel, hint: draft.targetHint, problem: targetProblem) {
+                ThemeTextField(label: draft.targetLabel, placeholder: draft.targetPlaceholder,
                                      text: $draft.target, monospaced: true, isFocused: focus == .target)
                     .focused($focus, equals: .target)
                     .onSubmit { if canAdd { onAdd() } }
@@ -602,13 +602,13 @@ struct MultiplayerAddResourceEditor: View {
             }
 
             if draft.isWorkspaceInbox {
-                MultiplayerField(label: "When no coordinator is running",
+                ThemeLabeledField(label: "When no coordinator is running",
                                  hint: draft.autoStart
                                      ? "Commander starts this workspace’s coordinator for a waiting hand-off."
                                      : "A hand-off waits until you start the coordinator. You can change this later.") {
                     MultiplayerSettingRow(label: "Auto-start") {
                         HStack(spacing: Space.s) {
-                            Toggle("Auto-start", isOn: $draft.autoStart).toggleStyle(MultiplayerSwitchStyle())
+                            Toggle("Auto-start", isOn: $draft.autoStart).toggleStyle(ThemeSwitchStyle())
                             MultiplayerStateLabel(lamp: draft.autoStart ? .on : .off, text: draft.autoStart ? "On" : "Off",
                                                   tone: draft.autoStart ? .working : .neutral)
                                 .accessibilityHidden(true)
@@ -651,7 +651,7 @@ struct MultiplayerGrantEditor: View {
                 MultiplayerBanner(kind: .attention, message: note)
             }
 
-            MultiplayerField(label: "Friend") {
+            ThemeLabeledField(label: "Friend") {
                 Picker("Friend", selection: $draft.handle) {
                     Text("Choose a friend").tag("")
                     ForEach(friends) { friend in
@@ -663,7 +663,7 @@ struct MultiplayerGrantEditor: View {
                 .accessibilityLabel("Friend")
             }
 
-            MultiplayerField(label: "Resource") {
+            ThemeLabeledField(label: "Resource") {
                 Picker("Resource", selection: $draft.resourceID) {
                     Text("Choose a resource").tag("")
                     ForEach(resources) { resource in
@@ -677,7 +677,7 @@ struct MultiplayerGrantEditor: View {
                 .onChange(of: draft.resourceID) { onResourceChange() }
             }
 
-            MultiplayerField(label: "Action",
+            ThemeLabeledField(label: "Action",
                              hint: selectedResource == nil ? "Choose a resource to see the actions it allows." : "Actions come from the network service.") {
                 Picker("Action", selection: $draft.capability) {
                     Text("Choose an action").tag("")
@@ -722,13 +722,13 @@ struct MultiplayerGrantLimitsField: View {
     @FocusState private var usesFocused: Bool
 
     var body: some View {
-        MultiplayerField(label: "Limits",
+        ThemeLabeledField(label: "Limits",
                          hint: "Access ends at whichever limit is reached first.",
                          problem: usesProblem ?? expiryProblem) {
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: Space.s) {
                     HStack(spacing: 2) {
-                        MultiplayerTextField(label: "Maximum uses", placeholder: "\(MultiplayerGrantLimits.defaultUses)",
+                        ThemeTextField(label: "Maximum uses", placeholder: "\(MultiplayerGrantLimits.defaultUses)",
                                              text: $draft.maxUsesText, monospaced: true, isFocused: usesFocused)
                             .focused($usesFocused)
                             .frame(width: 84)
@@ -739,7 +739,7 @@ struct MultiplayerGrantLimitsField: View {
                             .accessibilityLabel("Maximum uses")
                     }
                     Text("uses")
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                         .accessibilityHidden(true)
                     Spacer(minLength: Space.s)
@@ -757,7 +757,7 @@ struct MultiplayerGrantLimitsField: View {
                 if draft.expiry == .custom {
                     HStack(spacing: Space.s) {
                         Text("Expires at")
-                            .font(MultiplayerTheme.sub)
+                            .font(ThemeRole.sub)
                             .foregroundStyle(.inkSecondary)
                             .accessibilityHidden(true)
                         DatePicker("Expiry date and time", selection: $draft.customExpiry, in: customExpiryRange,
@@ -803,17 +803,17 @@ struct MultiplayerGrantConfirmation: View {
                 MultiplayerBanner(kind: .attention, message: note)
             }
             VStack(alignment: .leading, spacing: Space.s) {
-                MultiplayerSummaryLine(label: "Friend", value: handle, monospaced: true)
-                MultiplayerSummaryLine(label: "Resource",
+                ThemeSummaryLine(label: "Friend", value: handle, monospaced: true)
+                ThemeSummaryLine(label: "Resource",
                                        value: "\(resourceName) — \(MultiplayerResourceKind.title(for: kind))")
-                MultiplayerSummaryLine(label: "Action", value: MultiplayerCapability.title(capability))
-                MultiplayerSummaryLine(label: "Uses", value: "Up to \(limits.usesTitle)")
-                MultiplayerSummaryLine(label: "Expires", value: expires)
+                ThemeSummaryLine(label: "Action", value: MultiplayerCapability.title(capability))
+                ThemeSummaryLine(label: "Uses", value: "Up to \(limits.usesTitle)")
+                ThemeSummaryLine(label: "Expires", value: expires)
                     .help("Sent as \(limits.expiresAtText)")
             }
             MultiplayerCapabilityNote(capability: capability, resourceName: resourceName)
             Text("Access ends after \(limits.usesTitle) or at \(expires), whichever comes first. You can revoke it here at any time.")
-                .font(MultiplayerTheme.sub)
+                .font(ThemeRole.sub)
                 .foregroundStyle(.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             MultiplayerEditorActions {
@@ -839,9 +839,9 @@ struct MultiplayerRevokeConfirmation: View {
     var body: some View {
         MultiplayerEditorTemplate(title: "Revoke \(grant.handle.multiplayerDisplay)’s access?") {
             VStack(alignment: .leading, spacing: Space.s) {
-                MultiplayerSummaryLine(label: "Friend", value: grant.handle, monospaced: true)
-                MultiplayerSummaryLine(label: "Resource", value: resourceName)
-                MultiplayerSummaryLine(label: "Action", value: MultiplayerCapability.title(grant.capability))
+                ThemeSummaryLine(label: "Friend", value: grant.handle, monospaced: true)
+                ThemeSummaryLine(label: "Resource", value: resourceName)
+                ThemeSummaryLine(label: "Action", value: MultiplayerCapability.title(grant.capability))
             }
             Text("Once the network confirms, \(grant.handle.multiplayerDisplay) can no longer \(MultiplayerCapability.title(grant.capability).lowercased()) on \(resourceName.multiplayerDisplay).")
                 .font(.system(size: 12))
@@ -873,15 +873,15 @@ struct MultiplayerCredentialEditor: View {
     var body: some View {
         MultiplayerEditorTemplate(title: "GitHub token for \(resourceName.multiplayerDisplay)",
                                   intro: "Used only for shared issue actions and pushes to this repository.") {
-            MultiplayerSummaryLine(label: "Repository", value: resourceName)
-            MultiplayerField(label: "Token",
+            ThemeSummaryLine(label: "Repository", value: resourceName)
+            ThemeLabeledField(label: "Token",
                              hint: "Use a GitHub token restricted to this repository. The network helper stores it in your macOS Keychain; Commander doesn’t keep it.",
                              problem: problem) {
                 SecureField("Paste token", text: $entry.value)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(MultiplayerTheme.foreground)
-                    .multiplayerFieldBox(focused: focused)
+                    .foregroundStyle(ThemeRole.foreground)
+                    .themeFieldBox(focused: focused)
                     .focused($focused)
                     .privacySensitive()
                     .onSubmit { if canSave { onSave() } }
@@ -1018,7 +1018,7 @@ struct MultiplayerSessionContent: View {
                 }
             }
         } else {
-            MultiplayerBand {
+            ThemeBand{
                 MultiplayerAccountCard(presence: model.presence, hasStatus: model.status != nil,
                                        isBusy: model.isBusy, canRetry: model.setupFailure == nil,
                                        handleDraft: $model.handleDraft, handleProblem: model.handleDraftProblem,
@@ -1047,7 +1047,7 @@ struct MultiplayerPanelStage: View {
                         .overlay { shape.strokeBorder(.inkEdge) }
                         .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
                     Text("The menu bar network panel, shown in this window for review. It uses the same live helper.")
-                        .font(MultiplayerTheme.sub)
+                        .font(ThemeRole.sub)
                         .foregroundStyle(.inkSecondary)
                 }
                 .padding(Space.xxl)

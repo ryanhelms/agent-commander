@@ -1,175 +1,183 @@
 package service
 
 import (
-	"context"
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"agentcommander/internal/acpprocessor"
 	"agentcommander/internal/events"
 	"agentcommander/internal/pluginstate"
-	"agentcommander/internal/worktrees"
+	"agentcommander/internal/toolregistry"
 )
-
-type LaunchSpec struct {
-	ID, RunID, ParentID, Name, Task, Role, Path, Token, Client string
-	Host, Worktree                                             string
-	CodingSource                                               *worktrees.Checkout
-	Reattach                                                   *ReattachSpec `json:",omitempty"`
-	WorkspaceCoordinator                                       bool          `json:",omitempty"`
-}
-
-type Launcher interface {
-	Launch(context.Context, LaunchSpec) error
-	Stop(context.Context, string) error
-}
-
-type hostPlacement interface {
-	WorkerCheckout(host, localCheckout, client string) (string, error)
-}
-
-// ConsoleEvent preserves a provider event for structured conversation views.
-type ConsoleEvent struct {
-	ACP      *acpprocessor.Activity `json:"acp,omitempty"`
-	Sequence int                    `json:"sequence"`
-	Kind     string                 `json:"kind"`
-	ToolID   string                 `json:"tool_id,omitempty"`
-	// Only the validated request or operation ID from a Commander call's ACP raw input.
-	CommanderInput string `json:"commander_input,omitempty"`
-	Name           string `json:"name,omitempty"`
-	Phase          string `json:"phase,omitempty"`
-	Text           string `json:"text,omitempty"`
-	// TextID addresses one provider text block across console events. TextOp
-	// appends to or replaces that block's displayed text.
-	TextID string `json:"text_id,omitempty"`
-	TextOp string `json:"text_op,omitempty"`
-}
-
-type Worker struct {
-	ID                   string               `json:"id"`
-	Name                 string               `json:"name"`
-	Role                 string               `json:"role"`
-	ParentID             string               `json:"parent_id"`
-	RunID                string               `json:"run_id"`
-	State                string               `json:"state"`
-	Host                 string               `json:"host"`
-	Worktree             string               `json:"worktree"`
-	Branch               string               `json:"branch,omitempty"`
-	Client               string               `json:"client,omitempty"`
-	CreatedAt            string               `json:"created_at,omitempty"`
-	Task                 string               `json:"task"`
-	Output               string               `json:"output"`
-	Error                string               `json:"error,omitempty"`
-	Result               string               `json:"result,omitempty"`
-	Console              []ConsoleEvent       `json:"console,omitempty"`
-	Control              *WorkerControl       `json:"control,omitempty"`
-	NativeSession        *NativeSession       `json:"native_session,omitempty"`
-	ProviderBinding      string               `json:"provider_binding,omitempty"`
-	PeerCapabilities     *SessionCapabilities `json:"peer_session_capabilities,omitempty"`
-	Connection           string               `json:"connection,omitempty"`
-	Coding               *worktrees.Checkout  `json:"coding,omitempty"`
-	Handoff              *CodingHandoff       `json:"handoff,omitempty"`
-	FrontendTools        bool                 `json:"frontend_tools,omitempty"`
-	Telemetry            *WorkerTelemetry     `json:"telemetry,omitempty"`
-	ClaudeProgress       *ClaudeProgress      `json:"claude_progress,omitempty"`
-	ProviderAvailability string               `json:"provider_availability,omitempty"`
-}
-
-type Question struct {
-	ID       string           `json:"id"`
-	WorkerID string           `json:"worker_id"`
-	Question string           `json:"question"`
-	Status   string           `json:"status"`
-	Answer   string           `json:"answer"`
-	Delivery string           `json:"delivery,omitempty"`
-	Choices  []QuestionChoice `json:"choices,omitempty"`
-	// The normalized console tool ID supplied by this provider permission.
-	ProviderToolCallID string `json:"provider_tool_call_id,omitempty"`
-	// Kind is absent for a question or a provider permission, and
-	// tool_approval for a write tool call waiting for the local owner.
-	Kind string `json:"kind,omitempty"`
-	// ToolCall is the exact call a tool_approval request approves.
-	ToolCall *ToolCallApproval `json:"tool_call,omitempty"`
-}
-
-type Run struct {
-	ID                          string         `json:"id"`
-	Project                     string         `json:"project"`
-	ProjectID                   string         `json:"project_id,omitempty"`
-	Path                        string         `json:"path"`
-	Task                        string         `json:"task"`
-	Title                       string         `json:"title,omitempty"`
-	Branch                      string         `json:"branch,omitempty"`
-	CreatedAt                   string         `json:"created_at,omitempty"`
-	Client                      string         `json:"client"`
-	CoordinatorID               string         `json:"coordinator_id"`
-	Workers                     []*Worker      `json:"workers"`
-	Requests                    []*Question    `json:"requests"`
-	Status                      string         `json:"status"`
-	WorkerLimit                 int            `json:"worker_limit"`
-	TestCommand                 []string       `json:"test_command,omitempty"`
-	Integrations                []*Integration `json:"integrations,omitempty"`
-	WorkspaceHandoffDestination string         `json:"workspace_handoff_destination,omitempty"`
-	InitialWorkspaceHandoffID   string         `json:"initial_workspace_handoff_id,omitempty"`
-}
 
 type retryReceipt struct {
 	Intent string `json:"intent"`
 	Target string `json:"target"`
 }
 
-type providerPermission struct {
-	Turn    string `json:"turn"`
-	Request string `json:"request"`
+type credentialState struct {
+	Tokens   map[string]string // SHA-256(token) to worker ID
+	Receipts map[string]retryReceipt
 }
 
-type database struct {
-	Projects          []*Project                    `json:"projects,omitempty"`
-	Permissions       map[string]providerPermission `json:"provider_permissions,omitempty"`
-	OutputBatches     map[string]outputReceipt      `json:"output_batches,omitempty"` // legacy workers persist their output
-	Runs              []*Run                        `json:"runs"`
-	Tokens            map[string]string             `json:"tokens"` // SHA-256(token) to worker ID
-	Receipts          map[string]retryReceipt       `json:"receipts"`
-	PromptParts       map[string][]PromptPart       `json:"prompt_parts,omitempty"`
-	WorkspaceHandoffs map[string]*workspaceHandoff  `json:"workspace_handoffs,omitempty"`
+func (s *service) registerCredentials() {
+	s.credentials.Tokens = make(map[string]string)
+	s.credentials.Receipts = make(map[string]retryReceipt)
+	bindStateField(&s.state, "tokens", &s.credentials.Tokens, nil, nil)
+	bindStateField(&s.state, "receipts", &s.credentials.Receipts, nil, nil)
+}
+
+// builtInState assembles state.json from the flat fields registered by each
+// owner. All fields share one atomic write and one endpoint rollback.
+type builtInState struct {
+	owners map[any]any
+	fields map[string]stateField
+}
+
+type stateField struct {
+	capture func(bool) (any, bool)
+	reset   func()
+	decode  func(*json.Decoder) error
+}
+
+func registerStateOwner[T any](state *builtInState, value *T) {
+	if state.owners == nil {
+		state.owners = make(map[any]any)
+	}
+	state.owners[(*T)(nil)] = value
+}
+
+func stateOwner[T any](state *builtInState) *T {
+	return state.owners[(*T)(nil)].(*T)
+}
+
+// disk can filter live data for persistence. Snapshots always take the
+// unfiltered value. include implements the original omitempty fields.
+func bindStateField[T any](state *builtInState, key string, value *T, disk func() T, include func(T) bool) {
+	if state.fields == nil {
+		state.fields = make(map[string]stateField)
+	}
+	if _, exists := state.fields[key]; exists {
+		panic("duplicate Commander state field: " + key)
+	}
+	state.fields[key] = stateField{
+		capture: func(durable bool) (any, bool) {
+			field := *value
+			if durable && disk != nil {
+				field = disk()
+			}
+			return field, include == nil || include(field)
+		},
+		reset: func() {
+			var zero T
+			*value = zero
+		},
+		decode: func(decoder *json.Decoder) error {
+			return decoder.Decode(value)
+		},
+	}
+}
+
+func hasStateEntries[K comparable, V any](value map[K]V) bool { return len(value) != 0 }
+
+func (state *builtInState) document(durable bool) map[string]any {
+	doc := make(map[string]any, len(state.fields))
+	for key, field := range state.fields {
+		if value, include := field.capture(durable); include {
+			doc[key] = value
+		}
+	}
+	return doc
+}
+
+func (state *builtInState) fieldForKey(key string) (stateField, bool) {
+	if field, ok := state.fields[key]; ok {
+		return field, true
+	}
+	for name, field := range state.fields {
+		if strings.EqualFold(name, key) {
+			return field, true
+		}
+	}
+	return stateField{}, false
+}
+
+func (state *builtInState) restore(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	open, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if open != nil && open != json.Delim('{') {
+		return fmt.Errorf("expected a Commander state object")
+	}
+	// Start from zero so absent fields disappear on rollback. Decode repeated
+	// keys into the same value in input order, as the old tagged struct did.
+	for _, field := range state.fields {
+		field.reset()
+	}
+	if open != nil {
+		for decoder.More() {
+			token, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key := token.(string) // An object key is always a string.
+			if field, ok := state.fieldForKey(key); ok {
+				if err := field.decode(decoder); err != nil {
+					return fmt.Errorf("%s: %w", key, err)
+				}
+			} else {
+				var ignored json.RawMessage
+				if err := decoder.Decode(&ignored); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := decoder.Token(); err != nil {
+			return err
+		}
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("unexpected data after Commander state")
+	}
+	return nil
 }
 
 type service struct {
-	liveOutputBatches   map[string]outputReceipt // disposable with the native console window
-	mu                  sync.Mutex
-	process             sync.Mutex // order launches and stops across their external effects
-	integrateBranch     sync.Mutex // serialize checked-out branch updates
-	path                string
-	state               database
-	launcher            Launcher
-	tools               *toolBinding
-	events              *events.Bus // created on first use under mu
-	operationObservers  map[chan struct{}]string
-	workspace           *workspaceProjection // owner-only workspace cache, guarded by mu
-	consoleInstance     string
-	controlChanged      chan struct{}
-	readingHistory      map[string]bool
-	stoppedHistoryReads map[string]int
-	frontendRounds      map[string][]*frontendRound
-	liveSource          liveSourceStore
-	elicitations        map[string]*activeElicitation
-	details             toolDetailStore
-	pluginState         *pluginstate.Store         // plugin state sections, outside state and its rollback
-	pluginProjections   map[string]json.RawMessage // each plugin's workspace projection section, guarded by mu
-	toolApprovals       map[string]string          // live write tool approvals: question ID to call digest, guarded by mu
-	approveWrite        writeApprover              // asks the owner about a write tool call; set by the Needs you plugin
-	hooks               *hookRunner                // the hooks point's observe and veto hooks
+	mu                sync.Mutex
+	path              string
+	state             builtInState
+	credentials       credentialState
+	stateCommitted    func()
+	activeToolUsers   func() map[string]bool
+	scopedToolAccess  func(*http.Request, string) (toolregistry.Scope, error)
+	tools             *toolBinding
+	events            *events.Bus // created on first use under mu
+	consoleInstance   string
+	controlChanged    chan struct{}
+	pluginState       *pluginstate.Store         // plugin state sections, outside state and its rollback
+	pluginProjections map[string]json.RawMessage // each plugin's workspace projection section, guarded by mu
+	approveWrite      writeApprover              // asks the owner about a write tool call; set by the Needs you plugin
+	hooks             *hookRunner                // the hooks point's observe and veto hooks
+
+	// Mirrors a plugin section into the active workspace feed under mu.
+	workspaceSectionChanged func(string, json.RawMessage) bool
 }
 
 func randomID(prefix string) string {
@@ -187,7 +195,6 @@ func (s *service) load(stateDir string) error {
 		return err
 	}
 	s.path = filepath.Join(stateDir, "state.json")
-	s.state = database{Runs: []*Run{}, Tokens: map[string]string{}, Receipts: map[string]retryReceipt{}}
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -195,43 +202,29 @@ func (s *service) load(stateDir string) error {
 	if err != nil {
 		return err
 	}
-	if err = json.Unmarshal(data, &s.state); err != nil {
+	if err := s.state.restore(data); err != nil {
 		return fmt.Errorf("read Commander state: %w", err)
 	}
-	if s.state.Tokens == nil {
-		s.state.Tokens = map[string]string{}
+	if s.credentials.Tokens == nil {
+		s.credentials.Tokens = make(map[string]string)
 	}
-	if s.state.Receipts == nil {
-		s.state.Receipts = map[string]retryReceipt{}
-	}
-	for _, run := range s.state.Runs {
-		if run.Title == "" {
-			run.Title = displayTitle(run.Task)
-		}
-		for _, worker := range run.Workers {
-			if worker.Client == "" {
-				worker.Client = run.Client
-			}
-		}
-		if run.WorkerLimit == 0 {
-			run.WorkerLimit = defaultWorkerLimit
-		}
-	}
-	if s.state.Runs == nil {
-		s.state.Runs = []*Run{}
+	if s.credentials.Receipts == nil {
+		s.credentials.Receipts = make(map[string]retryReceipt)
 	}
 	return nil
 }
 
 func (s *service) persist() error {
-	if err := writeStateJSON(s.path, s.durableState()); err != nil {
+	if err := writeStateJSON(s.path, s.state.document(true)); err != nil {
 		return err
 	}
 	if s.controlChanged != nil {
 		close(s.controlChanged)
 		s.controlChanged = nil
 	}
-	s.notifyConsole()
+	if s.stateCommitted != nil {
+		s.stateCommitted()
+	}
 	return nil
 }
 
@@ -255,28 +248,8 @@ func writeStateJSON(path string, value any) error {
 	return os.Rename(name, path)
 }
 
-func (s *service) notifyConsole() {
-	if s.workspace != nil {
-		s.workspace.rebuild(s.state.Runs)
-	}
-	s.notifyOperations("")
-	s.publish(topicWorkspaceChanged)
-}
-
-func (s *service) notifyConsoleOutput(worker *Worker, appendedText string, appendedEvents []ConsoleEvent) {
-	if s.workspace != nil {
-		s.workspace.updateWorker(worker, appendedText, appendedEvents)
-	}
-	s.notifyOperations(worker.ID)
-	s.publish(topicWorkspaceOutput)
-}
-
-// Workspace topics carry no payload: a console subscriber treats each event
-// as a wake and reads the projection's next frame.
-const (
-	topicWorkspaceChanged = "workspace.changed" // a durable commit
-	topicWorkspaceOutput  = "workspace.output"  // one worker's live output
-)
+// Workspace change notifications carry no payload.
+const topicWorkspaceChanged = "workspace.changed"
 
 // eventBus returns the service's event bus. The caller holds s.mu, and
 // always takes it before the bus's own lock.
@@ -299,96 +272,4 @@ func (s *service) saveBackground() {
 	}
 }
 
-func (s *service) run(id string) *Run {
-	for _, r := range s.state.Runs {
-		if r.ID == id {
-			return r
-		}
-	}
-	return nil
-}
-
-func (s *service) worker(id string) (*Run, *Worker) {
-	for _, r := range s.state.Runs {
-		for _, w := range r.Workers {
-			if id == w.ID {
-				return r, w
-			}
-		}
-	}
-	return nil, nil
-}
-
-func (s *service) question(id string) (*Run, *Question) {
-	for _, r := range s.state.Runs {
-		for _, q := range r.Requests {
-			if id == q.ID {
-				return r, q
-			}
-		}
-	}
-	return nil, nil
-}
-
-const defaultWorkerLimit = 10
-
-func displayTitle(text string) string {
-	const limit = 72
-	for line := range strings.SplitSeq(text, "\n") {
-		title := strings.TrimSpace(line)
-		if title == "" {
-			continue
-		}
-		runes := []rune(title)
-		if len(runes) > limit {
-			return string(runes[:limit-1]) + "…"
-		}
-		return title
-	}
-	return ""
-}
-
-// Workers in the local planning slice share the run's checkout. Capture its
-// branch once at run creation so reopening a run cannot relabel its history.
-func checkoutBranch(ctx context.Context, dir string) string {
-	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "symbolic-ref", "--quiet", "HEAD")
-	cmd.Dir = dir
-	// An inherited GIT_DIR or GIT_WORK_TREE can point at a different checkout.
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
-	cmd.WaitDelay = 100 * time.Millisecond
-	ref, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	branch, ok := strings.CutPrefix(strings.TrimSpace(string(ref)), "refs/heads/")
-	if !ok {
-		return ""
-	}
-	return branch
-}
-
 func timestamp() string { return time.Now().UTC().Format(time.RFC3339) }
-
-func (r *Run) activeWorkers() int {
-	count := 0
-	for _, w := range r.Workers {
-		if w.Role == "worker" && w.State != "failed" && w.State != "completed" && w.State != "stopped" {
-			count++
-		}
-	}
-	return count
-}
-
-func ended(state string) bool { return state == "completed" || state == "failed" || state == "stopped" }
-
-// Any coordinator failure ends delegation immediately. Already-running children
-// may still publish their output and final result until the user stops the run.
-func (r *Run) cancelQuestions(workerID string) {
-	for _, q := range r.Requests {
-		if q.Status == "pending" && (workerID == "" || q.WorkerID == workerID) {
-			q.Status = "cancelled"
-		}
-	}
-}

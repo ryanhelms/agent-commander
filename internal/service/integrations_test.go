@@ -23,7 +23,7 @@ func TestLinearIsATaskIntegration(t *testing.T) {
 	}
 	got := tasks[0]
 	if got.Owner != linear.PluginID || !got.System || got.Entry.ID != linear.PluginID || got.Entry.Name != "Linear" ||
-		got.Entry.Tools.ReadIssue != linear.IssueReadID || !slices.Contains(compiledToolIDs(), got.Entry.Tools.ReadIssue) {
+		got.Entry.Tools.ReadIssue != linear.IssueReadID || !slices.Contains(CompiledToolIDs(), got.Entry.Tools.ReadIssue) {
 		t.Fatalf("Linear entry %+v", got)
 	}
 	vcs, problems := plugins.VCSIntegrations(snapshot)

@@ -142,7 +142,7 @@ struct Harness: Identifiable, Equatable, Sendable {
 
     /// The state as the row and the inspector say it. A harness that isn't installed says so
     /// whatever its sign-in reads.
-    var state: (title: String, tone: Tone, lamp: MultiplayerLamp.Kind, symbol: String) {
+    var state: (title: String, tone: Tone, lamp: ThemeLamp.Kind, symbol: String) {
         guard installed else { return ("Not installed", .neutral, .off, "circle.dashed") }
         // A plugin's harness has no sign-in to report: its state is its adapter's.
         if isContributed, auth.state == .unknown || auth.state == .notRequired {
@@ -342,7 +342,7 @@ enum HarnessPlace {
     }
 
     /// What an empty place says.
-    static func emptyNote(_ place: String) -> (text: String, lamp: MultiplayerLamp.Kind) {
+    static func emptyNote(_ place: String) -> (text: String, lamp: ThemeLamp.Kind) {
         switch place {
         case signIn: ("Every installed harness is signed in.", .on)
         case available: ("Every harness Agent Commander knows is installed.", .on)

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"net/http"
 
 	"agentcommander/internal/worktrees"
 )
@@ -9,9 +10,9 @@ import (
 type launchCheckKey struct{}
 
 type launchPrerequisites struct {
-	client, path, host, kind string
-	agent                    bool
-	projectOnly              bool
+	client, path, host, kind   string
+	agent                      bool
+	projectOnly, chatReplyOnly bool
 }
 
 type launchPreparation struct {
@@ -29,6 +30,15 @@ type launchCheck struct {
 }
 
 func (*launchCheck) Error() string { return "launch prerequisites need verification" }
+
+func (check *launchCheck) prepareRequest(r *http.Request) (*http.Request, error) {
+	ctx := r.Context()
+	prepared := check.prepare(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return r.WithContext(context.WithValue(ctx, launchCheckKey{}, prepared)), nil
+}
 
 func (s *service) prepareLaunch(ctx context.Context, input launchPrerequisites) (launchPreparation, error) {
 	if prepared, ok := ctx.Value(launchCheckKey{}).(launchPreparation); ok {
@@ -58,19 +68,28 @@ func (s *service) checkLaunch(ctx context.Context, prepared *launchPreparation) 
 	}
 	if input.host == "" || input.host == "localhost" {
 		if input.agent {
-			if launcher, ok := s.launcher.(interface{ CheckAgentClient(string) error }); ok {
+			if launcher, ok := s.agentsState().launcher.(interface{ CheckAgentClient(string) error }); ok {
 				if err := launcher.CheckAgentClient(input.client); err != nil {
 					return conflict(err.Error())
 				}
 			}
 		}
-		if launcher, ok := s.launcher.(interface{ CheckClient(string) error }); ok {
-			if err := launcher.CheckClient(input.client); err != nil {
+		var checkClient func(string) error
+		if launcher, ok := s.agentsState().launcher.(interface{ CheckClient(string) error }); ok {
+			checkClient = launcher.CheckClient
+		}
+		if input.chatReplyOnly {
+			if launcher, ok := s.agentsState().launcher.(interface{ CheckChatReplyClient(string) error }); ok {
+				checkClient = launcher.CheckChatReplyClient
+			}
+		}
+		if checkClient != nil {
+			if err := checkClient(input.client); err != nil {
 				return conflict(err.Error())
 			}
 		}
 	} else {
-		placement, ok := s.launcher.(hostPlacement)
+		placement, ok := s.agentsState().launcher.(hostPlacement)
 		if !ok {
 			return conflict("SSH hosts are unavailable")
 		}
@@ -89,7 +108,7 @@ func (s *service) checkLaunch(ctx context.Context, prepared *launchPreparation) 
 	if input.host != "localhost" {
 		return conflict("coding worktree placement currently requires the coordinator's host")
 	}
-	if checker, ok := s.launcher.(interface{ CheckCodingClient(string) error }); ok {
+	if checker, ok := s.agentsState().launcher.(interface{ CheckCodingClient(string) error }); ok {
 		if err := checker.CheckCodingClient(input.client); err != nil {
 			return conflict(err.Error())
 		}

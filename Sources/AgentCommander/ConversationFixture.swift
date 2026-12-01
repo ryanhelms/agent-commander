@@ -1,12 +1,11 @@
 import Foundation
 
 // ATOMIC LEVEL: Pages (design previews).
-// A sample conversation for the cockpit previews, so the Pretty and Console transcripts can be
-// reviewed on the wall, the focused worker and the PiP without a service. It is off unless asked
-// for:
+// A sample conversation for the cockpit previews, so the conversation view can be reviewed on
+// the wall, the focused worker and the PiP without a service. It is off unless asked for; without
+// it the sample consoles show their unstructured output:
 //
-//   AGENT_COMMANDER_PREVIEW_DISPLAY=pretty|console   give every sample console this conversation
-//                                                    and start all consoles in that display mode
+//   AGENT_COMMANDER_PREVIEW_CONVERSATION=1   give every sample console this conversation
 //
 // The messages are AG-UI JSON read by the production decoder and turned into entries by the
 // production `TranscriptEntry.entries(from:)`, and an entry's fields come from the production
@@ -16,14 +15,13 @@ import Foundation
 
 @MainActor
 enum ConversationFixture {
-    /// The display mode the preview was asked to start in. Nil leaves the previews as they are.
-    static let display: ConsoleDisplayMode? =
-        ProcessInfo.processInfo.environment["AGENT_COMMANDER_PREVIEW_DISPLAY"].flatMap(ConsoleDisplayMode.init(rawValue:))
+    /// The preview was asked for the sample conversation. Off leaves the previews as they are.
+    static let isRequested = ProcessInfo.processInfo.environment["AGENT_COMMANDER_PREVIEW_CONVERSATION"] == "1"
 
     private static var cache: [String: [AGUIMessage]] = [:]
 
     static func messages(workerID: String) -> [AGUIMessage] {
-        guard display != nil else { return [] }
+        guard isRequested else { return [] }
         if let hit = cache[workerID] { return hit }
         let json = template.replacingOccurrences(of: "WID", with: workerID)
         var messages = (try? JSONDecoder().decode([AGUIMessage].self, from: Data(json.utf8))) ?? []
@@ -90,7 +88,7 @@ enum ConversationFixture {
 
 /// Provider compactions for the sample conversation, so the Pretty compaction row can be reviewed
 /// on the wall, the focused worker and the PiP without a service. Off unless asked for, beside
-/// `AGENT_COMMANDER_PREVIEW_DISPLAY`:
+/// `AGENT_COMMANDER_PREVIEW_CONVERSATION`:
 ///
 ///   AGENT_COMMANDER_PREVIEW_COMPACTION=1   append a warning notice and four compactions to every sample
 ///                                          conversation: finished with a summary, finished with

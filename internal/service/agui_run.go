@@ -169,7 +169,7 @@ func (s *service) lookupWorkerRun(r *http.Request) (aguiRunReceipt, error) {
 	}
 	runPath := "/v1/ag-ui/workers/" + r.PathValue("worker") + "/run"
 	key := receiptKey(receiptActor(r, ""), runPath, runID)
-	receipt, found := s.state.Receipts[key]
+	receipt, found := s.credentials.Receipts[key]
 	if !found {
 		return aguiRunReceipt{}, missing("worker operation")
 	}
@@ -198,7 +198,7 @@ func (s *service) observeWorkerRun(w http.ResponseWriter, r *http.Request) {
 func (s *service) renewFrontendRound(r *http.Request, worker, operation string) {
 	if access := hosted.From(r.Context()); access != nil {
 		actor := access.ReceiptActor()
-		for _, round := range s.frontendRounds[worker] {
+		for _, round := range s.agentsState().frontendRounds[worker] {
 			if round.operation == operation && round.actor == actor {
 				round.renew(access)
 				return
@@ -209,15 +209,16 @@ func (s *service) renewFrontendRound(r *http.Request, worker, operation string) 
 
 func (s *service) streamWorkerOperation(w http.ResponseWriter, r *http.Request, workerID, runID, operation string) {
 	notify := make(chan struct{}, 1)
+	state := s.agentsState()
 	s.mu.Lock()
-	if s.operationObservers == nil {
-		s.operationObservers = make(map[chan struct{}]string)
+	if state.operationObservers == nil {
+		state.operationObservers = make(map[chan struct{}]string)
 	}
-	s.operationObservers[notify] = workerID
+	state.operationObservers[notify] = workerID
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.operationObservers, notify)
+		delete(state.operationObservers, notify)
 		s.mu.Unlock()
 	}()
 
@@ -375,7 +376,7 @@ func (s *service) streamWorkerOperation(w http.ResponseWriter, r *http.Request, 
 // A workspace commit can affect any operation. Native output belongs to one
 // worker, so unrelated hosted observers can stay asleep.
 func (s *service) notifyOperations(workerID string) {
-	for observer, worker := range s.operationObservers {
+	for observer, worker := range s.agentsState().operationObservers {
 		if workerID == "" || workerID == worker {
 			select {
 			case observer <- struct{}{}:

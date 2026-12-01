@@ -95,8 +95,10 @@ func benchmarkWorkerObserve(b *testing.B, retained, updates int, mode string) {
 	worker := &Worker{ID: workerID, State: "working", NativeSession: &NativeSession{SessionID: "native-bench"},
 		Control: &WorkerControl{Messages: []WorkerFollowUp{{ID: operationID, Status: "processing"}}}}
 	run := &Run{ID: "r-bench", Status: "running", Workers: []*Worker{worker}}
-	svc := &service{path: filepath.Join(b.TempDir(), "state.json"), consoleInstance: "bench", state: database{Runs: []*Run{run},
-		Receipts: map[string]retryReceipt{receiptKey("", path+"/run", runID): {Target: operationID}}}}
+	svc := newSectionTestService(nil, run)
+	svc.path = filepath.Join(b.TempDir(), "state.json")
+	svc.consoleInstance = "bench"
+	svc.credentials.Receipts[receiptKey("", path+"/run", runID)] = retryReceipt{Target: operationID}
 	var initialBytes, appendBytes, terminalBytes int64
 	var messageSnapshots int64
 	b.ReportAllocs()

@@ -10,7 +10,7 @@ import (
 // releaseInstallOptions keeps a release from claiming a compiled tool's ID,
 // as agentctl plugin install does.
 func releaseInstallOptions() plugins.InstallOptions {
-	return plugins.InstallOptions{Reserved: compiledToolIDs()}
+	return plugins.InstallOptions{Reserved: CompiledToolIDs()}
 }
 
 // registerReleases adds the owner routes the install consent sheet uses:
@@ -55,7 +55,7 @@ func (p *pluginRoutes) stageRelease(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return bad(err.Error())
 	}
-	writeHarnessJSON(w, view)
+	writeJSON(w, view)
 	return nil
 }
 
@@ -64,7 +64,7 @@ func (p *pluginRoutes) listStaged(w http.ResponseWriter, _ *http.Request) error 
 	if err != nil {
 		return &apiError{http.StatusServiceUnavailable, "read staged releases: " + err.Error()}
 	}
-	writeHarnessJSON(w, StagedList{Staged: staged})
+	writeJSON(w, StagedList{Staged: staged})
 	return nil
 }
 

@@ -35,8 +35,8 @@ func TestWorkerTelemetryRetainsLatestReportedReadings(t *testing.T) {
 		*encoded.Telemetry.TurnTokens.ThoughtTokens != 24 {
 		t.Fatalf("workspace projection omitted telemetry: %+v (%v)", encoded, err)
 	}
-	s := &service{state: database{Runs: []*Run{run}}}
-	if s.durableState().Runs[0].Workers[0].Telemetry != nil || worker.Telemetry == nil {
+	s := newSectionTestService(nil, run)
+	if s.agentsState().durableRuns()[0].Workers[0].Telemetry != nil || worker.Telemetry == nil {
 		t.Fatal("live telemetry must stay outside durable state")
 	}
 }

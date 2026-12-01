@@ -1,0 +1,30 @@
+{
+  "projects": [{"id":"p-old","path":"@CHECKOUT@","name":"Older project"}],
+  "provider_permissions": {"q-old":{"turn":"turn-old","request":"provider-old"}},
+  "output_batches": {
+    "w-anchor":{"stream":"legacy","batch":1,"sha256":"legacy-batch"},
+    "w-dirty":{"stream":"native","batch":1,"sha256":"native-batch"}
+  },
+  "runs": [
+    {
+      "id":"r-anchor","project":"Older project","project_id":"p-old","path":"@CHECKOUT@",
+      "task":"Finished anchor","client":"codex","coordinator_id":"w-anchor",
+      "workers":[{"id":"w-anchor","name":"Coordinator","role":"coordinator","parent_id":"","run_id":"r-anchor","state":"completed","host":"localhost","worktree":"@CHECKOUT@","task":"Finished anchor","output":"retained legacy output"}],
+      "requests":[],"status":"completed","worker_limit":10
+    },
+    {
+      "id":"r-dirty","project":"Older project","project_id":"p-old","path":"@CHECKOUT@",
+      "task":"\n Recover this legacy run\nMore detail","client":"codex","coordinator_id":"w-dirty",
+      "workers":[{"id":"w-dirty","name":"Coordinator","role":"coordinator","parent_id":"","run_id":"r-dirty","state":"working","host":"localhost","worktree":"@CHECKOUT@","task":"Recover this legacy run","output":"stale native output","console":[{"sequence":1,"kind":"text","text":"stale native output"}],"native_session":{"harness_instance":"local-codex","session_id":"native-old"},"control":{"generation":1,"held":false,"active_turn_id":"turn-old","messages":[{"id":"op-old","status":"processing","text":"resume this message","generation":1},{"id":"op-queued","status":"queued","text":"a queued message","generation":1}]}}],
+      "requests":[
+        {"id":"q-old","worker_id":"w-dirty","question":"Continue?","status":"pending","answer":"","choices":[{"id":"yes","label":"Yes"}],"provider_tool_call_id":"tool-old"},
+        {"id":"q-tool","worker_id":"w-dirty","question":"Write?","status":"pending","answer":"","kind":"tool_approval"}
+      ],
+      "status":"running","worker_limit":0
+    }
+  ],
+  "tokens":{"@TOKEN@":"w-dirty"},
+  "receipts":{"old-retry":{"intent":"prior-intent","target":"q-old"}},
+  "prompt_parts":{"op-old":[{"type":"text","text":"resume this message"}],"op-queued":[{"type":"text","text":"a queued message"}]},
+  "workspace_handoffs":{"old-handoff":{"intent":"prior-handoff","expiresAt":"2026-01-01T00:00:00Z","run":"r-anchor","worker":"w-anchor","state":"unverified","failure":"missing_evidence"}}
+}

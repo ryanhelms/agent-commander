@@ -6,7 +6,29 @@ import (
 	model "agent-acp.local/sdks/go/model"
 	"agent-acp.local/sdks/go/runtime"
 	"agentcommander/internal/acpprocessor"
+	"agentcommander/internal/service"
 )
+
+func TestACPTurnsKeepManagedCodexCoordinatorAvailable(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		job     job
+		managed bool
+	}{
+		{"managed Codex coordinator", job{Worker: service.LaunchSpec{Role: "coordinator"}, Codex: &managedCodex{}}, true},
+		{"ordinary Claude coordinator", job{Worker: service.LaunchSpec{Role: "coordinator"}, Harness: "claude"}, false},
+		{"external coordinator", job{Worker: service.LaunchSpec{Role: "coordinator"}, Harness: "plugin:fixture"}, false},
+		{"delegated worker", job{Worker: service.LaunchSpec{Role: "worker"}}, true},
+		{"resumed coordinator", job{Worker: service.LaunchSpec{Role: "coordinator", Reattach: &service.ReattachSpec{}}}, true},
+		{"workspace coordinator", job{Worker: service.LaunchSpec{Role: "coordinator", WorkspaceCoordinator: true}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := managesACPTurns(tc.job); got != tc.managed {
+				t.Fatalf("managesACPTurns = %t, want %t", got, tc.managed)
+			}
+		})
+	}
+}
 
 func TestACPPrettyTurnEnd(t *testing.T) {
 	screen := &screen{}

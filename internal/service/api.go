@@ -7,13 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 
-	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/hosted"
-	"agentcommander/internal/pluginstate"
-	"agentcommander/internal/toolregistry"
 )
 
 type apiError struct {
@@ -32,6 +28,7 @@ type outcome struct {
 	code    int
 	mutated bool
 	after   func()
+	commit  func() // after durable acceptance, while the service lock is still held
 }
 
 func read(v any) outcome    { return outcome{body: v, code: 200} }
@@ -39,57 +36,12 @@ func changed(v any) outcome { return outcome{body: v, code: 200, mutated: true} 
 
 type endpoint func(*http.Request, string) (outcome, error)
 
-// New binds the given tools for the life of the service. Grants bind live.
-func New(stateDir string, launcher Launcher, tools ...toolregistry.Tool) (http.Handler, error) {
-	return NewWithTools(stateDir, launcher, ToolSource{Compiled: tools})
-}
-
-// NewWithTools binds scoped tools from source. With a plugin host, installs,
-// upgrades and removals bind while the service runs, until the host closes.
-func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.Handler, error) {
-	binding, err := newToolBinding(stateDir, source)
-	if err != nil {
-		return nil, err
-	}
-	s := &service{launcher: launcher, tools: binding, consoleInstance: randomID("console-")}
-	s.hooks = newHookRunner(s, stateDir, binding)
-	if err := s.load(stateDir); err != nil {
-		return nil, err
-	}
-	s.pluginState = pluginstate.Open(filepath.Join(stateDir, pluginstate.DirName))
-	// Coordinators that outlived a service restart keep the tools bound now.
-	for coordinator := range s.activeCoordinators() {
-		binding.pin(coordinator)
-	}
-	dirty, err := s.startSystemPlugins(stateDir)
-	if err != nil {
-		return nil, err
-	}
-	if dirty {
-		if err := s.persist(); err != nil {
-			return nil, err
-		}
-	}
-	s.resumeSystemPlugins()
-	mux := newRouteMux()
-	s.mu.Lock()
-	bus := s.eventBus()
-	s.mu.Unlock()
-	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools, bus)
-	(&noticeRoutes{stateDir: stateDir, bus: bus}).register(mux)
-	s.registerSystemPluginRoutes(mux, stateDir, launcher, pluginRoutes.contributions)
-	pluginRoutes.register(mux)
-	s.registerHookRoutes(mux)
-	mux.handle("GET /v1/runs/{run}/workers/{worker}/tools", workerOnly(WorkerCoordinator), s.listScopedTools)
-	mux.handle("POST /v1/runs/{run}/workers/{worker}/tools/calls", workerOnly(WorkerCoordinator), s.callScopedTool)
-	mux.handle("GET /v1/health", ownerOnly, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "api": buildinfo.APIVersion, "version": buildinfo.Current()})
-	})
-	if source.Plugins != nil {
-		go s.watchTools(source.Plugins.Done())
-	}
-	return mux, nil
+// An endpoint may request preparation before it mutates state. Preparation
+// runs outside the service lock, then dispatch rechecks authorization and
+// calls the endpoint with the prepared request and current state.
+type endpointPreparation interface {
+	error
+	prepareRequest(*http.Request) (*http.Request, error)
 }
 
 func (s *service) handle(op endpoint) http.HandlerFunc {
@@ -139,9 +91,7 @@ func (s *service) handlePreparedJSON(op endpoint, limit int64, prepare func(*htt
 	}
 }
 
-// dispatchJSON keeps state validation and persistence in one transaction. A launch
-// can return an external check to run before any mutation, then reenter the
-// endpoint with fresh authorization and state.
+// dispatchJSON keeps state validation and persistence in one transaction.
 func (s *service) dispatchJSON(r *http.Request, op endpoint) (outcome, []byte, error) {
 	s.mu.Lock()
 	actor, err := s.requestActor(r)
@@ -149,14 +99,14 @@ func (s *service) dispatchJSON(r *http.Request, op endpoint) (outcome, []byte, e
 	if err == nil {
 		res, err = op(r, actor)
 	}
-	var check *launchCheck
-	if errors.As(err, &check) {
+	var preparation endpointPreparation
+	if errors.As(err, &preparation) {
 		s.mu.Unlock()
-		prepared := check.prepare(r.Context())
-		if r.Context().Err() != nil {
-			return outcome{}, nil, r.Context().Err()
+		prepared, err := preparation.prepareRequest(r)
+		if err != nil {
+			return outcome{}, nil, err
 		}
-		return s.dispatchJSON(r.WithContext(context.WithValue(r.Context(), launchCheckKey{}, prepared)), op)
+		return s.dispatchJSON(prepared, op)
 	}
 	var body []byte
 	if err == nil {
@@ -171,7 +121,7 @@ func (s *service) requestActor(r *http.Request) (string, error) {
 	var actor string
 	if _, present := r.Header["Authorization"]; present {
 		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		actor = s.state.Tokens[digest(bearer)]
+		actor = s.credentials.Tokens[digest(bearer)]
 		if !ok || bearer == "" || actor == "" {
 			return "", &apiError{401, "invalid worker credential"}
 		}
@@ -190,19 +140,24 @@ func (s *service) applyEndpoint(r *http.Request, actor string, op endpoint) (out
 	}
 	var before []byte
 	if r.Method == "POST" {
-		before, _ = json.Marshal(&s.state)
+		var err error
+		before, err = json.Marshal(s.state.document(false))
+		if err != nil {
+			return outcome{}, fmt.Errorf("snapshot Commander state: %w", err)
+		}
 	}
 	res, err := op(r, actor)
 	if err != nil || !res.mutated {
 		return res, err
 	}
 	if err := s.persist(); err != nil {
-		var restored database
-		if restoreErr := json.Unmarshal(before, &restored); restoreErr != nil {
+		if restoreErr := s.state.restore(before); restoreErr != nil {
 			panic(restoreErr)
 		}
-		s.state = restored
 		return outcome{}, fmt.Errorf("persist Commander state: %w", err)
+	}
+	if res.commit != nil {
+		res.commit()
 	}
 	return res, nil
 }
@@ -226,13 +181,6 @@ func decode(r *http.Request, fields any) error {
 		return bad("expected a JSON object")
 	}
 	return nil
-}
-func (s *service) canRead(actor string, target *Run) bool {
-	if actor == "" {
-		return true
-	}
-	own, _ := s.worker(actor)
-	return own != nil && own.Path == target.Path
 }
 
 // An empty retry key opts out. Bind a supplied key to the actor, endpoint,
@@ -263,7 +211,7 @@ func (s *service) receipt(req *http.Request, actor string, input any) (key, inte
 	payload, _ := json.Marshal(input)
 	key = receiptKey(receiptActor(req, actor), req.URL.Path, raw)
 	intent = digest(string(payload))
-	if rec, ok := s.state.Receipts[key]; ok {
+	if rec, ok := s.credentials.Receipts[key]; ok {
 		if rec.Intent != intent {
 			err = conflict("idempotency key already used for another operation")
 			return
@@ -285,20 +233,6 @@ func receiptActor(r *http.Request, local string) string {
 }
 func (s *service) remember(key, intent, target string) {
 	if key != "" {
-		s.state.Receipts[key] = retryReceipt{Intent: intent, Target: target}
+		s.credentials.Receipts[key] = retryReceipt{Intent: intent, Target: target}
 	}
-}
-
-func (s *service) own(req *http.Request, actor string) (*Run, *Worker, error) {
-	r, w := s.worker(req.PathValue("worker"))
-	if w == nil {
-		return nil, nil, missing("worker")
-	}
-	if actor != w.ID {
-		return nil, nil, denied()
-	}
-	if r.Status == "stopping" || r.Status == "stopped" || w.State == "stopping" || w.State == "stopped" {
-		return nil, nil, conflict("run or worker is stopping or stopped")
-	}
-	return r, w, nil
 }

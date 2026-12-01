@@ -128,7 +128,7 @@ struct TeamsChecks: Equatable {
         return passed > 0 ? .working : .neutral
     }
 
-    var lamp: MultiplayerLamp.Kind {
+    var lamp: ThemeLamp.Kind {
         if isRunning { return .waiting }
         if failed > 0 { return .error }
         return passed > 0 ? .on : .off

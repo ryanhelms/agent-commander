@@ -152,7 +152,7 @@ func (s *service) beginIntegration(req *http.Request, actor string) (outcome, er
 	run.Integrations = append(run.Integrations, operation)
 	s.remember(key, intent, operation.ID)
 	runID, operationID, test := run.ID, operation.ID, slices.Clone(run.TestCommand)
-	return outcome{operation, 202, true, func() { s.integrate(runID, operationID, git, test) }}, nil
+	return outcome{body: operation, code: 202, mutated: true, after: func() { s.integrate(runID, operationID, git, test) }}, nil
 }
 
 func (s *service) integrate(runID, id string, git worktrees.Git, test []string) {
@@ -180,9 +180,9 @@ func (s *service) integrate(runID, id string, git worktrees.Git, test []string) 
 	if !s.updateIntegration(runID, id, candidate) {
 		return
 	}
-	s.integrateBranch.Lock()
+	s.agentsState().integrateBranch.Lock()
 	candidate = worktrees.Advance(ctx, snapshot.Target, tested)
-	s.integrateBranch.Unlock()
+	s.agentsState().integrateBranch.Unlock()
 	s.updateIntegration(runID, id, candidate)
 }
 

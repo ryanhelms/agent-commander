@@ -1,11 +1,13 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,6 +168,74 @@ func TestPluginHarnessRefusedWhileDisabledOrTampered(t *testing.T) {
 	}
 	if _, err := local.prepareLaunch(spec); err == nil || !strings.Contains(err.Error(), "digest") {
 		t.Fatalf("a tampered package launched: %v", err)
+	}
+}
+
+type harnessFixtureLauncher struct {
+	*Local
+	launched chan service.LaunchSpec
+}
+
+func (l harnessFixtureLauncher) Launch(_ context.Context, spec service.LaunchSpec) error {
+	l.launched <- spec
+	return nil
+}
+
+func TestPluginHarnessWorkerRequiresExplicitOwnerLaunch(t *testing.T) {
+	local, dir := pluginHarnessLocal(t)
+	installPluginHarness(t, dir, "1.0.0", "#!/bin/sh\n")
+	launcher := harnessFixtureLauncher{Local: local, launched: make(chan service.LaunchSpec, 2)}
+	handler, err := service.New(dir, launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, token string, body map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	launch := func() service.LaunchSpec {
+		t.Helper()
+		select {
+		case spec := <-launcher.launched:
+			return spec
+		case <-time.After(3 * time.Second):
+			t.Fatal("the owner launch did not reach the launcher")
+			return service.LaunchSpec{}
+		}
+	}
+	const client = "acme.echo.agent"
+	response := post("/v1/runs", "", map[string]string{"path": t.TempDir(), "task": "start", "client": client})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("owner run request: %d %s", response.Code, response.Body)
+	}
+	coordinator := launch()
+	path := "/v1/runs/" + coordinator.RunID + "/workers"
+	body := map[string]string{"name": "Fixture worker", "task": "delegate", "client": client}
+	response = post(path, coordinator.Token, body)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "explicit local owner launch") {
+		t.Fatalf("agent delegation to the plugin harness: %d %s", response.Code, response.Body)
+	}
+
+	response = post(path, "", body)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("owner delegation to the plugin harness: %d %s", response.Code, response.Body)
+	}
+	worker := launch()
+	if worker.Role != "worker" || worker.ParentID != coordinator.ID || worker.Client != client {
+		t.Fatalf("unexpected worker launch: role=%q parent=%q client=%q", worker.Role, worker.ParentID, worker.Client)
+	}
+	if _, err := local.prepareLaunch(worker); err != nil {
+		t.Fatalf("prepare plugin worker launch: %v", err)
 	}
 }
 

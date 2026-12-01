@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 // ATOMIC LEVEL: Molecules, organisms and pages for teams (increment 5), in the tray's language
-// (DESIGN.md). Every colour, face, radius and duration comes from `MultiplayerTheme`.
+// (DESIGN.md). Every colour, face, radius and duration comes from `ThemeRole`.
 //   Molecules:  MultiplayerInlineConfirm, MultiplayerClaimRow,
-//               MultiplayerQueueRow, MultiplayerEndorsementChips, MultiplayerOutputWell
+//               MultiplayerQueueRow, MultiplayerEndorsementChips, ThemeOutputWell
 //               MultiplayerServerAction
 //   Pages:      group, new workspace, claim, card, queue a branch, run on host, share knowledge,
 //               knowledge item, reputation, relay policy
@@ -23,11 +23,11 @@ struct MultiplayerInlineConfirm: View {
     let onConfirm: () -> Void
 
     var body: some View {
-        MultiplayerWell(edge: MultiplayerTheme.failure) {
+        ThemeWell(edge: ThemeRole.failure) {
             VStack(alignment: .leading, spacing: Space.s) {
                 Text(message)
                     .font(.system(size: 12))
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .foregroundStyle(ThemeRole.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
@@ -77,19 +77,19 @@ struct MultiplayerClaimRow: View {
             MultiplayerMark(symbol: claim.symbol, tone: isMine ? .focus : .neutral, size: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text((title ?? claim.key).multiplayerDisplay)
-                    .font(title == nil ? MultiplayerTheme.data : MultiplayerTheme.name)
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .font(title == nil ? ThemeRole.data : ThemeRole.name)
+                    .foregroundStyle(ThemeRole.foreground)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 HStack(spacing: 4) {
-                    Text(claim.holderHandle.multiplayerDisplay).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                    Text(claim.holderHandle.multiplayerDisplay).font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     if !claim.holderAgent.isEmpty {
-                        MultiplayerBadge(text: claim.holderAgent.multiplayerDisplay, symbol: "terminal")
+                        ThemeBadge(text: claim.holderAgent.multiplayerDisplay, symbol: "terminal")
                     }
                     if let expires = claim.expiresAt {
                         Text("until \(MultiplayerActivityRow.time(expires, now: now))")
-                            .font(MultiplayerTheme.fingerprint)
+                            .font(ThemeRole.fingerprint)
                             .foregroundStyle(.inkSecondary)
                     }
                 }
@@ -111,29 +111,6 @@ struct MultiplayerClaimRow: View {
     }
 }
 
-/// The end of a command's or a test run's output, read closely.
-struct MultiplayerOutputWell: View {
-    let text: String
-    var tone: Tone = .neutral
-    var lines = 12
-
-    var body: some View {
-        MultiplayerWell(edge: tone == .neutral ? MultiplayerTheme.hair : tone.color.opacity(0.45)) {
-            ScrollView(.vertical) {
-                Text(text.isEmpty ? "No output." : text)
-                    .font(MultiplayerTheme.mono)
-                    .foregroundStyle(text.isEmpty ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(MultiplayerTheme.foreground))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            .frame(maxHeight: CGFloat(lines) * 15)
-            .defaultScrollAnchor(.bottom)
-        }
-        .accessibilityLabel("Output")
-    }
-}
-
 /// A branch's place in the merge queue, its state, and what stopped it when something did.
 struct MultiplayerQueueRow: View {
     let position: Int
@@ -152,21 +129,21 @@ struct MultiplayerQueueRow: View {
             HStack(spacing: Space.s) {
                 HStack(spacing: Space.s) {
                     Text("\(position)")
-                        .font(MultiplayerTheme.label)
+                        .font(ThemeRole.label)
                         .foregroundStyle(.inkSecondary)
                         .frame(width: 22, height: 22)
-                        .background(MultiplayerTheme.well)
-                        .overlay { Rectangle().strokeBorder(MultiplayerTheme.border) }
+                        .background(ThemeRole.well)
+                        .overlay { Rectangle().strokeBorder(ThemeRole.border) }
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entry.branch.multiplayerDisplay)
-                            .font(MultiplayerTheme.data)
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(ThemeRole.data)
+                            .foregroundStyle(ThemeRole.foreground)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
                         Text(entry.test.isEmpty ? "no test command" : entry.test.joined(separator: " ").multiplayerDisplay)
-                            .font(MultiplayerTheme.fingerprint)
+                            .font(ThemeRole.fingerprint)
                             .foregroundStyle(.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -186,7 +163,7 @@ struct MultiplayerQueueRow: View {
                 }
             }
             if !entry.output.isEmpty, !entry.isQueued, entry.state != "merged" {
-                MultiplayerOutputWell(text: entry.output, tone: .failure, lines: 6)
+                ThemeOutputWell(text: entry.output, tone: .failure, lines: 6)
             }
             if isConfirming {
                 MultiplayerInlineConfirm(message: "Remove \(entry.branch.multiplayerDisplay) from the queue? "
@@ -227,20 +204,20 @@ struct MultiplayerPullRequestRow: View {
     private func content(opens: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             Text(pullRequest.reference)
-                .font(MultiplayerTheme.data)
+                .font(ThemeRole.data)
                 .foregroundStyle(.inkSecondary)
                 .lineLimit(1)
                 .frame(minWidth: 44, alignment: .leading)
             VStack(alignment: .leading, spacing: 3) {
                 Text(pullRequest.title.isEmpty ? "Untitled" : pullRequest.title.multiplayerDisplay)
-                    .font(MultiplayerTheme.name)
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .font(ThemeRole.name)
+                    .foregroundStyle(ThemeRole.foreground)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     if !pullRequest.branch.isEmpty {
                         Text(pullRequest.branch.multiplayerDisplay)
-                            .font(MultiplayerTheme.fingerprint)
+                            .font(ThemeRole.fingerprint)
                             .foregroundStyle(.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -248,7 +225,7 @@ struct MultiplayerPullRequestRow: View {
                     }
                     if !pullRequest.author.isEmpty {
                         Text(pullRequest.author.multiplayerDisplay)
-                            .font(MultiplayerTheme.sub)
+                            .font(ThemeRole.sub)
                             .foregroundStyle(.inkSecondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -258,7 +235,7 @@ struct MultiplayerPullRequestRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if opens {
                 Image(systemName: "arrow.up.right")
-                    .font(MultiplayerTheme.sub)
+                    .font(ThemeRole.sub)
                     .foregroundStyle(.inkSecondary)
                     .accessibilityHidden(true)
             }
@@ -278,11 +255,11 @@ struct MultiplayerEndorsementChips: View {
         if !tally.isEmpty {
             HStack(spacing: 4) {
                 ForEach(Array(tally.prefix(limit).enumerated()), id: \.offset) { _, entry in
-                    MultiplayerBadge(text: entry.count > 1 ? "\(entry.skill.multiplayerDisplay) ×\(entry.count)" : entry.skill.multiplayerDisplay,
+                    ThemeBadge(text: entry.count > 1 ? "\(entry.skill.multiplayerDisplay) ×\(entry.count)" : entry.skill.multiplayerDisplay,
                                      symbol: "checkmark.seal", tone: .working)
                 }
                 if tally.count > limit {
-                    Text("+\(tally.count - limit)").font(MultiplayerTheme.label).foregroundStyle(.inkSecondary)
+                    Text("+\(tally.count - limit)").font(ThemeRole.label).foregroundStyle(.inkSecondary)
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -294,7 +271,7 @@ struct MultiplayerEndorsementChips: View {
 
 private func teamsNote(_ text: String) -> some View {
     Text(text)
-        .font(MultiplayerTheme.sub)
+        .font(ThemeRole.sub)
         .foregroundStyle(.inkSecondary)
         .fixedSize(horizontal: false, vertical: true)
 }
@@ -353,11 +330,11 @@ struct MultiplayerGroupPage: View {
     }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: Space.s) {
-                    Text(group.name.multiplayerDisplay).font(MultiplayerTheme.title).foregroundStyle(MultiplayerTheme.foreground)
-                    MultiplayerBadge(text: isOwner ? "Owner" : "Member", tone: isOwner ? .focus : .neutral)
+                    Text(group.name.multiplayerDisplay).font(ThemeRole.title).foregroundStyle(ThemeRole.foreground)
+                    ThemeBadge(text: isOwner ? "Owner" : "Member", tone: isOwner ? .focus : .neutral)
                     Spacer(minLength: 0)
                     MultiplayerHashChip(label: "ID", hash: group.id, onCopy: { MultiplayerHashChip.copy($0) })
                 }
@@ -370,7 +347,7 @@ struct MultiplayerGroupPage: View {
                 }
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerBandHeading(title: "Members", count: "\(group.members.count)") {
                     if isOwner {
@@ -390,15 +367,15 @@ struct MultiplayerGroupPage: View {
                     }
                 }
                 ForEach(Array(group.members.enumerated()), id: \.element) { index, member in
-                    if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+                    if index > 0 { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                     HStack(spacing: Space.s) {
-                        MultiplayerAvatar(image: nil, name: member.multiplayerDisplay, size: 24)
+                        ThemeAvatar(image: nil, name: member.multiplayerDisplay, size: 24)
                         Text(member.multiplayerDisplay)
-                            .font(MultiplayerTheme.name)
-                            .foregroundStyle(MultiplayerTheme.foreground)
+                            .font(ThemeRole.name)
+                            .foregroundStyle(ThemeRole.foreground)
                             .lineLimit(1)
-                        if member == group.owner { MultiplayerBadge(text: "Owner", tone: .focus) }
-                        if member == handle { MultiplayerBadge(text: "You") }
+                        if member == group.owner { ThemeBadge(text: "Owner", tone: .focus) }
+                        if member == handle { ThemeBadge(text: "You") }
                         Spacer(minLength: 0)
                         if isOwner, member != group.owner {
                             Button("Remove…") { onRemove(member) }
@@ -432,29 +409,29 @@ struct MultiplayerWorkspaceForm: View {
     enum Field: Hashable { case name, goal, repository, base }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
-                MultiplayerField(label: "Group", hint: groups.isEmpty ? "Create a group first. Its members are the workspace’s members." : nil) {
-                    MultiplayerMenuField(label: "Group", placeholder: "Choose a group",
+                ThemeLabeledField(label: "Group", hint: groups.isEmpty ? "Create a group first. Its members are the workspace’s members." : nil) {
+                    ThemeMenuField(label: "Group", placeholder: "Choose a group",
                                          options: groups.map { ($0.id, "\($0.name.multiplayerDisplay), \($0.memberTitle)") },
                                          selection: $draft.group)
                 }
-                MultiplayerField(label: "Name") {
-                    MultiplayerTextField(label: "Name", placeholder: "Relay reconnect", text: $draft.name, isFocused: focus == .name)
+                ThemeLabeledField(label: "Name") {
+                    ThemeTextField(label: "Name", placeholder: "Relay reconnect", text: $draft.name, isFocused: focus == .name)
                         .focused($focus, equals: .name)
                 }
-                MultiplayerField(label: "Goal", hint: "One line every member and agent reads first.") {
-                    MultiplayerTextField(label: "Goal", placeholder: "Make reconnects survive a lease renewal", text: $draft.goal,
+                ThemeLabeledField(label: "Goal", hint: "One line every member and agent reads first.") {
+                    ThemeTextField(label: "Goal", placeholder: "Make reconnects survive a lease renewal", text: $draft.goal,
                                          isFocused: focus == .goal)
                         .focused($focus, equals: .goal)
                 }
-                MultiplayerField(label: "Repository", hint: "Only this name is kept on the relay. Code never crosses it.") {
-                    MultiplayerTextField(label: "Repository", placeholder: "github.com/owner/name", text: $draft.repository,
+                ThemeLabeledField(label: "Repository", hint: "Only this name is kept on the relay. Code never crosses it.") {
+                    ThemeTextField(label: "Repository", placeholder: "github.com/owner/name", text: $draft.repository,
                                          monospaced: true, isFocused: focus == .repository)
                         .focused($focus, equals: .repository)
                 }
-                MultiplayerField(label: "Base branch") {
-                    MultiplayerTextField(label: "Base branch", placeholder: "main", text: $draft.base, monospaced: true,
+                ThemeLabeledField(label: "Base branch") {
+                    ThemeTextField(label: "Base branch", placeholder: "main", text: $draft.base, monospaced: true,
                                          isFocused: focus == .base)
                         .focused($focus, equals: .base)
                         .frame(width: 160)
@@ -476,20 +453,20 @@ struct MultiplayerClaimForm: View {
     enum Field: Hashable { case key, agent }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
                 MultiplayerChoice(label: "Claim", options: [MultiplayerClaim.Kind.issue, .paths], title: \.title,
                                   selection: $draft.kind,
                                   note: draft.kind == .paths ? "A path covers everything under it. An overlapping claim is refused."
                                                              : "One claim per issue. Claim a card from the board.")
-                MultiplayerField(label: draft.kind.keyLabel, problem: draft.keyProblem) {
-                    MultiplayerTextField(label: draft.kind.keyLabel, placeholder: draft.kind.keyPlaceholder, text: $draft.key,
+                ThemeLabeledField(label: draft.kind.keyLabel, problem: draft.keyProblem) {
+                    ThemeTextField(label: draft.kind.keyLabel, placeholder: draft.kind.keyPlaceholder, text: $draft.key,
                                          monospaced: true, isFocused: focus == .key)
                         .focused($focus, equals: .key)
                 }
-                MultiplayerField(label: "For agent", hint: "The claim is held as \(handle.multiplayerDisplay)/\(draft.trimmedAgent.isEmpty ? "agent" : draft.trimmedAgent.multiplayerDisplay).",
+                ThemeLabeledField(label: "For agent", hint: "The claim is held as \(handle.multiplayerDisplay)/\(draft.trimmedAgent.isEmpty ? "agent" : draft.trimmedAgent.multiplayerDisplay).",
                                  problem: draft.agentProblem) {
-                    MultiplayerTextField(label: "Agent", placeholder: "relay-worker", text: $draft.agent, monospaced: true,
+                    ThemeTextField(label: "Agent", placeholder: "relay-worker", text: $draft.agent, monospaced: true,
                                          isFocused: focus == .agent)
                         .focused($focus, equals: .agent)
                 }
@@ -512,17 +489,17 @@ struct MultiplayerCardPage: View {
 
     var body: some View {
         let state = card.known
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 Text(card.title.multiplayerDisplay)
-                    .font(MultiplayerTheme.title)
-                    .foregroundStyle(MultiplayerTheme.foreground)
+                    .font(ThemeRole.title)
+                    .foregroundStyle(ThemeRole.foreground)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 HStack(spacing: Space.s) {
                     MultiplayerStateLabel(lamp: state.lamp, text: state.title, tone: state.tone)
                     if !card.assignee.isEmpty {
-                        MultiplayerBadge(text: card.assignee.multiplayerDisplay, symbol: "terminal",
+                        ThemeBadge(text: card.assignee.multiplayerDisplay, symbol: "terminal",
                                          tone: card.isAssigned(to: handle) ? .focus : .neutral)
                     }
                     Spacer(minLength: 0)
@@ -538,13 +515,13 @@ struct MultiplayerCardPage: View {
                 }
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerBandHeading(title: "Result")
                 if state == .done {
                     if card.result.isEmpty { teamsNote("Finished with no result written.") } else { MultiplayerMarkdown(text: card.result) }
                 } else if state == .claimed, card.isAssigned(to: handle) {
-                    MultiplayerTextArea(label: "Result", text: $result, lines: 5)
+                    ThemeTextArea(label: "Result", text: $result, lines: 5)
                     teamsNote("Say what was done and where it is: a branch, a pull request or a commit.")
                 } else {
                     teamsNote(state == .claimed ? "\(card.assignee.multiplayerDisplay) is working on it."
@@ -564,24 +541,24 @@ struct MultiplayerQueueForm: View {
     enum Field: Hashable { case branch, checkout, test }
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
-                MultiplayerField(label: "Branch", hint: "It must already be in the checkout: contributors push it through your git.push grant.") {
-                    MultiplayerTextField(label: "Branch", placeholder: "collab/fix-reconnect", text: $draft.branch,
+                ThemeLabeledField(label: "Branch", hint: "It must already be in the checkout: contributors push it through your git.push grant.") {
+                    ThemeTextField(label: "Branch", placeholder: "collab/fix-reconnect", text: $draft.branch,
                                          monospaced: true, isFocused: focus == .branch)
                         .focused($focus, equals: .branch)
                 }
-                MultiplayerField(label: "Checkout", hint: "The local checkout of \(workspace.repository.multiplayerDisplay) to merge in.",
+                ThemeLabeledField(label: "Checkout", hint: "The local checkout of \(workspace.repository.multiplayerDisplay) to merge in.",
                                  problem: draft.checkoutProblem) {
                     HStack(spacing: 6) {
-                        MultiplayerTextField(label: "Checkout", placeholder: "/path/to/checkout", text: $draft.checkout,
+                        ThemeTextField(label: "Checkout", placeholder: "/path/to/checkout", text: $draft.checkout,
                                              monospaced: true, isFocused: focus == .checkout)
                             .focused($focus, equals: .checkout)
                         Button("Choose…", action: onChooseCheckout).buttonStyle(MultiplayerTrayButtonStyle(large: true))
                     }
                 }
-                MultiplayerField(label: "Test command", hint: "Run in the checkout before the merge is committed. Split on spaces; no shell runs it. Leave empty to merge untested.") {
-                    MultiplayerTextField(label: "Test command", placeholder: "swift test", text: $draft.testText, monospaced: true,
+                ThemeLabeledField(label: "Test command", hint: "Run in the checkout before the merge is committed. Split on spaces; no shell runs it. Leave empty to merge untested.") {
+                    ThemeTextField(label: "Test command", placeholder: "swift test", text: $draft.testText, monospaced: true,
                                          isFocused: focus == .test)
                         .focused($focus, equals: .test)
                 }
@@ -608,40 +585,40 @@ struct MultiplayerHostRunPage: View {
         // Nil when the host doesn't publish its commands: the field stays, and the owner's Mac decides.
         let allowsArguments = entry?.capabilities?.allowsArguments(chosen)
         let environment = entry?.capabilities?.command(chosen)?.environment ?? ""
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
                 if let entry {
                     HStack(spacing: Space.s) {
                         MultiplayerMark(symbol: "cpu", tone: .working)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.name.multiplayerDisplay).font(MultiplayerTheme.name).foregroundStyle(MultiplayerTheme.foreground)
+                            Text(entry.name.multiplayerDisplay).font(ThemeRole.name).foregroundStyle(ThemeRole.foreground)
                             Text("\(entry.owner.multiplayerDisplay)\(entry.capabilities?.environments.isEmpty == false ? ", \(entry.capabilities!.environments.map(\.multiplayerDisplay).joined(separator: ", "))" : "")")
-                                .font(MultiplayerTheme.sub)
+                                .font(ThemeRole.sub)
                                 .foregroundStyle(.inkSecondary)
                         }
                         .lineLimit(1)
                     }
                     .accessibilityElement(children: .combine)
                 }
-                MultiplayerField(label: "Command", hint: commands.isEmpty ? "Type the name the owner enrolled. Anything else is refused."
+                ThemeLabeledField(label: "Command", hint: commands.isEmpty ? "Type the name the owner enrolled. Anything else is refused."
                                                           : environment.isEmpty ? "Only the commands the owner enrolled."
                                                           : "Runs in \(environment.multiplayerDisplay). Only the commands the owner enrolled.") {
                     if commands.isEmpty {
-                        MultiplayerTextField(label: "Command", placeholder: "run-ios-ui-tests", text: $draft.command, monospaced: true,
+                        ThemeTextField(label: "Command", placeholder: "run-ios-ui-tests", text: $draft.command, monospaced: true,
                                              isFocused: focus == .command)
                             .focused($focus, equals: .command)
                     } else if commands.count <= 2 {
                         MultiplayerSegments(label: "Command", options: commands, title: { $0.multiplayerDisplay }, selection: $draft.command)
                     } else {
-                        MultiplayerMenuField(label: "Command", placeholder: "Choose a command",
+                        ThemeMenuField(label: "Command", placeholder: "Choose a command",
                                              options: commands.map { ($0, $0.multiplayerDisplay) }, selection: $draft.command)
                     }
                 }
                 if allowsArguments != false {
-                    MultiplayerField(label: "Extra arguments",
+                    ThemeLabeledField(label: "Extra arguments",
                                      hint: allowsArguments == true ? "Added after the enrolled arguments."
                                                                    : "Added after the enrolled arguments, and only when the owner’s command allows it.") {
-                        MultiplayerTextField(label: "Extra arguments", placeholder: "none", text: $draft.argumentText, monospaced: true,
+                        ThemeTextField(label: "Extra arguments", placeholder: "none", text: $draft.argumentText, monospaced: true,
                                              isFocused: focus == .arguments)
                             .focused($focus, equals: .arguments)
                     }
@@ -652,7 +629,7 @@ struct MultiplayerHostRunPage: View {
             }
         }
         if let reply {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     if let run = MultiplayerHostRun(reply.value), reply.succeeded {
                         HStack(spacing: Space.s) {
@@ -661,13 +638,13 @@ struct MultiplayerHostRunPage: View {
                             HStack(spacing: Space.s) {
                                 MultiplayerStateLabel(lamp: run.succeeded ? .on : .error, text: "exit \(run.exitCode)",
                                                       tone: run.succeeded ? .working : .failure)
-                                Text("\(run.seconds) s").font(MultiplayerTheme.fingerprint).foregroundStyle(.inkSecondary)
+                                Text("\(run.seconds) s").font(ThemeRole.fingerprint).foregroundStyle(.inkSecondary)
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityAddTraits(.isStaticText)
                             .accessibilityLabel(run.spoken)
                         }
-                        MultiplayerOutputWell(text: run.output, tone: run.succeeded ? .neutral : .failure)
+                        ThemeOutputWell(text: run.output, tone: run.succeeded ? .neutral : .failure)
                     } else {
                         MultiplayerBandHeading(title: "Result")
                         MultiplayerBanner(kind: reply.isSettled ? .failure : .attention,
@@ -700,16 +677,16 @@ struct MultiplayerKnowledgeForm: View {
 
     var body: some View {
         if let problem = draft.secretProblem ?? refusal {
-            MultiplayerBand {
-                MultiplayerWell(edge: MultiplayerTheme.failure) {
+            ThemeBand{
+                ThemeWell(edge: ThemeRole.failure) {
                     HStack(alignment: .top, spacing: Space.s) {
-                        MultiplayerLamp(kind: .error).padding(.top, 3)
+                        ThemeLamp(kind: .error).padding(.top, 3)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(Self.secretTitle).font(MultiplayerTheme.heading).foregroundStyle(MultiplayerTheme.failure)
-                            Text(problem).font(.system(size: 12)).foregroundStyle(MultiplayerTheme.foreground)
+                            Text(Self.secretTitle).font(ThemeRole.heading).foregroundStyle(ThemeRole.failure)
+                            Text(problem).font(.system(size: 12)).foregroundStyle(ThemeRole.foreground)
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(Self.secretAdvice)
-                                .font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                                .font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -722,39 +699,39 @@ struct MultiplayerKnowledgeForm: View {
             }
             .multiplayerArriving()
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
                 if draft.editing.isEmpty {
-                    MultiplayerField(label: "Kind") {
-                        MultiplayerMenuField(label: "Kind", placeholder: "Choose a kind",
+                    ThemeLabeledField(label: "Kind") {
+                        ThemeMenuField(label: "Kind", placeholder: "Choose a kind",
                                              options: MultiplayerKnowledgeKind.allCases.map { ($0, $0.title) }, selection: $draft.kind)
                     }
                 }
-                MultiplayerField(label: "Name", problem: draft.nameProblem) {
-                    MultiplayerTextField(label: "Name", placeholder: draft.kind == .skill ? "relay-triage" : "Name", text: $draft.name,
+                ThemeLabeledField(label: "Name", problem: draft.nameProblem) {
+                    ThemeTextField(label: "Name", placeholder: draft.kind == .skill ? "relay-triage" : "Name", text: $draft.name,
                                          isFocused: nameFocused)
                         .focused($nameFocused)
                 }
-                MultiplayerField(label: "Content",
+                ThemeLabeledField(label: "Content",
                                  hint: draft.kind == .mcp ? "Write ${NAME} wherever a token or password goes." : "Markdown is shown formatted.",
                                  problem: draft.secretProblem == nil ? draft.contentProblem : nil) {
-                    MultiplayerTextArea(label: "Content", text: $draft.content, lines: 9)
+                    ThemeTextArea(label: "Content", text: $draft.content, lines: 9)
                 }
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.m) {
                 MultiplayerChoice(label: "Visible to", options: MultiplayerKnowledgeScope.allCases, title: \.title, selection: $draft.scope,
                                   note: "The relay’s admin can narrow this. A wider scope than the relay allows is refused.")
                     .onChange(of: draft.scope) { draft.target = "" }
                 if draft.scope == .friend {
-                    MultiplayerField(label: "Friend") {
-                        MultiplayerMenuField(label: "Friend", placeholder: "Choose a friend",
+                    ThemeLabeledField(label: "Friend") {
+                        ThemeMenuField(label: "Friend", placeholder: "Choose a friend",
                                              options: friends.map { ($0.handle, $0.handle.multiplayerDisplay) }, selection: $draft.target)
                     }
                 } else if draft.scope == .group {
-                    MultiplayerField(label: "Group", hint: groups.isEmpty ? "You aren’t in a group on this server yet." : nil) {
-                        MultiplayerMenuField(label: "Group", placeholder: "Choose a group",
+                    ThemeLabeledField(label: "Group", hint: groups.isEmpty ? "You aren’t in a group on this server yet." : nil) {
+                        ThemeMenuField(label: "Group", placeholder: "Choose a group",
                                              options: groups.map { ($0.id, $0.name.multiplayerDisplay) }, selection: $draft.target)
                     }
                 }
@@ -777,26 +754,26 @@ struct MultiplayerKnowledgeItemPage: View {
     var body: some View {
         let shown = versions.value?.first { $0.version == reading } ?? item
         let kind = MultiplayerKnowledgeKind(rawValue: item.kind)
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerKnowledgeKind.symbol(for: item.kind))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name.multiplayerDisplay).font(MultiplayerTheme.title).foregroundStyle(MultiplayerTheme.foreground)
+                        Text(item.name.multiplayerDisplay).font(ThemeRole.title).foregroundStyle(ThemeRole.foreground)
                         Text("\(MultiplayerKnowledgeKind.title(for: item.kind)), \(MultiplayerKnowledgeScope.describe(shown.visibility, groupName: groupName).lowercasedFirst)")
-                            .font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                            .font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
-                    MultiplayerBadge(text: "v\(shown.version)", tone: shown.version == item.version ? .focus : .attention)
+                    ThemeBadge(text: "v\(shown.version)", tone: shown.version == item.version ? .focus : .attention)
                 }
                 MultiplayerHashChip(label: "ID", hash: item.id, onCopy: { MultiplayerHashChip.copy($0) })
                 if !shown.placeholders.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("fill").font(MultiplayerTheme.label).foregroundStyle(.inkSecondary)
+                        Text("fill").font(ThemeRole.label).foregroundStyle(.inkSecondary)
                         Text(shown.placeholders.map { "${\($0)}" }.joined(separator: "  "))
-                            .font(MultiplayerTheme.mono).foregroundStyle(MultiplayerTheme.attention)
+                            .font(ThemeRole.mono).foregroundStyle(ThemeRole.attention)
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isStaticText)
@@ -804,39 +781,39 @@ struct MultiplayerKnowledgeItemPage: View {
                 }
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerBandHeading(title: shown.version == item.version ? "Content" : "Content, version \(shown.version)")
                 if kind == .mcp {
-                    MultiplayerOutputWell(text: shown.content, lines: 16)
+                    ThemeOutputWell(text: shown.content, lines: 16)
                 } else {
                     MultiplayerMarkdown(text: shown.content)
                 }
                 if let kind { teamsNote(kind.installNote) }
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: 2) {
                 MultiplayerBandHeading(title: "Versions", count: versions.value.map { "\($0.count)" })
                 if let rows = versions.value {
                     ForEach(Array(rows.sorted { $0.version > $1.version }.enumerated()), id: \.element.version) { index, row in
-                        if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+                        if index > 0 { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                         let isOn = row.version == shown.version
                         Button { reading = row.version == item.version ? nil : row.version } label: {
                             HStack(spacing: Space.s) {
-                                Text("v\(row.version)").font(MultiplayerTheme.data)
-                                    .foregroundStyle(isOn ? MultiplayerTheme.focus : MultiplayerTheme.foreground)
+                                Text("v\(row.version)").font(ThemeRole.data)
+                                    .foregroundStyle(isOn ? ThemeRole.focus : ThemeRole.foreground)
                                     .frame(width: 34, alignment: .leading)
                                 Text(MultiplayerKnowledgeScope.describe(row.visibility, groupName: groupName))
-                                    .font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).lineLimit(1)
+                                    .font(ThemeRole.sub).foregroundStyle(.inkSecondary).lineLimit(1)
                                 Spacer(minLength: Space.s)
                                 Text(row.createdAt.map { MultiplayerTime.display($0, now: now) } ?? "")
-                                    .font(MultiplayerTheme.fingerprint).foregroundStyle(.inkSecondary)
+                                    .font(ThemeRole.fingerprint).foregroundStyle(.inkSecondary)
                             }
                             .frame(minHeight: 28)
                             .padding(.leading, 8)
                             .overlay(alignment: .leading) {
-                                Rectangle().fill(isOn ? MultiplayerTheme.focus : Color.clear).frame(width: 2)
+                                Rectangle().fill(isOn ? ThemeRole.focus : Color.clear).frame(width: 2)
                             }
                             .contentShape(Rectangle())
                         }
@@ -876,12 +853,12 @@ struct MultiplayerReputationPage: View {
     @FocusState private var skillFocused: Bool
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             HStack(spacing: Space.s) {
                 MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: kind))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name.multiplayerDisplay).font(MultiplayerTheme.title).foregroundStyle(MultiplayerTheme.foreground)
-                    Text(owner.multiplayerDisplay).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                    Text(name.multiplayerDisplay).font(ThemeRole.title).foregroundStyle(ThemeRole.foreground)
+                    Text(owner.multiplayerDisplay).font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                 }
                 .lineLimit(1)
             }
@@ -899,23 +876,23 @@ struct MultiplayerReputationPage: View {
                                    spoken: "median time, \(reputation.medianTitle)"),
             ])
             if reputation.accepted + reputation.rejected > 0 {
-                MultiplayerBand {
+                ThemeBand{
                     HStack(spacing: Space.s) {
                         MultiplayerMeter(used: reputation.accepted, limit: reputation.accepted + reputation.rejected, isGood: true)
                         Text("\(reputation.acceptedPercent ?? 0)% of judged results accepted")
-                            .font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary)
+                            .font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     }
                 }
             }
         case .loading:
-            MultiplayerBand { MultiplayerLoadNote(loading: "Reading the reputation…", failure: nil, onRetry: onRetry) }
+            ThemeBand{ MultiplayerLoadNote(loading: "Reading the reputation…", failure: nil, onRetry: onRetry) }
         case .failed(let message):
-            MultiplayerBand {
+            ThemeBand{
                 MultiplayerLoadNote(loading: "", failure: message.localizedCaseInsensitiveContains("forbidden")
                                         ? "This relay’s policy doesn’t show you this resource’s reputation." : message, onRetry: onRetry)
             }
         }
-        MultiplayerBand {
+        ThemeBand{
             VStack(alignment: .leading, spacing: Space.s) {
                 MultiplayerBandHeading(title: "Endorsements", count: endorsements.isEmpty ? nil : "\(endorsements.count)")
                 if endorsements.isEmpty {
@@ -923,16 +900,16 @@ struct MultiplayerReputationPage: View {
                 } else {
                     ForEach(Array(MultiplayerEndorsement.tally(endorsements).enumerated()), id: \.offset) { _, entry in
                         HStack(spacing: Space.s) {
-                            MultiplayerBadge(text: entry.skill.multiplayerDisplay, symbol: "checkmark.seal", tone: .working)
+                            ThemeBadge(text: entry.skill.multiplayerDisplay, symbol: "checkmark.seal", tone: .working)
                             Text(endorsements.filter { $0.skill == entry.skill }.map(\.handle.multiplayerDisplay).formatted(.list(type: .and)))
-                                .font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).lineLimit(1)
+                                .font(ThemeRole.sub).foregroundStyle(.inkSecondary).lineLimit(1)
                         }
                         .accessibilityElement(children: .combine)
                     }
                 }
-                MultiplayerField(label: "Endorse for a skill", hint: "Open to friends of the owner who have had a request completed here.") {
+                ThemeLabeledField(label: "Endorse for a skill", hint: "Open to friends of the owner who have had a request completed here.") {
                     HStack(spacing: 6) {
-                        MultiplayerTextField(label: "Skill", placeholder: "swift concurrency", text: $skill, isFocused: skillFocused)
+                        ThemeTextField(label: "Skill", placeholder: "swift concurrency", text: $skill, isFocused: skillFocused)
                             .focused($skillFocused)
                             .onSubmit { if canEndorse { onEndorse() } }
                         Button("Endorse", action: onEndorse)
@@ -943,16 +920,16 @@ struct MultiplayerReputationPage: View {
             }
         }
         if !judgeable.isEmpty {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
                     MultiplayerBandHeading(title: "Your results", count: "\(judgeable.count)")
                     teamsNote("Say whether you took each result. It counts toward the figures above.")
                     ForEach(Array(judgeable.enumerated()), id: \.element.id) { index, request in
-                        if index > 0 { Rectangle().fill(MultiplayerTheme.hair).frame(height: 1) }
+                        if index > 0 { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                         HStack(spacing: Space.s) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(request.title.multiplayerDisplay).font(MultiplayerTheme.name).foregroundStyle(MultiplayerTheme.foreground)
-                                Text(MultiplayerActivityRow.time(request.at, now: now)).font(MultiplayerTheme.fingerprint).foregroundStyle(.inkSecondary)
+                                Text(request.title.multiplayerDisplay).font(ThemeRole.name).foregroundStyle(ThemeRole.foreground)
+                                Text(MultiplayerActivityRow.time(request.at, now: now)).font(ThemeRole.fingerprint).foregroundStyle(.inkSecondary)
                             }
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -997,24 +974,24 @@ struct MultiplayerPolicyPage: View {
 
     var body: some View {
         if state.value == nil {
-            MultiplayerBand {
+            ThemeBand{
                 MultiplayerLoadNote(loading: "Reading the relay policy…",
                                     failure: state.failure, onRetry: onRetry)
             }
         } else {
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.m) {
                     MultiplayerBandHeading(title: "Knowledge")
                     MultiplayerChoice(label: "Shared by default with", options: MultiplayerKnowledgeScope.allCases, title: \.title,
                                       selection: $draft.knowledgeDefault)
-                    MultiplayerField(label: "Widest scope allowed", hint: "Nobody can share knowledge more widely than this.",
+                    ThemeLabeledField(label: "Widest scope allowed", hint: "Nobody can share knowledge more widely than this.",
                                      problem: draft.scopeProblem) {
                         MultiplayerSegments(label: "Widest scope allowed", options: MultiplayerKnowledgeScope.allCases, title: \.title,
                                             selection: $draft.knowledgeWidest)
                     }
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.m) {
                     MultiplayerBandHeading(title: "Reputation and directory")
                     MultiplayerChoice(label: "Reputation is visible to", options: MultiplayerReputationVisibility.allCases, title: \.title,
@@ -1022,7 +999,7 @@ struct MultiplayerPolicyPage: View {
                     MultiplayerSettingRow(label: "Directory search") {
                         HStack(spacing: Space.s) {
                             Toggle("Directory search", isOn: $draft.directory)
-                                .toggleStyle(MultiplayerSwitchStyle())
+                                .toggleStyle(ThemeSwitchStyle())
                             MultiplayerStateLabel(lamp: draft.directory ? .on : .off, text: draft.directory ? "On" : "Off",
                                                   tone: draft.directory ? .working : .neutral)
                                 .accessibilityHidden(true)
@@ -1031,7 +1008,7 @@ struct MultiplayerPolicyPage: View {
                     teamsNote("When on, members can search handles and the resources their owners listed. Nothing is listed by default.")
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.s) {
                     MultiplayerBandHeading(title: "Limits")
                     number("Longest grant", unit: "days", text: $draft.maxGrantDays, field: .grantDays, problem: draft.grantDaysProblem)
@@ -1040,12 +1017,12 @@ struct MultiplayerPolicyPage: View {
                     teamsNote("0 means no limit for grants and budgets. With a budget limit, every grant must set a budget.")
                 }
             }
-            MultiplayerBand {
+            ThemeBand{
                 VStack(alignment: .leading, spacing: Space.m) {
                     MultiplayerBandHeading(title: "Members and devices")
-                    MultiplayerField(label: "Member", hint: "A suspended member’s devices can’t use this relay, and they leave the directory.") {
+                    ThemeLabeledField(label: "Member", hint: "A suspended member’s devices can’t use this relay, and they leave the directory.") {
                         HStack(spacing: 6) {
-                            MultiplayerTextField(label: "Member handle", placeholder: "handle", text: $draft.member, monospaced: true,
+                            ThemeTextField(label: "Member handle", placeholder: "handle", text: $draft.member, monospaced: true,
                                                  isFocused: focus == .member)
                                 .focused($focus, equals: .member)
                             Button("Restore", action: onRestore)
@@ -1063,9 +1040,9 @@ struct MultiplayerPolicyPage: View {
                                                  keepTitle: "Keep member", confirmTitle: "Suspend member", isBusy: isBusy,
                                                  onCancel: onCancel, onConfirm: onConfirm)
                     }
-                    MultiplayerField(label: "Device", hint: "Revoking a device ends its session. Its owner has to sign in on it again.") {
+                    ThemeLabeledField(label: "Device", hint: "Revoking a device ends its session. Its owner has to sign in on it again.") {
                         HStack(spacing: 6) {
-                            MultiplayerTextField(label: "Device ID", placeholder: "device ID", text: $draft.device, monospaced: true,
+                            ThemeTextField(label: "Device ID", placeholder: "device ID", text: $draft.device, monospaced: true,
                                                  isFocused: focus == .device)
                                 .focused($focus, equals: .device)
                             Button("Revoke…", action: onAskRevoke)
@@ -1088,16 +1065,16 @@ struct MultiplayerPolicyPage: View {
         VStack(alignment: .leading, spacing: 3) {
             MultiplayerSettingRow(label: label) {
                 HStack(spacing: Space.s) {
-                    MultiplayerTextField(label: label, placeholder: "0", text: text, monospaced: true, isFocused: focus == field)
+                    ThemeTextField(label: label, placeholder: "0", text: text, monospaced: true, isFocused: focus == field)
                         .focused($focus, equals: field)
                         .frame(width: 120)
-                    Text(unit).font(MultiplayerTheme.sub).foregroundStyle(.inkSecondary).accessibilityHidden(true)
+                    Text(unit).font(ThemeRole.sub).foregroundStyle(.inkSecondary).accessibilityHidden(true)
                 }
             }
             if let problem {
                 Label(problem, systemImage: "exclamationmark.circle")
-                    .font(MultiplayerTheme.sub)
-                    .foregroundStyle(MultiplayerTheme.failure)
+                    .font(ThemeRole.sub)
+                    .foregroundStyle(ThemeRole.failure)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

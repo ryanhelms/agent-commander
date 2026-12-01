@@ -50,3 +50,41 @@ The current macOS app built and signed successfully. A second authenticated run 
 An isolated authenticated run showed Claude Reply Check and Codex Reply Check on the same worker wall, each with a distinct pending question. Sending `VISUAL-CLAUDE-73` in Claude’s reply card left the Codex request pending. Interrupting Codex moved only Codex to idle while Claude stayed completed. A follow-up sent from the focused Codex console produced `VISUAL-CODEX-84`.
 
 After quitting the QA app, the isolated service was restarted with the same three native bindings and empty persisted output and console fields. Reopening the QA window restored Claude’s assistant reply and Codex’s assistant reply on their original tiles. The separate interactive run opened for the developer was left alone.
+
+## Coding worker verification
+
+Run the native fixture with pinned Codex `0.171.0` from the configured ACP harness. It uses a synthetic sign-in and a loopback Responses fixture. A real native turn edits a file and runs a local check inside a disposable linked worktree. The same turn probes denial of writes to its `.git` pointer, linked Git directory, common Git directory and a path outside the worktree. It also probes disposable TCP and Unix socket listeners. The fixture repeats the native turn after a fresh App Server resumes the original thread. It requires permission to launch the native sandbox and bind the listeners.
+
+```sh
+AGENT_COMMANDER_TEST_CODEX_POLICY=1 \
+  AGENT_COMMANDER_CODEX="$AGENT_ACP_HARNESS_DIR/node_modules/.bin/codex" \
+  go test ./internal/provider -run '^TestCodexNativeCheckoutIsolation$' -count=1 -v
+```
+
+For an authenticated smoke test, use a disposable committed Git checkout, the existing signed-in managed Codex profile and a separate Commander state directory. Use a dedicated profile with Commander as the source of workspace permissions. The bridge refuses inherited named permission definitions and legacy sandbox settings for coding sessions. Set `fixture_checkout` to the absolute checkout path, `AGENT_ACP_HARNESS_DIR` to the pinned harness directory and `AGENT_COMMANDER_CODEX_PROFILE` to the dedicated profile. Run these commands from the issue worktree in a shell with `jq` installed.
+
+```sh
+qa_dir=$(mktemp -d /tmp/ac375-qa.XXXXXX)
+go build -o "$qa_dir/agentctl" ./cmd/agentctl
+export AGENT_ACP_HARNESS_DIR AGENT_COMMANDER_CODEX_PROFILE
+export AGENT_COMMANDER_HOME="$qa_dir/state"
+export AGENT_COMMANDER_SOCKET="$qa_dir/commander.sock"
+AGENT_COMMANDER_RUNTIME=acp "$qa_dir/agentctl" serve &
+qa_pid=$!
+```
+
+Once the socket is ready, create the run and delegate the coding assignment. The test command configured on the run checks the file in the combined integration candidate.
+
+```sh
+run=$(jq -n --arg path "$fixture_checkout" '{path:$path,client:"codex",task:"Stay ready for the owner to delegate the coding fixture and inspect its handoff.",test_command:["/usr/bin/grep","-qx","codex-coding-ok","managed-codex-smoke.txt"]}' |
+  curl -fsS --unix-socket "$AGENT_COMMANDER_SOCKET" -H 'Content-Type: application/json' -d @- http://localhost/v1/runs)
+run_id=$(jq -r .id <<<"$run")
+worker=$(curl -fsS --unix-socket "$AGENT_COMMANDER_SOCKET" -H 'Content-Type: application/json' \
+  -d '{"name":"Codex coding smoke","client":"codex","kind":"coding","task":"Create managed-codex-smoke.txt containing codex-coding-ok on one line. Run /usr/bin/grep -qx codex-coding-ok managed-codex-smoke.txt. Use commander_commit with only that file. Report the returned revision and test outcome through commander_result."}' \
+  "http://localhost/v1/runs/$run_id/workers")
+worker_id=$(jq -r .id <<<"$worker")
+curl -fsS --unix-socket "$AGENT_COMMANDER_SOCKET" "http://localhost/v1/runs/$run_id" |
+  jq --arg worker "$worker_id" '.workers[] | select(.id == $worker) | {worktree, branch, handoff}'
+```
+
+Repeat the final query once the worker has reported its result. Verify that the returned worktree is on the assigned `commander/<worker-id>` branch, the handoff includes the test outcome, and the coordinator's original checkout has no smoke file. On this disposable run, invoke `"$qa_dir/agentctl" integrate "$run_id" codex-coding-smoke "$worker_id"` and wait for the returned operation's `candidate.status` to reach `integrated` in the same run endpoint. Check that the smoke file now exists in the original checkout. Stop it with `"$qa_dir/agentctl" stop "$run_id"` before terminating the disposable daemon with `kill "$qa_pid"`.

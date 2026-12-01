@@ -35,9 +35,9 @@ func (in *workerOutput) receipt(req *http.Request) outputReceipt {
 // A runner has one outstanding upload. An identical retry after a lost HTTP
 // acknowledgement recovers its receipt without appending the batch twice.
 func (s *service) lastOutputReceipt(w *Worker) outputReceipt {
-	previous := s.state.OutputBatches[w.ID]
+	previous := s.agentsState().OutputBatches[w.ID]
 	if w.NativeSession != nil {
-		if live, ok := s.liveOutputBatches[w.ID]; ok {
+		if live, ok := s.agentsState().liveOutputBatches[w.ID]; ok {
 			previous = live
 		}
 	}

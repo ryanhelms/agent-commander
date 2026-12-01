@@ -90,7 +90,7 @@ func TestDirectoryProjects(t *testing.T) {
 func TestDirectoryProjectsRecoverLegacyHistory(t *testing.T) {
 	stateDir := t.TempDir()
 	missingPath := filepath.Join(stateDir, "unavailable")
-	old := database{Runs: []*Run{
+	old := legacyDatabase{Runs: []*Run{
 		{ID: "r-old-1", Path: missingPath, Project: "Historical project", Status: "stopped"},
 		{ID: "r-old-2", Path: missingPath, Project: "Historical project", Status: "stopped"},
 	}}
@@ -106,7 +106,7 @@ func TestDirectoryProjectsRecoverLegacyHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var migrated database
+	var migrated legacyDatabase
 	if err := json.Unmarshal(data, &migrated); err != nil {
 		t.Fatal(err)
 	}

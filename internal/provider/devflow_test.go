@@ -129,7 +129,7 @@ exec "$COMMANDER_TEST_MCP_HELPER" -test.run='^TestDevflowCompanionFixture$'
 
 func TestCoordinatorProbesOnlyNarrowCompanions(t *testing.T) {
 	assignment := job{Claude: "/fixture/claude", Worker: service.LaunchSpec{Role: "coordinator", Path: t.TempDir()}}
-	registry := devflowRegistry(t, t.TempDir())
+	registry := devflowRegistry(t)
 	probe := func(ctx context.Context) string {
 		bindings := registry.BindCompanions(ctx, assignment.companionScope())
 		if len(bindings) == 0 {
@@ -181,13 +181,10 @@ func TestCoordinatorProbesOnlyNarrowCompanions(t *testing.T) {
 	}
 }
 
-func devflowRegistry(t *testing.T, state string) *toolregistry.Registry {
+func devflowRegistry(t *testing.T) *toolregistry.CompanionRegistry {
 	t.Helper()
-	registry, err := toolregistry.Load(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := registry.RegisterCompanion(DevflowCompanion()); err != nil {
+	registry := new(toolregistry.CompanionRegistry)
+	if err := RegisterCompanions(registry); err != nil {
 		t.Fatal(err)
 	}
 	return registry
@@ -304,7 +301,7 @@ func TestReleasedDevflowUICompanion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := devflowRegistry(t, t.TempDir())
+	registry := devflowRegistry(t)
 	bindings := registry.BindCompanions(t.Context(), toolregistry.CompanionScope{
 		ProjectPath: dir, Role: "coordinator", Host: "localhost", Interactive: true,
 	})

@@ -40,7 +40,7 @@ struct MultiplayerHostFrame<Content: View, Actions: View>: View {
             }
             footer
         }
-        .background(MultiplayerTheme.panelFill)
+        .background(ThemeRole.panelFill)
         .onChange(of: refusal) { _, refusal in
             if let refusal { AccessibilityNotification.Announcement(refusal).post() }
         }
@@ -69,11 +69,11 @@ struct MultiplayerHostFrame<Content: View, Actions: View>: View {
     private var page: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let message = refusal {
-                MultiplayerBand {
+                ThemeBand{
                     MultiplayerBanner(kind: .failure, message: message, onDismiss: { refusal = nil })
                 }
             } else if let message = confirmation.wrappedValue {
-                MultiplayerBand {
+                ThemeBand{
                     MultiplayerBanner(kind: .success, message: message, onDismiss: { confirmation.wrappedValue = nil })
                 }
             }
@@ -88,9 +88,9 @@ private struct MultiplayerHostOffline: View {
     let serverName: String
 
     var body: some View {
-        MultiplayerBand {
+        ThemeBand{
             Text("\(serverName) is offline. Sharing resumes when it’s back.")
-                .font(MultiplayerTheme.sub)
+                .font(ThemeRole.sub)
                 .foregroundStyle(.inkSecondary)
         }
     }
@@ -326,7 +326,7 @@ struct MultiplayerWatchHost: View {
                              note: model.working ?? "Read-only. Reads while this is open.") {
             if place.isOnline {
                 MultiplayerWatchView(watch: stream?.state ?? MultiplayerWatchState(server: server, resource: resource),
-                                     entry: entry, serverName: place.name, color: MultiplayerTheme.swatch(for: server),
+                                     entry: entry, serverName: place.name, color: ThemeRole.swatch(for: server),
                                      interval: 2, suggestion: $suggestion, reply: reply,
                                      onRetry: { stream?.retry() })
             } else {

@@ -78,7 +78,7 @@ struct NeedsYouToolCallCard: View {
                 if call.argumentCount == 0 {
                     Text("The call carries no arguments.").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                 } else {
-                    MultiplayerOutputWell(text: call.argumentsText, lines: lines)
+                    ThemeOutputWell(text: call.argumentsText, lines: lines)
                         .textSelection(.enabled)
                         .accessibilityLabel("Arguments: \(call.argumentsText)")
                         .accessibilityIdentifier("needs-you-tool-call-arguments")

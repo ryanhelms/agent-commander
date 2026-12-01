@@ -24,7 +24,7 @@ func (s *service) reconcileSSHReply(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	reader, ok := s.launcher.(nativeHistoryPager)
+	reader, ok := s.agentsState().launcher.(nativeHistoryPager)
 	if !ok {
 		respondError(w, &apiError{http.StatusNotImplemented, "native history paging is unavailable"})
 		return
@@ -69,7 +69,7 @@ func (s *service) sshReconciliationTarget(req *http.Request, id string) (Questio
 	actor := ""
 	if _, supplied := req.Header["Authorization"]; supplied {
 		bearer, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-		actor = s.state.Tokens[digest(bearer)]
+		actor = s.credentials.Tokens[digest(bearer)]
 		if !ok || bearer == "" || actor == "" {
 			return Question{}, NativeSession{}, "", denied()
 		}

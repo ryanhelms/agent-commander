@@ -44,9 +44,10 @@ type Config struct {
 	OnPinMismatch       func()
 	GoogleDesktopConfig string
 	// Log receives the network log's events. Nil discards them.
-	Log                  *slog.Logger
-	configureActions     func(actions.Config) actions.Config
-	onStartupCredentials func(bool)
+	Log                   *slog.Logger
+	managedChatRetryDelay time.Duration
+	configureActions      func(actions.Config) actions.Config
+	onStartupCredentials  func(bool)
 	// clock and sleep replace the system clock and wake-aware waits in tests.
 	clock clock
 	sleep func(context.Context, time.Duration) bool
@@ -57,8 +58,9 @@ type credentials struct {
 	Tokens  map[string]string
 }
 type localPolicy struct {
-	Resources []actions.Resource
-	Grants    []actions.Grant
+	ManagedChat *managedChat `json:"managedChat,omitempty"`
+	Resources   []actions.Resource
+	Grants      []actions.Grant
 	// GroupTemplates hold the owner's consent; Grants holds the per-member expansions.
 	GroupTemplates []actions.Grant `json:"groupTemplates,omitempty"`
 	Pins           map[string]devicekeys.Public
@@ -66,13 +68,19 @@ type localPolicy struct {
 	Published []trayGrant `json:"publishedGrants,omitempty"`
 }
 type Agent struct {
-	cfg         Config
-	http        *http.Client
-	identity    identity.Client
-	keys        *devicekeys.Keys
-	mu          sync.Mutex
-	authMu      sync.Mutex
-	edit        sync.Mutex
+	cfg      Config
+	http     *http.Client
+	identity identity.Client
+	keys     *devicekeys.Keys
+	mu       sync.Mutex
+	authMu   sync.Mutex
+	edit     sync.Mutex
+	chatMu   sync.Mutex
+	chat     chatBinding
+
+	managedChatMu sync.Mutex
+	chatRenewAt   time.Time
+
 	grantReadMu sync.Mutex
 	receiptMu   sync.Mutex
 	// submissionMu protects the registry, never the work performed under a gate.
@@ -285,6 +293,22 @@ func (a *Agent) loadPolicy(user string) error {
 			}
 		} else if !errors.Is(e, os.ErrNotExist) {
 			return e
+		}
+	}
+	if receiver := p.ManagedChat; receiver != nil && receiver.PairingID != "" &&
+		a.creds.Session.User == user && a.creds.Session.Device == receiver.Device {
+		path := a.chatCheckpointPath(a.creds.Session)
+		if b, err := os.ReadFile(path); errors.Is(err, os.ErrNotExist) {
+			if err := save(path, receiver); err != nil {
+				a.logger().Warn("chat_receiver_checkpoint_unavailable", "error", errText(err))
+			}
+		} else if err == nil && strings.TrimSpace(string(b)) == "null" {
+			// A stop committed to the checkpoint before the old policy was replaced.
+			p.ManagedChat = nil
+			p.Grants = slices.DeleteFunc(p.Grants, func(g actions.Grant) bool {
+				return g.Resource == receiver.Resource && g.Peer == receiver.Peer && g.Group == "" &&
+					g.UsageID == chatPairingUsageID(*receiver, g.Action)
+			})
 		}
 	}
 	if p.Pins == nil {

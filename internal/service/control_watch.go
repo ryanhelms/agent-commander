@@ -30,10 +30,15 @@ func activeProviderTurn(w *Worker) string {
 	return "initial-" + w.ID
 }
 
+type providerPermission struct {
+	Turn    string `json:"turn"`
+	Request string `json:"request"`
+}
+
 func (s *service) retireProviderPermissions(run *Run, workerID string) {
 	for _, q := range run.Requests {
 		if q.WorkerID == workerID {
-			delete(s.state.Permissions, q.ID)
+			delete(s.needsYouState().Permissions, q.ID)
 		}
 	}
 }
@@ -97,14 +102,14 @@ func (s *service) finishTurnPermissions(run *Run, worker *Worker, failed bool) {
 		if question.WorkerID != worker.ID {
 			continue
 		}
-		permission := s.state.Permissions[question.ID]
+		permission := s.needsYouState().Permissions[question.ID]
 		if !failed && permission.Turn == ACPSessionPermissionScope {
 			continue
 		}
 		if question.Status == "pending" {
 			question.Status = "cancelled"
 		}
-		delete(s.state.Permissions, question.ID)
+		delete(s.needsYouState().Permissions, question.ID)
 	}
 }
 
@@ -123,12 +128,12 @@ func (s *service) dismissProviderPermission(request *http.Request, actor string)
 		return outcome{}, bad("invalid provider permission request")
 	}
 	for _, question := range run.Requests {
-		permission := s.state.Permissions[question.ID]
+		permission := s.needsYouState().Permissions[question.ID]
 		if question.WorkerID != worker.ID || permission.Request != input.ProviderRequest ||
 			permission.Turn != ACPSessionPermissionScope {
 			continue
 		}
-		delete(s.state.Permissions, question.ID)
+		delete(s.needsYouState().Permissions, question.ID)
 		if question.Status == "pending" {
 			question.Status = "cancelled"
 		}

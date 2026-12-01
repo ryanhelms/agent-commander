@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,7 +107,7 @@ func (u *turnTokens) count() *int {
 // Workers accept supervised turns, coordinators receive addressed inbox messages.
 func PrepareLocalResource(ctx context.Context, socket string, resource Resource) (Resource, error) {
 	r, e := PrepareResource(ctx, resource)
-	if e != nil || r.Kind != "agent" {
+	if e != nil || r.Kind != "agent" || r.Chat {
 		return r, e
 	}
 	client, e := commanderClient(socket)
@@ -115,7 +116,7 @@ func PrepareLocalResource(ctx context.Context, socket string, resource Resource)
 	}
 	defer client.CloseIdleConnections()
 	if r.Workspace != "" {
-		run, err := readRun(ctx, client, r.Target)
+		run, err := readWorkspaceAnchor(ctx, client, r.Target)
 		if err != nil {
 			return r, err
 		}
@@ -146,6 +147,46 @@ func PrepareLocalResource(ctx context.Context, socket string, resource Resource)
 	if harness != "" || info.Model != "" {
 		r.Capabilities = r.Capabilities.WithDefaults(&sharing.Capabilities{Harness: harness, Model: info.Model})
 	}
+	return r, nil
+}
+
+// ReanchorWorkspaceResource changes future deliveries while retaining the ownership
+// and provider boundary of the workspace's existing offer.
+func ReanchorWorkspaceResource(ctx context.Context, socket string, r Resource, target string) (Resource, error) {
+	if r.Kind != "agent" || r.Workspace == "" || !identifier.MatchString(target) {
+		return r, ErrInvalid
+	}
+	client, err := commanderClient(socket)
+	if err != nil {
+		return r, err
+	}
+	defer client.CloseIdleConnections()
+	old, err := readWorkspaceAnchor(ctx, client, r.Target)
+	if err != nil {
+		return r, err
+	}
+	next, err := readWorkspaceAnchor(ctx, client, target)
+	if err != nil {
+		return r, err
+	}
+	if next.Status != "running" || !identifier.MatchString(next.Coordinator) || next.Client != old.Client ||
+		(next.WorkspaceDestination != "" && next.WorkspaceDestination != r.Workspace) {
+		return r, requestRefusal("select a running workspace coordinator using the same harness")
+	}
+	_, oldRepository, oldErr := inspectRepo(ctx, Resource{Target: old.Path})
+	_, newRepository, newErr := inspectRepo(ctx, Resource{Target: next.Path})
+	if oldErr != nil || newErr != nil || !strings.EqualFold(oldRepository, newRepository) {
+		return r, requestRefusal("select a coordinator in the same repository")
+	}
+	history := strings.Split(r.WorkspaceAnchors, ",")
+	if r.WorkspaceAnchors == "" {
+		history = nil
+	}
+	if !slices.Contains(history, r.Target) {
+		history = append(history, r.Target)
+	}
+	r.WorkspaceAnchors = strings.Join(history, ",")
+	r.Target = target
 	return r, nil
 }
 

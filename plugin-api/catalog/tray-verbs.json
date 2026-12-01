@@ -434,6 +434,13 @@
       "read_only": true
     },
     {
+      "verb": "board",
+      "case": "board",
+      "doc": "Lists task-board cards for the named workspace using the signed-in owner's workspace access. Takes `workspace` and, when multiple servers are configured, `server`. Returns `{\"cards\": [...]}`.",
+      "app": false,
+      "read_only": true
+    },
+    {
       "verb": "workspace-plugins",
       "case": "workspacePlugins",
       "doc": "A workspace's recommended plugins (item 7.3), for any participant. The row's value is `{\"workspace\": id, \"plugins\": [{id, repository, name, description?, publisher_key_fingerprint?}]}`, in the owner's order. Data only: it installs and consents to nothing. A relay without recommendations answers an error.",
@@ -458,6 +465,20 @@
       "case": "workspaceLeave",
       "app": true,
       "read_only": false
+    },
+    {
+      "verb": "chat-mailboxes",
+      "case": "chatMailboxes",
+      "doc": "List configured AC Chat profiles and retained peers through the owner socket.",
+      "app": true,
+      "read_only": true
+    },
+    {
+      "verb": "chat-mailbox-page",
+      "case": "chatMailboxPage",
+      "doc": "Read one page of sent or received AC Chat records in an explicit local relay, account, and peer scope.",
+      "app": true,
+      "read_only": true
     },
     {
       "verb": "remote-enable",

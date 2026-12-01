@@ -40,13 +40,18 @@ func renderContext(items []ContextItem) string {
 }
 
 type commanderRun struct {
-	ID      string `json:"id"`
-	Path    string `json:"path"`
-	Client  string `json:"client"`
-	Title   string `json:"title"`
-	Branch  string `json:"branch"`
-	Status  string `json:"status"`
-	Workers []struct {
+	ID                   string `json:"id"`
+	Path                 string `json:"path"`
+	Client               string `json:"client"`
+	Title                string `json:"title"`
+	Branch               string `json:"branch"`
+	Status               string `json:"status"`
+	Coordinator          string `json:"coordinator_id"`
+	WorkspaceDestination string `json:"workspace_handoff_destination,omitempty"`
+	ManagedChatReply     string `json:"managed_chat_reply,omitempty"`
+	ManagedChatCodex     string `json:"managed_chat_codex,omitempty"`
+	ManagedChatMessages  string `json:"managed_chat_messages,omitempty"`
+	Workers              []struct {
 		ID     string `json:"id"`
 		Name   string `json:"name"`
 		State  string `json:"state"`
@@ -55,8 +60,16 @@ type commanderRun struct {
 }
 
 func readRun(ctx context.Context, client *http.Client, id string) (commanderRun, error) {
+	return readRunView(ctx, client, id, "")
+}
+
+func readWorkspaceAnchor(ctx context.Context, client *http.Client, id string) (commanderRun, error) {
+	return readRunView(ctx, client, id, "?view=workspace-anchor")
+}
+
+func readRunView(ctx context.Context, client *http.Client, id, query string) (commanderRun, error) {
 	var run commanderRun
-	if e := readWorkerJSON(ctx, client, "http://commander/v1/runs/"+url.PathEscape(id), &run); e != nil {
+	if e := readWorkerJSON(ctx, client, "http://commander/v1/runs/"+url.PathEscape(id)+query, &run); e != nil {
 		return run, e
 	}
 	if run.ID != id {

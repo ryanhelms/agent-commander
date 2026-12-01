@@ -70,6 +70,12 @@ func (a *Agent) namedTeamRelay(ctx context.Context, s identity.Session, verb str
 	switch verb {
 	case "groups", "workspaces", "knowledge":
 		method, path = "GET", "/v1/"+verb
+	case "board":
+		workspace, err := segment(in.Workspace)
+		if err != nil {
+			return nil, err
+		}
+		method, path = "GET", "/v1/workspaces/"+workspace+"/cards"
 	case "admin-members":
 		method, path = "GET", "/v1/admin/members"
 	case "admin-requests":
