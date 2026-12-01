@@ -558,7 +558,7 @@ async function call(name, input) {
     if (expectReply && send.deliveryOnly) throw new Error('Choose either expectReply or deliveryOnly.');
     if (oversized) return sendLargeText(send.to, send.text, send.id, { ...transfer, expectReply });
     const id = send.id ?? randomUUID();
-    return withFileFallback(() => daemon('send', { ...send, id }, binding.token),
+    return withFileFallback(async () => ({ ...await daemon('send', { ...send, id }, binding.token), id }),
       () => sendLargeText(send.to, send.text, 'text-' + createHash('sha256').update(id).digest('hex')),
       send.deliveryOnly === true);
   }

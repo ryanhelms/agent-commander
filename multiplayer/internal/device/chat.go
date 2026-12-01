@@ -163,7 +163,7 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) {
 		return nil, errors.New("provide the bound peer handle and a stable message ID")
 	}
-	messageID := key(binding.token + "\x00" + in.ID)
+	messageID := key(binding.resource + "\x00" + binding.peer + "\x00message\x00" + in.ID)
 	if replyTo != "" {
 		// A reply belongs to the retained inbox item, even after a rebind.
 		messageID = key(binding.resource + "\x00" + in.ID)

@@ -129,6 +129,26 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if err := call(nick, "wait", nickBinding.Token, chatInput{}, nil); err == "" {
 		t.Fatal("old binding remained active after replacement")
 	}
+	// Reconnect the sender and replay the same inline intent. The caller's
+	// operation ID is scoped to the mailbox and peer, not the binding token.
+	oldSender := ryanBinding.Token
+	must(ryan, "bind", "", chatInput{As: ryan.handle, AllowFrom: nick.handle}, &ryanBinding)
+	if ryanBinding.Token == oldSender {
+		t.Fatal("the sender fixture did not replace its binding")
+	}
+	must(ryan, "send", ryanBinding.Token, message, &resend)
+	if resend.MessageID != sent.MessageID {
+		t.Fatal("reconnecting changed the logical inline message ID")
+	}
+	must(ryan, "message-status", ryanBinding.Token, chatInput{MessageID: resend.MessageID}, &proof)
+	if !proof.DeliveryVerified || proof.InboxID != received.Messages[0].ID {
+		t.Fatalf("replay lost the original signed receipt: %+v", proof)
+	}
+	changed := message
+	changed.Text = "different intent"
+	if err := call(ryan, "send", ryanBinding.Token, changed, nil); err == "" {
+		t.Fatal("a reconnect allowed the same operation ID to be reused for different text")
+	}
 	reply := chatInput{Text: "pong", MessageID: received.Messages[0].ID}
 	var firstReply, retryReply struct{ MessageID string }
 	must(nick, "reply", replacement.Token, reply, &firstReply)
@@ -700,10 +720,11 @@ func TestChatMessageStatusRequiresMatchingMailboxProof(t *testing.T) {
 	}
 	a.chat = binding
 	const id = "proof-mismatch-note"
-	if _, err := a.sendChat(t.Context(), session, binding, chatInput{To: "sam", ID: id, Text: "Checking delivery"}, ""); err != nil {
+	sent, err := a.sendChat(t.Context(), session, binding, chatInput{To: "sam", ID: id, Text: "Checking delivery"}, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	messageID := key(binding.token + "\x00" + id)
+	messageID := sent.(map[string]any)["messageId"].(string)
 	result, err := a.chatMessageStatus(t.Context(), session, binding, messageID)
 	if err != nil {
 		t.Fatal(err)

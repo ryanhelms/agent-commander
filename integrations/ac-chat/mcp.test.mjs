@@ -128,6 +128,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
   }
   const send = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'ping', deliveryOnly: true } });
   assert.equal(JSON.parse(send.content[0].text).messageId, 'request');
+  assert.equal(typeof JSON.parse(send.content[0].text).id, 'string');
   assert.ok(pendingPing, 'channel started waiting immediately after bind');
   pendingPing.end(JSON.stringify({ ok: true, data: {
     messages: [{ id: 'inbox-note', from: 'ryan', text: 'ping', messageId: 'request', deliveryOnly: true }],
