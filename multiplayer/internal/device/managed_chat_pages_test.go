@@ -22,6 +22,24 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestPlainManagedPageEvidenceKeepsMatchingSourceBeyondOpening(t *testing.T) {
+	opening := "Return the crate color and dock number.\n"
+	if evidence := plainManagedPageEvidence(opening, nil, 0, opening); len(evidence) != 0 {
+		t.Fatalf("the verified opening competed with source excerpts: %+v", evidence)
+	}
+	const color = "Crate color is Azure."
+	atBoundary := plainManagedPageEvidence(opening, nil, 0, opening+color)
+	if len(atBoundary) != 1 || atBoundary[0].Text != color || atBoundary[0].Offset != int64(len(opening)) {
+		t.Fatalf("source text immediately following the opening was lost: %+v", atBoundary)
+	}
+	const laterOffset = 1024
+	earlier := plainManagedPageEvidence(opening, nil, laterOffset, color)
+	carried := plainManagedPageEvidence(opening, earlier, 3072, "Administrative separator.")
+	if len(carried) != 1 || carried[0].Text != color || carried[0].Offset != laterOffset {
+		t.Fatalf("earlier verified source did not survive another page: %+v", carried)
+	}
+}
+
 func TestRevokingPagedReplyRetiresItsCursor(t *testing.T) {
 	pilot := testpilot.Start(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
