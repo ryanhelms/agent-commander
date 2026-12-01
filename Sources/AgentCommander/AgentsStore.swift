@@ -501,8 +501,9 @@ final class AgentsStore {
 
     func stopWorker(_ id: String) async {
         guard canStopWorker(id) else { return }
+        let endpoint = service.endpoint.selection
         _ = await performWorkerAction(id, label: "Stop worker") {
-            try await api.stopWorker(id)
+            try await api.stopWorker(id, expecting: endpoint)
         }
     }
 
@@ -515,6 +516,8 @@ final class AgentsStore {
             guard selection == service.selection else { return false }
             if usingLegacyService { await refresh() }
             return selection == service.selection
+        } catch is CancellationError {
+            return false
         } catch {
             guard selection == service.selection else { return false }
             notice = "\(label): \(error.localizedDescription)"

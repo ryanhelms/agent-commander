@@ -496,6 +496,74 @@ private final class RecordingSocket: @unchecked Sendable {
         }
     }
 
+    @Test(arguments: [false, true])
+    func queuedWorkerStopStaysWithItsService(resumes: Bool) async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let old = try RecordingSocket { line in
+            if line == "GET /v1/runs HTTP/1.1" {
+                guard gate.wait(timeout: .now() + 5) == .success else { return nil }
+                return Self.ok(#"{"runs":[]}"#)
+            }
+            return Self.ok("{}")
+        }
+        defer { gate.signal() }
+        let current = try RecordingSocket { _ in Self.ok("{}") }
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": current.path])
+        endpoint.select(.init(destination: "old", socket: old.path))
+        let model = CommanderWindowServices(endpoint: endpoint)
+        let service = model.service
+        let agents = model.agents
+        func run(on host: String) -> Run {
+            let worker = Worker(id: "w-1", name: "Worker", role: "worker", parentID: "lead", runID: "r-1",
+                                state: "working", host: host, worktree: "", task: "", output: "")
+            return Run(id: "r-1", project: host, path: "/project", task: "", client: "claude",
+                       coordinatorID: "lead", status: "running", workers: [worker], requests: nil)
+        }
+        service.markOnline()
+        agents.runs = [run(on: "old")]
+
+        // Occupy the writer until after the stop has entered the store and suspended.
+        let read = Task { try await service.writer.runs() }
+        await Self.settle { old.paths == ["/v1/runs"] }
+        try #require(old.paths == ["/v1/runs"])
+        let stop = Task { await agents.stopWorker("w-1") }
+        await Self.settle { agents.workerActions.contains("w-1") }
+        #expect(agents.workerActions == ["w-1"])
+        if resumes {
+            service.serviceInterrupted(host: "old")
+            service.serviceResumed()
+        } else {
+            endpoint.select(nil)
+            service.serviceSwitched()
+            agents.runs = [run(on: "current")]
+        }
+        service.markOnline()
+        gate.signal()
+        _ = try await read.value
+        await stop.value
+
+        let stopRequest = "POST /v1/workers/w-1/stop HTTP/1.1"
+        #expect(old.requests == (resumes ? ["GET /v1/runs HTTP/1.1", stopRequest] : ["GET /v1/runs HTTP/1.1"]))
+        #expect(current.requests.isEmpty)
+        #expect(agents.workerActions.isEmpty && agents.notice == nil)
+        if !resumes {
+            await agents.stopWorker("w-1")
+            #expect(current.requests == [stopRequest])
+        }
+    }
+
+    @Test func workerStopRejectsAnEndpointThatWasLeftAndReselected() async {
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/unused-ac-\(UUID()).sock"])
+        let service = ServiceConnection(endpoint: endpoint)
+        let initial = endpoint.selection
+        endpoint.select(.init(destination: "old", socket: "/tmp/unused-ac-\(UUID()).sock"))
+        endpoint.select(nil)
+
+        await #expect(throws: CancellationError.self) {
+            try await service.writer.stopWorker("w-1", expecting: initial)
+        }
+    }
+
     @Test func aSupersededOfflineRefreshCannotStartOrReadTheLocalService() async throws {
         let gate = DispatchSemaphore(value: 0)
         let remote = try RecordingSocket { _ in

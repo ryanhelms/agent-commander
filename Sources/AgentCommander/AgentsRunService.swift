@@ -67,7 +67,7 @@ extension ServiceClient {
                         fields: [String: String]())
     }
 
-    func stopWorker(_ workerID: String) throws {
-        _ = try request("/v1/workers/\(workerID)/stop", fields: [String: String]())
+    func stopWorker(_ workerID: String, expecting expected: ServiceEndpoint.Selection) throws {
+        _ = try request("/v1/workers/\(workerID)/stop", fields: [String: String](), expecting: expected)
     }
 }
