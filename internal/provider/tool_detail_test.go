@@ -113,3 +113,33 @@ func TestLargeDetailsSplitBatches(t *testing.T) {
 		t.Fatalf("batches %d, pending %d", len(s.batches), len(s.details))
 	}
 }
+
+func TestACPWireToolDetailKeepsExplicitNativeFormNames(t *testing.T) {
+	for _, tc := range []struct{ name, kind, title, want string }{
+		{"ExitPlanMode", "switch_mode", "Approve Plan", "ExitPlanMode"},
+		{"ExitPlanMode", "other", "Other tool", ""},
+		{"", "switch_mode", "ExitPlanMode", ""},
+		{"AskUserQuestion", "other", "Ask questions", "AskUserQuestion"},
+		{"request_user_input", "other", "Request input", "request_user_input"},
+		{"mcp__repo__AskUserQuestion", "other", "Remote tool", ""},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			d := wireToolDetail([]byte(`{"sessionUpdate":"tool_call","toolCallId":"call","name":"` + tc.name +
+				`","kind":"` + tc.kind + `","title":"` + tc.title + `"}`))
+			if d == nil || d.Name != tc.want || d.Title != tc.title {
+				t.Fatalf("wrong wire tool identity: %+v, want name %q", d, tc.want)
+			}
+		})
+	}
+}
+
+func TestACPToolNameProjectionRequiresTheSameCall(t *testing.T) {
+	detail := &service.ToolDetail{Key: "exact", Kind: "tool", Name: "ExitPlanMode", ToolKind: "switch_mode"}
+	for _, tc := range []struct{ id, want string }{{"exact", "ExitPlanMode"}, {"other", "Ordinary title"}} {
+		event := service.ConsoleEvent{Kind: "tool_update", ToolID: tc.id, Name: "Ordinary title", Text: "Progress"}
+		projectACPToolName(&event, detail)
+		if event.Name != tc.want || event.Kind != "tool_update" || event.Text != "Progress" {
+			t.Fatalf("unexpected tool event projection: %+v", event)
+		}
+	}
+}

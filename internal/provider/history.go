@@ -232,8 +232,9 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 				}
 				continue
 			}
-			event := service.ConsoleEvent{}
+			event, isClaudeSignal := replayClaudeSignal(obs)
 			switch {
+			case isClaudeSignal:
 			case obs.GetText() != nil:
 				event.Text = obs.GetText().GetText()
 				switch obs.GetText().Speaker {
@@ -246,6 +247,7 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 				}
 			case obs.GetTool() != nil:
 				event = retainedToolEvent(obs.GetTool())
+				projectACPToolName(&event, observedToolDetail(obs))
 			case obs.GetInput() != nil:
 				event.Kind, event.Text = "output", "Past request: "+obs.GetInput().Prompt
 			case obs.GetTurnEnded() != nil && obs.GetSourceCursor() != "":
@@ -254,16 +256,27 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 					event.Text += " · " + reason
 				}
 			case obs.GetGap() != nil:
-				event.Kind, event.Text = "output", obs.GetGap().Reason
+				// A gap describes missing history. Its cursor is a boundary,
+				// so bypass exact source linking for the preview.
+				appendEvent(service.ConsoleEvent{
+					Kind: "output",
+					Text: obs.GetGap().GetReason(),
+					ACP:  acpprocessor.Reference("provider", "", "agentacp.gap", ""),
+				})
+				continue
 			case typedObservation(obs):
 				event = acpExtensionEvent(obs, "provider")
 				typedTail = obs.GetSourceCursor() == ""
 			case obs.GetExtension() != nil:
 				if obs.GetExtension().GetType() == runtime.ACPReplaySource {
 					update, _ := acpprocessor.ExtensionUpdate(obs.GetExtension())
-					if typedRow && len(events) > 0 {
+					event = acpObservationActivity(&update, obs, "provider")
+					if typedRow && len(events) > 0 && canReplaceTypedReplay(events[len(events)-1], event) {
 						last := &events[len(events)-1]
-						replacement := previewConsoleEvent(acpObservationActivity(&update, obs, "provider"))
+						replacement := previewConsoleEvent(event)
+						if replacement.ACP != nil && replacement.ACP.Kind == "subagent_update" && replacement.ACP.Cursor != "" {
+							replacement.ACP.PageCursor, replacement.ACP.TurnID = pageCursor, obs.GetTurnId()
+						}
 						replacement.Sequence = last.Sequence
 						bytes += len(replacement.Text) - len(last.Text)
 						*last = replacement
@@ -275,7 +288,6 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 					if len(events) > 0 && linkReplaySource(&events[len(events)-1], &update, obs.Cursor) {
 						continue
 					}
-					event = acpObservationActivity(&update, obs, "provider")
 				} else {
 					if len(events) > 0 {
 						linkPiToolResult(&events[len(events)-1], obs)
@@ -285,7 +297,16 @@ func projectConsoleHistory(read func(cursor string) (*model.ReadHistoryResponse,
 			default:
 				continue
 			}
-			if cursor := obs.GetSourceCursor(); cursor != "" {
+			if event.ACP != nil && (event.ACP.Kind == "subagent_update" || event.ACP.Kind == "child_permission") {
+				// Child records keep their own exact source and its page, including
+				// when the runtime retained the original as the extension itself.
+				if cursor := obs.GetSourceCursor(); cursor != "" {
+					event.ACP.Cursor = acpprocessor.Reference("provider", cursor, event.ACP.Kind, "").Cursor
+				}
+				if event.ACP.Cursor != "" {
+					event.ACP.PageCursor, event.ACP.TurnID = pageCursor, obs.GetTurnId()
+				}
+			} else if cursor := obs.GetSourceCursor(); cursor != "" {
 				if event.ACP != nil && (event.ACP.MessageOp != "" || event.ACP.PlanIdentity != "") {
 					event.ACP.Cursor = cursor
 				} else if ext := paramsSource(obs); ext.GetType() == runtime.ACPUpdateParamsSource {
@@ -367,6 +388,18 @@ func retainedCodexCall(obs *model.Observation, result *service.ConsoleEvent) (se
 	return call, true
 }
 
+// An unlinked child preview can only be replaced by evidence of the same child
+// and state. A child record cannot replace a non-child preview.
+func canReplaceTypedReplay(previous, next service.ConsoleEvent) bool {
+	previousChild := previous.ACP != nil && previous.ACP.Kind == "subagent_update"
+	nextChild := next.ACP != nil && next.ACP.Kind == "subagent_update"
+	if !previousChild && !nextChild {
+		return true
+	}
+	return previousChild && nextChild && previous.ACP.Child != nil &&
+		next.ACP.Child != nil && *previous.ACP.Child == *next.ACP.Child
+}
+
 func linkReplaySource(event *service.ConsoleEvent, update *acpprocessor.Update, cursor string) bool {
 	if event.ACP != nil {
 		return false
@@ -386,6 +419,9 @@ func linkReplaySource(event *service.ConsoleEvent, update *acpprocessor.Update, 
 	}
 	if matches {
 		event.ACP = update.Activity("provider", cursor)
+		if event.ToolID != "" {
+			projectACPToolName(event, wireToolDetail(update.Raw))
+		}
 	}
 	return matches
 }

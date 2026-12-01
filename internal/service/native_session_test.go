@@ -195,15 +195,53 @@ func TestNativePermissionChoiceBoundToQuestion(t *testing.T) {
 	f := newFixture(t)
 	coordinator := f.run()
 	w := f.delegate(coordinator, "child")
-	ask := map[string]any{"question": "Create fixture?", "choices": []QuestionChoice{{"once", "Allow once"}, {"deny", "Deny"}}}
+	ask := map[string]any{"question": "Create fixture?", "choices": []QuestionChoice{{ID: "once", Label: "Allow once", Kind: "allow_once"}, {ID: "deny", Label: "Deny", Kind: "future_kind"}}}
 	var q Question
 	raw := f.call("POST", "/v1/workers/"+w.ID+"/questions", w.Token, ask, 201, "native-input")
-	if err := json.Unmarshal(raw, &q); err != nil || !strings.Contains(q.Question, "Allow once [once]") || len(q.Choices) != 2 {
-		t.Fatal("choices missing from the interactive question")
+	if err := json.Unmarshal(raw, &q); err != nil || q.Question != "Create fixture?\nReply with one of the IDs in brackets.\nAllow once [once]\nDeny [deny]" ||
+		len(q.Choices) != 2 || q.Choices[0].Kind != "allow_once" || !strings.Contains(string(raw), `{"id":"deny","label":"Deny"}`) {
+		t.Fatalf("unexpected question or choice projection: %s", raw)
 	}
 	path := "/v1/requests/" + q.ID + "/reply"
 	f.call("POST", path, "", map[string]string{"answer": "some-other-choice"}, 400, "")
 	f.call("POST", path, w.Token, map[string]string{"answer": "once"}, 403, "")
 	f.call("POST", path, "", map[string]string{"answer": "once"}, 200, "")
 	f.call("POST", path, "", map[string]string{"answer": "deny"}, 409, "")
+}
+
+func TestNativePermissionKindKeepsPriorQuestionReceipt(t *testing.T) {
+	f := newFixture(t)
+	coordinator := f.run()
+	w := f.delegate(coordinator, "child")
+	path := "/v1/workers/" + w.ID + "/questions"
+	choices := []QuestionChoice{{ID: "once", Label: "Allow once"}}
+	ask := map[string]any{"question": "Create fixture?", "choices": choices}
+	var original, replay Question
+	if err := json.Unmarshal(f.call("POST", path, w.Token, ask, 201, "old-receipt"), &original); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state legacyDatabase
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	oldIntent := digest(`{"Question":"Create fixture?","Choices":[{"id":"once","label":"Allow once"}]}`)
+	if got := state.Receipts[receiptKey(w.ID, path, "old-receipt")]; got != (retryReceipt{Intent: oldIntent, Target: original.ID}) {
+		t.Fatalf("receipt changed from the old encoding: %+v", got)
+	}
+	if f.api, err = New(f.dir, f.p); err != nil {
+		t.Fatal(err)
+	}
+	choices[0].Kind = "allow_once"
+	if err := json.Unmarshal(f.call("POST", path, w.Token, ask, 200, "old-receipt"), &replay); err != nil {
+		t.Fatal(err)
+	}
+	if replay.ID != original.ID || replay.Question != original.Question {
+		t.Fatalf("kind altered the original question: got %+v, want %+v", replay, original)
+	}
+	choices[0].Label = "Always allow"
+	f.call("POST", path, w.Token, ask, 409, "old-receipt")
 }

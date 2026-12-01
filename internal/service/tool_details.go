@@ -233,11 +233,30 @@ func (l *toolDetailLog) put(record ToolDetail) {
 	}
 }
 
+// revisedToolName keeps explicit native form identities when later ACP
+// updates report display titles for the same tool.
+func revisedToolName(previous, reported string) string {
+	if reported == "" {
+		return previous
+	}
+	switch previous {
+	case "ExitPlanMode", "AskUserQuestion", "request_user_input":
+		return previous
+	default:
+		return reported
+	}
+}
+
 func mergeToolDetail(old ToolDetail, next ToolDetail) ToolDetail {
 	merged := old
 	merged.Key, merged.Kind = next.Key, next.Kind
 	merged.JobDetail, merged.TurnEndDetail = next.JobDetail, next.TurnEndDetail
 	merged.PlanEvent = next.PlanEvent
+	if next.Kind == "tool" && old.Kind == "tool" {
+		merged.Name = revisedToolName(old.Name, next.Name)
+	} else if next.Name != "" {
+		merged.Name = next.Name
+	}
 	// The stored record shares old's map, so changes go to a copy.
 	merged.Shortened = maps.Clone(old.Shortened)
 	if merged.Sequence == 0 || next.Kind == "plan" {
@@ -248,7 +267,7 @@ func mergeToolDetail(old ToolDetail, next ToolDetail) ToolDetail {
 		from string
 		name string
 	}{
-		{&merged.Name, next.Name, ""}, {&merged.Title, next.Title, ""}, {&merged.ToolKind, next.ToolKind, ""},
+		{&merged.Title, next.Title, ""}, {&merged.ToolKind, next.ToolKind, ""},
 		{&merged.Input, next.Input, "input"}, {&merged.Result, next.Result, "result"}, {&merged.Content, next.Content, "content"},
 	} {
 		if field.from == "" {

@@ -167,3 +167,30 @@ func TestNoticeSeverityProjection(t *testing.T) {
 		t.Fatal("validation accepted invalid notice severity metadata")
 	}
 }
+
+func TestChildActivitySchema(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	for _, fixture := range []struct {
+		kind, identity, state string
+		valid                 bool
+	}{
+		{"subagent_update", id, "", true},
+		{"subagent_update", id, "unknown", true},
+		{"subagent_update", id, "unset", true},
+		{"child_permission", id, "blocked", true},
+		{"subagent_update", id, "blocked", false},
+		{"child_permission", id, "running", false},
+		{"child_permission", id, "", false},
+		{"state_update", id, "running", false},
+		{"subagent_update", id, "future-state", false},
+		{"subagent_update", "raw-session-id", "running", false},
+		{"subagent_update", "", "running", false},
+		{"subagent_update", strings.ToUpper(id), "running", false},
+	} {
+		activity := Reference("provider", "cursor", fixture.kind, "")
+		activity.Child = &ChildActivity{ID: fixture.identity, State: fixture.state}
+		if activity.Valid() != fixture.valid {
+			t.Errorf("unexpected validity for %+v on %s", activity.Child, fixture.kind)
+		}
+	}
+}

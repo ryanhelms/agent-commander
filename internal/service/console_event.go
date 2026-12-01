@@ -2,6 +2,14 @@ package service
 
 import "agentcommander/internal/acpprocessor"
 
+const (
+	ProviderModelAPIError        = "model_api_error"
+	ProviderHookSystemMessage    = "hook_system_message"
+	ProviderHookNonBlockingError = "hook_non_blocking_error"
+	ProviderHookBlocked          = "hook_blocked"
+	MaxProviderSignalBytes       = 512
+)
+
 // ConsoleEvent preserves a provider event for structured conversation views.
 type ConsoleEvent struct {
 	ACP      *acpprocessor.Activity `json:"acp,omitempty"`
@@ -13,10 +21,29 @@ type ConsoleEvent struct {
 	Name           string `json:"name,omitempty"`
 	Phase          string `json:"phase,omitempty"`
 	Text           string `json:"text,omitempty"`
+	ProviderSignal string `json:"provider_signal,omitempty"`
 	// TextID addresses one provider text block across console events. TextOp
 	// appends to or replaces that block's displayed text.
 	TextID string `json:"text_id,omitempty"`
 	TextOp string `json:"text_op,omitempty"`
+}
+
+func (event ConsoleEvent) validProviderSignal() bool {
+	if event.ProviderSignal == "" {
+		return true
+	}
+	if len(event.Text) > MaxProviderSignalBytes || event.ToolID != "" {
+		return false
+	}
+	_, _, op := event.textAddress()
+	switch event.ProviderSignal {
+	case ProviderModelAPIError:
+		return (event.Kind == "text" || event.Kind == "output") && (op == "" || op == "replace")
+	case ProviderHookSystemMessage, ProviderHookNonBlockingError, ProviderHookBlocked:
+		return event.Kind == "output" && op == ""
+	default:
+		return false
+	}
 }
 
 // validTextStream accepts an optional addressed text operation. The address

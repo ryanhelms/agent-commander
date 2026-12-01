@@ -69,7 +69,15 @@ func (s *service) ask(req *http.Request, actor string) (outcome, error) {
 	if err := validateChoices(in.Choices); err != nil {
 		return outcome{}, err
 	}
-	key, intent, target, err := s.receipt(req, actor, in)
+	// A kind describes how to render an offered choice. It does not change
+	// request identity, including receipts stored before kind was available.
+	receiptInput := in
+	receiptInput.Choices = slices.Clone(in.Choices)
+	for i := range in.Choices {
+		receiptInput.Choices[i].Kind = ""
+		in.Choices[i].Kind = PermissionChoiceKind(in.Choices[i].Kind)
+	}
+	key, intent, target, err := s.receipt(req, actor, receiptInput)
 	if err != nil {
 		return outcome{}, err
 	}

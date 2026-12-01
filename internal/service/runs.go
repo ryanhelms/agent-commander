@@ -410,6 +410,9 @@ func (s *service) output(req *http.Request, actor string) (outcome, error) {
 		if !event.validTextStream() {
 			return outcome{}, bad("invalid console text stream")
 		}
+		if !event.validProviderSignal() {
+			return outcome{}, bad("invalid console provider signal")
+		}
 		if len(event.Text) > 17<<10 || len(event.ToolID) > 256 || len(event.Name) > 256 || len(event.Phase) > 64 {
 			return outcome{}, bad("console event exceeds size limit")
 		}

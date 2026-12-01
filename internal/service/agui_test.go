@@ -37,6 +37,24 @@ func TestFoldedToolKeepsEverySourceReference(t *testing.T) {
 	}
 }
 
+func TestWorkspaceKeepsNativeToolNameAcrossTitleUpdates(t *testing.T) {
+	messages := aguiMessages("w", []ConsoleEvent{
+		{Sequence: 1, Kind: "tool_call", ToolID: "native", Name: "ExitPlanMode"},
+		{Sequence: 2, Kind: "tool_call", ToolID: "ordinary", Name: "First title"},
+		{Sequence: 3, Kind: "tool_update", ToolID: "native", Name: "Review plan"},
+		{Sequence: 4, Kind: "tool_update", ToolID: "ordinary", Name: "Latest title"},
+	})
+	if len(messages) != 2 {
+		t.Fatalf("expected two folded tool calls, got %d", len(messages))
+	}
+	for index, want := range []string{"ExitPlanMode", "Latest title"} {
+		calls := messages[index].ToolCalls
+		if len(calls) != 1 || calls[0].Function.Name != want {
+			t.Errorf("row %d: tool name should be %q, got %+v", index, want, calls)
+		}
+	}
+}
+
 func TestAGUIWorkspaceStream(t *testing.T) {
 	f := newFixture(t)
 	coordinator := f.run()

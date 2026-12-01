@@ -1,10 +1,12 @@
 package provider
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	model "agent-acp.local/sdks/go/model"
+	"agentcommander/internal/service"
 )
 
 func TestACPPermissionUsesItsOwnToolCallID(t *testing.T) {
@@ -26,6 +28,152 @@ func TestACPPermissionUsesItsOwnToolCallID(t *testing.T) {
 			observation := &model.Observation{SourceRecord: &model.Extension{Type: tc.kind, Data: []byte(tc.data)}}
 			if got := acpPermissionToolCallID(observation, tc.v2); got != tc.want {
 				t.Fatalf("tool call ID = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestACPPermissionChoicesKeepPortableOfferAndScopedKinds(t *testing.T) {
+	const session = "bound-session"
+	const options = `{"sessionId":"bound-session","options":[
+		{"optionId":"same","kind":"allow_once","name":"native label"},
+		{"optionId":"skip","kind":"reject_once"},
+		{"optionId":"persistent","kind":"allow_always"},
+		{"optionId":"never","kind":"reject_always"},
+		{"optionId":"unknown","kind":"vendor_kind"},
+		{"optionId":"duplicate","kind":"reject_once"},
+		{"optionId":"duplicate","kind":"allow_always"},
+		{"optionId":"filtered","kind":"allow_always"}
+	]}`
+	request := &model.InputRequest{RequestId: "portable-request", Choices: []*model.Choice{
+		{Id: "skip", Label: "Skip this request"},
+		{Id: "same", Label: "Proceed this time"},
+		{Id: "persistent", Label: "Allow future requests"},
+		{Id: "never", Label: "Reject future requests"},
+		{Id: "unknown", Label: "Provider-defined action"},
+		{Id: "duplicate", Label: "Ambiguous metadata"},
+		{Id: "portable-only", Label: "Portable choice"},
+	}}
+	want := []service.QuestionChoice{
+		{ID: "skip", Label: "Skip this request", Kind: "reject_once"},
+		{ID: "same", Label: "Proceed this time", Kind: "allow_once"},
+		{ID: "persistent", Label: "Allow future requests", Kind: "allow_always"},
+		{ID: "never", Label: "Reject future requests", Kind: "reject_always"},
+		{ID: "unknown", Label: "Provider-defined action"},
+		{ID: "duplicate", Label: "Ambiguous metadata"},
+		{ID: "portable-only", Label: "Portable choice"},
+	}
+	source := func(kind, data string) *model.Extension {
+		return &model.Extension{Type: kind, MediaType: "application/json", Data: []byte(data)}
+	}
+	observation := &model.Observation{
+		Session:      &model.SessionRef{SessionId: session},
+		Event:        &model.Observation_Input{Input: request},
+		SourceRecord: source(acpPermissionSource, options),
+	}
+	if got := acpPermissionChoices(observation); !slices.Equal(got, want) {
+		t.Fatalf("choices = %+v, want %+v", got, want)
+	}
+
+	// A later request can reuse option IDs with different semantics.
+	request.RequestId = "another-request"
+	observation.SourceRecord = source(acpPermissionSource, `{"sessionId":"bound-session","options":[{"optionId":"same","kind":"reject_once"}]}`)
+	if got := acpPermissionChoices(observation); got[1].Kind != "reject_once" || request.GetRequestId() != "another-request" {
+		t.Fatalf("choice did not come from the exact portable request: %+v", got)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		source *model.Extension
+	}{
+		{name: "omitted"},
+		{name: "unrelated source", source: source("acp.update", options)},
+		{name: "foreign session", source: source(acpPermissionSource, strings.Replace(options, session, "other-session", 1))},
+		{name: "malformed", source: source(acpPermissionSource, `{"sessionId":"bound-session","options":false}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observation.SourceRecord = tc.source
+			got := acpPermissionChoices(observation)
+			if len(got) != len(want) {
+				t.Fatalf("choice count = %d, want %d", len(got), len(want))
+			}
+			for i, choice := range got {
+				if choice.ID != want[i].ID || choice.Label != want[i].Label || choice.Kind != "" {
+					t.Errorf("choice %d = %+v, want unchanged ID and label without kind", i, choice)
+				}
+			}
+		})
+	}
+}
+
+func TestACPApprovalToolKeepsOnlyExactPendingPlanEvidence(t *testing.T) {
+	const tool = `{"toolCallId":"plan-call","name":"ExitPlanMode","kind":"switch_mode","rawInput":
+		{"plan":"# Test the change\nRun the focused suite.","planFilePath":"/private/owner-only.plan","secret":"private"}}`
+	const expected = `{"plan":"# Test the change\nRun the focused suite."}`
+	cases := []struct {
+		name, session, sourceType, tool, questionTool, questionState, wantName, wantInput string
+		v2                                                                                bool
+	}{
+		{name: "v1 exact", tool: tool, wantName: "ExitPlanMode", wantInput: expected},
+		{name: "v2 exact subject ignores v1 payload", tool: tool, v2: true, wantName: "ExitPlanMode", wantInput: expected},
+		{name: "foreign session", session: "other", tool: tool},
+		{name: "unrelated source", sourceType: "acp.update", tool: tool},
+		{name: "unrelated question", tool: tool, questionTool: "other-call"},
+		{name: "cancelled question", tool: tool, questionState: "cancelled"},
+		{name: "answered question", tool: tool, questionState: "answered"},
+		{name: "title only", tool: strings.Replace(tool, `"name":"ExitPlanMode"`, `"title":"ExitPlanMode"`, 1)},
+		{name: "unrelated kind", tool: strings.Replace(tool, "switch_mode", "other", 1)},
+		{name: "invalid plan argument", tool: `{"toolCallId":"plan-call","name":"ExitPlanMode","kind":"switch_mode","rawInput":{"plan":["bad"]}}`, wantName: "ExitPlanMode"},
+		{name: "oversized argument", tool: `{"toolCallId":"plan-call","name":"ExitPlanMode","kind":"switch_mode","rawInput":{"plan":"` + strings.Repeat("x", service.MaxToolDetailField) + `"}}`, wantName: "ExitPlanMode"},
+		{name: "oversized encoded plan", tool: `{"toolCallId":"plan-call","name":"ExitPlanMode","kind":"switch_mode","rawInput":{"plan":"` + strings.Repeat("<", service.MaxToolDetailField/6+1) + `"}}`, wantName: "ExitPlanMode"},
+		{name: "other native form keeps only name", tool: strings.Replace(tool, "ExitPlanMode", "AskUserQuestion", 1), wantName: "AskUserQuestion"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			session, kind := tc.session, tc.sourceType
+			if session == "" {
+				session = "bound-session"
+			}
+			if kind == "" {
+				kind = acpPermissionSource
+			}
+			payload := `{"sessionId":"` + session + `","toolCall":` + tc.tool + `}`
+			if tc.v2 {
+				payload = `{"sessionId":"` + session + `","toolCall":{"toolCallId":"wrong"},"subject":{"type":"tool_call","toolCall":` + tc.tool + `}}`
+			}
+			offer := &model.InputRequest{RequestId: "portable-request", Choices: []*model.Choice{{Id: "once", Label: "Exact reply"}}}
+			observation := &model.Observation{
+				Session:      &model.SessionRef{SessionId: "bound-session"},
+				Event:        &model.Observation_Input{Input: offer},
+				SourceRecord: &model.Extension{Type: kind, MediaType: "application/json", Data: []byte(payload)},
+			}
+			q := service.Question{Status: tc.questionState, ProviderToolCallID: tc.questionTool}
+			if q.Status == "" {
+				q.Status = "pending"
+			}
+			if q.ProviderToolCallID == "" {
+				q.ProviderToolCallID = "plan-call"
+			}
+			screen := &screen{}
+			recordACPApprovalTool(screen, observation, tc.v2, q, nil)
+			if tc.wantName == "" {
+				if len(screen.events) != 0 || len(screen.details) != 0 {
+					t.Fatalf("unbound or unrecognized record supplied tool evidence: %+v %+v", screen.events, screen.details)
+				}
+			} else {
+				if len(screen.events) != 1 || len(screen.details) != 1 {
+					t.Fatalf("missing approval evidence: %+v %+v", screen.events, screen.details)
+				}
+				event, detail := screen.events[0], screen.details[0]
+				if event.Kind != "tool_update" || event.ToolID != "plan-call" || event.Name != tc.wantName ||
+					event.Text != "" || event.CommanderInput != "" ||
+					detail.Key != event.ToolID || detail.Name != tc.wantName || detail.Input != tc.wantInput {
+					t.Fatalf("wrong approval evidence: %+v %+v", event, detail)
+				}
+			}
+			wantChoices := []service.QuestionChoice{{ID: "once", Label: "Exact reply"}}
+			if got := acpPermissionChoices(observation); !slices.Equal(got, wantChoices) {
+				t.Fatalf("approval evidence changed the portable offer: %+v", got)
 			}
 		})
 	}
