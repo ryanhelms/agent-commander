@@ -340,6 +340,12 @@ actor ServiceClient {
         return try Self.send(socket: socket, path: path, body: body, operationID: operationID)
     }
 
+    func request(_ path: String, body: Data, operationID: String? = nil, reportsStatus: Bool = false,
+                 expecting expected: ServiceEndpoint.Selection) throws -> Data {
+        try Self.send(socket: checkedSocket(expecting: expected), path: path, body: body,
+                      operationID: operationID, reportsStatus: reportsStatus)
+    }
+
     /// One request over the owner socket. `transfer`, when given, lets the caller end it early.
     /// With `reportsStatus`, a refusal is a `ServiceStatusError` carrying its HTTP status.
     static func send(socket: String, path: String, body: Data?, operationID: String?,

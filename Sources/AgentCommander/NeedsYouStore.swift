@@ -119,14 +119,18 @@ final class NeedsYouStore {
         sending.insert(item.id)
         let selection = agents.service.selection
         defer { if selection == agents.service.selection { sending.remove(item.id) } }
+        let endpoint = agents.service.endpoint.selection
         do {
-            try await agents.service.writer.reply(to: item.id, answer: text, operationID: key, generation: generation)
-            guard selection == agents.service.selection else { return false }
+            try await agents.service.writer.reply(to: item.id, answer: text, operationID: key,
+                                                 generation: generation, expecting: endpoint)
+            guard selection == agents.service.selection, endpoint == agents.service.endpoint.selection else { return false }
             replyAttempts.removeValue(forKey: item.id)
             await agents.refreshLegacy()
-            return selection == agents.service.selection
+            return selection == agents.service.selection && endpoint == agents.service.endpoint.selection
+        } catch is CancellationError {
+            return false
         } catch {
-            guard selection == agents.service.selection else { return false }
+            guard selection == agents.service.selection, endpoint == agents.service.endpoint.selection else { return false }
             agents.notice = "Reply to \(item.worker.name): \(error.localizedDescription)"
             await agents.refreshLegacy()
             return false

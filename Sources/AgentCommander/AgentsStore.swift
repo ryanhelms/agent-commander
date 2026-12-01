@@ -227,10 +227,11 @@ final class AgentsStore {
         guard !isOpeningProject else { return nil }
         isOpeningProject = true
         let selection = service.selection
+        let endpoint = service.endpoint.selection
         defer { if selection == service.selection { isOpeningProject = false } }
         let generation = serviceGeneration
         do {
-            let project = try await api.openProject(path: path)
+            let project = try await api.openProject(path: path, expecting: endpoint)
             guard generation == serviceGeneration else { return nil }
             projectCatalog = .supported
             if let index = projects.firstIndex(where: { $0.id == project.id }) {
@@ -241,6 +242,8 @@ final class AgentsStore {
             return project
         } catch let refusal as ServiceStatusError where Self.meansNoCatalog(refusal) {
             if generation == serviceGeneration { projectCatalog = .unsupported }
+            return nil
+        } catch is CancellationError {
             return nil
         } catch {
             guard selection == service.selection else { return nil }
@@ -342,9 +345,12 @@ final class AgentsStore {
         guard !isStopping else { return }
         isStopping = true
         let selection = service.selection
+        let endpoint = service.endpoint.selection
         defer { if selection == service.selection { isStopping = false } }
         do {
-            try await api.stop(runID: run.id)
+            try await api.stop(runID: run.id, expecting: endpoint)
+        } catch is CancellationError {
+            return
         } catch {
             if selection == service.selection { notice = error.localizedDescription }
         }
@@ -394,8 +400,8 @@ final class AgentsStore {
     private func setWorkerControl(_ id: String, held: Bool) async {
         guard canControlWorker(id),
               let generation = workerTarget(id)?.1.control?.generation else { return }
-        _ = await performWorkerAction(id, label: held ? "Take control" : "Hand back input") {
-            try await api.setWorkerControl(id, held: held, generation: generation)
+        _ = await performWorkerAction(id, label: held ? "Take control" : "Hand back input") { endpoint in
+            try await api.setWorkerControl(id, held: held, generation: generation, expecting: endpoint)
         }
     }
 
@@ -434,8 +440,9 @@ final class AgentsStore {
             attempt.text == text && attempt.generation == control.generation ? attempt.id : nil
         } ?? UUID().uuidString
         followUpAttempts[id] = (text, control.generation, operationID)
-        let accepted = await performWorkerAction(id, label: "Send follow-up") {
-            try await api.sendFollowUp(to: id, text: text, generation: control.generation, operationID: operationID)
+        let accepted = await performWorkerAction(id, label: "Send follow-up") { endpoint in
+            try await api.sendFollowUp(to: id, text: text, generation: control.generation,
+                                       operationID: operationID, expecting: endpoint)
         }
         if accepted, followUpAttempts[id]?.id == operationID { followUpAttempts[id] = nil }
         return accepted
@@ -468,8 +475,8 @@ final class AgentsStore {
             attempt.text == fingerprint && attempt.generation == control.generation ? attempt.id : nil
         } ?? UUID().uuidString
         followUpAttempts[id] = (fingerprint, control.generation, operationID)
-        let accepted = await performWorkerAction(id, label: "Send follow-up") {
-            try await api.sendFollowUp(to: id, body: body, operationID: operationID)
+        let accepted = await performWorkerAction(id, label: "Send follow-up") { endpoint in
+            try await api.sendFollowUp(to: id, body: body, operationID: operationID, expecting: endpoint)
         }
         if accepted, followUpAttempts[id]?.id == operationID { followUpAttempts[id] = nil }
         return accepted
@@ -478,8 +485,8 @@ final class AgentsStore {
     /// Takes back a follow-up that is still queued for the worker's next turn.
     func cancelFollowUp(_ id: String, messageID: String) async {
         guard canControlWorker(id) else { return }
-        _ = await performWorkerAction(id, label: "Remove queued follow-up") {
-            try await api.cancelFollowUp(id, messageID: messageID)
+        _ = await performWorkerAction(id, label: "Remove queued follow-up") { endpoint in
+            try await api.cancelFollowUp(id, messageID: messageID, expecting: endpoint)
         }
     }
 
@@ -488,8 +495,8 @@ final class AgentsStore {
         // Addressed to the turn and generation of the same control record the gate just read. An
         // older service or another provider reports no active turn and keeps the original request.
         let target = interruptTarget(id)
-        _ = await performWorkerAction(id, label: "Interrupt worker") {
-            try await api.interruptWorker(id, target: target)
+        _ = await performWorkerAction(id, label: "Interrupt worker") { endpoint in
+            try await api.interruptWorker(id, target: target, expecting: endpoint)
         }
     }
 
@@ -501,18 +508,19 @@ final class AgentsStore {
 
     func stopWorker(_ id: String) async {
         guard canStopWorker(id) else { return }
-        let endpoint = service.endpoint.selection
-        _ = await performWorkerAction(id, label: "Stop worker") {
+        _ = await performWorkerAction(id, label: "Stop worker") { endpoint in
             try await api.stopWorker(id, expecting: endpoint)
         }
     }
 
-    private func performWorkerAction(_ id: String, label: String, perform: () async throws -> Void) async -> Bool {
+    private func performWorkerAction(_ id: String, label: String,
+                                     perform: (ServiceEndpoint.Selection) async throws -> Void) async -> Bool {
         guard connection == .online, workerActions.insert(id).inserted else { return false }
         let selection = service.selection
+        let endpoint = service.endpoint.selection
         defer { if selection == service.selection { workerActions.remove(id) } }
         do {
-            try await perform()
+            try await perform(endpoint)
             guard selection == service.selection else { return false }
             if usingLegacyService { await refresh() }
             return selection == service.selection

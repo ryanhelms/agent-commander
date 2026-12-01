@@ -38,33 +38,36 @@ extension ServiceClient {
         return fields
     }
 
-    func stop(runID: String) throws {
-        _ = try request("/v1/runs/\(runID)/stop", fields: [String: String]())
+    func stop(runID: String, expecting expected: ServiceEndpoint.Selection) throws {
+        _ = try request("/v1/runs/\(runID)/stop", fields: [String: String](), expecting: expected)
     }
 
-    func setWorkerControl(_ workerID: String, held: Bool, generation: Int) throws {
+    func setWorkerControl(_ workerID: String, held: Bool, generation: Int,
+                          expecting expected: ServiceEndpoint.Selection) throws {
         struct Change: Encodable { let held: Bool; let generation: Int }
-        _ = try request("/v1/workers/\(workerID)/control", fields: Change(held: held, generation: generation))
+        _ = try request("/v1/workers/\(workerID)/control", fields: Change(held: held, generation: generation),
+                        expecting: expected)
     }
 
-    func sendFollowUp(to workerID: String, text: String, generation: Int, operationID: String) throws {
+    func sendFollowUp(to workerID: String, text: String, generation: Int, operationID: String,
+                      expecting expected: ServiceEndpoint.Selection) throws {
         struct FollowUp: Encodable { let text: String; let generation: Int }
         _ = try request("/v1/workers/\(workerID)/messages",
-                        fields: FollowUp(text: text, generation: generation), operationID: operationID)
+                        fields: FollowUp(text: text, generation: generation), operationID: operationID, expecting: expected)
     }
 
     /// Sends a follow-up whose content carries file context: `body` is the whole JSON request,
     /// `{ "generation": N, "content": [...] }`, already encoded and checked against the service's
     /// request bound by `FollowUpContent.requestBody`. The same route and idempotency header as text.
-    func sendFollowUp(to workerID: String, body: Data, operationID: String) throws {
-        _ = try Self.send(socket: socket, path: "/v1/workers/\(workerID)/messages", body: body,
-                          operationID: operationID)
+    func sendFollowUp(to workerID: String, body: Data, operationID: String,
+                      expecting expected: ServiceEndpoint.Selection) throws {
+        _ = try request("/v1/workers/\(workerID)/messages", body: body, operationID: operationID, expecting: expected)
     }
 
     /// Takes back a follow-up that is still queued. The service refuses once it has started.
-    func cancelFollowUp(_ workerID: String, messageID: String) throws {
+    func cancelFollowUp(_ workerID: String, messageID: String, expecting expected: ServiceEndpoint.Selection) throws {
         _ = try request("/v1/workers/\(Self.percentEncoded(workerID))/messages/\(Self.percentEncoded(messageID))/cancel",
-                        fields: [String: String]())
+                        fields: [String: String](), expecting: expected)
     }
 
     func stopWorker(_ workerID: String, expecting expected: ServiceEndpoint.Selection) throws {

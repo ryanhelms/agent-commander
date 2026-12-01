@@ -309,7 +309,7 @@ private final class RecordingSocket: @unchecked Sendable {
             _ = try? await client.runs()
             _ = try? await client.workerHistory("w-1", source: .live)
             _ = try? await client.elicitations("w-1")
-            _ = try? await client.stop(runID: "r-1")
+            _ = try? await client.stop(runID: "r-1", expecting: endpoint.selection)
             do { for try await _ in await client.watchRuns() {} } catch {}
             do { for try await _ in client.watchAdapterUpdates() {} } catch {}
         }
@@ -561,6 +561,151 @@ private final class RecordingSocket: @unchecked Sendable {
 
         await #expect(throws: CancellationError.self) {
             try await service.writer.stopWorker("w-1", expecting: initial)
+        }
+    }
+
+    @Test func queuedAgentsMutationsStayWithTheirService() async throws {
+        let mutations: [(
+            path: String,
+            isPending: @MainActor (AgentsStore) -> Bool,
+            perform: @MainActor (AgentsStore, Run) async -> Void
+        )] = [
+            ("/v1/runs/r-1/stop", { $0.isStopping }, { agents, run in
+                await agents.stop(run)
+            }),
+            ("/v1/workers/w-1/control", { $0.workerActions.contains("w-1") }, { agents, _ in
+                await agents.handBack("w-1")
+            }),
+            ("/v1/projects", { $0.isOpeningProject }, { agents, _ in
+                _ = await agents.openProject(path: "/project")
+            })
+        ]
+
+        // Give each queued mutation its own writer, sockets and preferences.
+        for mutation in mutations {
+            for resumes in [false, true] {
+                let gate = DispatchSemaphore(value: 0)
+                let readRequest = "GET /v1/runs HTTP/1.1"
+                let mutationRequest = "POST \(mutation.path) HTTP/1.1"
+                let response = Self.ok(mutation.path == "/v1/projects"
+                    ? #"{"id":"p-1","path":"/project","name":"Project"}"# : "{}")
+                let old = try RecordingSocket { line in
+                    if line == readRequest {
+                        guard gate.wait(timeout: .now() + 5) == .success else { return nil }
+                        return Self.ok(#"{"runs":[]}"#)
+                    }
+                    return response
+                }
+                defer { gate.signal() }
+                let current = try RecordingSocket { _ in response }
+                let suite = UUID().uuidString
+                let defaults = try #require(UserDefaults(suiteName: suite))
+                defer { defaults.removePersistentDomain(forName: suite) }
+                let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": current.path])
+                endpoint.select(.init(destination: "old", socket: old.path))
+                let service = ServiceConnection(endpoint: endpoint)
+                let agents = AgentsStore(service: service, selectionDefaults: defaults)
+                service.didChange = { [weak agents] change in agents?.serviceDidChange(change) }
+                func run(on host: String) -> Run {
+                    let control = WorkerControl(held: true, generation: 3, interruptRequested: nil, messages: nil)
+                    let worker = Worker(id: "w-1", name: "Worker", role: "worker", parentID: "lead", runID: "r-1",
+                                        state: "working", host: host, worktree: "", task: "", output: "", control: control)
+                    return Run(id: "r-1", project: host, path: "/project", task: "", client: "claude",
+                               coordinatorID: "lead", status: "running", workers: [worker], requests: nil)
+                }
+                let oldRun = run(on: "old")
+                agents.runs = [oldRun]
+                service.markOnline()
+                let read = Task { try await service.writer.runs() }
+                await Self.settle { old.requests == [readRequest] }
+                try #require(old.requests == [readRequest])
+                let queued = Task { await mutation.perform(agents, oldRun) }
+                await Self.settle { mutation.isPending(agents) }
+                #expect(mutation.isPending(agents), "\(mutation.path)")
+
+                let currentRun = run(on: "current")
+                if resumes {
+                    service.serviceInterrupted(host: "old")
+                    service.serviceResumed()
+                } else {
+                    endpoint.select(nil)
+                    service.serviceSwitched()
+                    agents.runs = [currentRun]
+                    agents.notice = "Current host"
+                }
+                service.markOnline()
+                gate.signal()
+                _ = try await read.value
+                await queued.value
+
+                #expect(old.requests == (resumes ? [readRequest, mutationRequest] : [readRequest]))
+                #expect(current.requests.isEmpty)
+                #expect(!mutation.isPending(agents))
+                #expect(agents.notice == (resumes ? nil : "Current host"))
+                if !resumes {
+                    #expect(agents.projects.isEmpty)
+                    await mutation.perform(agents, currentRun)
+                    #expect(current.requests == [mutationRequest])
+                    if mutation.path == "/v1/projects" { #expect(agents.projects.map(\.id) == ["p-1"]) }
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func queuedNeedsYouReplyStaysWithItsService(resumes: Bool) async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let readRequest = "GET /v1/runs HTTP/1.1"
+        let replyRequest = "POST /v1/requests/q-1/reply HTTP/1.1"
+        let old = try RecordingSocket { line in
+            if line == readRequest {
+                guard gate.wait(timeout: .now() + 5) == .success else { return nil }
+                return Self.ok(#"{"runs":[]}"#)
+            }
+            return Self.ok("{}")
+        }
+        defer { gate.signal() }
+        let current = try RecordingSocket { _ in Self.ok("{}") }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": current.path])
+        endpoint.select(.init(destination: "old", socket: old.path))
+        let model = CommanderWindowServices(endpoint: endpoint, selectionDefaults: defaults)
+        func run(on host: String) -> Run {
+            let coordinator = Worker(id: "w-1", name: "Coordinator", role: "coordinator", parentID: "", runID: "r-1",
+                                     state: "waiting", host: host, worktree: "", task: "", output: "")
+            let question = Question(id: "q-1", workerID: coordinator.id, question: "Continue?", status: "pending", answer: "")
+            return Run(id: "r-1", project: host, path: "/project", task: "", client: "claude",
+                       coordinatorID: coordinator.id, status: "running", workers: [coordinator], requests: [question])
+        }
+        model.agents.runs = [run(on: "old")]
+        model.service.markOnline()
+        let read = Task { try await model.service.writer.runs() }
+        await Self.settle { old.requests == [readRequest] }
+        try #require(old.requests == [readRequest])
+        let queued = Task { await model.needsYou.reply(requestID: "q-1", text: "Old answer") }
+        await Self.settle { model.needsYou.sending.contains("q-1") }
+        try #require(model.needsYou.sending == ["q-1"])
+        if resumes {
+            model.service.serviceInterrupted(host: "old")
+            model.service.serviceResumed()
+        } else {
+            endpoint.select(nil)
+            model.service.serviceSwitched()
+            model.agents.runs = [run(on: "current")]
+            model.agents.notice = "Current host"
+        }
+        model.service.markOnline()
+        gate.signal()
+        _ = try await read.value
+        #expect(await queued.value == resumes)
+        #expect(old.requests == (resumes ? [readRequest, replyRequest] : [readRequest]))
+        #expect(current.requests.isEmpty && model.needsYou.sending.isEmpty)
+        #expect(model.agents.notice == (resumes ? nil : "Current host"))
+        if !resumes {
+            #expect(await model.needsYou.reply(requestID: "q-1", text: "Current answer"))
+            #expect(current.requests == [replyRequest])
         }
     }
 
