@@ -130,6 +130,23 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		managedResult.Messages[0].ReplyTo != managedPing.MessageID || nick.workspaceStarts.Load() != 1 {
 		t.Fatalf("managed reply or sole turn missing: %+v, starts=%d", managedResult, nick.workspaceStarts.Load())
 	}
+	var messageMode struct{ AnswerMessages bool }
+	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run, AnswerMessages: true}, &messageMode)
+	if !messageMode.AnswerMessages {
+		t.Fatal("message opt-in was not reported")
+	}
+	var question struct{ MessageID string }
+	must(ryan, "send", ryanBinding.Token, chatInput{To: nick.handle, Text: "What is six times seven?", ID: "managed-question"}, &question)
+	var answer inbox
+	must(ryan, "wait", ryanBinding.Token, chatInput{WaitSeconds: 10, ReplyTo: question.MessageID}, &answer)
+	if len(answer.Messages) != 1 || answer.Messages[0].Text != "42" || answer.Messages[0].From != nick.handle ||
+		answer.Messages[0].ReplyTo != question.MessageID || nick.workspaceStarts.Load() != 2 {
+		t.Fatalf("missing correlated real reply or unexpected worker start: %+v, starts=%d", answer, nick.workspaceStarts.Load())
+	}
+	var managedInbox inbox
+	must(nick, "inbox-managed", "", chatInput{As: nick.handle}, &managedInbox)
+	if len(managedInbox.Messages) == 0 || managedInbox.Messages[len(managedInbox.Messages)-1].Text != "What is six times seven?" {
+		t.Fatalf("owner could not read the managed inbox: %+v", managedInbox)
+	}
 	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
-
 }

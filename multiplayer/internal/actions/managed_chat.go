@@ -11,7 +11,7 @@ import (
 
 // ValidateManagedChatAnchor pins the receiver to an owner-selected, dedicated
 // Claude coordinator. A stopped anchor is a template for managed auto-start.
-func ValidateManagedChatAnchor(ctx context.Context, socket, workspace, anchor string) error {
+func ValidateManagedChatAnchor(ctx context.Context, socket, workspace, anchor string, answerMessages bool) error {
 	if !identifier.MatchString(anchor) {
 		return ErrInvalid
 	}
@@ -24,7 +24,7 @@ func ValidateManagedChatAnchor(ctx context.Context, socket, workspace, anchor st
 	if err != nil {
 		return err
 	}
-	if run.ManagedChatReply != "supported" {
+	if run.ManagedChatReply != "supported" || (answerMessages && run.ManagedChatMessages != "supported") {
 		return errors.New("the running Commander service does not support managed chat replies; reload the candidate service")
 	}
 	if run.Client != "claude" || run.Coordinator == "" || !filepath.IsAbs(run.Path) ||
@@ -34,32 +34,35 @@ func ValidateManagedChatAnchor(ctx context.Context, socket, workspace, anchor st
 	return nil
 }
 
-// ManagedChatPing advances one idempotent owner-local reservation. Peer text is
-// checked by the caller and never becomes a provider instruction.
-func ManagedChatPing(ctx context.Context, socket, id, workspace, anchor string, expires time.Time) (pong, terminal bool) {
+// ManagedChatTurn advances one idempotent owner-local reservation.
+func ManagedChatTurn(ctx context.Context, socket, id, workspace, anchor, message string, answerMessages bool, expires time.Time) (reply string, terminal bool) {
 	client, err := commanderClient(socket)
 	if err != nil {
-		return false, false
+		return "", false
 	}
 	defer client.CloseIdleConnections()
 	target := workspaceHandoffURL(id)
 	view, status := callWorkspaceHandoff(ctx, client, http.MethodGet, target, nil)
 	if status == http.StatusNotFound {
 		if !expires.After(time.Now()) {
-			return false, true
+			return "", true
 		}
-		input, _ := json.Marshal(map[string]any{
-			"workspace": workspace, "anchor": anchor, "title": "AC Chat pilot ping",
-			"text":      "This is the owner's AC Chat ping pilot. Do no repository work and do not delegate. Call commander_result with result exactly pong, then finish the turn.",
-			"autoStart": true, "captureReply": true, "expiresAt": expires,
-		})
-		view, status = callWorkspaceHandoff(ctx, client, http.MethodPost, target, input)
+		input := map[string]any{"workspace": workspace, "anchor": anchor, "autoStart": true, "expiresAt": expires}
+		if answerMessages {
+			input["title"], input["text"], input["chatReply"] = "AC Chat reply", message, true
+		} else {
+			input["title"] = "AC Chat pilot ping"
+			input["text"] = "This is the owner's AC Chat ping pilot. Do no repository work and do not delegate. Call commander_result with result exactly pong, then finish the turn."
+			input["captureReply"] = true
+		}
+		body, _ := json.Marshal(input)
+		view, status = callWorkspaceHandoff(ctx, client, http.MethodPost, target, body)
 	}
 	if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusNotFound {
-		return false, true
+		return "", true
 	}
 	if status/100 != 2 || view == nil {
-		return false, false
+		return "", false
 	}
-	return view.Reply == "pong", terminalWorkspaceHandoff(view.State)
+	return view.Reply, terminalWorkspaceHandoff(view.State)
 }

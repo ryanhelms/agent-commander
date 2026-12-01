@@ -18,11 +18,14 @@ const tools = [
   tool('ac_chat_setup', 'Bind this session as your relay handle for one paired peer. Use only on explicit request.', {
     as: string, allowFrom: string,
   }, ['as', 'allowFrom']),
-  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable the bounded ping pilot without an open chat. Anchor is a dedicated local Commander Claude run.', {
-    as: string, allowFrom: string, anchor: string,
+  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies to the selected peer.', {
+    as: string, allowFrom: string, anchor: string, answerMessages: { type: 'boolean' },
   }, ['as', 'allowFrom', 'anchor']),
   tool('ac_chat_stop_managed', 'Disable this handle’s Commander-managed receiver.', {
     as: string,
+  }, ['as']),
+  tool('ac_chat_managed_inbox', 'Read notes from the allowed peer without changing managed mode.', {
+    as: string, after: string,
   }, ['as']),
   tool('ac_chat_send', 'Send a note to the peer handle. Reuse the same id when retrying this exact note.', {
     to: string, text: string, id: string,
@@ -110,9 +113,11 @@ function argumentsFor(name, args) {
   }
   for (const [key, value] of Object.entries(args)) {
     const field = schema.properties[key];
-    const valid = field && (field.type === 'string'
-      ? typeof value === 'string' && value.length > 0
-      : Number.isInteger(value) && value >= field.minimum && value <= field.maximum);
+    const valid = field && (
+      (field.type === 'string' && typeof value === 'string' && value.length > 0) ||
+      (field.type === 'boolean' && typeof value === 'boolean') ||
+      (field.type === 'integer' && Number.isInteger(value) && value >= field.minimum && value <= field.maximum)
+    );
     if (!valid) throw new Error('Invalid tool argument ' + key + '.');
   }
   return args;
@@ -138,6 +143,7 @@ async function call(name, input) {
     if (setup) binding = undefined;
     return result;
   }
+  if (name === 'ac_chat_managed_inbox') return daemon('inbox-managed', args);
   if (!binding) throw new Error('Bind this session with ac_chat_setup first.');
   if (name === 'ac_chat_wait') {
     const current = binding;

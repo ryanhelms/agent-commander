@@ -241,6 +241,10 @@ func (l *Local) prepareLaunch(w service.LaunchSpec) (job, error) {
 // plugin contributes, then the managed harness for the client, and last the
 // old runner choice, which refuses.
 func (l *Local) planLaunch(w service.LaunchSpec) (harnessLaunch, error) {
+	if w.ChatReplyOnly {
+		executable, err := executablePath("claude", "AGENT_COMMANDER_CLAUDE")
+		return harnessLaunch{executable: executable}, err
+	}
 	if h := claimingHarness(w); h != nil {
 		return h.prepare(l, w)
 	}
@@ -290,7 +294,9 @@ func (l *Local) startLaunch(ctx context.Context, launch job) error {
 		return err
 	}
 	jobPath := filepath.Join(dir, "launch.json")
-	launch.Companions = l.tools.BindCompanions(ctx, launch.companionScope())
+	if !w.ChatReplyOnly {
+		launch.Companions = l.tools.BindCompanions(ctx, launch.companionScope())
+	}
 	launch.ACPBroker, err = l.acpBroker.register(launch)
 	if err != nil {
 		return fmt.Errorf("register ACP adapter launch: %w", err)

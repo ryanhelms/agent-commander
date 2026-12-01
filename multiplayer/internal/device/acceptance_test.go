@@ -104,7 +104,7 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if who.managedChat.Load() {
 			client = "claude"
 		}
-		json.NewEncoder(w).Encode(map[string]string{"id": who.run, "path": socketDir, "client": client, "status": "completed", "coordinator_id": who.actor, "managed_chat_reply": "supported"})
+		json.NewEncoder(w).Encode(map[string]string{"id": who.run, "path": socketDir, "client": client, "status": "completed", "coordinator_id": who.actor, "managed_chat_reply": "supported", "managed_chat_messages": "supported"})
 	})
 	mux.HandleFunc("/v1/network/workspace-handoffs/{handoff}", func(w http.ResponseWriter, req *http.Request) {
 		id := req.PathValue("handoff")
@@ -123,6 +123,7 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 			ExpiresAt    time.Time
 			ManualStart  bool
 			CaptureReply bool
+			ChatReply    bool
 			Text         string
 		}
 		if json.NewDecoder(req.Body).Decode(&in) != nil || in.Anchor != who.run || !time.Now().Before(in.ExpiresAt) {
@@ -138,6 +139,9 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		observed := map[string]any{"run": who.otherRun.run, "state": "unverified", "acceptedAt": now}
 		if in.CaptureReply && who.managedChat.Load() && strings.Contains(in.Text, "result exactly pong") {
 			observed["reply"] = "pong"
+		}
+		if in.ChatReply && who.managedChat.Load() && in.Text == "What is six times seven?" {
+			observed["state"], observed["reply"] = "completed", "42"
 		}
 		if in.ExpectedHead == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
 			observed["state"], observed["verifiedAt"], observed["head"] = "verified", now, in.ExpectedHead

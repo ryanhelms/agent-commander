@@ -310,3 +310,33 @@ func TestWorkspaceHandoffRejectsExpiredClaimAndReleasesInbox(t *testing.T) {
 	in.ExpiresAt = time.Now().Add(time.Hour)
 	f.call("POST", "/v1/network/workspace-handoffs/following", "", in, 202, "")
 }
+
+func TestWorkspaceHandoffChatReplyStartsSeparateTextOnlyTurn(t *testing.T) {
+	f := newFixture(t)
+	f.call("POST", "/v1/runs", "", map[string]string{"path": f.dir, "client": "claude", "task": "Anchor"}, 201, "")
+	anchor := f.launched()
+	route := "/v1/network/workspace-handoffs/chat-question"
+	input := workspaceHandoffInput{Workspace: "chat-test", Anchor: anchor.RunID, Title: "AC Chat reply",
+		Text: "Why does ice float?", ChatReply: true, AutoStart: true, ExpiresAt: time.Now().Add(time.Minute)}
+	f.call("POST", route, anchor.Token, input, 403, "")
+	started := workspaceHandoffOutput(t, f.call("POST", route, "", input, 202, ""))
+	worker := f.launched()
+	if !worker.ChatReplyOnly || worker.WorkspaceCoordinator || worker.RunID == anchor.RunID || worker.ID != started.Worker {
+		t.Fatalf("chat started on a regular coordinator: %+v", started)
+	}
+	path := "/v1/workers/" + worker.ID
+	f.call("POST", path+"/state", worker.Token, map[string]string{"state": "working"}, 200, "")
+	f.call("POST", path+"/result", worker.Token, map[string]string{"result": "Ice is less dense than liquid water."}, 200, "")
+	if active := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, "")); active.Reply != "" {
+		t.Fatal("reply was published before turn completion")
+	}
+	f.call("POST", path+"/state", worker.Token, map[string]string{"state": "completed"}, 200, "")
+	done := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, ""))
+	if done.State != "completed" || done.Reply != "Ice is less dense than liquid water." {
+		t.Fatalf("missing completed text reply: %+v", done)
+	}
+	replay := workspaceHandoffOutput(t, f.call("POST", route, "", input, 200, ""))
+	if replay != done {
+		t.Fatalf("chat reservation replay changed: %+v", replay)
+	}
+}

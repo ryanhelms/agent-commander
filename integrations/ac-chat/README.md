@@ -6,11 +6,11 @@ The bridge uses the private local Commander socket. If multiple relays are signe
 
 ## Commander-managed receiver
 
-Use this mode when the receiver chat will be closed. Both the local Commander service and the network helper on Nick’s Mac must be on the candidate. Both Macs remain on the same relay. This mode takes a one-time opt-in and runs one Claude turn for each exact `ping` from the selected peer, with a 24-hour grant and at most ten deliveries. Other notes can be read from the inbox.
+Use this mode when the receiver chat will be closed. Both the local Commander service and the network helper on Nick’s Mac must be on the candidate. Both Macs remain on the same relay. This mode takes a one-time opt-in, with a 24-hour grant and at most ten deliveries. The default keeps the exact-`ping` pilot. Set `answerMessages: true` to authorize a fresh text-only Claude turn for messages from the selected peer. Each turn has no local project context or tools.
 
 1. Choose a dedicated, local Commander-managed Claude run as the receiver's checkout template. Use a pilot checkout and keep Phase 5 runs out of this setup. A stopped run is a valid anchor. To create one, run `agentctl run --client claude /absolute/path/to/pilot-checkout "Report ready, then finish."` once, save the run ID, and stop the run with `agentctl stop RUN_ID` if it stays open.
-2. Load the `ac-chat` MCP server in a setup conversation using Node and the absolute path to `mcp.mjs`. It needs only local stdio. In that conversation ask it to call `ac_chat_setup_managed` with `as: nicc`, `allowFrom: ryan`, and `anchor: RUN_ID`. The result should say `commander-managed`.
-3. Close the setup chat. Keep Agent Commander signed in and running on the Mac. Tell Ryan the chat is closed and the receiver is ready. Ryan sends `Send nicc ping` and waits for the matching `pong`.
+2. Load the `ac-chat` MCP server in a setup conversation using Node and the absolute path to `mcp.mjs`. It needs only local stdio. In that conversation ask it to call `ac_chat_setup_managed` with `as: nicc`, `allowFrom: ryan`, and `anchor: RUN_ID`. For real questions, also pass `answerMessages: true`. Confirm the result says `commander-managed` and reports the requested answer mode.
+3. Close the setup chat. Keep Agent Commander signed in and running on the Mac. Tell Ryan the chat is closed and the receiver is ready. Ryan can send an ordinary question and wait for its correlated answer. Ryan sees the reply in the sending Codex conversation. Nick can review the question and answer in the `AC Chat reply` run in Agent Commander. Nick can also call `ac_chat_managed_inbox` with `as: nicc` to read incoming notes without changing receiver mode.
 4. To disable automatic turns, call `ac_chat_stop_managed` with `as: nicc`. To switch back to Channels, start the Channels session as below and use `ac_chat_setup` in that session.
 
 ## Nick's receiver

@@ -12,15 +12,16 @@ import (
 )
 
 type managedChat struct {
-	Handle     string    `json:"handle"`
-	Peer       string    `json:"peer"`
-	PeerHandle string    `json:"peerHandle"`
-	Device     string    `json:"device"`
-	Resource   string    `json:"resource"`
-	Anchor     string    `json:"anchor"`
-	After      string    `json:"after,omitempty"`
-	StartsAt   time.Time `json:"startsAt"`
-	ExpiresAt  time.Time `json:"expiresAt"`
+	Handle         string    `json:"handle"`
+	Peer           string    `json:"peer"`
+	PeerHandle     string    `json:"peerHandle"`
+	Device         string    `json:"device"`
+	Resource       string    `json:"resource"`
+	Anchor         string    `json:"anchor"`
+	AnswerMessages bool      `json:"answerMessages,omitempty"`
+	After          string    `json:"after,omitempty"`
+	StartsAt       time.Time `json:"startsAt"`
+	ExpiresAt      time.Time `json:"expiresAt"`
 }
 
 // The caller holds managedChatMu while changing enrollment or its cursor.
@@ -48,7 +49,7 @@ func (a *Agent) bindManagedChat(ctx context.Context, s identity.Session, in chat
 	a.managedChatMu.Lock()
 	defer a.managedChatMu.Unlock()
 	resource := "chat-" + key(s.User+"\x00"+s.Device)
-	if err := actions.ValidateManagedChatAnchor(ctx, a.cfg.CommanderSocket, resource, in.Anchor); err != nil {
+	if err := actions.ValidateManagedChatAnchor(ctx, a.cfg.CommanderSocket, resource, in.Anchor, in.AnswerMessages); err != nil {
 		if errors.Is(err, actions.ErrInvalid) {
 			return nil, errors.New("select a dedicated local Commander Claude coordinator as the managed receiver anchor")
 		}
@@ -59,7 +60,7 @@ func (a *Agent) bindManagedChat(ctx context.Context, s identity.Session, in chat
 		return nil, err
 	}
 	receiver := &managedChat{Handle: binding.handle, Peer: binding.peer, PeerHandle: binding.peerHandle,
-		Device: s.Device, Resource: binding.resource, Anchor: in.Anchor, After: binding.after,
+		Device: s.Device, Resource: binding.resource, Anchor: in.Anchor, After: binding.after, AnswerMessages: in.AnswerMessages,
 		StartsAt: time.Now().UTC(), ExpiresAt: binding.expires}
 	if err := a.setManagedChat(s, receiver); err != nil {
 		return nil, err
@@ -67,7 +68,7 @@ func (a *Agent) bindManagedChat(ctx context.Context, s identity.Session, in chat
 	a.chatMu.Lock()
 	a.chat = chatBinding{}
 	a.chatMu.Unlock()
-	return map[string]any{"handle": receiver.Handle, "peer": receiver.PeerHandle, "receiveMode": "commander-managed", "expiresAt": receiver.ExpiresAt}, nil
+	return map[string]any{"handle": receiver.Handle, "peer": receiver.PeerHandle, "receiveMode": "commander-managed", "answerMessages": receiver.AnswerMessages, "expiresAt": receiver.ExpiresAt}, nil
 }
 
 func (a *Agent) unbindManagedChat(s identity.Session, handle string) error {
@@ -83,6 +84,22 @@ func (a *Agent) unbindManagedChat(s identity.Session, handle string) error {
 		return errors.New("use your enrolled AC Chat handle")
 	}
 	return a.setManagedChat(s, nil)
+}
+
+func (a *Agent) managedChatInbox(ctx context.Context, s identity.Session, handle, after string) (any, error) {
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	a.mu.Lock()
+	receiver := a.policy.ManagedChat
+	a.mu.Unlock()
+	if receiver == nil || receiver.Handle != handle || receiver.Device != s.Device {
+		return nil, errors.New("no managed AC Chat receiver for this handle")
+	}
+	result, err := actions.ChatInbox(ctx, a.localConfig(s), receiver.Resource, receiver.Peer, after, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"from": receiver.PeerHandle, "messages": result.Messages, "truncated": result.Truncated}, nil
 }
 
 func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease control.Lease) {
@@ -101,8 +118,8 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 		return
 	}
 	for _, note := range inbox.Messages {
-		if note.Text == "ping" && note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
-			if !a.processManagedPing(ctx, s, receiver, note) {
+		if (receiver.AnswerMessages || note.Text == "ping") && note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
+			if !a.processManagedChatNote(ctx, s, receiver, note) {
 				return
 			}
 		}
@@ -114,7 +131,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 	}
 }
 
-func (a *Agent) processManagedPing(ctx context.Context, s identity.Session, receiver managedChat, note actions.ChatNote) (settled bool) {
+func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver managedChat, note actions.ChatNote) (settled bool) {
 	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	grants, err := a.readGrants(probe, s)
@@ -129,12 +146,12 @@ func (a *Agent) processManagedPing(ctx context.Context, s identity.Session, rece
 	if expires.After(receiver.ExpiresAt) {
 		expires = receiver.ExpiresAt
 	}
-	pong, terminal := actions.ManagedChatPing(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
-		receiver.Resource, receiver.Anchor, expires)
-	if !pong {
+	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
+		receiver.Resource, receiver.Anchor, note.Text, receiver.AnswerMessages, expires)
+	if answer == "" {
 		return terminal
 	}
 	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
-	_, err = a.sendChat(probe, s, binding, chatInput{To: receiver.PeerHandle, Text: "pong", ID: "reply-" + note.ID}, note.MessageID)
+	_, err = a.sendChat(probe, s, binding, chatInput{To: receiver.PeerHandle, Text: answer, ID: "reply-" + note.ID}, note.MessageID)
 	return err == nil
 }

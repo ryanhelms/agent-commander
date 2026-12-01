@@ -50,9 +50,12 @@ test('existing chats bind locally, get a channel notification and correlate a re
     if (req.url === '/chat/bind') {
       data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom };
     } else if (req.url === '/chat/bind-managed') {
-      assert.deepEqual(input, { as: 'nicc', allowFrom: 'ryan', anchor: 'pilot-run' });
+      assert.deepEqual(input, { as: 'nicc', allowFrom: 'ryan', anchor: 'pilot-run', answerMessages: true });
       assert.equal(req.headers.authorization, undefined);
       data = { handle: 'nicc', peer: 'ryan', receiveMode: 'commander-managed' };
+    } else if (req.url === '/chat/inbox-managed') {
+      assert.deepEqual(input, { as: 'nicc' });
+      data = { from: 'ryan', messages: [{ text: 'What is six times seven?' }] };
     } else if (req.url === '/chat/unbind-managed') {
       assert.deepEqual(input, { as: 'nicc' });
       data = {};
@@ -117,9 +120,13 @@ test('existing chats bind locally, get a channel notification and correlate a re
   const result = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { replyTo: 'request' } });
   assert.equal(JSON.parse(result.content[0].text).messages[0].text, 'pong');
   const managed = await receiver.call('tools/call', {
-    name: 'ac_chat_setup_managed', arguments: { as: 'nicc', allowFrom: 'ryan', anchor: 'pilot-run' },
+    name: 'ac_chat_setup_managed', arguments: { as: 'nicc', allowFrom: 'ryan', anchor: 'pilot-run', answerMessages: true },
   });
   assert.equal(JSON.parse(managed.content[0].text).receiveMode, 'commander-managed');
+  const managedInbox = await receiver.call('tools/call', {
+    name: 'ac_chat_managed_inbox', arguments: { as: 'nicc' },
+  });
+  assert.equal(JSON.parse(managedInbox.content[0].text).messages[0].text, 'What is six times seven?');
   const stopped = await receiver.call('tools/call', {
     name: 'ac_chat_stop_managed', arguments: { as: 'nicc' },
   });

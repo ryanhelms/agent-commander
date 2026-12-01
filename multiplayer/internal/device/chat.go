@@ -22,16 +22,17 @@ type chatBinding struct {
 }
 
 type chatInput struct {
-	As          string `json:"as,omitempty"`
-	Anchor      string `json:"anchor,omitempty"`
-	AllowFrom   string `json:"allowFrom,omitempty"`
-	To          string `json:"to,omitempty"`
-	Text        string `json:"text,omitempty"`
-	ID          string `json:"id,omitempty"`
-	After       string `json:"after,omitempty"`
-	WaitSeconds int    `json:"waitSeconds,omitempty"`
-	MessageID   string `json:"messageId,omitempty"`
-	ReplyTo     string `json:"replyTo,omitempty"`
+	As             string `json:"as,omitempty"`
+	Anchor         string `json:"anchor,omitempty"`
+	AnswerMessages bool   `json:"answerMessages,omitempty"`
+	AllowFrom      string `json:"allowFrom,omitempty"`
+	To             string `json:"to,omitempty"`
+	Text           string `json:"text,omitempty"`
+	ID             string `json:"id,omitempty"`
+	After          string `json:"after,omitempty"`
+	WaitSeconds    int    `json:"waitSeconds,omitempty"`
+	MessageID      string `json:"messageId,omitempty"`
+	ReplyTo        string `json:"replyTo,omitempty"`
 }
 
 var errChatBinding = errors.New("bind this AC Chat session first")
@@ -226,6 +227,10 @@ func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
 		return
 	case "bind-managed":
 		out, err := a.bindManagedChat(r.Context(), s, in)
+		reply(w, out, err)
+		return
+	case "inbox-managed":
+		out, err := a.managedChatInbox(r.Context(), s, in.As, in.After)
 		reply(w, out, err)
 		return
 	case "unbind-managed":
