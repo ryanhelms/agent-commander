@@ -44,6 +44,7 @@ type Target struct {
 type Submit struct {
 	ID      string   `json:"id"`
 	Targets []Target `json:"targets"`
+	chat    *chatSentIntent
 }
 type outbound struct {
 	ID       string              `json:"id"`
@@ -227,6 +228,11 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		}
 	default:
 		return nil, e
+	}
+	if in.chat != nil {
+		if err := a.storeChatSent(ctx, s, *in.chat); err != nil {
+			return nil, err
+		}
 	}
 	// A lost HTTP response can still mean the relay accepted these children.
 	if record.pendingAudit() {

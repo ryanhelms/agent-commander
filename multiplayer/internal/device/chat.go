@@ -209,7 +209,11 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 			return nil, err
 		}
 	}
-	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}})
+	sent, err := sentChatIntent(binding.peer, action, raw)
+	if err != nil {
+		return nil, err
+	}
+	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}, chat: &sent})
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +364,8 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		return a.chatFileStatus(ctx, s, binding, in)
 	case "read-file":
 		return actions.ReadChatFile(ctx, a.localConfig(s), binding.resource, binding.peer, in.MessageID, in.Offset)
+	case "sent":
+		return a.chatSentHistory(ctx, s, binding, in.Before, in.Limit)
 	case "history":
 		page, err := actions.ChatHistory(ctx, a.localConfig(s), binding.resource, binding.peer, in.Before, in.Limit)
 		if err != nil {
@@ -477,8 +483,7 @@ func (a *Agent) chatDelivery(ctx context.Context, s identity.Session, binding ch
 }
 
 func (a *Agent) chatMessageStatus(ctx context.Context, s identity.Session, binding chatBinding, messageID string) (any, error) {
-	decoded, err := hex.DecodeString(messageID)
-	if err != nil || len(decoded) != 32 || hex.EncodeToString(decoded) != messageID {
+	if !chatMessageID(messageID) {
 		return nil, actions.ErrInvalid
 	}
 	row, err := a.chatDelivery(ctx, s, binding, messageID, actions.ChatAction)

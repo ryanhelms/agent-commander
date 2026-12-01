@@ -65,6 +65,10 @@ test('existing chats bind locally, get a channel notification and correlate a re
     } else if (req.url === '/chat/inbox-managed') {
       assert.deepEqual(input, { as: 'nicc' });
       data = { from: 'ryan', messages: [{ text: 'What is six times seven?' }] };
+    } else if (req.url === '/chat/sent') {
+      assert.deepEqual(input, { limit: 20 });
+      assert.equal(req.headers.authorization, 'Bearer private-ryan');
+      data = { to: 'nicc', messages: [{ messageId: 'request', text: 'ping', attemptedAt: '2026-12-01T05:00:00Z' }] };
     } else if (req.url === '/chat/history') {
       assert.deepEqual(input, { before: 'older-page', limit: 20 });
       assert.equal(req.headers.authorization, 'Bearer private-ryan');
@@ -129,6 +133,8 @@ test('existing chats bind locally, get a channel notification and correlate a re
   const send = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'ping', deliveryOnly: true } });
   assert.equal(JSON.parse(send.content[0].text).messageId, 'request');
   assert.equal(typeof JSON.parse(send.content[0].text).id, 'string');
+  const outbox = await sender.call('tools/call', { name: 'ac_chat_sent', arguments: {} });
+  assert.equal(JSON.parse(outbox.content[0].text).messages[0].text, 'ping');
   assert.ok(pendingPing, 'channel started waiting immediately after bind');
   pendingPing.end(JSON.stringify({ ok: true, data: {
     messages: [{ id: 'inbox-note', from: 'ryan', text: 'ping', messageId: 'request', deliveryOnly: true }],

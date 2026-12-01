@@ -88,6 +88,24 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if sent.MessageID == "" || sent.MessageID != resend.MessageID {
 		t.Fatal("send retry did not preserve correlation")
 	}
+	type outbox struct {
+		To, NextBefore string
+		Messages       []chatSentRecord
+	}
+	var sentNotes outbox
+	must(ryan, "sent", ryanBinding.Token, chatInput{Limit: 32}, &sentNotes)
+	if sentNotes.To != nick.handle || len(sentNotes.Messages) != 1 || sentNotes.Messages[0].MessageID != sent.MessageID ||
+		sentNotes.Messages[0].Text != "ping" || sentNotes.Messages[0].AttemptedAt.IsZero() {
+		t.Fatalf("sender did not retain one inline copy across a retry: %+v", sentNotes)
+	}
+	var otherSentNotes outbox
+	must(nick, "sent", nickBinding.Token, chatInput{Limit: 32}, &otherSentNotes)
+	if len(otherSentNotes.Messages) != 0 {
+		t.Fatalf("recipient read a sender's local record: %+v", otherSentNotes)
+	}
+	if err := call(nick, "sent", nickBinding.Token, chatInput{Limit: 32, Before: sent.MessageID}, nil); err == "" {
+		t.Fatal("another account was allowed to page using the sender's cursor")
+	}
 	type inbox struct {
 		Messages []struct {
 			ID, From, Text, MessageID, ReplyTo string
@@ -294,6 +312,16 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if len(fileInbox.Messages) != 1 || fileInbox.Messages[0].MessageID != transfer.MessageID ||
 		fileInbox.Messages[0].Attachment == nil || *fileInbox.Messages[0].Attachment != attachment {
 		t.Fatalf("file did not appear as one complete message: %+v", fileInbox)
+	}
+	must(ryan, "sent", managedSender.Token, chatInput{Limit: 1}, &sentNotes)
+	if len(sentNotes.Messages) != 1 || sentNotes.Messages[0].MessageID != transfer.MessageID ||
+		sentNotes.Messages[0].Attachment == nil || *sentNotes.Messages[0].Attachment != attachment ||
+		sentNotes.NextBefore != transfer.MessageID {
+		t.Fatalf("multipart send did not produce one pageable attachment record: %+v", sentNotes)
+	}
+	must(ryan, "sent", managedSender.Token, chatInput{Limit: 32, Before: sentNotes.NextBefore}, &sentNotes)
+	if slices.ContainsFunc(sentNotes.Messages, func(note chatSentRecord) bool { return note.MessageID == transfer.MessageID }) {
+		t.Fatal("the same attachment appeared again on the older page")
 	}
 	var receivedFile bytes.Buffer
 	for offset := int64(0); offset < attachment.Size; {

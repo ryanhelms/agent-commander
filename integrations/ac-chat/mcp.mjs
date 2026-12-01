@@ -66,6 +66,9 @@ const tools = [
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use replyTo for a specific sent message, or after to read beyond the last inbox item ID. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, []),
+  tool('ac_chat_sent', 'Read outgoing messages recorded locally for this paired peer, newest first. A record is a send attempt; use message or file status to verify delivery. Earlier pilot sends may have no local copy.', {
+    before: string, limit: { type: 'integer', minimum: 1, maximum: 32 },
+  }, []),
   tool('ac_chat_history', 'Read this paired peer’s received messages, newest first, including older notes and files. Pass nextBefore from a result as before to read the next older page.', {
     before: string, limit: { type: 'integer', minimum: 1, maximum: 32 },
   }, []),
@@ -534,6 +537,7 @@ async function call(name, input) {
   if (!binding) throw new Error('Bind this session with ac_chat_setup first.');
   if (name === 'ac_chat_wait') return waitForChat(args, binding);
   if (name === 'ac_chat_history') return daemon('history', { ...args, limit: args.limit ?? 20 }, binding.token);
+  if (name === 'ac_chat_sent') return daemon('sent', { ...args, limit: args.limit ?? 20 }, binding.token);
   if (name === 'ac_chat_send_file') return sendFile(args);
   if (name === 'ac_chat_message_status') return waitForMessageStatus(args, binding);
   if (name === 'ac_chat_file_status') {
