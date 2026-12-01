@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -422,6 +424,18 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if !persistent.KeepPaired {
 		t.Fatal("persistent pairing was not reported")
 	}
+	var exportBinding struct{ Token string }
+	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &exportBinding)
+	exportPath := filepath.Join(t.TempDir(), "resumed.bin")
+	exportRequest := chatInput{MessageID: fileInbox.Messages[0].ID, SavePath: exportPath, BatchBytes: partSize}
+	var export actions.ChatFileExport
+	must(nick, "export-file", exportBinding.Token, exportRequest, &export)
+	if export.Complete || export.NextOffset != partSize || export.VerifiedBytes != 0 {
+		t.Fatalf("unexpected initial export checkpoint: %+v", export)
+	}
+	if _, err := os.Stat(exportPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("export destination appeared before verification: %v", err)
+	}
 	nick.agent.Close()
 	nick.agent.mu.Lock()
 	paired := *nick.agent.policy.ManagedChat
@@ -495,6 +509,17 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		if !wait(ctx, 100*time.Millisecond) {
 			t.Fatal("persistent pairing failed to renew")
 		}
+	}
+	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &exportBinding)
+	must(nick, "export-file", exportBinding.Token, exportRequest, &export)
+	if export.NextOffset != 2*partSize {
+		t.Fatalf("restarted helper did not resume the export: %+v", export)
+	}
+	exportRequest.BatchBytes = 1 << 20
+	must(nick, "export-file", exportBinding.Token, exportRequest, &export)
+	exported, exportErr := os.ReadFile(exportPath)
+	if !export.Complete || !export.Verified || export.SHA256 != attachment.SHA256 || exportErr != nil || !bytes.Equal(exported, contents) {
+		t.Fatalf("restarted export was not published intact: %+v, %v", export, exportErr)
 	}
 	var renewedQuestion struct{ MessageID string }
 	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle,

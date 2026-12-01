@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { copyFile, link, lstat, mkdtemp, open, rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -68,8 +68,8 @@ const tools = [
   tool('ac_chat_file_status', 'Check outgoing file-part receipts using the messageId returned by send. An attachment in a completed result confirms that the peer verified and published the whole file. Omit partCount to check one part.', {
     messageId: string, fromPart: offset, attempt: offset, partCount: { type: 'integer', minimum: 1, maximum: 32 },
   }, ['messageId']),
-  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and verified against the inbox digest. Supply sha256 to verify an older peer. Without path, returns a page of up to 4 KiB before encoding by default. Set binary for base64 instead of UTF-8 text. Continue at nextOffset until eof.', {
-    messageId: string, path: string, sha256: string, offset, binary: { type: 'boolean' }, maxBytes: { type: 'integer', minimum: 4, maximum: 1024 * 1024 },
+  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, save to that local path and verify the inbox digest. Set resume to true for a bounded save you can continue after closing the chat. Repeat the same messageId and path until complete. Supply sha256 to verify an older peer. Without path, returns a page of up to 4 KiB before encoding by default. Set binary for base64 instead of UTF-8 text. Continue at nextOffset until eof.', {
+    messageId: string, path: string, sha256: string, offset, binary: { type: 'boolean' }, resume: { type: 'boolean' }, maxBytes: { type: 'integer', minimum: 4, maximum: 1024 * 1024 },
   }, ['messageId']),
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use the original sent message ID as replyTo. Omit after to include an archived match. To continue, pass any returned nextAfter as after, keeping replyTo if set. Otherwise pass after by itself to read beyond the last live inbox item ID. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
@@ -656,6 +656,17 @@ async function call(name, input) {
     return daemon('file-status', { ...args, fromPart: args.fromPart ?? 0, partCount: args.partCount ?? 1 }, binding.token);
   }
   if (name === 'ac_chat_read_file') {
+    if (args.resume) {
+      if (!args.path || args.binary || args.offset !== undefined) {
+        throw new Error('A resumable AC Chat save needs a path and manages its own byte offset.');
+      }
+      if (!binding.fileExport) throw new Error('A resumable save requires the updated Agent Commander network helper.');
+      const result = await daemon('export-file', {
+        messageId: args.messageId, savePath: resolve(args.path), expectedSha256: args.sha256,
+        batchBytes: args.maxBytes ?? 16 * 1024 * 1024,
+      }, binding.token);
+      return { ...result, path: args.path };
+    }
     if (args.path) return readFileTo(args);
     if (args.binary) {
       const { bytes, ...page } = await readPage(args.messageId, args.offset ?? 0);

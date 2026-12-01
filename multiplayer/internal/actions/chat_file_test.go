@@ -123,3 +123,61 @@ func TestChatFileRejectsCorruptAssembledBytes(t *testing.T) {
 		t.Fatalf("verified a different body: %t, %v", verified, err)
 	}
 }
+
+func TestChatFileExportRestoresCommittedCopyAndVerification(t *testing.T) {
+	cfg := Config{StateDir: t.TempDir()}
+	resource := Resource{ID: "chat-test"}
+	const peer = "paired-peer"
+	contents := bytes.Repeat([]byte{'w'}, chatFilePartSize+7)
+	digest := sha256.Sum256(contents)
+	attachment := ChatAttachment{Name: "resumed.bin", Size: int64(len(contents)), SHA256: hex.EncodeToString(digest[:])}
+	for index, data := range [][]byte{contents[:chatFilePartSize], contents[chatFilePartSize:]} {
+		raw, err := json.Marshal(ChatFilePart{ChatAttachment: attachment, MessageID: "export-test", Index: int64(index), Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := chatFilePart(t.Context(), cfg, resource, Request{Peer: peer, Payload: raw}, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inbox, err := ChatInbox(t.Context(), cfg, resource.ID, peer, "", "", 0)
+	if err != nil || len(inbox.Messages) != 1 {
+		t.Fatalf("received attachment: %+v, %v", inbox, err)
+	}
+	target := filepath.Join(t.TempDir(), "downloaded.bin")
+	id := inbox.Messages[0].ID
+	export := func() (ChatFileExport, error) {
+		return ExportChatFile(t.Context(), cfg, resource.ID, peer, id, target, attachment.SHA256, chatFilePartSize)
+	}
+	first, err := export()
+	if err != nil || first.NextOffset != chatFilePartSize || first.Complete || first.VerifiedBytes != 0 {
+		t.Fatalf("first export: %+v, %v", first, err)
+	}
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(target), ".ac-chat-export-*", "attachment"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("staged attachment: %v, %v", files, err)
+	}
+	body, err := os.OpenFile(files[0], os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := body.WriteString("interrupted tail")
+	if closeErr := body.Close(); writeErr != nil || closeErr != nil {
+		t.Fatalf("stage interrupted tail: %v / %v", writeErr, closeErr)
+	}
+	second, err := export()
+	if err != nil || second.NextOffset != attachment.Size || second.Complete || second.VerifiedBytes != chatFilePartSize-7 {
+		t.Fatalf("copy did not resume or verification did not pause: %+v, %v", second, err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unverified target was visible: %v", err)
+	}
+	last, err := export()
+	output, readErr := os.ReadFile(target)
+	if err != nil || readErr != nil || !last.Complete || !last.Verified || !bytes.Equal(output, contents) {
+		t.Fatalf("published resumed file: %+v, %v / %v", last, err, readErr)
+	}
+	if _, err := export(); err == nil {
+		t.Fatal("export replaced an existing path")
+	}
+}

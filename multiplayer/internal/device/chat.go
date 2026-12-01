@@ -39,6 +39,9 @@ type chatInput struct {
 	Before                string                `json:"before,omitempty"`
 	Limit                 int                   `json:"limit,omitempty"`
 	Offset                int64                 `json:"offset,omitempty"`
+	SavePath              string                `json:"savePath,omitempty"`
+	ExpectedSHA256        string                `json:"expectedSha256,omitempty"`
+	BatchBytes            int64                 `json:"batchBytes,omitempty"`
 	AnswerTextAttachments bool                  `json:"answerTextAttachments,omitempty"`
 	AnswerMessages        bool                  `json:"answerMessages,omitempty"`
 	KeepPaired            bool                  `json:"keepPaired,omitempty"`
@@ -157,7 +160,7 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires}, nil
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
@@ -365,6 +368,9 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		return a.chatFileStatus(ctx, s, binding, in)
 	case "read-file":
 		return actions.ReadChatFile(ctx, a.localConfig(s), binding.resource, binding.peer, in.MessageID, in.Offset)
+	case "export-file":
+		return actions.ExportChatFile(ctx, a.localConfig(s), binding.resource, binding.peer, in.MessageID,
+			in.SavePath, in.ExpectedSHA256, in.BatchBytes)
 	case "sent":
 		return a.chatSentHistory(ctx, s, binding, in.Before, in.Limit)
 	case "history":

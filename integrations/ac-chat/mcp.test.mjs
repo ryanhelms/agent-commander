@@ -87,7 +87,11 @@ test('existing chats bind locally, get a channel notification and correlate a re
       data = { handle: 'nicc', peer: 'ryan', receiveMode: 'commander-managed', keepPaired: true, answerTextAttachments: true };
     } else if (req.url === '/chat/connect-managed') {
       assert.deepEqual(input, { as: 'nicc' });
-      data = { token: ['private', input.as].join('-'), handle: input.as, peer: 'ryan', receiveMode: 'commander-managed' };
+      data = { token: ['private', input.as].join('-'), handle: input.as, peer: 'ryan', receiveMode: 'commander-managed', fileExport: true };
+    } else if (req.url === '/chat/export-file') {
+      assert.equal(req.headers.authorization, 'Bearer private-nicc');
+      assert.deepEqual(input, { messageId: 'saved-note', savePath: join(dir, 'resuming.bin'), batchBytes: 32768 });
+      data = { path: input.savePath, size: 40000, nextOffset: 32768, verifiedBytes: 0, complete: false, verified: false };
     } else if (req.url === '/chat/inbox-managed') {
       assert.deepEqual(input, { as: 'nicc' });
       data = { from: 'ryan', messages: [{ text: 'What is six times seven?' }] };
@@ -205,6 +209,15 @@ test('existing chats bind locally, get a channel notification and correlate a re
   });
   assert.doesNotMatch(JSON.stringify(connection), /private-/);
   assert.equal(JSON.parse(connection.content[0].text).receiveMode, 'commander-managed');
+  const savePath = join(dir, 'resuming.bin');
+  const exportResult = await receiver.call('tools/call', {
+    name: 'ac_chat_read_file', arguments: { messageId: 'saved-note', path: savePath, resume: true, maxBytes: 32768 },
+  });
+  const exportProgress = JSON.parse(exportResult.content[0].text);
+  assert.equal(exportProgress.path, savePath);
+  assert.equal(exportProgress.nextOffset, 32768);
+  assert.equal(exportProgress.complete, false);
+
   const managedInbox = await receiver.call('tools/call', {
     name: 'ac_chat_managed_inbox', arguments: { as: 'nicc' },
   });
