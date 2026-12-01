@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -116,5 +117,51 @@ func TestChatHistoryReportsPriorEviction(t *testing.T) {
 	page, err := ChatHistory(t.Context(), cfg, "chat-test", "peer", "", 32)
 	if err != nil || !page.Incomplete || len(page.Messages) != 32 || page.NextBefore == "" {
 		t.Fatalf("legacy history loss was not reported: %+v %v", page, err)
+	}
+}
+
+func TestChatInboxResumesAfterAnArchivedCursor(t *testing.T) {
+	cfg := Config{StateDir: t.TempDir()}
+	const resource, peer = "chat-test", "paired-peer"
+	path := chatPath(cfg, resource)
+	var want []string
+	for i := range 80 {
+		id := fmt.Sprintf("message-%02d", i)
+		owner := peer
+		if i%10 == 1 {
+			owner = "other-peer"
+		} else if i > 0 {
+			want = append(want, id)
+		}
+		note := coordinatorNote{ID: id, MessageID: id, Peer: owner, Resource: resource, Text: id}
+		if _, err := appendMailboxNote(t.Context(), path, note, false, nil, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live, err := readMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveChatNote(path, live.Messages[0], true); err != nil {
+		t.Fatal(err)
+	}
+	after := "message-00"
+	var seen []string
+	for len(seen) < len(want) {
+		page, err := ChatInbox(t.Context(), cfg, resource, peer, after, "", 0)
+		if err != nil || page.Truncated || len(page.Messages) == 0 || len(page.Messages) > chatHistoryPageLimit {
+			t.Fatalf("unexpected catch-up page: %+v, %v", page, err)
+		}
+		for _, msg := range page.Messages {
+			seen = append(seen, msg.ID)
+			after = msg.ID
+		}
+	}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("catch-up reordered, duplicated or skipped messages: got %v, want %v", seen, want)
+	}
+	page, err := ChatInbox(t.Context(), cfg, resource, peer, "message-01", "", 0)
+	if err != nil || !page.Truncated || len(page.Messages) > len(live.Messages) {
+		t.Fatalf("foreign cursor should only show the retained live window with a gap: %+v, %v", page, err)
 	}
 }

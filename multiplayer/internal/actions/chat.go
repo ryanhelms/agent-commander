@@ -79,7 +79,15 @@ func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 			}
 		}
 		box.Messages = notes
-		box = box.after(after)
+		if after != "" && replyTo == "" && box.Truncated {
+			box, err = resumeChatInbox(ctx, path, peer, after, box)
+			if err != nil {
+				release()
+				return result, err
+			}
+		} else {
+			box = box.after(after)
+		}
 		result = ChatResult{Messages: make([]ChatNote, 0, len(box.Messages)), Truncated: box.Truncated}
 		for _, note := range box.Messages {
 			if replyTo != "" && note.ReplyTo != replyTo {

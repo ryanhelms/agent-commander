@@ -126,6 +126,51 @@ func archivedChatReply(ctx context.Context, path, peer, replyTo string) (coordin
 	return coordinatorNote{}, false, nil
 }
 
+// Resume a forward read from a retained cursor. The live snapshot wins over
+// any overlapping archive copies left by eviction or an interrupted commit.
+func resumeChatInbox(ctx context.Context, path, peer, after string, live coordinatorMailbox) (coordinatorMailbox, error) {
+	liveIDs := make(map[string]bool, len(live.Messages))
+	for i, note := range live.Messages {
+		if note.ID == after {
+			return coordinatorMailbox{Messages: live.Messages[i+1:]}, nil
+		}
+		liveIDs[note.ID] = true
+	}
+	cursor, found, err := archivedChatNote(path, peer, after)
+	if err != nil {
+		return coordinatorMailbox{}, err
+	}
+	if !found {
+		return live.after(after), nil
+	}
+	entries, err := os.ReadDir(filepath.Join(chatPeerHistoryDir(path, peer), "index"))
+	if err != nil {
+		return coordinatorMailbox{}, ErrUnavailable
+	}
+	cutoff := chatHistoryKey(cursor)
+	const idOffset = len(chatHistoryTimestamp) + 1
+	notes := make([]coordinatorNote, 0, chatHistoryPageLimit)
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return coordinatorMailbox{}, err
+		}
+		key, valid := strings.CutSuffix(entry.Name(), ".json")
+		if !valid || key <= cutoff || len(key) <= idOffset || liveIDs[key[idOffset:]] {
+			continue
+		}
+		note, found, err := archivedChatNote(path, peer, key[idOffset:])
+		if err != nil || !found || chatHistoryKey(note) != key {
+			return coordinatorMailbox{}, ErrUnavailable
+		}
+		notes = append(notes, note)
+		if len(notes) == chatHistoryPageLimit {
+			break
+		}
+	}
+	notes = append(notes, live.Messages[:min(len(live.Messages), chatHistoryPageLimit-len(notes))]...)
+	return coordinatorMailbox{Messages: notes}, nil
+}
+
 // The archive is written before the live snapshot changes. Looking in the
 // live inbox first and the archive second cannot miss a note during eviction.
 func FindChatNote(ctx context.Context, cfg Config, resource, peer, id string) (ChatNote, error) {
