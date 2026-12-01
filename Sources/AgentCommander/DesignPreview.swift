@@ -10,8 +10,8 @@ import SwiftUI
 //   open "dist/Agent Commander.app" --args --design-preview <state>
 //
 //   <state>: any slug in DesignPreviewScenario (coordinator-wall … accessible-worker, then the
-//            redesigned shell: shell-a, shell-b, shell-c, needs-you), or "gallery" to start at the
-//            first view.
+//            redesigned shell: shell-a, shell-b, shell-c, needs-you, … chat-inbox), or "gallery" to
+//            start at the first view.
 //
 // Inside the window, the title-bar gallery control (and ⌥⌘← / ⌥⌘→) browses all states, and the
 // navigation rail moves between views. Interactions change in-memory sample state only; choosing a
@@ -132,6 +132,11 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     case pluginsPageStale = "plugins-page-stale"
     // The same place opened while the service is down: the row reads "Offline" and the page says so.
     case pluginsPageOffline = "plugins-page-offline"
+    // The AC Chat inbox on the rail's Inbox cell, in sidebar B (ChatInboxPage.swift), from
+    // ChatInboxFixture (issue #400). The last has no source, as the live window is today.
+    case chatInbox = "chat-inbox"
+    case chatInboxEmpty = "chat-inbox-empty"
+    case chatInboxUnavailable = "chat-inbox-unavailable"
 
     /// The Plugins place a scenario opens on.
     var pluginPlace: String? {
@@ -184,7 +189,7 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     /// States drawn by the redesigned shell: its own navigation, toolbar and canvas.
     var isShell: Bool {
         self == .shellA || self == .shellB || self == .shellC || self == .needsYou || self == .needsYouReview
-            || networkPlace != nil || teamsPlace != nil || harnessPlace != nil || pluginPlace != nil
+            || networkPlace != nil || teamsPlace != nil || harnessPlace != nil || pluginPlace != nil || chatPlace != nil
     }
 
     /// States shown with the reduced-transparency and increased-contrast roles.
@@ -387,6 +392,15 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .pluginsPageOffline:
             Info(title: "Plugins · Declarative page, offline", group: "Main window redesign", crumbs: ["Plugins", "Plant Monitor", "Line 1"], active: "Line 1",
                  summary: "A third-party place opened while the service is down: the row reads Offline and the page says why.")
+        case .chatInbox:
+            Info(title: "Inbox · AC Chat", group: "Main window redesign", crumbs: ["Inbox"], active: "Inbox",
+                 summary: "One inbox for every account and relay, on the rail's envelope cell: topics or conversations beside the open one. Sample messages only.")
+        case .chatInboxEmpty:
+            Info(title: "Inbox · Empty", group: "Main window redesign", crumbs: ["Inbox"], active: "Inbox",
+                 summary: "The inbox signed in with no message yet.")
+        case .chatInboxUnavailable:
+            Info(title: "Inbox · Unavailable", group: "Main window redesign", crumbs: ["Inbox"], active: "Inbox",
+                 summary: "The inbox with no source to read from, as the live window shows it until one is connected. No message is listed.")
         }
     }
 
@@ -936,7 +950,8 @@ struct PreviewCanvas: View {
              .networkThreads, .networkAudit, .networkFanout, .networkShared, .people,
              .teamsWorkspace, .teamsBoard, .teamsGroups, .teamsHosts, .teamsKnowledge, .teamsDirectory, .teamsAdmin,
              .harnesses, .harnessesAvailable, .harnessesPlugin,
-             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsBrowse, .pluginsUpdates, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline:
+             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsBrowse, .pluginsUpdates, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline,
+             .chatInbox, .chatInboxEmpty, .chatInboxUnavailable:
             // Drawn by CockpitScreen or ShellPreviewPage in DesignPreviewPage.
             EmptyView()
         }

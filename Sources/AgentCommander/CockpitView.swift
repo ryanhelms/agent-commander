@@ -1302,7 +1302,7 @@ struct CockpitScreen: View {
     }
 
     /// Keyboard paths that must work whichever region is showing. Native defaults from the design
-    /// system: ⌘1 coordinator, ⌘] zoom, ⌘[ return, and the shell's modes on ⌥⌘1 to ⌥⌘7. The
+    /// system: ⌘1 coordinator, ⌘] zoom, ⌘[ return, and the shell's modes on ⌥⌘1 to ⌥⌘8. The
     /// commands and their keys are the ones the system plugins register (CockpitShortcuts.swift).
     /// Each button only records its command; `perform` runs it from the page's current state, so a
     /// shortcut never acts on values captured when the window opened.

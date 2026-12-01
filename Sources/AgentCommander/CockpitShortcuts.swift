@@ -22,7 +22,7 @@ import SwiftUI
 /// Something a key can ask the cockpit window to do.
 enum CockpitCommand: Hashable, Sendable {
     /// The mode at this place on the rail, counting from zero: Agents, Network, People, Teams,
-    /// Harnesses, Plugins, Settings.
+    /// Harnesses, Plugins, Inbox, Settings.
     case mode(Int)
     case focusCoordinator, zoomWorker, returnToWall, nextRequest, newRun
 }
@@ -69,7 +69,7 @@ enum CockpitShortcuts {
     /// register, the modes first.
     static let all: [CockpitShortcut] = ContributionRegistry.system.commands
 
-    /// The modes on the rail, in order. ⌥⌘1 to ⌥⌘7.
+    /// The modes on the rail, in order. ⌥⌘1 to ⌥⌘8.
     static let modes: [CockpitShortcut] = all.filter { $0.modeSlot != nil }
     static let modeTitles = modes.map(\.title)
     /// The commands that are not a mode's key.
@@ -93,10 +93,10 @@ enum CockpitShortcuts {
     static let search = (key: Character("k"), modifiers: EventModifiers.command)
     static let searchChord = "\(search.modifiers.shellKeyCap)\(String(search.key).uppercased())"
 
-    /// The key codes of the digit row's 1 to 7, for a layout whose digits need Shift.
-    private static let digitKeyCodes: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6]
+    /// The key codes of the digit row's 1 to 8, for a layout whose digits need Shift.
+    private static let digitKeyCodes: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7]
 
-    /// The mode a key press asks for: ⌥⌘ and a digit from 1 to 7, and no other modifier.
+    /// The mode a key press asks for: ⌥⌘ and a digit from 1 to 8, and no other modifier.
     /// `characters` is the key without its modifiers; the key code decides where that isn't a digit.
     static func modeCommand(characters: String?, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> CockpitCommand? {
         guard modifiers.intersection([.command, .option, .control, .shift]) == [.command, .option] else { return nil }

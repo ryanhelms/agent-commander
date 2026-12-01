@@ -9,6 +9,6 @@ extension SystemPlugins {
     static let all: [any CommanderSystemPlugin] = [
         AgentsSystemPlugin(), NeedsYouSystemPlugin(), HostsSystemPlugin(), NetworkSystemPlugin(),
         PeopleSystemPlugin(), TeamsSystemPlugin(), HarnessesSystemPlugin(), PluginsSystemPlugin(),
-        SettingsSystemPlugin(), AppearanceSystemPlugin()
+        InboxSystemPlugin(), SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
 }

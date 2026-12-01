@@ -44,7 +44,8 @@ enum ShellConcept: String, CaseIterable, Identifiable, Sendable {
         case .shellC, .needsYou, .needsYouReview: self = .needsYouFirst
         default:
             // A network or Teams page opens in the chosen sidebar, B.
-            guard scenario.networkPlace != nil || scenario.teamsPlace != nil || scenario.harnessPlace != nil || scenario.pluginPlace != nil else { return nil }
+            guard scenario.networkPlace != nil || scenario.teamsPlace != nil || scenario.harnessPlace != nil || scenario.pluginPlace != nil
+                    || scenario.chatPlace != nil else { return nil }
             self = .modeRail
         }
     }
@@ -181,6 +182,8 @@ enum ShellSample {
             place("people.requests", "Friend requests", "person.badge.plus", count: friendRequests, hot: true, detail: true),
             place("people.groups", "Groups", "person.3", detail: true),
         ] + workspaces + LiveShell.teamTools(isAdmin: isAdmin, requests: membershipRequests) + HarnessPlace.places(harnesses) + PluginPlace.places(plugins) + [
+            // The Inbox: a rail cell of its own, and a row in a list sidebar.
+            ChatPlace.place(isDetail: false),
             place("hosts", "Hosts", "desktopcomputer"),
             place("settings", "Settings", "gearshape")
         ]
@@ -197,7 +200,8 @@ enum ShellSample {
                 workspace, projects,
                 CommanderPlaceGroup(id: "network", title: "Network",
                                     placeIDs: ["network.people", "network.servers", "network.shared"], isCollapsible: true),
-                teams
+                teams,
+                CommanderPlaceGroup(id: ChatPlace.inbox, title: ChatPlace.title, placeIDs: [ChatPlace.inbox], isCollapsible: true)
             ],
             modes: [
                 CommanderMode(id: "agents", title: "Agents", symbol: "terminal", sections: [workspace, projects]),
@@ -215,6 +219,7 @@ enum ShellSample {
                               sections: LiveShell.teamsSections(workspaces: workspaces.map(\.id), isAdmin: isAdmin)),
                 HarnessPlace.mode(harnesses),
                 PluginPlace.mode(plugins),
+                ChatPlace.mode,
                 CommanderMode(id: "settings", title: "Settings", symbol: "gearshape", sections: [
                     CommanderPlaceGroup(id: "settings", title: "Settings", placeIDs: ["settings", "hosts"])
                 ], isTrailing: true)
@@ -275,6 +280,15 @@ final class ShellPreviewState {
     var pluginPageIsOffline = false
     /// What the sample network adds to the wall. Take back removes the hold.
     var wall = WallSample.work()
+    /// The AC Chat inbox behind the rail's Inbox cell (issue #400). The sample model is made when
+    /// the place is first drawn and kept while the window is open, so leaving the Inbox and
+    /// coming back finds the view, the search and the open row as they were left.
+    var chatIsEmpty = false
+    /// No source, as the live window is until a production source exists.
+    var chatIsUnavailable = false
+    /// The `chat-inbox` launch opens its lead row. Reached from the rail, nothing is open.
+    var chatOpensLead = false
+    @ObservationIgnored lazy var chat = ChatInboxFixture.model(isEmpty: chatIsEmpty, isUnavailable: chatIsUnavailable)
 
     init(selection: String, teams: TeamsPreviewState? = nil) {
         self.selection = selection
@@ -287,10 +301,13 @@ final class ShellPreviewState {
     convenience init(scenario: DesignPreviewScenario) {
         let inNeedsYou = scenario == .needsYou || scenario == .needsYouReview
         self.init(selection: scenario.networkPlace ?? scenario.teamsPlace ?? scenario.harnessPlace ?? scenario.pluginPlace
-                      ?? (inNeedsYou ? "needs-you" : "all-agents"),
+                      ?? scenario.chatPlace ?? (inNeedsYou ? "needs-you" : "all-agents"),
                   teams: scenario.teamsPlace == nil ? nil : TeamsPreviewState(scenario: scenario))
         // The review fixture opens on the Attention queue's sample question.
         if scenario == .needsYouReview { review.open("Q-018") }
+        chatIsEmpty = scenario == .chatInboxEmpty
+        chatIsUnavailable = scenario == .chatInboxUnavailable
+        chatOpensLead = scenario == .chatInbox
         // The Plugins scenarios: which plugin is shown, the grant sheet as a refused Save left it,
         // and a bridge that doesn't answer.
         switch scenario {
@@ -576,6 +593,8 @@ struct ShellPreviewCanvas: View {
                 .sheet(item: Binding(get: { harnesses.session }, set: { if $0 == nil { harnesses.actions.endSession(nil, nil) } })) { session in
                     HarnessSessionSheet(session: session) { code, line in harnesses.actions.endSession(code, line) }
                 }
+        case ChatPlace.inbox:
+            ChatInboxPreviewHost(crumbs: navigation.crumbs, model: state.chat, opensLead: state.chatOpensLead)
         case PluginPlace.mqtt:
             MQTTPanelPage(crumbs: navigation.crumbs, context: MQTTContext(feed: state.mqtt))
         case PluginPageFixture.place:

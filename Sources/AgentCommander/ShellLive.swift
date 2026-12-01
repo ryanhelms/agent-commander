@@ -167,6 +167,10 @@ struct ShellContext {
     var registry: ContributionRegistry = .system
     /// The feed of a third-party place's page (PluginPlacePage.swift). Nil leaves the placeholder.
     var pluginPages: PluginPagesContext? = nil
+    /// Where the Inbox reads AC Chat messages from (InboxSystemPlugin.swift). The source hands
+    /// over only what the owner authorized it to read. Nil shows the inbox as unavailable, with
+    /// no message: the live window gives none until a production source exists.
+    var chatSource: (any ChatInboxSource)? = nil
 }
 
 enum LiveShell {
@@ -212,6 +216,8 @@ enum LiveShell {
     ///   Teams     one place per workspace, then the team tools: Groups, Hosts, Knowledge, Directory
     ///             and, for an admin, Admin
     ///   Harnesses Needs sign-in (while a harness needs it), Installed, Available
+    ///   Plugins   Installed, Problems (while a plugin is refused), panels, then third-party places
+    ///   Inbox     Inbox: the AC Chat inbox
     ///   Settings  Settings, at the foot of the rail
     /// `place` is where the window is. A project's place shows its overview. On the wall the
     /// selected row is the open run's project, and the new-run form selects New run.

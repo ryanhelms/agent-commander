@@ -27,7 +27,7 @@ import Testing
 
     @Test func groupedListShowsTheSketchedPlacesWithCounts() {
         let sections = Self.sample().sections(pinningInbox: false, folding: false)
-        #expect(sections.map(\.group.title) == ["Workspace", "Projects", "Network", "Teams"])
+        #expect(sections.map(\.group.title) == ["Workspace", "Projects", "Network", "Teams", "Inbox"])
         #expect(sections[0].items.map(\.place.title) == ["Needs you", "Runs", "All agents", "Attention", "History"])
         #expect(sections[2].items.map(\.place.title) == ["People", "Servers", "Shared"])
         let attention = sections[0].items[3].place
@@ -50,7 +50,7 @@ import Testing
         #expect(pinned.inboxItem?.shortcut == 1)
         #expect(pinned.sections(pinningInbox: true).first?.items.first?.shortcut == 2)
         #expect(pinned.footerItems.allSatisfy { $0.shortcut == nil })
-        #expect(pinned.modeItems.map(\.shortcut) == [1, 2, 3, 4, 5, 6, 7])
+        #expect(pinned.modeItems.map(\.shortcut) == [1, 2, 3, 4, 5, 6, 7, 8])
     }
 
     @Test func pinningTheInboxLeavesOutThePlacesItStandsInFor() {
@@ -69,7 +69,7 @@ import Testing
         let navigation = Self.sample(selection: "network.approvals")
         #expect(navigation.selectedModeID == "network")
         let modes = navigation.modeItems
-        #expect(modes.map(\.mode.title) == ["Agents", "Network", "People", "Teams", "Harnesses", "Plugins", "Settings"])
+        #expect(modes.map(\.mode.title) == ["Agents", "Network", "People", "Teams", "Harnesses", "Plugins", "Inbox", "Settings"])
         #expect(modes.last?.mode.isTrailing == true)
         #expect(modes.filter(\.isSelected).map(\.id) == ["network"])
         // Agents holds the inbox (7) and Attention (2), which the inbox already counts.
