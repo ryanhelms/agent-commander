@@ -22,6 +22,7 @@ A workspace is a goal, a repository, a base branch and a member group, on one se
 ## 3. Task board
 
 - **Relay:** each workspace has cards: `POST /v1/workspaces/{id}/cards` with `{"title", "body"}`, then `GET` and `PUT` to update `state` (`open | claimed | done`), `assignee` and `result`. Claiming a card is a claim of kind `card`.
+- **Owner CLI.** Run `commander-network tray board` with `{"workspace":"<id>"}` on stdin and include `"server":"<id>"` when multiple servers are configured. The command returns the cards visible to the signed-in account. Use `commander-network tray handoffs` or `commander-network tray sent` to read receipt status.
 - **Agents:** `agentctl mcp` adds `commander_network_board`, which lists cards and claims, completes or comments on them within workspaces the agent's owner belongs to.
 
 ## 4. Lend hardware

@@ -79,6 +79,55 @@ func TestTrayWorkspaceAndAdminVerbRoutes(t *testing.T) {
 	}
 }
 
+func TestTrayBoardListsCardsUsingSignedInAccount(t *testing.T) {
+	relay := http.NewServeMux()
+	relay.HandleFunc("GET /v1/workspaces/w1/cards", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer owner-token":
+			io.WriteString(w, `{"cards":[{"id":"c1","title":"Run checks","state":"claimed","assignee":"alice/worker"}]}`)
+		case "Bearer outsider-token":
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"error":"no workspace w1 in your groups"}`)
+		default:
+			t.Error("board request did not use the selected signed-in account")
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	})
+	client := &http.Client{Transport: relayTransport{relay}}
+	manager := &Manager{
+		servers: []Server{{ID: "owner-server"}, {ID: "outsider-server"}},
+		agents:  map[string]*Agent{},
+	}
+	for id, session := range map[string]identity.Session{
+		"owner-server":    {User: "alice", AccessToken: "owner-token"},
+		"outsider-server": {User: "cara", AccessToken: "outsider-token"},
+	} {
+		session.ExpiresAt = time.Now().Add(time.Hour)
+		manager.agents[id] = &Agent{cfg: Config{Relay: testRelayURL}, http: client, creds: credentials{Session: session}}
+	}
+	h := manager.Handler()
+	data, why := call(t, h, "board", input{Server: "owner-server", Workspace: "w1"})
+	var got struct {
+		Cards []struct{ ID, Title, State, Assignee string }
+	}
+	if why != "" || json.Unmarshal(data, &got) != nil || len(got.Cards) != 1 {
+		t.Fatalf("owner board: %s (%s)", data, why)
+	}
+	if card := got.Cards[0]; card.ID != "c1" || card.Title != "Run checks" || card.State != "claimed" || card.Assignee != "alice/worker" {
+		t.Fatalf("owner card: %+v", card)
+	}
+	if !manager.servers[0].LastUsedAt.IsZero() {
+		t.Error("listing the board marked the server as used")
+	}
+	refusal := envelope(t, h, "board", input{Server: "outsider-server", Workspace: "w1"})
+	if _, hasData := refusal["data"]; refusal["ok"] != false || refusal["error"] != "no workspace w1 in your groups" || hasData {
+		t.Fatalf("outsider board: %+v", refusal)
+	}
+	if _, why := call(t, h, "board", input{Server: "owner-server"}); why != "invalid identifier" {
+		t.Fatalf("missing workspace: %q", why)
+	}
+}
+
 func TestTrayClaimRefusalCarriesHolderFields(t *testing.T) {
 	body := `{"error":"overlapping claim held by bob/w-7","holder":"bob/w-7","holderHandle":"bob","claim":"c9"}`
 	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
