@@ -18,6 +18,8 @@ let activeChannel;
 
 // Large transfers go through the daemon's durable file assembly in 32 KiB raw parts.
 const partBytes = 32 * 1024;
+// Keep ordinary text pages small enough for the chat client to pass to its model.
+const defaultTextPageBytes = 4 * 1024;
 const uploadBatchTimeout = 35_000;
 const managedAttachmentBytes = 64 * 1024;
 // Avoid rehashing an unchanged file for each bounded upload batch.
@@ -64,7 +66,7 @@ const tools = [
   tool('ac_chat_file_status', 'Check outgoing file-part receipts using the messageId returned by send. An attachment in a completed result confirms that the peer verified and published the whole file. Omit partCount to check one part.', {
     messageId: string, fromPart: offset, attempt: offset, partCount: { type: 'integer', minimum: 1, maximum: 32 },
   }, ['messageId']),
-  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and verified against the inbox digest. Supply sha256 to verify an older peer. Without path, returns paged text starting at offset. Set binary to get one base64 page.', {
+  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and verified against the inbox digest. Supply sha256 to verify an older peer. Without path, returns up to 4 KiB of UTF-8 text starting at offset by default. Continue at nextOffset until eof. Set binary to get one base64 page.', {
     messageId: string, path: string, sha256: string, offset, binary: { type: 'boolean' }, maxBytes: { type: 'integer', minimum: 4, maximum: 1024 * 1024 },
   }, ['messageId']),
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use the original sent message ID as replyTo. Omit after to include an archived match. Use after by itself to read beyond the last live inbox item ID. Waits up to 10 seconds per call.', {
@@ -517,7 +519,7 @@ async function readFileTo(args) {
 
 async function readFileText(args) {
   const current = binding;
-  const limit = args.maxBytes ?? 64 * 1024;
+  const limit = args.maxBytes ?? defaultTextPageBytes;
   const start = args.offset ?? 0;
   const parts = [];
   let position = start;

@@ -638,17 +638,23 @@ test('large files and oversized text travel as assembled attachments', { timeout
   const textEvent = await receiver.receive();
   const textItem = textEvent.params.meta.message_id;
   assert.equal(textEvent.params.meta.reply_requested, 'true');
-  let collected = '';
-  let position = 0;
-  for (;;) {
-    const page = JSON.parse((await receiver.call('tools/call', {
-      name: 'ac_chat_read_file', arguments: { messageId: textItem, offset: position, maxBytes: 10000 },
-    })).content[0].text);
-    collected += page.text;
-    position = page.nextOffset;
-    if (page.eof) break;
+  for (const maxBytes of [undefined, 10000]) {
+    let collected = '';
+    let position = 0;
+    for (;;) {
+      const page = JSON.parse((await receiver.call('tools/call', {
+        name: 'ac_chat_read_file', arguments: { messageId: textItem, offset: position, maxBytes },
+      })).content[0].text);
+      const bytes = Buffer.byteLength(page.text);
+      assert.equal(page.offset, position);
+      assert.equal(page.nextOffset, position + bytes);
+      assert.ok(bytes > 0 && bytes <= (maxBytes ?? 4096));
+      collected += page.text;
+      position = page.nextOffset;
+      if (page.eof) break;
+    }
+    assert.equal(collected, longText);
   }
-  assert.equal(collected, longText);
 
   const question = JSON.parse((await sender.call('tools/call', {
     name: 'ac_chat_send', arguments: { to: 'nicc', text: 'Context '.repeat(5000) + 'Can you answer?', expectReply: true },
