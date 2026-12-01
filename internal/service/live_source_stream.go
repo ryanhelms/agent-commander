@@ -85,7 +85,8 @@ func (s *service) streamLiveSource(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ref := *worker.NativeSession
-	page, checkpoint, err := s.liveSource.tail(workerID, ref, cursor)
+	source := &s.agentsState().liveSource
+	page, checkpoint, err := source.tail(workerID, ref, cursor)
 	s.mu.Unlock()
 	if err != nil {
 		respondError(w, err)
@@ -126,7 +127,7 @@ func (s *service) streamLiveSource(w http.ResponseWriter, req *http.Request) {
 			s.mu.Unlock()
 			return
 		}
-		page, checkpoint, err = s.liveSource.tail(workerID, ref, cursor)
+		page, checkpoint, err = source.tail(workerID, ref, cursor)
 		if err != nil {
 			s.mu.Unlock()
 			return
@@ -135,7 +136,7 @@ func (s *service) streamLiveSource(w http.ResponseWriter, req *http.Request) {
 			s.mu.Unlock()
 			continue
 		}
-		wakeup := s.liveSource.wait(workerID)
+		wakeup := source.wait(workerID)
 		s.mu.Unlock()
 		ping, stop := false, false
 		select {
@@ -146,13 +147,13 @@ func (s *service) streamLiveSource(w http.ResponseWriter, req *http.Request) {
 			stop = true
 		}
 		s.mu.Lock()
-		s.liveSource.release(workerID, wakeup)
+		source.release(workerID, wakeup)
 		_, current = s.worker(workerID)
 		if current == nil || current.NativeSession == nil || *current.NativeSession != ref {
 			s.mu.Unlock()
 			return
 		}
-		page, checkpoint, err = s.liveSource.tail(workerID, ref, cursor)
+		page, checkpoint, err = source.tail(workerID, ref, cursor)
 		s.mu.Unlock()
 		if stop || err != nil || ping && write([]byte(": heartbeat\n\n")) != nil {
 			return

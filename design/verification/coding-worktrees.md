@@ -1,8 +1,10 @@
 # Coding worktrees and integration
 
-The owner creates a run through `POST /v1/runs` and can supply the combined test command as an argument list in `test_command`. For example, a Go project can set `["go","test","./..."]`. The coordinator delegates with `kind: "coding"` through MCP or the workers API. Use `agentctl delegate-coding` for the equivalent CLI operation. The first managed coding workflow runs local Claude ACP. Research and review keep their existing checkout behavior.
+The owner creates a run through `POST /v1/runs` and can supply the combined test command as an argument list in `test_command`. For example, a Go project can set `["go","test","./..."]`. The coordinator delegates with `kind: "coding"` through MCP or the workers API. Use `agentctl delegate-coding` for the equivalent CLI operation. Local managed Claude and Codex ACP support coding assignments. A mixed-client delegation can explicitly select `client: "codex"` through MCP or the workers API. Research and review keep their existing checkout behavior.
 
 The service records the coordinator commit and assigns a branch under `commander/<worker-id>`. The launcher creates a linked worktree under `~/.worktrees/<repository>/<worker-id>`. The worker uses `commander_commit` for explicitly selected files and reports the commit, findings and test outcomes through `commander_result`. The coordinator reads them in `commander_status`.
+
+Managed Codex coding workers can run sandboxed edits and local tests in their assigned worktree. Tests that need a writable cache or temporary directory can use a location inside the worktree. [Managed Codex verification](managed-codex.md#coding-worker-verification)
 
 The coordinator uses `commander_integrate` or `agentctl integrate RUN KEY WORKER...` to prepare the selected handoffs. Commander creates a detached candidate, runs the owner-configured tests there, and checks the target again before a fast-forward. A repeat with the same key and worker selection returns the original operation. Changed inputs under that key are rejected. Failed tests and conflicts retain the candidate for inspection.
 

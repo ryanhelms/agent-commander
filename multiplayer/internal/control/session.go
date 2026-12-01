@@ -143,8 +143,11 @@ func (s *Service) inbox(ctx context.Context, p Principal, r *http.Request) (any,
 		var out []Child
 		err := s.write(ctx, func(tx pgx.Tx) error {
 			// Keep the lease locked through the child read so takeover cannot race it.
+			// Recheck expiry after acquiring the lock, which may outlast the lease.
 			var ready bool
-			err := tx.QueryRow(ctx, `SELECT ready FROM mp_leases`+currentLease+` FOR UPDATE`, p.Device, p.User, generation, session).Scan(&ready)
+			err := tx.QueryRow(ctx, `WITH locked_lease AS MATERIALIZED (
+				SELECT ready,expires_at FROM mp_leases`+currentLease+` FOR UPDATE
+			) SELECT ready FROM locked_lease WHERE expires_at>clock_timestamp()`, p.Device, p.User, generation, session).Scan(&ready)
 			if err == pgx.ErrNoRows {
 				return conflict("lease is no longer current")
 			}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,11 +12,28 @@ import (
 
 	"agentcommander/internal/localapi"
 	"agentcommander/internal/provider"
+	"agentcommander/internal/service"
+	"agentcommander/internal/toolregistry"
 )
 
 // The Agents system plugin's agentctl subcommands: runs, projects, workers,
 // sessions and the processes the launcher starts. They moved out of main.go
 // unchanged; the composition root (system_plugins.go) lists them.
+
+func openAgentLauncher(ctx context.Context, paths localapi.Paths, binary string, companions *toolregistry.CompanionRegistry) (serviceHandlerBuilder, func(), error) {
+	launcher, err := provider.NewWithToolRegistry(paths.State, paths.Socket, binary, companions)
+	if err != nil {
+		return nil, nil, err
+	}
+	closeLauncher, err := launcher.EnableACPBroker(ctx, os.Getenv("AGENT_COMMANDER_ACP_BROKER"))
+	if err != nil {
+		return nil, nil, err
+	}
+	buildHandler := func(tools service.ToolSource) (http.Handler, error) {
+		return service.NewWithTools(paths.State, launcher, tools)
+	}
+	return buildHandler, closeLauncher, nil
+}
 
 // runCommand is the only command that takes --client.
 var runCommand = command{

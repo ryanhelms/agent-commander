@@ -168,7 +168,7 @@ func (s *service) sessionStatus(r *Run, w *Worker) providerSessionStatus {
 	status.CanReattach = status.PeerCapabilities.CanResume && (w.Role == "worker" || coordinator) &&
 		controlAvailable && inactive && hasSlot &&
 		(r.Status == "running" || r.Status == "completed" || r.Status == "stopped") &&
-		!s.readingHistory[w.ID] && s.stoppedHistoryReads[w.ID] == 0
+		!s.agentsState().readingHistory[w.ID] && s.agentsState().stoppedHistoryReads[w.ID] == 0
 	return status
 }
 

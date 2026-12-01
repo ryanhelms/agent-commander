@@ -24,6 +24,7 @@ const topicNoticesChanged = "notices.changed"
 type noticeRoutes struct {
 	stateDir string
 	bus      *events.Bus
+	sources  notices.Reader
 }
 
 func (n *noticeRoutes) register(mux *routeMux) {
@@ -32,7 +33,7 @@ func (n *noticeRoutes) register(mux *routeMux) {
 }
 
 func (n *noticeRoutes) list(w http.ResponseWriter, _ *http.Request) {
-	writeHarnessJSON(w, notices.Read(n.stateDir))
+	writeJSON(w, n.sources.Read(n.stateDir))
 }
 
 // stream sends the whole set on connection and again whenever it changes. It
@@ -59,12 +60,12 @@ func (n *noticeRoutes) stream(w http.ResponseWriter, r *http.Request) {
 	var sent *notices.Set
 	stamp := ""
 	refresh := func(force bool) error {
-		now := notices.Stamp(n.stateDir)
+		now := n.sources.Stamp(n.stateDir)
 		if !force && sent != nil && now == stamp {
 			return nil
 		}
 		stamp = now
-		set := notices.Read(n.stateDir)
+		set := n.sources.Read(n.stateDir)
 		if sent != nil && reflect.DeepEqual(*sent, set) {
 			return nil
 		}
@@ -122,7 +123,7 @@ func (p *pluginRoutes) listUpdates(w http.ResponseWriter, _ *http.Request) error
 	if err != nil {
 		return &apiError{http.StatusServiceUnavailable, "read update checks: " + err.Error()}
 	}
-	writeHarnessJSON(w, UpdateList{Updates: updates})
+	writeJSON(w, UpdateList{Updates: updates})
 	return nil
 }
 
@@ -152,7 +153,7 @@ func (p *pluginRoutes) checkUpdates(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return bad(err.Error())
 	}
-	writeHarnessJSON(w, UpdateList{Updates: checked})
+	writeJSON(w, UpdateList{Updates: checked})
 	return nil
 }
 

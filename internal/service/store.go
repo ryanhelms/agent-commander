@@ -17,28 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"agentcommander/internal/acpprocessor"
 	"agentcommander/internal/events"
 	"agentcommander/internal/pluginstate"
 	"agentcommander/internal/toolregistry"
 )
-
-// ConsoleEvent preserves a provider event for structured conversation views.
-type ConsoleEvent struct {
-	ACP      *acpprocessor.Activity `json:"acp,omitempty"`
-	Sequence int                    `json:"sequence"`
-	Kind     string                 `json:"kind"`
-	ToolID   string                 `json:"tool_id,omitempty"`
-	// Only the validated request or operation ID from a Commander call's ACP raw input.
-	CommanderInput string `json:"commander_input,omitempty"`
-	Name           string `json:"name,omitempty"`
-	Phase          string `json:"phase,omitempty"`
-	Text           string `json:"text,omitempty"`
-	// TextID addresses one provider text block across console events. TextOp
-	// appends to or replaces that block's displayed text.
-	TextID string `json:"text_id,omitempty"`
-	TextOp string `json:"text_op,omitempty"`
-}
 
 type retryReceipt struct {
 	Intent string `json:"intent"`
@@ -178,33 +160,24 @@ func (state *builtInState) restore(data []byte) error {
 }
 
 type service struct {
-	liveOutputBatches   map[string]outputReceipt // disposable with the native console window
-	mu                  sync.Mutex
-	process             sync.Mutex // order launches and stops across their external effects
-	integrateBranch     sync.Mutex // serialize checked-out branch updates
-	path                string
-	state               builtInState
-	credentials         credentialState
-	stateCommitted      func()
-	activeToolUsers     func() map[string]bool
-	scopedToolAccess    func(*http.Request, string) (toolregistry.Scope, error)
-	tools               *toolBinding
-	events              *events.Bus // created on first use under mu
-	operationObservers  map[chan struct{}]string
-	workspace           *workspaceProjection // owner-only workspace cache, guarded by mu
-	consoleInstance     string
-	controlChanged      chan struct{}
-	readingHistory      map[string]bool
-	stoppedHistoryReads map[string]int
-	frontendRounds      map[string][]*frontendRound
-	liveSource          liveSourceStore
-	elicitations        map[string]*activeElicitation
-	details             toolDetailStore
-	pluginState         *pluginstate.Store         // plugin state sections, outside state and its rollback
-	pluginProjections   map[string]json.RawMessage // each plugin's workspace projection section, guarded by mu
-	toolApprovals       map[string]string          // live write tool approvals: question ID to call digest, guarded by mu
-	approveWrite        writeApprover              // asks the owner about a write tool call; set by the Needs you plugin
-	hooks               *hookRunner                // the hooks point's observe and veto hooks
+	mu                sync.Mutex
+	path              string
+	state             builtInState
+	credentials       credentialState
+	stateCommitted    func()
+	activeToolUsers   func() map[string]bool
+	scopedToolAccess  func(*http.Request, string) (toolregistry.Scope, error)
+	tools             *toolBinding
+	events            *events.Bus // created on first use under mu
+	consoleInstance   string
+	controlChanged    chan struct{}
+	pluginState       *pluginstate.Store         // plugin state sections, outside state and its rollback
+	pluginProjections map[string]json.RawMessage // each plugin's workspace projection section, guarded by mu
+	approveWrite      writeApprover              // asks the owner about a write tool call; set by the Needs you plugin
+	hooks             *hookRunner                // the hooks point's observe and veto hooks
+
+	// Mirrors a plugin section into the active workspace feed under mu.
+	workspaceSectionChanged func(string, json.RawMessage) bool
 }
 
 func randomID(prefix string) string {
@@ -275,12 +248,8 @@ func writeStateJSON(path string, value any) error {
 	return os.Rename(name, path)
 }
 
-// Workspace topics carry no payload: a console subscriber treats each event
-// as a wake and reads the projection's next frame.
-const (
-	topicWorkspaceChanged = "workspace.changed" // a durable commit
-	topicWorkspaceOutput  = "workspace.output"  // one worker's live output
-)
+// Workspace change notifications carry no payload.
+const topicWorkspaceChanged = "workspace.changed"
 
 // eventBus returns the service's event bus. The caller holds s.mu, and
 // always takes it before the bus's own lock.

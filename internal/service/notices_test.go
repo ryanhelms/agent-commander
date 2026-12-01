@@ -226,7 +226,7 @@ func TestNoticeBusCarriesCatalogNoticesAndOtherProcessChanges(t *testing.T) {
 		t.Fatalf("a problem must not name local paths: %s", body)
 	}
 	if err := json.Unmarshal(body, &set); err != nil ||
-		len(set.Problems) != 1 || set.Problems[0].Source != notices.SourceCatalog {
+		len(set.Problems) != 1 || set.Problems[0].Source != catalogNoticeName {
 		t.Fatalf("an unreadable catalog must be a problem, not a failure: %+v, %v", set, err)
 	}
 	if err := os.Remove(filepath.Join(pins, "broken.json")); err != nil {

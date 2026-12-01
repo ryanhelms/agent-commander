@@ -59,6 +59,11 @@ func RunCodexBridge(ctx context.Context, input io.Reader, output io.Writer) erro
 	if err := cfg.validate(); err != nil {
 		return err
 	}
+	if cfg.Policy.Coding != nil {
+		if err := (managedCodex{Executable: cfg.Executable}).checkCodingVersion(ctx); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cfg.Executable, "app-server", "--listen", "stdio://")
@@ -102,7 +107,7 @@ func RunCodexBridge(ctx context.Context, input io.Reader, output io.Writer) erro
 	}
 	nativeDone, adapterDone := make(chan error, 1), make(chan error, 1)
 	go func() {
-		nativeDone <- state.readNative(childOut, write)
+		nativeDone <- state.readNative(childOut, cfg.Policy, write)
 	}()
 	go func() {
 		adapterDone <- state.readAdapter(ctx, input, childIn, cfg.Policy, write)
@@ -177,7 +182,7 @@ func scanCodexLines(in io.Reader, action func([]byte) error) error {
 	return scan.Err()
 }
 
-func (s *codexNativeReader) readNative(input io.Reader, write func([]byte) error) error {
+func (s *codexNativeReader) readNative(input io.Reader, policy codexPolicy, write func([]byte) error) error {
 	return scanCodexLines(input, func(line []byte) error {
 		var msg struct {
 			ID     json.RawMessage
@@ -192,24 +197,20 @@ func (s *codexNativeReader) readNative(input io.Reader, write func([]byte) error
 			return write(line)
 		}
 		if string(msg.ID) == codexPreflightID {
-			s.preflight <- validateCodexEffectiveConfig(msg.Result)
+			s.preflight <- validateCodexEffectiveConfig(msg.Result, policy.Coding != nil)
 			return nil
 		}
 		s.mu.Lock()
 		isStart := s.startID == string(msg.ID)
+		threadID := s.threadID
 		s.mu.Unlock()
 		var assignedThread string
 		if isStart && (len(msg.Error) == 0 || string(msg.Error) == "null") {
-			var result struct {
-				Thread         struct{ ID string }
-				ApprovalPolicy string
-				Sandbox        struct{ Type string }
+			var err error
+			assignedThread, err = policy.attestSession(msg.Result, policy.resumeTarget(threadID))
+			if err != nil {
+				return err
 			}
-			if err := json.Unmarshal(msg.Result, &result); err != nil || result.Thread.ID == "" ||
-				result.ApprovalPolicy != "never" || result.Sandbox.Type != "readOnly" {
-				return errors.New("Codex did not attest to the requested session policy")
-			}
-			assignedThread = result.Thread.ID
 		}
 		if isStart {
 			s.mu.Lock()
@@ -248,13 +249,13 @@ func (s *codexNativeReader) readAdapter(ctx context.Context, input io.Reader, ou
 			}
 			return write(rpcValue(map[string]any{"id": r.ID, "error": map[string]any{"code": -32602, "message": err.Error()}}))
 		}
-		if string(r.ID) == codexPreflightID || r.Method == "thread/start" && starting {
+		sessionRequest := r.Method == "thread/start" || r.Method == "thread/resume"
+		if string(r.ID) == codexPreflightID || starting && (sessionRequest || r.Method == "turn/start") {
 			return reject(errors.New("native request conflicts with the current managed session"))
 		}
 		if err := policy.apply(&r, threadID); err != nil {
 			return reject(err)
 		}
-		sessionRequest := r.Method == "thread/start" || r.Method == "thread/resume"
 		if sessionRequest || r.Method == "turn/start" {
 			// Read effective profile and host configuration outside the checkout
 			// before allowing App Server to start MCP processes.
@@ -270,6 +271,9 @@ func (s *codexNativeReader) readAdapter(ctx context.Context, input io.Reader, ou
 			case <-ctx.Done():
 				return ctx.Err()
 			}
+			if policy.Coding != nil && !policy.Coding.matchesCheckout(ctx, policy.Checkout) {
+				return reject(errors.New("the managed Codex checkout no longer matches its assigned worktree, branch, or base revision"))
+			}
 			if sessionRequest {
 				s.mu.Lock()
 				s.startID = string(r.ID)
@@ -283,12 +287,16 @@ func (s *codexNativeReader) readAdapter(ctx context.Context, input io.Reader, ou
 	})
 }
 
-func validateCodexEffectiveConfig(result json.RawMessage) error {
+func validateCodexEffectiveConfig(result json.RawMessage, coding bool) error {
 	var data struct{ Config map[string]json.RawMessage }
 	if err := json.Unmarshal(result, &data); err != nil || data.Config == nil {
 		return errors.New("unable to validate the managed Codex profile")
 	}
-	for _, key := range []string{"mcp_servers", "hooks", "plugins", "skills"} {
+	keys := []string{"mcp_servers", "hooks", "plugins", "skills"}
+	if coding {
+		keys = append(keys, "permissions", "sandbox_mode", "sandbox_workspace_write")
+	}
+	for _, key := range keys {
 		raw := strings.TrimSpace(string(data.Config[key]))
 		if raw != "" && raw != "null" && raw != "{}" && raw != "[]" {
 			return fmt.Errorf("managed Codex profile contains additional %s configuration", key)

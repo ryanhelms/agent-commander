@@ -180,9 +180,9 @@ func (s *service) integrate(runID, id string, git worktrees.Git, test []string) 
 	if !s.updateIntegration(runID, id, candidate) {
 		return
 	}
-	s.integrateBranch.Lock()
+	s.agentsState().integrateBranch.Lock()
 	candidate = worktrees.Advance(ctx, snapshot.Target, tested)
-	s.integrateBranch.Unlock()
+	s.agentsState().integrateBranch.Unlock()
 	s.updateIntegration(runID, id, candidate)
 }
 

@@ -16,7 +16,6 @@ import (
 
 	"agentcommander/internal/localapi"
 	"agentcommander/internal/plugins"
-	"agentcommander/internal/provider"
 	"agentcommander/internal/service"
 )
 
@@ -179,6 +178,19 @@ func lockServiceFile(path, busyMessage string) (*os.File, error) {
 	return lock, nil
 }
 
+// serviceStartup supplies the built-in launcher and optional additional access.
+type serviceStartup struct {
+	openLauncher  func(context.Context, localapi.Paths, string) (serviceHandlerBuilder, func(), error)
+	prepareAccess func(context.Context, string, http.Handler) (serviceAccess, error)
+}
+
+type serviceHandlerBuilder func(service.ToolSource) (http.Handler, error)
+
+type serviceAccess struct {
+	serve func() error // nil when no additional listener should be served
+	close func()       // releases resources acquired while preparing access
+}
+
 func serve(ctx context.Context, p localapi.Paths) error {
 	if err := os.MkdirAll(p.State, 0700); err != nil {
 		return err
@@ -217,22 +229,15 @@ func serve(ctx context.Context, p localapi.Paths) error {
 	if err != nil {
 		return err
 	}
-	companions, err := systemCompanions()
-	if err != nil {
-		return err
-	}
 	pluginHost := plugins.NewHost(p.State)
 	defer pluginHost.Close()
-	adapter, err := provider.NewWithToolRegistry(p.State, p.Socket, binary, companions)
+	startup := systemStartup()
+	buildHandler, closeLauncher, err := startup.openLauncher(ctx, p, binary)
 	if err != nil {
 		return err
 	}
-	stopBroker, err := adapter.EnableACPBroker(ctx, os.Getenv("AGENT_COMMANDER_ACP_BROKER"))
-	if err != nil {
-		return err
-	}
-	defer stopBroker()
-	handler, err := service.NewWithTools(p.State, adapter, service.ToolSource{
+	defer closeLauncher()
+	handler, err := buildHandler(service.ToolSource{
 		Compiled: service.CompiledTools(p.State), Plugins: pluginHost,
 	})
 	var grantErr service.ToolGrantError
@@ -253,24 +258,20 @@ func serve(ctx context.Context, p localapi.Paths) error {
 	}
 	server := http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	context.AfterFunc(ctx, func() { _ = server.Close() })
-	access, err := prepareHosted(p.State, handler)
+	access, err := startup.prepareAccess(ctx, p.State, handler)
 	if err != nil {
 		return err
 	}
-	if access.connect != nil {
-		relayCtx, stopRelay := context.WithCancel(ctx)
-		defer stopRelay()
-		go access.connect(relayCtx)
+	if access.close != nil {
+		defer access.close()
 	}
-	if access.direct == nil {
+	if access.serve == nil {
 		err = server.Serve(listener)
 	} else {
-		defer access.direct.listener.Close()
-		defer access.direct.server.Close()
 		defer server.Close()
 		done := make(chan error, 2)
 		go func() { done <- server.Serve(listener) }()
-		go func() { done <- access.direct.server.ServeTLS(access.direct.listener, "", "") }()
+		go func() { done <- access.serve() }()
 		err = <-done
 	}
 	if errors.Is(err, http.ErrServerClosed) {
