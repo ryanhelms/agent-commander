@@ -776,6 +776,8 @@ struct FloatingAttentionRoot: View {
     /// Height of everything in the stack except the conversation, as last laid out. It does not
     /// depend on the conversation's height, so measuring it settles in one pass.
     @State private var chrome: CGFloat = 250
+    /// The one delayed move into a reply field still waiting to run.
+    @State private var pendingReplyFocus: Task<Void, Never>?
 
     var body: some View {
         let content = self.content()
@@ -809,12 +811,27 @@ struct FloatingAttentionRoot: View {
         .onChange(of: ui.floatingReplyFocus) { _, requestID in
             guard let requestID else { return }
             ui.floatingReplyFocus = nil
-            Task {
+            // A newer deliberate move, including a fresh one for the same request, replaces this one.
+            pendingReplyFocus?.cancel()
+            pendingReplyFocus = Task {
                 // After the panel is key and the request's field is in place.
                 try? await Task.sleep(for: .milliseconds(120))
+                // Only the request still in front gets its field; one that left or was replaced
+                // during the wait does not.
+                guard !Task.isCancelled, visibleRequestID() == requestID else { return }
                 replyFocus = requestID
             }
         }
+        .onDisappear {
+            pendingReplyFocus?.cancel()
+            pendingReplyFocus = nil
+        }
+    }
+
+    /// The request the stack shows now, read from the current queue.
+    private func visibleRequestID() -> String? {
+        let queue = content().attentionQueue(ui)
+        return (queue.first { $0.id == ui.activeRequestID } ?? queue.first)?.id
     }
 
     private func stack(_ current: RequestPresentation, queue: [RequestPresentation],
