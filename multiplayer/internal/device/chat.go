@@ -3,9 +3,11 @@ package device
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -28,6 +30,8 @@ type chatInput struct {
 	As             string                `json:"as,omitempty"`
 	Anchor         string                `json:"anchor,omitempty"`
 	File           *actions.ChatFilePart `json:"file,omitempty"`
+	FromPart       int64                 `json:"fromPart,omitempty"`
+	PartCount      int                   `json:"partCount,omitempty"`
 	Offset         int64                 `json:"offset,omitempty"`
 	AnswerMessages bool                  `json:"answerMessages,omitempty"`
 	KeepPaired     bool                  `json:"keepPaired,omitempty"`
@@ -334,8 +338,10 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		if err != nil {
 			return nil, err
 		}
-		operation := key(part.MessageID + "\x00" + strconv.FormatInt(part.Index, 10))
+		operation := chatFileOperation(part.MessageID, part.Index)
 		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, raw)
+	case "file-status":
+		return a.chatFileStatus(ctx, s, binding, in)
 	case "read-file":
 		return actions.ReadChatFile(ctx, a.localConfig(s), binding.resource, binding.peer, in.MessageID, in.Offset)
 	case "wait":
@@ -366,6 +372,57 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 	default:
 		return nil, errors.New("unknown AC Chat operation")
 	}
+}
+
+func chatFileOperation(messageID string, index int64) string {
+	return key(messageID + "\x00" + strconv.FormatInt(index, 10))
+}
+
+func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding chatBinding, in chatInput) (any, error) {
+	messageID, decodeErr := hex.DecodeString(in.MessageID)
+	const maxPage = 32
+	if decodeErr != nil || len(messageID) != 32 || in.FromPart < 0 || in.FromPart > math.MaxInt64-maxPage ||
+		in.PartCount < 1 || in.PartCount > maxPage {
+		return nil, actions.ErrInvalid
+	}
+	type partStatus struct {
+		Index      int64                   `json:"index"`
+		Status     string                  `json:"status"`
+		Attachment *actions.ChatAttachment `json:"attachment,omitempty"`
+	}
+	parts := make([]partStatus, 0, in.PartCount)
+	for index := in.FromPart; index < in.FromPart+int64(in.PartCount); index++ {
+		receipt, err := a.receipt(ctx, s, chatFileOperation(in.MessageID, index))
+		part := partStatus{Index: index, Status: "unsubmitted"}
+		switch {
+		case errors.Is(err, errUnknownSubmission):
+		case err != nil:
+			return nil, err
+		default:
+			rows := allRows(receipt)
+			if len(rows) != 1 || rows[0]["action"] != actions.ChatFileAction || rows[0]["peer"] != binding.peer {
+				return nil, actions.ErrDenied
+			}
+			part.Status, _ = rows[0]["status"].(string)
+			if part.Status == "completed" {
+				value, _ := json.Marshal(rows[0]["result"])
+				var proof struct {
+					MessageID  string
+					Attachment *actions.ChatAttachment
+				}
+				if json.Unmarshal(value, &proof) != nil || proof.MessageID != in.MessageID {
+					part.Status = "unverified"
+				} else {
+					part.Attachment = proof.Attachment
+				}
+			}
+		}
+		parts = append(parts, part)
+	}
+	if _, err := a.activeChat(s, binding.token); err != nil {
+		return nil, err
+	}
+	return map[string]any{"messageId": in.MessageID, "parts": parts, "nextPart": in.FromPart + int64(in.PartCount)}, nil
 }
 
 func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {

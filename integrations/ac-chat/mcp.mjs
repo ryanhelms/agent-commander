@@ -45,7 +45,10 @@ const tools = [
     to: string, path: string, name: string, id: string, sha256: string, fromPart: offset,
     partLimit: { type: 'integer', minimum: 1, maximum: 1024 },
   }, ['to', 'path']),
-  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and checked against sha256 when given. Without path, returns paged text starting at offset. Set binary to get one base64 page.', {
+  tool('ac_chat_file_status', 'Check outgoing file-part receipts using the messageId returned by send. An attachment in a completed result confirms that the peer verified and published the whole file. Omit partCount to check one part.', {
+    messageId: string, fromPart: offset, partCount: { type: 'integer', minimum: 1, maximum: 32 },
+  }, ['messageId']),
+  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and verified against the inbox digest. Supply sha256 to verify an older peer. Without path, returns paged text starting at offset. Set binary to get one base64 page.', {
     messageId: string, path: string, sha256: string, offset, binary: { type: 'boolean' }, maxBytes: { type: 'integer', minimum: 4, maximum: 1024 * 1024 },
   }, ['messageId']),
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use replyTo for a specific sent message, or after to read beyond the last inbox item ID. Waits up to 10 seconds per call.', {
@@ -254,7 +257,7 @@ async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimi
     const data = (await readPart(index)).toString('base64');
     result = await submitFilePart({ to, id, ...(replyTo && { replyTo }), file: { ...file, index, data } }, current);
   }
-  return { ...result, id, parts: count, nextPart, complete: nextPart === count, attachment: file };
+  return { ...result, id, parts: count, nextPart, complete: nextPart === count, deliveryVerified: false, attachment: file };
 }
 
 async function sendFile(args) {
@@ -288,37 +291,48 @@ async function sendLargeText(to, text, id, replyTo) {
   return { ...result, largeText: true };
 }
 
-async function readPage(messageId, from) {
-  const page = await daemon('read-file', { messageId, offset: from }, binding.token);
+async function readPage(messageId, from, current = binding) {
+  if (current !== binding) throw new Error('The AC Chat binding changed during the download.');
+  const page = await daemon('read-file', { messageId, offset: from }, current.token);
+  if (current !== binding) throw new Error('The AC Chat binding changed during the download.');
   const bytes = Buffer.from(page.data ?? '', 'base64');
   if (page.offset !== from || page.nextOffset !== from + bytes.length ||
-      !Number.isSafeInteger(page.size) || page.nextOffset > page.size || (bytes.length === 0 && from !== page.size)) {
+      !Number.isSafeInteger(page.size) ||
+      (page.sha256 !== undefined && (typeof page.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(page.sha256))) ||
+      page.nextOffset > page.size || (bytes.length === 0 && from !== page.size)) {
     throw new Error('The AC Chat attachment returned an invalid page.');
   }
   return { ...page, bytes };
 }
 
 async function readFileTo(args) {
+  const current = binding;
   const hash = createHash('sha256');
   const output = await open(args.path, 'wx');
   let position = 0;
-  let size = 0;
+  let size;
+  let inboxDigest;
   let complete = false;
   try {
     for (;;) {
-      const page = await readPage(args.messageId, position);
-      size = page.size;
+      const page = await readPage(args.messageId, position, current);
+      if (size === undefined) {
+        size = page.size;
+        inboxDigest = page.sha256;
+      } else if (page.size !== size || page.sha256 !== inboxDigest) {
+        throw new Error('The AC Chat attachment changed during the download.');
+      }
       await output.writeFile(page.bytes);
       hash.update(page.bytes);
       position = page.nextOffset;
       if (position === size) break;
     }
     const sha256 = hash.digest('hex');
-    if (args.sha256 && args.sha256 !== sha256) {
+    if ((args.sha256 && args.sha256 !== sha256) || (inboxDigest && inboxDigest !== sha256)) {
       throw new Error('The AC Chat attachment did not match its sha256.');
     }
     complete = true;
-    return { path: args.path, size, sha256 };
+    return { path: args.path, size, sha256, verified: Boolean(args.sha256 || inboxDigest) };
   } finally {
     await output.close();
     if (!complete) await rm(args.path, { force: true });
@@ -326,6 +340,7 @@ async function readFileTo(args) {
 }
 
 async function readFileText(args) {
+  const current = binding;
   const limit = args.maxBytes ?? 64 * 1024;
   const start = args.offset ?? 0;
   const parts = [];
@@ -333,7 +348,7 @@ async function readFileText(args) {
   let size = 0;
   let total = 0;
   for (;;) {
-    const page = await readPage(args.messageId, position);
+    const page = await readPage(args.messageId, position, current);
     size = page.size;
     if (page.bytes.length === 0) break;
     parts.push(page.bytes);
@@ -412,6 +427,9 @@ async function call(name, input) {
     return result;
   }
   if (name === 'ac_chat_send_file') return sendFile(args);
+  if (name === 'ac_chat_file_status') {
+    return daemon('file-status', { ...args, fromPart: args.fromPart ?? 0, partCount: args.partCount ?? 1 }, binding.token);
+  }
   if (name === 'ac_chat_read_file') {
     if (args.path) return readFileTo(args);
     if (args.binary) {

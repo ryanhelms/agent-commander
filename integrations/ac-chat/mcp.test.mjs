@@ -152,6 +152,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
   const { readFile, writeFile } = await import('node:fs/promises');
   const dir = await mkdtemp(join(tmpdir(), 'ac-chat-file-'));
   const socket = join(dir, 'mcp.sock');
+  let corruptNextRead = false;
   const uploads = new Map(); // id -> { file, parts: [] }
   let transientPart;
   const inbox = [];
@@ -171,6 +172,12 @@ test('large files and oversized text travel as assembled attachments', { timeout
     let data;
     if (req.url === '/chat/bind') {
       data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom };
+    } else if (req.url === '/chat/file-status') {
+      assert.equal(req.headers.authorization, 'Bearer private-ryan');
+      assert.equal(input.fromPart, 2);
+      assert.equal(input.partCount, 1);
+      data = { messageId: input.messageId, nextPart: 3, parts: [{ index: 2, status: 'completed',
+        attachment: { name: 'sample.bin', size: 90100, sha256: 'f'.repeat(64) } }] };
     } else if (req.url === '/chat/file-part') {
       const replying = req.headers.authorization === 'Bearer private-nicc';
       assert.equal(req.headers.authorization, replying ? 'Bearer private-nicc' : 'Bearer private-ryan');
@@ -207,8 +214,13 @@ test('large files and oversized text travel as assembled attachments', { timeout
     } else if (req.url === '/chat/read-file') {
       assert.equal(req.headers.authorization, 'Bearer private-nicc');
       const upload = uploads.get(input.messageId.slice('item-'.length));
-      const page = upload.bytes.subarray(input.offset, input.offset + 32768);
-      data = { data: page.toString('base64'), offset: input.offset, nextOffset: input.offset + page.length, size: upload.bytes.length };
+      const page = Buffer.from(upload.bytes.subarray(input.offset, input.offset + 32768));
+      if (corruptNextRead) {
+        page[0] ^= 1;
+        corruptNextRead = false;
+      }
+      data = { data: page.toString('base64'), offset: input.offset, nextOffset: input.offset + page.length,
+        size: upload.bytes.length, sha256: upload.file.sha256 };
     } else if (req.url === '/chat/wait') {
       const fresh = inbox.filter(note => !input.after || inbox.indexOf(note) > inbox.findIndex(n => n.id === input.after));
       if (fresh.length || input.waitSeconds === 0) data = { messages: fresh };
@@ -277,14 +289,21 @@ test('large files and oversized text travel as assembled attachments', { timeout
 
   const target = join(dir, 'received.bin');
   const saved = JSON.parse((await receiver.call('tools/call', {
-    name: 'ac_chat_read_file', arguments: { messageId: itemId, path: target, sha256: digest },
+    name: 'ac_chat_read_file', arguments: { messageId: itemId, path: target },
   })).content[0].text);
-  assert.deepEqual(saved, { path: target, size: original.length, sha256: digest });
+  assert.deepEqual(saved, { path: target, size: original.length, sha256: digest, verified: true });
   assert.ok((await readFile(target)).equals(original));
   const wrong = await receiver.call('tools/call', {
     name: 'ac_chat_read_file', arguments: { messageId: itemId, path: join(dir, 'bad.bin'), sha256: '0'.repeat(64) },
   });
   assert.equal(wrong.isError, true);
+  corruptNextRead = true;
+  const corruptPath = join(dir, 'corrupt.bin');
+  const corrupt = await receiver.call('tools/call', {
+    name: 'ac_chat_read_file', arguments: { messageId: itemId, path: corruptPath },
+  });
+  assert.equal(corrupt.isError, true);
+  await assert.rejects(readFile(corruptPath), { code: 'ENOENT' });
 
   // Oversized inline text (multi-byte characters across part boundaries) takes the same path.
   const longText = 'Größe ✓ <&> '.repeat(6000);
@@ -321,6 +340,13 @@ test('large files and oversized text travel as assembled attachments', { timeout
   const escaped = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: '<'.repeat(700) } });
   assert.equal(JSON.parse(escaped.content[0].text).largeText, true);
   assert.deepEqual(inlineSends, ['x'.repeat(4094)]);
+  const outgoing = await sender.call('tools/call', {
+    name: 'ac_chat_file_status', arguments: { messageId: 'f'.repeat(64), fromPart: 2 },
+  });
+  const proof = JSON.parse(outgoing.content[0].text);
+  assert.equal(proof.nextPart, 3);
+  assert.equal(proof.parts[0].attachment.sha256, 'f'.repeat(64));
+
 });
 
 test('grant failures are explained and text falls back to files only when chat.file is granted', { timeout: 10000 }, async t => {

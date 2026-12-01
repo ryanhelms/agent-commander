@@ -102,7 +102,7 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 	}
 	published := filepath.Join(dir, "published.json")
 	if _, err := os.Stat(published); err == nil {
-		return answer(map[string]string{"status": "completed", "messageId": part.MessageID})
+		return chatFileReceipt(part, true)
 	}
 	chunk := filepath.Join(dir, chatFileChunk(part.Index))
 	switch data, err := readChatChunk(chunk); {
@@ -138,7 +138,15 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 			_ = os.Remove(filepath.Join(dir, chatFileChunk(index)))
 		}
 	}
-	return answer(map[string]string{"status": "completed", "messageId": part.MessageID})
+	return chatFileReceipt(part, complete)
+}
+
+func chatFileReceipt(part ChatFilePart, published bool) (json.RawMessage, error) {
+	result := map[string]any{"status": "completed", "messageId": part.MessageID}
+	if published {
+		result["attachment"] = part.ChatAttachment
+	}
+	return answer(result)
 }
 
 func chatFileChunk(index int64) string {
@@ -162,18 +170,9 @@ func assembleChatFile(ctx context.Context, dir string, part ChatFilePart) (bool,
 	} else if err != nil {
 		return false, ErrUnavailable
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false, ErrUnavailable
-	}
-	var count int64
-	for _, entry := range entries {
-		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), "part-") {
-			count++
-		}
-	}
-	if count <= part.last() {
-		return false, nil
+	complete, err := chatFileChunksPresent(ctx, dir, part.last())
+	if err != nil || !complete {
+		return false, err
 	}
 	out, err := os.CreateTemp(dir, ".assemble-*")
 	if err != nil {
@@ -207,6 +206,40 @@ func assembleChatFile(ctx context.Context, dir string, part ChatFilePart) (bool,
 	return true, nil
 }
 
+// This checkpoint is a lower bound on the durable contiguous prefix. The
+// transfer lock protects it, and every part is committed before it can advance.
+// A lost checkpoint can be reconstructed from the part files.
+func chatFileChunksPresent(ctx context.Context, dir string, last int64) (bool, error) {
+	path := filepath.Join(dir, "contiguous.json")
+	var from int64
+	switch data, err := os.ReadFile(path); {
+	case err == nil:
+		if strict(data, &from) != nil || from < 0 || from > last {
+			return false, ErrUnavailable
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return false, ErrUnavailable
+	}
+	for index := from; index <= last; index++ {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		_, err := os.Stat(filepath.Join(dir, chatFileChunk(index)))
+		if errors.Is(err, os.ErrNotExist) {
+			if index != from {
+				if err := save(path, index); err != nil {
+					return false, ErrUncertain
+				}
+			}
+			return false, nil
+		}
+		if err != nil {
+			return false, ErrUnavailable
+		}
+	}
+	return true, nil
+}
+
 func ReadChatFile(ctx context.Context, cfg Config, resource, peer, id string, offset int64) (any, error) {
 	inbox, err := ChatInbox(ctx, cfg, resource, peer, "", "", 0)
 	if err != nil {
@@ -228,7 +261,7 @@ func ReadChatFile(ctx context.Context, cfg Config, resource, peer, id string, of
 		if _, err := f.ReadAt(data, offset); err != nil {
 			return nil, ErrUnavailable
 		}
-		return map[string]any{"data": data, "offset": offset, "nextOffset": offset + int64(len(data)), "size": note.Attachment.Size}, nil
+		return map[string]any{"data": data, "offset": offset, "nextOffset": offset + int64(len(data)), "size": note.Attachment.Size, "sha256": note.Attachment.SHA256}, nil
 	}
 	return nil, ErrDenied
 }

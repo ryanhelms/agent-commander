@@ -363,6 +363,9 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 	a.updateRequesterAudit(s.User, sub.ID, record.pendingAudit())
 	return map[string]any{"id": sub.ID, "children": out}, nil
 }
+
+var errUnknownSubmission = errors.New("unknown coordinator submission")
+
 func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any, error) {
 	path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(id)+".json")
 	started := time.Now()
@@ -374,7 +377,7 @@ func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any
 	defer unlock()
 	record, e := readSendRecord(path)
 	if errors.Is(e, os.ErrNotExist) {
-		return nil, errors.New("unknown coordinator submission")
+		return nil, errUnknownSubmission
 	}
 	if e != nil {
 		return nil, e

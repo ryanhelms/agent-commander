@@ -219,10 +219,24 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	must(ryan, "connect-managed", "", chatInput{As: ryan.handle}, &managedSender)
 	last := (len(contents) - 1) / partSize
 	var transfer struct{ MessageID string }
+	type transferStatus struct {
+		Parts []struct {
+			Index      int64
+			Status     string
+			Attachment *actions.ChatAttachment
+		}
+	}
 	for progress := 0; progress <= last; progress++ {
 		index := (progress + last) % (last + 1)
 		part := &actions.ChatFilePart{ChatAttachment: attachment, Index: int64(index), Data: contents[index*partSize : min((index+1)*partSize, len(contents))]}
 		must(ryan, "file-part", managedSender.Token, chatInput{To: nick.handle, ID: "long-note", File: part}, &transfer)
+		if progress == 0 {
+			var before transferStatus
+			must(ryan, "file-status", managedSender.Token, chatInput{MessageID: transfer.MessageID, PartCount: 1}, &before)
+			if len(before.Parts) != 1 || before.Parts[0].Status != "unsubmitted" || before.Parts[0].Attachment != nil {
+				t.Fatalf("missing part appeared delivered: %+v", before)
+			}
+		}
 	}
 	var fileInbox inbox
 	must(nick, "wait", nickSender.Token, chatInput{After: reverseAnswer.Messages[0].ID, WaitSeconds: 10}, &fileInbox)
@@ -245,6 +259,26 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	}
 	if !bytes.Equal(receivedFile.Bytes(), contents) {
 		t.Fatal("file content changed across relay delivery")
+	}
+	var confirmed transferStatus
+	proofDeadline := time.Now().Add(5 * time.Second)
+	for {
+		must(ryan, "file-status", managedSender.Token, chatInput{MessageID: transfer.MessageID, PartCount: last + 1}, &confirmed)
+		var proofIndex int64 = -1
+		for _, part := range confirmed.Parts {
+			if part.Attachment != nil {
+				if *part.Attachment != attachment || part.Status != "completed" {
+					t.Fatalf("invalid attachment receipt: %+v", part)
+				}
+				proofIndex = part.Index
+			}
+		}
+		if proofIndex >= 0 {
+			break
+		}
+		if time.Now().After(proofDeadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("sender could not verify recipient publication")
+		}
 	}
 	replyBytes := []byte("Large reply attachment, page one.")
 	replyHash := sha256.Sum256(replyBytes)
