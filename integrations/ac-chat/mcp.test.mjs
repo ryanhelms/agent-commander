@@ -532,7 +532,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
 
   const event = await receiver.receive();
   assert.equal(event.method, 'notifications/claude/channel');
-  assert.match(event.params.content, /ac_chat_read_file messageId item-file-/);
+  assert.ok(event.params.content.includes('ac_chat_read_file messageId ' + event.params.meta.message_id));
   assert.equal(event.params.meta.attachment_name, 'blob.bin');
   assert.equal(event.params.meta.attachment_size, String(original.length));
   const itemId = event.params.meta.message_id;
@@ -703,6 +703,26 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(resumedSource.complete, true);
   assert.equal(resumedSource.messageId, interruptedSource.messageId);
   assert.deepEqual(uploads.get(mutable.id).bytes, original);
+
+  // Two intentional sends of identical content are distinct notes. A retry
+  // reuses the returned identity, even when the first call omitted the ID.
+  for (const [name, args, prior] of [
+    ['ac_chat_send_file', { to: 'nicc', path: source }, initial],
+    ['ac_chat_send', { to: 'nicc', text: longText, expectReply: true }, undefined],
+  ]) {
+    const send = async toolArguments => JSON.parse((await sender.call('tools/call', {
+      name, arguments: toolArguments,
+    })).content[0].text);
+    const first = prior ?? await send(args);
+    const second = await send(args);
+    assert.equal(second.complete, true);
+    assert.notEqual(second.id, first.id, name);
+    assert.notEqual(second.messageId, first.messageId, name);
+    assert.deepEqual(second.attachment, first.attachment, name);
+    const same = await send({ ...args, id: second.id, sha256: second.attachment.sha256 });
+    assert.equal(same.id, second.id, name);
+    assert.equal(same.messageId, second.messageId, name);
+  }
 });
 
 test('grant failures are explained and text falls back to files only when chat.file is granted', { timeout: 10000 }, async t => {

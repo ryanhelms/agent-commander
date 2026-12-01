@@ -419,8 +419,8 @@ async function sendFile(args) {
     }
 
     const name = args.name ?? basename(args.path);
-    const prefix = args.expectReply ? 'question-file-' : 'file-';
-    return await sendParts(args.to, args.id ?? prefix + sha256.slice(0, 56), { name, size, sha256 }, async index => {
+    const id = args.id ?? (args.replyTo ? 'file-' + sha256.slice(0, 56) : randomUUID());
+    return await sendParts(args.to, id, { name, size, sha256 }, async index => {
       const position = index * partBytes;
       const buffer = Buffer.allocUnsafe(Math.min(partBytes, size - position));
       let read = 0;
@@ -454,8 +454,8 @@ async function sendLargeText(to, text, id, {
     throw new Error('The text does not match the original AC Chat attachment SHA-256.');
   }
   const file = { name: 'message.txt', size: bytes.length, sha256 };
-  const prefix = replyTo ? 'reply-' : expectReply ? 'question-' : 'text-';
-  const result = await sendParts(to, id ?? prefix + sha256.slice(0, 56), file,
+  const transferID = id ?? (replyTo ? 'reply-' + sha256.slice(0, 56) : randomUUID());
+  const result = await sendParts(to, transferID, file,
     async index => bytes.subarray(index * partBytes, (index + 1) * partBytes),
     { replyTo, expectReply, fromPart, partLimit, attempt, parallelParts });
   return { ...result, largeText: true };
