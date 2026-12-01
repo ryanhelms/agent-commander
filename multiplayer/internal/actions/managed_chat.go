@@ -42,7 +42,15 @@ func ManagedChatTurn(ctx context.Context, socket, id, workspace, anchor, message
 }
 
 func ManagedChatTurnOutcome(ctx context.Context, socket, id, workspace, anchor, message string, answerMessages bool, expires time.Time) (reply, failure string, terminal bool) {
+	return managedChatTurnOutcome(ctx, socket, id, workspace, anchor, "", message, answerMessages, expires)
+}
 
+// ManagedFriendChatTurn uses the app's selected provider and a reply-only worker supplied by the service.
+func ManagedFriendChatTurn(ctx context.Context, socket, id, workspace, provider, message string, expires time.Time) (reply, failure string, terminal bool) {
+	return managedChatTurnOutcome(ctx, socket, id, workspace, "", provider, message, true, expires)
+}
+
+func managedChatTurnOutcome(ctx context.Context, socket, id, workspace, anchor, provider, message string, answerMessages bool, expires time.Time) (reply, failure string, terminal bool) {
 	client, err := commanderClient(socket)
 	if err != nil {
 		return "", "", false
@@ -55,6 +63,10 @@ func ManagedChatTurnOutcome(ctx context.Context, socket, id, workspace, anchor, 
 			return "", "", true
 		}
 		input := map[string]any{"workspace": workspace, "anchor": anchor, "autoStart": true, "expiresAt": expires}
+		if provider != "" {
+			delete(input, "anchor")
+			input["chatClient"] = provider
+		}
 		if answerMessages {
 			input["title"], input["text"], input["chatReply"] = "AC Chat reply", message, true
 		} else {

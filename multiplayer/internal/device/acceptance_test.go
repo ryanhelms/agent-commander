@@ -130,9 +130,12 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 			ManualStart  bool
 			CaptureReply bool
 			ChatReply    bool
+			ChatClient   string
 			Text         string
 		}
-		if json.NewDecoder(req.Body).Decode(&in) != nil || in.Anchor != who.run || !time.Now().Before(in.ExpiresAt) {
+		if json.NewDecoder(req.Body).Decode(&in) != nil ||
+			(in.Anchor != who.run && !(in.Anchor == "" && in.ChatReply && validFriendChatClient(in.ChatClient))) ||
+			!time.Now().Before(in.ExpiresAt) {
 			http.Error(w, "invalid workspace binding or deadline", http.StatusBadRequest)
 			return
 		}

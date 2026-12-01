@@ -28,6 +28,7 @@ type chatBinding struct {
 	user, device, resource, handle, peer, peerHandle, token, after string
 	expires                                                        time.Time
 	pairingID                                                      string
+	friendMode                                                     bool
 }
 
 const maxChatFileWindow = 4
@@ -37,6 +38,7 @@ type chatInput struct {
 	managedFileReplyID    string // preserves the inline identity on file fallback
 	inheritedTopic        *actions.ChatTopic
 	As                    string                 `json:"as,omitempty"`
+	Peer                  string                 `json:"peer,omitempty"`
 	Anchor                string                 `json:"anchor,omitempty"`
 	File                  *actions.ChatFilePart  `json:"file,omitempty"`
 	Files                 []actions.ChatFilePart `json:"files,omitempty"`
@@ -74,6 +76,9 @@ func (a *Agent) activeChat(s identity.Session, token string) (chatBinding, error
 	a.chatMu.Lock()
 	defer a.chatMu.Unlock()
 	binding := a.chat
+	if token != "" && subtle.ConstantTimeCompare([]byte(binding.token), []byte(token)) != 1 {
+		binding = a.friendChatBindings[token]
+	}
 	if token == "" || subtle.ConstantTimeCompare([]byte(binding.token), []byte(token)) != 1 ||
 		binding.user != s.User || binding.device != s.Device || !binding.expires.After(time.Now()) {
 		return chatBinding{}, errChatBinding
@@ -860,7 +865,13 @@ func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
 		reply(w, out, err)
 		return
 	case "connect-managed":
-		out, err := a.connectManagedChat(r.Context(), s, in.As)
+		var out any
+		var err error
+		if in.Peer != "" {
+			out, err = a.connectAutomaticFriendChat(r.Context(), s, in.As, in.Peer)
+		} else {
+			out, err = a.connectManagedChat(r.Context(), s, in.As)
+		}
 		reply(w, out, err)
 		return
 	case "inbox-managed":
