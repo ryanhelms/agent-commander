@@ -175,6 +175,9 @@ protocol CommanderSystemPlugin: Sendable {
     var pages: [PageContribution] { get }
     /// The commands the plugin names, each with its default key (CockpitShortcuts.swift).
     var commands: [CockpitShortcut] { get }
+    /// What the plugin's commands do in `window`, and whether the window binds their keys
+    /// (CockpitShortcuts.swift). The window asks when it draws its keys and when one is pressed.
+    @MainActor func commandActions(in window: CockpitScreen) -> [CockpitCommand: CockpitCommandAction]
     /// The themes the plugin offers, in the order Preferences lists them (ThemeContributions.swift).
     var themes: [ThemeContribution] { get }
     /// The navigation layouts the plugin offers, in the same order (LayoutContributions.swift).
@@ -192,6 +195,8 @@ extension CommanderSystemPlugin {
     var pages: [PageContribution] { [] }
     /// A plugin without a command names none.
     var commands: [CockpitShortcut] { [] }
+    /// A plugin whose commands are all mode keys supplies no action: the shell selects a mode.
+    @MainActor func commandActions(in window: CockpitScreen) -> [CockpitCommand: CockpitCommandAction] { [:] }
     /// A plugin without a theme offers none.
     var themes: [ThemeContribution] { [] }
     /// A plugin without a layout offers none.

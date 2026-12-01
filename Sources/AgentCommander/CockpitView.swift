@@ -1069,7 +1069,7 @@ struct CockpitScreen: View {
     /// Goes to a place. Runs shows the wall, and offers the run chooser when the wall is already
     /// showing; a project opens its overview, and its newest run when the overview is already
     /// showing; New run opens the form; Open folder records a folder and changes no place itself.
-    private func show(place id: String, from navigation: CommanderNavigation? = nil) {
+    func show(place id: String, from navigation: CommanderNavigation? = nil) {
         if id == LiveShell.wall {
             if let navigation, LiveShell.showsWall(navigation.selection), shownProject == nil, !ui.composingRun,
                !content.runs.isEmpty {
@@ -1317,7 +1317,7 @@ struct CockpitScreen: View {
                 CockpitModeKeys { ui.press($0) }
             }
             // The other commands the system plugins registered, each on its default key.
-            ForEach(CockpitShortcuts.actions.filter { binds($0.command) }) { key in
+            ForEach(boundShortcuts) { key in
                 Button(key.title) { ui.press(key.command) }.keyboardShortcut(key.shortcut)
             }
         }
@@ -1326,36 +1326,32 @@ struct CockpitScreen: View {
         .accessibilityHidden(true)
     }
 
-    /// True for a command this window binds a key for.
-    private func binds(_ command: CockpitCommand) -> Bool {
-        switch command {
-        // The live Attention row carries ⇧⌘A. A supplied navigation model has its own rows, so
-        // the shortcut is kept with the hidden buttons.
-        case .nextRequest: fixtureNavigation != nil || shell != nil
-        // The shell's New run row has no key of its own, so ⌘N is kept with the hidden buttons.
-        case .newRun: shell != nil
-        // The modes are bound with the shell, beside the window's own listener.
-        case .mode: false
-        case .focusCoordinator, .zoomWorker, .returnToWall: true
-        }
+    /// What each registered command does in this window, as its plugin supplies it. Read anew at
+    /// every use, so a closure never holds values from when the window opened.
+    private var commandActions: [CockpitCommand: CockpitCommandAction] {
+        ContributionRegistry.system.commandActions(in: self)
+    }
+
+    /// The registered commands this window binds a key for. The modes are bound with the shell,
+    /// beside the window's own listener, and have no action here.
+    private var boundShortcuts: [CockpitShortcut] {
+        let actions = commandActions
+        return CockpitShortcuts.actions.filter { actions[$0.command]?.isEnabled() == true }
     }
 
     /// Runs a key command against what the page shows now.
     private func perform(_ command: CockpitCommand) {
-        switch command {
-        case .mode(let index):
+        if case .mode(let index) = command {
             guard let shell else { return }
             let navigation = shellNavigation(shell)
             let modes = navigation.modeItems
             guard modes.indices.contains(index) else { return }
             act(.selectMode(modes[index].mode.id), in: navigation, shell)
-        case .focusCoordinator: focusCoordinator()
-        case .zoomWorker: zoomFocused()
-        case .returnToWall: returnToWall()
-        case .nextRequest: nextRequest()
-        // No run can start while the service is offline; `show` leaves the window where it is.
-        case .newRun: if shell != nil { show(place: LiveShell.newRun) }
+            return
         }
+        // A command a plugin registered: its plugin says whether this window takes it, and what it does.
+        guard let action = commandActions[command], action.isEnabled() else { return }
+        action.perform()
     }
 
     // MARK: Canvas
@@ -2111,7 +2107,7 @@ struct CockpitScreen: View {
     /// A deliberate step through every pending request by ID (see `AttentionNavigation`),
     /// including a second request from the focused or a visible worker and ones left out of the
     /// attention surfaces because their console is in view.
-    private func nextRequest() {
+    func nextRequest() {
         // Requests are answered beside the wall, so Next request brings it back.
         if !content.pending.isEmpty, ui.wallHidden { ui.shellPlace = LiveShell.wall }
         ui.drawerClosed = false
@@ -2192,7 +2188,7 @@ struct CockpitScreen: View {
     /// that pane is gone the keyboard goes to the nearest level's parent or the coordinator. A
     /// remote worker's way back returns to its own tile (`returnFromRemote`). From the wall itself,
     /// with nothing zoomed and no group open, back is the run's project.
-    private func returnToWall() {
+    func returnToWall() {
         if let remoteID = ui.zoomedRemoteWorkerID {
             ui.zoomedRemoteWorkerID = nil
             returnFromRemote(remoteID)
@@ -2308,7 +2304,7 @@ struct CockpitScreen: View {
         if hadWorkerFocus, replyFocus == nil { restorePaneFocus(coordinator) }
     }
 
-    private func zoomFocused() {
+    func zoomFocused() {
         guard let run else { return }
         if ui.zoomedWorkerID != nil || ui.zoomedRemoteWorkerID != nil { returnToWall(); return }
         // A remote tile that has the keyboard zooms as choosing it does.
@@ -2321,7 +2317,7 @@ struct CockpitScreen: View {
         toggleZoom(candidate)
     }
 
-    private func focusCoordinator() {
+    func focusCoordinator() {
         if let id = run?.coordinator?.id { paneFocus = id }
     }
 
