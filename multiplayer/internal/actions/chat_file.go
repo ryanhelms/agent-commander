@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -148,6 +151,7 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 		if err := save(published, true); err != nil {
 			return nil, ErrUncertain
 		}
+		_ = os.Remove(filepath.Join(dir, chatFileVerificationPath))
 	}
 	return chatFileReceipt(part, complete)
 }
@@ -289,26 +293,98 @@ func assembleChatFile(ctx context.Context, dir string, part ChatFilePart, next i
 	return verifyChatFile(ctx, body, part.ChatAttachment)
 }
 
-func verifyChatFile(ctx context.Context, body *os.File, attachment ChatAttachment) (bool, error) {
+const chatFileVerificationPath = "verified-prefix.json"
+
+type chatFileStamp struct {
+	Device   uint64
+	Inode    uint64
+	Size     int64
+	Modified time.Time
+}
+
+func chatFileBodyStamp(body *os.File, size int64) (chatFileStamp, error) {
 	info, err := body.Stat()
-	if err != nil || info.Size() != attachment.Size {
-		return false, ErrUnavailable
+	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
+		return chatFileStamp{}, ErrUnavailable
 	}
+	stat := info.Sys().(*syscall.Stat_t)
+	return chatFileStamp{Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Size: size, Modified: info.ModTime().UTC()}, nil
+}
+
+type chatFileVerification struct {
+	Body        chatFileStamp
+	Expected    string
+	Offset      int64
+	DigestState []byte
+}
+
+func verifyChatFile(ctx context.Context, body *os.File, attachment ChatAttachment) (bool, error) {
+	stamp, err := chatFileBodyStamp(body, attachment.Size)
+	if err != nil {
+		return false, err
+	}
+	path := filepath.Join(filepath.Dir(body.Name()), chatFileVerificationPath)
 	digest := sha256.New()
+	var saved chatFileVerification
+	var offset int64
+	if raw, err := os.ReadFile(path); err == nil && strict(raw, &saved) == nil &&
+		saved.Body == stamp && saved.Expected == attachment.SHA256 && saved.Offset > 0 && saved.Offset <= attachment.Size {
+		if digest.(encoding.BinaryUnmarshaler).UnmarshalBinary(saved.DigestState) == nil {
+			offset = saved.Offset
+		} else {
+			digest.Reset()
+		}
+	}
+	savePrefix := func() error {
+		current, err := chatFileBodyStamp(body, attachment.Size)
+		if err != nil || current != stamp {
+			_ = os.Remove(path)
+			return ErrUnavailable
+		}
+		state, err := digest.(encoding.BinaryMarshaler).MarshalBinary()
+		if err != nil {
+			return ErrUnavailable
+		}
+		return save(path, chatFileVerification{Body: stamp, Expected: attachment.SHA256, Offset: offset, DigestState: state})
+	}
+	const checkpointBytes = 32 << 20
+	lastCheckpoint := offset
 	buf := make([]byte, 256<<10)
-	for offset := int64(0); offset < attachment.Size; {
-		if err := ctx.Err(); err != nil {
+	for offset < attachment.Size {
+		if ctx.Err() != nil {
+			if offset > lastCheckpoint {
+				_ = savePrefix() // Earlier durable work remains usable if this save fails.
+			}
 			return false, ErrUncertain
 		}
-		n, err := body.Read(buf[:min(int64(len(buf)), attachment.Size-offset)])
-		if err != nil || n == 0 {
+		want := int(min(int64(len(buf)), attachment.Size-offset))
+		n, err := body.ReadAt(buf[:want], offset)
+		if err != nil || n != want {
 			return false, ErrUnavailable
 		}
 		digest.Write(buf[:n])
 		offset += int64(n)
+		if offset-lastCheckpoint >= checkpointBytes && offset < attachment.Size {
+			if savePrefix() != nil {
+				return false, ErrUncertain
+			}
+			lastCheckpoint = offset
+		}
+	}
+	current, err := chatFileBodyStamp(body, attachment.Size)
+	if err != nil || current != stamp {
+		_ = os.Remove(path)
+		return false, ErrUnavailable
 	}
 	if hex.EncodeToString(digest.Sum(nil)) != attachment.SHA256 {
+		_ = os.Remove(path)
 		return false, ErrInvalid
+	}
+	if ctx.Err() != nil {
+		if offset > lastCheckpoint {
+			_ = savePrefix()
+		}
+		return false, ErrUncertain
 	}
 	return true, nil
 }

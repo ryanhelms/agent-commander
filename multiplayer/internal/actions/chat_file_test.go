@@ -2,6 +2,7 @@ package actions
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestChatFileResumesAssemblyFromCommittedPrefix(t *testing.T) {
@@ -121,6 +123,82 @@ func TestChatFileRejectsCorruptAssembledBytes(t *testing.T) {
 	})
 	if verified || !errors.Is(err, ErrInvalid) {
 		t.Fatalf("verified a different body: %t, %v", verified, err)
+	}
+}
+
+// A deterministic cancellation boundary avoids relying on disk timing.
+type chatVerifyReadBudget struct {
+	context.Context
+	cancel context.CancelFunc
+	checks int
+}
+
+func (ctx *chatVerifyReadBudget) Err() error {
+	if ctx.checks == 0 {
+		ctx.cancel()
+	} else {
+		ctx.checks--
+	}
+	return ctx.Context.Err()
+}
+
+func TestChatFileVerificationResumesAfterCancellation(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		name := "resume"
+		if changed {
+			name = "changed-body"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "body")
+			const readSize = 256 << 10
+			contents := append(bytes.Repeat([]byte{0xaa}, 2*readSize), 0x55)
+			if err := os.WriteFile(path, contents, 0600); err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(contents)
+			attachment := ChatAttachment{Size: int64(len(contents)), SHA256: hex.EncodeToString(digest[:])}
+
+			check := func(checks int) (bool, error) {
+				t.Helper()
+				body, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer body.Close()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				return verifyChatFile(&chatVerifyReadBudget{Context: ctx, cancel: cancel, checks: checks}, body, attachment)
+			}
+			if ok, err := check(2); ok || !errors.Is(err, ErrUncertain) {
+				t.Fatalf("interrupted verification returned %v, %v", ok, err)
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, chatFileVerificationPath))
+			var saved chatFileVerification
+			if err != nil || strict(raw, &saved) != nil || saved.Offset != 2*readSize {
+				t.Fatalf("verification did not retain its prefix: %+v, %v", saved, err)
+			}
+
+			if changed {
+				contents[0] ^= 0xff
+				if err := os.WriteFile(path, contents, 0600); err != nil {
+					t.Fatal(err)
+				}
+				modified := saved.Body.Modified.Add(time.Second)
+				if err := os.Chtimes(path, modified, modified); err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := check(4); ok || !errors.Is(err, ErrInvalid) {
+					t.Fatalf("the checkpoint hid changed bytes: %v, %v", ok, err)
+				}
+				return
+			}
+			// Only one read and the final cancellation check fit. Rehashing
+			// the prefix would run out of budget again.
+			if ok, err := check(2); !ok || err != nil {
+				t.Fatalf("the reopened file did not resume verification: %v, %v", ok, err)
+			}
+		})
 	}
 }
 
