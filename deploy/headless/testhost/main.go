@@ -17,9 +17,15 @@
 //  4. `agentctl host connect`: the API through the forwarded socket, and
 //     reconnection after the SSH connection drops;
 //
-//  5. tmux sessions surviving an upgrade, and `host remove`.
+//  5. a signed example plugin deployed from the Mac, explicitly granted on
+//     the host, and called through the forwarded socket as a coordinator;
+//
+//  6. `host remove` keeping the installed versions.
 //
 //     go run ./deploy/headless/testhost [--keep]
+//
+// The Mac needs Node on PATH to probe the existing Hello plugin at consent.
+// The fixture image supplies Node for the same plugin and a scripted ACP agent.
 package main
 
 import (
@@ -36,23 +42,23 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
-	image      = "acx-headless-testhost"
-	container  = "acx-headless-rehearsal"
-	sshPort    = "22520"
-	mirrorPort = 18766
-	tagGood1   = "v0.0.1-rehearsal.1"
-	tagGood2   = "v0.0.1-rehearsal.2"
-	tagBroken  = "v0.0.1-rehearsal.3"
-	tagAPI     = "v0.0.1-rehearsal.4"
+	tagGood1  = "v0.0.1-rehearsal.1"
+	tagGood2  = "v0.0.1-rehearsal.2"
+	tagBroken = "v0.0.1-rehearsal.3"
+	tagAPI    = "v0.0.1-rehearsal.4"
 )
 
 var (
 	root, work, sshConfig, agentctl string
+	containerID, image              string
+	mirrorPort                      int
 	arch                            string
 )
 
@@ -71,9 +77,13 @@ func expect(ok bool, format string, args ...any) {
 }
 
 func cmd(dir string, env []string, name string, args ...string) (string, error) {
+	return run(dir, append(os.Environ(), env...), name, args...)
+}
+
+func run(dir string, env []string, name string, args ...string) (string, error) {
 	c := exec.Command(name, args...)
 	c.Dir = dir
-	c.Env = append(os.Environ(), env...)
+	c.Env = env
 	var out, errb bytes.Buffer
 	c.Stdout, c.Stderr = &out, &errb
 	err := c.Run()
@@ -90,12 +100,26 @@ func ok(name string, args ...string) string {
 }
 
 func ssh(script string) (string, error) {
-	return cmd(root, nil, "ssh", "-F", sshConfig, "-R", fmt.Sprintf("%d:127.0.0.1:%d", mirrorPort, mirrorPort), "acx", script)
+	return cmd(root, nil, "ssh", "-F", sshConfig, "-R", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:%d", mirrorPort, mirrorPort), "acx", script)
+}
+
+func cliEnv(overrides ...string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "AGENT_COMMANDER_") {
+			env = append(env, entry)
+		}
+	}
+	env = append(env, "AGENT_COMMANDER_HOME="+filepath.Join(work, "mac"), "AGENT_COMMANDER_TOKEN=", "AGENT_COMMANDER_SOCKET=")
+	return append(env, overrides...)
 }
 
 func host(env []string, args ...string) (string, error) {
-	return cmd(root, append([]string{"AGENT_COMMANDER_HOME=" + filepath.Join(work, "mac")}, env...), agentctl,
-		append([]string{"host"}, args...)...)
+	return cli(env, append([]string{"host"}, args...)...)
+}
+
+func cli(env []string, args ...string) (string, error) {
+	return run(root, cliEnv(env...), agentctl, args...)
 }
 
 func report(out string) map[string]any {
@@ -184,18 +208,60 @@ func writeMirror(mirror string, tags []string, latest string) {
 }
 
 func startHost() {
-	ok("docker", "build", "-q", "-t", image, filepath.Join(root, "deploy/headless/testhost"))
-	_, _ = cmd(root, nil, "docker", "rm", "-f", container)
-	ok("docker", "run", "-d", "--name", container, "--hostname", container, "--privileged", "--cgroupns=host",
-		"-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-p", "127.0.0.1:"+sshPort+":22", image)
+	// Only a local Docker engine owns the loopback SSH publication.
+	endpoint := os.Getenv("DOCKER_HOST")
+	if endpoint == "" || os.Getenv("DOCKER_CONTEXT") != "" {
+		endpoint = strings.TrimSpace(ok("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"))
+	}
+	expect(strings.HasPrefix(endpoint, "unix:///"), "the rehearsal needs a local Docker Unix socket")
+
+	name := "acx-headless-" + filepath.Base(work)
+	tag := name + ":fixture"
+	expect(strings.TrimSpace(ok("docker", "image", "ls", "-q", "--filter", "reference="+tag)) == "",
+		"fixture image %s already exists", tag)
+	ok("docker", "build", "-q", "-t", tag, filepath.Join(root, "deploy/headless/testhost"))
+	image = tag
+	// Docker refuses a name collision. Save the immutable ID before starting
+	// so cleanup cannot remove a pre-existing container or a replacement.
+	containerID = strings.TrimSpace(ok("docker", "create", "--name", name, "--hostname", name, "--privileged", "--cgroupns=host",
+		"-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-p", "127.0.0.1::22", image))
+	expect(containerID != "", "Docker did not return a container ID")
+	ok("docker", "start", containerID)
+	address := strings.TrimSpace(ok("docker", "port", containerID, "22/tcp"))
+	addressHost, sshPort, err := net.SplitHostPort(address)
+	must(err)
+	port, err := strconv.Atoi(sshPort)
+	expect(addressHost == "127.0.0.1" && err == nil && port > 0 && port <= 65535,
+		"Docker published SSH at an unexpected address %q", address)
+	fmt.Printf("fixture %s, SSH %s, mirror 127.0.0.1:%d\n", name, address, mirrorPort)
+
 	key := filepath.Join(work, "key")
 	ok("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
-	c := exec.Command("docker", "exec", "-i", container, "sh", "-c",
+	c := exec.Command("docker", "exec", "-i", containerID, "sh", "-c",
 		"cat > /home/ops/.ssh/authorized_keys && chown ops:ops /home/ops/.ssh/authorized_keys && chmod 600 /home/ops/.ssh/authorized_keys")
 	c.Stdin = bytes.NewReader(mustRead(key + ".pub"))
 	must(c.Run())
+	hostKey := strings.Fields(ok("docker", "exec", containerID, "cat", "/etc/ssh/ssh_host_ed25519_key.pub"))
+	expect(len(hostKey) >= 2 && hostKey[0] == "ssh-ed25519", "fixture has no ED25519 SSH host key")
+	knownHosts := filepath.Join(work, "known_hosts")
+	must(os.WriteFile(knownHosts, []byte(fmt.Sprintf("[127.0.0.1]:%s %s %s\n", sshPort, hostKey[0], hostKey[1])), 0600))
 	sshConfig = filepath.Join(work, "ssh_config")
-	must(os.WriteFile(sshConfig, []byte(fmt.Sprintf("Host acx\n  HostName 127.0.0.1\n  Port %s\n  User ops\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n", sshPort, key)), 0600))
+	must(os.WriteFile(sshConfig, []byte(fmt.Sprintf(`Host acx
+  HostName 127.0.0.1
+  Port %s
+  User ops
+  IdentityFile %s
+  IdentitiesOnly yes
+  IdentityAgent none
+  BatchMode yes
+  ConnectTimeout 5
+  ExitOnForwardFailure yes
+  HostKeyAlgorithms ssh-ed25519
+  StrictHostKeyChecking yes
+  GlobalKnownHostsFile /dev/null
+  UserKnownHostsFile %s
+  LogLevel ERROR
+`, sshPort, key, knownHosts)), 0600))
 	for i := 0; ; i++ {
 		if _, err := ssh("true"); err == nil {
 			break
@@ -206,6 +272,7 @@ func startHost() {
 	out, err := ssh("uname -m")
 	must(err)
 	arch = map[string]string{"x86_64": "amd64", "aarch64": "arm64"}[strings.TrimSpace(out)]
+	expect(arch != "", "unexpected server architecture %q", strings.TrimSpace(out))
 }
 
 // ghShim stands in for a signed-in gh on the server, reading the mirror.
@@ -213,6 +280,9 @@ const ghShim = `#!/bin/sh
 M=http://127.0.0.1:%d
 case "$1 $2" in
 "auth status") exit 0 ;;
+"api repos/ryanhelms/agent-commander/releases?per_page=30")
+	[ "$3" = --jq ] && [ "$#" = 4 ] || exit 1
+	curl -fsS "$M/LATEST"; exit ;;
 "release list") curl -fsS $M/LATEST; exit ;;
 "release download")
 	shift 2; tag=""; out=""; dir=.; pats=""
@@ -228,7 +298,7 @@ esac
 `
 
 func main() {
-	keep := flag.Bool("keep", false, "leave the test host running")
+	keep := flag.Bool("keep", false, "leave the fixture container, image and workspace for inspection")
 	flag.Parse()
 	_, file, _, _ := runtime.Caller(0)
 	root = filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
@@ -238,8 +308,26 @@ func main() {
 	defer func() {
 		failure := recover()
 		if !*keep {
-			_, _ = cmd(root, nil, "docker", "rm", "-f", container)
-			os.RemoveAll(work)
+			var cleanupErrors []error
+			if containerID != "" {
+				_, err := cmd(root, nil, "docker", "rm", "-f", containerID)
+				cleanupErrors = append(cleanupErrors, err)
+			}
+			if image != "" {
+				_, err := cmd(root, nil, "docker", "image", "rm", image)
+				cleanupErrors = append(cleanupErrors, err)
+			}
+			cleanupErrors = append(cleanupErrors, os.RemoveAll(work))
+			for _, err := range cleanupErrors {
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "fixture cleanup:", err)
+					if failure == nil {
+						failure = err
+					}
+				}
+			}
+		} else {
+			fmt.Printf("kept fixture workspace %s, container ID %q and image %q\n", work, containerID, image)
 		}
 		if failure != nil {
 			fmt.Fprintln(os.Stderr, "\nREHEARSAL FAILED:", failure)
@@ -249,8 +337,11 @@ func main() {
 
 	step("build two releases and two fake ones, and serve them from a mirror")
 	agentctl = filepath.Join(work, "agentctl")
+	_, err = exec.LookPath("node")
+	expect(err == nil, "the Hello plugin needs Node on PATH: %v", err)
 	_, err = cmd(root, nil, "go", "build", "-o", agentctl, "./cmd/agentctl")
 	must(err)
+	plugin := consentHello()
 	mirror := filepath.Join(work, "mirror")
 	release(mirror, tagGood1)
 	release(mirror, tagGood2)
@@ -258,13 +349,17 @@ func main() {
 	fakeRelease(mirror, tagAPI, 2)
 	// The newest release is a good one, so a deploy without --version finds it.
 	writeMirror(mirror, []string{tagGood1, tagBroken, tagAPI, tagGood2}, tagGood1)
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", mirrorPort))
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	must(err)
-	go http.Serve(ln, http.FileServer(http.Dir(mirror)))
+	mirrorPort = ln.Addr().(*net.TCPAddr).Port
+	server := &http.Server{Handler: http.FileServer(http.Dir(mirror)), ReadHeaderTimeout: 5 * time.Second}
+	go server.Serve(ln)
+	defer server.Close()
 
 	step("start a disposable Linux server")
 	startHost()
 	fmt.Println("server architecture:", arch)
+	installFixtureProfile()
 
 	step("install.sh, anonymously through the mirror")
 	out, err := ssh(fmt.Sprintf("curl -fsS http://127.0.0.1:%d/%s/install.sh | AGENT_COMMANDER_DOWNLOAD_BASE=http://127.0.0.1:%d sh -s -- --sudo-linger", mirrorPort, tagGood1, mirrorPort))
@@ -279,7 +374,7 @@ func main() {
 	_, err = ssh("sudo install -m 0755 /tmp/gh /usr/local/bin/gh")
 	must(err)
 	out, err = ssh("gh release download -R ryanhelms/agent-commander -p install.sh -O - | sh")
-	must(err)
+	expect(err == nil, "the one-line installer failed: %v (%s)", err, strings.TrimSpace(out))
 	expect(report(out)["version"] == tagGood1, "the one-liner installed %v", report(out)["version"])
 	tampered := filepath.Join(mirror, tagGood2, "agent-commander-headless-linux-"+arch+".tar.gz")
 	original := mustRead(tampered)
@@ -317,11 +412,17 @@ func main() {
 
 	step("connect from this Mac and survive a dropped SSH connection")
 	c := exec.Command(agentctl, "host", "connect", "acx")
-	c.Env = append(os.Environ(), "AGENT_COMMANDER_HOME="+filepath.Join(work, "mac"))
+	c.Env = cliEnv()
 	stdout, err := c.StdoutPipe()
 	must(err)
 	must(c.Start())
-	defer c.Process.Kill()
+	stopConnect := func() {
+		if c.ProcessState == nil {
+			_ = c.Process.Signal(syscall.SIGTERM)
+			_ = c.Wait()
+		}
+	}
+	defer stopConnect()
 	events := make(chan map[string]any, 16)
 	go func() {
 		scan := bufio.NewScanner(stdout)
@@ -331,12 +432,14 @@ func main() {
 				events <- e
 			}
 		}
+		close(events)
 	}()
 	waitReady := func() string {
 		deadline := time.After(90 * time.Second)
 		for {
 			select {
-			case e := <-events:
+			case e, running := <-events:
+				expect(running, "connect exited before reporting ready")
 				fmt.Println("event:", e["event"], e["detail"])
 				if e["event"] == "ready" {
 					return e["socket"].(string)
@@ -347,17 +450,17 @@ func main() {
 		}
 	}
 	socket := waitReady()
-	out, err = cmd(root, []string{"AGENT_COMMANDER_SOCKET=" + socket, "AGENT_COMMANDER_TOKEN="}, agentctl, "api", "GET", "/v1/health")
+	out, err = cli([]string{"AGENT_COMMANDER_SOCKET=" + socket}, "api", "GET", "/v1/health")
 	must(err)
 	expect(strings.Contains(out, tagGood2), "the forwarded service reports %s", out)
-	_, _ = cmd(root, nil, "docker", "exec", container, "pkill", "-f", "sshd: ops")
+	ok("docker", "exec", containerID, "pkill", "-f", "sshd: ops")
 	socket = waitReady()
-	out, err = cmd(root, []string{"AGENT_COMMANDER_SOCKET=" + socket, "AGENT_COMMANDER_TOKEN="}, agentctl, "api", "GET", "/v1/health")
+	out, err = cli([]string{"AGENT_COMMANDER_SOCKET=" + socket}, "api", "GET", "/v1/health")
 	must(err)
 	expect(strings.Contains(out, tagGood2), "after reconnecting the service reports %s", out)
 	fmt.Println("reached the service through", socket, "before and after the drop")
-	c.Process.Kill()
-	c.Wait()
+	rehearsePlugin(socket, plugin)
+	stopConnect()
 
 	step("remove the service and keep its versions and state")
 	_, err = host(nil, "remove", "-F", sshConfig, "acx")
