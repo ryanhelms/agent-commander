@@ -61,7 +61,7 @@ From a connected chat in either client, send a message to the peer's handle. Cod
 
 > Send nicc ping
 
-A successful test shows the correlated `pong` in the same sending chat. To check for a message started by the other peer, use `ac_chat_wait` with `waitSeconds: 0` and no `replyTo`. Pass the last inbox item ID as `after` to catch up. You can also open **Inbox** from Agent Commander’s main rail to search and read the thread. Send and reply from Codex or Claude Code.
+A successful test shows the correlated `pong` in the same sending chat. To check for a message started by the other peer, use `ac_chat_wait` with `waitSeconds: 0` and no `replyTo`. Pass the last inbox item ID as `after` to catch up. If an inbox result includes `nextAfter`, pass it as `after` to continue without skipping messages. Keep the same `replyTo` when you were waiting for a specific reply. You can also open **Inbox** from Agent Commander’s main rail to search and read the thread. Send and reply from Codex or Claude Code.
 
 Give each new inline send its own `id`. Retry the same text and flags with that `id`; it stays tied to the same mailbox and peer across reconnects. For notes first sent by an older pilot helper, use the original `messageId` to check delivery before resending after the upgrade.
 

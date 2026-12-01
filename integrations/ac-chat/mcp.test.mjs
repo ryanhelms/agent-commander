@@ -71,6 +71,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
   const socket = join(dir, 'mcp.sock');
   let pendingPing;
   let statusChecks = 0;
+  const burst = Array.from({ length: 6 }, (_, i) => ({ id: 'burst-' + i, from: 'nicc', text: String(i).repeat(3950) }));
   const server = createServer(async (req, res) => {
     const buffers = [];
     for await (const chunk of req) buffers.push(chunk);
@@ -116,6 +117,10 @@ test('existing chats bind locally, get a channel notification and correlate a re
       assert.equal(input.messageId, 'inbox-note');
       assert.equal(input.text, 'pong');
       data = { messageId: 'response' };
+    } else if (req.headers.authorization === 'Bearer private-ryan' && input.after?.startsWith('burst-')) {
+      assert.equal(input.waitSeconds, 0);
+      const offset = burst.findIndex(note => note.id === input.after) + 1;
+      data = { messages: burst.slice(offset), truncated: false };
     } else if (req.headers.authorization === 'Bearer private-ryan') {
       const peerPing = { id: 'peer-ping', from: 'nicc', text: 'ping' };
       const pong = { id: 'reply', from: 'nicc', text: 'pong', replyTo: 'request' };
@@ -203,6 +208,23 @@ test('existing chats bind locally, get a channel notification and correlate a re
   assert.deepEqual(JSON.parse(inbox.content[0].text).messages.map(note => note.text), ['ping', 'pong']);
   const after = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { after: 'peer-ping', waitSeconds: 0 } });
   assert.deepEqual(JSON.parse(after.content[0].text).messages.map(note => note.text), ['pong']);
+
+  const caughtUp = [];
+  let cursor = 'burst-start';
+  for (let pageNumber = 0; cursor && pageNumber < 6; pageNumber++) {
+    const response = await sender.call('tools/call', {
+      name: 'ac_chat_wait', arguments: { after: cursor, waitSeconds: 0 },
+    });
+    const page = JSON.parse(response.content[0].text);
+    assert.equal(page.truncated, false);
+    assert.ok(Buffer.byteLength(response.content[0].text) <= 8250, 'the burst is split before the client truncates it');
+    caughtUp.push(...page.messages);
+    if (page.nextAfter) assert.equal(page.nextAfter, page.messages.at(-1).id);
+    cursor = page.nextAfter;
+  }
+  assert.equal(caughtUp.length, burst.length);
+  assert.deepEqual(caughtUp, burst);
+
 });
 
 test('Claude Channels deliver idle follow-ups and suppress only replies returned by active waits', { timeout: 5000 }, async t => {
