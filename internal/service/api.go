@@ -36,6 +36,14 @@ func changed(v any) outcome { return outcome{body: v, code: 200, mutated: true} 
 
 type endpoint func(*http.Request, string) (outcome, error)
 
+// An endpoint may request preparation before it mutates state. Preparation
+// runs outside the service lock, then dispatch rechecks authorization and
+// calls the endpoint with the prepared request and current state.
+type endpointPreparation interface {
+	error
+	prepareRequest(*http.Request) (*http.Request, error)
+}
+
 func (s *service) handle(op endpoint) http.HandlerFunc {
 	return s.handleJSON(func(r *http.Request, actor string) (outcome, error) {
 		return s.applyEndpoint(r, actor, op)
@@ -83,9 +91,7 @@ func (s *service) handlePreparedJSON(op endpoint, limit int64, prepare func(*htt
 	}
 }
 
-// dispatchJSON keeps state validation and persistence in one transaction. A launch
-// can return an external check to run before any mutation, then reenter the
-// endpoint with fresh authorization and state.
+// dispatchJSON keeps state validation and persistence in one transaction.
 func (s *service) dispatchJSON(r *http.Request, op endpoint) (outcome, []byte, error) {
 	s.mu.Lock()
 	actor, err := s.requestActor(r)
@@ -93,14 +99,14 @@ func (s *service) dispatchJSON(r *http.Request, op endpoint) (outcome, []byte, e
 	if err == nil {
 		res, err = op(r, actor)
 	}
-	var check *launchCheck
-	if errors.As(err, &check) {
+	var preparation endpointPreparation
+	if errors.As(err, &preparation) {
 		s.mu.Unlock()
-		prepared := check.prepare(r.Context())
-		if r.Context().Err() != nil {
-			return outcome{}, nil, r.Context().Err()
+		prepared, err := preparation.prepareRequest(r)
+		if err != nil {
+			return outcome{}, nil, err
 		}
-		return s.dispatchJSON(r.WithContext(context.WithValue(r.Context(), launchCheckKey{}, prepared)), op)
+		return s.dispatchJSON(prepared, op)
 	}
 	var body []byte
 	if err == nil {

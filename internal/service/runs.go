@@ -477,12 +477,13 @@ func (s *service) output(req *http.Request, actor string) (outcome, error) {
 	} else {
 		s.notifyConsoleOutput(w, in.Text, in.Events)
 	}
-	s.details.add(w.ID, s.details.prepare(in.Details, in.Events, inserted, lastSequence(w)))
+	state := s.agentsState()
+	state.details.add(w.ID, state.details.prepare(in.Details, in.Events, inserted, lastSequence(w)))
 	if w.NativeSession != nil && receipt.Stream != "" {
-		if s.liveOutputBatches == nil {
-			s.liveOutputBatches = make(map[string]outputReceipt)
+		if state.liveOutputBatches == nil {
+			state.liveOutputBatches = make(map[string]outputReceipt)
 		}
-		s.liveOutputBatches[w.ID] = receipt
+		state.liveOutputBatches[w.ID] = receipt
 	}
 	return ack, nil
 }
@@ -643,8 +644,8 @@ func (s *service) launch(spec LaunchSpec) {
 	if s.agentsState().launcher == nil {
 		return
 	}
-	s.process.Lock()
-	defer s.process.Unlock()
+	s.agentsState().process.Lock()
+	defer s.agentsState().process.Unlock()
 	s.mu.Lock()
 	r, w := s.worker(spec.ID)
 	active := r != nil && r.Status == "running" && w.State == "starting"
@@ -680,8 +681,8 @@ func (s *service) stop(runID string, workers []string) {
 	if s.agentsState().launcher == nil {
 		return
 	}
-	s.process.Lock()
-	defer s.process.Unlock()
+	s.agentsState().process.Lock()
+	defer s.agentsState().process.Unlock()
 	for _, id := range workers {
 		if err := s.agentsState().launcher.Stop(context.Background(), id); err != nil {
 			s.mu.Lock()

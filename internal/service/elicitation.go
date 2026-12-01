@@ -296,7 +296,7 @@ func (s *service) answerElicitation(req *http.Request, actor string) (outcome, e
 	if item.view.Mode == "form" {
 		// Keep only the addressed owner's decision. The answer payload still
 		// belongs to the waiting provider and never enters transcript retention.
-		s.details.add(worker.ID, []ToolDetail{{
+		s.agentsState().details.add(worker.ID, []ToolDetail{{
 			Kind: formOutcomeKind, Key: formOutcomeKeyPrefix + item.view.ID,
 			Sequence: lastSequence(worker), Name: answer.Action,
 		}})
