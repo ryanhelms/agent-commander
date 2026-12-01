@@ -485,6 +485,76 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		}
 	}
 
+	// A peer can mark a text file for a reply, but the recipient's inline
+	// answer setting alone does not allow automatic attachment processing.
+	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run,
+		AnswerMessages: true, KeepPaired: true}, nil)
+	beforeOptIn := nick.workspaceStarts.Load()
+	unarmedBytes := []byte("What is six times seven?")
+	unarmedDigest := sha256.Sum256(unarmedBytes)
+	var unarmed struct{ MessageID string }
+	must(ryan, "file-part", managedSender.Token, chatInput{To: nick.handle, ID: "unarmed-question",
+		File: &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{
+			Name: "question.txt", Size: int64(len(unarmedBytes)), SHA256: hex.EncodeToString(unarmedDigest[:]),
+		}, ExpectReply: true, Data: unarmedBytes}}, &unarmed)
+	var incoming inbox
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		must(nick, "inbox-managed", "", chatInput{As: nick.handle}, &incoming)
+		if notes := incoming.Messages; len(notes) > 0 && notes[len(notes)-1].MessageID == unarmed.MessageID {
+			break
+		}
+		if time.Now().After(deadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("marked attachment was not retained for manual handling")
+		}
+	}
+	var marker struct{ MessageID string }
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: string(unarmedBytes), ID: "after-unarmed"}, &marker)
+	var markerAnswer inbox
+	must(ryan, "wait", managedSender.Token, chatInput{WaitSeconds: 10, ReplyTo: marker.MessageID}, &markerAnswer)
+	if len(markerAnswer.Messages) != 1 || nick.workspaceStarts.Load() != beforeOptIn+1 {
+		t.Fatal("an attachment started a turn without the recipient's opt-in")
+	}
+
+	// A verified multi-part UTF-8 question can reach a fresh managed
+	// text-only turn in either direction, without an open receiving chat.
+	must(ryan, "bind-managed", "", chatInput{As: ryan.handle, AllowFrom: nick.handle, Anchor: ryan.run,
+		AnswerMessages: true, AnswerTextAttachments: true}, nil)
+	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run,
+		AnswerMessages: true, AnswerTextAttachments: true, KeepPaired: true}, nil)
+	must(ryan, "connect-managed", "", chatInput{As: ryan.handle}, &managedSender)
+	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &nickSender)
+	questionBody := []byte(strings.Repeat("Long UTF-8 context: café. ", 1500) + "\nWhat is seven times eight?")
+	questionDigest := sha256.Sum256(questionBody)
+	for _, direction := range []struct {
+		from, to *pilotPeer
+		token    string
+	}{{ryan, nick, managedSender.Token}, {nick, ryan, nickSender.Token}} {
+		before := direction.to.workspaceStarts.Load()
+		invalid := []byte{0xff, 0x00}
+		digest := sha256.Sum256(invalid)
+		binary := &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{
+			Name: "binary.dat", Size: int64(len(invalid)), SHA256: hex.EncodeToString(digest[:]),
+		}, ExpectReply: true, Data: invalid}
+		must(direction.from, "file-part", direction.token, chatInput{To: direction.to.handle,
+			ID: "marked-binary", File: binary}, nil)
+		var longQuestion struct{ MessageID string }
+		for index := 0; index*partSize < len(questionBody); index++ {
+			part := &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{
+				Name: "question.txt", Size: int64(len(questionBody)), SHA256: hex.EncodeToString(questionDigest[:]),
+			}, ExpectReply: true, Index: int64(index),
+				Data: questionBody[index*partSize : min((index+1)*partSize, len(questionBody))]}
+			must(direction.from, "file-part", direction.token,
+				chatInput{To: direction.to.handle, ID: "long-question", File: part}, &longQuestion)
+		}
+		var longAnswer inbox
+		must(direction.from, "wait", direction.token, chatInput{WaitSeconds: 10, ReplyTo: longQuestion.MessageID}, &longAnswer)
+		if len(longAnswer.Messages) != 1 || longAnswer.Messages[0].Text != "56" ||
+			longAnswer.Messages[0].ReplyTo != longQuestion.MessageID || direction.to.workspaceStarts.Load() != before+1 {
+			t.Fatalf("expected one correlated text-only answer and no binary turn: %+v", longAnswer)
+		}
+	}
+
 	// With the receiver offline, queue a full file batch before a short note.
 	// Open a private relay lease without starting the receive loop, so the
 	// first batch proves the note can advance while the upload keeps moving.

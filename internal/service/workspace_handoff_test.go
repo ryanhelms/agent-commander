@@ -317,11 +317,11 @@ func TestWorkspaceHandoffChatReplyStartsSeparateTextOnlyTurn(t *testing.T) {
 	anchor := f.launched()
 	route := "/v1/network/workspace-handoffs/chat-question"
 	input := workspaceHandoffInput{Workspace: "chat-test", Anchor: anchor.RunID, Title: "AC Chat reply",
-		Text: "Why does ice float?", ChatReply: true, AutoStart: true, ExpiresAt: time.Now().Add(time.Minute)}
+		Text: strings.Repeat("Context line. ", 3000) + "Why does ice float?", ChatReply: true, AutoStart: true, ExpiresAt: time.Now().Add(time.Minute)}
 	f.call("POST", route, anchor.Token, input, 403, "")
 	started := workspaceHandoffOutput(t, f.call("POST", route, "", input, 202, ""))
 	worker := f.launched()
-	if !worker.ChatReplyOnly || worker.WorkspaceCoordinator || worker.RunID == anchor.RunID || worker.ID != started.Worker {
+	if !worker.ChatReplyOnly || worker.WorkspaceCoordinator || worker.RunID == anchor.RunID || worker.ID != started.Worker || worker.Task != input.Text {
 		t.Fatalf("chat started on a regular coordinator: %+v", started)
 	}
 	path := "/v1/workers/" + worker.ID
@@ -338,5 +338,13 @@ func TestWorkspaceHandoffChatReplyStartsSeparateTextOnlyTurn(t *testing.T) {
 	replay := workspaceHandoffOutput(t, f.call("POST", route, "", input, 200, ""))
 	if replay != done {
 		t.Fatalf("chat reservation replay changed: %+v", replay)
+	}
+}
+
+func TestReplyOnlyHandoffDoesNotRunProjectHooks(t *testing.T) {
+	s := &service{}
+	req := httptest.NewRequest(http.MethodPost, "/v1/network/workspace-handoffs/chat-test", nil)
+	if _, ok := s.handoffHookSubject(req, []byte(`{"chatReply":true,"text":"Untrusted peer text"}`)); ok {
+		t.Fatal("reply-only text was sent to project hooks")
 	}
 }

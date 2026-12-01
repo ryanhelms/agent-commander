@@ -98,7 +98,8 @@ func (s *service) getWorkspaceHandoff(req *http.Request, actor string) (outcome,
 // already reserved under this ID is a replay, so it skips the hooks.
 func (s *service) handoffHookSubject(req *http.Request, body []byte) (HookSubject, bool) {
 	var in workspaceHandoffInput
-	if json.Unmarshal(body, &in) != nil {
+	if json.Unmarshal(body, &in) != nil || in.ChatReply {
+		// Reply-only messages are untrusted text, with no project hooks or tools.
 		return HookSubject{}, false
 	}
 	id := req.PathValue("handoff")

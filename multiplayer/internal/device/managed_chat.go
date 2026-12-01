@@ -15,19 +15,20 @@ import (
 const managedChatTurnLimit = 10
 
 type managedChat struct {
-	Handle         string    `json:"handle"`
-	Peer           string    `json:"peer"`
-	PeerHandle     string    `json:"peerHandle"`
-	Device         string    `json:"device"`
-	Resource       string    `json:"resource"`
-	PairingID      string    `json:"pairingId,omitempty"`
-	WindowStartsAt time.Time `json:"windowStartsAt,omitempty"`
-	Anchor         string    `json:"anchor"`
-	AnswerMessages bool      `json:"answerMessages,omitempty"`
-	TurnsSettled   int       `json:"turnsSettled,omitempty"`
-	After          string    `json:"after,omitempty"`
-	StartsAt       time.Time `json:"startsAt"`
-	ExpiresAt      time.Time `json:"expiresAt"`
+	Handle                string    `json:"handle"`
+	Peer                  string    `json:"peer"`
+	PeerHandle            string    `json:"peerHandle"`
+	Device                string    `json:"device"`
+	Resource              string    `json:"resource"`
+	PairingID             string    `json:"pairingId,omitempty"`
+	WindowStartsAt        time.Time `json:"windowStartsAt,omitempty"`
+	Anchor                string    `json:"anchor"`
+	AnswerTextAttachments bool      `json:"answerTextAttachments,omitempty"`
+	AnswerMessages        bool      `json:"answerMessages,omitempty"`
+	TurnsSettled          int       `json:"turnsSettled,omitempty"`
+	After                 string    `json:"after,omitempty"`
+	StartsAt              time.Time `json:"startsAt"`
+	ExpiresAt             time.Time `json:"expiresAt"`
 }
 
 // The caller holds managedChatMu while changing enrollment or its cursor.
@@ -52,10 +53,13 @@ func (a *Agent) setManagedChat(s identity.Session, receiver *managedChat) error 
 func managedReceiver(binding chatBinding, in chatInput) managedChat {
 	return managedChat{Handle: binding.handle, Peer: binding.peer, PeerHandle: binding.peerHandle,
 		Device: binding.device, Resource: binding.resource, Anchor: in.Anchor, After: binding.after,
-		AnswerMessages: in.AnswerMessages, StartsAt: time.Now().UTC(), ExpiresAt: binding.expires}
+		AnswerMessages: in.AnswerMessages, AnswerTextAttachments: in.AnswerTextAttachments, StartsAt: time.Now().UTC(), ExpiresAt: binding.expires}
 }
 
 func (a *Agent) bindManagedChat(ctx context.Context, s identity.Session, in chatInput) (any, error) {
+	if in.AnswerTextAttachments && !in.AnswerMessages {
+		return nil, errors.New("Enable automatic text replies before enabling attached questions")
+	}
 	a.edit.Lock()
 	defer a.edit.Unlock()
 	a.managedChatMu.Lock()
@@ -82,7 +86,7 @@ func (a *Agent) bindManagedChat(ctx context.Context, s identity.Session, in chat
 	a.chatMu.Lock()
 	a.chat = chatBinding{}
 	a.chatMu.Unlock()
-	return map[string]any{"handle": receiver.Handle, "peer": receiver.PeerHandle, "receiveMode": "commander-managed", "answerMessages": receiver.AnswerMessages, "expiresAt": receiver.ExpiresAt, "keepPaired": receiver.PairingID != ""}, nil
+	return map[string]any{"handle": receiver.Handle, "peer": receiver.PeerHandle, "receiveMode": "commander-managed", "answerMessages": receiver.AnswerMessages, "answerTextAttachments": receiver.AnswerTextAttachments, "expiresAt": receiver.ExpiresAt, "keepPaired": receiver.PairingID != ""}, nil
 }
 
 func (a *Agent) unbindManagedChat(ctx context.Context, s identity.Session, handle string) error {
@@ -168,17 +172,28 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 		return
 	}
 	receiver := *registered
-	inbox, err := actions.ChatInbox(ctx, a.localConfig(s), receiver.Resource, receiver.Peer, receiver.After, "", 0)
+	cfg := a.localConfig(s)
+	inbox, err := actions.ChatInbox(ctx, cfg, receiver.Resource, receiver.Peer, receiver.After, "", 0)
 	if err != nil || len(inbox.Messages) == 0 {
 		return
 	}
 	for _, note := range inbox.Messages {
-		if receiver.TurnsSettled < managedChatTurnLimit && note.Attachment == nil && !note.DeliveryOnly &&
-			(receiver.AnswerMessages || note.Text == "ping") && note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
-			if !a.processManagedChatNote(ctx, s, receiver, note) {
-				return
+		if receiver.TurnsSettled < managedChatTurnLimit && !note.DeliveryOnly &&
+			note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
+			var text string
+			switch {
+			case note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping"):
+				text = note.Text
+			case note.Attachment != nil && receiver.AnswerTextAttachments && note.ExpectReply:
+				// Unreadable, binary, or oversized attachments remain ordinary inbox items.
+				text, _ = actions.ManagedChatAttachmentText(cfg, receiver.Resource, receiver.Peer, note)
 			}
-			receiver.TurnsSettled++
+			if text != "" {
+				if !a.processManagedChatNote(ctx, s, receiver, note, text) {
+					return
+				}
+				receiver.TurnsSettled++
+			}
 		}
 		receiver.After = note.ID
 		next := receiver
@@ -188,14 +203,18 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 	}
 }
 
-func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver managedChat, note actions.ChatNote) (settled bool) {
+func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, receiver managedChat, note actions.ChatNote, text string) (settled bool) {
 	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	grants, err := a.readGrants(probe, s)
 	if err != nil {
 		return false
 	}
-	grant := grantID(receiver.Resource, receiver.Peer, actions.ChatAction)
+	action := actions.ChatAction
+	if note.Attachment != nil {
+		action = actions.ChatFileAction
+	}
+	grant := grantID(receiver.Resource, receiver.Peer, action)
 	if !slices.ContainsFunc(grants.rows, func(row trayGrant) bool { return row.ID == grant && row.ExpiresAt.After(time.Now()) }) {
 		return true
 	}
@@ -204,7 +223,7 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 		expires = receiver.ExpiresAt
 	}
 	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
-		receiver.Resource, receiver.Anchor, note.Text, receiver.AnswerMessages, expires)
+		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
 	if answer == "" {
 		return terminal
 	}

@@ -123,6 +123,6 @@ var registry, registryErr = register(
 	descriptor{
 		kind: "chat", name: ChatFileAction, recoverable: true, run: chatFilePart,
 		description:   "Store one bounded encrypted portion of an AC Chat file.",
-		payloadSchema: closedObject + `,"required":["messageId","name","size","sha256","index","data"],"properties":{"messageId":{"type":"string"},"name":{"type":"string"},"size":{"type":"integer"},"replyTo":{"type":"string"},"sha256":{"type":"string"},"index":{"type":"integer"},"data":{"type":"string"}}}`,
+		payloadSchema: closedObject + `,"required":["messageId","name","size","sha256","index","data"],"properties":{"messageId":{"type":"string"},"name":{"type":"string"},"size":{"type":"integer"},"replyTo":{"type":"string"},"sha256":{"type":"string"},"expectReply":{"type":"boolean"},"index":{"type":"integer"},"data":{"type":"string"}}}`,
 	},
 )

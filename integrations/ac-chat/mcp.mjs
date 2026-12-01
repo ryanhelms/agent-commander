@@ -17,6 +17,7 @@ let channelTask;
 
 // Large transfers go through the daemon's durable file assembly in 32 KiB raw parts.
 const partBytes = 32 * 1024;
+const managedAttachmentBytes = 64 * 1024;
 // Inline notes must fit the daemon's 4096-byte JSON text limit (Go json.Marshal length).
 const inlineLimit = 4096;
 const offset = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
@@ -26,8 +27,9 @@ const tools = [
   tool('ac_chat_setup', 'Bind this session as your relay handle for one paired peer. Set keepPaired only when the owner requests a persistent mailbox.', {
     as: string, allowFrom: string, keepPaired: { type: 'boolean' },
   }, ['as', 'allowFrom']),
-  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies. Set keepPaired only when the owner requests a persistent mailbox.', {
+  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies. Set answerTextAttachments only when they also authorize processing explicitly marked UTF-8 attachments up to 64 KiB. Set keepPaired only when the owner requests a persistent mailbox.', {
     as: string, allowFrom: string, anchor: string, keepPaired: { type: 'boolean' }, answerMessages: { type: 'boolean' },
+    answerTextAttachments: { type: 'boolean' },
   }, ['as', 'allowFrom', 'anchor']),
   tool('ac_chat_stop_managed', 'Disable this handle’s Commander-managed receiver and revoke an active persistent AC Chat pairing.', {
     as: string,
@@ -38,11 +40,11 @@ const tools = [
   tool('ac_chat_managed_inbox', 'Read notes from the allowed peer without changing managed mode.', {
     as: string, after: string,
   }, ['as']),
-  tool('ac_chat_send', 'Send a note to the peer handle. Set deliveryOnly for updates that should not trigger an automatic reply. Reuse the same id when retrying this exact note.', {
-    to: string, text: string, id: string, deliveryOnly: { type: 'boolean' },
+  tool('ac_chat_send', 'Send a note to the peer handle. Set deliveryOnly for updates without an automatic reply. Set expectReply to mark long text for automatic processing by an opted-in peer. Reuse the same id when retrying this exact note.', {
+    to: string, text: string, id: string, deliveryOnly: { type: 'boolean' }, expectReply: { type: 'boolean' },
   }, ['to', 'text']),
-  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Use replyTo with the incoming inbox item ID to send an attachment as a reply.', {
-    to: string, path: string, name: string, id: string, sha256: string, replyTo: string, fromPart: offset, attempt: offset,
+  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Use replyTo with the incoming inbox item ID to send an attachment as a reply. Use expectReply for a UTF-8 file you want the peer to answer.', {
+    to: string, path: string, name: string, id: string, sha256: string, replyTo: string, expectReply: { type: 'boolean' }, fromPart: offset, attempt: offset,
     partLimit: { type: 'integer', minimum: 1, maximum: 1024 },
   }, ['to', 'path']),
   tool('ac_chat_file_status', 'Check outgoing file-part receipts using the messageId returned by send. An attachment in a completed result confirms that the peer verified and published the whole file. Omit partCount to check one part.', {
@@ -213,6 +215,7 @@ async function pump(current) {
 function channelEvent(note) {
   const meta = { message_id: note.id, from: note.from };
   if (note.deliveryOnly) meta.delivery_only = 'true';
+  if (note.expectReply) meta.reply_requested = 'true';
   if (!note.attachment) return { content: note.text, meta };
   const { name, size, sha256 } = note.attachment;
   const preview = `[AC Chat attachment ${name}, ${size} bytes, sha256 ${sha256}. Read it with ac_chat_read_file messageId ${note.id}.]`;
@@ -247,7 +250,9 @@ async function submitFilePart(body, current) {
 
 // Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
 // replyTo, when set, is the incoming inbox item ID; the helper derives the correlation ID from it.
-async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimit = Infinity, attempt = 0) {
+async function sendParts(to, id, file, readPart, {
+  replyTo, fromPart = 0, partLimit = Infinity, attempt = 0, expectReply = false,
+} = {}) {
   const count = Math.max(1, Math.ceil(file.size / partBytes));
   if (fromPart >= count) throw new Error('AC Chat start part is beyond the file.');
   const nextPart = Math.min(count, fromPart + partLimit);
@@ -255,12 +260,17 @@ async function sendParts(to, id, file, readPart, replyTo, fromPart = 0, partLimi
   let result;
   for (let index = fromPart; index < nextPart; index++) {
     const data = (await readPart(index)).toString('base64');
-    result = await submitFilePart({ to, id, ...(replyTo && { replyTo }), ...(attempt && { attempt }), file: { ...file, index, data } }, current);
+    result = await submitFilePart({ to, id, ...(replyTo && { replyTo }), ...(attempt && { attempt }), file: { ...file, index, data, ...(expectReply && { expectReply }) } }, current);
   }
-  return { ...result, id, attempt, parts: count, nextPart, complete: attempt === 0 && nextPart === count, deliveryVerified: false, attachment: file };
+  return {
+    ...result, id, attempt, parts: count, nextPart, complete: attempt === 0 && nextPart === count,
+    deliveryVerified: false, attachment: file,
+    ...(expectReply && { expectReply, automaticReply: file.size <= managedAttachmentBytes ? 'requires-peer-opt-in' : 'inbox-only-size' }),
+  };
 }
 
 async function sendFile(args) {
+  if (args.replyTo && args.expectReply) throw new Error('Choose either replyTo or expectReply.');
   const info = await stat(args.path);
   if (!info.isFile()) throw new Error('ac_chat_send_file needs a regular file.');
   if (args.sha256 && !/^[a-f0-9]{64}$/.test(args.sha256)) throw new Error('Expected a lowercase SHA-256 digest.');
@@ -272,22 +282,24 @@ async function sendFile(args) {
   const handle = await open(args.path, 'r');
   try {
     const buffer = Buffer.alloc(partBytes);
-    return await sendParts(args.to, args.id ?? 'file-' + sha256.slice(0, 56), { name, size, sha256 }, async index => {
+    const prefix = args.expectReply ? 'question-file-' : 'file-';
+    return await sendParts(args.to, args.id ?? prefix + sha256.slice(0, 56), { name, size, sha256 }, async index => {
       const { bytesRead } = await handle.read(buffer, 0, partBytes, index * partBytes);
       return buffer.subarray(0, bytesRead);
-    }, args.replyTo, args.fromPart, args.partLimit, args.attempt);
+    }, { replyTo: args.replyTo, fromPart: args.fromPart, partLimit: args.partLimit, attempt: args.attempt,
+      expectReply: args.expectReply });
   } finally {
     await handle.close();
   }
 }
 
-async function sendLargeText(to, text, id, replyTo) {
+async function sendLargeText(to, text, id, { replyTo, expectReply } = {}) {
   const bytes = Buffer.from(text, 'utf8');
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const file = { name: 'message.txt', size: bytes.length, sha256 };
-  const prefix = replyTo ? 'reply-' : 'text-';
+  const prefix = replyTo ? 'reply-' : expectReply ? 'question-' : 'text-';
   const result = await sendParts(to, id ?? prefix + sha256.slice(0, 56), file,
-    async index => bytes.subarray(index * partBytes, (index + 1) * partBytes), replyTo);
+    async index => bytes.subarray(index * partBytes, (index + 1) * partBytes), { replyTo, expectReply });
   return { ...result, largeText: true };
 }
 
@@ -439,15 +451,17 @@ async function call(name, input) {
     return readFileText(args);
   }
   if (name === 'ac_chat_send') {
-    if (encodedLength(args.text) > inlineLimit) return sendLargeText(args.to, args.text, args.id);
-    const id = args.id ?? randomUUID();
-    return withFileFallback(() => daemon('send', { ...args, id }, binding.token),
+    const { expectReply, ...note } = args;
+    if (expectReply && note.deliveryOnly) throw new Error('Choose either expectReply or deliveryOnly.');
+    if (encodedLength(note.text) > inlineLimit) return sendLargeText(note.to, note.text, note.id, { expectReply });
+    const id = note.id ?? randomUUID();
+    return withFileFallback(() => daemon('send', { ...note, id }, binding.token),
       () => sendLargeText(args.to, args.text, 'text-' + createHash('sha256').update(id).digest('hex')),
       args.deliveryOnly === true);
   }
-  if (encodedLength(args.text) > inlineLimit) return sendLargeText(binding.peer, args.text, undefined, args.messageId);
+  if (encodedLength(args.text) > inlineLimit) return sendLargeText(binding.peer, args.text, undefined, { replyTo: args.messageId });
   return withFileFallback(() => daemon('reply', args, binding.token),
-    () => sendLargeText(binding.peer, args.text, undefined, args.messageId), true);
+    () => sendLargeText(binding.peer, args.text, undefined, { replyTo: args.messageId }), true);
 }
 
 async function handle(line) {

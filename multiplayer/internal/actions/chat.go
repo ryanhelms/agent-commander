@@ -46,6 +46,7 @@ type ChatNote struct {
 	ReplyTo      string          `json:"replyTo,omitempty"`
 	Attachment   *ChatAttachment `json:"attachment,omitempty"`
 	DeliveryOnly bool            `json:"deliveryOnly,omitempty"`
+	ExpectReply  bool            `json:"expectReply,omitempty"`
 }
 
 type ChatResult struct {
@@ -54,6 +55,10 @@ type ChatResult struct {
 }
 
 func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo string, waitSeconds int) (ChatResult, error) {
+	return readChatInbox(ctx, cfg, resource, peer, after, replyTo, waitSeconds, true)
+}
+
+func readChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo string, waitSeconds int, includeReplyIntent bool) (ChatResult, error) {
 	var result ChatResult
 	if waitSeconds < 0 || waitSeconds > inboxWaitMaxSeconds || (after != "" && !identifier.MatchString(after)) || (replyTo != "" && !identifier.MatchString(replyTo)) {
 		return result, ErrInvalid
@@ -83,7 +88,12 @@ func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 			if replyTo != "" && note.ReplyTo != replyTo {
 				continue
 			}
-			result.Messages = append(result.Messages, ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID, ReplyTo: note.ReplyTo, ReceivedAt: note.ReceivedAt, Attachment: note.Attachment, DeliveryOnly: note.DeliveryOnly})
+			message := ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID,
+				ReplyTo: note.ReplyTo, ReceivedAt: note.ReceivedAt, Attachment: note.Attachment, DeliveryOnly: note.DeliveryOnly}
+			if includeReplyIntent && note.Attachment != nil && note.ReplyTo == "" {
+				message.ExpectReply = chatFileExpectsReply(cfg, resource, peer, note)
+			}
+			result.Messages = append(result.Messages, message)
 		}
 		if waitSeconds == 0 || len(result.Messages) > 0 {
 			release()

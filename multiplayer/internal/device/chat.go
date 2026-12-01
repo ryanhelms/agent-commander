@@ -29,24 +29,25 @@ type chatBinding struct {
 }
 
 type chatInput struct {
-	As             string                `json:"as,omitempty"`
-	Anchor         string                `json:"anchor,omitempty"`
-	File           *actions.ChatFilePart `json:"file,omitempty"`
-	FromPart       int64                 `json:"fromPart,omitempty"`
-	Attempt        int                   `json:"attempt,omitempty"`
-	PartCount      int                   `json:"partCount,omitempty"`
-	Offset         int64                 `json:"offset,omitempty"`
-	AnswerMessages bool                  `json:"answerMessages,omitempty"`
-	KeepPaired     bool                  `json:"keepPaired,omitempty"`
-	DeliveryOnly   bool                  `json:"deliveryOnly,omitempty"`
-	AllowFrom      string                `json:"allowFrom,omitempty"`
-	To             string                `json:"to,omitempty"`
-	Text           string                `json:"text,omitempty"`
-	ID             string                `json:"id,omitempty"`
-	After          string                `json:"after,omitempty"`
-	WaitSeconds    int                   `json:"waitSeconds,omitempty"`
-	MessageID      string                `json:"messageId,omitempty"`
-	ReplyTo        string                `json:"replyTo,omitempty"`
+	As                    string                `json:"as,omitempty"`
+	Anchor                string                `json:"anchor,omitempty"`
+	File                  *actions.ChatFilePart `json:"file,omitempty"`
+	FromPart              int64                 `json:"fromPart,omitempty"`
+	Attempt               int                   `json:"attempt,omitempty"`
+	PartCount             int                   `json:"partCount,omitempty"`
+	Offset                int64                 `json:"offset,omitempty"`
+	AnswerTextAttachments bool                  `json:"answerTextAttachments,omitempty"`
+	AnswerMessages        bool                  `json:"answerMessages,omitempty"`
+	KeepPaired            bool                  `json:"keepPaired,omitempty"`
+	DeliveryOnly          bool                  `json:"deliveryOnly,omitempty"`
+	AllowFrom             string                `json:"allowFrom,omitempty"`
+	To                    string                `json:"to,omitempty"`
+	Text                  string                `json:"text,omitempty"`
+	ID                    string                `json:"id,omitempty"`
+	After                 string                `json:"after,omitempty"`
+	WaitSeconds           int                   `json:"waitSeconds,omitempty"`
+	MessageID             string                `json:"messageId,omitempty"`
+	ReplyTo               string                `json:"replyTo,omitempty"`
 }
 
 var errChatBinding = errors.New("bind this AC Chat session first")

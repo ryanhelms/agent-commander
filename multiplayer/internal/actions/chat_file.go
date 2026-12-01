@@ -14,10 +14,15 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const ChatFileAction = "chat.file"
 const chatFilePartSize = 32 << 10
+
+// Managed replies supply complete verified text to a fresh, tool-free turn.
+// Larger attachments still travel through the same mailbox.
+const ManagedChatTextLimit = 64 << 10
 
 var chatFileHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -29,15 +34,17 @@ type ChatAttachment struct {
 
 type ChatFilePart struct {
 	ChatAttachment
-	MessageID string `json:"messageId"`
-	ReplyTo   string `json:"replyTo,omitempty"`
-	Index     int64  `json:"index"`
-	Data      []byte `json:"data"`
+	MessageID   string `json:"messageId"`
+	ReplyTo     string `json:"replyTo,omitempty"`
+	ExpectReply bool   `json:"expectReply,omitempty"`
+	Index       int64  `json:"index"`
+	Data        []byte `json:"data"`
 }
 
 type chatFileManifest struct {
 	ChatAttachment
-	ReplyTo string `json:"replyTo,omitempty"`
+	ReplyTo     string `json:"replyTo,omitempty"`
+	ExpectReply bool   `json:"expectReply,omitempty"`
 }
 
 func (part ChatFilePart) last() int64 {
@@ -49,7 +56,7 @@ func (part ChatFilePart) last() int64 {
 
 func (part ChatFilePart) Valid() bool {
 	if part.Size < 0 || part.Index < 0 || part.Index > part.last() ||
-		!identifier.MatchString(part.MessageID) || (part.ReplyTo != "" && !identifier.MatchString(part.ReplyTo)) || !chatFileHash.MatchString(part.SHA256) ||
+		(part.ExpectReply && part.ReplyTo != "") || !identifier.MatchString(part.MessageID) || (part.ReplyTo != "" && !identifier.MatchString(part.ReplyTo)) || !chatFileHash.MatchString(part.SHA256) ||
 		len(part.Name) == 0 || len(part.Name) > 240 || part.Name == "." || part.Name == ".." ||
 		strings.ContainsAny(part.Name, `/\`) || strings.ContainsFunc(part.Name, unicode.IsControl) {
 		return false
@@ -84,7 +91,7 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 	}
 	manifest := filepath.Join(dir, "manifest.json")
 	var prior chatFileManifest
-	intent := chatFileManifest{ChatAttachment: part.ChatAttachment, ReplyTo: part.ReplyTo}
+	intent := chatFileManifest{ChatAttachment: part.ChatAttachment, ReplyTo: part.ReplyTo, ExpectReply: part.ExpectReply}
 	switch data, err := os.ReadFile(manifest); {
 	case err == nil:
 		if strict(data, &prior) != nil || prior != intent {
@@ -240,8 +247,45 @@ func chatFileChunksPresent(ctx context.Context, dir string, last int64) (bool, e
 	return true, nil
 }
 
+// Keep reply intent in the attachment manifest so mailbox history can still
+// be read by a helper that does not support answering attached questions.
+func chatFileExpectsReply(cfg Config, resource, peer string, note coordinatorNote) bool {
+	dir := chatFileDir(cfg, resource, peer, note.MessageID)
+	body, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return false
+	}
+	var manifest chatFileManifest
+	return strict(body, &manifest) == nil && manifest.ExpectReply && manifest.ReplyTo == "" && manifest.ChatAttachment == *note.Attachment
+}
+
+// ManagedChatAttachmentText reads only the already published body of a
+// request from the enrolled peer. Verify it again before invoking a model.
+func ManagedChatAttachmentText(cfg Config, resource, peer string, note ChatNote) (string, error) {
+	attachment := note.Attachment
+	if !note.ExpectReply || note.ReplyTo != "" || attachment == nil ||
+		attachment.Size < 1 || attachment.Size > ManagedChatTextLimit {
+		return "", ErrInvalid
+	}
+	f, err := os.Open(filepath.Join(chatFileDir(cfg, resource, peer, note.MessageID), "body"))
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, attachment.Size+1))
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(body)
+	if int64(len(body)) != attachment.Size || hex.EncodeToString(digest[:]) != attachment.SHA256 ||
+		!utf8.Valid(body) || bytes.ContainsRune(body, '\x00') || strings.TrimSpace(string(body)) == "" {
+		return "", ErrInvalid
+	}
+	return string(body), nil
+}
+
 func ReadChatFile(ctx context.Context, cfg Config, resource, peer, id string, offset int64) (any, error) {
-	inbox, err := ChatInbox(ctx, cfg, resource, peer, "", "", 0)
+	inbox, err := readChatInbox(ctx, cfg, resource, peer, "", "", 0, false)
 	if err != nil {
 		return nil, err
 	}
