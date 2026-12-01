@@ -48,6 +48,7 @@ type commanderRun struct {
 	Status               string `json:"status"`
 	Coordinator          string `json:"coordinator_id"`
 	WorkspaceDestination string `json:"workspace_handoff_destination,omitempty"`
+	ManagedChatReply     string `json:"managed_chat_reply,omitempty"`
 	Workers              []struct {
 		ID     string `json:"id"`
 		Name   string `json:"name"`

@@ -99,4 +99,37 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		result.Messages[0].From != nick.handle || result.Messages[0].ReplyTo != sent.MessageID {
 		t.Fatalf("unexpected reply: %+v", result)
 	}
+	// Enroll the owner-managed receiver, then use no Nick-side chat client.
+	nick.managedChat.Store(true)
+	var managed struct{ ReceiveMode string }
+	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run}, &managed)
+	if managed.ReceiveMode != "commander-managed" {
+		t.Fatalf("managed mode not reported: %+v", managed)
+	}
+	if err := call(nick, "wait", replacement.Token, chatInput{}, nil); err == "" {
+		t.Fatal("old Channels or tool-wait binding remained active in managed mode")
+	}
+	// A network helper restart leaves the owner opt-in armed. No chat process
+	// reconnects or binds on the receiver's behalf.
+	config := nick.agent.cfg
+	nick.agent.Close()
+	var err error
+	nick.agent, err = New(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nick.agent.Close)
+	nick.api = nick.agent.Handler()
+	nick.waitOnline(t, ctx)
+	var nonPing, managedPing struct{ MessageID string }
+	must(ryan, "send", ryanBinding.Token, chatInput{To: nick.handle, Text: "not a ping", ID: "non-ping"}, &nonPing)
+	must(ryan, "send", ryanBinding.Token, chatInput{To: nick.handle, Text: "ping", ID: "managed-ping"}, &managedPing)
+	var managedResult inbox
+	must(ryan, "wait", ryanBinding.Token, chatInput{WaitSeconds: 10, ReplyTo: managedPing.MessageID}, &managedResult)
+	if len(managedResult.Messages) != 1 || managedResult.Messages[0].Text != "pong" ||
+		managedResult.Messages[0].ReplyTo != managedPing.MessageID || nick.workspaceStarts.Load() != 1 {
+		t.Fatalf("managed reply or sole turn missing: %+v, starts=%d", managedResult, nick.workspaceStarts.Load())
+	}
+	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
+
 }

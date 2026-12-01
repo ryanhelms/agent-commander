@@ -57,8 +57,9 @@ type credentials struct {
 	Tokens  map[string]string
 }
 type localPolicy struct {
-	Resources []actions.Resource
-	Grants    []actions.Grant
+	ManagedChat *managedChat `json:"managedChat,omitempty"`
+	Resources   []actions.Resource
+	Grants      []actions.Grant
 	// GroupTemplates hold the owner's consent; Grants holds the per-member expansions.
 	GroupTemplates []actions.Grant `json:"groupTemplates,omitempty"`
 	Pins           map[string]devicekeys.Public
@@ -66,15 +67,18 @@ type localPolicy struct {
 	Published []trayGrant `json:"publishedGrants,omitempty"`
 }
 type Agent struct {
-	cfg         Config
-	http        *http.Client
-	identity    identity.Client
-	keys        *devicekeys.Keys
-	mu          sync.Mutex
-	authMu      sync.Mutex
-	edit        sync.Mutex
-	chatMu      sync.Mutex
-	chat        chatBinding
+	cfg      Config
+	http     *http.Client
+	identity identity.Client
+	keys     *devicekeys.Keys
+	mu       sync.Mutex
+	authMu   sync.Mutex
+	edit     sync.Mutex
+	chatMu   sync.Mutex
+	chat     chatBinding
+
+	managedChatMu sync.Mutex
+
 	grantReadMu sync.Mutex
 	receiptMu   sync.Mutex
 	// submissionMu protects the registry, never the work performed under a gate.

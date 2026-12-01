@@ -25,6 +25,7 @@ type workspaceHandoffInput struct {
 	Text         string    `json:"text"`
 	AutoStart    bool      `json:"autoStart"`
 	ManualStart  bool      `json:"manualStart,omitempty"`
+	CaptureReply bool      `json:"captureReply,omitempty"`
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 }
@@ -36,6 +37,7 @@ type workspaceHandoff struct {
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 	ManualStart  bool      `json:"manualStart,omitempty"`
+	CaptureReply bool      `json:"captureReply,omitempty"`
 	workspaceHandoffStatus
 }
 
@@ -48,6 +50,7 @@ type workspaceHandoffStatus struct {
 	VerifiedAt string `json:"verifiedAt,omitempty"`
 	Head       string `json:"head,omitempty"`
 	Failure    string `json:"failure,omitempty"`
+	Reply      string `json:"reply,omitempty"`
 }
 
 func (s *service) workspaceHandoffView(record *workspaceHandoff) workspaceHandoffStatus {
@@ -167,7 +170,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 			break
 		}
 	}
-	record := &workspaceHandoff{Intent: intent, ExpectedHead: in.ExpectedHead, ExpiresAt: in.ExpiresAt.UTC(), ManualStart: in.ManualStart}
+	record := &workspaceHandoff{Intent: intent, ExpectedHead: in.ExpectedHead, ExpiresAt: in.ExpiresAt.UTC(), ManualStart: in.ManualStart, CaptureReply: in.CaptureReply}
 	record.State = "queued"
 	var effect func()
 	if run != nil {
@@ -263,6 +266,9 @@ func (s *service) finishWorkspaceHandoff(ctx context.Context, id string, worker 
 			h.Failure = "coordinator_turn_" + stopReason
 		}
 		return
+	}
+	if h.CaptureReply && strings.TrimSpace(worker.Result) == "pong" {
+		h.Reply = "pong"
 	}
 	h.State = "unverified"
 	h.Failure = "missing_evidence"

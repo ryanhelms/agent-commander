@@ -38,10 +38,11 @@ func chatMessage(ctx context.Context, cfg Config, r Resource, req Request, id st
 }
 
 type ChatNote struct {
-	ID        string `json:"id"`
-	Text      string `json:"text"`
-	MessageID string `json:"messageId"`
-	ReplyTo   string `json:"replyTo,omitempty"`
+	ReceivedAt time.Time `json:"receivedAt"`
+	ID         string    `json:"id"`
+	Text       string    `json:"text"`
+	MessageID  string    `json:"messageId"`
+	ReplyTo    string    `json:"replyTo,omitempty"`
 }
 
 type ChatResult struct {
@@ -79,7 +80,7 @@ func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 			if replyTo != "" && note.ReplyTo != replyTo {
 				continue
 			}
-			result.Messages = append(result.Messages, ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID, ReplyTo: note.ReplyTo})
+			result.Messages = append(result.Messages, ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID, ReplyTo: note.ReplyTo, ReceivedAt: note.ReceivedAt})
 		}
 		if waitSeconds == 0 || len(result.Messages) > 0 {
 			release()

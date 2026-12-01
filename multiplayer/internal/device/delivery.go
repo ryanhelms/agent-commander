@@ -760,6 +760,7 @@ func (a *Agent) syncWorkspaceHandoffs(ctx context.Context, who identity.Session,
 			}
 			return admission.Allowed, err
 		})
+		a.syncManagedChat(ctx, session, lease)
 		if !wait(ctx, 500*time.Millisecond) {
 			return
 		}

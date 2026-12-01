@@ -23,6 +23,7 @@ type chatBinding struct {
 
 type chatInput struct {
 	As          string `json:"as,omitempty"`
+	Anchor      string `json:"anchor,omitempty"`
 	AllowFrom   string `json:"allowFrom,omitempty"`
 	To          string `json:"to,omitempty"`
 	Text        string `json:"text,omitempty"`
@@ -46,31 +47,29 @@ func (a *Agent) activeChat(s identity.Session, token string) (chatBinding, error
 	return binding, nil
 }
 
-func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) (any, error) {
+func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput, maxUses int) (chatBinding, error) {
 	if !idPattern.MatchString(in.As) || !idPattern.MatchString(in.AllowFrom) || in.As == in.AllowFrom {
-		return nil, errors.New("provide your signed-in handle and one different peer handle")
+		return chatBinding{}, errors.New("provide your signed-in handle and one different peer handle")
 	}
-	a.edit.Lock()
-	defer a.edit.Unlock()
 
 	var owner, peer control.User
 	if err := a.remote(ctx, s, "GET", "/v1/profile", nil, &owner); err != nil {
-		return nil, err
+		return chatBinding{}, err
 	}
 	if owner.Handle != in.As || owner.User != s.User {
-		return nil, errors.New("chat handle must match the signed-in relay identity")
+		return chatBinding{}, errors.New("chat handle must match the signed-in relay identity")
 	}
 	if err := a.remote(ctx, s, "GET", "/v1/users/"+url.PathEscape(in.AllowFrom), nil, &peer); err != nil {
-		return nil, err
+		return chatBinding{}, err
 	}
 	var social struct{ Friends []Friend }
 	if err := a.remote(ctx, s, "GET", "/v1/friends", nil, &social); err != nil {
-		return nil, err
+		return chatBinding{}, err
 	}
 	if !slices.ContainsFunc(social.Friends, func(friend Friend) bool {
 		return friend.User == peer.User && friend.Status == "accepted"
 	}) {
-		return nil, errors.New("pair with the peer on this relay before binding AC Chat")
+		return chatBinding{}, errors.New("pair with the peer on this relay before binding AC Chat")
 	}
 
 	resource := "chat-" + key(s.User+"\x00"+s.Device)
@@ -78,26 +77,26 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 		ID: resource, Name: owner.Handle + " AC Chat", Kind: "agent", Target: resource,
 	}, false, true)
 	if err != nil {
-		return nil, err
+		return chatBinding{}, err
 	}
 	// An explicit new peer replaces the previous grant on this mailbox.
 	config := a.localConfig(s)
 	for _, grant := range config.Grants {
 		if grant.Resource == resource && grant.Action == actions.ChatAction && grant.Peer != peer.User && grant.Group == "" {
 			if err := a.grant(ctx, s, input{ID: grant.ID}, true); err != nil {
-				return nil, err
+				return chatBinding{}, err
 			}
 		}
 	}
 	expires := time.Now().UTC().Add(24 * time.Hour)
 	inbox, err := actions.ChatInbox(ctx, config, resource, peer.User, "", "", 0)
 	if err != nil {
-		return nil, err
+		return chatBinding{}, err
 	}
 	if err := a.grant(ctx, s, input{
-		Resource: resource, Handle: peer.Handle, Capability: actions.ChatAction, Approval: "auto", ExpiresAt: expires,
+		Resource: resource, Handle: peer.Handle, Capability: actions.ChatAction, Approval: "auto", ExpiresAt: expires, MaxUses: maxUses,
 	}, false); err != nil {
-		return nil, err
+		return chatBinding{}, err
 	}
 	binding := chatBinding{
 		user: s.User, device: s.Device, resource: resource, handle: owner.Handle,
@@ -105,6 +104,21 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	}
 	if len(inbox.Messages) > 0 {
 		binding.after = inbox.Messages[len(inbox.Messages)-1].ID
+	}
+	return binding, nil
+}
+
+func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) (any, error) {
+	a.edit.Lock()
+	defer a.edit.Unlock()
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	binding, err := a.enrollChat(ctx, s, in, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.setManagedChat(s, nil); err != nil {
+		return nil, err
 	}
 	a.chatMu.Lock()
 	a.chat = binding
@@ -205,9 +219,17 @@ func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	operation := r.PathValue("verb")
-	if operation == "bind" {
+	switch operation {
+	case "bind":
 		out, err := a.bindChat(r.Context(), s, in)
 		reply(w, out, err)
+		return
+	case "bind-managed":
+		out, err := a.bindManagedChat(r.Context(), s, in)
+		reply(w, out, err)
+		return
+	case "unbind-managed":
+		reply(w, nil, a.unbindManagedChat(s, in.As))
 		return
 	}
 	header := r.Header.Values("Authorization")

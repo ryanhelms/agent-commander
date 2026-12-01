@@ -8,6 +8,9 @@ The local API service and multiplayer device helper each take operating-system l
 
 A coordinator's private inbox uses a Message Store and a local Publish-Subscribe Channel. A durable commit wakes all local waiters for that mailbox. Periodic checks recover writes from another process and recheck enrollment and run state. Each waiter reads from its own message ID and revalidates the live binding before returning a note. A stored note never authorizes a provider turn.
 
+The AC Chat pilot adds an owner-selectable Service Activator for an exact ping from one paired peer. The device helper scans the existing Message Store with a persisted cursor. It uses a stable inbox-item ID for the owner-local workspace handoff reservation and returns the captured result through the existing correlated reply path. Channels and active waits still use the same mailbox when the owner selects their interactive binding. [Receiver implementation](../multiplayer/internal/device/managed_chat.go) · [Two-edge regression](../multiplayer/internal/device/chat_test.go)
+
+
 The multiplayer relay pilot implements a durable delivery path. See the [multiplayer relay architecture](MULTIPLAYER-RELAY.md) for the target topology and extension contracts. A Recipient List gives each logical target an independent delivery. Competing Consumers distribute those deliveries across interchangeable dispatchers. A fenced device route directs each delivery to the edge holding its live tunnel. The [pattern library](../.context/design-patterns/index.md) describes these and their alternatives.
 
 ## First usable run

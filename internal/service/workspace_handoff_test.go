@@ -59,7 +59,7 @@ func TestWorkspaceHandoffAutoStartAndReplay(t *testing.T) {
 	f := newFixture(t)
 	anchor := f.run()
 	route := "/v1/network/workspace-handoffs/child-one"
-	in := workspaceHandoffInput{Workspace: "workspace", Anchor: anchor.RunID, Title: "Review", Text: "Review the patch.", ExpiresAt: time.Now().Add(time.Hour)}
+	in := workspaceHandoffInput{Workspace: "workspace", Anchor: anchor.RunID, Title: "Review", Text: "Review the patch.", CaptureReply: true, ExpiresAt: time.Now().Add(time.Hour)}
 	f.call("GET", route, anchor.Token, nil, 403, "")
 	f.call("POST", route, anchor.Token, in, 403, "")
 	f.call("POST", route, "", in, 409, "")
@@ -100,12 +100,13 @@ func TestWorkspaceHandoffAutoStartAndReplay(t *testing.T) {
 	if accepted.State != "accepted" || accepted.AcceptedAt == "" || accepted.VerifiedAt != "" {
 		t.Fatalf("worker claim was not recorded separately: %+v", accepted)
 	}
+	f.call("POST", work+"/result", worker.Token, map[string]string{"result": "pong"}, 200, "")
 	f.call("POST", work+"/control/finish", worker.Token, map[string]string{"state": "completed"}, 200, "")
 	f.call("POST", work+"/control/finish", worker.Token, map[string]string{"state": "completed"}, 200, "")
 	done := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, ""))
 	if done.State != "unverified" || done.Failure != "missing_evidence" ||
-		done.AcceptedAt != accepted.AcceptedAt || done.VerifiedAt != "" {
-		t.Fatalf("generic provider completion became verified: %+v", done)
+		done.AcceptedAt != accepted.AcceptedAt || done.VerifiedAt != "" || done.Reply != "pong" {
+		t.Fatalf("expected an exact completed-turn reply without checkout verification: %+v", done)
 	}
 }
 

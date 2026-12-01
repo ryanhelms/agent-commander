@@ -40,6 +40,7 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 		return read(map[string]string{
 			"id": r.ID, "path": r.Path, "client": r.Client, "status": r.Status,
 			"coordinator_id": r.CoordinatorID, "workspace_handoff_destination": r.WorkspaceHandoffDestination,
+			"managed_chat_reply": "supported",
 		}), nil
 	}
 	if req.URL.Query().Get("view") == "ag-ui" {

@@ -18,6 +18,12 @@ const tools = [
   tool('ac_chat_setup', 'Bind this session as your relay handle for one paired peer. Use only on explicit request.', {
     as: string, allowFrom: string,
   }, ['as', 'allowFrom']),
+  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable the bounded ping pilot without an open chat. Anchor is a dedicated local Commander Claude run.', {
+    as: string, allowFrom: string, anchor: string,
+  }, ['as', 'allowFrom', 'anchor']),
+  tool('ac_chat_stop_managed', 'Disable this handle’s Commander-managed receiver.', {
+    as: string,
+  }, ['as']),
   tool('ac_chat_send', 'Send a note to the peer handle. Reuse the same id when retrying this exact note.', {
     to: string, text: string, id: string,
   }, ['to', 'text']),
@@ -125,6 +131,12 @@ async function call(name, input) {
       receiveMode: channel ? 'claude-code-channel' : 'tool-wait',
       ...(channel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
+  }
+  if (name === 'ac_chat_setup_managed' || name === 'ac_chat_stop_managed') {
+    const setup = name === 'ac_chat_setup_managed';
+    const result = await daemon(setup ? 'bind-managed' : 'unbind-managed', args);
+    if (setup) binding = undefined;
+    return result;
   }
   if (!binding) throw new Error('Bind this session with ac_chat_setup first.');
   if (name === 'ac_chat_wait') {
