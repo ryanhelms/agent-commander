@@ -20,7 +20,7 @@ let activeChannel;
 const partBytes = 32 * 1024;
 // Keep ordinary attachment pages small enough for the chat client to pass to its model.
 const defaultReadPageBytes = 4 * 1024;
-const incomingPageBytes = 8 * 1024;
+const notePageBytes = 8 * 1024;
 const helperInboxPageSize = 32;
 const uploadBatchTimeout = 35_000;
 const managedAttachmentBytes = 64 * 1024;
@@ -74,7 +74,7 @@ const tools = [
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use the original sent message ID as replyTo. Omit after to include an archived match. To continue, pass any returned nextAfter as after, keeping replyTo if set. Otherwise pass after by itself to read beyond the last live inbox item ID. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, []),
-  tool('ac_chat_sent', 'Read outgoing messages recorded locally for this paired peer, newest first. A record is a send attempt; use message or file status to verify delivery. Earlier pilot sends may have no local copy.', {
+  tool('ac_chat_sent', 'Read outgoing messages recorded locally for this paired peer, newest first. A record is a send attempt; use message or file status to verify delivery. Earlier pilot sends may have no local copy. Pass nextBefore as before to continue.', {
     before: string, limit: { type: 'integer', minimum: 1, maximum: 32 },
   }, []),
   tool('ac_chat_history', 'Read this paired peer’s received messages, newest first, including older notes and files. Pass nextBefore from a result as before to read the next older page.', {
@@ -272,18 +272,28 @@ function channelEvent(note) {
   };
 }
 
-function pageIncoming(result) {
+function boundedNotePage(messages) {
   let bytes = 0;
   let count = 0;
-  for (const note of result.messages) {
+  for (const note of messages) {
     const size = Buffer.byteLength(JSON.stringify(note)) + 1;
-    if (count > 0 && bytes + size > incomingPageBytes) break;
+    if (count > 0 && bytes + size > notePageBytes) break;
     bytes += size;
     count++;
   }
-  if (count === result.messages.length && count < helperInboxPageSize) return result;
-  const messages = result.messages.slice(0, count);
+  return count === messages.length ? messages : messages.slice(0, count);
+}
+
+function pageIncoming(result) {
+  const messages = boundedNotePage(result.messages);
+  if (messages === result.messages && messages.length < helperInboxPageSize) return result;
   return { ...result, messages, nextAfter: messages.at(-1).id };
+}
+
+function pageOlderNotes(result, cursorField) {
+  const messages = boundedNotePage(result.messages);
+  if (messages === result.messages) return result;
+  return { ...result, messages, nextBefore: messages.at(-1)[cursorField] };
 }
 
 async function waitForChat(args, current) {
@@ -613,8 +623,11 @@ async function call(name, input) {
   if (name === 'ac_chat_managed_inbox') return pageIncoming(await daemon('inbox-managed', args));
   if (!binding) throw new Error('Bind this session with ac_chat_setup first.');
   if (name === 'ac_chat_wait') return waitForChat(args, binding);
-  if (name === 'ac_chat_history') return daemon('history', { ...args, limit: args.limit ?? 20 }, binding.token);
-  if (name === 'ac_chat_sent') return daemon('sent', { ...args, limit: args.limit ?? 20 }, binding.token);
+  if (name === 'ac_chat_history' || name === 'ac_chat_sent') {
+    const sent = name === 'ac_chat_sent';
+    const result = await daemon(sent ? 'sent' : 'history', { ...args, limit: args.limit ?? 20 }, binding.token);
+    return pageOlderNotes(result, sent ? 'messageId' : 'id');
+  }
   if (name === 'ac_chat_send_file') return sendFile(args);
   if (name === 'ac_chat_message_status') return waitForMessageStatus(args, binding);
   if (name === 'ac_chat_file_status') {

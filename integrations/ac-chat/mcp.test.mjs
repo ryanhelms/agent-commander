@@ -72,6 +72,8 @@ test('existing chats bind locally, get a channel notification and correlate a re
   let pendingPing;
   let statusChecks = 0;
   const burst = Array.from({ length: 6 }, (_, i) => ({ id: 'burst-' + i, from: 'nicc', text: String(i).repeat(3950) }));
+  const records = burst.toReversed().map((note, i) => ({ ...note, id: 'archive-' + i, messageId: 'sent-' + i }));
+
   const server = createServer(async (req, res) => {
     const buffers = [];
     for await (const chunk of req) buffers.push(chunk);
@@ -89,6 +91,17 @@ test('existing chats bind locally, get a channel notification and correlate a re
     } else if (req.url === '/chat/inbox-managed') {
       assert.deepEqual(input, { as: 'nicc' });
       data = { from: 'ryan', messages: [{ text: 'What is six times seven?' }] };
+    } else if (input.limit === 4 && ['/chat/history', '/chat/sent'].includes(req.url)) {
+      assert.equal(req.headers.authorization, 'Bearer private-ryan');
+      const key = req.url === '/chat/sent' ? 'messageId' : 'id';
+      const offset = input.before ? records.findIndex(note => note[key] === input.before) + 1 : 0;
+      assert.ok(!input.before || offset > 0, 'continuation uses the correct record identity');
+      const messages = records.slice(offset, offset + input.limit);
+      data = {
+        messages,
+        incomplete: req.url === '/chat/history',
+        ...(offset + messages.length < records.length && { nextBefore: messages.at(-1)[key] }),
+      };
     } else if (req.url === '/chat/sent') {
       assert.deepEqual(input, { limit: 20 });
       assert.equal(req.headers.authorization, 'Bearer private-ryan');
@@ -224,6 +237,25 @@ test('existing chats bind locally, get a channel notification and correlate a re
   }
   assert.equal(caughtUp.length, burst.length);
   assert.deepEqual(caughtUp, burst);
+
+  for (const [name, key] of [['ac_chat_history', 'id'], ['ac_chat_sent', 'messageId']]) {
+    const collected = [];
+    let before;
+    for (let pageNumber = 0; pageNumber < records.length; pageNumber++) {
+      const response = await sender.call('tools/call', {
+        name, arguments: { before, limit: 4 },
+      });
+      const page = JSON.parse(response.content[0].text);
+      assert.ok(Buffer.byteLength(response.content[0].text) <= 8250, name + ' fits the client output');
+      assert.equal(page.incomplete, name === 'ac_chat_history');
+      collected.push(...page.messages);
+      if (!page.nextBefore) break;
+      assert.equal(page.nextBefore, page.messages.at(-1)[key]);
+      before = page.nextBefore;
+    }
+    assert.equal(collected.length, records.length);
+    assert.deepEqual(collected, records);
+  }
 
 });
 
