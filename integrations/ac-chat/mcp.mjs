@@ -62,7 +62,7 @@ const tools = [
   tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. Set background to let the enrolled Commander helper finish sending after this chat closes. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Set topic to a name for a standalone attachment. Use replyTo with the incoming inbox item ID to send an attachment as a reply in its parent topic. Use a fresh replyId for each separate attachment reply and reuse it for retries. Use expectReply for a UTF-8 file you want the peer to answer.', {
     to: string, path: string, name: string, id: string, topic: string, replyTo: string, replyId: string, background: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'path']),
-  tool('ac_chat_upload_status', 'Read the persisted progress of a background file upload by its send id. Once submitted, use the messageId and file-part receipts to verify delivery.', {
+  tool('ac_chat_upload_status', 'Read the persisted progress of a background file upload by its send id. deliveryVerified is true after the helper checks a signed Inbox publication receipt. Keep the original file available for any retries.', {
     id: string,
   }, ['id']),
   tool('ac_chat_cancel_upload', 'Cancel future work on a queued background file upload by its send id. Already submitted chunks stay subject to the recipient’s normal delivery policy.', {

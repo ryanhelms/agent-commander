@@ -34,22 +34,27 @@ type chatUploadSpec struct {
 }
 
 type chatUploadProgress struct {
-	ID          string                 `json:"id"`
-	MessageID   string                 `json:"messageId,omitempty"`
-	Status      string                 `json:"status"`
-	Attachment  actions.ChatAttachment `json:"attachment"`
-	HashedBytes int64                  `json:"hashedBytes"`
-	NextPart    int64                  `json:"nextPart"`
-	Parts       int64                  `json:"parts"`
-	Error       string                 `json:"error,omitempty"`
+	ID               string                 `json:"id"`
+	MessageID        string                 `json:"messageId,omitempty"`
+	Status           string                 `json:"status"`
+	Attachment       actions.ChatAttachment `json:"attachment"`
+	HashedBytes      int64                  `json:"hashedBytes"`
+	NextPart         int64                  `json:"nextPart"`
+	Parts            int64                  `json:"parts"`
+	Error            string                 `json:"error,omitempty"`
+	DeliveryVerified *bool                  `json:"deliveryVerified,omitempty"`
 }
 
 type chatUploadJob struct {
 	chatUploadProgress
-	Spec        chatUploadSpec
-	Source      chatUploadSource
-	HashState   []byte
-	NextAttempt time.Time
+	Spec           chatUploadSpec
+	Source         chatUploadSource
+	HashState      []byte
+	NextAttempt    time.Time
+	PeekedLast     bool
+	ReceiptPart    int64
+	ReceiptAttempt int
+	RepairPending  bool
 }
 
 func uploadSource(path string) (*os.File, chatUploadSource, error) {
@@ -102,7 +107,8 @@ func readChatUpload(path string) (chatUploadJob, error) {
 	if json.Unmarshal(raw, &job) != nil || !idPattern.MatchString(job.ID) ||
 		!filepath.IsAbs(job.Spec.Path) || job.Attachment.Size < 0 || job.Source.Size != job.Attachment.Size ||
 		job.Parts < 1 || job.Parts != (job.Attachment.Size-1)/chatUploadPartBytes+1 ||
-		job.HashedBytes < 0 || job.HashedBytes > job.Attachment.Size || job.NextPart < 0 || job.NextPart > job.Parts {
+		job.HashedBytes < 0 || job.HashedBytes > job.Attachment.Size || job.NextPart < 0 || job.NextPart > job.Parts ||
+		job.ReceiptPart < 0 || job.ReceiptPart > job.Parts || job.ReceiptAttempt < 0 {
 		return chatUploadJob{}, actions.ErrUnavailable
 	}
 	return job, nil
@@ -173,7 +179,7 @@ func (a *Agent) queueChatUpload(ctx context.Context, s identity.Session, binding
 	}
 	job := chatUploadJob{Spec: spec, Source: source, chatUploadProgress: chatUploadProgress{
 		ID: in.ID, Status: "queued", Attachment: actions.ChatAttachment{Name: name, Size: source.Size},
-		Parts: (source.Size-1)/chatUploadPartBytes + 1,
+		Parts: (source.Size-1)/chatUploadPartBytes + 1, DeliveryVerified: new(bool),
 	}}
 	if err := save(pending, job); err != nil {
 		return chatUploadProgress{}, err
@@ -284,6 +290,12 @@ func (a *Agent) advanceChatUpload(ctx context.Context, s identity.Session, bindi
 	if err != nil || job.NextAttempt.After(time.Now()) {
 		return false
 	}
+	if job.DeliveryVerified == nil {
+		job.DeliveryVerified = new(bool)
+	}
+	if job.NextPart == job.Parts {
+		return a.reconcileChatUpload(ctx, s, binding, scope, pending, finished, job)
+	}
 	file, stamp, err := uploadSource(job.Spec.Path)
 	if err != nil || stamp != job.Source {
 		if file != nil {
@@ -303,10 +315,6 @@ func (a *Agent) advanceChatUpload(ctx context.Context, s identity.Session, bindi
 			return false
 		}
 		return ctx.Err() == nil && save(pending, job) == nil
-	}
-	if job.NextPart == job.Parts {
-		job.Status, job.Error = "submitted", ""
-		return finishChatUpload(pending, finished, job) == nil
 	}
 	a.managedChatMu.Lock()
 	if now, ok := a.chatUploadScope(s, binding); !ok || now != scope || ctx.Err() != nil {
@@ -334,10 +342,111 @@ func (a *Agent) advanceChatUpload(ctx context.Context, s identity.Session, bindi
 	}
 	job.Status, job.Error, job.NextAttempt = "uploading", "", time.Time{}
 	if job.NextPart == job.Parts {
-		job.Status = "submitted"
-		return finishChatUpload(pending, finished, job) == nil
+		job.Status, job.NextAttempt = "submitted", time.Now().Add(time.Second)
 	}
 	return save(pending, job) == nil
+}
+
+// The completing part signs publication. Most transfers publish on the last
+// part, but a later-delivered earlier part can publish an out-of-order file.
+// After a quick last-part check, walk receipts without racing past a gap.
+func (a *Agent) reconcileChatUpload(ctx context.Context, s identity.Session, binding chatBinding, scope, pending, finished string, job chatUploadJob) bool {
+	finish := func(status, message string) bool {
+		job.Status, job.Error = status, message
+		return finishChatUpload(pending, finished, job) == nil
+	}
+	pause := func(message string) bool {
+		job.Error, job.NextAttempt = message, time.Now().Add(3*time.Second)
+		_ = save(pending, job)
+		return false
+	}
+	if job.ReceiptPart >= job.Parts || !chatMessageID(job.MessageID) {
+		return finish("verification-failed", "The helper could not verify Inbox publication from the file receipts.")
+	}
+	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	index, attempt := job.ReceiptPart, job.ReceiptAttempt
+	if !job.PeekedLast {
+		index, attempt = job.Parts-1, 0
+	}
+	part, err := a.chatFilePartStatus(probe, s, binding, job.MessageID, index, attempt)
+	if ctx.Err() != nil {
+		return false
+	}
+	if err != nil {
+		return pause(err.Error())
+	}
+	if job.RepairPending {
+		if part.Status == "unsubmitted" || part.Status == "unconfirmed" {
+			err := a.retryChatUploadPart(probe, s, binding, scope, job)
+			if ctx.Err() != nil {
+				return false
+			}
+			if errors.Is(err, errChatUploadSourceChanged) && part.Status == "unsubmitted" {
+				return finish("source-changed", err.Error())
+			}
+			if err != nil {
+				return pause(err.Error())
+			}
+			job.RepairPending, job.Error, job.NextAttempt = false, "", time.Time{}
+			return save(pending, job) == nil
+		}
+		// A previous worker may have posted this repair and exited before
+		// saving its cursor. Observe the recorded submission first so an
+		// admitted replacement does not require the source a second time.
+		job.RepairPending = false
+	}
+	if part.Attachment != nil {
+		if *part.Attachment != job.Attachment {
+			return finish("verification-failed", "The signed Inbox receipt describes a different attachment.")
+		}
+		*job.DeliveryVerified = true
+		return finish("submitted", "")
+	}
+	job.Error, job.NextAttempt = "", time.Time{}
+	if !job.PeekedLast {
+		job.PeekedLast = true
+		return save(pending, job) == nil
+	}
+	switch {
+	case part.Retryable:
+		// Persist the new attempt before submitting it. A restart may
+		// resend only that same attempt if its acknowledgement was lost.
+		job.ReceiptAttempt++
+		job.RepairPending = true
+		return save(pending, job) == nil
+	case part.Status == "completed":
+		job.ReceiptPart++
+		job.ReceiptAttempt = 0
+		return save(pending, job) == nil
+	case part.Status == "pending" || part.Status == "processing" || part.Status == "unconfirmed":
+		return pause("")
+	default:
+		return finish("verification-failed", "A file part ended with status "+part.Status+".")
+	}
+}
+
+func (a *Agent) retryChatUploadPart(ctx context.Context, s identity.Session, binding chatBinding, scope string, job chatUploadJob) error {
+	file, stamp, err := uploadSource(job.Spec.Path)
+	if err != nil {
+		return errChatUploadSourceChanged
+	}
+	defer file.Close()
+	if stamp != job.Source {
+		return errChatUploadSourceChanged
+	}
+	in, err := job.readParts(binding, file, job.ReceiptPart, job.ReceiptPart+1)
+	if err != nil {
+		return err
+	}
+	in.File, in.Files, in.Attempt = &in.Files[0], nil, job.ReceiptAttempt
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	if now, ok := a.chatUploadScope(s, binding); !ok || now != scope {
+		return actions.ErrDenied
+	}
+	_, err = a.sendChatFilePart(ctx, s, binding, in, nil)
+	return err
 }
 
 var errChatUploadSourceChanged = errors.New("The original source file is unavailable or has changed.")
@@ -379,18 +488,9 @@ func (a *Agent) submitChatUploadWindow(ctx context.Context, s identity.Session, 
 	if job.NextPart == job.Parts-1 {
 		end++
 	}
-	in := chatInput{To: binding.peerHandle, ID: job.ID, Topic: job.Spec.Topic, ReplyTo: job.Spec.ReplyTo, ReplyID: job.Spec.ReplyID}
-	for index := job.NextPart; index < end; index++ {
-		offset := index * chatUploadPartBytes
-		data := make([]byte, min(int64(chatUploadPartBytes), job.Source.Size-offset))
-		if _, err := file.ReadAt(data, offset); err != nil {
-			return errChatUploadSourceChanged
-		}
-		in.Files = append(in.Files, actions.ChatFilePart{ChatAttachment: job.Attachment, Index: index, Data: data, ExpectReply: job.Spec.ExpectReply})
-	}
-	stamp, err := uploadFileStamp(file)
-	if err != nil || stamp != job.Source {
-		return errChatUploadSourceChanged
+	in, err := job.readParts(binding, file, job.NextPart, end)
+	if err != nil {
+		return err
 	}
 	if len(in.Files) == 1 {
 		in.File, in.Files = &in.Files[0], nil
@@ -414,4 +514,21 @@ func (a *Agent) submitChatUploadWindow(ctx context.Context, s identity.Session, 
 		job.NextPart++
 	}
 	return nil
+}
+
+func (job *chatUploadJob) readParts(binding chatBinding, file *os.File, first, end int64) (chatInput, error) {
+	in := chatInput{To: binding.peerHandle, ID: job.ID, Topic: job.Spec.Topic, ReplyTo: job.Spec.ReplyTo, ReplyID: job.Spec.ReplyID}
+	for index := first; index < end; index++ {
+		offset := index * chatUploadPartBytes
+		data := make([]byte, min(int64(chatUploadPartBytes), job.Source.Size-offset))
+		if _, err := file.ReadAt(data, offset); err != nil {
+			return chatInput{}, errChatUploadSourceChanged
+		}
+		in.Files = append(in.Files, actions.ChatFilePart{ChatAttachment: job.Attachment, Index: index, Data: data, ExpectReply: job.Spec.ExpectReply})
+	}
+	stamp, err := uploadFileStamp(file)
+	if err != nil || stamp != job.Source {
+		return chatInput{}, errChatUploadSourceChanged
+	}
+	return in, nil
 }

@@ -16,6 +16,7 @@ import (
 
 	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/testpilot"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestACChatBackgroundUploadSurvivesSenderRestart(t *testing.T) {
@@ -82,7 +83,7 @@ func TestACChatBackgroundUploadSurvivesSenderRestart(t *testing.T) {
 	in := chatInput{ID: "background-restart", To: bob.handle, UploadPath: path, Topic: "Transfer check"}
 	var queued chatUploadProgress
 	call(alice, "queue-file", sender.Token, in, &queued)
-	if queued.Status != "queued" || queued.ID != in.ID || queued.Parts != 3 {
+	if queued.Status != "queued" || queued.ID != in.ID || queued.Parts != 3 || queued.DeliveryVerified == nil || *queued.DeliveryVerified {
 		t.Fatalf("unexpected enqueue: %+v", queued)
 	}
 	status := func(id string) chatUploadProgress {
@@ -120,6 +121,8 @@ func TestACChatBackgroundUploadSurvivesSenderRestart(t *testing.T) {
 	alice.agent.Close()
 	bob.must(t, ctx, "/tray/grant", input{Resource: bobResource, Handle: alice.handle, Capability: actions.ChatFileAction,
 		Approval: "auto", ExpiresAt: time.Now().Add(time.Hour)}, nil)
+	bobCfg := bob.agent.cfg
+	bob.agent.Close()
 	alice.agent, err = New(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +130,63 @@ func TestACChatBackgroundUploadSurvivesSenderRestart(t *testing.T) {
 	t.Cleanup(alice.agent.Close)
 	alice.api = alice.agent.Handler()
 	alice.waitOnline(t, ctx)
+
+	db, err := pgxpool.New(ctx, pilot.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	logical := key(ownerChatResource(aliceSession) + "\x00" + bobSession.User + "\x00file\x00" + in.ID)
+	initialPart := chatFileOperation(logical, 0, 0)
+	// The peer is offline. Force one admitted chunk to expire without
+	// editing its sealed payload or its original submission identity.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		tag, err := db.Exec(ctx, `UPDATE mp_children SET status='expired' WHERE parent=$1 AND status='pending'`, initialPart)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tag.RowsAffected() == 1 {
+			break
+		}
+		if time.Now().After(deadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("the background helper never submitted the original part")
+		}
+	}
+	replacement := chatFileOperation(logical, 0, 1)
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		var present bool
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mp_children WHERE parent=$1 AND status='pending')`, replacement).Scan(&present); err != nil {
+			t.Fatal(err)
+		}
+		if present {
+			break
+		}
+		if time.Now().After(deadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("the background helper did not retry the expired part")
+		}
+	}
+	// Stop again once the replacement is admitted. A lost local
+	// acknowledgement must not make the helper recreate the replacement
+	// or require its source if the relay already has the exact bytes.
+	alice.agent.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	alice.agent, err = New(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(alice.agent.Close)
+	alice.api = alice.agent.Handler()
+	alice.waitOnline(t, ctx)
+	bob.agent, err = New(ctx, bobCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bob.agent.Close)
+	bob.api = bob.agent.Handler()
+	bob.waitOnline(t, ctx)
+	call(bob, "connect-managed", "", chatInput{As: bob.handle}, &recipient)
 
 	// The original local token is gone. No sender reconnects until the peer
 	// has already received the file from the durable queue.
@@ -143,16 +203,16 @@ func TestACChatBackgroundUploadSurvivesSenderRestart(t *testing.T) {
 		status(other.ID).Status != "cancelled" {
 		t.Fatalf("restart did not preserve job outcomes: %+v", submitted)
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; {
-		var proof struct{ Parts []chatFilePartStatus }
-		call(alice, "file-status", sender.Token, chatInput{MessageID: submitted.MessageID, PartCount: int(submitted.Parts)}, &proof)
-		for _, part := range proof.Parts {
-			if part.Status == "completed" && part.Attachment != nil && *part.Attachment == submitted.Attachment {
-				return
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		out := status(in.ID)
+		if out.DeliveryVerified != nil && *out.DeliveryVerified {
+			if out.Status != "submitted" || out.MessageID != logical || out.Attachment != submitted.Attachment {
+				t.Fatalf("signed publication did not settle the original upload: %+v", out)
 			}
+			break
 		}
 		if time.Now().After(deadline) || !wait(ctx, 100*time.Millisecond) {
-			t.Fatalf("the sender did not get a verified publication receipt: %+v", proof)
+			t.Fatalf("the closed chat's upload did not settle its signed publication receipt: %+v", out)
 		}
 	}
 }
