@@ -270,6 +270,8 @@ func TestFreshClientUsesSettingsIDForTheSelectedHarness(t *testing.T) {
 		{client: " CoDeX ", want: "codex"},
 		{client: "claude", chat: true, want: "claude"},
 		{client: "codex", chat: true, want: "codex"},
+		{client: " CoDeX ", chat: true, want: "claude"},
+		{client: "separate-provider", chat: true, want: "claude"},
 		{client: " ACME.Echo.Agent ", want: "acme.echo.agent"},
 		{client: "separate-provider"},
 	} {

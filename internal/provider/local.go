@@ -148,10 +148,7 @@ func (l *Local) CheckClient(client string) error {
 // the existing provider selection uses a managed or contributed harness.
 func (l *Local) CheckFreshClient(client string, chatReplyOnly bool) (string, error) {
 	if chatReplyOnly {
-		if h := servingHarness(client); h != nil {
-			return h.id, l.CheckChatReplyClient(client)
-		}
-		return "", l.CheckChatReplyClient(client)
+		return l.checkChatReplyClient(client)
 	}
 	if _, selected, err := selectedBuiltin(client); selected {
 		return "", err

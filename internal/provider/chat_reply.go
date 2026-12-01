@@ -29,18 +29,27 @@ func chatReplyInstructions() string {
 // CheckChatReplyClient preflights the same direct CLI and profile that
 // runChatReply uses. A text-only reply does not create an ACP session.
 func (l *Local) CheckChatReplyClient(client string) error {
+	_, err := l.checkChatReplyClient(client)
+	return err
+}
+
+func (l *Local) checkChatReplyClient(client string) (string, error) {
+	harness := "claude"
+	if client == "codex" {
+		harness = "codex"
+	}
 	_, legacy, err := runtimeSelection()
 	if err != nil {
-		return err
+		return harness, err
 	}
-	if client == "codex" && legacy {
-		return errors.New("managed Codex is unavailable in the legacy runtime")
+	if harness == "codex" && legacy {
+		return harness, errors.New("managed Codex is unavailable in the legacy runtime")
 	}
 	plan, err := l.planLaunch(service.LaunchSpec{Client: client, ChatReplyOnly: true})
 	if err == nil && plan.codex != nil {
 		err = plan.codex.checkLogin()
 	}
-	return err
+	return harness, err
 }
 
 func runChatReply(ctx context.Context, j job, jobDir string) (string, error) {
