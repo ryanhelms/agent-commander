@@ -200,6 +200,7 @@ printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@ex
 
 	f.mu.Lock()
 	f.codes["codex login status"] = 1
+	f.outputs["codex login status"] = "Not logged in\n"
 	f.mu.Unlock()
 	if err := os.Remove(credential); err != nil {
 		t.Fatal(err)

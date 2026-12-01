@@ -127,6 +127,7 @@ func TestExitAndTextProbes(t *testing.T) {
 		t.Fatalf("codex = %+v", s.Auth)
 	}
 	f.codes["codex login status"] = 1
+	f.outputs["codex login status"] = "Not logged in\n"
 	if s := Check(context.Background(), f.env, entry(t, "codex"), Settings{}); s.Auth.State != SignedOut {
 		t.Fatalf("codex signed out = %+v", s.Auth)
 	}

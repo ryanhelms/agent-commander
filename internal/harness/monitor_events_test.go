@@ -714,6 +714,7 @@ func TestMonitorPublishesCodexSignInBeforeOptionalAccount(t *testing.T) {
 	}
 	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
 	f.codes["codex login status"] = 1
+	f.outputs["codex login status"] = "Not logged in\n"
 	script := `#!/bin/sh
 IFS= read -r initialize || exit 1
 printf '%s\n' '{"id":0,"result":{"userAgent":"fixture"}}'
@@ -733,6 +734,7 @@ printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@ex
 
 	f.mu.Lock()
 	f.codes["codex login status"] = 0
+	f.outputs["codex login status"] = "Logged in using ChatGPT\n"
 	f.mu.Unlock()
 	f.advance(time.Minute)
 	m.Recheck("codex")
@@ -749,6 +751,7 @@ printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@ex
 
 	f.mu.Lock()
 	f.codes["codex login status"] = 1
+	f.outputs["codex login status"] = "Not logged in\n"
 	f.mu.Unlock()
 	f.advance(time.Minute)
 	m.Recheck("codex")
@@ -764,6 +767,7 @@ printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@ex
 	}
 	f.mu.Lock()
 	f.codes["codex login status"] = 0
+	f.outputs["codex login status"] = "Logged in using ChatGPT\n"
 	f.mu.Unlock()
 	f.advance(time.Minute)
 	older := make(chan error, 1)
@@ -776,6 +780,7 @@ printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@ex
 	}
 	f.mu.Lock()
 	f.codes["codex login status"] = 1
+	f.outputs["codex login status"] = "Not logged in\n"
 	f.mu.Unlock()
 	f.advance(time.Minute)
 	if newer, err := m.Check(t.Context(), "codex"); err != nil || newer.Auth.State != SignedOut {

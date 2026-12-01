@@ -50,7 +50,7 @@ func checkClaudeSignIn(executable string) error {
 			cmd.Env = append(cmd.Env, key+"="+value)
 		}
 	}
-	var output claudeAuthOutput
+	var output authStatusOutput
 	cmd.Stdout = &output
 	err := cmd.Run()
 	var exit *exec.ExitError
@@ -73,16 +73,16 @@ func checkClaudeSignIn(executable string) error {
 	return nil
 }
 
-type claudeAuthOutput struct {
+type authStatusOutput struct {
 	buffer   bytes.Buffer
 	exceeded bool
 }
 
-func (b *claudeAuthOutput) Write(p []byte) (int, error) {
+func (b *authStatusOutput) Write(p []byte) (int, error) {
 	const maxAuthOutput = 64 * 1024
 	if len(p) > maxAuthOutput-b.buffer.Len() {
 		b.exceeded = true
-		return 0, errors.New("Claude status exceeds the probe output limit")
+		return 0, errors.New("auth status exceeds the probe output limit")
 	}
 	return b.buffer.Write(p)
 }

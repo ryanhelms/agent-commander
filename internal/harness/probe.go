@@ -519,10 +519,14 @@ func probeAuth(ctx context.Context, env Env, entry Entry, executable string) Aut
 	}
 	switch p.Parse {
 	case "exit":
-		a.State = SignedOut
-		if code == 0 {
+		switch {
+		case code == 0:
 			a.State = SignedIn
 			a.Method = firstLine(out)
+		case p.SignedOutMatch == "" || code == 1 && contains(strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), p.SignedOutMatch):
+			a.State = SignedOut
+		default:
+			return Auth{State: Unknown, Source: "status_command", Detail: "The status command could not confirm sign-in."}
 		}
 	case "text":
 		a.State = SignedOut
@@ -535,8 +539,12 @@ func probeAuth(ctx context.Context, env Env, entry Entry, executable string) Aut
 		if start < 0 || json.Unmarshal(out[start:], &fields) != nil {
 			return Auth{State: Unknown, Source: "status_command", Detail: "The status command returned unreadable output."}
 		}
+		signed, known := fields[p.SignedInField].(bool)
+		if !known {
+			return Auth{State: Unknown, Source: "status_command", Detail: "The status command did not report whether the harness is signed in."}
+		}
 		a.State = SignedOut
-		if signed, _ := fields[p.SignedInField].(bool); signed {
+		if signed {
 			a.State = SignedIn
 		}
 		a.Account, a.Plan, a.Method = text(fields, p.AccountField), text(fields, p.PlanField), text(fields, p.MethodField)

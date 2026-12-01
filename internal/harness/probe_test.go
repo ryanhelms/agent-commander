@@ -273,3 +273,56 @@ esac
 		})
 	}
 }
+
+func TestClaudeStatusRequiresExplicitSignInEvidence(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "claude")
+	e := entry(t, "claude")
+	for _, test := range []struct {
+		name, output, want string
+		exit               int
+	}{
+		{name: "explicit signed in", output: `{"loggedIn":true}`, want: SignedIn},
+		{name: "explicit signed out", output: `{"loggedIn":false}`, exit: 1, want: SignedOut},
+		{name: "incomplete object", output: `{"error":"private provider detail"}`, exit: 1, want: Unknown},
+		{name: "null state", output: `{"loggedIn":null}`, want: Unknown},
+		{name: "string state", output: `{"loggedIn":"false"}`, want: Unknown},
+		{name: "unreadable output", output: `temporary error`, exit: 2, want: Unknown},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f.outputs["claude auth status --json"] = test.output
+			f.codes["claude auth status --json"] = test.exit
+			got := Check(t.Context(), f.env, e, Settings{}).Auth
+			if got.State != test.want || got.Source != "status_command" || strings.Contains(got.Detail, "private provider detail") {
+				t.Fatalf("auth = %+v, want %s without raw provider output", got, test.want)
+			}
+		})
+	}
+}
+
+func TestCodexStatusDistinguishesSignedOutFromProbeFailure(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "codex")
+	testCodexProfile(t, f)
+	e := entry(t, "codex")
+	for _, test := range []struct {
+		name, output, want string
+		exit               int
+	}{
+		{name: "explicit signed out", output: "Not logged in\n", exit: 1, want: SignedOut},
+		{name: "warning then signed out", output: "warning\nNot logged in\n", exit: 1, want: SignedOut},
+		{name: "configuration error", output: "Error loading configuration: private provider detail\n", exit: 1, want: Unknown},
+		{name: "partial marker in error", output: "Error following 'Not logged in' status\n", exit: 1, want: Unknown},
+		{name: "missing output", exit: 1, want: Unknown},
+		{name: "wrong exit", output: "Not logged in\n", exit: 2, want: Unknown},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f.outputs["codex login status"] = test.output
+			f.codes["codex login status"] = test.exit
+			got := Check(t.Context(), f.env, e, Settings{}).Auth
+			if got.State != test.want || got.Source != "status_command" || strings.Contains(got.Detail, "private provider detail") {
+				t.Fatalf("auth = %+v, want %s without raw provider output", got, test.want)
+			}
+		})
+	}
+}

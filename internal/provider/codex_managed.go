@@ -42,15 +42,22 @@ func (m managedCodex) checkLogin() error {
 	cmd := exec.CommandContext(ctx, m.Executable, "login", "status")
 	cmd.Dir = m.Profile
 	cmd.Env = append(cmd.Environ(), "CODEX_HOME="+m.Profile)
+	cmd.WaitDelay = 100 * time.Millisecond
+	var output authStatusOutput
+	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return errors.New("the managed Codex sign-in check timed out")
 		}
 		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return errors.New("the managed Codex profile is signed out; sign in to that profile before delegating")
+		if !output.exceeded && errors.As(err, &exit) && exit.ExitCode() == 1 {
+			for _, line := range strings.Split(output.buffer.String(), "\n") {
+				if strings.TrimSuffix(line, "\r") == "Not logged in" {
+					return errors.New("the managed Codex profile is signed out; sign in to that profile before launching")
+				}
+			}
 		}
-		return fmt.Errorf("could not check managed Codex sign-in: %w", err)
+		return errors.New("could not check managed Codex sign-in")
 	}
 	return nil
 }
