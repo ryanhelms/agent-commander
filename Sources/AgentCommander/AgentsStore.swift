@@ -1,25 +1,19 @@
 import Foundation
 import Observation
 
+/// The current service's workspace, project catalog, and worker and transcript operations.
 @Observable @MainActor
-final class CockpitModel {
-    enum Connection: Equatable { case connecting, online, offline(String) }
-
-    /// Every request goes to the service the hosts model selected: this Mac's, or a headless host's.
-    private let api: ServiceClient
-    /// The headless hosts, the connection to the chosen one and the choice itself.
-    let hosts: CommanderHostsModel
-    /// Counts each change of service. The window restarts its subscriptions when it changes.
-    private(set) var serviceGeneration = 0
+final class AgentsStore {
+    let service: ServiceConnection
+    private var api: ServiceClient { service.writer }
+    var serviceGeneration: Int { service.generation }
+    var connection: ServiceConnection.State { service.state }
     var runs: [Run] = []
     let agentsSession: AgentsWindowSession
     var selectedID: String? { agentsSession.selectedID }
-    var connection: Connection = .connecting
     var notice: String?
     var isStopping = false
-    var sending: Set<String> = []
     private(set) var workerActions: Set<String> = []
-    private var replyAttempts: [String: (text: String, generation: Int?, id: String)] = [:]
     private var followUpAttempts: [String: (text: String, generation: Int, id: String)] = [:]
     private var receivedStreamState = false
     private var usingLegacyService = false
@@ -45,31 +39,8 @@ final class CockpitModel {
     let source: ConsoleSourceModel
     /// The media of the one prompt being viewed, read by its worker and turn.
     let attachments: PromptAttachmentModel
-    /// Staged adapter updates, followed on their own subscription. A change of the set never
-    /// touches `runs`.
-    let adapterUpdates: AdapterUpdateFeed
-    /// The harnesses this Mac can run, followed on their own subscription (Harnesses.swift).
-    let harnesses: HarnessFeed
-    /// The installed tool plugins and their grants, read on their own calls (Plugins.swift).
-    let plugins: PluginFeed
-    /// Installing a plugin from a GitHub release: what is staged, consent and rollback.
-    let pluginReleases: PluginReleaseFeed
-    /// The service's contribution registry, mirrored on its own subscription, with the last
-    /// third-party snapshot kept for a start without the service (ContributionMirror.swift).
-    let contributions: ContributionMirror
-    /// The feed of the one third-party plugin page that shows (PluginPlacePage.swift).
-    let pluginPages: PluginPageFeeds
-    /// What the contributed surfaces share: the data sources a figure on screen follows, a press
-    /// sent to a plugin, and a link that waits for the person (ShellContributedPoints.swift).
-    let contributionHost: ContributionHost
-    /// What a third-party web panel reads its files and sends its commands with (WebPanelHost.swift).
-    let pluginPanels: WebPanelService
-    /// What the MQTT Bridge daemon carries, followed only while its panel shows (MQTTBridge.swift).
-    let mqtt = MQTTBridgeFeed()
     /// The provider session of the one worker whose panel is open, and the developer's reattach.
     let providerSessions: ProviderSessionModel
-    /// The structured requests of the one worker whose panel is open, and the owner's replies.
-    let elicitations: ElicitationModel
     /// What Pretty shows beyond the console preview: stored tool arguments, results, plan items
     /// and times, and the transcript setting. Read beside the client's other requests.
     let toolDetails: ToolDetailStore
@@ -80,205 +51,82 @@ final class CockpitModel {
     /// The sender and text of each message from another session, read from its source records.
     let sessionMessages: SessionMessageStore
 
-    init(endpoint: ServiceEndpoint = .live, selectionDefaults: UserDefaults = .standard) {
-        api = ServiceClient(endpoint: endpoint)
-        hosts = .live(endpoint: endpoint)
+    init(service: ServiceConnection, selectionDefaults: UserDefaults) {
+        self.service = service
         agentsSession = AgentsWindowSession(defaults: selectionDefaults)
-        let reader = ServiceClient(endpoint: endpoint)
+        let reader = service.reader
         attachments = .live(reader: reader)
         providerSessions = .live(reader: reader)
-        elicitations = .live(reader: reader)
         compactions = CompactionFixture.isRequested ? CompactionFixture.store : .live(reader: reader)
         replyAttachments = .live(reader: reader)
         sessionMessages = .live(reader: reader)
-        adapterUpdates = AdapterUpdateFeed { reader.watchAdapterUpdates() }
         toolDetails = ToolDetailStore(source: ToolDetailSource(
             page: { try await reader.toolDetails($0, after: $1) },
             record: { try await reader.toolDetail($0, key: $1) },
             readSettings: { try await reader.transcriptSettings() },
             writeSettings: { try await reader.setTranscriptSettings($0) }))
-        harnesses = HarnessFeed(api: HarnessAPI(
-            watch: { reader.watchHarnesses() },
-            check: { try await reader.checkHarness($0) },
-            start: { try await reader.startHarnessSession($0, purpose: $1) },
-            saveSettings: { try await reader.saveHarnessSettings($0, $1) }))
-        plugins = PluginFeed(api: PluginAPI(
-            list: { try await reader.plugins() },
-            grant: { try await reader.grantPluginTool($0, version: $1, project: $2, settings: $3) },
-            revoke: { try await reader.revokePluginTool($0, project: $1) },
-            log: { try await reader.pluginLog($0) },
-            setEnabled: { try await reader.setPluginEnabled($0, $1) },
-            setSharing: { try await reader.setPluginSharing($0, $1) },
-            hooks: .live(reader)))
-        // A consent or a rollback answers with the whole plugin list, which the plugin feed takes.
-        pluginReleases = PluginReleaseFeed(api: PluginReleaseAPI(
-            staged: { try await reader.stagedPluginReleases() },
-            stage: { try await reader.stagePluginRelease($0) },
-            consent: { try await reader.consentPluginRelease($0) },
-            discard: { try await reader.discardPluginRelease($0) },
-            rollback: { try await reader.rollbackPlugin($0) },
-            updates: .init(notices: { reader.watchPluginNotices() },
-                           checks: { try await reader.pluginUpdateChecks() },
-                           check: { try await reader.checkPluginUpdates() })),
-            browse: .live(), adopt: { [plugins] list in plugins.apply(list) })
-        contributions = ContributionMirror(cache: .live(), connect: { reader.watchContributions() })
-        pluginPages = PluginPageFeeds(api: { reader.pluginPageAPI(plugin: $0, page: $1) })
-        contributionHost = ContributionHost(api: ContributionHost.API(
-            read: { try await reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).read() },
-            events: { reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).events() },
-            command: { try await reader.pluginPageAPI(plugin: $0.plugin, page: $0.page).command($1, $2) }))
-        // A panel reaches only the hosts its plugin declared and the person consented to.
-        pluginPanels = reader.webPanelService { [plugins] id in
-            plugins.plugin(id)?.consented.filter { $0.kind == "network" }.map(\.value) ?? []
-        }
-        // A harness that was signed in and no longer is: tell the person outside the window too.
-        harnesses.notifyOutsideWindow()
         source = ConsoleSourceModel { workerID, kind, cursor in
             try await reader.workerHistory(workerID, source: kind, cursor: cursor)
         }
         readProjects = { try await reader.projects() }
-        // An accepted form reply has a stored record and may bring no console event. The service
-        // stores it before it answers, so one read now holds it.
-        elicitations.formReplied = { [toolDetails] workerID, _ in
-            Task { await toolDetails.refresh(worker: workerID, afterInFlight: true) }
-        }
-        // A surface whose text reaches an agent offers only the plugins with a tool granted, and
-        // in use, in the project of the run that shows.
-        contributionHost.granted = { [weak self] in
-            guard let self, let path = selected?.path, !path.isEmpty else { return [] }
-            return Set(plugins.plugins.filter { plugin in
-                !plugin.isDisabled && plugin.tools.contains { $0.grants.contains { $0.project == path && $0.active } }
-            }.map(\.id))
-        }
-        hosts.serviceChanged = { [weak self] in self?.serviceChanged() }
-        hosts.serviceInterrupted = { [weak self] in self?.serviceInterrupted(host: $0) }
-        hosts.serviceResumed = { [weak self] in self?.serviceResumed() }
-        agentsSession.cockpit = self
+        agentsSession.store = self
     }
 
-    /// The SSH connection to the host in use dropped. The service is offline until it answers
-    /// again; the runs stay as they were last sent.
-    func serviceInterrupted(host: String) {
-        connection = .offline(Self.interrupted(host))
-    }
-
-    static func interrupted(_ host: String) -> String { "The connection to \(host) dropped. Reconnecting." }
-
-    /// The service can't be reached. While the SSH connection to the host in use is down, that is
-    /// the reason shown, whatever the request or the feed said.
-    private func lose(_ reason: String) {
-        if case .disconnected = hosts.link, let host = hosts.inUse {
-            connection = .offline(Self.interrupted(host))
-        } else {
-            connection = .offline(reason)
-        }
-    }
-
-    /// The host in use answers again on the same socket. Both subscriptions start again at once
-    /// (`serviceGeneration`) instead of waiting out their retry pauses, and the first answer shows.
-    func serviceResumed() {
-        serviceGeneration += 1
-        connection = .connecting
+    func serviceDidChange(_ change: ServiceConnection.Change) {
         receivedStreamState = false
-        // What was recorded while the link was down shows with the first answer.
+        // Re-read what was recorded while the connection was away.
         unknownProjectsAsked = []
-    }
-
-    /// The selected service changed. What the last one sent is dropped, and the window's
-    /// subscriptions start again on the new socket (`serviceGeneration`).
-    private func serviceChanged() {
-        serviceGeneration += 1
+        guard change == .switched else { return }
         runs = []
         // The last service's projects are not this one's.
         projects = []
         projectCatalog = .unknown
-        unknownProjectsAsked = []
-        connection = .connecting
         notice = nil
-        receivedStreamState = false
         usingLegacyService = false
         // The new service's transcript setting is not known yet: values stay hidden until it is.
         toolDetails.serviceChanged()
         compactions.serviceChanged()
         replyAttachments.serviceChanged()
         sessionMessages.serviceChanged()
-        sending = []
-        replyAttempts = [:]
         followUpAttempts = [:]
+        workerActions = []
+        isStopping = false
+        isOpeningProject = false
+        source.inspect(nil)
+        attachments.close()
+        providerSessions.serviceChanged()
     }
 
     var selected: Run? { agentsSession.selectedRun(in: runs) }
 
-    /// The pending requests the developer answers, by the shared rule (`WorkerInputRoute`): a
-    /// coordinator's own, and a delegated worker's only while the developer controls that worker.
-    var pending: [PendingDecision] {
-        runs.flatMap { run in
-            (run.requests ?? []).compactMap { request in
-                guard request.status == "pending",
-                      let worker = run.workers?.first(where: { $0.id == request.workerID }),
-                      run.inputRoute(of: worker).isDeveloper
-                else { return nil }
-                return PendingDecision(run: run, worker: worker, request: request)
-            }
-        }
-    }
-
-    /// What a reply to a request would do right now, read from the current runs.
-    enum ReplyTarget: Equatable {
-        /// Send it, under this worker-control generation. Nil for a coordinator's own request
-        /// and a worker with no control record.
-        case send(generation: Int?)
-        /// The request is its owner's again: the developer handed the worker back, or never held it.
-        case owner(worker: String, owner: WorkerInputOwner)
-        /// No pending request with this ID is in the current runs.
-        case gone
-    }
-
-    /// Checks a request against the authoritative state at the moment of sending, so a reply
-    /// control drawn before a hand-back cannot answer for the developer.
-    func replyTarget(requestID: String) -> ReplyTarget {
-        for run in runs {
-            guard let request = run.requests?.first(where: { $0.id == requestID }) else { continue }
-            guard request.status == "pending",
-                  let worker = run.workers?.first(where: { $0.id == request.workerID }) else { return .gone }
-            switch run.inputRoute(of: worker) {
-            case .developer(let generation): return .send(generation: generation)
-            case .owner: return .owner(worker: worker.name, owner: run.inputOwner(of: worker))
-            }
-        }
-        return .gone
-    }
-
-    /// Answers a request by its exact ID from a reply surface. A request that is no longer the
-    /// developer's is not sent, and the notice says who answers it.
-    func reply(requestID: String, text: String) async -> Bool {
-        if let item = pending.first(where: { $0.id == requestID }) { return await reply(to: item, text: text) }
-        if case .owner(let worker, let owner) = replyTarget(requestID: requestID) {
-            notice = Self.returnedToOwner(worker: worker, owner: owner, request: requestID)
-        }
-        return false
-    }
-
-    static func returnedToOwner(worker: String, owner: WorkerInputOwner, request: String) -> String {
-        "Reply to \(worker): request \(Identifier.short(request)) is with \(owner.phrase) again. "
-            + "Take control of \(worker) to answer it."
+    func refreshLegacy() async {
+        if usingLegacyService { await refresh() }
     }
 
     func select(_ id: String?) {
         agentsSession.select(id)
     }
 
-    func follow() async {
+    func follow(sections: (@MainActor @Sendable (AGUIValue?) -> Void)? = nil) async {
+        guard !Task.isCancelled else { return }
+        let generation = serviceGeneration
         await refresh(allowStart: true)
-        while !Task.isCancelled {
-            let generation = serviceGeneration
+        while !Task.isCancelled, generation == serviceGeneration {
             do {
                 // The workspace feed also carries each plugin's section: the hooks' blocks are one.
-                let sections = { @Sendable [plugins] value in
-                    Task { @MainActor in plugins.takeWorkspaceSections(value) }
-                    return
+                let receiveSections: (@Sendable (AGUIValue?) -> Void)?
+                if let sections {
+                    receiveSections = { @Sendable [weak self] value in
+                        guard !Task.isCancelled else { return }
+                        Task { @MainActor in
+                            guard self?.serviceGeneration == generation else { return }
+                            sections(value)
+                        }
+                    }
+                } else {
+                    receiveSections = nil
                 }
-                for try await latest in await api.watchRuns(sections: sections) {
+                for try await latest in await api.watchRuns(sections: receiveSections) {
                     guard !Task.isCancelled, generation == serviceGeneration else { return }
                     receivedStreamState = true
                     usingLegacyService = false
@@ -290,7 +138,7 @@ final class CockpitModel {
                 await refresh()
             } catch {
                 guard !Task.isCancelled, generation == serviceGeneration else { return }
-                lose(error.localizedDescription)
+                service.reportFailure(error.localizedDescription)
             }
             do {
                 try await Task.sleep(for: usingLegacyService ? .seconds(2) : .seconds(1))
@@ -303,8 +151,7 @@ final class CockpitModel {
     private func apply(_ latest: [Run]) {
         // The first answer, and the first after the service was away, reads the catalog again:
         // a folder opened from Terminal meanwhile is then listed.
-        let cameOnline = connection != .online
-        connection = .online
+        let cameOnline = service.markOnline()
         // The service answers: read its saved transcript setting before a result is opened.
         if !toolDetails.settingsLoaded { Task { await toolDetails.loadSettingsIfNeeded() } }
         if runs != latest { runs = latest }
@@ -379,7 +226,8 @@ final class CockpitModel {
     func openProject(path: String) async -> Project? {
         guard !isOpeningProject else { return nil }
         isOpeningProject = true
-        defer { isOpeningProject = false }
+        let selection = service.selection
+        defer { if selection == service.selection { isOpeningProject = false } }
         let generation = serviceGeneration
         do {
             let project = try await api.openProject(path: path)
@@ -395,6 +243,7 @@ final class CockpitModel {
             if generation == serviceGeneration { projectCatalog = .unsupported }
             return nil
         } catch {
+            guard selection == service.selection else { return nil }
             notice = "Open folder: \(error.localizedDescription)"
             return nil
         }
@@ -415,7 +264,7 @@ final class CockpitModel {
     func awaitTarget(of link: CommanderLink, settle: Duration = .seconds(6), limit: Duration = .seconds(30),
                      step: Duration = .milliseconds(400)) async -> Bool {
         await AgentsWindowSession.waitForTarget(of: link, settle: settle, limit: limit, step: step,
-                                                cockpit: { [weak self] in self }) == .found(link)
+                                                store: { [weak self] in self }) == .found(link)
     }
 
     fileprivate func refreshLinkTarget(_ link: CommanderLink) async {
@@ -427,102 +276,87 @@ final class CockpitModel {
     }
 
     /// The service a link's target was looked for on, for a sentence.
-    var serviceName: String { hosts.inUse ?? "this Mac" }
+    var serviceName: String { service.host ?? "this Mac" }
 
     func refresh(allowStart: Bool = false) async {
+        guard !Task.isCancelled else { return }
         let generation = serviceGeneration
+        let endpoint = service.endpoint.selection
         do {
             let latest: [Run]
             do {
-                latest = try await api.runs()
+                latest = try await api.runs(expecting: endpoint)
             } catch ServiceError.offline where allowStart {
-                try await api.startService()
-                latest = try await api.runs()
+                guard !Task.isCancelled, generation == serviceGeneration else { return }
+                try await api.startService(expecting: endpoint)
+                guard !Task.isCancelled, generation == serviceGeneration else { return }
+                latest = try await api.runs(expecting: endpoint)
             }
             // An answer from the service the window just left is not shown.
-            guard !Task.isCancelled, generation == serviceGeneration else { return }
+            guard !Task.isCancelled, generation == serviceGeneration, endpoint == service.endpoint.selection else { return }
             if !receivedStreamState || usingLegacyService {
                 apply(latest)
             }
+        } catch is CancellationError {
+            return
         } catch {
-            guard !Task.isCancelled, generation == serviceGeneration else { return }
-            lose(error.localizedDescription)
+            guard !Task.isCancelled, generation == serviceGeneration, endpoint == service.endpoint.selection else { return }
+            service.reportFailure(error.localizedDescription)
         }
     }
 
     func create(path: String, task: String, title: String? = nil, client: String = "claude", operationID: String) async throws {
-        let run = try await api.create(path: path, task: task, title: title, client: client, operationID: operationID)
-        if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
-        select(run.id)
-        if usingLegacyService { await refresh() }
+        try await create { endpoint in
+            try await api.create(path: path, task: task, title: title, client: client,
+                                 operationID: operationID, expecting: endpoint)
+        }
     }
 
     /// Starts a run in a recorded project. The service takes the folder from its own record.
     func create(projectID: String, task: String, title: String? = nil, client: String = "claude", operationID: String) async throws {
-        let run = try await api.create(projectID: projectID, task: task, title: title, client: client, operationID: operationID)
+        try await create { endpoint in
+            try await api.create(projectID: projectID, task: task, title: title, client: client,
+                                 operationID: operationID, expecting: endpoint)
+        }
+    }
+
+    private func create(_ submit: (ServiceEndpoint.Selection) async throws -> Run) async throws {
+        let selection = service.selection
+        let endpoint = service.endpoint.selection
+        let result: Result<Run, Error>
+        do { result = .success(try await submit(endpoint)) }
+        catch { result = .failure(error) }
+        guard !Task.isCancelled, selection == service.selection, endpoint == service.endpoint.selection else {
+            throw CancellationError()
+        }
+        let run = try result.get()
         if !runs.contains(where: { $0.id == run.id }) { runs.append(run) }
         select(run.id)
         if usingLegacyService { await refresh() }
-    }
-
-    func reply(to item: PendingDecision, text: String) async -> Bool {
-        guard !sending.contains(item.id) else { return false }
-        // Read from the current runs, so a worker that dropped after the surface was drawn is caught.
-        let worker = runs.lazy.compactMap { $0.workers?.first { $0.id == item.worker.id } }.first ?? item.worker
-        guard worker.state.lowercased() != TaskState.apiDisconnected else {
-            notice = "Reply to \(worker.name): the worker is disconnected. The request stays pending until it is reconciled."
-            return false
-        }
-        // The route as it is now, not as it was when the surface was drawn. A request the current
-        // runs do not hold keeps the item's own route, as before.
-        let generation: Int?
-        switch replyTarget(requestID: item.id) {
-        case .send(let current): generation = current
-        case .owner(let name, let owner):
-            notice = Self.returnedToOwner(worker: name, owner: owner, request: item.id)
-            return false
-        case .gone:
-            guard case .developer(let own) = item.run.inputRoute(of: item.worker) else { return false }
-            generation = own
-        }
-        // The same answer retried under the same generation keeps its idempotency key.
-        let prior = replyAttempts[item.id]
-        let key = prior.flatMap { $0.text == text && $0.generation == generation ? $0.id : nil } ?? UUID().uuidString
-        replyAttempts[item.id] = (text, generation, key)
-        sending.insert(item.id)
-        defer { sending.remove(item.id) }
-        do {
-            try await api.reply(to: item.id, answer: text, operationID: key, generation: generation)
-            replyAttempts.removeValue(forKey: item.id)
-            if usingLegacyService { await refresh() }
-            return true
-        } catch {
-            notice = "Reply to \(item.worker.name): \(error.localizedDescription)"
-            if usingLegacyService { await refresh() }
-            return false
+        guard !Task.isCancelled, selection == service.selection, endpoint == service.endpoint.selection else {
+            throw CancellationError()
         }
     }
 
     func stop(_ run: Run) async {
         guard !isStopping else { return }
         isStopping = true
-        defer { isStopping = false }
-        do { try await api.stop(runID: run.id) } catch { notice = error.localizedDescription }
+        let selection = service.selection
+        defer { if selection == service.selection { isStopping = false } }
+        do {
+            try await api.stop(runID: run.id)
+        } catch {
+            if selection == service.selection { notice = error.localizedDescription }
+        }
+        guard selection == service.selection else { return }
         if usingLegacyService { await refresh() }
     }
 
-    private func workerTarget(_ id: String) -> (Run, Worker)? {
+    func workerTarget(_ id: String) -> (Run, Worker)? {
         guard let run = runs.first(where: { $0.workers?.contains(where: { $0.id == id }) == true }),
               id != run.coordinatorID, let worker = run.workers?.first(where: { $0.id == id })
         else { return nil }
         return (run, worker)
-    }
-
-    /// The scope a worker's structured requests are read and answered in: a delegated worker the
-    /// cockpit holds, and the provider session the service has bound it to. Nil otherwise.
-    func elicitationScope(_ id: String) -> ElicitationScope? {
-        guard let (_, worker) = workerTarget(id), let session = worker.boundSession else { return nil }
-        return ElicitationScope(workerID: id, session: session)
     }
 
     /// The one gate for taking and handing back control, and through it interrupting and sending a
@@ -603,7 +437,7 @@ final class CockpitModel {
         let accepted = await performWorkerAction(id, label: "Send follow-up") {
             try await api.sendFollowUp(to: id, text: text, generation: control.generation, operationID: operationID)
         }
-        if accepted { followUpAttempts[id] = nil }
+        if accepted, followUpAttempts[id]?.id == operationID { followUpAttempts[id] = nil }
         return accepted
     }
 
@@ -637,7 +471,7 @@ final class CockpitModel {
         let accepted = await performWorkerAction(id, label: "Send follow-up") {
             try await api.sendFollowUp(to: id, body: body, operationID: operationID)
         }
-        if accepted { followUpAttempts[id] = nil }
+        if accepted, followUpAttempts[id]?.id == operationID { followUpAttempts[id] = nil }
         return accepted
     }
 
@@ -674,12 +508,15 @@ final class CockpitModel {
 
     private func performWorkerAction(_ id: String, label: String, perform: () async throws -> Void) async -> Bool {
         guard connection == .online, workerActions.insert(id).inserted else { return false }
-        defer { workerActions.remove(id) }
+        let selection = service.selection
+        defer { if selection == service.selection { workerActions.remove(id) } }
         do {
             try await perform()
+            guard selection == service.selection else { return false }
             if usingLegacyService { await refresh() }
-            return true
+            return selection == service.selection
         } catch {
+            guard selection == service.selection else { return false }
             notice = "\(label): \(error.localizedDescription)"
             return false
         }
@@ -697,7 +534,7 @@ final class AgentsWindowSession {
     private static let selectedRunKey = "selectedRun"
     private let defaults: UserDefaults
     private(set) var selectedID: String?
-    @ObservationIgnored fileprivate weak var cockpit: CockpitModel?
+    @ObservationIgnored fileprivate weak var store: AgentsStore?
     @ObservationIgnored private var linkTask: Task<Void, Never>?
 
     init(defaults: UserDefaults) {
@@ -725,9 +562,9 @@ final class AgentsWindowSession {
     func follow(_ link: CommanderLink, settle: Duration = .seconds(6), limit: Duration = .seconds(30),
                 step: Duration = .milliseconds(400), receive: @escaping @MainActor (LinkResult) -> Void) {
         cancelLinkFollow()
-        linkTask = Task { [weak self, weak cockpit] in
+        linkTask = Task { [weak self, weak store] in
             let result = await Self.waitForTarget(of: link, settle: settle, limit: limit, step: step,
-                                                  cockpit: { [weak cockpit] in cockpit })
+                                                  store: { [weak store] in store })
             guard !Task.isCancelled, let self else { return }
             linkTask = nil
             if let result { receive(result) }
@@ -740,7 +577,7 @@ final class AgentsWindowSession {
     }
 
     fileprivate static func waitForTarget(of link: CommanderLink, settle: Duration, limit: Duration, step: Duration,
-                                          cockpit: () -> CockpitModel?) async -> LinkResult? {
+                                          store: () -> AgentsStore?) async -> LinkResult? {
         let clock = ContinuousClock()
         let start = clock.now
         var onlineSince: ContinuousClock.Instant?
@@ -748,7 +585,7 @@ final class AgentsWindowSession {
         while !Task.isCancelled {
             // Keep the in-flight probe scoped to the current model, and release it before sleeping.
             do {
-                guard let model = cockpit() else { return nil }
+                guard let model = store() else { return nil }
                 let generation = model.serviceGeneration
                 if observedGeneration != generation {
                     observedGeneration = generation

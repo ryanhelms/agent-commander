@@ -40,15 +40,15 @@ struct AgentsWindowSessionTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("r-first", forKey: "selectedRun")
-        let first = CockpitModel(selectionDefaults: defaults)
-        let second = CockpitModel(selectionDefaults: defaults)
-        first.runs = try runs()
-        second.runs = first.runs
+        let first = CommanderWindowServices(selectionDefaults: defaults)
+        let second = CommanderWindowServices(selectionDefaults: defaults)
+        first.agents.runs = try runs()
+        second.agents.runs = first.agents.runs
 
-        first.select("r-last")
-        #expect(first.agentsSession.selectedID == "r-last")
-        #expect(first.selected?.id == "r-last")
-        #expect(second.selected?.id == "r-first")
+        first.agents.select("r-last")
+        #expect(first.agents.agentsSession.selectedID == "r-last")
+        #expect(first.agents.selected?.id == "r-last")
+        #expect(second.agents.selected?.id == "r-first")
         #expect(AgentsWindowSession(defaults: defaults).selectedID == "r-last")
     }
 
@@ -116,9 +116,9 @@ struct AgentsWindowSessionTests {
     }
 
     @Test func reportsAnExactTargetOrTheExistingServiceName() async throws {
-        let model = CockpitModel()
-        model.runs = try runs()
-        let session = model.agentsSession
+        let model = CommanderWindowServices()
+        model.agents.runs = try runs()
+        let session = model.agents.agentsSession
         let found = await withCheckedContinuation { result in
             session.follow(.run("r-first")) { result.resume(returning: $0) }
         }
@@ -127,131 +127,131 @@ struct AgentsWindowSessionTests {
         let missing = await withCheckedContinuation { result in
             session.follow(.run("R-first"), limit: .zero) { result.resume(returning: $0) }
         }
-        #expect(missing == AgentsWindowSession.LinkResult.missing(.run("R-first"), serviceName: model.serviceName))
+        #expect(missing == AgentsWindowSession.LinkResult.missing(.run("R-first"), serviceName: model.agents.serviceName))
     }
 
     @Test func cancellingAnInFlightCompatibilityLookupDropsItsLateCatalogResult() async {
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         let read = DeferredCatalogRead()
-        model.connection = .online
-        model.readProjects = { await read.load() }
-        let lookup = Task { await model.awaitTarget(of: .project(Self.linkedProject.id)) }
+        model.service.state = .online
+        model.agents.readProjects = { await read.load() }
+        let lookup = Task { await model.agents.awaitTarget(of: .project(Self.linkedProject.id)) }
 
         await read.waitForStart()
         lookup.cancel()
         await read.finish(with: [Self.linkedProject])
 
         #expect(await lookup.value == false)
-        #expect(model.projects.isEmpty)
-        #expect(model.projectCatalog == .unknown)
+        #expect(model.agents.projects.isEmpty)
+        #expect(model.agents.projectCatalog == .unknown)
     }
 
     @Test func anAlreadyCancelledCatalogRefreshDoesNotRead() async {
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         let reads = CatalogReadCount()
         let project = Self.linkedProject
-        model.readProjects = {
+        model.agents.readProjects = {
             _ = await reads.next()
             return [project]
         }
 
         let refresh = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            await model.refreshProjects()
+            await model.agents.refreshProjects()
         }
         await refresh.value
 
         #expect(await reads.count == 0)
-        #expect(model.projects.isEmpty)
-        #expect(model.projectCatalog == .unknown)
+        #expect(model.agents.projects.isEmpty)
+        #expect(model.agents.projectCatalog == .unknown)
     }
 
     @Test func anAlreadyCancelledCatalogRefreshDoesNotQueueAnotherRead() async {
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         let read = DeferredCatalogRead()
         let reads = CatalogReadCount()
-        model.readProjects = {
+        model.agents.readProjects = {
             if await reads.next() == 1 { return await read.load() }
             return []
         }
-        let active = Task { await model.refreshProjects() }
+        let active = Task { await model.agents.refreshProjects() }
         await read.waitForStart()
 
         let cancelled = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            await model.refreshProjects()
+            await model.agents.refreshProjects()
         }
         await cancelled.value
         await read.finish(with: [Self.linkedProject])
         await active.value
 
         #expect(await reads.count == 1)
-        #expect(model.projects == [Self.linkedProject])
+        #expect(model.agents.projects == [Self.linkedProject])
     }
 
     @Test func cancellingOneWindowsLinkLeavesTheOtherWindowsLookupActive() async {
-        let first = CockpitModel()
-        let second = CockpitModel()
+        let first = CommanderWindowServices()
+        let second = CommanderWindowServices()
         let firstRead = DeferredCatalogRead()
         let secondRead = DeferredCatalogRead()
-        first.connection = .online
-        second.connection = .online
-        first.readProjects = { await firstRead.load() }
-        second.readProjects = { await secondRead.load() }
+        first.service.state = .online
+        second.service.state = .online
+        first.agents.readProjects = { await firstRead.load() }
+        second.agents.readProjects = { await secondRead.load() }
         let link = CommanderLink.project(Self.linkedProject.id)
 
         await confirmation(expectedCount: 0) { closedWindow in
-            first.agentsSession.follow(link) { _ in closedWindow() }
+            first.agents.agentsSession.follow(link) { _ in closedWindow() }
             let result = Task {
                 await withCheckedContinuation { completion in
-                    second.agentsSession.follow(link) { completion.resume(returning: $0) }
+                    second.agents.agentsSession.follow(link) { completion.resume(returning: $0) }
                 }
             }
             await firstRead.waitForStart()
             await secondRead.waitForStart()
 
-            first.agentsSession.cancelLinkFollow()
+            first.agents.agentsSession.cancelLinkFollow()
             await firstRead.finish(with: [Self.linkedProject])
             await secondRead.finish(with: [Self.linkedProject])
 
             #expect(await result.value == AgentsWindowSession.LinkResult.found(link))
-            #expect(first.projects.isEmpty)
-            #expect(second.projects == [Self.linkedProject])
+            #expect(first.agents.projects.isEmpty)
+            #expect(second.agents.projects == [Self.linkedProject])
         }
     }
 
     @Test func anInFlightLookupUsesTheNewServiceAfterAHostSwitch() async {
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         let read = DeferredCatalogRead()
-        model.connection = .online
-        model.readProjects = { await read.load() }
+        model.service.state = .online
+        model.agents.readProjects = { await read.load() }
         let link = CommanderLink.project(Self.linkedProject.id)
         let received = Task {
             await withCheckedContinuation { result in
-                model.agentsSession.follow(link) { result.resume(returning: $0) }
+                model.agents.agentsSession.follow(link) { result.resume(returning: $0) }
             }
         }
 
         await read.waitForStart()
         model.hosts.serviceChanged()
-        model.connection = .online
+        model.service.state = .online
         await read.finish(with: [Project(id: Self.linkedProject.id, path: "/old", name: "Old")])
         await read.waitForStart()
-        #expect(model.projects.isEmpty)
+        #expect(model.agents.projects.isEmpty)
         await read.finish(with: [Self.linkedProject])
 
         #expect(await received.value == AgentsWindowSession.LinkResult.found(link))
-        #expect(model.projects == [Self.linkedProject])
+        #expect(model.agents.projects == [Self.linkedProject])
     }
 
     @Test(arguments: [false, true])
     func lateProjectLookupCannotReportAfterCloseOrSupersession(supersede: Bool) async throws {
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         let read = DeferredCatalogRead()
-        model.connection = .online
-        model.runs = try runs()
-        model.readProjects = { await read.load() }
-        let session = model.agentsSession
+        model.service.state = .online
+        model.agents.runs = try runs()
+        model.agents.readProjects = { await read.load() }
+        let session = model.agents.agentsSession
         let project = CommanderLink.project(Self.linkedProject.id)
 
         await confirmation(expectedCount: 0) { staleResult in
@@ -270,11 +270,11 @@ struct AgentsWindowSessionTests {
             // Queue a separate reader while the old read is blocked. It must get its own
             // result after the cancelled read returns, with no old link result delivered.
             let freshRead = DeferredCatalogRead()
-            model.readProjects = { await freshRead.load() }
-            await model.refreshProjects()
+            model.agents.readProjects = { await freshRead.load() }
+            await model.agents.refreshProjects()
             await read.finish(with: [Self.linkedProject])
             await freshRead.waitForStart()
-            #expect(model.projects.isEmpty)
+            #expect(model.agents.projects.isEmpty)
             await freshRead.finish(with: [])
         }
     }

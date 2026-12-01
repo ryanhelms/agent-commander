@@ -666,19 +666,21 @@ struct ElicitationInspection: Equatable {
 final class ElicitationModel {
     struct Service: Sendable {
         var list: @Sendable (_ workerID: String) async throws -> [Elicitation]
-        var reply: @Sendable (_ workerID: String, _ elicitationID: String, _ body: Data) async throws -> Void
+        var reply: @MainActor @Sendable (_ workerID: String, _ elicitationID: String, _ body: Data) async throws -> Void
     }
 
     private(set) var inspection: ElicitationInspection?
     /// The read in flight. Read by tests; views read `inspection`.
     @ObservationIgnored private(set) var loadTask: Task<Void, Never>?
+    /// The most recently started reply. Earlier replies may still be in flight.
     @ObservationIgnored private(set) var replyTask: Task<Void, Never>?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private let service: Service
     @ObservationIgnored private let openExternally: @MainActor (URL) -> Void
     @ObservationIgnored private let pollInterval: Duration
     /// Changes whenever the open worker changes, so an answer for an earlier one is dropped.
-    @ObservationIgnored private var epoch = 0
+    @ObservationIgnored private var inspectionEpoch = 0
+    @ObservationIgnored private var serviceEpoch = 0
     /// Called once when the service accepts the owner's reply to a form request, with the worker
     /// and the request's exact ID. Never for a refused, failed or withdrawn reply, or a URL
     /// request. The cockpit reads the transcript's stored record of the reply from here.
@@ -691,6 +693,13 @@ final class ElicitationModel {
         self.openExternally = openExternally
     }
 
+    func serviceChanged() {
+        serviceEpoch += 1
+        inspect(nil, scope: nil)
+        replyTask?.cancel()
+        replyTask = nil
+    }
+
     /// Opens the panel's reading on a worker, or closes it with nil. `scope` is the worker's bound
     /// session as the cockpit model knows it; without one nothing is read.
     func inspect(_ workerID: String?, scope: ElicitationScope?) {
@@ -699,7 +708,7 @@ final class ElicitationModel {
         pollTask?.cancel()
         loadTask = nil
         pollTask = nil
-        epoch += 1
+        inspectionEpoch += 1
         guard let workerID, !workerID.isEmpty else {
             inspection = nil
             return
@@ -768,7 +777,10 @@ final class ElicitationModel {
         current.failures[elicitationID] = nil
         inspection = current
         let isForm = item.mode == .form
+        let host = serviceEpoch
+        let panel = inspectionEpoch
         replyTask = Task { [service] in
+            guard !Task.isCancelled, host == self.serviceEpoch else { return }
             let failure: Error?
             do {
                 try await service.reply(workerID, elicitationID, body)
@@ -776,9 +788,11 @@ final class ElicitationModel {
             } catch {
                 failure = error
             }
+            guard !Task.isCancelled, host == self.serviceEpoch else { return }
             // Said before the panel's own state is read: the reply stands when the panel closed.
             if failure == nil, isForm { self.formReplied?(workerID, elicitationID) }
-            guard var latest = self.inspection, latest.scope == scope else { return }
+            guard !Task.isCancelled, host == self.serviceEpoch, panel == self.inspectionEpoch,
+                  var latest = self.inspection else { return }
             latest.replying[elicitationID] = nil
             let short = Identifier.short(elicitationID)
             if let failure {
@@ -823,7 +837,7 @@ final class ElicitationModel {
     private func load() {
         guard var current = inspection, let scope = current.scope else { return }
         loadTask?.cancel()
-        let token = epoch
+        let token = inspectionEpoch
         if current.phase == .loaded {
             current.isRefreshing = true
         } else {
@@ -831,13 +845,14 @@ final class ElicitationModel {
         }
         inspection = current
         loadTask = Task { [service] in
+            guard !Task.isCancelled, token == self.inspectionEpoch else { return }
             let result: Result<[Elicitation], Error>
             do {
                 result = .success(try await service.list(scope.workerID))
             } catch {
                 result = .failure(error)
             }
-            guard !Task.isCancelled, token == self.epoch, var latest = self.inspection,
+            guard !Task.isCancelled, token == self.inspectionEpoch, var latest = self.inspection,
                   latest.scope == scope else { return }
             self.loadTask = nil
             latest.isRefreshing = false
@@ -870,12 +885,12 @@ final class ElicitationModel {
     /// Reads again every interval while the panel stays open on this worker. A read still in
     /// flight is not interrupted.
     private func poll() {
-        let token = epoch
+        let token = inspectionEpoch
         let interval = pollInterval
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
-                guard let self, !Task.isCancelled, token == self.epoch else { return }
+                guard let self, !Task.isCancelled, token == self.inspectionEpoch else { return }
                 if self.loadTask == nil { self.load() }
             }
         }
@@ -907,7 +922,7 @@ struct ElicitationIntents {
     var open: @MainActor (_ workerID: String, _ elicitationID: String) -> Void
 }
 
-extension CockpitModel {
+extension NeedsYouStore {
     var elicitationIntents: ElicitationIntents {
         ElicitationIntents(
             inspect: { [self] workerID in
@@ -1541,7 +1556,8 @@ extension ServiceClient {
     /// Sends the owner's decision on one request. `body` is the whole JSON request from
     /// `ElicitationReply.body`. A refusal carries its status, so a 404 or 409 reads as withdrawn.
     /// Off the request queue and off the main actor; it is not cancelled with the panel.
-    nonisolated func replyToElicitation(_ workerID: String, id: String, body: Data) async throws {
+    @MainActor func replyToElicitation(_ workerID: String, id: String, body: Data) async throws {
+        try Task.checkCancellation()
         let socket = socket
         let path = Self.elicitationReplyPath(workerID, id: id)
         _ = try await Task.detached(priority: .userInitiated) {
