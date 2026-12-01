@@ -38,6 +38,10 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
     SELECT action NOT IN ('agent.status','agent.result','thread.read','thread.comment')
 $$;
 
+CREATE TABLE IF NOT EXISTS mp_friend_chat (
+    resource text PRIMARY KEY REFERENCES mp_resources ON DELETE CASCADE
+);
+
 -- Pick a complete policy for an action. Never combine one source's higher
 -- budget with another source's later expiration or automatic approval.
 CREATE OR REPLACE VIEW mp_selected_grant_actions AS
@@ -58,8 +62,16 @@ FROM (
                JOIN mp_group_members recipient ON recipient.group_id=t.group_id AND recipient.user_id=g.grantee
                JOIN mp_group_members owner ON owner.group_id=t.group_id AND owner.user_id=r.owner_id
                WHERE t.group_id=g.source AND t.resource=g.resource))
+    UNION ALL
+    SELECT r.id, CASE WHEN f.a=r.owner_id THEN f.b ELSE f.a END, a.action, '@chat-friends', false,
+        '9999-12-31 00:00:00+00'::timestamptz, 9223372036854775807::bigint, 0::bigint, 'auto', 0, 'owner'
+    FROM mp_friend_chat p JOIN mp_resources r ON r.id=p.resource
+    JOIN mp_friends f ON f.accepted AND r.owner_id IN (f.a,f.b)
+    CROSS JOIN LATERAL unnest(r.actions) AS a(action)
+    WHERE NOT r.coordinator_inbox_ended AND a.action IN ('chat.message','chat.file')
 ) candidates
-ORDER BY resource,grantee,action,(expires_at>statement_timestamp() AND (used<max_uses OR NOT mp_action_spends_use(action))) DESC NULLS LAST, source;
+ORDER BY resource,grantee,action,(expires_at>statement_timestamp() AND (used<max_uses OR NOT mp_action_spends_use(action))) DESC NULLS LAST,
+    (source='@chat-friends') DESC, source;
 CREATE OR REPLACE VIEW mp_effective_actions AS
 SELECT resource,grantee,action,expires_at,max_uses,used FROM mp_selected_grant_actions;
 CREATE OR REPLACE VIEW mp_available_actions AS
