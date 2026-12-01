@@ -28,7 +28,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 - Coordinator discovery identifies ended inboxes separately. An authorized message to an ended run gets a specific receipt, and reopening that run restores discovery under its existing grant.
 - Switching a relay to Invite membership no longer locks out the people who joined while it was Open. Invite now decides only who may join; Allowlist and suspension still remove access.
 - Coordinators can now see who is online, read request threads and work the shared task board. Commander registered these network tools but denied them to every managed coordinator.
-- Harnesses on macOS watches for CLI installs and credential changes, so its sign-in and availability status updates as you work. Turning off a harness also blocks new local launches from the CLI, the cockpit, and managed coordinators. The saved default model applies to new local Claude and Codex launches, and the Codex inspector shows the signed-in ChatGPT account and plan when available. Sign-in reminders stay visible through a temporary unknown status.
+- Harnesses on macOS watches for CLI installs and credential changes, so its sign-in and availability status updates as you work. Turning off a harness also blocks new local launches from the CLI, the cockpit, and managed coordinators. The saved default model applies to new local Claude and Codex launches, and the Codex inspector shows the signed-in ChatGPT account and plan when available. Sign-in reminders stay visible through a temporary unknown status. The owner API also refuses a fresh Claude launch when its CLI confirms a lapsed sign-in.
 
 ### Removed
 

@@ -140,7 +140,7 @@ func localAdapter(name, override string) (string, error) {
 }
 
 func (l *Local) CheckClient(client string) error {
-	_, err := l.CheckFreshClient(client, false)
+	_, err := l.checkLocalClient(client, false)
 	return err
 }
 
@@ -150,6 +150,10 @@ func (l *Local) CheckFreshClient(client string, chatReplyOnly bool) (string, err
 	if chatReplyOnly {
 		return l.checkChatReplyClient(client)
 	}
+	return l.checkLocalClient(client, true)
+}
+
+func (l *Local) checkLocalClient(client string, fresh bool) (string, error) {
 	if _, selected, err := selectedBuiltin(client); selected {
 		return "", err
 	}
@@ -169,6 +173,9 @@ func (l *Local) CheckFreshClient(client string, chatReplyOnly bool) (string, err
 		return h.id, nil
 	}
 	if h := servingHarness(client); h != nil {
+		if fresh && h.checkFresh != nil {
+			return h.id, h.checkFresh(client)
+		}
 		return h.id, h.check(client)
 	}
 	_, _, err = localRunner(client)
