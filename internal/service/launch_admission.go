@@ -9,9 +9,9 @@ import (
 type launchCheckKey struct{}
 
 type launchPrerequisites struct {
-	client, path, host, kind string
-	agent                    bool
-	projectOnly              bool
+	client, path, host, kind   string
+	agent                      bool
+	projectOnly, chatReplyOnly bool
 }
 
 type launchPreparation struct {
@@ -64,8 +64,17 @@ func (s *service) checkLaunch(ctx context.Context, prepared *launchPreparation) 
 				}
 			}
 		}
+		var checkClient func(string) error
 		if launcher, ok := s.launcher.(interface{ CheckClient(string) error }); ok {
-			if err := launcher.CheckClient(input.client); err != nil {
+			checkClient = launcher.CheckClient
+		}
+		if input.chatReplyOnly {
+			if launcher, ok := s.launcher.(interface{ CheckChatReplyClient(string) error }); ok {
+				checkClient = launcher.CheckChatReplyClient
+			}
+		}
+		if checkClient != nil {
+			if err := checkClient(input.client); err != nil {
 				return conflict(err.Error())
 			}
 		}

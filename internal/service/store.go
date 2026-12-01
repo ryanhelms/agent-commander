@@ -28,6 +28,7 @@ type LaunchSpec struct {
 	CodingSource                                               *worktrees.Checkout
 	Reattach                                                   *ReattachSpec `json:",omitempty"`
 	WorkspaceCoordinator                                       bool          `json:",omitempty"`
+	ChatReplyOnly                                              bool          `json:",omitempty"`
 }
 
 type Launcher interface {

@@ -36,6 +36,7 @@ type Resource struct {
 	Workspace        string                `json:"workspace,omitempty"`
 	WorkspaceAnchors string                `json:"workspaceAnchors,omitempty"`
 	AutoStart        bool                  `json:"autoStart,omitempty"`
+	Chat             bool                  `json:"chat,omitempty"`
 	Coordinator      bool                  `json:"coordinator,omitempty"`
 	Capabilities     *sharing.Capabilities `json:"capabilities,omitempty"`
 }
@@ -202,6 +203,12 @@ func registeredKind(r Resource) string {
 	case "host":
 		return "host"
 	case "agent":
+		if r.Chat {
+			if r.Target == r.ID && !r.Coordinator && r.Workspace == "" {
+				return "chat"
+			}
+			return ""
+		}
 		if !r.Coordinator {
 			return "agent"
 		}

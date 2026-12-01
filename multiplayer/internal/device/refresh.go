@@ -186,6 +186,46 @@ func (a *Agent) pause(ctx context.Context, loop string, d time.Duration) bool {
 	}
 }
 
+func isUnauthorized(err error) bool {
+	var status statusError
+	var auth identity.HTTPError
+	return errors.As(err, &status) && status.code == http.StatusUnauthorized ||
+		errors.As(err, &auth) && auth.Status == http.StatusUnauthorized
+}
+
+// A concurrent refresh may already have replaced the rejected access token.
+// Reuse it only for the same signed-in user and enrolled device.
+func (a *Agent) renewRejectedSession(ctx context.Context, rejected identity.Session) (identity.Session, error) {
+	a.authMu.Lock()
+	defer a.authMu.Unlock()
+	a.mu.Lock()
+	current := a.creds.Session
+	a.mu.Unlock()
+	if current.User == "" || current.User != rejected.User || current.Device != rejected.Device {
+		return rejected, errors.New("local identity changed")
+	}
+	if err := ctx.Err(); err != nil {
+		return rejected, err
+	}
+	if current.AccessToken != rejected.AccessToken {
+		return current, nil
+	}
+	return a.renew(ctx, current)
+}
+
+// A relay read can be retried once with credentials for the same user and device.
+func (a *Agent) readWithRenewal(ctx context.Context, s identity.Session, read func(identity.Session) error) (identity.Session, error) {
+	err := read(s)
+	if !isUnauthorized(err) {
+		return s, err
+	}
+	current, err := a.renewRejectedSession(ctx, s)
+	if err != nil {
+		return s, err
+	}
+	return current, read(current)
+}
+
 // renew refreshes s under authMu. It returns the new session, or an error
 // that is gated, transient or terminal.
 func (a *Agent) renew(ctx context.Context, s identity.Session) (identity.Session, error) {

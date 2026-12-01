@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -59,7 +60,7 @@ func TestWorkspaceHandoffAutoStartAndReplay(t *testing.T) {
 	f := newFixture(t)
 	anchor := f.run()
 	route := "/v1/network/workspace-handoffs/child-one"
-	in := workspaceHandoffInput{Workspace: "workspace", Anchor: anchor.RunID, Title: "Review", Text: "Review the patch.", ExpiresAt: time.Now().Add(time.Hour)}
+	in := workspaceHandoffInput{Workspace: "workspace", Anchor: anchor.RunID, Title: "Review", Text: "Review the patch.", CaptureReply: true, ExpiresAt: time.Now().Add(time.Hour)}
 	f.call("GET", route, anchor.Token, nil, 403, "")
 	f.call("POST", route, anchor.Token, in, 403, "")
 	f.call("POST", route, "", in, 409, "")
@@ -100,12 +101,13 @@ func TestWorkspaceHandoffAutoStartAndReplay(t *testing.T) {
 	if accepted.State != "accepted" || accepted.AcceptedAt == "" || accepted.VerifiedAt != "" {
 		t.Fatalf("worker claim was not recorded separately: %+v", accepted)
 	}
+	f.call("POST", work+"/result", worker.Token, map[string]string{"result": "pong"}, 200, "")
 	f.call("POST", work+"/control/finish", worker.Token, map[string]string{"state": "completed"}, 200, "")
 	f.call("POST", work+"/control/finish", worker.Token, map[string]string{"state": "completed"}, 200, "")
 	done := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, ""))
 	if done.State != "unverified" || done.Failure != "missing_evidence" ||
-		done.AcceptedAt != accepted.AcceptedAt || done.VerifiedAt != "" {
-		t.Fatalf("generic provider completion became verified: %+v", done)
+		done.AcceptedAt != accepted.AcceptedAt || done.VerifiedAt != "" || done.Reply != "pong" {
+		t.Fatalf("expected an exact completed-turn reply without checkout verification: %+v", done)
 	}
 }
 
@@ -308,4 +310,67 @@ func TestWorkspaceHandoffRejectsExpiredClaimAndReleasesInbox(t *testing.T) {
 	}
 	in.ExpiresAt = time.Now().Add(time.Hour)
 	f.call("POST", "/v1/network/workspace-handoffs/following", "", in, 202, "")
+}
+
+type directReplyLauncher struct{ recorder }
+
+func (directReplyLauncher) CheckClient(string) error {
+	return errors.New("the fixture has no ACP adapter")
+}
+
+func (directReplyLauncher) CheckChatReplyClient(string) error { return nil }
+
+func TestWorkspaceHandoffChatReplyStartsSeparateTextOnlyTurn(t *testing.T) {
+	f := newFixture(t)
+	f.call("POST", "/v1/runs", "", map[string]string{"path": f.dir, "client": "claude", "task": "Anchor"}, 201, "")
+	anchor := f.launched()
+	var err error
+	f.api, err = New(f.dir, directReplyLauncher{f.p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := "/v1/network/workspace-handoffs/chat-question"
+	input := workspaceHandoffInput{Workspace: "chat-test", Anchor: anchor.RunID, Title: "AC Chat reply",
+		Text: "Previous AC Chat message from this mailbox (context only):\n" + strings.Repeat("<", ManagedChatReplyMaxBytes) +
+			"\n\nFollow-up question:\n" + strings.Repeat("<", (64<<10)-len("Why does ice float?")) + "Why does ice float?", ChatReply: true, AutoStart: true, ExpiresAt: time.Now().Add(time.Minute)}
+	f.call("POST", route, anchor.Token, input, 403, "")
+	started := workspaceHandoffOutput(t, f.call("POST", route, "", input, 202, ""))
+	worker := f.launched()
+	if !worker.ChatReplyOnly || worker.WorkspaceCoordinator || worker.RunID == anchor.RunID || worker.ID != started.Worker || worker.Task != input.Text {
+		t.Fatalf("chat started on a regular coordinator: %+v", started)
+	}
+	path := "/v1/workers/" + worker.ID
+	f.call("POST", path+"/state", worker.Token, map[string]string{"state": "working"}, 200, "")
+	f.call("POST", path+"/result", worker.Token, map[string]string{"result": "Ice is less dense than liquid water."}, 200, "")
+	if active := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, "")); active.Reply != "" {
+		t.Fatal("reply was published before turn completion")
+	}
+	f.call("POST", path+"/state", worker.Token, map[string]string{"state": "completed"}, 200, "")
+	done := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, ""))
+	if done.State != "completed" || done.Reply != "Ice is less dense than liquid water." {
+		t.Fatalf("missing completed text reply: %+v", done)
+	}
+	replay := workspaceHandoffOutput(t, f.call("POST", route, "", input, 200, ""))
+	if replay != done {
+		t.Fatalf("chat reservation replay changed: %+v", replay)
+	}
+}
+
+func TestReplyOnlyHandoffDoesNotRunProjectHooks(t *testing.T) {
+	s := &service{}
+	req := httptest.NewRequest(http.MethodPost, "/v1/network/workspace-handoffs/chat-test", nil)
+	if _, ok := s.handoffHookSubject(req, []byte(`{"chatReply":true,"text":"Untrusted peer text"}`)); ok {
+		t.Fatal("reply-only text was sent to project hooks")
+	}
+}
+
+func TestWorkspaceHandoffKeepsMultibyteManagedReply(t *testing.T) {
+	text := strings.Repeat("🌐", 1300)
+	worker := &Worker{ID: "reply-worker", Result: text}
+	handoff := &workspaceHandoff{workspaceHandoffStatus: workspaceHandoffStatus{State: "accepted", Worker: worker.ID}, ChatReply: true}
+	svc := &service{state: database{WorkspaceHandoffs: map[string]*workspaceHandoff{"reply": handoff}}}
+	svc.finishWorkspaceHandoff(t.Context(), "reply", worker, "completed", "end_turn")
+	if handoff.State != "completed" || handoff.Reply != text {
+		t.Fatalf("handoff state %q, %d reply bytes, failure %q", handoff.State, len(handoff.Reply), handoff.Failure)
+	}
 }

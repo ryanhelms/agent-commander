@@ -101,7 +101,7 @@ struct PreferenceLayoutSection: View {
                 .themeType(theme.type.sub).foregroundStyle(.theme(\.color.attention))
                 .accessibilityIdentifier("layout-missing-note")
         }
-        Label("Every layout lists the same places. ⌥⌘1 to ⌥⌘7 open the same modes in each.", systemImage: "keyboard")
+        Label("Every layout lists the same places. ⌥⌘1 to ⌥⌘8 open the same modes in each.", systemImage: "keyboard")
             .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
     }
 

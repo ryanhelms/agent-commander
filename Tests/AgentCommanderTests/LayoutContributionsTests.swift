@@ -212,8 +212,8 @@ import Testing
         let numbered = (navigation.sections(pinningInbox: false, folding: false).flatMap(\.items) + navigation.footerItems)
             .filter { $0.shortcut != nil }
         #expect(numbered.map(\.place.id) == [LiveShell.needsYou, LiveShell.servers, LiveShell.people, "team:srv-studio/ws-1",
-                                             HarnessPlace.installed, PluginPlace.installed, LiveShell.settings])
-        #expect(numbered.map(\.shortcut) == [1, 2, 3, 4, 5, 6, 7])
+                                             HarnessPlace.installed, PluginPlace.installed, ChatPlace.inbox, LiveShell.settings])
+        #expect(numbered.map(\.shortcut) == [1, 2, 3, 4, 5, 6, 7, 8])
         // The same place the mode's key opens.
         for item in navigation.modeItems {
             var next = navigation

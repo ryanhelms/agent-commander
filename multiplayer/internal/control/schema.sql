@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS mp_grants (
     used bigint NOT NULL DEFAULT 0, PRIMARY KEY (resource,grantee)
 );
 ALTER TABLE mp_grants ADD COLUMN IF NOT EXISTS per_action boolean NOT NULL DEFAULT false;
+ALTER TABLE mp_grants ADD COLUMN IF NOT EXISTS chat_pairing text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS mp_grant_limits (
     resource text NOT NULL, grantee text NOT NULL, action text NOT NULL,
     expires_at timestamptz, max_uses bigint CHECK (max_uses > 0),

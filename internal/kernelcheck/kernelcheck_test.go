@@ -85,7 +85,7 @@ const (
 // 5.14 and the MQTT panel of item 3.14.
 var features = map[string]bool{
 	"agents": true, "needs-you": true, "hosts": true, "network": true, "people": true,
-	"teams": true, "harnesses": true, "plugins": true, "appearance": true, "settings": true,
+	"teams": true, "harnesses": true, "plugins": true, "appearance": true, "settings": true, "inbox": true,
 	"linear": true, "companions": true, "core-tools": true, "mqtt": true,
 }
 
@@ -108,6 +108,7 @@ var sections = []struct{ key, title string }{
 	{"5.15", "agentctl subcommands as contributions"},
 	{"5.16", "One generated service client and one stream client"},
 	{"harnesses", "Harnesses: no phase 5 item owns these yet"},
+	{"inbox", "AC Chat Inbox"},
 	{"3.14", "MQTT panel: item 3.14 removes it and waits for the user's word"},
 }
 
@@ -126,6 +127,7 @@ var featureItems = map[string][2]string{
 	"companions": {"5.14", "5.14"},
 	"core-tools": {"5.14", "5.14"},
 	"harnesses":  {"harnesses", "harnesses"},
+	"inbox":      {"inbox", "inbox"},
 	"mqtt":       {"3.14", "3.14"},
 }
 

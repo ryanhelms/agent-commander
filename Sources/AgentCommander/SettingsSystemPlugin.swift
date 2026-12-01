@@ -38,5 +38,5 @@ struct SettingsSystemPlugin: CommanderSystemPlugin {
 
     // MARK: Commands
 
-    var commands: [CockpitShortcut] { [.mode(6, name)] }
+    var commands: [CockpitShortcut] { [.mode(7, name)] }
 }

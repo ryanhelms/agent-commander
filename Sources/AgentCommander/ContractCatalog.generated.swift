@@ -154,6 +154,11 @@ enum MultiplayerVerb: String, Sendable, CaseIterable {
     case workspacePluginsSet = "workspace-plugins-set"
     case workspaceEdit = "workspace-edit"
     case workspaceLeave = "workspace-leave"
+    /// List configured AC Chat profiles and retained peers through the owner socket.
+    case chatMailboxes = "chat-mailboxes"
+    /// Read one page of sent or received AC Chat records in an explicit local relay, account, and peer
+    /// scope.
+    case chatMailboxPage = "chat-mailbox-page"
     /// Remote (increment 6): the web view this Mac serves on the tailnet. The `remote-` verbs name no
     /// server.
     case remoteEnable = "remote-enable"

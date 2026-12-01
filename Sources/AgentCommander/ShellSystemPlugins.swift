@@ -12,7 +12,7 @@ import Foundation
 // The other plugins hold their navigation, pages and commands in their own files:
 // AgentsSystemPlugin.swift, CommanderHostsSystemPlugin.swift, PeopleSystemPlugin.swift,
 // TeamsSystemPlugin.swift, HarnessSystemPlugin.swift, PluginsSystemPlugin.swift,
-// SettingsSystemPlugin.swift and AppearanceSystemPlugin.swift.
+// InboxSystemPlugin.swift, SettingsSystemPlugin.swift and AppearanceSystemPlugin.swift.
 //
 // A mode's `order` fixes its cell on the rail, so its ⌘-number never moves.
 // A plugin still declared here has its pages in ShellPages.swift and its commands, with their
