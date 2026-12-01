@@ -570,11 +570,29 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(event.params.meta.attachment_size, String(original.length));
   const itemId = event.params.meta.message_id;
 
-  const firstPage = JSON.parse((await receiver.call('tools/call', {
-    name: 'ac_chat_read_file', arguments: { messageId: itemId, binary: true },
+  const binaryPage = async (offset, maxBytes) => JSON.parse((await receiver.call('tools/call', {
+    name: 'ac_chat_read_file', arguments: { messageId: itemId, binary: true, offset, maxBytes },
   })).content[0].text);
+  const binaryChunks = [];
+  for (let offset = 0; offset < original.length;) {
+    const page = await binaryPage(offset);
+    const bytes = Buffer.from(page.data, 'base64');
+    assert.ok(bytes.length > 0 && bytes.length <= 4096);
+    assert.equal(page.offset, offset);
+    assert.equal(page.nextOffset, offset + bytes.length);
+    assert.equal(page.sha256, digest);
+    assert.equal(page.eof, page.nextOffset === original.length);
+    binaryChunks.push(bytes);
+    offset = page.nextOffset;
+  }
+  assert.deepEqual(Buffer.concat(binaryChunks), original);
+  const firstPage = await binaryPage(0, 32768);
   assert.equal(firstPage.nextOffset, 32768);
   assert.ok(Buffer.from(firstPage.data, 'base64').equals(original.subarray(0, 32768)));
+  const emptyPage = await binaryPage(original.length);
+  assert.equal(emptyPage.nextOffset, original.length);
+  assert.equal(emptyPage.data, '');
+  assert.equal(emptyPage.eof, true);
 
   const target = join(dir, 'received.bin');
   const saved = JSON.parse((await receiver.call('tools/call', {
