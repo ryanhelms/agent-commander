@@ -52,6 +52,69 @@ struct AgentsWindowSessionTests {
         #expect(AgentsWindowSession(defaults: defaults).selectedID == "r-last")
     }
 
+    @Test func aColdRunThenWarmProjectKeepsTheRunSelectionForTheNextWindow() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let savedRunID = "r-11111111111111111111111111111111"
+        let linkedRunID = "r-22222222222222222222222222222222"
+        let projectID = "p-33333333333333333333333333333333"
+        let missingProjectID = "p-44444444444444444444444444444444"
+        let runURL = try #require(URL(string: "agentcommander://run/\(linkedRunID)"))
+        let projectURL = try #require(URL(string: "agentcommander://project/\(projectID)"))
+        let malformedURL = try #require(URL(string: "agentcommander://run/\(savedRunID)?task=invalid"))
+        let missingURL = try #require(URL(string: "agentcommander://project/\(missingProjectID)"))
+        defaults.set(savedRunID, forKey: "selectedRun")
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/ac-window-link-\(suite).sock"])
+        let model = CockpitModel(endpoint: endpoint, selectionDefaults: defaults)
+        let ui = CockpitPresentationState()
+        ui.shellPlace = LiveShell.settings
+        let project = Project(id: projectID, path: "/linked", name: "Linked")
+        model.readProjects = { [project] }
+        let router = CommanderWindowRouter(present: {})
+
+        #expect(router.open(links: [runURL]))
+        #expect(router.waitingLink == .run(linkedRunID) && ui.shellPlace == LiveShell.settings)
+        #expect(model.selectedID == savedRunID)
+
+        let attachment = router.attach({ _ in Issue.record("An Agents link should reach the follow handler") },
+                                       follow: { CockpitView.follow($0, in: ui, model: model) })
+        defer {
+            router.detach(attachment)
+            model.agentsSession.cancelLinkFollow()
+        }
+        model.runs = try Run.list(json: Data("""
+        {"runs":[
+          {"id":"\(savedRunID)","project":"Saved","path":"/saved","task":"t","client":"claude","coordinator_id":"w","status":"running"},
+          {"id":"\(linkedRunID)","project":"Linked","path":"/linked","task":"t","client":"claude","coordinator_id":"w","status":"running"}
+        ]}
+        """.utf8))
+        model.connection = .online
+        #expect(await NetworkPagesTests.eventually { ui.shellPlace == LiveShell.wall && model.selected?.id == linkedRunID })
+        #expect(router.waitingLink == nil && defaults.string(forKey: "selectedRun") == linkedRunID)
+
+        #expect(router.open(links: [projectURL]))
+        let projectPlace = LiveShell.project(projectID)
+        #expect(await NetworkPagesTests.eventually { ui.shellPlace == projectPlace })
+        #expect(model.projects == [project])
+        #expect(!router.open(links: [malformedURL]))
+        #expect(model.notice == nil && ui.shellPlace == projectPlace)
+
+        model.readProjects = { throw ServiceStatusError(status: 404, message: "No project catalog") }
+        await model.refreshProjects()
+        #expect(router.open(links: [missingURL]))
+        let missing = CommanderLink.project(missingProjectID)
+        #expect(await NetworkPagesTests.eventually {
+            model.notice == "Couldn’t open the link. \(missing.subject) isn’t on this Mac."
+        })
+        #expect(ui.shellPlace == projectPlace && model.selectedID == linkedRunID)
+        #expect(defaults.string(forKey: "selectedRun") == linkedRunID)
+
+        let next = CockpitModel(endpoint: endpoint, selectionDefaults: defaults)
+        next.runs = model.runs
+        #expect(next.selected?.id == linkedRunID)
+    }
+
     @Test func reportsAnExactTargetOrTheExistingServiceName() async throws {
         let model = CockpitModel()
         model.runs = try runs()
