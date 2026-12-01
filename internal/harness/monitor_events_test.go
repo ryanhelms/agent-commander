@@ -625,12 +625,16 @@ func TestMonitorStatusKeychainEventRechecksManagedCodexProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	canonical, err := filepath.EvalSymlinks(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const loginStatus = "codex login status"
 	f.outputs[loginStatus] = "Logged in using ChatGPT"
 	originalRun := f.env.Run
 	f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
 		if filepath.Base(argv[0]) == "codex" && slices.Equal(argv[1:], []string{"login", "status"}) &&
-			!slices.Contains(env, "CODEX_HOME="+profile) {
+			(dir != canonical || !slices.Contains(env, "CODEX_HOME="+canonical)) {
 			t.Errorf("Codex status did not use the managed profile")
 		}
 		return originalRun(ctx, dir, env, argv...)
@@ -844,6 +848,102 @@ printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@ex
 	}
 	if err := receiveMonitorValue(t, older); err != nil {
 		t.Fatal(err)
+	}
+	expectNoMonitorFrame(t, changes)
+}
+
+func TestMonitorDiscardsCodexSignInFromReplacedProfile(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "codex")
+	profile := testCodexProfile(t, f)
+	f.codes["codex login status"] = 1
+	f.outputs["codex login status"] = "Not logged in\n"
+	run := f.env.Run
+	var replaced atomic.Bool
+	f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+		if slices.Equal(argv[1:], []string{"login", "status"}) && replaced.CompareAndSwap(false, true) {
+			if err := os.Rename(profile, profile+"-previous"); err != nil {
+				return nil, 0, err
+			}
+			if err := os.Mkdir(profile, 0700); err != nil {
+				return nil, 0, err
+			}
+			return []byte("Logged in using ChatGPT\n"), 0, nil
+		}
+		return run(ctx, dir, env, argv...)
+	}
+
+	m, _ := eventMonitor(t, f.env, entry(t, "codex"))
+	first, changes := monitorSubscription(t, m)
+	if !replaced.Load() || first[0].Auth.State != Unknown {
+		t.Fatalf("profile replacement during login returned %+v", first[0].Auth)
+	}
+	f.advance(minSpacing)
+	wakeMonitor(m.statusChanged)
+	if auth := receiveMonitorValue(t, changes)[0].Auth; auth.State != SignedOut {
+		t.Fatalf("scheduled check after profile replacement returned %+v", auth)
+	}
+}
+
+func TestMonitorDiscardsCodexAccountFromReplacedProfile(t *testing.T) {
+	f := newFixture(t)
+	profile := testCodexProfile(t, f)
+	script := `#!/bin/sh
+IFS= read -r initialize || exit 1
+printf '%s\n' '{"id":0,"result":{}}'
+IFS= read -r initialized || exit 1
+IFS= read -r account || exit 1
+: > account-started
+while [ ! -f allow-account ]; do /bin/sleep .01; done
+: > account-finished
+printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"old@example.test","planType":"plus"}}}'
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "codex"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.codes["codex login status"] = 1
+	f.outputs["codex login status"] = "Not logged in\n"
+	m, _ := eventMonitor(t, f.env, entry(t, "codex"))
+	_, changes := monitorSubscription(t, m)
+
+	f.mu.Lock()
+	f.codes["codex login status"] = 0
+	f.outputs["codex login status"] = "Logged in using ChatGPT\n"
+	f.mu.Unlock()
+	f.advance(time.Minute)
+	checked := make(chan error, 1)
+	go func() {
+		_, err := m.Check(t.Context(), "codex")
+		checked <- err
+	}()
+	if auth := receiveMonitorValue(t, changes)[0].Auth; auth.State != SignedIn || auth.Account != "" {
+		t.Fatalf("first sign-in = %+v", auth)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(profile, "account-started")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("account query did not start")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	previous := profile + "-previous"
+	if err := os.Rename(profile, previous); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(previous, "allow-account"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := receiveMonitorValue(t, checked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(previous, "account-finished")); err != nil {
+		t.Fatalf("fixture did not complete its account lookup: %v", err)
 	}
 	expectNoMonitorFrame(t, changes)
 }

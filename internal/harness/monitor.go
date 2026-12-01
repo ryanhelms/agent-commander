@@ -248,33 +248,81 @@ func (m *Monitor) checkInitial(e Entry) {
 	}
 }
 
-// checkOne probes e and publishes the result if anything other than the check time changed.
-func (m *Monitor) checkOne(e Entry) Status {
+type codexProfile struct {
+	path string
+	info os.FileInfo
+}
+
+func observeCodexProfile(env Env, e Entry) codexProfile {
+	if e.ID != "codex" || !e.Managed {
+		return codexProfile{}
+	}
+	path, info := env.profileDirectory(e)
+	if info == nil {
+		return codexProfile{}
+	}
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return codexProfile{}
+	}
+	resolved, err := os.Stat(canonical)
+	if err != nil || !os.SameFile(info, resolved) {
+		return codexProfile{}
+	}
+	return codexProfile{path: canonical, info: info}
+}
+
+func (p codexProfile) matches(other codexProfile) bool {
+	if p.info == nil || other.info == nil {
+		return p.info == nil && other.info == nil
+	}
+	return p.path == other.path && os.SameFile(p.info, other.info)
+}
+
+// checkOne publishes a probe together with the identity used for any follow-up.
+func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
 	if m.ctx.Err() != nil {
-		return Status{}
+		return Status{}, codexProfile{}
 	}
 	m.mu.Lock()
 	settings := m.settingsFor(e.ID)
 	m.mu.Unlock()
+	profile := observeCodexProfile(m.env, e)
 	var next Status
 	if e.Contribution != nil {
 		next = checkContributed(m.env, e, settings)
 	} else {
-		next = Check(m.ctx, m.env, e, settings)
+		next = check(m.ctx, m.env, e, settings, profile)
 	}
 	if e.Managed && m.runCheck != nil {
 		if err := m.runCheck(e.ID); err != nil {
 			next.RunBlocker = err.Error()
 		}
 	}
+	if !profile.matches(observeCodexProfile(m.env, e)) || next.Auth == codexProfileChangedAuth() {
+		next.Auth = codexProfileChangedAuth()
+		profile = codexProfile{}
+		m.markCodexProfileChanged()
+	}
 	m.publishEntry(next, &e)
-	return next
+	return next, profile
 }
 
 // Publish sign-in first. A newer status probe cancels this optional query and
 // supersedes its result.
-func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status) {
-	account, plan := queryCodexAccount(ctx, m.env, next.Executable, m.env.profileHome(e))
+func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status, profile codexProfile) {
+	if !profile.matches(observeCodexProfile(m.env, e)) {
+		m.markCodexProfileChanged()
+		return
+	}
+	account, plan := queryCodexAccount(ctx, m.env, next.Executable, profile.path)
+	if ctx.Err() != nil {
+		return
+	}
+	if !profile.matches(observeCodexProfile(m.env, e)) {
+		m.markCodexProfileChanged()
+		return
+	}
 	if account == "" && plan == "" {
 		return
 	}
@@ -285,6 +333,13 @@ func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status) {
 		next.Auth.Account, next.Auth.Plan = account, plan
 		m.publishLocked(next)
 	}
+}
+
+func (m *Monitor) markCodexProfileChanged() {
+	m.mu.Lock()
+	m.pending["codex"] = true
+	m.mu.Unlock()
+	wakeMonitor(m.statusChanged)
 }
 
 func (m *Monitor) publishEntry(next Status, expected *Entry) {
@@ -450,7 +505,7 @@ func (m *Monitor) startProbeLocked(e Entry, recordFingerprint bool) chan struct{
 			m.mu.Unlock()
 		}
 		for {
-			status := m.checkOne(e)
+			status, profile := m.checkOne(e)
 			m.mu.Lock()
 			current, ok := m.entryLocked(id)
 			if ok && m.ctx.Err() == nil && (m.again[id] || !reflect.DeepEqual(current, e)) {
@@ -465,14 +520,14 @@ func (m *Monitor) startProbeLocked(e Entry, recordFingerprint bool) chan struct{
 			// letting the next request start a fresh version and auth probe.
 			var accountCtx context.Context
 			var cancel context.CancelFunc
-			if e.ID == "codex" && e.Managed && status.Auth.State == SignedIn && m.ctx.Err() == nil {
+			if profile.info != nil && status.Auth.State == SignedIn && m.ctx.Err() == nil {
 				accountCtx, cancel = context.WithCancel(m.ctx)
 				m.cancelCodexAccount = cancel
 			}
 			m.mu.Unlock()
 			wakeMonitor(m.statusChanged)
 			if cancel != nil {
-				m.checkCodexAccount(accountCtx, e, status)
+				m.checkCodexAccount(accountCtx, e, status, profile)
 				cancel()
 			}
 			return

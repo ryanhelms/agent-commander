@@ -219,21 +219,26 @@ func (e Env) expand(path string) string {
 // profileHome is the dedicated home Commander uses for this harness, or "".
 // It applies the launcher's rules: a private directory, apart from the default home.
 func (e Env) profileHome(entry Entry) string {
+	dir, _ := e.profileDirectory(entry)
+	return dir
+}
+
+func (e Env) profileDirectory(entry Entry) (string, os.FileInfo) {
 	if entry.Profile == nil {
-		return ""
+		return "", nil
 	}
 	dir := e.Getenv(entry.Profile.Env)
 	if !filepath.IsAbs(dir) {
-		return ""
+		return "", nil
 	}
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return ""
+		return "", nil
 	}
 	if standard, err := os.Stat(filepath.Join(e.Home, "."+entry.ID)); err == nil && os.SameFile(standard, info) {
-		return ""
+		return "", nil
 	}
-	return dir
+	return dir, info
 }
 
 // needsProfile reports a harness Commander can only use through a dedicated home that is not set up.
@@ -251,6 +256,10 @@ func (e Env) claudeConfigDir(entry Entry) string {
 
 // CommandEnv is the environment a probe, login or install runs with.
 func (e Env) CommandEnv(entry Entry) []string {
+	return e.commandEnv(entry, e.profileHome(entry))
+}
+
+func (e Env) commandEnv(entry Entry, profile string) []string {
 	env := []string{"PATH=" + e.pathValue(), "HOME=" + e.Home, "TERM=xterm-256color", "NO_COLOR=1"}
 	for _, key := range []string{"USER", "LOGNAME", "SHELL", "LANG", "TMPDIR", "SSH_AUTH_SOCK"} {
 		if v := e.Getenv(key); v != "" {
@@ -262,8 +271,8 @@ func (e Env) CommandEnv(entry Entry) []string {
 			env = append(env, key+"="+v)
 		}
 	}
-	if home := e.profileHome(entry); home != "" {
-		env = append(env, entry.Profile.HomeEnv+"="+home)
+	if profile != "" {
+		env = append(env, entry.Profile.HomeEnv+"="+profile)
 	}
 	if config := e.claudeConfigDir(entry); config != "" {
 		env = append(env, "CLAUDE_CONFIG_DIR="+config)
@@ -430,6 +439,10 @@ var versionPattern = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?(?:[-+.][0-9A-Za-z.-]
 
 // Check probes one harness. It runs at most its version and status commands.
 func Check(ctx context.Context, env Env, entry Entry, settings Settings) Status {
+	return check(ctx, env, entry, settings, observeCodexProfile(env, entry))
+}
+
+func check(ctx context.Context, env Env, entry Entry, settings Settings, profile codexProfile) Status {
 	s := Status{ID: entry.ID, Name: entry.Name, Vendor: entry.Vendor, Kind: entry.Kind, Group: entry.Group,
 		Website: entry.Website, Managed: entry.Managed, Verified: entry.Verified, Models: entry.Models,
 		Settings: settings, CheckedAt: env.Now().UTC()}
@@ -447,7 +460,7 @@ func Check(ctx context.Context, env Env, entry Entry, settings Settings) Status 
 			s.Version = versionPattern.FindString(firstLine(out))
 		}
 	}
-	s.Auth = authState(ctx, env, entry, s)
+	s.Auth = authState(ctx, env, entry, s, profile)
 	return s
 }
 
@@ -467,17 +480,22 @@ func (e Env) installation(entry Entry) (executable string, installed bool) {
 }
 
 func (e Env) run(ctx context.Context, entry Entry, argv []string) ([]byte, int, error) {
+	profile := e.profileHome(entry)
+	dir := e.Home
+	if profile != "" {
+		dir = profile
+	}
+	return e.runIn(ctx, dir, e.commandEnv(entry, profile), argv)
+}
+
+func (e Env) runIn(ctx context.Context, dir string, env, argv []string) ([]byte, int, error) {
 	timeout := e.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	dir := e.Home
-	if home := e.profileHome(entry); home != "" {
-		dir = home
-	}
-	out, code, err := e.Run(ctx, dir, e.CommandEnv(entry), argv...)
+	out, code, err := e.Run(ctx, dir, env, argv...)
 	if ctx.Err() != nil {
 		return out, -1, errors.New("timed out")
 	}
@@ -537,7 +555,7 @@ func acpState(env Env, entry Entry) ACP {
 	return a
 }
 
-func authState(ctx context.Context, env Env, entry Entry, s Status) Auth {
+func authState(ctx context.Context, env Env, entry Entry, s Status, profile codexProfile) Auth {
 	if entry.Kind == "runner" {
 		if !s.Installed {
 			return Auth{State: NotInstalled, Source: "none"}
@@ -547,11 +565,12 @@ func authState(ctx context.Context, env Env, entry Entry, s Status) Auth {
 	if !s.Installed {
 		return Auth{State: NotInstalled, Source: "none"}
 	}
-	if env.needsProfile(entry) {
+	managedCodex := entry.ID == "codex" && entry.Managed && entry.Profile != nil
+	if managedCodex && profile.info == nil || !managedCodex && env.needsProfile(entry) {
 		return Auth{State: Unknown, Source: "none", Detail: "Commander needs a dedicated, private profile. Set " + entry.Profile.Env + " to it."}
 	}
 	if entry.Status != nil && s.Executable != "" {
-		return probeAuth(ctx, env, entry, s.Executable)
+		return probeAuth(ctx, env, entry, s.Executable, profile)
 	}
 	for _, path := range entry.Credentials {
 		if info, err := os.Stat(env.expand(path)); err == nil && info.Size() > 0 {
@@ -569,9 +588,23 @@ func authState(ctx context.Context, env Env, entry Entry, s Status) Auth {
 	return Auth{State: Unknown, Source: "none", Detail: "This harness does not report its sign-in."}
 }
 
-func probeAuth(ctx context.Context, env Env, entry Entry, executable string) Auth {
+func probeAuth(ctx context.Context, env Env, entry Entry, executable string, profile codexProfile) Auth {
 	p := entry.Status
-	out, code, err := env.run(ctx, entry, append([]string{executable}, p.Args...))
+	argv := append([]string{executable}, p.Args...)
+	var out []byte
+	var code int
+	var err error
+	if profile.info != nil {
+		if !profile.matches(observeCodexProfile(env, entry)) {
+			return codexProfileChangedAuth()
+		}
+		out, code, err = env.runIn(ctx, profile.path, env.commandEnv(entry, profile.path), argv)
+	} else {
+		out, code, err = env.run(ctx, entry, argv)
+	}
+	if !profile.matches(observeCodexProfile(env, entry)) {
+		return codexProfileChangedAuth()
+	}
 	if err != nil {
 		return Auth{State: Unknown, Source: "status_command", Detail: "The status command failed: " + err.Error()}
 	}
@@ -621,6 +654,10 @@ func probeAuth(ctx context.Context, env Env, entry Entry, executable string) Aut
 		}
 	}
 	return a
+}
+
+func codexProfileChangedAuth() Auth {
+	return Auth{State: Unknown, Source: "status_command", Detail: "The managed Codex profile changed during the status check."}
 }
 
 func text(fields map[string]any, key string) string {

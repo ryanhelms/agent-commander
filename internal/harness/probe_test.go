@@ -45,13 +45,23 @@ func TestManagedProbeUsesExplicitNativeExecutable(t *testing.T) {
 			f.vars["AGENT_ACP_HARNESS_DIR"] = pinned
 			writeProbeExecutable(t, filepath.Join(pinned, "node_modules", ".bin", id), 0700)
 			profile := ""
+			canonicalProfile := ""
 			if id == "codex" {
 				profile = testCodexProfile(t, f)
+				var err error
+				canonicalProfile, err = filepath.EvalSymlinks(profile)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			var calls [][]string
 			f.env.Run = func(_ context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
 				calls = append(calls, argv)
-				if profile != "" && (dir != profile || !slices.Contains(env, "CODEX_HOME="+profile)) {
+				expectedProfile := profile
+				if profile != "" && slices.Equal(argv[1:], catalog.Status.Args) {
+					expectedProfile = canonicalProfile
+				}
+				if expectedProfile != "" && (dir != expectedProfile || !slices.Contains(env, "CODEX_HOME="+expectedProfile)) {
 					t.Errorf("probe did not use the dedicated profile: dir=%q", dir)
 				}
 				if slices.Equal(argv[1:], catalog.VersionArgs) {
@@ -72,6 +82,27 @@ func TestManagedProbeUsesExplicitNativeExecutable(t *testing.T) {
 				t.Fatalf("version and login-status arguments = %v", calls)
 			}
 		})
+	}
+}
+
+func TestManagedCodexAuthDoesNotRunWhenProfileDisappears(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "codex")
+	profile := testCodexProfile(t, f)
+	catalog := entry(t, "codex")
+	f.env.Run = func(_ context.Context, _ string, _ []string, argv ...string) ([]byte, int, error) {
+		if !slices.Equal(argv[1:], catalog.VersionArgs) {
+			t.Errorf("unexpected probe after the managed profile disappeared: %v", argv)
+			return nil, 1, nil
+		}
+		if err := os.Remove(profile); err != nil {
+			t.Fatal(err)
+		}
+		return []byte("codex 1.2.3"), 0, nil
+	}
+	status := Check(t.Context(), f.env, catalog, Settings{})
+	if status.Auth.State != Unknown {
+		t.Fatalf("auth state after profile removal: %+v", status.Auth)
 	}
 }
 

@@ -97,6 +97,8 @@ A one-shot deadline handles the next stored token expiry or an event deferred du
 
 For a signed-in managed Codex profile, the service reads the optional ChatGPT email and plan through the local Codex App Server. The status stream publishes sign-in before that bounded metadata read. It fingerprints the configured credential files and the identity and permissions of the profile directory. App Server database and log writes leave the credential fingerprint alone. The next signed-out frame clears the account fields. The request asks Codex to use its current account information and leaves token refresh to Codex.
 
+The native sign-in check uses the same resolved managed directory for its working directory and `CODEX_HOME`. If that directory is unavailable, the service skips the auth command. If the directory changes during the sign-in check, the result is unknown until the monitor rechecks. If it changes during the optional account lookup, the service discards the account result.
+
 ## Catalog
 
 `internal/harness/harnesses.json` is embedded in the service. Each entry names its binaries, install command, login command, status probe, credential locations and ACP adapter. Moving it into the signed adapter catalog refresh is a later increment.

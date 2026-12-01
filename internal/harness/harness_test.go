@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,13 +149,17 @@ func TestCodexUsesCommanderProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	canonical, err := filepath.EvalSymlinks(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var gotEnv []string
 	f.env.Run = func(_ context.Context, _ string, env []string, argv ...string) ([]byte, int, error) {
 		gotEnv = env
 		return nil, 0, nil
 	}
 	s := Check(context.Background(), f.env, entry(t, "codex"), Settings{})
-	if !strings.Contains(strings.Join(gotEnv, "\n"), "CODEX_HOME="+profile) || s.Auth.Detail == "" {
+	if !slices.Contains(gotEnv, "CODEX_HOME="+canonical) || s.Auth.Detail == "" {
 		t.Fatalf("env = %v, auth = %+v", gotEnv, s.Auth)
 	}
 	if paths := f.env.WatchPaths(entry(t, "codex")); paths[0] != filepath.Join(profile, "auth.json") {
