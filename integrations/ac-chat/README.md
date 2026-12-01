@@ -79,6 +79,8 @@ printf '%s' '{"serverId":"server-id","accountId":"account-id","peerId":"peer-id"
   commander-network tray chat-mailbox-page
 ```
 
+The catalogue also returns an opaque `revision`. A reader can send that value as `ifRevision` with its next `chat-mailboxes` call. A matching response sets `unchanged: true` and omits profile details. A changed revision returns the current catalogue. An empty revision means a profile could not be read, so retry without a condition. A helper that does not return a revision supports one-time history reads.
+
 Read `received` and `sent` separately for each peer. Pages are newest first and default to 20 items. Pass the same scope and direction with `before` set to the returned `nextBefore` to read older items. Records include message IDs, reply links, text, and attachment metadata as available. A sent record records a local attempt. Use the signed receipt to confirm peer delivery. Both commands are restricted to the owner-local helper socket.
 
 ## Checks

@@ -18,6 +18,13 @@ type ChatHistoryResult struct {
 	Incomplete bool       `json:"incomplete"`
 }
 
+// ChatHistoryVersionFiles returns the live mailbox and its history completeness
+// marker. Archiving happens before a successful live mailbox commit.
+func ChatHistoryVersionFiles(cfg Config, resource string) [2]string {
+	path := chatPath(cfg, resource)
+	return [2]string{path, filepath.Join(chatHistoryDir(path), "incomplete.json")}
+}
+
 func chatHistoryDir(path string) string {
 	return filepath.Join(filepath.Dir(path), "history")
 }

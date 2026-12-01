@@ -82,10 +82,20 @@ func TestOwnerChatMailboxesReadMultipleProfilesWithoutBinding(t *testing.T) {
 		}
 		return reply.OK
 	}
-	type catalogueReply struct{ Profiles []chatMailboxProfile }
-	var catalogue catalogueReply
+	var catalogue chatMailboxCatalogue
 	if !request("chat-mailboxes", struct{}{}, &catalogue) || len(catalogue.Profiles) != 3 {
 		t.Fatalf("invalid mailbox catalogue: %+v", catalogue)
+	}
+	if !chatMessageID(catalogue.Revision) {
+		t.Fatalf("catalogue revision was not returned: %q", catalogue.Revision)
+	}
+	if err := second.storeChatSent(t.Context(), second.creds.Session, chatSentIntent{peer: sentPeer, content: out}); err != nil {
+		t.Fatal(err)
+	}
+	var unchanged chatMailboxCatalogue
+	if !request("chat-mailboxes", chatMailboxCatalogueQuery{IfRevision: catalogue.Revision}, &unchanged) ||
+		!unchanged.Unchanged || unchanged.Revision != catalogue.Revision || len(unchanged.Profiles) != 0 {
+		t.Fatalf("replaying a stored message changed the catalogue: %+v", unchanged)
 	}
 	profiles := catalogue.Profiles
 	if !profiles[0].Available || !profiles[1].Available || profiles[2].Available ||
@@ -105,16 +115,44 @@ func TestOwnerChatMailboxesReadMultipleProfilesWithoutBinding(t *testing.T) {
 	if !request("chat-mailbox-page", in, &sent) || len(sent.Messages) != 1 || sent.Messages[0].Text != out.Text {
 		t.Fatalf("outgoing body was not available: %+v", sent)
 	}
+	// Another record for the existing sent peer changes the version without
+	// changing the profile or peer list.
+	if err := second.storeChatSent(t.Context(), second.creds.Session, chatSentIntent{
+		peer: sentPeer, content: chatSentContent{MessageID: key("sent-two"), Text: "new sent note"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var afterSend chatMailboxCatalogue
+	if !request("chat-mailboxes", chatMailboxCatalogueQuery{IfRevision: catalogue.Revision}, &afterSend) ||
+		afterSend.Unchanged || afterSend.Revision == catalogue.Revision || len(afterSend.Profiles) != 3 ||
+		len(afterSend.Profiles[1].Peers) != 1 || !afterSend.Profiles[1].Peers[0].HasSent {
+		t.Fatalf("an updated sent index did not change its revision: %+v", afterSend)
+	}
+	receivedID := newID()
+	payload, err := json.Marshal(actions.ChatPayload{MessageID: receivedID, Text: "new received note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := actions.Execute(t.Context(), first.localConfig(prev), actions.Request{
+		ID: receivedID, Peer: "new-peer", Resource: resource, Action: actions.ChatAction, Payload: payload, Deadline: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var afterReceive chatMailboxCatalogue
+	if !request("chat-mailboxes", chatMailboxCatalogueQuery{IfRevision: afterSend.Revision}, &afterReceive) ||
+		afterReceive.Unchanged || afterReceive.Revision == afterSend.Revision || len(afterReceive.Profiles) != 3 || !afterReceive.Profiles[0].Available {
+		t.Fatalf("an incoming note did not change the revision: %+v", afterReceive)
+	}
 	receivedStore := filepath.Join(first.localConfig(prev).StateDir, "chat", key(resource), "messages.json")
 	if err := os.WriteFile(receivedStore, []byte("invalid mailbox"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	var afterCorruption catalogueReply
+	var afterCorruption chatMailboxCatalogue
 	if !request("chat-mailboxes", struct{}{}, &afterCorruption) || len(afterCorruption.Profiles) != 3 {
 		t.Fatalf("invalid mailbox catalogue after a profile read failure: %+v", afterCorruption)
 	}
 	broken := afterCorruption.Profiles[0]
-	if broken.Available || broken.Reason != "history-unavailable" || broken.AccountID != "" ||
+	if afterCorruption.Revision != "" || broken.Available || broken.Reason != "history-unavailable" || broken.AccountID != "" ||
 		!afterCorruption.Profiles[1].Available {
 		t.Fatalf("an unreadable profile hid another account or leaked its own scope: %+v", afterCorruption)
 	}
@@ -124,6 +162,11 @@ func TestOwnerChatMailboxesReadMultipleProfilesWithoutBinding(t *testing.T) {
 	}
 	in.ServerID = "second"
 	second.creds.Session.User = "replacement-account"
+	var afterSignIn chatMailboxCatalogue
+	if !request("chat-mailboxes", chatMailboxCatalogueQuery{IfRevision: afterReceive.Revision}, &afterSignIn) ||
+		afterSignIn.Unchanged || len(afterSignIn.Profiles) != 3 || afterSignIn.Profiles[1].AccountID != "replacement-account" || len(afterSignIn.Profiles[1].Peers) != 0 {
+		t.Fatalf("a previous catalogue survived account replacement: %+v", afterSignIn)
+	}
 	if request("chat-mailbox-page", in, nil) {
 		t.Fatal("a signed-out or replaced account remained readable")
 	}
