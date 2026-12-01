@@ -761,7 +761,8 @@ func (m *Monitor) fingerprint(e Entry) statusFingerprint {
 	if e.KeychainService != "" {
 		b.WriteString("keychain=" + m.keychainItem(e.KeychainService) + ";")
 	}
-	for _, path := range m.env.WatchPaths(e) {
+	paths, profileFiles, profileRoots := m.env.watchPaths(e)
+	for _, path := range paths {
 		b.WriteString(path)
 		if info := stamp(path); info != nil && info.IsDir() {
 			// ReadDir returns entries sorted by name.
@@ -775,6 +776,21 @@ func (m *Monitor) fingerprint(e Entry) statusFingerprint {
 			b.WriteByte(']')
 		}
 		b.WriteString(";")
+	}
+	for _, path := range profileFiles {
+		b.WriteString(path)
+		stamp(path)
+		b.WriteByte(';')
+	}
+	// App Server can change its databases, log files and temp directories
+	// during a status query. Only profile identity and permissions affect auth.
+	for _, path := range profileRoots {
+		b.WriteString(path)
+		if info, err := os.Stat(path); err == nil {
+			files[path] = info
+			fmt.Fprintf(&b, ":%d", info.Mode())
+		}
+		b.WriteByte(';')
 	}
 	return statusFingerprint{properties: b.String(), files: files}
 }

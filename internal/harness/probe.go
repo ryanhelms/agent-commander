@@ -259,16 +259,16 @@ func (e Env) CommandEnv(entry Entry) []string {
 	return env
 }
 
-// WatchPaths are the files and folders whose change can alter this harness's state.
+// WatchPaths are the files and folders the native watcher subscribes to.
 func (e Env) WatchPaths(entry Entry) []string {
-	var paths []string
-	if entry.Profile != nil {
-		if home := e.profileHome(entry); home != "" {
-			for _, p := range entry.Profile.Watch {
-				paths = append(paths, filepath.Join(home, p))
-			}
-		}
-	} else {
+	paths, profileFiles, profileRoots := e.watchPaths(entry)
+	return unique(append(append(profileFiles, paths...), profileRoots...))
+}
+
+// Keep profile roots separate from credentials. Native notifications need both,
+// while fingerprints read only the root's identity and mode.
+func (e Env) watchPaths(entry Entry) (paths, profileFiles, profileRoots []string) {
+	if entry.Profile == nil {
 		for _, p := range entry.Watch {
 			paths = append(paths, e.expand(p))
 		}
@@ -293,13 +293,13 @@ func (e Env) WatchPaths(entry Entry) []string {
 	}
 	if entry.Profile != nil {
 		if profile := e.Getenv(entry.Profile.Env); filepath.IsAbs(profile) {
-			paths = appendAbsoluteWatchPath(paths, profile)
+			profileRoots = appendAbsoluteWatchPath(profileRoots, profile)
 			for _, p := range entry.Profile.Watch {
-				paths = appendAbsoluteWatchPath(paths, filepath.Join(profile, p))
+				profileFiles = appendAbsoluteWatchPath(profileFiles, filepath.Join(profile, p))
 			}
 		}
 	}
-	return unique(paths)
+	return unique(paths), unique(profileFiles), unique(profileRoots)
 }
 
 // Watch the configured spelling for replacement and the underlying path for

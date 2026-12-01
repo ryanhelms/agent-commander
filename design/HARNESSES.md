@@ -77,7 +77,7 @@ Field values:
 - `auth.source`: `status_command`, `credential_file`, `environment` (an API key variable is set) or `none`.
 - `plugin`, `plugin_version` and `accent`: present only on a harness a third-party plugin contributes (see "Harnesses from plugins"). `accent` is the contributed default accent, `#RRGGBB`.
 - `acp.mode`: `acp`, `legacy` (Claude Code in tmux without its adapter), `adapter_missing` (Commander needs the adapter to run this harness and cannot find it) or `unsupported` (no ACP adapter in the catalog). The service looks for an adapter where `internal/provider` does: `AGENT_COMMANDER_CLAUDE_ACP` or `AGENT_COMMANDER_CODEX_ACP`, then `AGENT_ACP_HARNESS_DIR`, then `PATH`.
-- `changed`: present only in a stream frame, on the harnesses that changed since the previous frame: `installed`, `auth`, `version`, `settings`, or `plugin` when a plugin's harness changes its name, models, accent or version. The cockpit raises a Needs you item and a macOS notification when a harness's `auth.state` moves from `signed_in` to `signed_out` or `expired`.
+- `changed`: present only in a stream frame, on the harnesses that changed since the previous frame: `installed`, `auth`, `version`, `settings`, or `plugin` when a plugin's harness changes its name, models, accent or version. The cockpit raises a Needs you item and a macOS notification when a confirmed sign-in is followed by `signed_out` or `expired`. An `unknown` result carries forward the previous sign-in or active alert until the next conclusive result.
 
 A terminal attachment, from login and install:
 
@@ -93,7 +93,7 @@ On macOS, the service subscribes to FSEvents for credentials, configured harness
 
 A one-shot deadline handles the next stored token expiry or an event deferred during the minimum interval between probes. The same status stream also carries changes after a login or install session ends and when the cockpit asks for an activation check. Headless builds retain periodic file comparisons.
 
-For a signed-in managed Codex profile, the service reads the optional ChatGPT email and plan through the local Codex App Server. The status stream publishes sign-in before that bounded metadata read. The next signed-out frame clears those fields. The request asks Codex to use its current account information and leaves token refresh to Codex.
+For a signed-in managed Codex profile, the service reads the optional ChatGPT email and plan through the local Codex App Server. The status stream publishes sign-in before that bounded metadata read. It fingerprints the configured credential files and the identity and permissions of the profile directory. App Server database and log writes leave the credential fingerprint alone. The next signed-out frame clears the account fields. The request asks Codex to use its current account information and leaves token refresh to Codex.
 
 ## Catalog
 

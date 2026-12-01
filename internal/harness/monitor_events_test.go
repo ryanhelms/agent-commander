@@ -223,6 +223,96 @@ func TestMonitorStatusNoticesAtomicReplacementWithIdenticalMetadata(t *testing.T
 	}
 }
 
+func TestMonitorFingerprintIgnoresCodexAppServerProfileWrites(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "codex")
+	root := filepath.Join(f.home, "real-profile")
+	profile := filepath.Join(f.home, "profile-link")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, profile); err != nil {
+		t.Fatal(err)
+	}
+	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	codex := entry(t, "codex")
+	m, _ := eventMonitor(t, f.env, codex)
+
+	first := m.fingerprint(codex)
+	log := filepath.Join(root, "logs_2.sqlite")
+	if err := os.WriteFile(log, []byte("created by account/read"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(root, f.now, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if !first.equal(m.fingerprint(codex)) {
+		t.Fatal("creating an App Server log changed the credential fingerprint")
+	}
+	if err := os.WriteFile(log, []byte("updated by the next account/read"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !first.equal(m.fingerprint(codex)) {
+		t.Fatal("updating an App Server log changed the credential fingerprint")
+	}
+
+	credential := filepath.Join(root, "auth.json")
+	writeFixtureCredential(t, credential)
+	signedIn := m.fingerprint(codex)
+	if first.equal(signedIn) {
+		t.Fatal("creating auth.json did not change the fingerprint")
+	}
+	old, err := os.Stat(credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(t.TempDir(), "replacement")
+	if err := os.WriteFile(replacement, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacement, old.ModTime(), old.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, credential); err != nil {
+		t.Fatal(err)
+	}
+	updated := m.fingerprint(codex)
+	if signedIn.equal(updated) {
+		t.Fatal("replacing auth.json with identical metadata did not change the fingerprint")
+	}
+	if err := os.Chmod(root, 0750); err != nil {
+		t.Fatal(err)
+	}
+	invalid := m.fingerprint(codex)
+	if updated.equal(invalid) || f.env.profileHome(codex) != "" {
+		t.Fatal("losing profile privacy did not invalidate the fingerprint")
+	}
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !updated.equal(m.fingerprint(codex)) {
+		t.Fatal("restoring the root mode did not recover the prior fingerprint")
+	}
+
+	moved := root + "-old"
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	missing := m.fingerprint(codex)
+	if updated.equal(missing) || f.env.profileHome(codex) != "" {
+		t.Fatal("a missing profile target did not invalidate the fingerprint")
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(moved, "auth.json"), credential); err != nil {
+		t.Fatal(err)
+	}
+	if updated.equal(m.fingerprint(codex)) {
+		t.Fatal("replacing the profile root with the same credential did not change the fingerprint")
+	}
+}
+
 func TestMonitorStatusKeychainEventInvalidatesMetadataCache(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "claude")

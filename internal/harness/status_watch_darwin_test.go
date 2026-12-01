@@ -155,3 +155,56 @@ func TestDarwinStatusWatcherFSEvents(t *testing.T) {
 		t.Fatal("Close did not release the stream")
 	}
 }
+
+// A signed-in Codex probe writes its own profile database. Exercise the
+// actual FSEvents watcher so that write cannot schedule a second probe.
+func TestDarwinCodexAccountWritesDoNotRetriggerHarnessProbe(t *testing.T) {
+	f := newFixture(t)
+	f.env.Now = time.Now
+	profile := filepath.Join(f.home, "coordinator")
+	if err := os.Mkdir(profile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	credential := filepath.Join(profile, "auth.json")
+	writeFixtureCredential(t, credential)
+	script := `#!/bin/sh
+IFS= read -r initialize || exit 1
+printf '%s\n' '{"id":0,"result":{"userAgent":"fixture"}}'
+IFS= read -r initialized || exit 1
+IFS= read -r account || exit 1
+printf '%s\n' 'new app server log' >> logs_2.sqlite
+printf '%s\n' '{"id":1,"result":{"account":{"type":"chatgpt","email":"fixture@example.test","planType":"plus"}}}'
+`
+	if err := os.WriteFile(filepath.Join(f.bin, "codex"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "codex")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	first, changes := monitorSubscription(t, m)
+	if auth := first[0].Auth; auth.State != SignedIn || auth.Account != "fixture@example.test" {
+		t.Fatalf("initial Codex auth = %+v", auth)
+	}
+	calls := f.callCount()
+	select {
+	case <-time.After(minSpacing + 500*time.Millisecond):
+	case update := <-changes:
+		t.Fatalf("the account query's database write triggered a refresh: %+v", update[0].Auth)
+	}
+	if got := f.callCount(); got != calls {
+		t.Fatalf("the account query's database write ran %d additional status commands", got-calls)
+	}
+
+	f.mu.Lock()
+	f.codes["codex login status"] = 1
+	f.mu.Unlock()
+	if err := os.Remove(credential); err != nil {
+		t.Fatal(err)
+	}
+	if auth := receiveMonitorValue(t, changes)[0].Auth; auth.State != SignedOut || auth.Account != "" {
+		t.Fatalf("credential removal produced %+v", auth)
+	}
+}
