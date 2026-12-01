@@ -616,6 +616,56 @@ func TestMonitorStatusKeychainEventInvalidatesMetadataCache(t *testing.T) {
 	}
 }
 
+func TestMonitorStatusKeychainEventRechecksManagedCodexProfile(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "codex")
+	f.install(t, "gemini")
+	profile := filepath.Join(f.home, "managed-codex")
+	if err := os.Mkdir(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	const loginStatus = "codex login status"
+	f.outputs[loginStatus] = "Logged in using ChatGPT"
+	originalRun := f.env.Run
+	f.env.Run = func(ctx context.Context, dir string, env []string, argv ...string) ([]byte, int, error) {
+		if filepath.Base(argv[0]) == "codex" && slices.Equal(argv[1:], []string{"login", "status"}) &&
+			!slices.Contains(env, "CODEX_HOME="+profile) {
+			t.Errorf("Codex status did not use the managed profile")
+		}
+		return originalRun(ctx, dir, env, argv...)
+	}
+	m, w := eventMonitor(t, f.env, entry(t, "codex"), entry(t, "gemini"))
+	first, changes := monitorSubscription(t, m)
+	if first[0].Auth.State != SignedIn {
+		t.Fatalf("first status = %+v", first[0])
+	}
+	initialCalls := f.callCount()
+	f.advance(time.Minute)
+	f.mu.Lock()
+	f.outputs[loginStatus], f.codes[loginStatus] = "Not logged in", 1
+	f.mu.Unlock()
+
+	// A credential stored in the Keychain does not change auth.json. App
+	// Server may also write logs while reading account metadata.
+	if err := os.WriteFile(filepath.Join(profile, "logs_2.sqlite"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wakeMonitor(w.changes)
+	expectNoMonitorFrame(t, changes)
+	if f.callCount() != initialCalls {
+		t.Fatal("a filesystem-only wake probed credentials that did not change")
+	}
+
+	w.keychain.Store(true)
+	wakeMonitor(w.changes)
+	updated := receiveMonitorValue(t, changes)
+	if updated[0].Auth.State != SignedOut || updated[0].Changed != "auth" ||
+		updated[1].Changed != "" || f.callCount() != initialCalls+2 {
+		t.Fatalf("Keychain wake did not publish just the managed Codex lapse: %+v", updated)
+	}
+}
+
 func TestMonitorStatusClosedBeforeStartDoesNotRegisterWatcher(t *testing.T) {
 	f := newFixture(t)
 	m, _ := eventMonitor(t, f.env, entry(t, "qwen"))

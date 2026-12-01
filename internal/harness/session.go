@@ -28,18 +28,24 @@ var ErrNoCommand = errors.New("this harness has no command for that")
 // ErrAlreadyInstalled reports a request to install a harness that is already present.
 var ErrAlreadyInstalled = errors.New("this harness is already installed")
 
+// tmux session IDs are unique only within one lifetime of the server.
+type tmuxSession struct {
+	serverPID, serverStarted string
+	id, socket               string
+}
+
 type sessions struct {
 	env     Env
 	label   string
 	tmux    func() (string, error)
 	onEnd   func(id string)
 	mu      sync.Mutex
-	running map[string]Attachment
+	running map[tmuxSession]struct{}
 }
 
 func newSessions(stateDir string, env Env, onEnd func(string)) *sessions {
 	sum := sha256.Sum256([]byte(stateDir))
-	s := &sessions{env: env, label: fmt.Sprintf("ac-harness-%x", sum[:6]), onEnd: onEnd, running: map[string]Attachment{}}
+	s := &sessions{env: env, label: fmt.Sprintf("ac-harness-%x", sum[:6]), onEnd: onEnd, running: map[tmuxSession]struct{}{}}
 	s.tmux = func() (string, error) {
 		if path := env.Getenv("AGENT_COMMANDER_TMUX"); path != "" {
 			if !filepath.IsAbs(path) {
@@ -114,13 +120,16 @@ func (s *sessions) open(ctx context.Context, e Entry, purpose string, argv []str
 	name := purpose + "-" + e.ID
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.alive(ctx, tmux, name) {
-		if existing, ok := s.running[name]; ok {
-			return existing, nil
+	if !s.alive(ctx, tmux, name) {
+		if err := s.start(ctx, tmux, name, e, purpose, argv); err != nil {
+			return Attachment{}, err
 		}
-		// The tmux server outlives a service restart, so adopt the session it still holds.
-		return s.track(ctx, tmux, name, e.ID, purpose)
 	}
+	// The tmux server outlives a service restart, so also track sessions adopted here.
+	return s.track(ctx, tmux, name, e.ID, purpose)
+}
+
+func (s *sessions) start(ctx context.Context, tmux, name string, e Entry, purpose string, argv []string) error {
 	dir := s.env.Home
 	if home := s.env.profileHome(e); home != "" {
 		dir = home
@@ -131,29 +140,39 @@ func (s *sessions) open(ctx context.Context, e Entry, purpose string, argv []str
 	}
 	args = append(args, append([]string{"/bin/sh", "-c", holdOpen, "sh"}, argv...)...)
 	if out, err := exec.CommandContext(ctx, tmux, args...).CombinedOutput(); err != nil {
-		return Attachment{}, fmt.Errorf("could not start the %s session: %s", purpose, strings.TrimSpace(string(out)))
+		return fmt.Errorf("could not start the %s session: %s", purpose, strings.TrimSpace(string(out)))
 	}
 	// The cockpit's sheet already names the command, so tmux's own status bar stays off.
 	_ = exec.CommandContext(ctx, tmux, "-N", "-L", s.label, "set-option", "-t", "="+name+":", "status", "off").Run()
-	return s.track(ctx, tmux, name, e.ID, purpose)
+	return nil
 }
 
 // track records a live session and re-checks its harness when it ends. The caller holds s.mu.
 func (s *sessions) track(ctx context.Context, tmux, name, id, purpose string) (Attachment, error) {
-	// -u preserves Unicode socket paths even when the service runs under a C locale.
-	raw, err := exec.CommandContext(ctx, tmux, "-u", "-N", "-L", s.label, "display-message", "-p", "-t", "="+name+":", "#{session_id} #{socket_path}").Output()
+	session, err := s.readSession(ctx, tmux, "="+name+":")
 	if err != nil {
 		return Attachment{}, fmt.Errorf("could not read the %s session: %w", purpose, err)
 	}
-	// The session ID has no spaces, so split once to preserve spaces in the socket path.
-	session, socket, _ := strings.Cut(strings.TrimSpace(string(raw)), " ")
-	if !filepath.IsAbs(socket) || !tmuxSessionID.MatchString(session) {
-		return Attachment{}, errors.New("tmux returned an unexpected session")
+	if _, tracked := s.running[session]; !tracked {
+		s.running[session] = struct{}{}
+		go s.awaitEnd(tmux, session, id)
 	}
-	a := Attachment{HarnessID: id, Purpose: purpose, SocketPath: socket, SessionID: session}
-	s.running[name] = a
-	go s.awaitEnd(tmux, name, id)
-	return a, nil
+	return Attachment{HarnessID: id, Purpose: purpose, SocketPath: session.socket, SessionID: session.id}, nil
+}
+
+func (s *sessions) readSession(ctx context.Context, tmux, target string) (tmuxSession, error) {
+	// -u preserves Unicode socket paths even when the service runs under a C locale.
+	raw, err := exec.CommandContext(ctx, tmux, "-u", "-N", "-L", s.label, "display-message", "-p", "-t", target,
+		"#{pid} #{start_time} #{session_id} #{socket_path}").Output()
+	if err != nil {
+		return tmuxSession{}, err
+	}
+	// The first three fields have no spaces. A missing session can yield an empty ID.
+	fields := strings.SplitN(strings.TrimSuffix(string(raw), "\n"), " ", 4)
+	if len(fields) != 4 || fields[0] == "" || fields[1] == "" || !tmuxSessionID.MatchString(fields[2]) || !filepath.IsAbs(fields[3]) {
+		return tmuxSession{}, errors.New("tmux returned an unexpected session")
+	}
+	return tmuxSession{serverPID: fields[0], serverStarted: fields[1], id: fields[2], socket: fields[3]}, nil
 }
 
 func (s *sessions) alive(ctx context.Context, tmux, name string) bool {
@@ -161,18 +180,18 @@ func (s *sessions) alive(ctx context.Context, tmux, name string) bool {
 }
 
 // awaitEnd checks once a second, only while the session is open, and re-probes when it ends.
-func (s *sessions) awaitEnd(tmux, name, id string) {
+func (s *sessions) awaitEnd(tmux string, session tmuxSession, id string) {
 	for {
 		time.Sleep(time.Second)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		alive := s.alive(ctx, tmux, name)
+		current, err := s.readSession(ctx, tmux, session.id+":")
 		cancel()
-		if !alive {
+		if err != nil || current != session {
 			break
 		}
 	}
 	s.mu.Lock()
-	delete(s.running, name)
+	delete(s.running, session)
 	s.mu.Unlock()
 	s.onEnd(id)
 }

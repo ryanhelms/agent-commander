@@ -696,8 +696,11 @@ func (m *Monitor) scan(keychainChanged bool) {
 		if current, ok := m.entryLocked(e.ID); ok && reflect.DeepEqual(current, e) {
 			// Claude keys its custom profile's Keychain item to the config
 			// directory. Let the native status command check that item.
-			profileChanged := keychainChanged && e.KeychainService != "" && m.env.claudeConfigDir(e) != ""
-			if profileChanged || !m.prints[e.ID].equal(print) {
+			claudeProfileChanged := keychainChanged && e.KeychainService != "" && m.env.claudeConfigDir(e) != ""
+			// Codex can store the managed profile's auth in the Keychain
+			// without writing auth.json. Let Codex resolve its storage.
+			codexProfileChanged := keychainChanged && e.ID == "codex" && e.Managed && m.env.profileHome(e) != ""
+			if claudeProfileChanged || codexProfileChanged || !m.prints[e.ID].equal(print) {
 				m.pending[e.ID] = true
 			}
 			m.prints[e.ID] = print

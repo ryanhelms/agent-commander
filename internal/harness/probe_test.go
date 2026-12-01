@@ -218,7 +218,7 @@ func TestManagedLoginUsesProbedExecutable(t *testing.T) {
 case " $* " in
   *" has-session "*) exit 1 ;;
   *" new-session "*) printf '%%s\n' "$@" > %q ;;
-  *" display-message "*) printf '%%s\n' '$1 /tmp/ac-probe-fixture.sock' ;;
+  *" display-message "*) printf '%%s\n' '123 1000 $1 /tmp/ac-probe-fixture.sock' ;;
 esac
 `, log)
 			if err := os.WriteFile(fakeTmux, []byte(script), 0700); err != nil {

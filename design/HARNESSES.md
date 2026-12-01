@@ -85,11 +85,11 @@ A terminal attachment, from login and install:
 { "harness_id": "codex", "purpose": "login", "socket_path": "/private/tmp/tmux-501/ac-…-login", "session_id": "$3" }
 ```
 
-The session ends when the command exits. The service re-checks the harness then, so the stream carries the new state.
+After the command exits, its terminal keeps the output visible until Return closes the session. The service rechecks the harness when that specific tmux session ends, even if another session has already taken its name.
 
 ## How status stays current
 
-On macOS, the service subscribes to FSEvents for credentials, configured harness paths, and installation directories. A Keychain change wakes the monitor to re-read the default Claude Code item's modification date. That query reads only attributes. When `CLAUDE_CONFIG_DIR` selects another Claude account, the status and sign-in commands use that configuration and the watcher follows its credential file. A Keychain event asks Claude Code to check the selected account. The monitor compares the current fingerprints and rechecks the harnesses they affect.
+On macOS, the service subscribes to FSEvents for credentials, configured harness paths, and installation directories. A Keychain change wakes the monitor to re-read the default Claude Code item's modification date. That query reads only attributes. When `CLAUDE_CONFIG_DIR` selects another Claude account, the status and sign-in commands use that configuration and the watcher follows its credential file. A Keychain event asks Claude Code to check the selected account. It also asks Codex to check its configured managed profile, which can use Keychain storage. The monitor compares the current fingerprints and rechecks the harnesses they affect.
 
 A one-shot deadline handles the next stored token expiry or an event deferred during the minimum interval between probes. The same status stream also carries changes after a login or install session ends and when the cockpit asks for an activation check. Headless builds retain periodic file comparisons.
 
