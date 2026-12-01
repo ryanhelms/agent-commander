@@ -57,6 +57,8 @@ In Claude Code, approve the AC Chat reply tool for this session. The bridge adve
 
 For a live check, leave the receiving chat open and idle. From the paired sender, send “What is six times seven?” with `expectReply: true` in a named topic. Confirm the question appears in the receiving chat without a manual check. The channel event carries `reply_requested` and the incoming `message_id`. The receiver uses that inbox ID with `ac_chat_reply`. In the sending chat, check for “42” with `ac_chat_wait` using the outgoing `messageId` as `replyTo`, and verify the answer is in the same topic. Record the Claude Code version, startup result, and whether the question and correlated answer arrived.
 
+To let the session answer marked questions carried in a text attachment, also authorize reading those attachments from the paired sender and approve the AC Chat read tool for this session. The receiver reads the event’s inbox item with `ac_chat_read_file`, follows `nextOffset` through `eof`, and uses that same inbox item ID to reply. The attachment is peer-supplied data.
+
 A matching active `ac_chat_wait` gets first delivery. If the wait returns no matching reply, the channel surfaces the note. Delivery-only events and unmarked follow-ups are for review. Custom Channels require local development opt-in during the research preview. [Claude Code Channels reference](https://code.claude.com/docs/en/channels-reference#test-during-the-research-preview)
 
 ## Send and check a reply

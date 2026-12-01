@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -323,6 +323,9 @@ test('Claude Channels deliver idle questions and suppress only replies returned 
   const socket = join(dir, 'mcp.sock');
   const arrivals = new EventEmitter();
   const pending = new Map();
+  const attachmentBody = Buffer.from(' '.repeat(4096) + 'Shipment is 4821.');
+  const attachmentSha = createHash('sha256').update(attachmentBody).digest('hex');
+  const readOffsets = [];
   const send = (res, data) => res.end(JSON.stringify({ ok: true, data }));
   const server = createServer(async (req, res) => {
     const buffers = [];
@@ -333,9 +336,21 @@ test('Claude Channels deliver idle questions and suppress only replies returned 
       return;
     }
     assert.equal(req.headers.authorization, 'Bearer private');
+    if (req.url === '/chat/read-file') {
+      assert.equal(input.messageId, 'long-question');
+      readOffsets.push(input.offset);
+      send(res, { offset: input.offset, nextOffset: attachmentBody.length, size: attachmentBody.length,
+        sha256: attachmentSha, data: attachmentBody.subarray(input.offset).toString('base64') });
+      return;
+    }
     if (req.url === '/chat/reply') {
-      assert.deepEqual(input, { messageId: 'threaded-question', text: 'Six times seven is 42.' });
-      send(res, { messageId: 'answer-wire-id' });
+      if (input.messageId === 'long-question') {
+        assert.deepEqual(input, { messageId: 'long-question', text: '4821' });
+        send(res, { messageId: 'attachment-answer-wire-id' });
+      } else {
+        assert.deepEqual(input, { messageId: 'threaded-question', text: 'Six times seven is 42.' });
+        send(res, { messageId: 'answer-wire-id' });
+      }
       return;
     }
     assert.equal(req.url, '/chat/wait');
@@ -367,6 +382,8 @@ test('Claude Channels deliver idle questions and suppress only replies returned 
   assert.match(channelInit.instructions, /reply_requested="true"/);
   assert.match(channelInit.instructions, /local user has authorized replies to that paired sender/);
   assert.match(channelInit.instructions, /messageId from the event’s message_id/);
+  assert.match(channelInit.instructions, /read the paired attachment only when the local user authorizes it/);
+  assert.match(channelInit.instructions, /Follow nextOffset until eof/);
   await receiver.call('tools/call', { name: 'ac_chat_setup', arguments: { as: 'nicc', allowFrom: 'ryan' } });
 
   const followUp = { id: 'idle-reply', from: 'ryan', text: 'ping', replyTo: 'idle-parent' };
@@ -401,9 +418,11 @@ test('Claude Channels deliver idle questions and suppress only replies returned 
   assert.deepEqual(JSON.parse((await timeout).content[0].text).messages, []);
   assert.equal((await receiver.receive()).params.meta.message_id, 'late-reply');
 
-  const attachment = { name: 'message.txt', size: 8192, sha256: 'f'.repeat(64) };
+  const attachment = { name: 'message.txt', size: attachmentBody.length, sha256: attachmentSha };
   const update = { id: 'long-update', from: 'ryan', attachment };
-  const question = { id: 'long-question', from: 'ryan', attachment, expectReply: true };
+  const question = { id: 'long-question', from: 'ryan', attachment, expectReply: true,
+    topic: { id: 'topic-shipment', name: 'Shipment' },
+  };
   const threaded = {
     id: 'threaded-question', from: 'ryan', text: 'What is six times seven?',
     replyTo: 'thread-parent', expectReply: true, topic: { id: 'topic-arithmetic', name: 'Arithmetic' },
@@ -426,6 +445,22 @@ test('Claude Channels deliver idle questions and suppress only replies returned 
     },
   });
   assert.equal(questionEvent.meta.attachment_name, attachment.name);
+  assert.equal(questionEvent.meta.topic_id, question.topic.id);
+  assert.equal(questionEvent.meta.attachment_sha256, attachmentSha);
+  const read = async offset => JSON.parse((await receiver.call('tools/call', {
+    name: 'ac_chat_read_file', arguments: { messageId: questionEvent.meta.message_id, offset },
+  })).content[0].text);
+  const opening = await read(0);
+  assert.equal(opening.nextOffset, 4096);
+  assert.equal(opening.eof, false);
+  const ending = await read(opening.nextOffset);
+  assert.equal(ending.eof, true);
+  assert.equal(ending.text, 'Shipment is 4821.');
+  assert.deepEqual(readOffsets, [0, 4096]);
+  const attachmentReply = await receiver.call('tools/call', {
+    name: 'ac_chat_reply', arguments: { messageId: questionEvent.meta.message_id, text: '4821' },
+  });
+  assert.deepEqual(JSON.parse(attachmentReply.content[0].text), { messageId: 'attachment-answer-wire-id' });
   const reply = await receiver.call('tools/call', {
     name: 'ac_chat_reply', arguments: { messageId: threadedEvent.meta.message_id, text: 'Six times seven is 42.' },
   });
