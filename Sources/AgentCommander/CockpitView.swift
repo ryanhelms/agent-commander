@@ -20,7 +20,8 @@ import SwiftUI
 //                    ShellTemplate
 //                      navigation  ShellLayoutNavigation: the template of the layout in force
 //                                  (+ RunChooser popover), from LiveShell.navigation
-//                      toolbar     ShellToolbarTitle, service state, ShellToolbarReadouts
+//                      toolbar     ShellToolbarTitle, service state, the plugins' readouts
+//                                  (WindowSurfaces.readouts, ShellWindowSurfaces.swift)
 //                      canvas      banners over the wall above, LiveNeedsYouPage, PreferencesPage
 //                                  or ShellPlaceholderPage, by the selected place
 //   CockpitView    the live page: binds CockpitModel to CockpitScreen and owns the subscription.
@@ -432,20 +433,22 @@ struct WorkspaceToolbar: ToolbarContent {
     /// Workspace search is offered only where a search action exists.
     var search: (@MainActor () -> Void)? = nil
     var accessory: AnyView? = nil
-    /// Staged adapter updates. The notice appears beside the service state only while the set is
-    /// not empty.
-    var adapterUpdates: AdapterUpdateFeed? = nil
+    /// What plugins place in the title bar beside the service state (ShellWindowSurfaces.swift).
+    /// Each is absent while it has nothing to show.
+    var pluginItems: [WindowToolbarItem] = []
     /// The redesigned shell's wordmark and breadcrumb, in place of the ones drawn here.
     var title: AnyView? = nil
-    /// The redesigned shell's readouts, after the service state. Each is its own toolbar item, so
-    /// each is its own element for assistive apps: the servers button, then the presence menu.
-    var readouts: AnyView? = nil
+    /// The plugins' readouts after the service state (`WindowSurfaces.titleBarReadouts`), one per
+    /// position; nil leaves a position empty. Each is its own toolbar item, so each is its own
+    /// element for assistive apps.
+    var readouts: [AnyView?] = []
     /// What plugins add to the toolbar (`toolbar.readouts`), between the service state and the
     /// window's own readouts. Nil when no plugin adds one, so the toolbar holds no empty item.
     var pluginReadouts: AnyView? = nil
-    /// The host menu: this Mac's relay, between the servers and presence.
-    var host: AnyView? = nil
-    var presence: AnyView? = nil
+
+    private func readout(_ position: Int) -> AnyView? {
+        position < readouts.count ? readouts[position] : nil
+    }
 
     /// The shell's items sit flat on the toolbar: no shared glass capsule behind them. The console
     /// display menu and the adapter notice are the console's own controls and keep their look.
@@ -504,9 +507,7 @@ struct WorkspaceToolbar: ToolbarContent {
             }
             .sharedBackgroundVisibility(capsule)
         }
-        if let adapterUpdates {
-            AdapterUpdateToolbarItem(feed: adapterUpdates)
-        }
+        WindowToolbarItems(items: pluginItems)
     }
 
     /// The service state and the redesigned shell's readouts, in their trailing order.
@@ -519,16 +520,17 @@ struct WorkspaceToolbar: ToolbarContent {
             ToolbarItem(placement: .primaryAction) { pluginReadouts }
                 .sharedBackgroundVisibility(capsule)
         }
-        if let readouts {
-            ToolbarItem(placement: .primaryAction) { readouts }
+        // One item per position: `WindowReadouts.titleBarLimit` of them.
+        if let first = readout(0) {
+            ToolbarItem(placement: .primaryAction) { first }
                 .sharedBackgroundVisibility(capsule)
         }
-        if let host {
-            ToolbarItem(placement: .primaryAction) { host }
+        if let second = readout(1) {
+            ToolbarItem(placement: .primaryAction) { second }
                 .sharedBackgroundVisibility(capsule)
         }
-        if let presence {
-            ToolbarItem(placement: .primaryAction) { presence }
+        if let third = readout(2) {
+            ToolbarItem(placement: .primaryAction) { third }
                 .sharedBackgroundVisibility(capsule)
         }
     }
@@ -543,8 +545,6 @@ struct CockpitScreen: View {
     var runSetup = RunSetupCapabilities()
     /// Extra title-bar control supplied by the hosting page (the preview gallery).
     var toolbarAccessory: AnyView? = nil
-    /// Staged adapter updates for the title bar. The feed is read by the toolbar item alone.
-    var adapterUpdates: AdapterUpdateFeed? = nil
     /// The redesigned shell: the mode rail, the toolbar readouts and the Needs you inbox, with
     /// the network's state. The live page supplies it. Without it the cockpit keeps the earlier
     /// navigation rail, as the design previews of the cockpit do.
@@ -744,7 +744,19 @@ struct CockpitScreen: View {
                     .background { WorkspaceScreenProbe(anchor: ui.workspace) }
             })
         }
-        return AnyView(shellFrame(shell, shellNavigation(shell)))
+        // The plugins' environment values and sheets go around the shell, in registration order.
+        let navigation = shellNavigation(shell)
+        let added = surfaces(shell, navigation)
+        return shellFrame(shell, navigation, added).windowSurfaces(added)
+    }
+
+    /// What the system plugins add to this window around its pages: title-bar items, readouts,
+    /// sheets and environment values, each built by its plugin from its own session.
+    private func surfaces(_ shell: ShellContext, _ navigation: CommanderNavigation) -> WindowSurfaces {
+        shell.registry.windowSurfaces(in: .window(sessions: shell.sessions, theme: theme, now: shell.now,
+                                                  go: { show(place: $0) },
+                                                  profileInSidebar: sidebarHoldsProfile(navigation),
+                                                  plugins: { pluginsContext(shell) }))
     }
 
     private var chrome: some View {
@@ -755,26 +767,24 @@ struct CockpitScreen: View {
         .toolbar {
             if let shell, let shellNavigation {
                 if shell.chrome == .hosted {
+                    let added = surfaces(shell, shellNavigation)
                     WorkspaceToolbar(sidebarExpanded: Binding(get: { !ui.contextListHidden },
                                                               set: { ui.contextListHidden = !$0 }),
                                      crumbs: [], connection: content.connection,
                                      serviceHost: shell.sessions.hosts?.serviceName,
                                      search: actions.searchWorkspace, accessory: toolbarAccessory,
-                                     adapterUpdates: adapterUpdates,
+                                     // The plugins' own items, each built from its window session.
+                                     pluginItems: added.toolbar,
                                      // Toolbar items don't inherit the window's theme, so it is handed on.
                                      title: AnyView(ShellToolbarTitle(crumbs: shellCrumbs(shellNavigation))
                                         .environment(\.theme, theme)),
-                                     readouts: AnyView(shellReadouts(shell, part: .servers).environment(\.theme, theme)),
-                                     pluginReadouts: pluginReadouts,
-                                     host: shell.sessions.network.host == nil ? nil
-                                         : AnyView(shellReadouts(shell, part: .host).environment(\.theme, theme)),
-                                     presence: sidebarHoldsProfile(shellNavigation) ? nil
-                                         : AnyView(shellReadouts(shell, part: .presence).environment(\.theme, theme)))
+                                     // A readout keeps its position; one that doesn't show leaves it empty.
+                                     readouts: added.titleBarReadouts.map { $0.isShown() ? $0.content() : nil },
+                                     pluginReadouts: pluginReadouts)
                 }
             } else {
                 WorkspaceToolbar(sidebarExpanded: $ui.sidebarExpanded, crumbs: crumbs, connection: content.connection,
-                                 search: actions.searchWorkspace, accessory: toolbarAccessory,
-                                 adapterUpdates: adapterUpdates)
+                                 search: actions.searchWorkspace, accessory: toolbarAccessory)
             }
         }
         .toolbar(removing: .title)
@@ -863,15 +873,6 @@ struct CockpitScreen: View {
         return crumbs
     }
 
-    private func shellReadouts(_ shell: ShellContext, part: ShellToolbarReadouts.Part = .both,
-                               showsPresence: Bool = true) -> some View {
-        ShellToolbarReadouts(part: part, servers: shell.sessions.network.health, profile: showsPresence ? shell.sessions.network.profile : nil,
-                             openServers: { show(place: LiveShell.servers) },
-                             pickPresence: { shell.sessions.networkActions.setPresence($0) },
-                             host: shell.sessions.network.host, hostIsSaved: shell.sessions.network.hostIsSaved,
-                             hosting: shell.sessions.networkActions.hosting)
-    }
-
     /// The plugins' readouts as an item of the window's toolbar. The shell's own band draws them
     /// in `shellFrame`; a hosted shell draws no band, so they are handed to the toolbar here.
     private var pluginReadouts: AnyView? {
@@ -884,7 +885,8 @@ struct CockpitScreen: View {
             .environment(\.theme, theme))
     }
 
-    private func shellFrame(_ shell: ShellContext, _ navigation: CommanderNavigation) -> some View {
+    private func shellFrame(_ shell: ShellContext, _ navigation: CommanderNavigation,
+                            _ surfaces: WindowSurfaces) -> some View {
         ShellTemplate(chrome: shell.chrome) {
             // The modes' keys are bound once, with the window's other shortcuts.
             ShellLayoutNavigation(navigation: navigation, keys: .window, showsList: !ui.contextListHidden,
@@ -904,9 +906,9 @@ struct CockpitScreen: View {
         } toolbarTrailing: {
             HStack(spacing: Space.m) {
                 ConnectionIndicator(connection: content.connection, host: shell.sessions.hosts?.serviceName)
-                // What plugins add to the toolbar, before the window's own readouts.
+                // What third-party plugins add to the toolbar, before the system plugins' readouts.
                 ContributedToolbarReadouts()
-                shellReadouts(shell, showsPresence: !sidebarHoldsProfile(navigation))
+                ForEach(surfaces.readouts) { $0.strip() }
             }
         } canvas: {
             VStack(spacing: 0) {
@@ -916,28 +918,6 @@ struct CockpitScreen: View {
                     .background { WorkspaceScreenProbe(anchor: ui.workspace) }
                 AppVersionFooter()
             }
-        }
-        // A countdown drawn by the network's own rows counts from the window's fixed time, when it has one.
-        .environment(\.multiplayerFixedNow, shell.now)
-        // A harness's sign-in or install, in its own terminal. It closes when the command ends;
-        // the harness list then carries the new state.
-        // A tool's grant: its checkout and settings. It closes when the service accepted it.
-        .sheet(item: Binding(get: { shell.sessions.plugins?.draft },
-                             set: { if $0 == nil { shell.sessions.plugins?.actions.closeGrant() } })) { draft in
-            PluginGrantSheet(draft: draft, projects: pluginsContext(shell).projects, actions: shell.sessions.plugins?.actions ?? PluginActions())
-        }
-        // A staged release's consent. Escape and Not now put it away and leave the release staged.
-        .sheet(item: Binding(get: { shell.sessions.plugins?.releases.review },
-                             set: { if $0 == nil { shell.sessions.plugins?.releases.actions.close() } })) { release in
-            let releases = shell.sessions.plugins?.releases ?? PluginReleasesContext()
-            PluginConsentSheet(release: release, isBusy: releases.busy.contains(release.id), failure: releases.consentFailure,
-                               actions: releases.actions)
-                .environment(\.theme, theme)
-        }
-        .sheet(item: Binding(get: { shell.sessions.harnesses?.session },
-                             set: { if $0 == nil { shell.sessions.harnesses?.actions.endSession(nil, nil) } })) { session in
-            HarnessSessionSheet(session: session) { code, line in shell.sessions.harnesses?.actions.endSession(code, line) }
-                .environment(\.theme, theme)
         }
     }
 
@@ -2664,7 +2644,6 @@ struct CockpitView: View {
 
     var body: some View {
         CockpitScreen(content: CockpitContent(model: model), ui: ui, actions: actions,
-                      adapterUpdates: model.adapterUpdates,
                       shell: ShellContext(sessions: installedSessions(),
                                           registry: model.contributions.registry,
                                           pluginPages: PluginPagesContext(feeds: model.pluginPages,
@@ -2828,6 +2807,8 @@ struct CockpitView: View {
             },
             harnesses: { HarnessesContext(feed: model.harnesses) },
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
+            // Staged adapter updates, for the Harnesses plugin's title-bar notice.
+            adapterUpdates: model.adapterUpdates,
             plugins: { PluginsContext(feed: model.plugins, releases: model.pluginReleases, registry: model.contributions.registry) },
             mqtt: {
                 MQTTContext(feed: model.mqtt, openWebUI: { [address = model.mqtt.address] in

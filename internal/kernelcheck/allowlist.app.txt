@@ -16,9 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 131 entries in 9 files
-Sources/AgentCommander/AgentCommander.swift
-    ConsoleDisclosureStore
+[5.2] Agents and Projects, app half: 130 entries in 8 files
 Sources/AgentCommander/CockpitModel.swift
     CommanderLink
     CompactionFixture
@@ -158,7 +156,7 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
-[5.4] Needs you, app half: 23 entries in 7 files
+[5.4] Needs you, app half: 22 entries in 6 files
 Sources/AgentCommander/CockpitModel.swift
     ElicitationModel
     ElicitationScope
@@ -187,19 +185,9 @@ Sources/AgentCommander/ShellLive.swift
     NeedsYouPage
     NeedsYouReviewContext
     QuestionToolCall.waitingLine
-Sources/AgentCommander/SingleInstanceLaunch.swift
-    CommanderExternalLink
 
-[5.6] Network and the tray, app half: 55 entries in 9 files
-Sources/AgentCommander/AgentCommander.swift
-    MultiplayerLaunch
-    MultiplayerMenuBarLabel
-    MultiplayerModel
-    MultiplayerPanel
-    MultiplayerPanelStage
-    View.multiplayerMenuBarPanel
+[5.6] Network and the tray, app half: 47 entries in 7 files
 Sources/AgentCommander/CockpitView.swift
-    EnvironmentValues.multiplayerFixedNow
     LiveNetworkPage
     MultiplayerModel
     MultiplayerModel.acceptFriend
@@ -253,10 +241,8 @@ Sources/AgentCommander/ShellMolecules.swift
     MultiplayerHostSummary
 Sources/AgentCommander/ShellPages.swift
     NetworkPlace
-Sources/AgentCommander/SingleInstanceLaunch.swift
-    MultiplayerModel
 
-[5.8] People: 11 entries in 5 files
+[5.8] People: 9 entries in 4 files
 Sources/AgentCommander/CockpitView.swift
     MultiplayerLinkWindow
 Sources/AgentCommander/ShellLive.swift
@@ -270,9 +256,6 @@ Sources/AgentCommander/ShellMolecules.swift
 Sources/AgentCommander/ShellNavigation.swift
     MultiplayerPersonPresence
     MultiplayerPresenceChoice
-Sources/AgentCommander/SingleInstanceLaunch.swift
-    MultiplayerLinkWindow
-    MultiplayerModel.startActivityWatch
 
 [5.9] Teams, app half: 7 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
@@ -292,9 +275,7 @@ Sources/AgentCommander/CockpitModel.swift
 Sources/AgentCommander/CockpitView.swift
     CommanderHostsContext
 
-[5.13] Plugins, Settings and Appearance: 32 entries in 6 files
-Sources/AgentCommander/AgentCommander.swift
-    SingleInstanceSettingsPage
+[5.13] Plugins, Settings and Appearance: 26 entries in 4 files
 Sources/AgentCommander/CockpitModel.swift
     PluginAPI
     PluginFeed
@@ -314,13 +295,9 @@ Sources/AgentCommander/CockpitModel.swift
     ServiceClient.stagedPluginReleases
     ServiceClient.watchPluginNotices
 Sources/AgentCommander/CockpitView.swift
-    PluginActions
-    PluginConsentSheet
-    PluginGrantSheet
     PluginPlace
     PluginPlace.afterWithdrawal
     PluginProject
-    PluginReleasesContext
     PluginTally
     PluginsContext
     PluginsPage
@@ -329,8 +306,6 @@ Sources/AgentCommander/ContributionMirror.swift
 Sources/AgentCommander/ShellLive.swift
     PluginPlace
     PluginTally
-Sources/AgentCommander/SingleInstanceLaunch.swift
-    SingleInstancePreference
 
 [5.16] One generated service client and one stream client: 11 entries in 1 files
 Sources/AgentCommander/ServiceClient.swift
@@ -346,7 +321,7 @@ Sources/AgentCommander/ServiceClient.swift
     WorkerInterruptReceipt
     WorkerPromptCapabilities
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 34 entries in 7 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 31 entries in 7 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -363,11 +338,8 @@ Sources/AgentCommander/CockpitModel.swift
     ServiceClient.watchAdapterUpdates
     ServiceClient.watchHarnesses
 Sources/AgentCommander/CockpitView.swift
-    AdapterUpdateFeed
-    AdapterUpdateToolbarItem
     HarnessAlert
     HarnessPlace
-    HarnessSessionSheet
     HarnessTally
     HarnessesContext
     ProviderAvailability

@@ -4,7 +4,8 @@ import SwiftUI
 // What People contributes to the main window, in one place: its mode with the People place and
 // the profile row, the page that draws the place, and the mode's key. The shell reaches all of
 // it through the contribution registry (ShellContributions.swift, ShellPages.swift,
-// CockpitShortcuts.swift).
+// CockpitShortcuts.swift). Its launch work and its invite link are here too; the app delegate
+// asks every plugin for them (SingleInstanceLaunch.swift).
 
 struct PeopleSystemPlugin: CommanderSystemPlugin {
     let id = "commander.people"
@@ -34,4 +35,19 @@ struct PeopleSystemPlugin: CommanderSystemPlugin {
     // MARK: Commands
 
     var commands: [CockpitShortcut] { [.mode(2, name)] }
+
+    // MARK: Launch and links
+
+    /// Keeps the activity feed arriving for notifications while the tray is closed.
+    @MainActor func applicationDidFinishLaunching() {
+        MultiplayerModel.shared.startActivityWatch()
+    }
+
+    /// An invite (`agentcommander://join…`): the network tray opens in its own window on the
+    /// add-server page, filled in from the link. The join flow takes every address of the scheme,
+    /// so only a join link is handed to it: any other would read as a broken invite.
+    @MainActor func open(urls: [URL]) {
+        guard let invite = CommanderExternalLink.first(in: urls).invite else { return }
+        MultiplayerLinkWindow.open([invite], in: MultiplayerModel.shared)
+    }
 }

@@ -6,8 +6,27 @@ import SwiftUI
 //
 //   SingleInstanceLaunch.admit()   process entry, before the App value, models, windows or menu bar item
 //   SingleInstanceCoordinator      this process's lease, folder watcher and cockpit presentation
-//   SingleInstanceAppDelegate      finish-launching replay and Dock / Launch Services reopen
+//   SingleInstanceAppDelegate      finish-launching replay, Dock / Launch Services reopen, and the
+//                                  system plugins' launch work and links, in registration order
 //   singleInstance…Scene()         hands SwiftUI's openWindow action and the cockpit NSWindow over
+//   SingleInstancePreference       the startup policy admission reads: one instance, or several
+
+/// Whether a second launch hands off to the open cockpit. Admission reads it before any plugin
+/// exists; the Settings scene's switch writes it under the same key.
+enum SingleInstancePreference {
+    static let key = "AllowOnlyOneInstance"
+    static let defaultValue = true
+
+    static func isEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: key) as? Bool ?? defaultValue
+    }
+
+    /// Hands the current app's pending preference writes to cfprefsd now, so a launch started a
+    /// moment after the switch changes reads the new value.
+    static func commit() {
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+    }
+}
 
 @MainActor
 enum SingleInstanceLaunch {
@@ -163,36 +182,28 @@ final class SingleInstanceCoordinator {
 final class SingleInstanceAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         SingleInstanceCoordinator.shared.applicationDidFinishLaunching()
-        // Keeps the activity feed arriving for notifications while the tray is closed.
-        MultiplayerModel.shared.startActivityWatch()
+        // What each system plugin starts at launch, in registration order.
+        for plugin in SystemPlugins.all { plugin.applicationDidFinishLaunching() }
     }
 
     /// The app's `agentcommander://` links, on a warm or a cold start. A second copy launched by a
-    /// link hands off before it gets here.
-    ///   needs-you   `agentcommander://needs-you?request=<ID>`: the main window opens Needs you
-    ///               with that request in its review
+    /// link hands off before it gets here. The window's own links come first, then each system
+    /// plugin's, in registration order:
     ///   run         `agentcommander://run/<id>`: the cockpit shows that run's wall
     ///   project     `agentcommander://project/<id>`: the cockpit shows that project
     ///   plugin      a third-party plugin's link: the window says what it would open and waits
-    ///   join        an invite: the network tray opens on its add-server page, filled in from the link
-    /// A needs-you, run or project link only navigates. Each goes through the window router, so
-    /// one that arrives at a cold launch waits for the cockpit; the window looks a run or a
-    /// project up on the service it is using. The join handler takes every address of the scheme,
-    /// so only a join link is handed to it: any other would read as a broken invite and open the
-    /// network panel. A link with any other host opens nothing.
+    ///   a system plugin's own link: the plugin opens it (`open(urls:)`, ShellContributions.swift)
+    /// A run or project link only navigates. It goes through the window router, so one that
+    /// arrives at a cold launch waits for the cockpit; the window looks the run or the project up
+    /// on the service it is using. A system plugin takes only the links it names, so a link no
+    /// plugin names opens nothing.
     func application(_ application: NSApplication, open urls: [URL]) {
         CommanderWindowRouter.shared.open(links: urls)
         // A plugin's link opens nothing here: the window asks the person first.
         if let link = urls.lazy.compactMap(ContributedLink.init(url:)).first {
             CommanderWindowRouter.shared.open(link)
         }
-        let links = CommanderExternalLink.first(in: urls)
-        if let request = links.needsYou {
-            CommanderWindowRouter.shared.open(CommanderOpenRequest(needsYou: request))
-        }
-        if let invite = links.invite {
-            MultiplayerLinkWindow.open([invite], in: MultiplayerModel.shared)
-        }
+        for plugin in SystemPlugins.all { plugin.open(urls: urls) }
     }
 
     /// Dock click or Launch Services reopen: restore the cockpit even when only Settings or the

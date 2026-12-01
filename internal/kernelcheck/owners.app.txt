@@ -52,6 +52,7 @@ Sources/AgentCommander/DesignPreview.swift  root        # the design gallery
 Sources/AgentCommander/ShellPreview.swift   root        # the design gallery
 Sources/AgentCommander/PreviewSamples.swift root        # the design gallery's sample values
 Sources/AgentCommander/SystemPluginList.swift root      # SystemPlugins.all: the one list of the compiled-in system plugins
+Sources/AgentCommander/SystemSceneList.swift root       # SystemScenes: the one list of the app's scenes
 
 # Swift kernel: the window shell, registry, themes and layouts, renderer, client, components.
 Sources/AgentCommander/AgentCommander.swift         kernel   # the app's scenes

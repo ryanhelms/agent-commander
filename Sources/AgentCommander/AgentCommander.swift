@@ -12,59 +12,35 @@ enum AgentCommanderMain {
     }
 }
 
+/// The app. It holds what lives as long as the process: the window's model, and the stores the
+/// scenes share. SwiftUI scenes are static types, so the scenes themselves are listed in one root
+/// file (SystemSceneList.swift), as the system plugins are.
 struct AgentCommander: App {
     @NSApplicationDelegateAdaptor(SingleInstanceAppDelegate.self) private var appDelegate
     @State private var model = CockpitModel()
-    @State private var disclosures = ConsoleDisclosureStore()
-    /// Live network panel state, shared by the menu bar item and the review window.
-    @State private var network = MultiplayerModel.shared
+    @State private var stores = SystemSceneStores()
+
+    var body: some Scene {
+        SystemScenes(model: model, stores: stores)
+    }
+}
+
+/// The cockpit window: its identity, size, title bar and commands. The scene list supplies what
+/// it shows.
+struct CockpitWindowScene<Content: View>: Scene {
+    @ViewBuilder let content: () -> Content
 
     var body: some Scene {
         Window("Agent Commander", id: SingleInstanceLaunch.cockpitSceneID) {
-            Group {
-                // AGENT_COMMANDER_NETWORK_PANEL=1 shows the same live network panel for review.
-                if MultiplayerLaunch.showsPanelInWindow {
-                    MultiplayerPanelStage(model: network)
-                } else if let scenario = DesignPreviewScenario.requested {
-                    // A design-preview launch renders a fixture page and never starts the live subscription.
-                    DesignPreviewPage(scenario: scenario)
-                } else {
-                    CockpitView(model: model)
-                }
-            }
-            .environment(disclosures)
-            .environment(model.toolDetails)
-            .environment(model.compactions)
-            .environment(model.replyAttachments)
-            .environment(model.sessionMessages)
-            // The registry and what its contributed surfaces share, for the views that draw them.
-            .environment(model.contributions)
-            .environment(model.contributionHost)
-            .appTheme(model.contributions)
-            .frame(minWidth: 800, minHeight: 540)
-            .preferredColorScheme(.dark)
-            .singleInstanceCockpitScene()
+            content()
+                .frame(minWidth: 800, minHeight: 540)
+                .preferredColorScheme(.dark)
+                .singleInstanceCockpitScene()
         }
         .defaultSize(width: 1280, height: 800)
         // Unified (not compact) keeps the real title bar and traffic lights on the 52 pt chrome band.
         .windowToolbarStyle(.unified)
         // Agent Commander > Restart Agent Commander, above Quit.
         .commands { AppRestartCommands() }
-
-        // Agent Commander > Settings… (⌘,) from the system command.
-        Settings {
-            SingleInstanceSettingsPage()
-                .environment(model.toolDetails)
-                .singleInstanceAuxiliaryScene()
-        }
-
-        MenuBarExtra {
-            MultiplayerPanel(model: network)
-                .multiplayerMenuBarPanel()
-                .preferredColorScheme(.dark)
-        } label: {
-            MultiplayerMenuBarLabel(model: network)
-        }
-        .menuBarExtraStyle(.window)
     }
 }
