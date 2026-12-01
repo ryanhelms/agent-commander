@@ -6,9 +6,13 @@ import Observation
 // One inbox for every account and relay this Mac is signed in to. It reads, searches and joins;
 // it never sends. Agents send and reply from Codex or Claude.
 //
-//   ChatInboxSnapshot   what a source hands over: accounts, relays, messages, known history gaps
-//   ChatInboxSource     the one seam to a backend. The fixture is the only source today, and the
-//                       live window has none: its model is made without a source and says so
+//   ChatInboxSnapshot   what a source hands over: accounts, relays, messages, known history gaps,
+//                       and a notice for what it could not hand over
+//   ChatInboxSource     the one seam to a backend. The live window reads the network helper
+//                       (ChatMailboxSource.swift); the design preview reads the fixture. A model
+//                       made without a source says the inbox is unavailable
+//   ChatInboxLiveSource a source that can say nothing changed, so the model can read it again
+//                       while the page shows. The network helper's is one; the fixture is not
 //   ChatThread          one explicit reply chain: every message that leads back to the same root
 //   ChatTopic           what the Topics view lists: one thread, or several the person joined
 //   ChatReading         what the reader draws: messages in the order sent, with a placeholder for
@@ -17,7 +21,8 @@ import Observation
 //   ChatInboxContent    everything the page draws, as one value
 //   ChatInboxAction     everything the page can ask for
 //   ChatInboxModel      owns the state: view, search, scope, selection, joins. The view and the
-//                       joins are kept across launches in the defaults it is given
+//                       joins are kept across launches in the defaults it is given. It reads a
+//                       live source again every few seconds, one read at a time
 
 // MARK: - What a source hands over
 
@@ -43,12 +48,27 @@ struct ChatScope: Hashable, Sendable {
     var id: String { "\(account)@\(relay)" }
 }
 
-/// One person: a handle inside a scope. The same handle in another scope is someone else.
+/// One person inside a scope. The same handle in another scope is someone else.
 struct ChatPeerKey: Hashable, Sendable {
     let scope: ChatScope
+    /// The name the person is shown by.
     let handle: String
+    /// The person's stable ID in the scope, when the source has one. Two people may share a handle
+    /// or have none; the ID is then what tells them apart, and what keeps one person together.
+    var peerID: String? = nil
 
-    var id: String { "\(scope.id)/\(handle)" }
+    /// What the person is known by: the stable ID, or the handle for a source that has only handles.
+    private var identity: String { peerID ?? handle }
+    var id: String { "\(scope.id)/\(identity)" }
+
+    static func == (left: ChatPeerKey, right: ChatPeerKey) -> Bool {
+        left.scope == right.scope && left.identity == right.identity
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(scope)
+        hasher.combine(identity)
+    }
 }
 
 struct ChatAttachment: Identifiable, Equatable, Sendable {
@@ -57,6 +77,8 @@ struct ChatAttachment: Identifiable, Equatable, Sendable {
     var bytes: Int
     /// Sample text the prototype shows when the attachment is opened. Nil has no preview.
     var preview: String? = nil
+    /// The file's SHA-256 digest as the helper recorded it. Nil when the source has none.
+    var sha256: String? = nil
 }
 
 /// A message's text: in the message, or kept in a file. The reader shows both. Search reads the
@@ -70,11 +92,13 @@ enum ChatBody: Equatable, Sendable {
 struct ChatMessage: Identifiable, Equatable, Sendable {
     enum Direction: String, Equatable, Sendable { case received, sent }
 
-    /// The message's ID on its relay. Unique inside a scope only.
+    /// The message ID used for reply correlation with this peer.
     let ref: String
     var scope: ChatScope
     /// The other person's handle.
     var peer: String
+    /// The other person's stable ID in the scope (`ChatPeerKey.peerID`).
+    var peerID: String? = nil
     var direction: Direction
     var topic: String? = nil
     /// The `ref` this message replies to, in the same scope.
@@ -83,8 +107,11 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
     var body: ChatBody
     var attachments: [ChatAttachment] = []
 
-    var id: String { "\(scope.id)/\(ref)" }
-    var peerKey: ChatPeerKey { ChatPeerKey(scope: scope, handle: peer) }
+    var id: String {
+        guard let peerID else { return "\(scope.id)/\(ref)" }
+        return "\(scope.id)/\(peerID)/\(ref)"
+    }
+    var peerKey: ChatPeerKey { ChatPeerKey(scope: scope, handle: peer, peerID: peerID) }
 
     /// The text search reads and a row previews. Nil for a body kept in a file.
     var text: String? {
@@ -103,11 +130,22 @@ struct ChatHistoryGap: Identifiable, Equatable, Sendable {
     var reason: String
 }
 
+/// Something a source could not hand over, in one sentence: a relay it could not read, or older
+/// messages this Mac no longer holds. A span whose dates are known is a `ChatHistoryGap` instead;
+/// a notice never states a date the source does not have.
+struct ChatInboxNotice: Equatable, Sendable {
+    /// The relay it is about, and the account when the source knows one.
+    var relay: String
+    var account: String? = nil
+    var text: String
+}
+
 struct ChatInboxSnapshot: Equatable, Sendable {
     var accounts: [ChatAccount] = []
     var relays: [ChatRelay] = []
     var messages: [ChatMessage] = []
     var gaps: [ChatHistoryGap] = []
+    var notices: [ChatInboxNotice] = []
     var now = Date()
 
     func account(_ id: String) -> ChatAccount? { accounts.first { $0.id == id } }
@@ -124,9 +162,44 @@ struct ChatInboxSnapshot: Equatable, Sendable {
 /// the owner authorized it to read. The model and the page show everything in a snapshot and ask
 /// for nothing more, so nothing above this call reads a mailbox, a file or a relay.
 ///
-/// The Inbox plugin receives its source at composition. A nil source leaves the Inbox unavailable.
+/// The live window's source is the Inbox plugin's (InboxSystemPlugin.swift), which the composition
+/// root sets to the network helper's (ChatMailboxSource.swift). While it is nil the inbox is
+/// unavailable and lists nothing.
 protocol ChatInboxSource: Sendable {
     func snapshot() async throws -> ChatInboxSnapshot
+}
+
+/// What a live source read the snapshot at.
+enum ChatInboxRevision: Equatable, Sendable {
+    /// The source can't tell whether anything changed, so it is read once and not again.
+    case unsupported
+    /// The next read must ask for everything: nothing is read yet, or part of the last read failed.
+    case unsettled
+    /// The next read may ask whether anything changed since this.
+    case token(String)
+
+    var token: String? {
+        if case .token(let token) = self { return token }
+        return nil
+    }
+}
+
+struct ChatInboxRead: Equatable, Sendable {
+    var snapshot: ChatInboxSnapshot
+    var revision: ChatInboxRevision
+}
+
+enum ChatInboxChange: Equatable, Sendable {
+    /// The source said, in so many words, that nothing differs from the revision asked about.
+    case unchanged
+    case changed(ChatInboxRead)
+}
+
+/// A source the model can read again while the page shows. `token` is the revision of the snapshot
+/// the model holds, or nil to read everything. The source answers `unchanged` only when its backend
+/// said so about that revision. It checks what the owner may read on every call, as `snapshot` does.
+protocol ChatInboxLiveSource: ChatInboxSource {
+    func read(ifChangedFrom token: String?) async throws -> ChatInboxChange
 }
 
 // MARK: - Derived values
@@ -436,11 +509,12 @@ enum ChatInbox {
         return piece
     }
 
-    /// The first line of a message, for a row.
+    /// The first line of a message, for a row. A message that is only a file names the file.
     static func preview(of message: ChatMessage) -> String {
         switch message.body {
         case .text(let text):
-            return text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+            if let line = text.split(separator: "\n", omittingEmptySubsequences: true).first { return String(line) }
+            return message.attachments.first.map { "Attachment \($0.filename)" } ?? ""
         case .file(let name, _, _):
             return "Text kept in the file \(name)"
         }
@@ -512,7 +586,12 @@ enum ChatInbox {
         let listed = topics(chains, joins: joins)
         let people = Set(messages.map(\.peerKey))
         content.isEmpty = messages.isEmpty
-        content.summary = summary(topics: chains.count, people: people.count, scopes: Set(messages.map(\.scope)).count)
+        // What the source could not hand over is said with the count, for the scope that is showing.
+        let notices = snapshot.notices.filter { notice in
+            scope.map { $0.relay == notice.relay && (notice.account == nil || notice.account == $0.account) } ?? true
+        }
+        content.summary = ([summary(topics: chains.count, people: people.count, scopes: Set(messages.map(\.scope)).count)]
+                           + notices.map(\.text)).joined(separator: " ")
         let searching = !needle(query).isEmpty
         content.unsearched = searching ? messages.filter { $0.text == nil }.count : 0
         // Whose handle could be read as someone else's: the same handle in another account.
@@ -613,8 +692,16 @@ final class ChatInboxModel {
     private(set) var joins: [[String]] = []
     private(set) var openAttachment: String?
 
+    /// How long the page waits between one read settling and the next starting.
+    static let refreshInterval = Duration.seconds(3)
+
     @ObservationIgnored private let source: (any ChatInboxSource)?
     @ObservationIgnored private let defaults: UserDefaults
+    /// The revision `snapshot` was read at. It changes only together with `snapshot`.
+    @ObservationIgnored private var revision = ChatInboxRevision.unsettled
+    /// Counts reads as they start. A read installs its result only while it is still the latest
+    /// one started, so a reload and a refresh never leave the older answer showing.
+    @ObservationIgnored private var reads = 0
 
     /// The view is the one last used, from `defaults`, and the joins are the ones kept there. With
     /// nothing kept, the first launch, the view is Topics and nothing is joined.
@@ -629,21 +716,98 @@ final class ChatInboxModel {
     }
 
     var content: ChatInboxContent {
-        ChatInbox.content(snapshot: snapshot, phase: phase, view: view, query: query, scope: scope,
-                          selection: selection[view], joins: joins, openAttachment: openAttachment)
+        let visible: ChatInboxSnapshot
+        if case .failed = phase {
+            visible = ChatInboxSnapshot(now: snapshot.now)
+        } else {
+            visible = snapshot
+        }
+        return ChatInbox.content(snapshot: visible, phase: phase, view: view, query: query, scope: scope,
+                                 selection: selection[view], joins: joins, openAttachment: openAttachment)
     }
 
+    /// Reads everything. The first read of a visit, and what Reload asks for.
     func load() async {
         guard let source else {
             phase = .unavailable
             return
         }
+        reads += 1
+        let mine = reads
         do {
-            snapshot = try await source.snapshot()
-            phase = .loaded
+            let read: ChatInboxRead
+            if let live = source as? any ChatInboxLiveSource {
+                guard case .changed(let all) = try await live.read(ifChangedFrom: nil) else {
+                    throw ChatMailboxError(message: MultiplayerFailure.invalidResponse.message)
+                }
+                read = all
+            } else {
+                read = ChatInboxRead(snapshot: try await source.snapshot(), revision: .unsupported)
+            }
+            guard mine == reads, !Task.isCancelled else { return }
+            install(read)
         } catch {
-            phase = .failed("Commander couldn’t read the messages on this Mac. \(error.localizedDescription)")
+            guard mine == reads else { return }
+            // A read stopped because the page went away is not a failure. The next visit reads again.
+            if Task.isCancelled || error is CancellationError {
+                phase = .loading
+                return
+            }
+            fail(error)
         }
+    }
+
+    /// Reads a live source again every `interval` until the task is cancelled, which is when the
+    /// page leaves. One read at a time: the wait starts only after the read before it has settled.
+    /// It returns at once for a source that is read once (the fixture, or no source), and ends
+    /// when the helper turns out to be one that can't say whether anything changed.
+    func refreshWhileVisible(every interval: Duration = ChatInboxModel.refreshInterval) async {
+        guard source is any ChatInboxLiveSource else { return }
+        while !Task.isCancelled, revision != .unsupported {
+            do { try await Task.sleep(for: interval) } catch { return }
+            await refresh()
+        }
+    }
+
+    /// One later read. It asks whether anything changed since the snapshot showing. "Unchanged"
+    /// leaves everything as it is: no loading state, the same snapshot. A change replaces the
+    /// snapshot. A failure is shown as a failed read is, and the read after it asks for everything.
+    /// It stands aside while a load or reload is still reading.
+    func refresh() async {
+        guard let live = source as? any ChatInboxLiveSource, phase != .loading, revision != .unsupported else { return }
+        reads += 1
+        let mine = reads
+        do {
+            let change = try await live.read(ifChangedFrom: phase == .loaded ? revision.token : nil)
+            guard mine == reads, !Task.isCancelled else { return }
+            if case .changed(let read) = change { install(read) }
+        } catch {
+            // Stopped with its page, or overtaken by a reload: what shows stays as it is.
+            guard mine == reads, !Task.isCancelled, !(error is CancellationError) else { return }
+            fail(error)
+        }
+    }
+
+    /// The view, the search and what is open stay. When an account that was showing is no longer
+    /// handed over, what named it goes: the open rows and the scope are not carried to another account.
+    private func install(_ read: ChatInboxRead) {
+        let kept = Set(read.snapshot.accounts.map(\.id))
+        let scopeMissing = scope.map { selected in
+            !read.snapshot.messages.contains { $0.scope == selected }
+        } ?? false
+        if scopeMissing || !Set(snapshot.accounts.map(\.id)).isSubset(of: kept) {
+            selection = [:]
+            scope = nil
+            openAttachment = nil
+        }
+        snapshot = read.snapshot
+        revision = read.revision
+        phase = .loaded
+    }
+
+    private func fail(_ error: any Error) {
+        revision = .unsettled
+        phase = .failed("Commander couldn’t read the messages on this Mac. \(error.localizedDescription)")
     }
 
     func apply(_ action: ChatInboxAction) {
@@ -685,6 +849,7 @@ final class ChatInboxModel {
             openAttachment = openAttachment == id ? nil : id
         case .reload:
             guard source != nil else { return }
+            reads += 1
             phase = .loading
             Task { await load() }
         }

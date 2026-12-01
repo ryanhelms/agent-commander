@@ -10,7 +10,7 @@ extension SystemPlugins {
         AgentsSystemPlugin(), NeedsYouSystemPlugin(), HostsSystemPlugin(), NetworkSystemPlugin(),
         PeopleSystemPlugin(), TeamsSystemPlugin(), HarnessesSystemPlugin(), PluginsSystemPlugin(),
         // The Inbox reads AC Chat history through the owner-local network helper.
-        InboxSystemPlugin(source: nil),
+        InboxSystemPlugin(source: ChatMailboxSource.live),
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
 }

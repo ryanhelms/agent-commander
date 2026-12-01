@@ -11,8 +11,10 @@ import SwiftUI
 //   InboxSystemPlugin    the mode, the page and the key
 //   LiveChatInboxPage    the page bound to a model of its own
 //
-// The composition root supplies the plugin's ChatInboxSource. A nil source shows the Inbox
-// as unavailable.
+// The seam to a backend is the plugin's `source`, one `ChatInboxSource`. The composition root
+// (SystemPluginList.swift) gives the live window the network helper's (ChatMailboxSource.swift).
+// With nil the page says the inbox can't be read and lists nothing. Nothing here seeds a message,
+// and nothing here reads a mailbox, a file or a relay.
 
 enum ChatPlace {
     /// The Inbox mode and its one place share the ID.
@@ -64,7 +66,8 @@ struct InboxSystemPlugin: CommanderSystemPlugin {
 
 /// The AC Chat inbox in the live window. It owns a model for as long as the page is showing. The
 /// last-used view and the joins are kept in the app's defaults, so each visit opens the view the
-/// last one left: Topics on the first.
+/// last one left: Topics on the first. While the page shows, the model reads its source again
+/// every few seconds. The task ends with the page, and the reading ends with it.
 struct LiveChatInboxPage: View {
     let crumbs: [String]
     @State private var model: ChatInboxModel
@@ -77,8 +80,8 @@ struct LiveChatInboxPage: View {
     var body: some View {
         ChatInboxPage(content: model.content, crumbs: crumbs) { model.apply($0) }
             .task {
-                guard model.phase == .loading else { return }
-                await model.load()
+                if model.phase == .loading { await model.load() }
+                await model.refreshWhileVisible()
             }
     }
 }

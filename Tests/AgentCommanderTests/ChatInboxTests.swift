@@ -400,9 +400,9 @@ import Testing
         #expect(registry.isSystemPlace(ChatPlace.inbox))
         let shell = ShellContext(network: ShellLiveTests.network)
         #expect(registry.page(for: ShellPagesTests.context(ChatPlace.inbox, shell: shell)).id == "commander.inbox.chat")
-        // The Inbox plugin is composed once in the root.
+        // The composition root gives the live plugin the network helper's source.
         let live = SystemPlugins.all.compactMap { $0 as? InboxSystemPlugin }
-        #expect(live.count == 1)
+        #expect(live.count == 1 && live.first?.source is ChatMailboxSource)
         // A source enters through the Inbox plugin and nowhere else. With an explicit nil the
         // inbox is unavailable, and the route still draws the page, not the placeholder.
         let bare = InboxSystemPlugin(source: nil)
