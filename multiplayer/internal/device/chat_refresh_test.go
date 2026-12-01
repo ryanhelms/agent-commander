@@ -24,12 +24,14 @@ func TestChatFileContinuesAfterReadAuthorizationRefresh(t *testing.T) {
 		pathPrefix string
 		concurrent bool
 		revoke     bool
+		rejectPost bool
 		refreshes  int
 	}{
 		{name: "same-device refresh during key lookup", pathPrefix: "/v1/identity/devices/", refreshes: 1},
 		{name: "concurrent refresh during key lookup", pathPrefix: "/v1/identity/devices/", concurrent: true},
 		{name: "catalog refresh", pathPrefix: "/v1/resources", refreshes: 1},
 		{name: "revoked refresh prevents submission", pathPrefix: "/v1/identity/devices/", revoke: true, refreshes: 1},
+		{name: "grant changes after catalog selection", pathPrefix: "/v1/submissions", rejectPost: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const fileID = "refresh-transfer"
@@ -68,7 +70,11 @@ func TestChatFileContinuesAfterReadAuthorizationRefresh(t *testing.T) {
 			relay := a.http.Transport.(relayTransport)
 			denied := false
 			refreshes := 0
+			catalogReads := 0
 			a.http.Transport = relayTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/resources" {
+					catalogReads++
+				}
 				switch {
 				case r.URL.Path == "/v1/auth/refresh":
 					refreshes++
@@ -83,6 +89,11 @@ func TestChatFileContinuesAfterReadAuthorizationRefresh(t *testing.T) {
 						t.Fatal("fixture did not start with the old token")
 					}
 					denied = true
+					if tc.rejectPost {
+						w.WriteHeader(http.StatusForbidden)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error": "access denied"})
+						return
+					}
 					if tc.concurrent {
 						a.authMu.Lock()
 						a.mu.Lock()
@@ -129,12 +140,22 @@ func TestChatFileContinuesAfterReadAuthorizationRefresh(t *testing.T) {
 				t.Fatalf("first part: ID %q, error %q", firstID, problem)
 			}
 			secondID, problem := send(1)
+			wantCatalogReads := 2
+			if tc.pathPrefix == "/v1/resources" {
+				wantCatalogReads++ // A 401 requires one authenticated retry.
+			}
+			if catalogReads != wantCatalogReads {
+				t.Fatalf("catalog reads = %d, want %d for two attachment parts", catalogReads, wantCatalogReads)
+			}
 			if !denied || refreshes != tc.refreshes {
 				t.Fatalf("refresh path: rejected %t, refresh count %d", denied, refreshes)
 			}
-			if tc.revoke {
+			if tc.revoke || tc.rejectPost {
 				if problem == "" || !slices.Equal(accepted, []int64{0}) {
-					t.Fatalf("revoked sender continued: error %q, parts %v", problem, accepted)
+					t.Fatalf("revoked grant or identity continued: error %q, parts %v", problem, accepted)
+				}
+				if tc.rejectPost && !strings.Contains(problem, "relay HTTP 403: access denied") {
+					t.Fatalf("submission did not preserve the relay denial: %q", problem)
 				}
 				return
 			}

@@ -285,31 +285,29 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 	if err != nil {
 		return nil, err
 	}
-	var destination string
-	var supportsTopic bool
+	var destination *control.Resource
 	for _, r := range catalog.Resources {
 		if !matchesChatPeer(r, binding) || !slices.Contains(r.Actions, action) {
 			continue
 		}
-		if destination != "" {
+		if destination != nil {
 			return nil, errors.New("peer has more than one AC Chat device inbox")
 		}
-		destination = r.ID
-		supportsTopic = offersNamedChatTopics(r.Capabilities)
+		destination = &r
 	}
-	if destination == "" {
+	if destination == nil {
 		return nil, a.chatGrantError(ctx, s, binding, action, catalog.Directory)
 	}
-	if sent.content.Topic != nil && !supportsTopic {
+	if sent.content.Topic != nil && !offersNamedChatTopics(destination.Capabilities) {
 		return nil, errors.New("the paired peer needs a network helper that supports named AC Chat topics")
 	}
-	target := Target{destination, action, raw}
+	target := Target{destination.ID, action, raw}
 	if previousOperation != "" {
 		if err := a.authorizeChatFileRetry(ctx, s, binding, previousOperation, target); err != nil {
 			return nil, err
 		}
 	}
-	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}, chat: &sent})
+	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}, chat: &sent, chatRecipient: destination})
 	if err != nil {
 		return nil, err
 	}

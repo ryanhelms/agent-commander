@@ -42,9 +42,10 @@ type Target struct {
 	Payload  json.RawMessage `json:"payload"`
 }
 type Submit struct {
-	ID      string   `json:"id"`
-	Targets []Target `json:"targets"`
-	chat    *chatSentIntent
+	ID            string   `json:"id"`
+	Targets       []Target `json:"targets"`
+	chat          *chatSentIntent
+	chatRecipient *control.Resource // From this request's authenticated AC Chat lookup.
 }
 type outbound struct {
 	ID       string              `json:"id"`
@@ -152,14 +153,20 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 			resources, err = a.resources(ctx, current)
 			return err
 		}
-		if retryReads {
-			s, e = a.readWithRenewal(ctx, s, discover)
-		} else {
-			e = discover(s)
+		var discoverErr error
+		switch {
+		case in.chatRecipient != nil:
+			// AC Chat has already selected its paired device and action.
+			// Pin the key normally and let submission recheck current grants.
+			resources = []control.Resource{*in.chatRecipient}
+		case retryReads:
+			s, discoverErr = a.readWithRenewal(ctx, s, discover)
+		default:
+			discoverErr = discover(s)
 		}
 		discovered := time.Now()
-		if e != nil {
-			return nil, e
+		if discoverErr != nil {
+			return nil, discoverErr
 		}
 		record = sendRecord{Digest: digest, Wire: outbound{ID: in.ID}}
 		workspace := onlyHandoffs
