@@ -587,3 +587,100 @@ func TestManagedPagingAcrossDozensOfPages(t *testing.T) {
 	}
 	t.Logf("validated all %d pages of a %d-byte document after a helper restart; one model turn per page, and an independent topic answered before signed completion", pages, len(text))
 }
+
+func TestManagedPagingAnswersPlainTextAndItsFollowup(t *testing.T) {
+	pilot := testpilot.Start(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	receiver := startPeerWithConfig(t, ctx, pilot, 0, "alice", func(cfg *Config) { cfg.managedPageFixtureBytes = 64 })
+	sender := startPeer(t, ctx, pilot, 1, "bob", nil)
+	for _, peer := range []*pilotPeer{receiver, sender} {
+		peer.must(t, ctx, "/tray/login", input{Handle: peer.handle}, nil)
+		peer.waitOnline(t, ctx)
+		peer.managedChat.Store(true)
+	}
+	receiver.must(t, ctx, "/tray/request", input{Handle: sender.handle}, nil)
+	sender.must(t, ctx, "/tray/accept", input{Handle: receiver.handle}, nil)
+
+	call := func(peer *pilotPeer, verb, token string, in chatInput, out any) {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "/chat/"+verb, bytes.NewReader(raw)).WithContext(ctx)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		peer.api.ServeHTTP(res, req)
+		var envelope struct {
+			OK   bool
+			Data json.RawMessage
+		}
+		if json.Unmarshal(res.Body.Bytes(), &envelope) != nil || !envelope.OK ||
+			(out != nil && json.Unmarshal(envelope.Data, out) != nil) {
+			t.Fatalf("%s %s: %s", peer.handle, verb, res.Body.String())
+		}
+	}
+	call(receiver, "bind-managed", "", chatInput{As: receiver.handle, AllowFrom: sender.handle, Anchor: receiver.run,
+		AnswerMessages: true, AnswerTextAttachments: true, KeepPaired: true}, nil)
+	var binding struct{ Token string }
+	call(sender, "bind", "", chatInput{As: sender.handle, AllowFrom: receiver.handle, KeepPaired: true}, &binding)
+
+	const topic = "Plain text follow-up"
+	var first actions.ChatNote
+	for _, test := range []struct {
+		id, opening, tail, expected string
+	}{
+		{"plain-question", "Plain message fixture. What is the base?", "Base=42", "Base is 42."},
+		{"plain-followup", "Plain message fixture. Continue the earlier answer.", "Add one.", "43."},
+	} {
+		text := test.opening + strings.Repeat(" ", 64-len(test.opening)) + test.tail
+		digest := key(text)
+		input := chatInput{To: receiver.handle, ID: test.id, Topic: topic, File: &actions.ChatFilePart{
+			ChatAttachment: actions.ChatAttachment{Name: actions.ChatTextAttachmentName, Size: int64(len(text)), SHA256: digest},
+			Data:           []byte(text), ExpectReply: true,
+		}}
+		if first.ID != "" {
+			input.Topic, input.ReplyID, input.ReplyTo = "", test.id, first.ID
+		}
+		var sent, replay struct{ MessageID, AutomaticReply string }
+		call(sender, "file-part", binding.Token, input, &sent)
+		call(sender, "file-part", binding.Token, input, &replay)
+		if sent.MessageID == "" || sent != replay || sent.AutomaticReply != "requires-peer-opt-in" {
+			t.Fatalf("the attachment replay changed its publication or reply support: %+v %+v", sent, replay)
+		}
+		var waitResult struct{ Messages []actions.ChatNote }
+		call(sender, "wait", binding.Token, chatInput{ReplyTo: sent.MessageID, WaitSeconds: 10}, &waitResult)
+		if len(waitResult.Messages) != 1 {
+			t.Fatalf("expected one correlated answer: %+v", waitResult)
+		}
+		answer := waitResult.Messages[0]
+		if answer.Text != test.expected || answer.DeliveryOnly || answer.ReplyTo != sent.MessageID ||
+			answer.Topic == nil || answer.Topic.Name != topic || (first.Topic != nil && first.Topic.ID != answer.Topic.ID) {
+			t.Fatalf("wrong answer or topic: %+v", answer)
+		}
+		var proof struct{ Parts []chatFilePartStatus }
+		call(sender, "file-status", binding.Token, chatInput{MessageID: sent.MessageID, PartCount: 1}, &proof)
+		if len(proof.Parts) != 1 || proof.Parts[0].Status != "completed" || proof.Parts[0].Attachment == nil ||
+			proof.Parts[0].Attachment.SHA256 != digest || proof.Parts[0].QuestionSHA256 != "" ||
+			proof.Parts[0].Topic == nil || proof.Parts[0].Topic.ID != answer.Topic.ID {
+			t.Fatalf("the original signed plain-text publication changed: %+v", proof)
+		}
+		var inbox struct{ Messages []actions.ChatNote }
+		call(receiver, "inbox-managed", "", chatInput{As: receiver.handle}, &inbox)
+		if !slices.ContainsFunc(inbox.Messages, func(note actions.ChatNote) bool {
+			return note.MessageID == sent.MessageID && note.ReplyTo == first.MessageID && note.ExpectReply &&
+				note.Question == "" && note.Attachment != nil && note.Attachment.SHA256 == digest
+		}) {
+			t.Fatalf("the attachment was not retained as the original incoming question: %+v", inbox)
+		}
+		if first.ID == "" {
+			first = answer
+		}
+	}
+	if receiver.workspaceStarts.Load() != 4 {
+		t.Fatalf("expected two verified page turns per question, got %d", receiver.workspaceStarts.Load())
+	}
+}

@@ -22,6 +22,8 @@ import (
 
 const ChatFileAction = "chat.file"
 const ChatFileQuestionCapability = "ac-chat.file-questions"
+const ChatPagedMessageCapability = "ac-chat.paged-messages"
+const ChatTextAttachmentName = "message.txt"
 const chatFilePartSize = 32 << 10
 
 // Managed replies supply complete verified text to a fresh, tool-free turn.

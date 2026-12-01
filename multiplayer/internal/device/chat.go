@@ -242,7 +242,7 @@ func (a *Agent) sendChatQuestion(ctx context.Context, s identity.Session, bindin
 
 	data := []byte(in.Text)
 	digest := sha256.Sum256(data)
-	attachment := actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])}
+	attachment := actions.ChatAttachment{Name: actions.ChatTextAttachmentName, Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])}
 	if (in.ExpectedSHA256 != "" || in.Attempt > 0) && in.ExpectedSHA256 != attachment.SHA256 {
 		return nil, actions.ErrInvalid
 	}
@@ -334,6 +334,14 @@ func (a *Agent) submitResolvedChat(ctx context.Context, s identity.Session, bind
 		return nil, err
 	}
 	out := map[string]any{"messageId": messageID, "submission": result}
+	if attachment := sent.content.Attachment; attachment != nil && sent.content.ExpectReply {
+		automaticReply := "inbox-only-size"
+		if attachment.Size <= actions.ManagedChatTextLimit || sent.content.Question != "" ||
+			(attachment.Name == actions.ChatTextAttachmentName && offersPagedMessages(destination.Capabilities)) {
+			automaticReply = "requires-peer-opt-in"
+		}
+		out["automaticReply"] = automaticReply
+	}
 	if sent.content.Topic != nil {
 		out["topic"] = sent.content.Topic
 	}
@@ -451,6 +459,10 @@ func offersNamedChatTopics(capabilities *control.Capabilities) bool {
 
 func offersFileQuestions(capabilities *control.Capabilities) bool {
 	return capabilities != nil && slices.Contains(capabilities.Tools, actions.ChatFileQuestionCapability)
+}
+
+func offersPagedMessages(capabilities *control.Capabilities) bool {
+	return capabilities != nil && slices.Contains(capabilities.Tools, actions.ChatPagedMessageCapability)
 }
 
 func inlineChatReplyID(resource, replyID string) string {

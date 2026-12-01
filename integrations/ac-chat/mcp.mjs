@@ -466,10 +466,12 @@ async function sendParts(to, id, file, readPart, {
     interruption = timedOut ? 'AC Chat upload paused at the batch time limit.' : failure.message;
     break;
   }
+  const automaticReply = result?.automaticReply ?? (file.size <= managedAttachmentBytes ? 'requires-peer-opt-in'
+    : question || file.name === 'message.txt' ? 'peer-capability-unknown' : 'inbox-only-size');
   return {
     ...result, id, ...(replyId && { replyId }), attempt, parts: count, nextPart, complete: attempt === 0 && nextPart === count,
     deliveryVerified: false, attachment: file, ...(interruption !== undefined && { interruption }),
-    ...(expectReply && { expectReply, automaticReply: file.size <= managedAttachmentBytes ? 'requires-peer-opt-in' : 'inbox-only-size' }),
+    ...(expectReply && { expectReply, automaticReply }),
   };
 }
 

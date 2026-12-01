@@ -149,6 +149,35 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if in.ChatReply && (in.Text == "What is six times seven?" || strings.HasSuffix(in.Text, "\n\nFollow-up question:\nWhat is six times seven?")) {
 			observed["state"], observed["reply"] = "completed", "42"
 		}
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "Plain message fixture") {
+			instructions, raw, found := strings.Cut(in.Text, "\n")
+			var page struct {
+				Question string `json:"question"`
+				Page     string `json:"document_page"`
+				Notes    string `json:"earlier_notes"`
+				Opening  string `json:"verified_message_opening"`
+				Previous string `json:"previous_ac_chat_reply"`
+			}
+			if !found || json.Unmarshal([]byte(raw), &page) != nil || page.Question != "" {
+				http.Error(w, "invalid plain message page", http.StatusBadRequest)
+				return
+			}
+			switch {
+			case strings.HasPrefix(instructions, "This verified page") && page.Notes == "" &&
+				strings.Contains(page.Page, "Plain message fixture"):
+				observed["state"], observed["reply"] = "completed", "Retained the first page of the peer's message."
+			case strings.HasPrefix(instructions, "Respond in text") && page.Notes == "Retained the first page of the peer's message.":
+				if strings.Contains(page.Opening, "What is the base?") && strings.Contains(page.Page, "Base=42") && page.Previous == "" {
+					observed["state"], observed["reply"] = "completed", "Base is 42."
+				} else if strings.Contains(page.Opening, "Continue the earlier answer.") && strings.Contains(page.Page, "Add one.") && page.Previous == "Base is 42." {
+					observed["state"], observed["reply"] = "completed", "43."
+				}
+			}
+			if observed["state"] != "completed" {
+				http.Error(w, "plain message lost its question, page order or parent context", http.StatusBadRequest)
+				return
+			}
+		}
 		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "Many pages fixture") {
 			_, raw, found := strings.Cut(in.Text, "\n")
 			var body struct {

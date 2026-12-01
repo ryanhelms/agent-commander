@@ -216,7 +216,7 @@ func (a *Agent) advertiseChatTopics(ctx context.Context, s identity.Session) {
 			return ""
 		}
 		for _, resource := range a.policy.Resources {
-			if resource.ID == receiver.Resource && resource.Chat && (!offersNamedChatTopics(resource.Capabilities) || !offersFileQuestions(resource.Capabilities)) {
+			if resource.ID == receiver.Resource && resource.Chat && (!offersNamedChatTopics(resource.Capabilities) || !offersFileQuestions(resource.Capabilities) || !offersPagedMessages(resource.Capabilities)) {
 				return resource.ID
 			}
 		}
@@ -331,7 +331,7 @@ func managedChatNoteContent(cfg actions.Config, receiver managedChat, note actio
 	if !note.DeliveryOnly && question && !note.ReceivedAt.Before(receiver.StartsAt) {
 		attachmentQuestion := note.Attachment != nil && receiver.AnswerTextAttachments && note.ExpectReply
 		switch {
-		case attachmentQuestion && note.Question != "" && note.Attachment.Size > pages.threshold:
+		case attachmentQuestion && (note.Question != "" || note.Attachment.Name == actions.ChatTextAttachmentName) && note.Attachment.Size > pages.threshold:
 			paged = receiver.TurnsSettled < managedChatTurnLimit || slices.Contains(receiver.Pending, note.ID) ||
 				receiver.retryFor(note.ID) != nil
 		case attachmentQuestion && note.Attachment.Size > actions.ManagedChatTextLimit:
@@ -380,7 +380,8 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	if expires.After(receiver.ExpiresAt) {
 		expires = receiver.ExpiresAt
 	}
-	if prior := a.priorChatText(s, receiver.Peer, note.ReplyTo); prior != "" {
+	prior := a.priorChatText(s, receiver.Peer, note.ReplyTo)
+	if prior != "" && !paged {
 		text = "Previous AC Chat message from this mailbox (context only):\n" + prior + "\n\nFollow-up question:\n" + text
 	}
 	attempt := "chat-" + note.ID
@@ -400,7 +401,7 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	var answer, failure string
 	var terminal bool
 	if paged {
-		answer, failure, terminal = a.advanceManagedTextPage(probe, a.localConfig(s), *receiver, note, retry)
+		answer, failure, terminal = a.advanceManagedTextPage(probe, a.localConfig(s), *receiver, note, prior, retry)
 	} else {
 		answer, failure, terminal = actions.ManagedChatTurnOutcome(probe, a.cfg.CommanderSocket, attempt,
 			receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
@@ -487,7 +488,7 @@ func (a *Agent) sendManagedChatFile(ctx context.Context, s identity.Session, bin
 	input.managedFileReply = true
 	input.managedFileReplyID = messageID
 	input.File = &actions.ChatFilePart{
-		ChatAttachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
+		ChatAttachment: actions.ChatAttachment{Name: actions.ChatTextAttachmentName, Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
 		Data:           data,
 	}
 	_, err := a.chatOperation(ctx, s, binding, "file-part", input)

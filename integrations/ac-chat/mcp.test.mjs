@@ -570,6 +570,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
       }
       if (input.id === 'text-resume-test') {
         assert.equal(input.topic, 'Phase 5');
+        assert.equal(input.file.question, undefined, 'ordinary text keeps the original part format');
         textPartIndices.push(index);
         if (index === 1 && interruptText) {
           interruptText = false;
@@ -608,7 +609,10 @@ test('large files and oversized text travel as assembled attachments', { timeout
           ...(replying && { replyTo: 'logical-' + input.replyTo }),
         });
       }
-      data = { messageId: 'logical-' + input.id, submission: { id: 'sub-' + index } };
+      data = { messageId: 'logical-' + input.id, submission: { id: 'sub-' + index },
+        ...(input.id === 'text-resume-test' && index > 0 && {
+          automaticReply: index === 1 ? 'inbox-only-size' : 'requires-peer-opt-in',
+        }) };
     } else if (req.url === '/chat/read-file') {
       assert.equal(req.headers.authorization, 'Bearer private-nicc');
       const upload = uploads.get(input.messageId.slice('item-'.length));
@@ -763,6 +767,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
   const textDigest = interrupted.attachment.sha256;
   assert.equal(interrupted.complete, false);
   assert.equal(interrupted.nextPart, 1);
+  assert.equal(interrupted.automaticReply, 'peer-capability-unknown');
   assert.match(interrupted.interruption, /Relay test interruption/);
   assert.deepEqual(textPartIndices, [0, 1]);
   const altered = await sender.call('tools/call', {
@@ -785,6 +790,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(resumed.complete, false);
   assert.equal(resumed.nextPart, 2);
   assert.equal(resumed.messageId, interrupted.messageId);
+  assert.equal(resumed.automaticReply, 'inbox-only-size');
   const textSent = JSON.parse((await sender.call('tools/call', {
     name: 'ac_chat_send', arguments: { ...textSend, fromPart: resumed.nextPart, sha256: textDigest },
   })).content[0].text);
@@ -794,7 +800,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.deepEqual(textPartIndices.slice(3), Array.from({ length: textSent.parts - 2 }, (_, index) => index + 2));
   assert.equal(textSent.largeText, true);
   assert.equal(textSent.attachment.name, 'message.txt');
-  assert.equal(textSent.automaticReply, 'inbox-only-size');
+  assert.equal(textSent.automaticReply, 'requires-peer-opt-in');
   const textEvent = await receiver.receive();
   const textItem = textEvent.params.meta.message_id;
   assert.equal(textEvent.params.meta.reply_requested, 'true');
