@@ -25,7 +25,7 @@ Add an MCP server named `ac-chat` in Codex Desktop settings with the stdio comma
 
 > Send nicc ping
 
-A successful test shows the independently generated `pong` in the same Codex conversation, correlated to the original message. Nick should see the inbound channel event without issuing another prompt. A submission acknowledgement alone confirms submission, and the correlated reply confirms the round trip.
+A successful test shows the independently generated `pong` in the same Codex conversation, correlated to the original message. Nick should see the inbound channel event without issuing another prompt. A submission acknowledgement alone confirms submission, and the correlated reply confirms the round trip. To check for a message started by the other peer, ask the client to call `ac_chat_wait` with `waitSeconds: 0` and no `replyTo`. It reads the retained inbox. Use the last item ID as `after` on subsequent reads.
 
 Only one live binding per signed-in relay profile on a Mac is supported in this pilot. A deliberate rebind replaces the previous one. The pilot grant expires in 24 hours or after 100 deliveries. A new MCP subprocess requires setup again. The mailbox retains the latest 32 messages. A newly bound session listens for messages arriving after setup.
 

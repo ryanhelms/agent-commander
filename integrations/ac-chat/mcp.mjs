@@ -21,10 +21,10 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Reuse the same id when retrying this exact note.', {
     to: string, text: string, id: string,
   }, ['to', 'text']),
-  tool('ac_chat_wait', 'Wait for a reply to the messageId from ac_chat_send. Waits up to 10 seconds per call.', {
-    replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
-  }, ['replyTo']),
-  tool('ac_chat_reply', 'Reply to the message_id of an incoming AC Chat channel event.', {
+  tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use replyTo for a specific sent message, or after to read beyond the last inbox item ID. Waits up to 10 seconds per call.', {
+    after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
+  }, []),
+  tool('ac_chat_reply', 'Reply to the ID of an incoming note from the current binding or a channel event.', {
     messageId: string, text: string,
   }, ['messageId', 'text']),
 ];
@@ -130,7 +130,7 @@ async function call(name, input) {
   if (name === 'ac_chat_wait') {
     const current = binding;
     const result = await daemon('wait', {
-      after: current.after, replyTo: args.replyTo, waitSeconds: args.waitSeconds ?? 10,
+      after: args.after, replyTo: args.replyTo, waitSeconds: args.waitSeconds ?? 10,
     }, current.token);
     if (current !== binding) throw new Error('The AC Chat binding changed during the wait.');
     return result;

@@ -60,8 +60,15 @@ test('existing chats bind locally, get a channel notification and correlate a re
       assert.equal(input.text, 'pong');
       data = { messageId: 'response' };
     } else if (req.headers.authorization === 'Bearer private-ryan') {
-      assert.equal(input.replyTo, 'request');
-      data = { messages: [{ id: 'reply', from: 'nicc', text: 'pong', replyTo: 'request' }] };
+      const peerPing = { id: 'peer-ping', from: 'nicc', text: 'ping' };
+      const pong = { id: 'reply', from: 'nicc', text: 'pong', replyTo: 'request' };
+      if (input.replyTo === 'request' || input.after === 'peer-ping') {
+        data = { messages: [pong] };
+      } else {
+        assert.equal(input.replyTo, undefined);
+        assert.equal(input.after, undefined);
+        data = { messages: [peerPing, pong] };
+      }
     } else if (!input.after) {
       pendingPing = res;
       return;
@@ -102,4 +109,8 @@ test('existing chats bind locally, get a channel notification and correlate a re
   assert.equal(JSON.parse(reply.content[0].text).messageId, 'response');
   const result = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { replyTo: 'request' } });
   assert.equal(JSON.parse(result.content[0].text).messages[0].text, 'pong');
+  const inbox = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { waitSeconds: 0 } });
+  assert.deepEqual(JSON.parse(inbox.content[0].text).messages.map(note => note.text), ['ping', 'pong']);
+  const after = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { after: 'peer-ping', waitSeconds: 0 } });
+  assert.deepEqual(JSON.parse(after.content[0].text).messages.map(note => note.text), ['pong']);
 });
