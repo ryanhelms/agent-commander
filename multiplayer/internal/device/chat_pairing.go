@@ -147,3 +147,23 @@ func (a *Agent) renewChatPairing(ctx context.Context, s identity.Session) {
 		_ = a.clearChatPairing(s, *registered, false)
 	}
 }
+
+// Only the authenticated claim of this part can satisfy its local count check.
+// The direct owner grant, its expiry, and all action receipts remain in force.
+// An older relay or a mismatch falls back to counting the local receipts.
+func useChatFileDebit(grants []actions.Grant, child control.Child, debit *control.ChatFileDebit) {
+	if debit == nil || child.Action != actions.ChatFileAction || child.GrantGroup != "" ||
+		debit.PairingID == "" || debit.StartsAt.IsZero() || !debit.ExpiresAt.After(debit.StartsAt) ||
+		debit.Used < 1 || debit.Used > debit.MaxUses {
+		return
+	}
+	usageID := chatPairingUsageID(managedChat{PairingID: debit.PairingID, WindowStartsAt: debit.StartsAt}, child.Action)
+	for i, grant := range grants {
+		if grant.Resource == child.Resource && grant.Peer == child.Sender && grant.Group == "" && grant.Action == child.Action &&
+			grant.Approval == "auto" && grant.BudgetTokens == 0 && grant.MaxUses > 0 &&
+			int64(grant.MaxUses) == debit.MaxUses && grant.UsageID == usageID && grant.ExpiresAt.Equal(debit.ExpiresAt) {
+			grants[i].MaxUses = 0 // This single action has already consumed one use of the same allowance.
+			return
+		}
+	}
+}

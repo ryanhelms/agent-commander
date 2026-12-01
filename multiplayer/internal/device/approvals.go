@@ -19,12 +19,13 @@ import (
 const maxApprovalWait = 24 * time.Hour
 
 type claimedRequest struct {
-	child        control.Child
-	payload      []byte
-	peer         devicekeys.Public
-	arrived      time.Time
-	buildExpires time.Time // Authenticated challenge deadline for app.build, independent of the signed envelope.
-	timer        *time.Timer
+	child         control.Child
+	payload       []byte
+	peer          devicekeys.Public
+	arrived       time.Time
+	chatFileDebit *control.ChatFileDebit
+	buildExpires  time.Time // Authenticated challenge deadline for app.build, independent of the signed envelope.
+	timer         *time.Timer
 }
 
 // Approval is a request waiting for the owner, as the tray shows it.

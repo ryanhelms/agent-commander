@@ -286,38 +286,70 @@ func denyUnavailableForGrant(ctx context.Context, tx pgx.Tx, resource, sender st
 	return err
 }
 
+// ChatFileDebit tells the owning device which standing allowance the relay
+// debited atomically with this claim. It is returned only to the receiver.
+type ChatFileDebit struct {
+	PairingID string    `json:"pairingId"`
+	StartsAt  time.Time `json:"startsAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Used      int64     `json:"used"`
+	MaxUses   int64     `json:"maxUses"`
+}
+
+type grantUse struct {
+	source    string
+	fileDebit *ChatFileDebit
+}
+
 // Consume under the same serializable transaction as the child execution claim.
 // A refused claim leaves both usage ledgers unchanged.
-func consume(ctx context.Context, tx pgx.Tx, c Child) (string, bool, error) {
+func consume(ctx context.Context, tx pgx.Tx, c Child) (grantUse, bool, error) {
 	var perAction, spendsUse bool
-	var source string
-	err := tx.QueryRow(ctx, `SELECT g.per_action,g.source,mp_action_spends_use(a.action) FROM mp_resources r JOIN mp_grants g ON g.resource=r.id
+	var pairingID string
+	var debit grantUse
+	err := tx.QueryRow(ctx, `SELECT g.per_action,g.source,mp_action_spends_use(a.action),g.chat_pairing FROM mp_resources r JOIN mp_grants g ON g.resource=r.id
         JOIN mp_selected_grant_actions a ON (a.resource,a.grantee,a.source)=(g.resource,g.grantee,g.source) AND a.action=$5
         WHERE g.grantee=$1 AND r.id=$2 AND r.device=$3 AND r.owner_id=$4 AND $5=ANY(r.actions) AND $5=ANY(g.actions)
         AND a.expires_at>clock_timestamp() AND $6::timestamptz>clock_timestamp()
-        AND mp_workspace_handoff_allowed(r.workspace_id,r.owner_id,$1) FOR UPDATE OF g`, c.Sender, c.Resource, c.Device, c.Owner, c.Action, c.ExpiresAt).Scan(&perAction, &source, &spendsUse)
+        AND mp_workspace_handoff_allowed(r.workspace_id,r.owner_id,$1) FOR UPDATE OF g`, c.Sender, c.Resource, c.Device, c.Owner, c.Action, c.ExpiresAt).Scan(&perAction, &debit.source, &spendsUse, &pairingID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return grantUse{}, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return grantUse{}, false, err
 	}
 	if !spendsUse {
-		return source, true, nil
+		return debit, true, nil
 	}
 	if perAction {
-		tag, err := tx.Exec(ctx, `UPDATE mp_grant_limits SET used=used+1 WHERE resource=$1 AND grantee=$2 AND action=$3 AND source=$5 AND used<max_uses AND expires_at>clock_timestamp() AND $4::timestamptz>clock_timestamp()`, c.Resource, c.Sender, c.Action, c.ExpiresAt, source)
-		if err != nil || tag.RowsAffected() == 0 {
-			return "", false, err
+		var used, maxUses int64
+		var expiry time.Time
+		err := tx.QueryRow(ctx, `UPDATE mp_grant_limits SET used=used+1
+			WHERE resource=$1 AND grantee=$2 AND action=$3 AND source=$5 AND used<max_uses
+			AND expires_at>clock_timestamp() AND $4::timestamptz>clock_timestamp()
+			RETURNING used,max_uses,expires_at`, c.Resource, c.Sender, c.Action, c.ExpiresAt, debit.source).Scan(&used, &maxUses, &expiry)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return grantUse{}, false, nil
 		}
-		_, err = tx.Exec(ctx, `UPDATE mp_grants SET used=used+1 WHERE resource=$1 AND grantee=$2 AND source=$3`, c.Resource, c.Sender, source)
-		return source, err == nil, err
+		if err != nil {
+			return grantUse{}, false, err
+		}
+		_, err = tx.Exec(ctx, `UPDATE mp_grants SET used=used+1 WHERE resource=$1 AND grantee=$2 AND source=$3`, c.Resource, c.Sender, debit.source)
+		if err != nil {
+			return grantUse{}, false, err
+		}
+		if pairingID != "" && debit.source == "" && c.Action == chatFileAction {
+			debit.fileDebit = &ChatFileDebit{
+				PairingID: pairingID, StartsAt: expiry.Add(-chatLeaseWindow), ExpiresAt: expiry, Used: used, MaxUses: maxUses,
+			}
+		}
+		return debit, true, nil
 	}
-	tag, err := tx.Exec(ctx, `UPDATE mp_grants SET used=used+1 WHERE resource=$1 AND grantee=$2 AND source=$4 AND used<max_uses AND expires_at>clock_timestamp() AND $3::timestamptz>clock_timestamp()`, c.Resource, c.Sender, c.ExpiresAt, source)
+	tag, err := tx.Exec(ctx, `UPDATE mp_grants SET used=used+1 WHERE resource=$1 AND grantee=$2 AND source=$4 AND used<max_uses AND expires_at>clock_timestamp() AND $3::timestamptz>clock_timestamp()`, c.Resource, c.Sender, c.ExpiresAt, debit.source)
 	if err != nil || tag.RowsAffected() == 0 {
-		return "", false, err
+		return grantUse{}, false, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO mp_grant_limits(resource,grantee,action,used,source) VALUES($1,$2,$3,1,$4)
-		ON CONFLICT(resource,grantee,source,action) DO UPDATE SET used=mp_grant_limits.used+1`, c.Resource, c.Sender, c.Action, source)
-	return source, err == nil, err
+		ON CONFLICT(resource,grantee,source,action) DO UPDATE SET used=mp_grant_limits.used+1`, c.Resource, c.Sender, c.Action, debit.source)
+	return debit, err == nil, err
 }

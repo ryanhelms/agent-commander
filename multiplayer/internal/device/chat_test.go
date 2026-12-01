@@ -163,7 +163,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		t.Fatalf("managed reply or sole turn missing: %+v, starts=%d", managedResult, nick.workspaceStarts.Load())
 	}
 	var messageMode struct{ AnswerMessages bool }
-	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run, AnswerMessages: true}, &messageMode)
+	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, Anchor: nick.run, AnswerMessages: true, KeepPaired: true}, &messageMode)
 	if !messageMode.AnswerMessages {
 		t.Fatal("message opt-in was not reported")
 	}

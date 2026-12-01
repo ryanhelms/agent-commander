@@ -633,8 +633,9 @@ func (a *Agent) deliver(ctx context.Context, s identity.Session, l control.Lease
 	}
 	payload, verify := a.keys.Open(peer, header(c, "request"), c.Envelope)
 	var claim struct {
-		Claimed bool
-		Child   struct{ GrantGroup string }
+		Claimed       bool
+		Child         struct{ ID, GrantGroup string }
+		ChatFileDebit *control.ChatFileDebit
 	}
 	claimStarted := time.Now()
 	e = a.remote(ctx, s, "POST", "/v1/children/"+id+"/claim", proof(l), &claim)
@@ -649,6 +650,9 @@ func (a *Agent) deliver(ctx context.Context, s identity.Session, l control.Lease
 	}
 	c.GrantGroup = claim.Child.GrantGroup
 	p := claimedRequest{child: c, payload: payload, peer: peer, arrived: time.Now().UTC()}
+	if claim.Child.ID == c.ID {
+		p.chatFileDebit = claim.ChatFileDebit
+	}
 	if verify == nil && c.Action == "app.build" {
 		challenge, err := actions.ParseDesktopBuildChallenge(payload)
 		if err != nil {
@@ -687,7 +691,9 @@ func (a *Agent) finish(ctx context.Context, s identity.Session, l control.Lease,
 		}
 		task, cancel := context.WithDeadline(ctx, deadline)
 		started := time.Now()
-		result, actionErr = actions.Execute(task, a.localConfig(s), actions.Request{ID: c.ID, Peer: c.Sender, Group: c.GrantGroup, Resource: c.Resource, Action: c.Action, Payload: p.payload, Deadline: c.ExpiresAt})
+		cfg := a.localConfig(s)
+		useChatFileDebit(cfg.Grants, c, p.chatFileDebit)
+		result, actionErr = actions.Execute(task, cfg, actions.Request{ID: c.ID, Peer: c.Sender, Group: c.GrantGroup, Resource: c.Resource, Action: c.Action, Payload: p.payload, Deadline: c.ExpiresAt})
 		if c.Action == "agent.handoff" {
 			a.traceHandoff("recipient", "local_delivery", c.ID, c.Parent, started, time.Now(), actionErr == nil)
 		}
