@@ -251,15 +251,24 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	if actions.ChatInlineTextFits(answer) {
 		input.Text = answer
 		_, err = a.sendChat(probe, s, binding, input, note.MessageID)
-	} else {
-		data := []byte(answer)
-		digest := sha256.Sum256(data)
-		input.ReplyTo = note.ID
-		input.File = &actions.ChatFilePart{
-			ChatAttachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
-			Data:           data,
-		}
-		_, err = a.chatOperation(probe, s, binding, "file-part", input)
+		return err == nil
+	}
+	data := []byte(answer)
+	digest := sha256.Sum256(data)
+	input.ReplyTo = note.ID
+	input.File = &actions.ChatFilePart{
+		ChatAttachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
+		Data:           data,
+	}
+	_, err = a.chatOperation(probe, s, binding, "file-part", input)
+	var refusal *chatGrantRefusal
+	if errors.As(err, &refusal) && refusal.action == actions.ChatFileAction && slices.Contains(refusal.available, actions.ChatAction) {
+		// The relay did not admit the attachment. Only the separately granted
+		// text action can carry this status, without exposing any answer text.
+		_, err = a.sendChat(probe, s, binding, chatInput{
+			To: receiver.PeerHandle, ID: "file-delivery-status-" + note.ID, DeliveryOnly: true,
+			Text: "The reply needs an attachment. AC Chat file delivery is unavailable for this pairing.",
+		}, note.MessageID)
 	}
 	return err == nil
 }

@@ -543,6 +543,29 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if string(multibyteBody.Data) != strings.Repeat("🌐", 1300) {
 		t.Fatalf("managed multibyte reply changed: received %d bytes", len(multibyteBody.Data))
 	}
+	ryanSession, err := ryan.agent.getSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ryan.must(t, ctx, "/tray/revoke", input{
+		ID: grantID(ownerChatResource(ryanSession), nickSession.User, actions.ChatFileAction),
+	}, nil)
+	var blockedFile, laterNote struct{ MessageID string }
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, ID: "managed-file-grant-removed",
+		Text: "Reply with the multibyte sample."}, &blockedFile)
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, ID: "managed-note-after-file-grant",
+		Text: "What is six times seven?"}, &laterNote)
+	var laterAnswer inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: laterNote.MessageID, WaitSeconds: 10}, &laterAnswer)
+	if len(laterAnswer.Messages) != 1 || laterAnswer.Messages[0].Text != "42" {
+		t.Fatalf("a refused file reply blocked the next question: %+v", laterAnswer)
+	}
+	var notice inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: blockedFile.MessageID}, &notice)
+	if len(notice.Messages) != 1 || !notice.Messages[0].DeliveryOnly || notice.Messages[0].Attachment != nil ||
+		!strings.Contains(notice.Messages[0].Text, "file delivery is unavailable") {
+		t.Fatalf("missing correlated file-grant notice: %+v", notice)
+	}
 	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
 	nickSession, err = nick.agent.getSession(ctx)
 	if err != nil {
