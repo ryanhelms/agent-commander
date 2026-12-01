@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"agentcommander.network/hostkit"
 )
 
 var (
@@ -20,7 +22,7 @@ const workspaceHandoffTextLimit = 116 << 10
 
 // ManagedChatReplyMaxBytes leaves enough room for even a fully escaped
 // reply inside the device helper's bounded workspace-handoff response.
-const ManagedChatReplyMaxBytes = 8 << 10
+const ManagedChatReplyMaxBytes = hostkit.ManagedChatReplyMaxBytes
 
 type workspaceHandoffInput struct {
 	Workspace    string    `json:"workspace"`
