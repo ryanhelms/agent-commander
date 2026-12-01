@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -104,6 +105,20 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	if len(result.Messages) != 1 || result.Messages[0].Text != "pong" ||
 		result.Messages[0].From != nick.handle || result.Messages[0].ReplyTo != sent.MessageID {
 		t.Fatalf("unexpected reply: %+v", result)
+	}
+	// Previously delivered notes must not exhaust interactive messaging when
+	// the owner enables the smaller, independent managed turn budget.
+	for index := 0; index < managedChatTurnLimit; index++ {
+		must(ryan, "send", ryanBinding.Token, chatInput{To: nick.handle, Text: "previous note",
+			ID: fmt.Sprintf("previous-note-%d", index)}, nil)
+	}
+	var previous inbox
+	must(nick, "wait", replacement.Token, chatInput{After: received.Messages[0].ID, WaitSeconds: 5}, &previous)
+	for len(previous.Messages) < managedChatTurnLimit {
+		if !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("previous messages were not delivered")
+		}
+		must(nick, "wait", replacement.Token, chatInput{After: received.Messages[0].ID}, &previous)
 	}
 	// Enroll the owner-managed receiver, then use no Nick-side chat client.
 	nick.managedChat.Store(true)

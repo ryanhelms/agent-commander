@@ -51,7 +51,7 @@ func (a *Agent) activeChat(s identity.Session, token string) (chatBinding, error
 	return binding, nil
 }
 
-func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput, maxUses int) (chatBinding, error) {
+func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput) (chatBinding, error) {
 	if !idPattern.MatchString(in.As) || !idPattern.MatchString(in.AllowFrom) || in.As == in.AllowFrom {
 		return chatBinding{}, errors.New("provide your signed-in handle and one different peer handle")
 	}
@@ -98,7 +98,7 @@ func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput
 		return chatBinding{}, err
 	}
 	if err := a.grant(ctx, s, input{
-		Resource: resource, Handle: peer.Handle, Capability: actions.ChatAction, Approval: "auto", ExpiresAt: expires, MaxUses: maxUses,
+		Resource: resource, Handle: peer.Handle, Capability: actions.ChatAction, Approval: "auto", ExpiresAt: expires,
 	}, false); err != nil {
 		return chatBinding{}, err
 	}
@@ -123,7 +123,7 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	defer a.edit.Unlock()
 	a.managedChatMu.Lock()
 	defer a.managedChatMu.Unlock()
-	binding, err := a.enrollChat(ctx, s, in, 0)
+	binding, err := a.enrollChat(ctx, s, in)
 	if err != nil {
 		return nil, err
 	}

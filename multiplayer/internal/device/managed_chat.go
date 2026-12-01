@@ -11,6 +11,8 @@ import (
 	"agentcommander.network/pilot/internal/identity"
 )
 
+const managedChatTurnLimit = 10
+
 type managedChat struct {
 	Handle         string    `json:"handle"`
 	Peer           string    `json:"peer"`
@@ -19,6 +21,7 @@ type managedChat struct {
 	Resource       string    `json:"resource"`
 	Anchor         string    `json:"anchor"`
 	AnswerMessages bool      `json:"answerMessages,omitempty"`
+	TurnsSettled   int       `json:"turnsSettled,omitempty"`
 	After          string    `json:"after,omitempty"`
 	StartsAt       time.Time `json:"startsAt"`
 	ExpiresAt      time.Time `json:"expiresAt"`
@@ -55,7 +58,7 @@ func (a *Agent) bindManagedChat(ctx context.Context, s identity.Session, in chat
 		}
 		return nil, err
 	}
-	binding, err := a.enrollChat(ctx, s, in, 10)
+	binding, err := a.enrollChat(ctx, s, in)
 	if err != nil {
 		return nil, err
 	}
@@ -135,10 +138,12 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 		return
 	}
 	for _, note := range inbox.Messages {
-		if note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping") && note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
+		if receiver.TurnsSettled < managedChatTurnLimit && note.Attachment == nil &&
+			(receiver.AnswerMessages || note.Text == "ping") && note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
 			if !a.processManagedChatNote(ctx, s, receiver, note) {
 				return
 			}
+			receiver.TurnsSettled++
 		}
 		receiver.After = note.ID
 		next := receiver
