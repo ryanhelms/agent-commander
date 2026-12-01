@@ -66,7 +66,7 @@ const tools = [
   tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and verified against the inbox digest. Supply sha256 to verify an older peer. Without path, returns paged text starting at offset. Set binary to get one base64 page.', {
     messageId: string, path: string, sha256: string, offset, binary: { type: 'boolean' }, maxBytes: { type: 'integer', minimum: 4, maximum: 1024 * 1024 },
   }, ['messageId']),
-  tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use replyTo for a specific sent message, or after to read beyond the last inbox item ID. Waits up to 10 seconds per call.', {
+  tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use the original sent message ID as replyTo. Omit after to include an archived match. Use after by itself to read beyond the last live inbox item ID. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, []),
   tool('ac_chat_sent', 'Read outgoing messages recorded locally for this paired peer, newest first. A record is a send attempt; use message or file status to verify delivery. Earlier pilot sends may have no local copy.', {
