@@ -860,8 +860,8 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("POST /chat/bind-friends", m.bindAutomaticFriendChat)
 	mux.HandleFunc("POST /chat/unbind-friends", m.unbindAutomaticFriendChat)
 	mux.HandleFunc("POST /chat/{verb}", func(w http.ResponseWriter, r *http.Request) {
-		server, verb := r.Header.Get("X-Commander-Server"), r.PathValue("verb")
-		if server == "" && verb == "connect-managed" {
+		server, operation := r.Header.Get("X-Commander-Server"), r.PathValue("verb")
+		if server == "" && operation == "connect-managed" {
 			var err error
 			server, err = m.automaticFriendChatServer(w, r)
 			if err != nil {
@@ -869,7 +869,7 @@ func (m *Manager) Handler() http.Handler {
 				return
 			}
 		}
-		a, err := m.coordinatorAgent(server, verb != "wait")
+		a, err := m.coordinatorAgent(server, operation != "wait")
 		if err != nil {
 			reply(w, nil, err)
 			return
