@@ -526,7 +526,7 @@ func (s *service) workerState(req *http.Request, actor string) (outcome, error) 
 		} else if ended(in.State) {
 			s.finishWorkspaceHandoff(req.Context(), r.InitialWorkspaceHandoffID, w, in.State, "")
 			if in.State == "failed" && in.Error == hostkit.ChatProviderThrottled {
-				if handoff := s.state.WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; handoff != nil && handoff.Worker == w.ID && handoff.ChatReply && handoff.State == "failed" {
+				if handoff := s.teamsState().WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; handoff != nil && handoff.Worker == w.ID && handoff.ChatReply && handoff.State == "failed" {
 					handoff.Failure = hostkit.ChatProviderThrottled
 				}
 			}
