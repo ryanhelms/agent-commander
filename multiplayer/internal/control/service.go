@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -137,6 +138,11 @@ func problem(w http.ResponseWriter, err error) {
 		f = &fault{404, "not found"}
 	case errors.As(err, &pg) && (pg.Code == "23505" || pg.Code == "23503"):
 		f = &fault{409, "operation conflicts with existing state"}
+	case errors.As(err, &pg) && strings.HasPrefix(pg.Code, "53"):
+		// Class 53 is insufficient resources (53100 disk_full, 53200 out_of_memory,
+		// 53300 too_many_connections). Name it so clients stop retrying large
+		// uploads and operators see the cause instead of a generic outage.
+		f = &fault{http.StatusInsufficientStorage, "relay storage full"}
 	default:
 		f = &fault{503, "control store unavailable"}
 	}
