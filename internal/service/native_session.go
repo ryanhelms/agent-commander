@@ -110,16 +110,17 @@ func (s *service) serveNativeHistoryPage(w http.ResponseWriter, req *http.Reques
 	stoppedReplay := source == "" && s.requiresStoppedHistory(ref)
 	replayNotReady := stoppedReplay && worker.State != "stopped"
 	if stoppedReplay && !replayNotReady {
-		if s.stoppedHistoryReads == nil {
-			s.stoppedHistoryReads = make(map[string]int)
+		state := s.agentsState()
+		if state.stoppedHistoryReads == nil {
+			state.stoppedHistoryReads = make(map[string]int)
 		}
-		s.stoppedHistoryReads[workerID]++
+		state.stoppedHistoryReads[workerID]++
 		defer func() {
 			s.mu.Lock()
-			if s.stoppedHistoryReads[workerID] == 1 {
-				delete(s.stoppedHistoryReads, workerID)
+			if state.stoppedHistoryReads[workerID] == 1 {
+				delete(state.stoppedHistoryReads, workerID)
 			} else {
-				s.stoppedHistoryReads[workerID]--
+				state.stoppedHistoryReads[workerID]--
 			}
 			s.mu.Unlock()
 		}()
@@ -130,7 +131,7 @@ func (s *service) serveNativeHistoryPage(w http.ResponseWriter, req *http.Reques
 	if source == "live" {
 		read = func(_ context.Context, ref NativeSession, _ string, cursor string, limit uint32) (json.RawMessage, error) {
 			s.mu.Lock()
-			page, err := s.liveSource.page(workerID, ref, turnID, kind, cursor, int(limit))
+			page, err := s.agentsState().liveSource.page(workerID, ref, turnID, kind, cursor, int(limit))
 			s.mu.Unlock()
 			if err != nil {
 				return nil, err
@@ -343,20 +344,21 @@ func (s *service) restoreNativeHistories(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	if s.readingHistory == nil {
-		s.readingHistory = make(map[string]bool)
+	state := s.agentsState()
+	if state.readingHistory == nil {
+		state.readingHistory = make(map[string]bool)
 	}
 	var targets []historyTarget
-	for _, run := range s.agentsState().Runs {
+	for _, run := range state.Runs {
 		for _, w := range run.Workers {
-			if w.NativeSession == nil || s.readingHistory[w.ID] || len(w.Console) != 0 || w.ProviderAvailability == providerReattaching {
+			if w.NativeSession == nil || state.readingHistory[w.ID] || len(w.Console) != 0 || w.ProviderAvailability == providerReattaching {
 				continue
 			}
 			if s.requiresStoppedHistory(*w.NativeSession) && w.State != "stopped" {
 				continue
 			}
 			targets = append(targets, historyTarget{w.ID, w.Worktree, w.State, *w.NativeSession, lastSequence(w)})
-			s.readingHistory[w.ID] = true
+			state.readingHistory[w.ID] = true
 		}
 	}
 	s.mu.Unlock()
@@ -370,7 +372,7 @@ func (s *service) restoreNativeHistories(ctx context.Context) {
 			cancel()
 		}
 		s.mu.Lock()
-		delete(s.readingHistory, t.id)
+		delete(state.readingHistory, t.id)
 		_, w := s.worker(t.id)
 		// A stop can finish while reopening the transcript. That changes the
 		// assignment's state, but leaves its native conversation and console intact.

@@ -4,9 +4,25 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
+	"os/exec"
 	"strings"
 	"testing"
 )
+
+// TestRemotePageKeepsPlace runs the embedded page's own script through remote/page_test.js: Back from
+// a watched worker returns to the same row and scroll position, and an answered approval keeps its
+// place with its outcome. The page is JavaScript, so the check needs Node and is skipped without it.
+func TestRemotePageKeepsPlace(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed; the Remote page's behaviour checks did not run")
+	}
+	out, err := exec.Command(node, "remote/page_test.js", "remote/index.html").CombinedOutput()
+	if err != nil {
+		t.Fatalf("remote page behaviour: %v\n%s", err, out)
+	}
+	t.Logf("\n%s", out)
+}
 
 func TestRemotePairingAndAPI(t *testing.T) {
 	m := testManager(t)
