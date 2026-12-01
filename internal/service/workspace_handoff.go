@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ type workspaceHandoffInput struct {
 	ManualStart  bool      `json:"manualStart,omitempty"`
 	CaptureReply bool      `json:"captureReply,omitempty"`
 	ChatReply    bool      `json:"chatReply,omitempty"`
+	ChatClient   string    `json:"chatClient,omitempty"`
 	ExpectedHead string    `json:"expectedHead,omitempty"`
 	ExpiresAt    time.Time `json:"expiresAt"`
 }
@@ -104,7 +106,7 @@ func (s *service) getWorkspaceHandoff(req *http.Request, actor string) (outcome,
 // already reserved under this ID is a replay, so it skips the hooks.
 func (s *service) handoffHookSubject(req *http.Request, body []byte) (HookSubject, bool) {
 	var in workspaceHandoffInput
-	if json.Unmarshal(body, &in) != nil || in.ChatReply {
+	if json.Unmarshal(body, &in) != nil || in.ChatReply || in.ChatClient != "" {
 		// Reply-only messages are untrusted text, with no project hooks or tools.
 		return HookSubject{}, false
 	}
@@ -127,11 +129,17 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 	if err := decode(req, &in); err != nil {
 		return outcome{}, err
 	}
+	directChat := in.ChatClient != ""
 	if !workspaceHandoffID.MatchString(id) || !workspaceHandoffID.MatchString(in.Workspace) ||
-		!workspaceHandoffID.MatchString(in.Anchor) || strings.TrimSpace(in.Title) == "" || len(in.Title) > 200 ||
+		(!directChat && !workspaceHandoffID.MatchString(in.Anchor)) || strings.TrimSpace(in.Title) == "" || len(in.Title) > 200 ||
 		strings.TrimSpace(in.Text) == "" || len(in.Text) > workspaceHandoffTextLimit || in.ExpiresAt.IsZero() ||
 		(in.ExpectedHead != "" && !workspaceHandoffHead.MatchString(in.ExpectedHead)) {
 		return outcome{}, bad("invalid workspace handoff")
+	}
+	if directChat && (!in.ChatReply || !in.AutoStart || in.ManualStart || in.CaptureReply ||
+		in.Anchor != "" || in.ExpectedHead != "" || !strings.HasPrefix(in.Workspace, "chat-") ||
+		(in.ChatClient != "claude" && in.ChatClient != "codex")) {
+		return outcome{}, bad("invalid provider-driven chat reply")
 	}
 
 	// The local startup decision is independent of the immutable handoff.
@@ -152,12 +160,26 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 		return outcome{}, conflict("workspace handoff expired before reservation")
 	}
 
-	anchor := s.run(in.Anchor)
-	if anchor == nil {
-		return outcome{}, missing("workspace anchor run")
-	}
-	if anchor.WorkspaceHandoffDestination != "" && anchor.WorkspaceHandoffDestination != in.Workspace {
-		return outcome{}, conflict("workspace anchor is assigned to another inbox")
+	var anchor *Run
+	if directChat {
+		// The launcher needs an existing directory for the runner. The
+		// reply-only provider itself starts in a separate temporary directory.
+		dir, err := filepath.Abs(filepath.Join(filepath.Dir(s.path), "chat-replies"))
+		if err != nil {
+			return outcome{}, err
+		}
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return outcome{}, err
+		}
+		anchor = &Run{Project: "AC Chat", Path: dir, Client: in.ChatClient}
+	} else {
+		anchor = s.run(in.Anchor)
+		if anchor == nil {
+			return outcome{}, missing("workspace anchor run")
+		}
+		if anchor.WorkspaceHandoffDestination != "" && anchor.WorkspaceHandoffDestination != in.Workspace {
+			return outcome{}, conflict("workspace anchor is assigned to another inbox")
+		}
 	}
 	if in.ChatReply && (!in.AutoStart || in.ExpectedHead != "" || (anchor.Client != "claude" && anchor.Client != "codex") || !strings.HasPrefix(in.Workspace, "chat-")) {
 		return outcome{}, bad("invalid reply-only chat handoff")
@@ -211,7 +233,12 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 				"code": "workspace_auto_start_disabled", "error": "workspace coordinator auto-start is disabled",
 			}, code: http.StatusConflict}, nil
 		}
-		prepared, err := s.prepareLaunch(req.Context(), launchPrerequisites{path: anchor.Path, client: anchor.Client, chatReplyOnly: in.ChatReply})
+		launch := launchPrerequisites{path: anchor.Path, client: anchor.Client, chatReplyOnly: in.ChatReply}
+		if directChat {
+			// This directory is service-owned; do not probe it as a project.
+			launch.host = "localhost"
+		}
+		prepared, err := s.prepareLaunch(req.Context(), launch)
 		if err != nil {
 			return outcome{}, err
 		}

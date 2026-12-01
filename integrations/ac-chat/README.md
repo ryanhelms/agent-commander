@@ -35,7 +35,15 @@ Use this mode when the receiving chat will be closed. The receiving Mac needs th
 3. Close the setup chat and keep Agent Commander signed in and running. The sending peer sees a correlated answer in their sending chat. The receiver can review the question and answer in the `AC Chat reply` run in Agent Commander or read incoming notes using `ac_chat_managed_inbox` with their own handle.
 4. Use `ac_chat_connect_managed` when sending from a different chat, or `ac_chat_stop_managed` to stop the receiver. If you choose to switch to Claude Channels, start the Channels session below and use `ac_chat_setup` in it.
 
-## Keep the mailbox paired
+## Automatically chat with relay friends
+
+Call `ac_chat_setup_friends` once with `client: "claude"` or `client: "codex"`. This setting applies to all signed-in relays on this Mac and to relays that connect later. Keep the signed-in Agent Commander app running. It opens a private reply-only provider turn when an accepted friend sends a question, even with the receiving chat closed. The selected provider needs its usual local sign-in.
+
+Newly accepted friends can use this mode immediately once the relay receives the app's opt-in. AC Chat creates no per-friend lease and counts no messages or automatic turns against a friend allowance. Removing a friend ends the relay's automatic access immediately. `ac_chat_stop_friends` disables automatic chat app-wide and withdraws the offer from connected relays. Existing explicit pairings and optional Claude Code Channels remain available.
+
+To send from a chat, call `ac_chat_connect_managed` with your signed-in handle as `as` and your friend's handle as `peer`. If the combination matches more than one connected relay, set `AC_CHAT_SERVER` to the intended relay's local server ID in the MCP server environment. The tool keeps later sends, waits, and reads on the selected relay.
+
+## Keep an explicit mailbox paired
 
 With an updated relay and both endpoint helpers, set `keepPaired: true` at setup when the owner wants an ongoing AC Chat pairing. The choice is available with the Commander-managed receiver and with interactive or Claude Code Channels setup. Commander renews the same relay mailbox while signed in, including after a restart or a missed renewal. Each lease has separate message and attachment allowances. Managed automatic turns have their own budget, which renews with the mailbox lease. Explicit stop, a replacement owner grant, and ending the relay friendship prevent renewal. Updated helpers keep a separate local checkpoint for a persistent receiver. If an older build rewrites the general policy, the updated helper can recover the receiver only when the relay confirms the existing pairing. Reopen a chat with `ac_chat_connect_managed` to reuse the mailbox. In a configured Claude Code Channels session, verify the Channels startup notice when reconnecting to an interactive mailbox.
 

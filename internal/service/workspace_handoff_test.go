@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -356,11 +357,83 @@ func TestWorkspaceHandoffChatReplyStartsSeparateTextOnlyTurn(t *testing.T) {
 	}
 }
 
+func TestWorkspaceHandoffChatReplyUsesSelectedProviderWithoutAnchor(t *testing.T) {
+	f := newFixture(t)
+	var err error
+	f.api, err = New(f.dir, directReplyLauncher{f.p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, client := range []string{"claude", "codex"} {
+		route := "/v1/network/workspace-handoffs/chat-" + client
+		input := workspaceHandoffInput{Workspace: "chat-test", ChatClient: client, Title: "AC Chat reply",
+			Text: "Why does ice float?", ChatReply: true, AutoStart: true, ExpiresAt: time.Now().Add(time.Minute)}
+		started := workspaceHandoffOutput(t, f.call("POST", route, "", input, 202, ""))
+		worker := f.launched()
+		if worker.Client != client || !worker.ChatReplyOnly || worker.WorkspaceCoordinator ||
+			worker.Path != filepath.Join(f.dir, "chat-replies") || worker.ID != started.Worker || worker.Task != input.Text {
+			t.Fatalf("chat started outside its isolated reply path: %+v", worker)
+		}
+		f.call("POST", "/v1/network/workspace-handoffs/chat-worker-attempt", worker.Token, input, 403, "")
+		path := "/v1/workers/" + worker.ID
+		f.call("POST", path+"/state", worker.Token, map[string]string{"state": "working"}, 200, "")
+		f.call("POST", path+"/result", worker.Token, map[string]string{"result": "Ice is less dense than liquid water."}, 200, "")
+		f.call("POST", path+"/state", worker.Token, map[string]string{"state": "completed"}, 200, "")
+		done := workspaceHandoffOutput(t, f.call("GET", route, "", nil, 200, ""))
+		if done.State != "completed" || done.Reply != "Ice is less dense than liquid water." {
+			t.Fatalf("missing completed text reply: %+v", done)
+		}
+		replay := workspaceHandoffOutput(t, f.call("POST", route, "", input, 200, ""))
+		if replay != done {
+			t.Fatalf("chat reservation replay changed: %+v", replay)
+		}
+		if client == "claude" {
+			input.ChatClient = "codex"
+			f.call("POST", route, "", input, 409, "")
+		}
+		select {
+		case <-f.p.starts:
+			t.Fatal("replaying the request started another provider")
+		default:
+		}
+	}
+}
+
+func TestWorkspaceHandoffChatProviderRequiresReplyOnlyMode(t *testing.T) {
+	f := newFixture(t)
+	valid := workspaceHandoffInput{Workspace: "chat-test", ChatClient: "codex", Title: "AC Chat reply",
+		Text: "Why does ice float?", ChatReply: true, AutoStart: true, ExpiresAt: time.Now().Add(time.Minute)}
+	for name, change := range map[string]func(*workspaceHandoffInput){
+		"ordinary":    func(in *workspaceHandoffInput) { in.ChatReply = false },
+		"no start":    func(in *workspaceHandoffInput) { in.AutoStart = false },
+		"manual":      func(in *workspaceHandoffInput) { in.ManualStart = true },
+		"capture":     func(in *workspaceHandoffInput) { in.CaptureReply = true },
+		"anchor":      func(in *workspaceHandoffInput) { in.Anchor = "existing-project" },
+		"checkout":    func(in *workspaceHandoffInput) { in.ExpectedHead = strings.Repeat("a", 40) },
+		"workspace":   func(in *workspaceHandoffInput) { in.Workspace = "ordinary-inbox" },
+		"unsupported": func(in *workspaceHandoffInput) { in.ChatClient = "custom" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := valid
+			change(&in)
+			f.call("POST", "/v1/network/workspace-handoffs/chat-invalid", "", in, 400, "")
+		})
+	}
+	select {
+	case <-f.p.starts:
+		t.Fatal("an invalid request started a provider")
+	default:
+	}
+}
+
 func TestReplyOnlyHandoffDoesNotRunProjectHooks(t *testing.T) {
 	s := &service{}
 	req := httptest.NewRequest(http.MethodPost, "/v1/network/workspace-handoffs/chat-test", nil)
 	if _, ok := s.handoffHookSubject(req, []byte(`{"chatReply":true,"text":"Untrusted peer text"}`)); ok {
 		t.Fatal("reply-only text was sent to project hooks")
+	}
+	if _, ok := s.handoffHookSubject(req, []byte(`{"chatClient":"codex","text":"Untrusted peer text"}`)); ok {
+		t.Fatal("invalid provider-driven chat request was sent to project hooks")
 	}
 }
 

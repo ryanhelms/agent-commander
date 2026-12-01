@@ -167,12 +167,12 @@ func (s *Service) friendChange(ctx context.Context, p Principal, r *http.Request
 				AND ((g.grantee=$1 AND r.owner_id=$2) OR (g.grantee=$2 AND r.owner_id=$1))`, a, b); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE mp_children c SET status='revoked' WHERE status='pending'
-				AND ((sender=$1 AND owner_id=$2) OR (sender=$2 AND owner_id=$1)) AND NOT `+activeChildGrant, a, b); err != nil {
-				return err
-			}
 			tag, err := tx.Exec(ctx, "DELETE FROM mp_friends WHERE a=$1 AND b=$2", a, b)
 			if err != nil || tag.RowsAffected() == 0 {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE mp_children c SET status='revoked' WHERE status='pending'
+				AND ((sender=$1 AND owner_id=$2) OR (sender=$2 AND owner_id=$1)) AND NOT `+activeChildGrant, a, b); err != nil {
 				return err
 			}
 			return recordEvent(ctx, tx, peer, "friend.removed", p.User, "")
