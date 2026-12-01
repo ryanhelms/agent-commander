@@ -43,7 +43,7 @@ const tools = [
   tool('ac_chat_setup', 'Bind this session as your relay handle for one paired peer. Set keepPaired only when the owner requests a persistent mailbox.', {
     as: string, allowFrom: string, keepPaired: { type: 'boolean' },
   }, ['as', 'allowFrom']),
-  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies. Set answerTextAttachments only when they also authorize processing explicitly marked UTF-8 attachments up to 64 KiB. Set keepPaired only when the owner requests a persistent mailbox.', {
+  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies. Set answerTextAttachments only when they also authorize automatic replies to explicitly marked UTF-8 attachments. Updated helpers page oversized plain messages and documents with a separate question. The 64 KiB limit applies to other attachments. Set keepPaired only when the owner requests a persistent mailbox.', {
     as: string, allowFrom: string, anchor: string, keepPaired: { type: 'boolean' }, answerMessages: { type: 'boolean' },
     answerTextAttachments: { type: 'boolean' },
   }, ['as', 'allowFrom', 'anchor']),
