@@ -123,15 +123,6 @@ func (a *Agent) advanceManagedTextPage(ctx context.Context, cfg actions.Config, 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", "", false
 	}
-	if cursor.Deadline.IsZero() {
-		cursor.Deadline = time.Now().Add(2 * time.Minute)
-		if cursor.Deadline.After(receiver.ExpiresAt) {
-			cursor.Deadline = receiver.ExpiresAt
-		}
-		if err := save(path, cursor); err != nil {
-			return "", "", false
-		}
-	}
 	stop := errors.New("one page per scheduling pass")
 	err := actions.WalkManagedChatText(ctx, cfg, receiver.Resource, receiver.Peer, note.ID, cursor.Offset, a.managedPageParameters().bytes,
 		func(start, end int64, text string) error {
@@ -142,6 +133,17 @@ func (a *Agent) advanceManagedTextPage(ctx context.Context, cfg actions.Config, 
 			}
 			body, _ := json.Marshal(map[string]any{"question": note.Question, "earlier_notes": cursor.Notes, "verified_earlier_excerpt": cursor.RecentText, "verified_evidence": cursor.Evidence, "document_page": text})
 			id := "page-" + note.ID + "-" + strconv.FormatInt(start, 10)
+			// The provider turn gets its full deadline after the attachment
+			// index has completed and its first verified page is ready.
+			if cursor.Deadline.IsZero() {
+				cursor.Deadline = time.Now().Add(2 * time.Minute)
+				if cursor.Deadline.After(receiver.ExpiresAt) {
+					cursor.Deadline = receiver.ExpiresAt
+				}
+				if err := save(path, cursor); err != nil {
+					return err
+				}
+			}
 			deadline := cursor.Deadline
 			if retry != nil {
 				id += "-retry"
