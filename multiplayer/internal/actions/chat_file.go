@@ -135,7 +135,7 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 		attachment := part.ChatAttachment
 		note := coordinatorNote{ID: hash([]byte("file\x00" + req.Peer + "\x00" + part.MessageID)), Peer: req.Peer,
 			Resource: r.ID, MessageID: part.MessageID, ReplyTo: part.ReplyTo, Attachment: &attachment}
-		if _, err := appendMailboxNote(ctx, chatPath(cfg, r.ID), note, false, nil); err != nil {
+		if _, err := appendMailboxNote(ctx, chatPath(cfg, r.ID), note, false, nil, true); err != nil {
 			return nil, err
 		}
 		if err := save(published, true); err != nil {
@@ -285,27 +285,24 @@ func ManagedChatAttachmentText(cfg Config, resource, peer string, note ChatNote)
 }
 
 func ReadChatFile(ctx context.Context, cfg Config, resource, peer, id string, offset int64) (any, error) {
-	inbox, err := readChatInbox(ctx, cfg, resource, peer, "", "", 0, false)
+	note, err := FindChatNote(ctx, cfg, resource, peer, id)
 	if err != nil {
 		return nil, err
 	}
-	for _, note := range inbox.Messages {
-		if note.ID != id || note.Attachment == nil {
-			continue
-		}
-		if offset < 0 || offset > note.Attachment.Size {
-			return nil, ErrInvalid
-		}
-		f, err := os.Open(filepath.Join(chatFileDir(cfg, resource, peer, note.MessageID), "body"))
-		if err != nil {
-			return nil, ErrUnavailable
-		}
-		defer f.Close()
-		data := make([]byte, min(int64(chatFilePartSize), note.Attachment.Size-offset))
-		if _, err := f.ReadAt(data, offset); err != nil {
-			return nil, ErrUnavailable
-		}
-		return map[string]any{"data": data, "offset": offset, "nextOffset": offset + int64(len(data)), "size": note.Attachment.Size, "sha256": note.Attachment.SHA256}, nil
+	if note.Attachment == nil {
+		return nil, ErrDenied
 	}
-	return nil, ErrDenied
+	if offset < 0 || offset > note.Attachment.Size {
+		return nil, ErrInvalid
+	}
+	f, err := os.Open(filepath.Join(chatFileDir(cfg, resource, peer, note.MessageID), "body"))
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	defer f.Close()
+	data := make([]byte, min(int64(chatFilePartSize), note.Attachment.Size-offset))
+	if _, err := f.ReadAt(data, offset); err != nil {
+		return nil, ErrUnavailable
+	}
+	return map[string]any{"data": data, "offset": offset, "nextOffset": offset + int64(len(data)), "size": note.Attachment.Size, "sha256": note.Attachment.SHA256}, nil
 }

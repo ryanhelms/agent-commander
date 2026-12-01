@@ -271,10 +271,10 @@ func coordinatorMessage(ctx context.Context, cfg Config, r Resource, req Request
 			return ErrCoordinatorInboxEnded
 		}
 		return nil
-	})
+	}, false)
 }
 
-func appendMailboxNote(ctx context.Context, path string, note coordinatorNote, recoverOnly bool, check func() error) (json.RawMessage, error) {
+func appendMailboxNote(ctx context.Context, path string, note coordinatorNote, recoverOnly bool, check func() error, archive bool) (json.RawMessage, error) {
 	dir := filepath.Dir(path)
 	if e := privateDir(dir); e != nil {
 		return nil, ErrUnavailable
@@ -299,6 +299,15 @@ func appendMailboxNote(ctx context.Context, path string, note coordinatorNote, r
 			return answer(map[string]string{"status": "completed", "messageId": note.ID})
 		}
 	}
+	if archive {
+		_, found, err := archivedChatNote(path, note.Peer, note.ID)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return answer(map[string]string{"status": "completed", "messageId": note.ID})
+		}
+	}
 	if recoverOnly {
 		return nil, ErrUncertain
 	}
@@ -308,6 +317,11 @@ func appendMailboxNote(ctx context.Context, path string, note coordinatorNote, r
 		}
 	}
 	if len(box.Messages) == 32 {
+		if archive {
+			if err := archiveChatNote(path, box.Messages[0], box.Truncated); err != nil {
+				return nil, err
+			}
+		}
 		box.Messages = box.Messages[1:]
 		box.Truncated = true
 	}

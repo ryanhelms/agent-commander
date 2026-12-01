@@ -1,0 +1,107 @@
+package actions
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestChatHistoryRetainsFilesAndPagesByPairedPeer(t *testing.T) {
+	cfg := Config{StateDir: t.TempDir()}
+	const resource = "chat-test"
+	const peer = "paired-peer"
+	path := chatPath(cfg, resource)
+	body := []byte{0, 14, 255, 242}
+	sum := sha256.Sum256(body)
+	attachment := ChatFilePart{ChatAttachment: ChatAttachment{
+		Name: "first.bin", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body)),
+	}, MessageID: "original-file", Data: body}
+	raw, _ := json.Marshal(attachment)
+	if _, err := chatFilePart(t.Context(), cfg, Resource{ID: resource}, Request{Peer: peer, Payload: raw}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		id := fmt.Sprintf("note-%02d", i)
+		owner := peer
+		if i == 18 {
+			owner = "former-peer"
+		}
+		note := coordinatorNote{ID: id, MessageID: id, Peer: owner, Resource: resource, Text: id}
+		if _, err := appendMailboxNote(t.Context(), path, note, false, nil, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live, err := readMailbox(path)
+	if err != nil || !live.Truncated || len(live.Messages) != 32 {
+		t.Fatalf("live inbox was not bounded: %d %+v", len(live.Messages), err)
+	}
+	// Simulate a crash after archiving the oldest live record but before moving the live window.
+	if err := archiveChatNote(path, live.Messages[0], true); err != nil {
+		t.Fatal(err)
+	}
+	var seen []ChatNote
+	cursor := ""
+	for i := 0; i < 10; i++ {
+		page, err := ChatHistory(t.Context(), cfg, resource, peer, cursor, 7)
+		if err != nil || page.Incomplete {
+			t.Fatalf("history page = %+v, err = %v", page, err)
+		}
+		seen = append(seen, page.Messages...)
+		cursor = page.NextBefore
+		if cursor == "" {
+			break
+		}
+	}
+	if len(seen) != 40 || seen[0].ID != "note-39" || seen[len(seen)-1].Attachment == nil {
+		t.Fatalf("missing, duplicated or wrongly ordered history: got %d notes", len(seen))
+	}
+	found := make(map[string]bool)
+	for _, note := range seen {
+		if note.ID == "note-18" || found[note.ID] {
+			t.Fatalf("duplicate or out-of-scope note %q", note.ID)
+		}
+		found[note.ID] = true
+	}
+	if _, err := ChatHistory(t.Context(), cfg, resource, peer, "note-18", 7); !errors.Is(err, ErrDenied) {
+		t.Fatalf("another peer’s cursor was accepted: %v", err)
+	}
+	fileID := seen[len(seen)-1].ID
+	result, err := ReadChatFile(t.Context(), cfg, resource, peer, fileID, 0)
+	if err != nil || !bytes.Equal(result.(map[string]any)["data"].([]byte), body) {
+		t.Fatalf("archived attachment was not readable: %+v %v", result, err)
+	}
+	if _, err := FindChatNote(t.Context(), cfg, resource, "former-peer", fileID); !errors.Is(err, ErrDenied) {
+		t.Fatalf("former peer could access the archived file: %v", err)
+	}
+}
+
+func TestChatHistoryReportsPriorEviction(t *testing.T) {
+	cfg := Config{StateDir: t.TempDir()}
+	path := chatPath(cfg, "chat-test")
+	legacy := coordinatorMailbox{Truncated: true}
+	for i := 0; i < 32; i++ {
+		id := fmt.Sprintf("legacy-%02d", i)
+		legacy.Messages = append(legacy.Messages, coordinatorNote{ID: id, Peer: "peer", Resource: "chat-test",
+			Text: id, MessageID: id, ReceivedAt: time.Unix(int64(i+1), 0).UTC()})
+	}
+	if err := privateDir(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(path, legacy); err != nil {
+		t.Fatal(err)
+	}
+	newNote := coordinatorNote{ID: "new-note", Text: "new", MessageID: "new-note", Peer: "peer", Resource: "chat-test"}
+	if _, err := appendMailboxNote(t.Context(), path, newNote, false, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	page, err := ChatHistory(t.Context(), cfg, "chat-test", "peer", "", 32)
+	if err != nil || !page.Incomplete || len(page.Messages) != 32 || page.NextBefore == "" {
+		t.Fatalf("legacy history loss was not reported: %+v %v", page, err)
+	}
+}

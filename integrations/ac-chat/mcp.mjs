@@ -56,6 +56,9 @@ const tools = [
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use replyTo for a specific sent message, or after to read beyond the last inbox item ID. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, []),
+  tool('ac_chat_history', 'Read this paired peer’s received messages, newest first, including older notes and files. Pass nextBefore from a result as before to read the next older page.', {
+    before: string, limit: { type: 'integer', minimum: 1, maximum: 32 },
+  }, []),
   tool('ac_chat_reply', 'Reply to the inbox item ID of an incoming note from the allowed peer.', {
     messageId: string, text: string,
   }, ['messageId', 'text']),
@@ -438,6 +441,7 @@ async function call(name, input) {
     if (current !== binding) throw new Error('The AC Chat binding changed during the wait.');
     return result;
   }
+  if (name === 'ac_chat_history') return daemon('history', { ...args, limit: args.limit ?? 20 }, binding.token);
   if (name === 'ac_chat_send_file') return sendFile(args);
   if (name === 'ac_chat_file_status') {
     return daemon('file-status', { ...args, fromPart: args.fromPart ?? 0, partCount: args.partCount ?? 1 }, binding.token);

@@ -35,7 +35,7 @@ func chatMessage(ctx context.Context, cfg Config, r Resource, req Request, id st
 	return appendMailboxNote(ctx, chatPath(cfg, r.ID), coordinatorNote{
 		ID: id, Peer: req.Peer, Resource: r.ID, Text: payload.Text,
 		MessageID: payload.MessageID, ReplyTo: payload.ReplyTo, DeliveryOnly: payload.DeliveryOnly,
-	}, recoverOnly, nil)
+	}, recoverOnly, nil, true)
 }
 
 type ChatNote struct {
@@ -55,10 +55,6 @@ type ChatResult struct {
 }
 
 func ChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo string, waitSeconds int) (ChatResult, error) {
-	return readChatInbox(ctx, cfg, resource, peer, after, replyTo, waitSeconds, true)
-}
-
-func readChatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo string, waitSeconds int, includeReplyIntent bool) (ChatResult, error) {
 	var result ChatResult
 	if waitSeconds < 0 || waitSeconds > inboxWaitMaxSeconds || (after != "" && !identifier.MatchString(after)) || (replyTo != "" && !identifier.MatchString(replyTo)) {
 		return result, ErrInvalid
@@ -88,11 +84,7 @@ func readChatInbox(ctx context.Context, cfg Config, resource, peer, after, reply
 			if replyTo != "" && note.ReplyTo != replyTo {
 				continue
 			}
-			message := ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID,
-				ReplyTo: note.ReplyTo, ReceivedAt: note.ReceivedAt, Attachment: note.Attachment, DeliveryOnly: note.DeliveryOnly}
-			if includeReplyIntent && note.Attachment != nil && note.ReplyTo == "" {
-				message.ExpectReply = chatFileExpectsReply(cfg, resource, peer, note)
-			}
+			message := chatNoteView(cfg, note, true)
 			result.Messages = append(result.Messages, message)
 		}
 		if waitSeconds == 0 || len(result.Messages) > 0 {
@@ -110,4 +102,13 @@ func readChatInbox(ctx context.Context, cfg Config, resource, peer, after, reply
 			release()
 		}
 	}
+}
+
+func chatNoteView(cfg Config, note coordinatorNote, includeReplyIntent bool) ChatNote {
+	message := ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID,
+		ReplyTo: note.ReplyTo, ReceivedAt: note.ReceivedAt, Attachment: note.Attachment, DeliveryOnly: note.DeliveryOnly}
+	if includeReplyIntent && note.Attachment != nil && note.ReplyTo == "" {
+		message.ExpectReply = chatFileExpectsReply(cfg, note.Resource, note.Peer, note)
+	}
+	return message
 }

@@ -555,6 +555,44 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		}
 	}
 
+	// Expand the live mailbox past its retained tail, then reply to a note
+	// from before the managed receiver was armed.
+	var latestHistoryNote struct{ MessageID string }
+	for index := 0; index < 18; index++ {
+		must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "history fixture",
+			ID: fmt.Sprintf("history-note-%d", index), DeliveryOnly: true}, &latestHistoryNote)
+	}
+	archivedTargetID := previous.Messages[0].ID
+	historyDeadline := time.Now().Add(10 * time.Second)
+	for {
+		var current inbox
+		must(nick, "inbox-managed", "", chatInput{As: nick.handle}, &current)
+		if messages := current.Messages; len(messages) > 0 && messages[len(messages)-1].MessageID == latestHistoryNote.MessageID {
+			break
+		}
+		if time.Now().After(historyDeadline) || !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("history fixture did not advance beyond the live inbox")
+		}
+	}
+	var page struct {
+		From, NextBefore string
+		Messages         []actions.ChatNote
+	}
+	must(nick, "history", nickSender.Token, chatInput{Limit: 32}, &page)
+	if page.From != ryan.handle || page.NextBefore == "" {
+		t.Fatal("older history was not offered to the bound peer")
+	}
+	must(nick, "history", nickSender.Token, chatInput{Limit: 32, Before: page.NextBefore}, &page)
+	if !slices.ContainsFunc(page.Messages, func(m actions.ChatNote) bool { return m.ID == archivedTargetID }) {
+		t.Fatal("the prior note was not included on the older page")
+	}
+	must(nick, "reply", nickSender.Token, chatInput{MessageID: archivedTargetID, Text: "Archived reply still works"}, nil)
+	var archiveReply inbox
+	must(ryan, "wait", managedSender.Token, chatInput{WaitSeconds: 10, ReplyTo: previous.Messages[0].MessageID}, &archiveReply)
+	if len(archiveReply.Messages) != 1 || archiveReply.Messages[0].Text != "Archived reply still works" {
+		t.Fatalf("a reply to the archived note did not correlate: %+v", archiveReply)
+	}
+
 	// With the receiver offline, queue a full file batch before a short note.
 	// Open a private relay lease without starting the receive loop, so the
 	// first batch proves the note can advance while the upload keeps moving.

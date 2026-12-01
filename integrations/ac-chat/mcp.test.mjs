@@ -59,6 +59,10 @@ test('existing chats bind locally, get a channel notification and correlate a re
     } else if (req.url === '/chat/inbox-managed') {
       assert.deepEqual(input, { as: 'nicc' });
       data = { from: 'ryan', messages: [{ text: 'What is six times seven?' }] };
+    } else if (req.url === '/chat/history') {
+      assert.deepEqual(input, { before: 'older-page', limit: 20 });
+      assert.equal(req.headers.authorization, 'Bearer private-ryan');
+      data = { from: 'nicc', messages: [{ id: 'old-note', text: 'Earlier message' }], incomplete: true };
     } else if (req.url === '/chat/unbind-managed') {
       assert.deepEqual(input, { as: 'nicc' });
       data = {};
@@ -142,6 +146,10 @@ test('existing chats bind locally, get a channel notification and correlate a re
     name: 'ac_chat_stop_managed', arguments: { as: 'nicc' },
   });
   assert.deepEqual(JSON.parse(stopped.content[0].text), {});
+  const history = await sender.call('tools/call', { name: 'ac_chat_history', arguments: { before: 'older-page' } });
+  assert.deepEqual(JSON.parse(history.content[0].text), {
+    from: 'nicc', messages: [{ id: 'old-note', text: 'Earlier message' }], incomplete: true,
+  });
   const inbox = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { waitSeconds: 0 } });
   assert.deepEqual(JSON.parse(inbox.content[0].text).messages.map(note => note.text), ['ping', 'pong']);
   const after = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { after: 'peer-ping', waitSeconds: 0 } });

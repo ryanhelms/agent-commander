@@ -35,6 +35,8 @@ type chatInput struct {
 	FromPart              int64                 `json:"fromPart,omitempty"`
 	Attempt               int                   `json:"attempt,omitempty"`
 	PartCount             int                   `json:"partCount,omitempty"`
+	Before                string                `json:"before,omitempty"`
+	Limit                 int                   `json:"limit,omitempty"`
 	Offset                int64                 `json:"offset,omitempty"`
 	AnswerTextAttachments bool                  `json:"answerTextAttachments,omitempty"`
 	AnswerMessages        bool                  `json:"answerMessages,omitempty"`
@@ -310,16 +312,14 @@ func chatActionLimit(grant control.Grant, action string) (control.LimitUsage, bo
 }
 
 func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding chatBinding, id string) (string, error) {
-	inbox, err := actions.ChatInbox(ctx, a.localConfig(s), binding.resource, binding.peer, "", "", 0)
+	note, err := actions.FindChatNote(ctx, a.localConfig(s), binding.resource, binding.peer, id)
 	if err != nil {
 		return "", err
 	}
-	for _, message := range inbox.Messages {
-		if message.ID == id && message.ReplyTo == "" {
-			return message.MessageID, nil
-		}
+	if note.ReplyTo != "" {
+		return "", errors.New("message is already a reply")
 	}
-	return "", errors.New("message is absent or is already a reply")
+	return note.MessageID, nil
 }
 
 func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding chatBinding, operation string, in chatInput) (any, error) {
@@ -358,6 +358,18 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		return a.chatFileStatus(ctx, s, binding, in)
 	case "read-file":
 		return actions.ReadChatFile(ctx, a.localConfig(s), binding.resource, binding.peer, in.MessageID, in.Offset)
+	case "history":
+		page, err := actions.ChatHistory(ctx, a.localConfig(s), binding.resource, binding.peer, in.Before, in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := a.activeChat(s, binding.token); err != nil {
+			return nil, err
+		}
+		return struct {
+			actions.ChatHistoryResult
+			From string `json:"from"`
+		}{page, binding.peerHandle}, nil
 	case "wait":
 		result, err := actions.ChatInbox(ctx, a.localConfig(s), binding.resource, binding.peer, in.After, in.ReplyTo, in.WaitSeconds)
 		if err != nil {
