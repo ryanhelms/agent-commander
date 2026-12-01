@@ -95,6 +95,32 @@ func (s *Service) updateLease(ctx context.Context, p Principal, r *http.Request)
 	}
 	return v, err
 }
+
+const inboxBatchSize = 32
+
+// A file-heavy batch may give one seat to the oldest eligible inline message.
+// Even under continuous short-note traffic, all but one of those queued file
+// parts still advance.
+func chatFileSeat(children []Child) int {
+	if len(children) != inboxBatchSize {
+		return -1
+	}
+	files, seat := 0, -1
+	for i, child := range children {
+		switch child.Action {
+		case chatMessageAction:
+			return -1
+		case chatFileAction:
+			files++
+			seat = i
+		}
+	}
+	if files < inboxBatchSize/2 {
+		return -1
+	}
+	return seat
+}
+
 func (s *Service) inbox(ctx context.Context, p Principal, r *http.Request) (any, error) {
 	started := time.Now()
 	q := r.URL.Query()
@@ -135,17 +161,34 @@ func (s *Service) inbox(ctx context.Context, p Principal, r *http.Request) (any,
 					return conflict("lease is no longer current")
 				}
 			}
-			rows, err := tx.Query(ctx, `SELECT `+childFields+`,`+s.handoffWorkspaceField()+` FROM mp_children c
-			WHERE device=$1 AND owner_id=$2 AND expires_at>statement_timestamp()
-			AND ((status='pending' AND `+activeChildGrant+`) OR
-				(status='uncertain' AND action='agent.handoff' AND EXISTS (
-				    SELECT FROM mp_resources r WHERE r.id=c.resource AND `+workspaceGrantActive+`)))
-			ORDER BY expires_at,id LIMIT 32`, p.Device, p.User)
+			query := `SELECT ` + childFields + `,` + s.handoffWorkspaceField() + ` FROM mp_children c
+				WHERE device=$1 AND owner_id=$2 AND expires_at>statement_timestamp()
+				AND ((status='pending' AND ` + activeChildGrant + `) OR
+					(status='uncertain' AND action='agent.handoff' AND EXISTS (
+						SELECT FROM mp_resources r WHERE r.id=c.resource AND ` + workspaceGrantActive + `)))`
+			rows, err := tx.Query(ctx, query+` ORDER BY expires_at,id LIMIT $3`, p.Device, p.User, inboxBatchSize)
 			if err != nil {
 				return err
 			}
 			out, err = scanChildren(rows)
-			return err
+			if err != nil {
+				return err
+			}
+			if seat := chatFileSeat(out); seat >= 0 {
+				rows, err := tx.Query(ctx, query+` AND c.action=$3 ORDER BY expires_at,id LIMIT 1`, p.Device, p.User, chatMessageAction)
+				if err != nil {
+					return err
+				}
+				inline, err := scanChildren(rows)
+				if err != nil {
+					return err
+				}
+				if len(inline) > 0 {
+					copy(out[1:seat+1], out[:seat])
+					out[0] = inline[0]
+				}
+			}
+			return nil
 		})
 		return out, err
 	}

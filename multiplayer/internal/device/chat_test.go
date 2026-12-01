@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -480,6 +482,45 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		}
 		if time.Now().After(retryDeadline) || !wait(ctx, 100*time.Millisecond) {
 			t.Fatalf("retried attachment lacked a signed publication receipt: %+v", retryProof)
+		}
+	}
+
+	// With the receiver offline, queue a full file batch before a short note.
+	// Open a private relay lease without starting the receive loop, so the
+	// first batch proves the note can advance while the upload keeps moving.
+	nickSession, err = nick.agent.getSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nick.agent.Close()
+	const batchParts = 32
+	bulk := bytes.Repeat([]byte{0x61}, batchParts*partSize)
+	bulkHash := sha256.Sum256(bulk)
+	for index := 0; index < batchParts; index++ {
+		part := &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{
+			Name: "file-backlog.bin", Size: int64(len(bulk)), SHA256: hex.EncodeToString(bulkHash[:]),
+		}, Index: int64(index), Data: bulk[index*partSize : (index+1)*partSize]}
+		must(ryan, "file-part", managedSender.Token, chatInput{To: nick.handle, ID: "file-backlog", File: part}, nil)
+	}
+	var quickNote struct {
+		Submission struct{ ID string }
+	}
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "While the file is arriving", ID: "quick-note", DeliveryOnly: true}, &quickNote)
+	var lease control.Lease
+	if err := nick.agent.remote(ctx, nickSession, http.MethodPost, "/v1/session", nil, &lease); err != nil {
+		t.Fatal(err)
+	}
+	var nextBatch struct{ Children []control.Child }
+	poll := "/v1/inbox?generation=" + strconv.FormatInt(lease.Generation, 10) + "&session=" + url.QueryEscape(lease.Session)
+	if err := nick.agent.remote(ctx, nickSession, http.MethodGet, poll, nil, &nextBatch); err != nil {
+		t.Fatal(err)
+	}
+	if len(nextBatch.Children) != batchParts || nextBatch.Children[0].Parent != quickNote.Submission.ID {
+		t.Fatalf("short AC Chat note did not reach the front of the file-heavy batch (got %d children)", len(nextBatch.Children))
+	}
+	for _, child := range nextBatch.Children[1:] {
+		if child.Action != actions.ChatFileAction {
+			t.Fatal("the rest of the batch should still advance the queued file")
 		}
 	}
 
