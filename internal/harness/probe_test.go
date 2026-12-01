@@ -297,8 +297,12 @@ esac
 				t.Fatal(err)
 			}
 			args := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+			canonical, err := filepath.EvalSymlinks(profile)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if !slices.Equal(args[len(args)-2:], []string{executable, "login"}) ||
-				!slices.Contains(args, "CODEX_HOME="+profile) {
+				!slices.Contains(args, "CODEX_HOME="+canonical) {
 				t.Fatalf("login did not use the resolved executable and dedicated profile: %q", args)
 			}
 		})

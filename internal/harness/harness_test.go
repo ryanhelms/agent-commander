@@ -301,7 +301,7 @@ func TestLoginSessionRunsInTmuxAndReportsItsEnd(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	a, err := s.open(ctx, Entry{ID: "fixture", Name: "Fixture"}, "login", []string{"/bin/echo", "signed in"})
+	a, err := s.open(ctx, Entry{ID: "fixture", Name: "Fixture"}, "login", []string{"/bin/echo", "signed in"}, codexProfile{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestLoginSessionRunsInTmuxAndReportsItsEnd(t *testing.T) {
 	if a.HarnessID != "fixture" || a.Purpose != "login" || !filepath.IsAbs(a.SocketPath) || !tmuxSessionID.MatchString(a.SessionID) {
 		t.Fatalf("attachment = %+v", a)
 	}
-	again, err := s.open(ctx, Entry{ID: "fixture", Name: "Fixture"}, "login", []string{"/bin/echo"})
+	again, err := s.open(ctx, Entry{ID: "fixture", Name: "Fixture"}, "login", []string{"/bin/echo"}, codexProfile{})
 	if err != nil || again != a {
 		t.Fatalf("second open = %+v, %v; want the running session", again, err)
 	}
@@ -367,14 +367,14 @@ func TestLoginSessionIsAdoptedAfterAServiceRestart(t *testing.T) {
 	defer cancel()
 	defer exec.Command(tmux, "-N", "-L", first.label, "kill-server").Run()
 	e := Entry{ID: "fixture", Name: "Fixture"}
-	a, err := first.open(ctx, e, "login", []string{"/bin/echo"})
+	a, err := first.open(ctx, e, "login", []string{"/bin/echo"}, codexProfile{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(a.SocketPath); err != nil || info.Mode()&os.ModeSocket == 0 {
 		t.Fatal("login attachment did not preserve the Unicode socket path under LC_ALL=C")
 	}
-	b, err := newSessions(state, env, func(string) {}).open(ctx, e, "login", []string{"/bin/echo"})
+	b, err := newSessions(state, env, func(string) {}).open(ctx, e, "login", []string{"/bin/echo"}, codexProfile{})
 	if err != nil || b != a {
 		t.Fatalf("after restart = %+v, %v; want %+v", b, err, a)
 	}

@@ -87,6 +87,8 @@ A terminal attachment, from login and install:
 
 After the command exits, its terminal keeps the output visible until Return closes the session. The service rechecks the harness when that specific tmux session ends, even if another session has already taken its name.
 
+A managed Codex sign-in session is keyed by the selected profile's resolved path and physical directory identity. The service adopts only a session for that profile. Before invoking Codex, the tmux pane verifies that its working directory and `CODEX_HOME` still refer to that same private directory.
+
 ## How status stays current
 
 On macOS, the service subscribes to FSEvents for credentials, configured harness paths, and installation directories. A Keychain change wakes the monitor to re-read the default Claude Code item's modification date. That query reads only attributes. When `CLAUDE_CONFIG_DIR` selects another Claude account, the status and sign-in commands use that configuration and the watcher follows its credential file. A Keychain event asks Claude Code to check the selected account. It also asks Codex to check its configured managed profile, which can use Keychain storage. The monitor compares the current fingerprints and rechecks the harnesses they affect.
