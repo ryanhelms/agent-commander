@@ -593,6 +593,28 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		t.Fatalf("a reply to the archived note did not correlate: %+v", archiveReply)
 	}
 
+	// Continue the conversation through a reply to a reply, then attach a
+	// file to the next hop. Each hop should target its immediate parent.
+	var followup struct{ MessageID string }
+	must(ryan, "reply", managedSender.Token, chatInput{
+		MessageID: archiveReply.Messages[0].ID, Text: "Thanks. Please keep this in the same thread.",
+	}, &followup)
+	var receivedFollowup inbox
+	must(nick, "wait", nickSender.Token, chatInput{WaitSeconds: 10, ReplyTo: archiveReply.Messages[0].MessageID}, &receivedFollowup)
+	if len(receivedFollowup.Messages) != 1 || receivedFollowup.Messages[0].MessageID != followup.MessageID ||
+		receivedFollowup.Messages[0].Text != "Thanks. Please keep this in the same thread." {
+		t.Fatalf("a follow-up did not correlate to the previous reply: %+v", receivedFollowup)
+	}
+	must(nick, "file-part", nickSender.Token, chatInput{
+		To: ryan.handle, ID: "followup-file", ReplyTo: receivedFollowup.Messages[0].ID, File: replyPart,
+	}, nil)
+	var followupFile inbox
+	must(ryan, "wait", managedSender.Token, chatInput{WaitSeconds: 10, ReplyTo: followup.MessageID}, &followupFile)
+	if len(followupFile.Messages) != 1 || followupFile.Messages[0].Attachment == nil ||
+		followupFile.Messages[0].Attachment.SHA256 != replyPart.SHA256 {
+		t.Fatalf("the attachment did not correlate to the follow-up: %+v", followupFile)
+	}
+
 	// With the receiver offline, queue a full file batch before a short note.
 	// Open a private relay lease without starting the receive loop, so the
 	// first batch proves the note can advance while the upload keeps moving.

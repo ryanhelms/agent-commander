@@ -316,9 +316,6 @@ func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding
 	if err != nil {
 		return "", err
 	}
-	if note.ReplyTo != "" {
-		return "", errors.New("message is already a reply")
-	}
 	return note.MessageID, nil
 }
 
