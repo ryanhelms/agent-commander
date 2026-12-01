@@ -12,7 +12,7 @@ The recorded pre-renewal baseline for this pilot is December 2, 2026 at 04:50:21
 
 ### Record the window locally
 
-On each Mac, set `network_relay_dir` to the local relay directory under `~/.agent-commander/network/servers`, or under the configured network state directory. Use that Mac’s server ID from the configured relay list. Set `self` and `peer` to the two enrolled handles. The commands read saved receiver state without contacting the relay or changing the binding.
+On each Mac, set `relay_id` to the local server ID in the configured relay list. Set `network_relay_dir` to that server's directory under `~/.agent-commander/network/servers`, or under the configured network state directory. Set `self` and `peer` to the two enrolled handles. The commands read saved receiver state without contacting the relay or changing the binding.
 
 ```sh
 pilot_records=$(mktemp -d)
@@ -54,13 +54,17 @@ Share only the printed timestamps and comparison result. If the comparison exits
 
 ## Confirm both helpers are ready
 
-After observing renewal, check the source revision or source-tree ID in each running bundle. Use the helper from that bundle when checking the relay. Connect each sending chat to its saved pairing with `ac_chat_connect_managed` and its own relay handle.
+After observing renewal, check the source revision or source-tree ID in each running bundle. Set `AC_CHAT_SERVER` in each sending chat’s MCP server environment to that Mac’s `relay_id`. Connect each sending chat to its saved pairing with `ac_chat_connect_managed` and its own relay handle.
 
-Confirm the paired inbox advertises named topics and paging from both sides. On each Mac, set `network_helper` to the running bundle’s `Contents/MacOS/commander-network` and use the other person’s handle for `peer`. This reads the selected relay and prints only the readiness fields.
+Confirm the paired inbox advertises named topics and paging from both sides. Use the other person’s handle for `peer`. This query uses the running helper’s socket, selects the same relay as the MCP server, and prints only the readiness fields. An unavailable socket leaves the check pending.
 
 ```sh
-printf '%s\n' '{}' | "$network_helper" tray status | jq --arg peer "$peer" '
-  .data as $status | {
+network_socket=${COMMANDER_NETWORK_SOCKET:-"$HOME/.agent-commander/network.sock"}
+status=$(jq -cn --arg server "$relay_id" '{server: $server}' |
+  curl --fail --silent --show-error --max-time 8 --unix-socket "$network_socket" \
+    -H 'Content-Type: application/json' --data-binary @- http://localhost/tray/status) &&
+printf '%s\n' "$status" | jq -e --arg peer "$peer" '
+  select(.ok == true) | .data as $status | {
     local_online: $status.online,
     peer_online: any($status.friends[]?; .handle == $peer and .online),
     named_topics: any($status.shared[]?;
