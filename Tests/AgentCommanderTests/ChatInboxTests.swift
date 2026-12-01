@@ -97,6 +97,39 @@ import Testing
         #expect(threads.first?.missingParent == nil)
     }
 
+    @Test func aNamedTopicGroupsIndependentMessagesAndUnnamedRepliesWithinOnePeerScope() {
+        let scope = ChatInboxFixture.workStudio
+        let first = ChatMessage(ref: "first", scope: scope, peer: "sam", peerID: "u-sam", direction: .sent,
+                                topic: "Deploy", topicID: "deployment", sentAt: Self.now, body: .text("one"))
+        let second = ChatMessage(ref: "second", scope: scope, peer: "sam", peerID: "u-sam", direction: .sent,
+                                 topic: "Deploy", topicID: "deployment", sentAt: Self.now.addingTimeInterval(1), body: .text("two"))
+        let reply = ChatMessage(ref: "reply", scope: scope, peer: "sam", peerID: "u-sam", direction: .received,
+                                parent: "second", sentAt: Self.now.addingTimeInterval(2), body: .text("three"))
+        var otherTopic = second
+        otherTopic.topicID = "another-deployment"
+        otherTopic.parent = first.ref
+        var otherAccount = first
+        otherAccount.scope = ChatInboxFixture.personalStudio
+        var otherRelay = first
+        otherRelay.scope = ChatInboxFixture.workLab
+        var otherPerson = first
+        otherPerson.peerID = "u-other"
+        let legacy = ChatMessage(ref: "topic:deployment", scope: scope, peer: "sam", peerID: "u-sam",
+                                 direction: .sent, topic: "Deploy", sentAt: Self.now, body: .text("earlier"))
+
+        let messages = [first, second, reply, otherAccount, otherRelay, otherPerson, legacy]
+        let threads = ChatInbox.threads(in: messages)
+        #expect(threads.count == 5)
+        #expect(Set(threads.map(\.id)).count == 5)
+        let grouped = threads.first { $0.messages.contains { $0.ref == second.ref } }
+        #expect(grouped?.title == "Deploy")
+        #expect(grouped?.messages.map(\.ref) == ["first", "second", "reply"])
+        #expect(ChatInbox.threads(in: [second]).first?.id == grouped?.id)
+        let distinctTopics = ChatInbox.threads(in: [first, otherTopic, reply])
+        #expect(distinctTopics.count == 2)
+        #expect(distinctTopics.first { $0.id == grouped?.id }?.messages.map(\.ref) == ["first"])
+    }
+
     // MARK: Accounts and relays
 
     @Test func theSameHandleInAnotherAccountIsAnotherPerson() {

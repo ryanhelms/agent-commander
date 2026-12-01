@@ -85,7 +85,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
     const input = JSON.parse(Buffer.concat(buffers));
     let data;
     if (req.url === '/chat/bind') {
-      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom, threadedQuestions: true, distinctReplies: true };
+      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom, threadedQuestions: true, distinctReplies: true, namedTopics: true };
     } else if (req.url === '/chat/bind-managed') {
       assert.deepEqual(input, { as: 'nicc', allowFrom: 'ryan', anchor: 'pilot-run', answerMessages: true, answerTextAttachments: true, keepPaired: true });
       assert.equal(req.headers.authorization, undefined);
@@ -127,6 +127,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
       assert.equal(req.headers.authorization, 'Bearer private-ryan');
       assert.equal(input.to, 'nicc');
       assert.equal(input.text, 'ping');
+      assert.equal(input.topic, 'Phase 5');
       assert.equal(input.deliveryOnly, true);
       data = { messageId: 'request' };
     } else if (req.url === '/chat/message-status') {
@@ -189,20 +190,21 @@ test('existing chats bind locally, get a channel notification and correlate a re
     const result = await setup(who, as, peer);
     assert.equal(result.isError, undefined);
     assert.doesNotMatch(JSON.stringify(result), /private-/);
+    assert.equal(JSON.parse(result.content[0].text).namedTopics, true);
     if (who === receiver) assert.match(JSON.parse(result.content[0].text).idleDelivery, /startup notice/);
   }
-  const send = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'ping', deliveryOnly: true } });
+  const send = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'ping', deliveryOnly: true, topic: 'Phase 5' } });
   assert.equal(JSON.parse(send.content[0].text).messageId, 'request');
   assert.equal(typeof JSON.parse(send.content[0].text).id, 'string');
   const outbox = await sender.call('tools/call', { name: 'ac_chat_sent', arguments: {} });
   assert.equal(JSON.parse(outbox.content[0].text).messages[0].text, 'ping');
   assert.ok(pendingPing, 'channel started waiting immediately after bind');
   pendingPing.end(JSON.stringify({ ok: true, data: {
-    messages: [{ id: 'inbox-note', from: 'ryan', text: 'ping', messageId: 'request', deliveryOnly: true }],
+    messages: [{ id: 'inbox-note', from: 'ryan', text: 'ping', messageId: 'request', deliveryOnly: true, topic: { id: 'topic-id', name: 'Phase 5' } }],
   } }));
   const event = await receiver.receive();
   assert.equal(event.method, 'notifications/claude/channel');
-  assert.deepEqual(event.params, { content: 'ping', meta: { message_id: 'inbox-note', from: 'ryan', delivery_only: 'true' } });
+  assert.deepEqual(event.params, { content: 'ping', meta: { message_id: 'inbox-note', from: 'ryan', delivery_only: 'true', topic_id: 'topic-id', topic_name: 'Phase 5' } });
   const receipt = await sender.call('tools/call', {
     name: 'ac_chat_message_status', arguments: { messageId: 'request', waitSeconds: 2 },
   });
@@ -526,7 +528,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
     const input = JSON.parse(Buffer.concat(buffers));
     let data;
     if (req.url === '/chat/bind') {
-      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom, distinctReplies: true };
+      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom, distinctReplies: true, namedTopics: true };
     } else if (req.url === '/chat/file-status') {
       assert.equal(req.headers.authorization, 'Bearer private-ryan');
       assert.equal(input.fromPart, 2);
@@ -565,6 +567,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
         }
       }
       if (input.id === 'text-resume-test') {
+        assert.equal(input.topic, 'Phase 5');
         textPartIndices.push(index);
         if (index === 1 && interruptText) {
           interruptText = false;
@@ -751,7 +754,7 @@ test('large files and oversized text travel as assembled attachments', { timeout
 
   // Oversized inline text (multi-byte characters across part boundaries) takes the same path.
   const longText = 'Größe ✓ <&> '.repeat(6000);
-  const textSend = { to: 'nicc', text: longText, expectReply: true, id: 'text-resume-test' };
+  const textSend = { to: 'nicc', text: longText, expectReply: true, id: 'text-resume-test', topic: 'Phase 5' };
   const interrupted = JSON.parse((await sender.call('tools/call', {
     name: 'ac_chat_send', arguments: { ...textSend, partLimit: 2 },
   })).content[0].text);

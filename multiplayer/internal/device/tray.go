@@ -671,6 +671,14 @@ func (a *Agent) publishResourceWithChat(ctx context.Context, s identity.Session,
 			}
 		}
 	}
+	if r.Chat && !offersNamedChatTopics(r.Capabilities) {
+		capabilities := control.Capabilities{}
+		if r.Capabilities != nil {
+			capabilities = *r.Capabilities
+		}
+		capabilities.Tools = append(slices.Clone(capabilities.Tools), actions.ChatTopicsCapability)
+		r.Capabilities = &capabilities
+	}
 	if i < 0 {
 		if r.Workspace != "" && slices.ContainsFunc(resources, func(other actions.Resource) bool { return other.Workspace == r.Workspace }) {
 			return nil, errors.New("this device already offers an inbox for that workspace")

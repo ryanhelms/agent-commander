@@ -27,6 +27,7 @@ type chatSentContent struct {
 	Attachment   *actions.ChatAttachment `json:"attachment,omitempty"`
 	DeliveryOnly bool                    `json:"deliveryOnly,omitempty"`
 	ExpectReply  bool                    `json:"expectReply,omitempty"`
+	Topic        *actions.ChatTopic      `json:"topic,omitempty"`
 }
 
 // chatUpload stores the local inputs that reproduce a file's logical ID.
@@ -35,6 +36,7 @@ type chatUpload struct {
 	ID      string `json:"id"`
 	ReplyTo string `json:"replyTo,omitempty"`
 	ReplyID string `json:"replyId,omitempty"`
+	Topic   string `json:"topic,omitempty"`
 }
 
 type chatSentRecord struct {

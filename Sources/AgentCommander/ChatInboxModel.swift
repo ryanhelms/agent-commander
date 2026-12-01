@@ -101,6 +101,8 @@ struct ChatMessage: Identifiable, Equatable, Sendable {
     var peerID: String? = nil
     var direction: Direction
     var topic: String? = nil
+    /// The shared topic ID in this peer's account and relay, when the message names a topic.
+    var topicID: String? = nil
     /// The `ref` this message replies to, in the same scope.
     var parent: String? = nil
     var sentAt: Date
@@ -204,11 +206,11 @@ protocol ChatInboxLiveSource: ChatInboxSource {
 
 // MARK: - Derived values
 
-/// One explicit reply chain: every message whose parents lead to the same root.
+/// One named topic or one reply chain whose messages lead to the same root.
 struct ChatThread: Identifiable, Equatable, Sendable {
     let id: String
     let peer: ChatPeerKey
-    /// The first topic a message of the chain names. Nil when none does.
+    /// The topic name, or the first title a message in an unnamed reply chain carries.
     var title: String?
     /// In the order sent.
     var messages: [ChatMessage]
@@ -391,30 +393,47 @@ enum ChatInbox {
         messages.sorted { ($0.sentAt, $0.ref) < ($1.sentAt, $1.ref) }
     }
 
-    /// Every reply chain. A message joins the chain its parents lead to. A parent is followed only
-    /// to a message of the same person in the same scope; one that isn't on this Mac ends the walk
-    /// and is the chain's missing root, so two replies to the same missing message share a chain.
+    /// An explicit topic groups independent messages. An unnamed reply inherits the first named
+    /// topic in its retained parent chain, or stays in its reply chain when no such parent exists.
+    /// Parents, topic IDs and missing roots are resolved within the same person and scope.
     static func threads(in messages: [ChatMessage]) -> [ChatThread] {
         var index: [ChatPeerKey: [String: ChatMessage]] = [:]
         for message in messages { index[message.peerKey, default: [:]][message.ref] = message }
-        struct Root: Hashable { let peer: ChatPeerKey; let ref: String; let missing: Bool }
+        struct Root: Hashable {
+            enum Kind: Hashable {
+                case reply(ref: String, missing: Bool)
+                case topic(String)
+            }
+            let peer: ChatPeerKey
+            let kind: Kind
+        }
         var chains: [Root: [ChatMessage]] = [:]
         for message in messages {
             let known = index[message.peerKey] ?? [:]
             var current = message, seen: Set<String> = [message.ref], missing: String?, loop: String?
-            while let parent = current.parent {
+            while current.topicID == nil, let parent = current.parent {
                 guard let next = known[parent] else { missing = parent; break }
                 // A loop of replies has no root. Every message in it names the same one: the least ID.
                 guard seen.insert(parent).inserted else { loop = seen.min(); break }
                 current = next
             }
-            chains[Root(peer: message.peerKey, ref: missing ?? loop ?? current.ref, missing: missing != nil), default: []].append(message)
+            let kind = current.topicID.map(Root.Kind.topic)
+                ?? .reply(ref: missing ?? loop ?? current.ref, missing: missing != nil)
+            chains[Root(peer: message.peerKey, kind: kind), default: []].append(message)
         }
         return chains.map { root, members in
             let inOrder = ordered(members)
-            return ChatThread(id: "\(root.peer.id)#\(root.ref)", peer: root.peer,
-                              title: inOrder.compactMap(\.topic).first { !$0.isEmpty },
-                              messages: inOrder, missingParent: root.missing ? root.ref : nil)
+            switch root.kind {
+            case .topic(let topicID):
+                let title = inOrder.lazy.filter { $0.topicID == topicID }.compactMap(\.topic).first { !$0.isEmpty }
+                // Wire references cannot contain '#', so this stays distinct from a reply chain ID.
+                return ChatThread(id: "\(root.peer.id)#topic#\(topicID)", peer: root.peer,
+                                  title: title, messages: inOrder, missingParent: nil)
+            case .reply(let ref, let missing):
+                return ChatThread(id: "\(root.peer.id)#\(ref)", peer: root.peer,
+                                  title: inOrder.compactMap(\.topic).first { !$0.isEmpty },
+                                  messages: inOrder, missingParent: missing ? ref : nil)
+            }
         }
         .sorted { ($1.last, $0.id) < ($0.last, $1.id) }
     }

@@ -30,8 +30,9 @@ type chatBinding struct {
 }
 
 type chatInput struct {
-	managedFileReply      bool                  // owner-local receiver only
-	managedFileReplyID    string                // preserves the inline identity on file fallback
+	managedFileReply      bool   // owner-local receiver only
+	managedFileReplyID    string // preserves the inline identity on file fallback
+	inheritedTopic        *actions.ChatTopic
 	As                    string                `json:"as,omitempty"`
 	Anchor                string                `json:"anchor,omitempty"`
 	File                  *actions.ChatFilePart `json:"file,omitempty"`
@@ -58,6 +59,7 @@ type chatInput struct {
 	MessageID             string                `json:"messageId,omitempty"`
 	ReplyTo               string                `json:"replyTo,omitempty"`
 	ReplyID               string                `json:"replyId,omitempty"`
+	Topic                 string                `json:"topic,omitempty"`
 }
 
 var errChatBinding = errors.New("bind this AC Chat session first")
@@ -164,7 +166,7 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true}, nil
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
@@ -179,7 +181,11 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	if in.ReplyID != "" {
 		messageID = explicitChatReplyID(binding, in.MessageID, in.ReplyID)
 	}
-	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo, DeliveryOnly: in.DeliveryOnly, ExpectReply: in.ExpectReply}
+	topic, err := chatSendTopic(s.User, binding.peer, in.Topic, in.inheritedTopic)
+	if err != nil {
+		return nil, err
+	}
+	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo, DeliveryOnly: in.DeliveryOnly, ExpectReply: in.ExpectReply, Topic: topic}
 	if !payload.Valid() {
 		return nil, actions.ErrInvalid
 	}
@@ -191,17 +197,23 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 }
 
 func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage, local chatSentLocal) (any, error) {
+	sent, err := sentChatIntent(binding.peer, action, raw)
+	if err != nil {
+		return nil, err
+	}
+	sent.chatSentLocal = local
 	var catalog struct {
 		Resources []control.Resource
 		Directory []control.DirectoryResource
 	}
-	s, err := a.readWithRenewal(ctx, s, func(current identity.Session) error {
+	s, err = a.readWithRenewal(ctx, s, func(current identity.Session) error {
 		return a.remote(ctx, current, http.MethodGet, "/v1/resources", nil, &catalog)
 	})
 	if err != nil {
 		return nil, err
 	}
 	var destination string
+	var supportsTopic bool
 	for _, r := range catalog.Resources {
 		if !matchesChatPeer(r, binding) || !slices.Contains(r.Actions, action) {
 			continue
@@ -210,9 +222,13 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 			return nil, errors.New("peer has more than one AC Chat device inbox")
 		}
 		destination = r.ID
+		supportsTopic = offersNamedChatTopics(r.Capabilities)
 	}
 	if destination == "" {
 		return nil, a.chatGrantError(ctx, s, binding, action, catalog.Directory)
+	}
+	if sent.content.Topic != nil && !supportsTopic {
+		return nil, errors.New("the paired peer needs a network helper that supports named AC Chat topics")
 	}
 	target := Target{destination, action, raw}
 	if previousOperation != "" {
@@ -220,16 +236,15 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 			return nil, err
 		}
 	}
-	sent, err := sentChatIntent(binding.peer, action, raw)
-	if err != nil {
-		return nil, err
-	}
-	sent.chatSentLocal = local
 	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{target}, chat: &sent})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"messageId": messageID, "submission": result}, nil
+	out := map[string]any{"messageId": messageID, "submission": result}
+	if sent.content.Topic != nil {
+		out["topic"] = sent.content.Topic
+	}
+	return out, nil
 }
 
 type chatGrantRefusal struct {
@@ -330,12 +345,15 @@ func chatActionLimit(grant control.Grant, action string) (control.LimitUsage, bo
 	return control.LimitUsage{}, false
 }
 
-func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding chatBinding, id string) (string, error) {
-	note, err := actions.FindChatNote(ctx, a.localConfig(s), binding.resource, binding.peer, id)
-	if err != nil {
-		return "", err
+func chatSendTopic(owner, peer, name string, inherited *actions.ChatTopic) (*actions.ChatTopic, error) {
+	if inherited != nil || name == "" {
+		return inherited, nil
 	}
-	return note.MessageID, nil
+	return actions.NewChatTopic(owner, peer, name)
+}
+
+func offersNamedChatTopics(capabilities *control.Capabilities) bool {
+	return capabilities != nil && slices.Contains(capabilities.Tools, actions.ChatTopicsCapability)
 }
 
 func inlineChatReplyID(resource, replyID string) string {
@@ -366,11 +384,15 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		part.ReplyTo = ""
 		part.MessageID = key(binding.resource + "\x00" + binding.peer + "\x00file\x00" + in.ID)
 		if in.ReplyTo != "" {
-			replyTo, err := a.chatReplyTarget(ctx, s, binding, in.ReplyTo)
+			if in.Topic != "" {
+				return nil, errors.New("an attachment reply inherits its parent topic")
+			}
+			parent, err := actions.FindChatNote(ctx, a.localConfig(s), binding.resource, binding.peer, in.ReplyTo)
 			if err != nil {
 				return nil, err
 			}
-			part.ReplyTo = replyTo
+			part.ReplyTo = parent.MessageID
+			in.inheritedTopic = parent.Topic
 			part.MessageID = key(binding.resource + "\x00reply-file\x00" + in.ReplyTo)
 			if in.ReplyID != "" {
 				part.MessageID = explicitChatReplyID(binding, in.ReplyTo, in.ReplyID)
@@ -379,6 +401,11 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 				part.MessageID = in.managedFileReplyID
 			}
 		}
+		topic, err := chatSendTopic(s.User, binding.peer, in.Topic, in.inheritedTopic)
+		if err != nil {
+			return nil, err
+		}
+		part.Topic = topic
 		if !part.Valid() {
 			return nil, actions.ErrInvalid
 		}
@@ -395,7 +422,7 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		if in.managedFileReply {
 			local.managedReply = part.Data
 		} else {
-			local.upload = &chatUpload{ID: in.ID, ReplyTo: in.ReplyTo, ReplyID: in.ReplyID}
+			local.upload = &chatUpload{ID: in.ID, ReplyTo: in.ReplyTo, ReplyID: in.ReplyID, Topic: in.Topic}
 		}
 		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw, local)
 	case "message-status":
@@ -442,13 +469,17 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		if in.ReplyID != "" && !idPattern.MatchString(in.ReplyID) {
 			return nil, actions.ErrInvalid
 		}
-		replyTo, err := a.chatReplyTarget(ctx, s, binding, in.MessageID)
+		if in.Topic != "" {
+			return nil, errors.New("a reply inherits its parent topic")
+		}
+		parent, err := actions.FindChatNote(ctx, a.localConfig(s), binding.resource, binding.peer, in.MessageID)
 		if err != nil {
 			return nil, err
 		}
 		in.To = binding.peerHandle
 		in.ID = "reply-" + in.MessageID
-		return a.sendChat(ctx, s, binding, in, replyTo)
+		in.inheritedTopic = parent.Topic
+		return a.sendChat(ctx, s, binding, in, parent.MessageID)
 	default:
 		return nil, errors.New("unknown AC Chat operation")
 	}
@@ -552,9 +583,36 @@ func (a *Agent) chatMessageStatus(ctx context.Context, s identity.Session, bindi
 		result["status"] = "unverified"
 		return result, nil
 	}
+	var actualTopic *actions.ChatTopic
+	if rawTopic := proof["topic"]; rawTopic != nil {
+		raw, err := json.Marshal(rawTopic)
+		if err != nil || json.Unmarshal(raw, &actualTopic) != nil || actualTopic == nil {
+			result["status"] = "unverified"
+			return result, nil
+		}
+	}
+	topic, valid := a.verifyChatTopic(s, binding.peer, messageID, actualTopic)
+	if !valid {
+		result["status"] = "unverified"
+		return result, nil
+	}
 	result["deliveryVerified"] = true
 	result["inboxId"] = proof["messageId"]
+	if topic != nil {
+		result["topic"] = topic
+	}
 	return result, nil
+}
+
+func (a *Agent) verifyChatTopic(s identity.Session, peer, messageID string, actual *actions.ChatTopic) (*actions.ChatTopic, bool) {
+	record, err := readChatSent(filepath.Join(a.chatSentDir(s, peer), "items", messageID+".json"))
+	if errors.Is(err, os.ErrNotExist) && actual == nil {
+		return nil, true // Sent copies were introduced after signed receipts.
+	}
+	if err != nil || record.MessageID != messageID {
+		return nil, false
+	}
+	return actual, actions.SameChatTopic(record.Topic, actual)
 }
 
 type chatFilePartStatus struct {
@@ -562,6 +620,7 @@ type chatFilePartStatus struct {
 	Status     string                  `json:"status"`
 	Retryable  bool                    `json:"retryable,omitempty"`
 	Attachment *actions.ChatAttachment `json:"attachment,omitempty"`
+	Topic      *actions.ChatTopic      `json:"topic,omitempty"`
 }
 
 func (a *Agent) chatFilePartStatus(ctx context.Context, s identity.Session, binding chatBinding, messageID string, index int64, attempt int) (chatFilePartStatus, error) {
@@ -577,11 +636,17 @@ func (a *Agent) chatFilePartStatus(ctx context.Context, s identity.Session, bind
 		var proof struct {
 			MessageID  string
 			Attachment *actions.ChatAttachment
+			Topic      *actions.ChatTopic
 		}
 		if json.Unmarshal(value, &proof) != nil || proof.MessageID != messageID {
 			part.Status = "unverified"
-		} else {
-			part.Attachment = proof.Attachment
+		} else if proof.Attachment != nil {
+			topic, valid := a.verifyChatTopic(s, binding.peer, messageID, proof.Topic)
+			if !valid {
+				part.Status = "unverified"
+			} else {
+				part.Attachment, part.Topic = proof.Attachment, topic
+			}
 		}
 	}
 	return part, nil

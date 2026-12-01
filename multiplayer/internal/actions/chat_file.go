@@ -34,11 +34,12 @@ type ChatAttachment struct {
 
 type ChatFilePart struct {
 	ChatAttachment
-	MessageID   string `json:"messageId"`
-	ReplyTo     string `json:"replyTo,omitempty"`
-	ExpectReply bool   `json:"expectReply,omitempty"`
-	Index       int64  `json:"index"`
-	Data        []byte `json:"data"`
+	MessageID   string     `json:"messageId"`
+	ReplyTo     string     `json:"replyTo,omitempty"`
+	ExpectReply bool       `json:"expectReply,omitempty"`
+	Topic       *ChatTopic `json:"topic,omitempty"`
+	Index       int64      `json:"index"`
+	Data        []byte     `json:"data"`
 }
 
 type chatFileManifest struct {
@@ -55,7 +56,7 @@ func (part ChatFilePart) last() int64 {
 }
 
 func (part ChatFilePart) Valid() bool {
-	if part.Size < 0 || part.Index < 0 || part.Index > part.last() ||
+	if !part.Topic.valid() || part.Size < 0 || part.Index < 0 || part.Index > part.last() ||
 		!identifier.MatchString(part.MessageID) || (part.ReplyTo != "" && !identifier.MatchString(part.ReplyTo)) || !chatFileHash.MatchString(part.SHA256) ||
 		len(part.Name) == 0 || len(part.Name) > 240 || part.Name == "." || part.Name == ".." ||
 		strings.ContainsAny(part.Name, `/\`) || strings.ContainsFunc(part.Name, unicode.IsControl) {
@@ -89,17 +90,30 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
+	topicPath := filepath.Join(dir, "topic.json")
+	storedTopic, err := loadChatTopic(topicPath)
+	if err != nil {
+		return nil, err
+	}
 	manifest := filepath.Join(dir, "manifest.json")
 	var prior chatFileManifest
 	intent := chatFileManifest{ChatAttachment: part.ChatAttachment, ReplyTo: part.ReplyTo, ExpectReply: part.ExpectReply}
 	switch data, err := os.ReadFile(manifest); {
 	case err == nil:
-		if strict(data, &prior) != nil || prior != intent {
+		if strict(data, &prior) != nil || prior != intent || !SameChatTopic(storedTopic, part.Topic) {
 			return nil, ErrConflict
 		}
 	case errors.Is(err, os.ErrNotExist):
 		if recoverOnly {
 			return nil, ErrUncertain
+		}
+		if storedTopic != nil && !SameChatTopic(storedTopic, part.Topic) {
+			return nil, ErrConflict
+		}
+		if part.Topic != nil && storedTopic == nil {
+			if err := storeChatTopic(topicPath, part.Topic); err != nil {
+				return nil, err
+			}
 		}
 		if err = save(manifest, intent); err != nil {
 			return nil, ErrUncertain
@@ -126,7 +140,9 @@ func chatFilePart(ctx context.Context, cfg Config, r Resource, req Request, _ st
 		attachment := part.ChatAttachment
 		note := coordinatorNote{ID: hash([]byte("file\x00" + req.Peer + "\x00" + part.MessageID)), Peer: req.Peer,
 			Resource: r.ID, MessageID: part.MessageID, ReplyTo: part.ReplyTo, Attachment: &attachment}
-		if _, err := appendMailboxNote(ctx, chatPath(cfg, r.ID), note, false, nil, true); err != nil {
+		path := chatPath(cfg, r.ID)
+		preserveTopic := func() error { return storeChatTopic(chatTopicPath(path, note.ID), part.Topic) }
+		if _, err := appendMailboxNote(ctx, path, note, false, preserveTopic, true); err != nil {
 			return nil, err
 		}
 		if err := save(published, true); err != nil {
@@ -140,6 +156,9 @@ func chatFileReceipt(part ChatFilePart, published bool) (json.RawMessage, error)
 	result := map[string]any{"status": "completed", "messageId": part.MessageID}
 	if published {
 		result["attachment"] = part.ChatAttachment
+		if part.Topic != nil {
+			result["topic"] = part.Topic
+		}
 	}
 	return answer(result)
 }

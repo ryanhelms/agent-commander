@@ -112,6 +112,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		Messages []struct {
 			ID, From, Text, MessageID, ReplyTo string
 			Attachment                         *actions.ChatAttachment
+			Topic                              *actions.ChatTopic
 			DeliveryOnly, ExpectReply          bool
 		}
 	}
@@ -123,6 +124,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	}
 	type inboxReceipt struct {
 		Status, InboxID, MessageID string
+		Topic                      *actions.ChatTopic
 		DeliveryVerified           bool
 	}
 	var proof inboxReceipt
@@ -876,6 +878,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &nickSender)
 	questionBody := []byte(maximumManagedQuestion())
 	questionDigest := sha256.Sum256(questionBody)
+	var sharedTopicID string
 	for _, direction := range []struct {
 		from, to *pilotPeer
 		token    string
@@ -895,13 +898,33 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 			}, ExpectReply: true, Index: int64(index),
 				Data: questionBody[index*partSize : min((index+1)*partSize, len(questionBody))]}
 			must(direction.from, "file-part", direction.token,
-				chatInput{To: direction.to.handle, ID: "long-question", File: part}, &longQuestion)
+				chatInput{To: direction.to.handle, ID: "long-question", File: part, Topic: "Fixture calculations"}, &longQuestion)
 		}
 		var longAnswer inbox
 		must(direction.from, "wait", direction.token, chatInput{WaitSeconds: 10, ReplyTo: longQuestion.MessageID}, &longAnswer)
 		if len(longAnswer.Messages) != 1 || longAnswer.Messages[0].Text != "56" ||
 			longAnswer.Messages[0].ReplyTo != longQuestion.MessageID || direction.to.workspaceStarts.Load() != before+1 {
 			t.Fatalf("expected one correlated text-only answer and no binary turn: %+v", longAnswer)
+		}
+		topic := longAnswer.Messages[0].Topic
+		if topic == nil || topic.Name != "Fixture calculations" || topic.ID == "" {
+			t.Fatalf("managed answer lost its named topic: %+v", topic)
+		}
+		if sharedTopicID != "" && topic.ID != sharedTopicID {
+			t.Fatalf("opposite sends used different topic IDs: %s and %s", sharedTopicID, topic.ID)
+		}
+		sharedTopicID = topic.ID
+		var fileProof struct{ Parts []chatFilePartStatus }
+		must(direction.from, "file-status", direction.token, chatInput{MessageID: longQuestion.MessageID,
+			PartCount: (len(questionBody) + partSize - 1) / partSize}, &fileProof)
+		verified := false
+		for _, part := range fileProof.Parts {
+			if part.Status == "completed" && part.Attachment != nil && actions.SameChatTopic(part.Topic, topic) {
+				verified = true
+			}
+		}
+		if !verified {
+			t.Fatalf("signed multipart receipt lost the topic: %+v", fileProof)
 		}
 	}
 
@@ -910,7 +933,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	var failureQuestion, followingQuestion struct{ MessageID string }
 	beforeFailure := ryan.workspaceStarts.Load()
 	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, ID: "managed-failure",
-		Text: "Could you try the failing fixture?"}, &failureQuestion)
+		Text: "Could you try the failing fixture?", Topic: "fixture   CALCULATIONS"}, &failureQuestion)
 	var failureStatus inbox
 	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: failureQuestion.MessageID, WaitSeconds: 10}, &failureStatus)
 	if len(failureStatus.Messages) != 1 || !failureStatus.Messages[0].DeliveryOnly ||
@@ -918,12 +941,22 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		failureStatus.Messages[0].Text != "The managed reply could not complete. Your message is available in the AC Inbox for a manual reply." {
 		t.Fatalf("the sender did not receive a safe correlated failure status: %+v", failureStatus)
 	}
+	namedStatus := failureStatus.Messages[0].Topic
+	if namedStatus == nil || namedStatus.ID != sharedTopicID {
+		t.Fatalf("case and spacing changed the topic or the managed status lost it: %+v", namedStatus)
+	}
+	var namedProof inboxReceipt
+	must(ryan, "message-status", managedSender.Token, chatInput{MessageID: failureQuestion.MessageID}, &namedProof)
+	if !namedProof.DeliveryVerified || !actions.SameChatTopic(namedProof.Topic, namedStatus) {
+		t.Fatalf("signed inline receipt lost the topic: %+v", namedProof)
+	}
 	must(ryan, "reply", managedSender.Token, chatInput{MessageID: failureStatus.Messages[0].ID,
 		ReplyID: "question-after-managed-failure", Text: "What is six times seven?", ExpectReply: true}, &followingQuestion)
 	var followingAnswer inbox
 	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: followingQuestion.MessageID, WaitSeconds: 10}, &followingAnswer)
 	if len(followingAnswer.Messages) != 1 || followingAnswer.Messages[0].Text != "42" ||
-		followingAnswer.Messages[0].ReplyTo != followingQuestion.MessageID || ryan.workspaceStarts.Load() != beforeFailure {
+		followingAnswer.Messages[0].ReplyTo != followingQuestion.MessageID ||
+		!actions.SameChatTopic(followingAnswer.Messages[0].Topic, namedStatus) || ryan.workspaceStarts.Load() != beforeFailure {
 		t.Fatalf("failure handling blocked a later question or started a reciprocal turn: %+v", followingAnswer)
 	}
 

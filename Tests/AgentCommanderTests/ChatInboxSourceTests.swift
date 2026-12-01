@@ -318,6 +318,26 @@ import Testing
 
     // MARK: Replies
 
+    @Test func namedTopicsAreReadFromBothMailboxDirections() async throws {
+        let helper = Self.helper(
+            Self.catalogue(Self.profile("s-studio", relay: "studio-relay", peers: [Self.peer("u-sam", inbox: true, sent: true)])),
+            pages: [
+                "s-studio/u-sam/received": Self.page([
+                    #"{"id":"n-1","messageId":"m-1","receivedAt":"2026-11-30T10:00:00Z","text":"Question","topic":{"id":"t1","name":"Deploy"}}"#
+                ]),
+                "s-studio/u-sam/sent": Self.page([
+                    #"{"messageId":"m-2","attemptedAt":"2026-11-30T10:05:00Z","text":"Update","topic":{"id":"t1","name":"Deploy"}}"#
+                ])
+            ])
+        let snapshot = try await ChatMailboxSource(helper: helper).snapshot()
+        let threads = ChatInbox.threads(in: snapshot.messages)
+        let thread = try #require(threads.first)
+        #expect(threads.count == 1)
+        #expect(thread.title == "Deploy")
+        #expect(thread.messages.map(\.direction) == [.received, .sent])
+        #expect(thread.messages.map(\.topicID) == ["t1", "t1"])
+    }
+
     @Test func aReplyFindsItsParentAcrossDirectionsByWireMessageID() async throws {
         let helper = Self.helper(
             Self.catalogue(Self.profile("s-studio", relay: "studio-relay", peers: [Self.peer("u-sam", handle: "fixture-sam", inbox: true, sent: true)])),

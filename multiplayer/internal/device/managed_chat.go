@@ -163,7 +163,7 @@ func (a *Agent) connectManagedChat(ctx context.Context, s identity.Session, hand
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "receiveMode": mode, "keepPaired": receiver.PairingID != "", "fileExport": true, "threadedQuestions": true, "distinctReplies": true}, nil
+		"after": binding.after, "receiveMode": mode, "keepPaired": receiver.PairingID != "", "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true}, nil
 }
 
 func (a *Agent) managedChatInbox(ctx context.Context, s identity.Session, handle, after string) (any, error) {
@@ -180,6 +180,36 @@ func (a *Agent) managedChatInbox(ctx context.Context, s identity.Session, handle
 		return nil, err
 	}
 	return map[string]any{"from": receiver.PeerHandle, "messages": result.Messages, "truncated": result.Truncated}, nil
+}
+
+// Advertise the upgraded wire format for existing opted-in receivers without
+// touching their pairing, consent, grants, or workspace anchor.
+func (a *Agent) advertiseChatTopics(ctx context.Context, s identity.Session) {
+	find := func() string {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		receiver := a.policy.ManagedChat
+		if receiver == nil || receiver.Device != s.Device || a.creds.Session.User != s.User ||
+			!receiver.ExpiresAt.After(time.Now()) {
+			return ""
+		}
+		for _, resource := range a.policy.Resources {
+			if resource.ID == receiver.Resource && resource.Chat && !offersNamedChatTopics(resource.Capabilities) {
+				return resource.ID
+			}
+		}
+		return ""
+	}
+	if find() == "" {
+		return
+	}
+	a.edit.Lock()
+	defer a.edit.Unlock()
+	if id := find(); id != "" {
+		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		_, _ = a.publishResourceWithChat(probe, s, input{ID: id}, true, true)
+	}
 }
 
 func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease control.Lease) {
@@ -250,7 +280,7 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
 		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
 	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
-	input := chatInput{To: receiver.PeerHandle, ID: "reply-" + note.ID}
+	input := chatInput{To: receiver.PeerHandle, ID: "reply-" + note.ID, inheritedTopic: note.Topic}
 	if answer == "" {
 		if !terminal || !receiver.AnswerMessages {
 			return terminal
@@ -269,7 +299,7 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 		// The relay did not admit the attachment. Only the separately granted
 		// text action can carry this status, without exposing any answer text.
 		_, err = a.sendChat(probe, s, binding, chatInput{
-			To: receiver.PeerHandle, ID: "file-delivery-status-" + note.ID, DeliveryOnly: true,
+			To: receiver.PeerHandle, ID: "file-delivery-status-" + note.ID, DeliveryOnly: true, inheritedTopic: note.Topic,
 			Text: "The reply needs an attachment. AC Chat file delivery is unavailable for this pairing.",
 		}, note.MessageID)
 	}

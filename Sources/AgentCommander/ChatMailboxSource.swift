@@ -69,10 +69,16 @@ enum ChatMailboxWire {
         let id: String?
         let messageId: String?
         let replyTo: String?
+        let topic: Topic?
         let text: String?
         let attachment: Attachment?
         let receivedAt: String?
         let attemptedAt: String?
+    }
+
+    struct Topic: Decodable, Sendable {
+        let id: String
+        let name: String
     }
 
     struct Attachment: Decodable, Sendable {
@@ -294,7 +300,9 @@ struct ChatMailboxSource: ChatInboxLiveSource {
             [ChatAttachment(id: file.sha256.flatMap { $0.isEmpty ? nil : $0 } ?? "file", filename: file.name,
                             bytes: file.size, sha256: file.sha256.flatMap { $0.isEmpty ? nil : $0 })]
         } ?? []
+        let topic = record.topic.flatMap { $0.id.isEmpty || $0.name.isEmpty ? nil : $0 }
         return ChatMessage(ref: ref, scope: scope, peer: name, peerID: peer, direction: direction,
+                           topic: topic?.name, topicID: topic?.id,
                            parent: record.replyTo.flatMap { $0.isEmpty ? nil : $0 }, sentAt: date,
                            body: .text(record.text ?? ""), attachments: attachments)
     }
