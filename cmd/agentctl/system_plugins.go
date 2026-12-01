@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+
+	"agentcommander/internal/localapi"
 	"agentcommander/internal/provider"
 	"agentcommander/internal/service"
 	"agentcommander/internal/toolregistry"
@@ -44,6 +47,19 @@ func systemCommands() []command {
 		persistentACPCommand,
 		acpBrokerProxyCommand,
 		pluginACPCommand,
+	}
+}
+
+func systemStartup() serviceStartup {
+	return serviceStartup{
+		openLauncher: func(ctx context.Context, paths localapi.Paths, binary string) (serviceHandlerBuilder, func(), error) {
+			companions, err := systemCompanions()
+			if err != nil {
+				return nil, nil, err
+			}
+			return openAgentLauncher(ctx, paths, binary, companions)
+		},
+		prepareAccess: prepareHostedAccess,
 	}
 }
 

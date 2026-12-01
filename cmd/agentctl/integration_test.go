@@ -28,11 +28,12 @@ import (
 )
 
 func TestHostedCommandsRejectHTTP2DebugLogging(t *testing.T) {
+	prepareAccess := systemStartup().prepareAccess
 	missingConfig := filepath.Join(t.TempDir(), "hosted.json")
 	t.Setenv("AGENT_COMMANDER_HOSTED_CONFIG", missingConfig)
 	for _, debug := range []string{"http2debug=1", "http2debug=0,http2debug=2"} {
 		t.Setenv("GODEBUG", debug)
-		_, hostedErr := prepareHosted(t.TempDir(), http.NotFoundHandler())
+		_, hostedErr := prepareAccess(t.Context(), t.TempDir(), http.NotFoundHandler())
 		relayErr := run([]string{"relay", missingConfig})
 		checkErr := run([]string{"relay", "--check", missingConfig})
 		for _, err := range []error{hostedErr, relayErr, checkErr} {
@@ -42,8 +43,10 @@ func TestHostedCommandsRejectHTTP2DebugLogging(t *testing.T) {
 		}
 	}
 	t.Setenv("AGENT_COMMANDER_HOSTED_CONFIG", "")
-	if _, err := prepareHosted(t.TempDir(), http.NotFoundHandler()); err != nil {
+	if access, err := prepareAccess(t.Context(), t.TempDir(), http.NotFoundHandler()); err != nil {
 		t.Fatalf("socket-only service rejected runtime debugging: %v", err)
+	} else if access.serve != nil || access.close != nil {
+		t.Fatal("socket-only service unexpectedly prepared additional access")
 	}
 	t.Setenv("GODEBUG", "http2debug=0")
 	if err := run([]string{"relay", missingConfig}); !os.IsNotExist(err) {
