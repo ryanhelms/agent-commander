@@ -18,9 +18,7 @@
 
 [5.3] Agents and Projects, service half: 0 entries in 0 files
 
-[5.5] Needs you, service half: 1 entries in 1 files
-internal/service/store.go
-    activeElicitation
+[5.5] Needs you, service half: 0 entries in 0 files
 
 [5.7] Network, service half: 0 entries in 0 files
 

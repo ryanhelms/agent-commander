@@ -173,7 +173,7 @@ func (s *service) awaitElicitation(w http.ResponseWriter, req *http.Request) {
 		response = runtime.ElicitationResponse{Action: "cancel"}
 	}
 	if input.Mode != "url" || response.Action != "accept" {
-		delete(s.elicitations, item.view.ID)
+		delete(s.needsYouState().elicitations, item.view.ID)
 	}
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -191,12 +191,13 @@ func (s *service) bindElicitation(req *http.Request, actor string, item *activeE
 		worker.State == "stopped" || worker.State == "failed" || worker.State == "disconnected" {
 		return conflict("elicitation does not match an available provider session")
 	}
-	s.expireElicitations()
-	if len(s.elicitations) >= 128 {
+	state := s.needsYouState()
+	state.expireElicitations()
+	if len(state.elicitations) >= 128 {
 		return conflict("too many outstanding ACP elicitations")
 	}
 	count := 0
-	for _, previous := range s.elicitations {
+	for _, previous := range state.elicitations {
 		if previous.view.Worker == worker.ID {
 			count++
 			if item.view.ElicitationID != "" && previous.view.ElicitationID == item.view.ElicitationID {
@@ -207,17 +208,18 @@ func (s *service) bindElicitation(req *http.Request, actor string, item *activeE
 	if count >= 16 {
 		return conflict("too many outstanding elicitations for this worker")
 	}
-	if s.elicitations == nil {
-		s.elicitations = make(map[string]*activeElicitation)
+	if state.elicitations == nil {
+		state.elicitations = make(map[string]*activeElicitation)
 	}
 	item.view.Worker = worker.ID
 	item.view.Session = *worker.NativeSession
-	s.elicitations[item.view.ID] = item
+	state.elicitations[item.view.ID] = item
 	return nil
 }
 
 func (s *service) retireElicitations(worker string) {
-	for id, item := range s.elicitations {
+	state := s.needsYouState()
+	for id, item := range state.elicitations {
 		if item.view.Worker != worker {
 			continue
 		}
@@ -226,15 +228,15 @@ func (s *service) retireElicitations(worker string) {
 			item.view.Status = "cancel"
 			close(item.done)
 		}
-		delete(s.elicitations, id)
+		delete(state.elicitations, id)
 	}
 }
 
-func (s *service) expireElicitations() {
+func (state *needsYouState) expireElicitations() {
 	now := time.Now()
-	for id, item := range s.elicitations {
+	for id, item := range state.elicitations {
 		if !item.expires.IsZero() && now.After(item.expires) {
-			delete(s.elicitations, id)
+			delete(state.elicitations, id)
 		}
 	}
 }
@@ -244,9 +246,10 @@ func (s *service) listElicitations(req *http.Request, actor string) (outcome, er
 	if worker == nil {
 		return outcome{}, missing("worker")
 	}
-	s.expireElicitations()
+	state := s.needsYouState()
+	state.expireElicitations()
 	items := make([]Elicitation, 0)
-	for _, item := range s.elicitations {
+	for _, item := range state.elicitations {
 		if item.view.Worker == worker.ID {
 			items = append(items, item.view)
 		}
@@ -260,7 +263,7 @@ func (s *service) answerElicitation(req *http.Request, actor string) (outcome, e
 	if err := decode(req, &answer); err != nil {
 		return outcome{}, err
 	}
-	item := s.elicitations[req.PathValue("elicitation")]
+	item := s.needsYouState().elicitations[req.PathValue("elicitation")]
 	if item == nil || item.view.Worker != req.PathValue("worker") {
 		return outcome{}, missing("elicitation")
 	}
@@ -317,8 +320,9 @@ func (s *service) completeElicitation(req *http.Request, actor string) (outcome,
 	if err := decode(req, &in); err != nil {
 		return outcome{}, err
 	}
-	s.expireElicitations()
-	for _, item := range s.elicitations {
+	state := s.needsYouState()
+	state.expireElicitations()
+	for _, item := range state.elicitations {
 		if item.view.Worker == worker.ID && worker.NativeSession != nil && *worker.NativeSession == item.view.Session &&
 			item.view.SessionID == in.SessionID &&
 			item.view.ElicitationID == in.ElicitationID && item.view.Status == "accept" {
