@@ -906,7 +906,12 @@ func reply(w http.ResponseWriter, value any, e error) {
 		w.WriteHeader(400)
 		envelope := map[string]any{"ok": false, "error": e.Error()}
 		var status statusError
-		if errors.As(e, &status) {
+		var chat *chatGrantRefusal
+		if errors.As(e, &chat) {
+			for k, v := range chat.fields() {
+				envelope[k] = v
+			}
+		} else if errors.As(e, &status) {
 			for k, v := range status.refusalFields() {
 				envelope[k] = v
 			}

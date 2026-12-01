@@ -159,13 +159,16 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 }
 
 func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID string, raw json.RawMessage) (any, error) {
-	resources, err := a.resources(ctx, s)
-	if err != nil {
+	var catalog struct {
+		Resources []control.Resource
+		Directory []control.DirectoryResource
+	}
+	if err := a.remote(ctx, s, "GET", "/v1/resources", nil, &catalog); err != nil {
 		return nil, err
 	}
 	var destination string
-	for _, r := range resources {
-		if r.Owner != binding.peer || r.Handle != binding.peerHandle || r.InboxEnded || !slices.Contains(r.Actions, action) {
+	for _, r := range catalog.Resources {
+		if !matchesChatPeer(r, binding) || !slices.Contains(r.Actions, action) {
 			continue
 		}
 		if destination != "" {
@@ -174,7 +177,7 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 		destination = r.ID
 	}
 	if destination == "" {
-		return nil, a.chatGrantError(ctx, s, binding, action)
+		return nil, a.chatGrantError(ctx, s, binding, action, catalog.Directory)
 	}
 	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{{destination, action, raw}}})
 	if err != nil {
@@ -183,32 +186,102 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 	return map[string]any{"messageId": messageID, "submission": result}, nil
 }
 
-// The resource catalog omits actions with no available uses. Only consult the
-// sender's own grant view on this failure path, where it can distinguish a
-// known exhausted or expired grant from a peer that has not granted access.
-func (a *Agent) chatGrantError(ctx context.Context, s identity.Session, binding chatBinding, action string) error {
+type chatGrantRefusal struct {
+	code, action, peer, message string
+	available                   []string
+	limit                       *control.LimitUsage
+}
+
+func (e *chatGrantRefusal) Error() string { return e.message }
+
+func (e *chatGrantRefusal) fields() map[string]any {
+	fields := map[string]any{"code": e.code, "action": e.action, "peer": e.peer, "available": e.available}
+	if e.limit != nil {
+		fields["expiresAt"], fields["maxUses"], fields["used"] = e.limit.ExpiresAt, e.limit.MaxUses, e.limit.Used
+	}
+	return fields
+}
+
+func matchesChatPeer(resource control.Resource, binding chatBinding) bool {
+	return resource.Owner == binding.peer && resource.Handle == binding.peerHandle &&
+		resource.Kind == "agent" && strings.HasPrefix(resource.ID, "chat-") && !resource.InboxEnded
+}
+
+// The catalog omits actions with no available uses. Its directory still
+// includes the offered actions. Consult the grantee's own grant view only
+// when an offered action is missing from the available catalog.
+func (a *Agent) chatGrantError(ctx context.Context, s identity.Session, binding chatBinding, action string, directory []control.DirectoryResource) error {
+	refusal := &chatGrantRefusal{
+		code: "peer-not-bound", action: action, peer: binding.peerHandle,
+		message: "peer has not bound AC Chat and granted this handle access", available: []string{},
+	}
+	var mailbox *control.DirectoryResource
+	for i := range directory {
+		entry := &directory[i]
+		if !matchesChatPeer(entry.Resource, binding) {
+			continue
+		}
+		if mailbox != nil {
+			return errors.New("peer has more than one AC Chat device inbox")
+		}
+		mailbox = entry
+	}
+	if mailbox == nil {
+		return refusal
+	}
+	for _, candidate := range mailbox.GrantedActions {
+		if candidate == actions.ChatAction || candidate == actions.ChatFileAction {
+			refusal.available = append(refusal.available, candidate)
+		}
+	}
+	if !slices.Contains(mailbox.Actions, action) {
+		refusal.code = "peer-not-offering"
+		refusal.message = fmt.Sprintf("%s's AC Chat inbox does not offer %s", binding.peerHandle, action)
+		return refusal
+	}
 	var grants struct{ Grants []control.Grant }
 	if err := a.remote(ctx, s, "GET", "/v1/grants", nil, &grants); err != nil {
 		return err
 	}
-	now := time.Now()
+	refusal.code = "action-not-granted"
+	refusal.message = fmt.Sprintf("%s has not granted you AC Chat %s access", binding.peerHandle, action)
 	for _, grant := range grants.Grants {
-		if grant.Owner != binding.peer || grant.Grantee != s.User || !strings.HasPrefix(grant.Resource, "chat-") {
+		if grant.Resource != mailbox.ID || grant.Owner != binding.peer || grant.Grantee != s.User {
 			continue
 		}
-		for _, limit := range grant.Limits {
-			if limit.Action != action {
-				continue
-			}
-			if !limit.ExpiresAt.After(now) {
-				return fmt.Errorf("%s's AC Chat %s grant expired. Ask the peer to renew it", binding.peerHandle, action)
-			}
-			if limit.Used >= limit.MaxUses {
-				return fmt.Errorf("%s's AC Chat %s grant is exhausted. Ask the peer to renew it", binding.peerHandle, action)
-			}
+		limit, ok := chatActionLimit(grant, action)
+		if !ok {
+			continue
+		}
+		switch {
+		case !limit.ExpiresAt.After(time.Now()):
+			refusal.code = "grant-expired"
+			refusal.message = fmt.Sprintf("%s's AC Chat %s grant expired. Ask the peer to renew it", binding.peerHandle, action)
+		case limit.Used >= limit.MaxUses:
+			refusal.code = "grant-exhausted"
+			refusal.message = fmt.Sprintf("%s's AC Chat %s grant is exhausted. Ask the peer to renew it", binding.peerHandle, action)
+		default:
+			// The grant may have been renewed after the catalog was read.
+			return errors.New("AC Chat access changed during the send. Retry with the same message ID")
+		}
+		refusal.limit = &limit
+		return refusal
+	}
+	return refusal
+}
+
+func chatActionLimit(grant control.Grant, action string) (control.LimitUsage, bool) {
+	for _, limit := range grant.Limits {
+		if limit.Action == action {
+			return limit, true
 		}
 	}
-	return errors.New("peer has not bound AC Chat and granted this handle access")
+	if len(grant.Limits) == 0 && slices.Contains(grant.Actions, action) {
+		return control.LimitUsage{Limit: control.Limit{
+			Action: action, ExpiresAt: grant.ExpiresAt, MaxUses: grant.MaxUses,
+		}, Used: grant.Used}, true
+	}
+	return control.LimitUsage{}, false
 }
 
 func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding chatBinding, id string) (string, error) {

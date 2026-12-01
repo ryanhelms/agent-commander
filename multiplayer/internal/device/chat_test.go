@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,8 +49,12 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {
 			t.Fatal(err)
 		}
-		if envelope.Error == "" && out != nil {
-			if err := json.Unmarshal(envelope.Data, out); err != nil {
+		if out != nil {
+			data := envelope.Data
+			if envelope.Error != "" {
+				data = res.Body.Bytes()
+			}
+			if err := json.Unmarshal(data, out); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -255,9 +260,17 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		Handle: ryan.handle, Resource: "chat-" + key(nickSession.User+"\x00"+nickSession.Device),
 		Capability: actions.ChatAction, MaxUses: 1, Approval: "auto",
 	}, nil)
-	errText := call(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "after allowance", ID: "exhausted-chat"}, nil)
-	if !strings.Contains(errText, "chat.message grant is exhausted") {
-		t.Fatalf("expected a specific exhausted grant error, got %q", errText)
+	var refusal struct {
+		Code, Action, Peer string
+		Available          []string
+		ExpiresAt          time.Time
+		MaxUses, Used      int
+	}
+	errText := call(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "after allowance", ID: "exhausted-chat"}, &refusal)
+	if !strings.Contains(errText, "chat.message grant is exhausted") || refusal.Code != "grant-exhausted" ||
+		refusal.Action != actions.ChatAction || refusal.Peer != nick.handle || refusal.MaxUses != 1 || refusal.Used < 1 ||
+		refusal.ExpiresAt.IsZero() || !slices.Equal(refusal.Available, []string{actions.ChatFileAction}) {
+		t.Fatalf("expected a specific exhausted grant error with file availability, got %q %+v", errText, refusal)
 	}
 	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
 }
