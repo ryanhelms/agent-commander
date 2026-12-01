@@ -1,16 +1,16 @@
 # Kernel check: who owns each source file (plugin platform, item 5.17).
 #
-# Every non-test Go file of the service module (cmd/, internal/, harness/,
-# plugin-api/) and every Swift file under Sources/ must match one line. The
-# first matching line wins. A file that matches no line, or a line that
-# matches no file, fails TestKernelNamesNoFeature.
+# This map owns Swift sources under Sources/ except generated Swift, which
+# belongs to owners.service.txt. Once the lane is selected, the first
+# matching line wins. A source without a match or a rule that never wins
+# fails TestKernelNamesNoFeature.
 #
 # Owners, from design/PLUGIN-PLATFORM.md:
 #   kernel     "The parts": the registry, the plugin host, the window shell,
 #              the theme and layout engine, the declarative page renderer, the
 #              service API core, auth, the state store and the event bus, and
 #              the shared component vocabulary they draw with. A kernel file
-#              must not name a feature; see allowlist.txt for the debt.
+#              must not name a feature; see the allow-list for this lane.
 #   root       A file whose job is to name every feature: a design gallery or
 #              a build tool. Not checked. Keep this set tiny.
 #   exempt     Generated code and test fixtures. Not checked; what they
@@ -47,117 +47,7 @@
 # deploy/, packaging/ and design/verification/, which hold tools and checks
 # that are not linked into agentctl or the app.
 
-# --- Go: contract ---
-plugin-api/gen/*.go                         root        # build tool: writes the tool catalog from mcpbridge (item 0.1)
-plugin-api/*.go                             kernel      # the contract ("Contract and SDKs")
-
-# --- Go: kernel packages ---
-internal/contributions/*.go                 kernel      # the registry
-internal/events/*.go                        kernel      # the event bus
-internal/pluginstate/*.go                   kernel      # the state store: plugin state sections (item 5.1)
-internal/toolregistry/companion.go          companions  # the companion point is moved by item 5.14
-internal/toolregistry/*.go                  kernel      # the tools point
-internal/localapi/*.go                      kernel      # the service API core: the local socket client
-internal/buildinfo/*.go                     kernel      # build identity
-internal/hosted/*.go                        kernel      # auth for hosted HTTPS callers
-internal/notices/*.go                       kernel      # the notice bus (item 6.1)
-internal/plugins/pluginfixture/*.go         exempt      # test fixture
-internal/plugins/releasefixture/*.go        exempt      # test fixture
-internal/plugins/harnesses.go               harnesses   # the harnesses.entries point
-internal/plugins/integrations.go            agents      # the integrations.tasks and integrations.vcs points (item 6.14)
-internal/plugins/agent_packs.go             teams       # the agent.packs point (item 6.14)
-internal/plugins/*.go                       kernel      # the plugin host
-
-# --- Go: feature packages ---
-internal/catalog/testfixture/*.go           exempt      # test fixture
-internal/catalog/*.go                       harnesses   # the ACP adapter catalog
-internal/acpprocessor/*.go                  harnesses   # acp.updates
-internal/harness/*.go                       harnesses
-harness/*.go                                harnesses
-internal/provider/companions.go             companions
-internal/provider/devflow.go                companions  # the devflow companion
-internal/provider/acp*.go                   harnesses
-internal/provider/harness_*.go              harnesses
-internal/provider/*.go                      agents      # run launch, runners, history
-internal/worktrees/*.go                     agents      # run worktrees and integration
-internal/mcpbridge/network*.go              network     # the network tools
-internal/mcpbridge/*.go                     core-tools  # the core mcpbridge tools (item 5.14)
-internal/linear/*.go                        linear
-internal/hostdeploy/*.go                    hosts
-internal/headless/*.go                      hosts
-internal/sshlink/*.go                       hosts
-internal/relay/*.go                         hosts       # the hosted HTTPS relay connection
-
-# --- Go: the service package, file by file ---
-internal/service/system_plugins.go          root        # the composition root: calls each system plugin's Go half
-internal/service/api.go                     kernel      # the service API core
-internal/service/routes.go                  kernel      # the route table and auth classes
-internal/service/store.go                   kernel      # the state store
-internal/service/workspace_projection.go    kernel      # the projection, with a section per plugin
-internal/service/contributions.go           kernel      # the registry's service half
-internal/service/plugins.go                 kernel      # the plugin host's owner routes
-internal/service/plugin_*.go                kernel      # plugin events, pages, releases, routes, state
-internal/service/tool_binding.go            kernel      # the tools point, bound live
-internal/service/scoped_tools.go            kernel      # the tools point
-internal/service/notices.go                 kernel      # the notice bus's routes (item 6.1)
-internal/service/harnesses*.go              harnesses
-internal/service/catalog_notices.go         harnesses
-internal/service/provider_availability.go   harnesses
-internal/service/elicitation.go             needs-you
-internal/service/control_watch.go           needs-you   # ACP permission requests
-internal/service/needs_you_plugin.go        needs-you   # the Needs you plugin's routes
-internal/service/needs_you_tool_approval.go needs-you  # write tool approvals in Needs you (item 6.4)
-internal/service/questions.go               needs-you   # question endpoints: ask, read, withdraw, reply
-internal/service/network_coordinator.go     network
-internal/service/network_plugin.go          network     # the Network plugin's route
-internal/service/workspace_handoff.go       teams
-internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
-internal/service/teams_points.go            teams       # agent.packs (item 6.14)
-internal/service/linear_plugin.go           linear      # Linear as an integrations.tasks entry (item 6.14)
-internal/service/ssh_link.go                hosts
-internal/service/hosts_plugin.go            hosts       # the Hosts plugin's route
-# Runs, workers, AG-UI, consoles and prompts. No catch-all: a new file in this
-# kernel package must get its own line.
-internal/service/agents_plugin.go           agents      # the Agents plugin's restart recovery and routes
-internal/service/agents_points.go           agents      # integrations.tasks and integrations.vcs (item 6.14)
-internal/service/agents_surface_points.go   agents      # the transcript, wall, PiP and composer points (items 6.9 to 6.11)
-internal/service/agui*.go                   agents
-internal/service/claude_progress.go         agents
-internal/service/commander_activity.go      agents
-internal/service/console_*.go               agents
-internal/service/control.go                 agents
-internal/service/frontend_*.go              agents
-internal/service/integration.go             agents
-internal/service/interrupt_receipt.go       agents
-internal/service/launch_admission.go        agents
-internal/service/live_source*.go            agents
-internal/service/native_session.go          agents
-internal/service/operation_projection.go    agents
-internal/service/output_batch.go            agents
-internal/service/projects.go                agents
-internal/service/runs.go                    agents      # run and worker endpoints, launch and stop
-internal/service/prompt.go                  agents
-internal/service/provider_session.go        agents
-internal/service/ssh_reconcile.go           agents
-internal/service/terminal_attachment.go     agents
-internal/service/tool_details.go            agents
-internal/service/worker_telemetry.go        agents
-
-# --- Go: agentctl ---
-cmd/agentctl/host.go                        hosts
-cmd/agentctl/hosted.go                      hosts
-cmd/agentctl/projects.go                    agents
-cmd/agentctl/terminal.go                    agents
-cmd/agentctl/system_plugins.go              root        # agentctl's composition root: lists each system plugin's commands, tools and companions
-cmd/agentctl/agents_commands.go             agents      # run, project, worker and launcher subcommands
-cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
-cmd/agentctl/needs_you_commands.go          needs-you   # reply
-cmd/agentctl/hosts_commands.go              hosts       # host and relay
-cmd/agentctl/core_tools_commands.go         core-tools  # mcp
-cmd/agentctl/*.go                           kernel      # main.go, the command type, and the plugin and conformance commands
-
 # --- Swift ---
-Sources/AgentCommander/*.generated.swift    exempt      # generated from plugin-api/
 Sources/AgentCommander/DesignPreview.swift  root        # the design gallery
 Sources/AgentCommander/ShellPreview.swift   root        # the design gallery
 Sources/AgentCommander/PreviewSamples.swift root        # the design gallery's sample values
