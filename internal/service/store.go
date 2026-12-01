@@ -198,11 +198,9 @@ type service struct {
 	stoppedHistoryReads map[string]int
 	frontendRounds      map[string][]*frontendRound
 	liveSource          liveSourceStore
-	elicitations        map[string]*activeElicitation
 	details             toolDetailStore
 	pluginState         *pluginstate.Store         // plugin state sections, outside state and its rollback
 	pluginProjections   map[string]json.RawMessage // each plugin's workspace projection section, guarded by mu
-	toolApprovals       map[string]string          // live write tool approvals: question ID to call digest, guarded by mu
 	approveWrite        writeApprover              // asks the owner about a write tool call; set by the Needs you plugin
 	hooks               *hookRunner                // the hooks point's observe and veto hooks
 }

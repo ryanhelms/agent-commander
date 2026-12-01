@@ -2,13 +2,16 @@ package service
 
 // The Go half of the Needs you system plugin: its question, provider
 // permission, worker control and elicitation routes. The composition root
-// (system_plugins.go) calls this while NewWithTools builds the service; the
-// routes moved out of the service API core unchanged, with the question
-// endpoints in questions.go. The live elicitations (activeElicitation) are
-// still a field of the service struct in store.go.
+// (system_plugins.go) registers its state and routes while NewWithTools
+// builds the service.
 
 type needsYouState struct {
 	Permissions map[string]providerPermission
+
+	// These maps are guarded by service.mu and live for this service instance.
+	// Only Permissions is bound to the persisted state and endpoint rollback.
+	elicitations  map[string]*activeElicitation
+	toolApprovals map[string]string // question ID to call digest
 }
 
 func (s *service) needsYouState() *needsYouState { return stateOwner[needsYouState](&s.state) }
