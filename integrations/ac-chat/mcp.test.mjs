@@ -62,6 +62,9 @@ test('a running pre-pilot helper explains a missing AC Chat route', { timeout: 5
     await rm(dir, { recursive: true, force: true });
   });
   const mcp = client(t, socket, false);
+  const unconnected = await mcp.call('tools/call', { name: 'ac_chat_wait', arguments: { waitSeconds: 0 } });
+  assert.equal(unconnected.isError, true);
+  assert.match(unconnected.content[0].text, /ac_chat_connect_managed to reuse an existing AC Chat pairing/);
   const reply = await mcp.call('tools/call', { name: 'ac_chat_connect_managed', arguments: { as: 'ryan' } });
   assert.equal(reply.isError, true);
   assert.match(reply.content[0].text, /running Agent Commander network helper does not support this AC Chat operation/);
