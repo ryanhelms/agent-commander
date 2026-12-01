@@ -369,7 +369,7 @@ func (l *Local) CheckCodingClient(client string) error {
 	if h := servingHarness(client); h != nil && h.checkCoding != nil {
 		return h.checkCoding(client)
 	}
-	return errCodingNeedsClaudeACP
+	return errCodingNeedsManagedACP
 }
 
 func (l *Local) Stop(ctx context.Context, id string) error {

@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 )
+
+const codexCodingProfile = "commander-coding"
 
 type codexPolicy struct {
 	Checkout     string
 	Server       mcpServer
 	Tools        []string
 	Instructions string
+	Coding       *codexCodingBinding
+	ResumeThread string
 }
 
 type codexRPC struct {
@@ -33,12 +38,12 @@ func rpcValue(value any) json.RawMessage {
 func (p codexPolicy) apply(r *codexRPC, threadID string) error {
 	switch r.Method {
 	case "thread/start":
-		if threadID != "" {
+		if threadID != "" || p.ResumeThread != "" {
 			return errors.New("the managed Codex connection already owns a thread")
 		}
 		return p.sessionRequest(r, false)
 	case "thread/resume":
-		if err := requireCodexThread(r, threadID); err != nil {
+		if err := requireCodexThread(r, p.resumeTarget(threadID)); err != nil {
 			return err
 		}
 		return p.sessionRequest(r, true)
@@ -48,18 +53,25 @@ func (p codexPolicy) apply(r *codexRPC, threadID string) error {
 		}
 		r.Params = codexFields(r.Params, "threadId", "input", "clientUserMessageId", "effort")
 		r.Params["approvalPolicy"] = rpcValue("never")
-		r.Params["sandboxPolicy"] = rpcValue(map[string]any{"type": "readOnly", "networkAccess": false})
 		r.Params["approvalsReviewer"] = rpcValue("user")
+		// Coding turns inherit the attested thread settings. Selecting the same
+		// named profile again asks App Server to reload workspace requirements.
+		if p.Coding == nil {
+			r.Params["sandboxPolicy"] = rpcValue(map[string]any{"type": "readOnly", "networkAccess": false})
+		}
 		return nil
 	case "turn/interrupt", "thread/read", "thread/turns/list", "thread/unsubscribe", "mcpServerStatus/list":
 		return requireCodexThread(r, threadID)
+	case "thread/items/list":
+		if p.Coding != nil {
+			return requireCodexThread(r, threadID)
+		}
 	case "initialize", "initialized", "account/read", "model/list", "skills/list",
 		"config/read", "configRequirements/read", "experimentalFeature/list", "permissionProfile/list",
 		"account/rateLimits/read", "thread/loaded/list":
 		return nil
-	default:
-		return fmt.Errorf("native method %q is outside the managed Codex session policy", r.Method)
 	}
+	return fmt.Errorf("native method %q is outside the managed Codex session policy", r.Method)
 }
 
 func (p codexPolicy) sessionRequest(r *codexRPC, resume bool) error {
@@ -81,7 +93,6 @@ func (p codexPolicy) sessionRequest(r *codexRPC, resume bool) error {
 	r.Params["cwd"] = rpcValue(p.Checkout)
 	r.Params["approvalPolicy"] = rpcValue("never")
 	r.Params["approvalsReviewer"] = rpcValue("user")
-	r.Params["sandbox"] = rpcValue("read-only")
 	r.Params["developerInstructions"] = rpcValue(p.Instructions)
 	env := p.Server.Env
 	if env == nil {
@@ -91,21 +102,83 @@ func (p codexPolicy) sessionRequest(r *codexRPC, resume bool) error {
 	for _, name := range p.Tools {
 		toolPolicy[name] = map[string]string{"approval_mode": "approve"}
 	}
-	r.Params["config"] = rpcValue(map[string]any{
-		"projects": map[string]any{p.Checkout: map[string]string{"trust_level": "untrusted"}},
-		"features": map[string]bool{
-			"plugins": false, "apps": false, "multi_agent": false, "shell_tool": false,
-			"goals": false, "view_image": false, "image_generation": false,
-			"request_permissions_tool": false, "skill_mcp_dependency_install": false,
-		},
+	features := map[string]bool{
+		"plugins": false, "apps": false, "multi_agent": false, "shell_tool": p.Coding != nil,
+		"goals": false, "view_image": false, "image_generation": false,
+		"request_permissions_tool": false, "skill_mcp_dependency_install": false,
+	}
+	config := map[string]any{
+		"projects":   map[string]any{p.Checkout: map[string]string{"trust_level": "untrusted"}},
+		"features":   features,
 		"web_search": "disabled",
 		"hooks":      map[string]any{},
 		"mcp_servers": map[string]any{"commander": map[string]any{
 			"command": p.Server.Command, "args": p.Server.Args, "env": env,
 			"enabled_tools": p.Tools, "required": true, "tools": toolPolicy,
 		}},
-	})
+	}
+	if p.Coding != nil {
+		r.Params["runtimeWorkspaceRoots"] = rpcValue([]string{p.Checkout})
+		r.Params["permissions"] = rpcValue(codexCodingProfile)
+		// ChatGPT routing rebuilds the retained config without the RPC override.
+		config["default_permissions"] = codexCodingProfile
+		config["permissions"] = map[string]any{codexCodingProfile: map[string]any{
+			"filesystem": map[string]any{
+				":root": "read",
+				":workspace_roots": map[string]string{
+					".": "write", ".git": "read", ".agents": "read", ".codex": "read", ".aws": "read",
+				},
+				p.Coding.GitDir.Path: "read", p.Coding.CommonDir.Path: "read",
+			},
+			"network": map[string]bool{"enabled": false},
+		}}
+		features["network_proxy"] = false
+		config["allow_login_shell"] = false
+	} else {
+		r.Params["sandbox"] = rpcValue("read-only")
+	}
+	r.Params["config"] = rpcValue(config)
 	return nil
+}
+
+func (p codexPolicy) resumeTarget(threadID string) string {
+	if threadID != "" {
+		return threadID
+	}
+	return p.ResumeThread
+}
+
+func (p codexPolicy) attestSession(result json.RawMessage, expectedThread string) (string, error) {
+	var session struct {
+		Thread                  struct{ ID string }
+		Cwd                     string
+		ApprovalPolicy          string
+		ActivePermissionProfile struct{ ID string }
+		RuntimeWorkspaceRoots   []string
+		Sandbox                 struct {
+			Type                                 string
+			WritableRoots                        []string
+			NetworkAccess                        *bool
+			ExcludeSlashTmp, ExcludeTmpdirEnvVar bool
+		}
+	}
+	refused := errors.New("Codex did not attest to the requested session policy")
+	if err := json.Unmarshal(result, &session); err != nil || session.Thread.ID == "" || session.ApprovalPolicy != "never" ||
+		(expectedThread != "" && session.Thread.ID != expectedThread) {
+		return "", refused
+	}
+	if p.Coding != nil {
+		sandbox := session.Sandbox
+		if session.Cwd != p.Checkout || session.ActivePermissionProfile.ID != codexCodingProfile ||
+			!slices.Equal(session.RuntimeWorkspaceRoots, []string{p.Checkout}) || sandbox.Type != "workspaceWrite" ||
+			sandbox.NetworkAccess == nil || *sandbox.NetworkAccess || sandbox.WritableRoots == nil || len(sandbox.WritableRoots) != 0 ||
+			!sandbox.ExcludeSlashTmp || !sandbox.ExcludeTmpdirEnvVar {
+			return "", refused
+		}
+	} else if session.Sandbox.Type != "readOnly" {
+		return "", refused
+	}
+	return session.Thread.ID, nil
 }
 
 func codexFields(in map[string]json.RawMessage, names ...string) map[string]json.RawMessage {
