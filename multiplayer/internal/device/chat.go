@@ -2,6 +2,7 @@ package device
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -166,14 +167,14 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true}, nil
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true, "questionFileFallback": true}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
 	if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) {
 		return nil, errors.New("provide the bound peer handle and a stable message ID")
 	}
-	messageID := key(binding.resource + "\x00" + binding.peer + "\x00message\x00" + in.ID)
+	messageID := inlineChatMessageID(binding, in.ID)
 	if replyTo != "" {
 		// A reply belongs to the retained inbox item, even after a rebind.
 		messageID = inlineChatReplyID(binding.resource, in.ID)
@@ -196,7 +197,79 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, "", raw, chatSentLocal{})
 }
 
-func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage, local chatSentLocal) (any, error) {
+func inlineChatMessageID(binding chatBinding, id string) string {
+	return key(binding.resource + "\x00" + binding.peer + "\x00message\x00" + id)
+}
+
+// An explicit question can use the peer's existing file grant when inline
+// delivery was definitively unavailable before the original send.
+func (a *Agent) sendChatQuestion(ctx context.Context, s identity.Session, binding chatBinding, in chatInput) (any, error) {
+	if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) || in.DeliveryOnly ||
+		!actions.ChatInlineTextFits(in.Text) || in.Attempt < 0 {
+		return nil, actions.ErrInvalid
+	}
+	messageID := inlineChatMessageID(binding, in.ID)
+	record, err := readChatSent(filepath.Join(a.chatSentDir(s, binding.peer), "items", messageID+".json"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err == nil && record.MessageID != messageID {
+		return nil, actions.ErrUnavailable
+	}
+
+	// The original inline wire format already requests a turn for a new
+	// conversational note. An explicit flag is only needed for attachments.
+	if record.Attachment == nil {
+		if in.Attempt > 0 {
+			return nil, actions.ErrInvalid
+		}
+		inline := in
+		inline.ExpectReply = false
+		out, err := a.sendChat(ctx, s, binding, inline, "")
+		var refusal *chatGrantRefusal
+		if record.MessageID != "" || !errors.As(err, &refusal) ||
+			(refusal.code != "action-not-granted" && refusal.code != "peer-not-offering") ||
+			!slices.Contains(refusal.available, actions.ChatFileAction) {
+			return out, err
+		}
+	}
+
+	data := []byte(in.Text)
+	digest := sha256.Sum256(data)
+	attachment := actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])}
+	if (in.ExpectedSHA256 != "" || in.Attempt > 0) && in.ExpectedSHA256 != attachment.SHA256 {
+		return nil, actions.ErrInvalid
+	}
+	topic, err := chatSendTopic(s.User, binding.peer, in.Topic, nil)
+	if err != nil {
+		return nil, err
+	}
+	part := actions.ChatFilePart{ChatAttachment: attachment, MessageID: messageID, ExpectReply: true, Topic: topic, Data: data}
+	if !part.Valid() {
+		return nil, actions.ErrInvalid
+	}
+	raw, err := json.Marshal(part)
+	if err != nil {
+		return nil, err
+	}
+	var previous string
+	if in.Attempt > 0 {
+		previous = chatFileOperation(messageID, 0, in.Attempt-1)
+	}
+	out, err := a.submitChatPayload(ctx, s, binding, actions.ChatFileAction,
+		chatFileOperation(messageID, 0, in.Attempt), messageID, previous, raw, chatSentLocal{})
+	if err != nil {
+		return nil, err
+	}
+	out["fallback"] = actions.ChatFileAction
+	out["attachment"] = attachment
+	out["attempt"], out["parts"], out["nextPart"] = in.Attempt, 1, 1
+	out["complete"], out["deliveryVerified"] = in.Attempt == 0, false
+	out["expectReply"], out["automaticReply"] = true, "requires-peer-opt-in"
+	return out, nil
+}
+
+func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage, local chatSentLocal) (map[string]any, error) {
 	sent, err := sentChatIntent(binding.peer, action, raw)
 	if err != nil {
 		return nil, err
@@ -371,6 +444,9 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 	case "send":
 		if in.ReplyID != "" {
 			return nil, actions.ErrInvalid
+		}
+		if in.ExpectReply {
+			return a.sendChatQuestion(ctx, s, binding, in)
 		}
 		return a.sendChat(ctx, s, binding, in, "")
 	case "file-part":

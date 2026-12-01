@@ -942,9 +942,15 @@ test('grant failures are explained and text falls back to files only when chat.f
     for await (const chunk of req) buffers.push(chunk);
     const input = JSON.parse(Buffer.concat(buffers));
     const answer = body => res.end(JSON.stringify(body));
-    if (req.url === '/chat/bind') return answer({ ok: true, data: { token: ['private', input.as].join('-'), handle: 'nicc', peer: 'ryan' } });
+    if (req.url === '/chat/bind') return answer({ ok: true, data: { token: ['private', input.as].join('-'), handle: 'nicc', peer: 'ryan', questionFileFallback: true } });
     if (req.url === '/chat/send') {
       sendBodies.push(input);
+      if (input.id === 'explicit-question') {
+        assert.equal(input.expectReply, true);
+        if (input.attempt) assert.equal(input.expectedSha256, 'f'.repeat(64));
+        return answer({ ok: true, data: { messageId: 'stable-question', fallback: 'chat.file', parts: 1, nextPart: 1,
+          expectReply: true, automaticReply: 'requires-peer-opt-in' } });
+      }
       return answer({ ok: false, error: unrouted, ...refusals[input.text] });
     }
     if (req.url === '/chat/reply') {
@@ -981,6 +987,14 @@ test('grant failures are explained and text falls back to files only when chat.f
   assert.equal(question.isError, true);
   assert.match(question.content[0].text, /does not offer chat\.message.*Not resent as a file: without deliveryOnly/);
   assert.equal(fileParts.length, 0);
+
+  const chosen = { to: 'ryan', text: 'Why does ice float?', id: 'explicit-question', expectReply: true };
+  const explicitQuestion = JSON.parse((await tool('ac_chat_send', chosen)).content[0].text);
+  assert.equal(explicitQuestion.fallback, 'chat.file');
+  assert.equal(explicitQuestion.automaticReply, 'requires-peer-opt-in');
+  const resumedQuestion = JSON.parse((await tool('ac_chat_send', { ...chosen, attempt: 1, sha256: 'f'.repeat(64) })).content[0].text);
+  assert.equal(resumedQuestion.messageId, explicitQuestion.messageId);
+  assert.equal(fileParts.length, 0, 'the helper owns the choice for an explicit question');
 
   // A deliveryOnly update to a peer whose build never offered chat.message goes as message.txt.
   const sent = await tool('ac_chat_send', { to: 'ryan', text: 'old', id: 'note-1', deliveryOnly: true });

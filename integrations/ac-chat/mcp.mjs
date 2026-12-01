@@ -56,7 +56,7 @@ const tools = [
   tool('ac_chat_managed_inbox', 'Read notes from the allowed peer without changing managed mode. If the response gives nextAfter, pass it as after to continue.', {
     as: string, after: string,
   }, ['as']),
-  tool('ac_chat_send', 'Send a note to the peer handle. Set topic to a name for a new or existing topic with this peer. Reuse the same name for another message in that topic. Set deliveryOnly for updates without an automatic reply. Set expectReply to mark long text for automatic processing by an opted-in peer. Reuse the same id when retrying this exact note. For oversized text, partLimit bounds the upload and nextPart, id and SHA-256 let you resume.', {
+  tool('ac_chat_send', 'Send a note to the peer handle. Set topic to a name for a new or existing topic with this peer. Reuse the same name for another message in that topic. Set deliveryOnly for updates without an automatic reply. Set expectReply for a question. If inline delivery is unavailable, updated helpers can send it as a text attachment for a peer who opted in to attachment replies. Reuse the same id when retrying this exact note. For oversized text, partLimit bounds the upload and nextPart, id and SHA-256 let you resume.', {
     to: string, text: string, id: string, topic: string, deliveryOnly: { type: 'boolean' }, expectReply: { type: 'boolean' }, ...partControls,
   }, ['to', 'text']),
   tool('ac_chat_send_file', 'Stream a local file to the peer handle in parts. AC assembles it on the peer, subject to the file grant and available storage. For bounded calls, set partLimit and resume with the returned nextPart, id and sha256. Defaults to four concurrent submissions; set parallelParts to 1 for serial sends. Set topic to a name for a standalone attachment. Use replyTo with the incoming inbox item ID to send an attachment as a reply in its parent topic. Use a fresh replyId for each separate attachment reply and reuse it for retries. Use expectReply for a UTF-8 file you want the peer to answer.', {
@@ -161,8 +161,8 @@ function chatError(reply) {
 
 // A text send refused because chat.message was never routable falls back to the file path when chat.file
 // is available now. Expired or used-up grants are explained instead (see limitCodes). Only deliveryOnly
-// sends and correlated replies fall back: a plain note may be a question for a managed receiver, and
-// managed receivers do not answer attachments.
+// sends and correlated replies use this bridge fallback. Updated helpers choose and preserve the
+// delivery route for an explicit new question themselves.
 async function withFileFallback(send, fallback, allowed) {
   const current = binding;
   try {
@@ -173,7 +173,7 @@ async function withFileFallback(send, fallback, allowed) {
         !grant.available?.includes('chat.file')) throw error;
     if (!allowed) {
       error.message += ' Not resent as a file: without deliveryOnly this note may expect a managed answer, ' +
-        'and attachments are not answered. Resend with deliveryOnly or use ac_chat_send_file.';
+        'and attachment replies require a marked question and recipient opt-in. Resend with expectReply on an updated helper, or use ac_chat_send_file.';
       throw error;
     }
     const result = await fallback();
@@ -651,6 +651,7 @@ async function call(name, input) {
       keepPaired: next.keepPaired === true,
       ...(next.distinctReplies && { distinctReplies: true }),
       ...(next.namedTopics && { namedTopics: true }),
+      ...(next.questionFileFallback && { questionFileFallback: true }),
       receiveMode: channel ? 'claude-code-channel' : 'tool-wait',
       ...(channel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
@@ -670,6 +671,7 @@ async function call(name, input) {
     return { handle: next.handle, peer: next.peer, keepPaired: next.keepPaired === true,
       ...(next.distinctReplies && { distinctReplies: true }),
       ...(next.namedTopics && { namedTopics: true }),
+      ...(next.questionFileFallback && { questionFileFallback: true }),
       receiveMode: useChannel ? 'claude-code-channel' : next.receiveMode,
       ...(useChannel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
@@ -711,8 +713,13 @@ async function call(name, input) {
   const { sha256, fromPart, partLimit, attempt, parallelParts, ...note } = args;
   const transfer = { sha256, fromPart, partLimit, attempt, parallelParts };
   const oversized = encodedLength(note.text) > inlineLimit;
-  if (!oversized && Object.values(transfer).some(value => value !== undefined)) {
-    throw new Error('AC Chat part controls apply only to oversized text.');
+  const questionFallback = name === 'ac_chat_send' && note.expectReply && binding.questionFileFallback;
+  const retryQuestion = questionFallback && attempt > 0 && note.id && /^[a-f0-9]{64}$/.test(sha256 ?? '') &&
+    [fromPart, partLimit, parallelParts].every(value => value === undefined);
+  if (!oversized && !retryQuestion && Object.values(transfer).some(value => value !== undefined)) {
+    throw new Error(questionFallback ?
+      'Retry a short attachment question with the original id and SHA-256 and a positive attempt.' :
+      'AC Chat part controls apply only to oversized text.');
   }
   if (name === 'ac_chat_send') {
     const { expectReply, ...send } = note;
@@ -720,6 +727,10 @@ async function call(name, input) {
     if (expectReply && send.deliveryOnly) throw new Error('Choose either expectReply or deliveryOnly.');
     if (oversized) return sendLargeText(send.to, send.text, send.id, { ...transfer, topic: send.topic, expectReply });
     const id = send.id ?? randomUUID();
+    if (questionFallback) {
+      const retry = retryQuestion ? { attempt, expectedSha256: sha256 } : {};
+      return { ...await daemon('send', { ...send, id, expectReply: true, ...retry }, binding.token), id };
+    }
     return withFileFallback(async () => ({ ...await daemon('send', { ...send, id }, binding.token), id }),
       () => sendLargeText(send.to, send.text, 'text-' + createHash('sha256').update(id).digest('hex'), { topic: send.topic }),
       send.deliveryOnly === true);

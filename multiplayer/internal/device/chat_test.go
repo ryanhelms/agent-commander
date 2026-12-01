@@ -427,7 +427,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		ExpiresAt          time.Time
 		MaxUses, Used      int
 	}
-	errText := call(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "after allowance", ID: "exhausted-chat"}, &refusal)
+	errText := call(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "after allowance", ID: "exhausted-chat", ExpectReply: true}, &refusal)
 	if !strings.Contains(errText, "chat.message grant is exhausted") || refusal.Code != "grant-exhausted" ||
 		refusal.Action != actions.ChatAction || refusal.Peer != nick.handle || refusal.MaxUses != 1 || refusal.Used < 1 ||
 		refusal.ExpiresAt.IsZero() || !slices.Equal(refusal.Available, []string{actions.ChatFileAction}) {
@@ -876,6 +876,51 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		AnswerMessages: true, AnswerTextAttachments: true, KeepPaired: true}, nil)
 	must(ryan, "connect-managed", "", chatInput{As: ryan.handle}, &managedSender)
 	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &nickSender)
+	// An explicitly marked short question uses the independently granted file
+	// action when inline delivery is unavailable. A retry after restoration
+	// must still address the same attachment instead of starting a second turn.
+	ryan.must(t, ctx, "/tray/revoke", input{
+		ID: grantID(ownerChatResource(ryanSession), nickSession.User, actions.ChatAction),
+	}, nil)
+	fileQuestion := chatInput{To: ryan.handle, ID: "short-question-file-fallback", Text: "What is six times seven?",
+		ExpectReply: true, Topic: "Fixture calculations"}
+	type questionSubmission struct {
+		MessageID, Fallback string
+		Attachment          *actions.ChatAttachment
+		Submission          struct{ ID string }
+	}
+	var originalQuestion questionSubmission
+	must(nick, "send", nickSender.Token, fileQuestion, &originalQuestion)
+	if originalQuestion.Fallback != actions.ChatFileAction || originalQuestion.Attachment == nil ||
+		originalQuestion.Attachment.Size != int64(len(fileQuestion.Text)) || originalQuestion.MessageID == "" ||
+		originalQuestion.Submission.ID == "" {
+		t.Fatalf("missing short question fallback: %+v", originalQuestion)
+	}
+	var fileQuestionAnswer inbox
+	must(nick, "wait", nickSender.Token, chatInput{ReplyTo: originalQuestion.MessageID, WaitSeconds: 10}, &fileQuestionAnswer)
+	if len(fileQuestionAnswer.Messages) != 1 || fileQuestionAnswer.Messages[0].Text != "42" ||
+		fileQuestionAnswer.Messages[0].Topic == nil || fileQuestionAnswer.Messages[0].Topic.Name != fileQuestion.Topic {
+		t.Fatalf("attachment question did not get a correlated managed reply in its topic: %+v", fileQuestionAnswer)
+	}
+	ryan.must(t, ctx, "/tray/grant", input{Resource: ownerChatResource(ryanSession), Handle: nick.handle,
+		Capability: actions.ChatAction, Approval: "auto", ExpiresAt: time.Now().Add(time.Hour)}, nil)
+	var repeatedQuestion questionSubmission
+	must(nick, "send", nickSender.Token, fileQuestion, &repeatedQuestion)
+	if repeatedQuestion.MessageID != originalQuestion.MessageID || repeatedQuestion.Fallback != actions.ChatFileAction ||
+		repeatedQuestion.Attachment == nil || *repeatedQuestion.Attachment != *originalQuestion.Attachment ||
+		repeatedQuestion.Submission != originalQuestion.Submission {
+		t.Fatalf("restoring the inline grant changed the retry route: %+v", repeatedQuestion)
+	}
+	retryCompleted := fileQuestion
+	retryCompleted.Attempt = 1
+	retryCompleted.ExpectedSHA256 = originalQuestion.Attachment.SHA256
+	if err := call(nick, "send", nickSender.Token, retryCompleted, nil); !strings.Contains(err, "Only expired or uncertain") {
+		t.Fatalf("a verified file was eligible for a fresh submission attempt: %q", err)
+	}
+	fileQuestion.Text = "How does ice float?"
+	if err := call(nick, "send", nickSender.Token, fileQuestion, nil); err == "" {
+		t.Fatal("a changed question reused the ID of a submitted attachment")
+	}
 	questionBody := []byte(maximumManagedQuestion())
 	questionDigest := sha256.Sum256(questionBody)
 	var sharedTopicID string
