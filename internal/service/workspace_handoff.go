@@ -152,7 +152,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 	if anchor.WorkspaceHandoffDestination != "" && anchor.WorkspaceHandoffDestination != in.Workspace {
 		return outcome{}, conflict("workspace anchor is assigned to another inbox")
 	}
-	if in.ChatReply && (!in.AutoStart || in.ExpectedHead != "" || anchor.Client != "claude" || !strings.HasPrefix(in.Workspace, "chat-")) {
+	if in.ChatReply && (!in.AutoStart || in.ExpectedHead != "" || (anchor.Client != "claude" && anchor.Client != "codex") || !strings.HasPrefix(in.Workspace, "chat-")) {
 		return outcome{}, bad("invalid reply-only chat handoff")
 	}
 	var run *Run

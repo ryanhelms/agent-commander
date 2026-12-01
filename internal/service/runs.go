@@ -44,6 +44,7 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 		if query.Get("feature") == "managed-chat" {
 			anchor["managed_chat_reply"] = "supported"
 			anchor["managed_chat_messages"] = "supported"
+			anchor["managed_chat_codex"] = "supported"
 		}
 		return read(anchor), nil
 	}

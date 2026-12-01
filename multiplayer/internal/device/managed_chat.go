@@ -51,7 +51,7 @@ func (a *Agent) bindManagedChat(ctx context.Context, s identity.Session, in chat
 	resource := "chat-" + key(s.User+"\x00"+s.Device)
 	if err := actions.ValidateManagedChatAnchor(ctx, a.cfg.CommanderSocket, resource, in.Anchor, in.AnswerMessages); err != nil {
 		if errors.Is(err, actions.ErrInvalid) {
-			return nil, errors.New("select a dedicated local Commander Claude coordinator as the managed receiver anchor")
+			return nil, errors.New("select a dedicated local Commander coordinator for Claude or Codex as the managed receiver anchor")
 		}
 		return nil, err
 	}
@@ -86,6 +86,23 @@ func (a *Agent) unbindManagedChat(s identity.Session, handle string) error {
 	return a.setManagedChat(s, nil)
 }
 
+func (a *Agent) connectManagedChat(s identity.Session, handle string) (any, error) {
+	a.managedChatMu.Lock()
+	defer a.managedChatMu.Unlock()
+	a.mu.Lock()
+	receiver := a.policy.ManagedChat
+	a.mu.Unlock()
+	if receiver == nil || receiver.Handle != handle || receiver.Device != s.Device || !receiver.ExpiresAt.After(time.Now()) {
+		return nil, errors.New("no active managed AC Chat receiver for this handle")
+	}
+	binding := chatBinding{user: s.User, device: s.Device, resource: receiver.Resource, handle: receiver.Handle,
+		peer: receiver.Peer, peerHandle: receiver.PeerHandle, token: newID(), expires: receiver.ExpiresAt}
+	a.chatMu.Lock()
+	a.chat = binding
+	a.chatMu.Unlock()
+	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle, "receiveMode": "commander-managed"}, nil
+}
+
 func (a *Agent) managedChatInbox(ctx context.Context, s identity.Session, handle, after string) (any, error) {
 	a.managedChatMu.Lock()
 	defer a.managedChatMu.Unlock()
@@ -118,7 +135,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 		return
 	}
 	for _, note := range inbox.Messages {
-		if (receiver.AnswerMessages || note.Text == "ping") && note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
+		if note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping") && note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
 			if !a.processManagedChatNote(ctx, s, receiver, note) {
 				return
 			}

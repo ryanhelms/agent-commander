@@ -789,7 +789,7 @@ func Runner(jobPath string) error {
 	}
 	if j.Worker.ChatReplyOnly {
 		defer s.close()
-		answer, err := runChatReply(ctx, j.Claude, j.Worker.Task, filepath.Dir(jobPath))
+		answer, err := runChatReply(ctx, j, filepath.Dir(jobPath))
 		if err == nil {
 			err = a.request("POST", "/v1/workers/"+j.Worker.ID+"/result", map[string]string{"result": answer}, nil)
 		}

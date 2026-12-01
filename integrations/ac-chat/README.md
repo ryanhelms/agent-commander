@@ -6,12 +6,12 @@ The bridge uses the private local Commander socket. If multiple relays are signe
 
 ## Commander-managed receiver
 
-Use this mode when the receiver chat will be closed. Both the local Commander service and the network helper on Nick’s Mac must be on the candidate. Both Macs remain on the same relay. This mode takes a one-time opt-in, with a 24-hour grant and at most ten deliveries. The default keeps the exact-`ping` pilot. Set `answerMessages: true` to authorize a fresh text-only Claude turn for messages from the selected peer. Each turn has no local project context or tools.
+Use this mode when the receiver chat will be closed. Both the local Commander service and the network helper on Nick’s Mac must be on the candidate. Both Macs remain on the same relay. This mode takes a one-time opt-in, with a 24-hour grant and at most ten deliveries. The default keeps the exact-`ping` pilot. Set `answerMessages: true` to authorize a fresh text-only Claude or Codex turn for messages from the selected peer. Each turn has no local project context or tools.
 
-1. Choose a dedicated, local Commander-managed Claude run as the receiver's checkout template. Use a pilot checkout and keep Phase 5 runs out of this setup. A stopped run is a valid anchor. To create one, run `agentctl run --client claude /absolute/path/to/pilot-checkout "Report ready, then finish."` once, save the run ID, and stop the run with `agentctl stop RUN_ID` if it stays open.
+1. Choose a dedicated, local Commander-managed Claude or Codex run as the receiver's checkout template. Use a pilot checkout and keep Phase 5 runs out of this setup. A stopped run is a valid anchor. Codex requires Commander’s dedicated signed-in Codex profile and uses the real-message opt-in. To create one, run `agentctl run --client claude /absolute/path/to/pilot-checkout "Report ready, then finish."` once, save the run ID, and stop the run with `agentctl stop RUN_ID` if it stays open.
 2. Load the `ac-chat` MCP server in a setup conversation using Node and the absolute path to `mcp.mjs`. It needs only local stdio. In that conversation ask it to call `ac_chat_setup_managed` with `as: nicc`, `allowFrom: ryan`, and `anchor: RUN_ID`. For real questions, also pass `answerMessages: true`. Confirm the result says `commander-managed` and reports the requested answer mode.
 3. Close the setup chat. Keep Agent Commander signed in and running on the Mac. Tell Ryan the chat is closed and the receiver is ready. Ryan can send an ordinary question and wait for its correlated answer. Ryan sees the reply in the sending Codex conversation. Nick can review the question and answer in the `AC Chat reply` run in Agent Commander. Nick can also call `ac_chat_managed_inbox` with `as: nicc` to read incoming notes without changing receiver mode.
-4. To disable automatic turns, call `ac_chat_stop_managed` with `as: nicc`. To switch back to Channels, start the Channels session as below and use `ac_chat_setup` in that session.
+4. To send from a chat while leaving the managed receiver armed, call `ac_chat_connect_managed` with your handle. To disable automatic turns, call `ac_chat_stop_managed` with `as: nicc`. To switch back to Channels, start the Channels session as below and use `ac_chat_setup` in that session.
 
 ## Nick's receiver
 
@@ -37,6 +37,12 @@ Add an MCP server named `ac-chat` in Codex Desktop settings with the stdio comma
 A successful test shows the independently generated `pong` in the same Codex conversation, correlated to the original message. Nick should see the inbound channel event without issuing another prompt. A submission acknowledgement alone confirms submission, and the correlated reply confirms the round trip. To check for a message started by the other peer, ask the client to call `ac_chat_wait` with `waitSeconds: 0` and no `replyTo`. It reads the retained inbox. Use the last item ID as `after` on subsequent reads.
 
 Only one live binding per signed-in relay profile on a Mac is supported in this pilot. A deliberate rebind replaces the previous one. The pilot grant expires in 24 hours or after 100 deliveries. A new MCP subprocess requires setup again. The mailbox retains the latest 32 messages. A newly bound session receives channel events that arrive after setup. It can read and reply to retained notes from its bound peer using the inbox tools.
+
+## Large messages
+
+Use `ac_chat_send_file` for text or binary content that should travel as a file. The bridge also sends inline text that exceeds the 4 KiB note limit as an attachment. Each part uses the existing encrypted relay, and the recipient sees one inbox item only after all parts arrive and the complete SHA-256 verifies. The inbox names the attachment and reports its size and hash. Use `ac_chat_read_file` to page through text or save the original bytes to an explicitly chosen local path.
+
+File transfers are independent of a provider’s context window. The sender and receiver do not have to load a whole file into model context. Transfers are subject to the peer’s file grant, disk space, and the retained inbox window. Automatic text-only turns handle inline messages. An attached message is presented as an attachment for the recipient to read or save. Channels can show the attachment preview and its inbox ID.
 
 ## Checks
 

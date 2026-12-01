@@ -334,7 +334,7 @@ func (p localPolicy) mirrorGroupGrants(s identity.Session, rows []control.Grant)
 }
 
 func grantDefaults(g actions.Grant) actions.Grant {
-	if g.Action == "agent.message" || g.Action == actions.ChatAction {
+	if g.Action == "agent.message" || g.Action == actions.ChatAction || g.Action == actions.ChatFileAction {
 		g.Approval = "auto"
 	} else if g.Approval == "" {
 		g.Approval = "ask"
@@ -1026,7 +1026,9 @@ func (a *Agent) Handler() http.Handler {
 		case "submit":
 			var in Submit
 			if e = body(r, &in); e == nil {
-				if slices.ContainsFunc(in.Targets, func(target Target) bool { return target.Action == actions.ChatAction }) {
+				if slices.ContainsFunc(in.Targets, func(target Target) bool {
+					return target.Action == actions.ChatAction || target.Action == actions.ChatFileAction
+				}) {
 					e = errChatBinding
 				} else if in.ID, e = scope(in.ID); e == nil {
 					res, e = a.submit(r.Context(), s, in)

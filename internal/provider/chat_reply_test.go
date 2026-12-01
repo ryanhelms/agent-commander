@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"agentcommander/internal/service"
 )
 
 func TestChatReplyIsAnIsolatedTextTurn(t *testing.T) {
@@ -25,7 +27,7 @@ printf '%s\n' '{"result":"Ice is less dense than liquid water.","is_error":false
 	if err := os.WriteFile(command, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	answer, err := runChatReply(t.Context(), command, "Why does ice float?", dir)
+	answer, err := runChatReply(t.Context(), job{Claude: command, Worker: service.LaunchSpec{Client: "claude", Task: "Why does ice float?"}}, dir)
 	if err != nil || answer != "Ice is less dense than liquid water." {
 		t.Fatalf("answer = %q, err = %v", answer, err)
 	}

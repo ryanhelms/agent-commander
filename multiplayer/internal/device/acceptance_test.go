@@ -104,7 +104,7 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if who.managedChat.Load() {
 			client = "claude"
 		}
-		json.NewEncoder(w).Encode(map[string]string{"id": who.run, "path": socketDir, "client": client, "status": "completed", "coordinator_id": who.actor, "managed_chat_reply": "supported", "managed_chat_messages": "supported"})
+		json.NewEncoder(w).Encode(map[string]string{"id": who.run, "path": socketDir, "client": client, "status": "completed", "coordinator_id": who.actor, "managed_chat_reply": "supported", "managed_chat_messages": "supported", "managed_chat_codex": "supported"})
 	})
 	mux.HandleFunc("/v1/network/workspace-handoffs/{handoff}", func(w http.ResponseWriter, req *http.Request) {
 		id := req.PathValue("handoff")
@@ -140,7 +140,7 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if in.CaptureReply && who.managedChat.Load() && strings.Contains(in.Text, "result exactly pong") {
 			observed["reply"] = "pong"
 		}
-		if in.ChatReply && who.managedChat.Load() && in.Text == "What is six times seven?" {
+		if in.ChatReply && in.Text == "What is six times seven?" {
 			observed["state"], observed["reply"] = "completed", "42"
 		}
 		if in.ExpectedHead == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {

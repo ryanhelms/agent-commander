@@ -242,6 +242,13 @@ func (l *Local) prepareLaunch(w service.LaunchSpec) (job, error) {
 // old runner choice, which refuses.
 func (l *Local) planLaunch(w service.LaunchSpec) (harnessLaunch, error) {
 	if w.ChatReplyOnly {
+		if w.Client == "codex" {
+			profile, err := configuredManagedCodex()
+			if err != nil {
+				return harnessLaunch{}, err
+			}
+			return harnessLaunch{codex: &profile}, nil
+		}
 		executable, err := executablePath("claude", "AGENT_COMMANDER_CLAUDE")
 		return harnessLaunch{executable: executable}, err
 	}

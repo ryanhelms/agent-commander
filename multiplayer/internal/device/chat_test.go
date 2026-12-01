@@ -3,11 +3,14 @@ package device
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/testpilot"
 )
 
@@ -73,7 +76,10 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		t.Fatal("send retry did not preserve correlation")
 	}
 	type inbox struct {
-		Messages []struct{ ID, From, Text, MessageID, ReplyTo string }
+		Messages []struct {
+			ID, From, Text, MessageID, ReplyTo string
+			Attachment                         *actions.ChatAttachment
+		}
 	}
 	var received inbox
 	must(nick, "wait", nickBinding.Token, chatInput{WaitSeconds: 5}, &received)
@@ -147,6 +153,66 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	must(nick, "inbox-managed", "", chatInput{As: nick.handle}, &managedInbox)
 	if len(managedInbox.Messages) == 0 || managedInbox.Messages[len(managedInbox.Messages)-1].Text != "What is six times seven?" {
 		t.Fatalf("owner could not read the managed inbox: %+v", managedInbox)
+	}
+	// Nick reconnects for outbound messages while his managed receiver stays
+	// enabled. Ryan's own managed Codex receiver can answer with his chat closed.
+	must(ryan, "bind-managed", "", chatInput{As: ryan.handle, AllowFrom: nick.handle, Anchor: ryan.run, AnswerMessages: true}, nil)
+	var nickSender struct{ Token string }
+	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &nickSender)
+	var reverseQuestion struct{ MessageID string }
+	must(nick, "send", nickSender.Token, chatInput{To: ryan.handle, Text: "What is six times seven?", ID: "reverse-question"}, &reverseQuestion)
+	var reverseAnswer inbox
+	must(nick, "wait", nickSender.Token, chatInput{WaitSeconds: 10, ReplyTo: reverseQuestion.MessageID}, &reverseAnswer)
+	if len(reverseAnswer.Messages) != 1 || reverseAnswer.Messages[0].Text != "42" || reverseAnswer.Messages[0].From != ryan.handle ||
+		reverseAnswer.Messages[0].ReplyTo != reverseQuestion.MessageID || ryan.workspaceStarts.Load() != 1 {
+		t.Fatalf("missing correlated reply from managed Codex: %+v", reverseAnswer)
+	}
+	// The logical message is larger than one relay envelope. Deliver the last
+	// part before the others, then verify one intact inbox item and exact bytes.
+	const partSize = 32 << 10
+	contents := bytes.Repeat([]byte("A UTF-8 message with no 4 KiB limit: café\n"), 12000)
+	digest := sha256.Sum256(contents)
+	attachment := actions.ChatAttachment{Name: "long-note.txt", Size: int64(len(contents)), SHA256: hex.EncodeToString(digest[:])}
+	managedSender := ryanBinding
+	must(ryan, "connect-managed", "", chatInput{As: ryan.handle}, &managedSender)
+	last := (len(contents) - 1) / partSize
+	var transfer struct{ MessageID string }
+	for progress := 0; progress <= last; progress++ {
+		index := (progress + last) % (last + 1)
+		part := &actions.ChatFilePart{ChatAttachment: attachment, Index: int64(index), Data: contents[index*partSize : min((index+1)*partSize, len(contents))]}
+		must(ryan, "file-part", managedSender.Token, chatInput{To: nick.handle, ID: "long-note", File: part}, &transfer)
+	}
+	var fileInbox inbox
+	must(nick, "wait", nickSender.Token, chatInput{After: reverseAnswer.Messages[0].ID, WaitSeconds: 10}, &fileInbox)
+	if len(fileInbox.Messages) != 1 || fileInbox.Messages[0].MessageID != transfer.MessageID ||
+		fileInbox.Messages[0].Attachment == nil || *fileInbox.Messages[0].Attachment != attachment {
+		t.Fatalf("file did not appear as one complete message: %+v", fileInbox)
+	}
+	var receivedFile bytes.Buffer
+	for offset := int64(0); offset < attachment.Size; {
+		var part struct {
+			Data       []byte
+			NextOffset int64
+		}
+		must(nick, "read-file", nickSender.Token, chatInput{MessageID: fileInbox.Messages[0].ID, Offset: offset}, &part)
+		if part.NextOffset <= offset {
+			t.Fatal("file read did not advance")
+		}
+		receivedFile.Write(part.Data)
+		offset = part.NextOffset
+	}
+	if !bytes.Equal(receivedFile.Bytes(), contents) {
+		t.Fatal("file content changed across relay delivery")
+	}
+	replyBytes := []byte("Large reply attachment, page one.")
+	replyHash := sha256.Sum256(replyBytes)
+	replyPart := &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{Name: "answer.txt", Size: int64(len(replyBytes)), SHA256: hex.EncodeToString(replyHash[:])}, Data: replyBytes}
+	must(nick, "file-part", nickSender.Token, chatInput{To: ryan.handle, ID: "reply-file", ReplyTo: fileInbox.Messages[0].ID, File: replyPart}, nil)
+	var fileReply inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: transfer.MessageID, WaitSeconds: 10}, &fileReply)
+	if len(fileReply.Messages) != 1 || fileReply.Messages[0].Attachment == nil ||
+		fileReply.Messages[0].Attachment.Name != "answer.txt" || fileReply.Messages[0].ReplyTo != transfer.MessageID {
+		t.Fatalf("file reply did not retain correlation: %+v", fileReply)
 	}
 	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
 }

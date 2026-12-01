@@ -24,10 +24,11 @@ func ValidateManagedChatAnchor(ctx context.Context, socket, workspace, anchor st
 	if err != nil {
 		return err
 	}
-	if run.ManagedChatReply != "supported" || (answerMessages && run.ManagedChatMessages != "supported") {
+	if run.ManagedChatReply != "supported" || (answerMessages && run.ManagedChatMessages != "supported") ||
+		(run.Client == "codex" && answerMessages && run.ManagedChatCodex != "supported") {
 		return errors.New("the running Commander service does not support managed chat replies; reload the candidate service")
 	}
-	if run.Client != "claude" || run.Coordinator == "" || !filepath.IsAbs(run.Path) ||
+	if (run.Client != "claude" && !(answerMessages && run.Client == "codex")) || run.Coordinator == "" || !filepath.IsAbs(run.Path) ||
 		(run.WorkspaceDestination != "" && run.WorkspaceDestination != workspace) {
 		return ErrInvalid
 	}

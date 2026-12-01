@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,17 +23,19 @@ type chatBinding struct {
 }
 
 type chatInput struct {
-	As             string `json:"as,omitempty"`
-	Anchor         string `json:"anchor,omitempty"`
-	AnswerMessages bool   `json:"answerMessages,omitempty"`
-	AllowFrom      string `json:"allowFrom,omitempty"`
-	To             string `json:"to,omitempty"`
-	Text           string `json:"text,omitempty"`
-	ID             string `json:"id,omitempty"`
-	After          string `json:"after,omitempty"`
-	WaitSeconds    int    `json:"waitSeconds,omitempty"`
-	MessageID      string `json:"messageId,omitempty"`
-	ReplyTo        string `json:"replyTo,omitempty"`
+	As             string                `json:"as,omitempty"`
+	Anchor         string                `json:"anchor,omitempty"`
+	File           *actions.ChatFilePart `json:"file,omitempty"`
+	Offset         int64                 `json:"offset,omitempty"`
+	AnswerMessages bool                  `json:"answerMessages,omitempty"`
+	AllowFrom      string                `json:"allowFrom,omitempty"`
+	To             string                `json:"to,omitempty"`
+	Text           string                `json:"text,omitempty"`
+	ID             string                `json:"id,omitempty"`
+	After          string                `json:"after,omitempty"`
+	WaitSeconds    int                   `json:"waitSeconds,omitempty"`
+	MessageID      string                `json:"messageId,omitempty"`
+	ReplyTo        string                `json:"replyTo,omitempty"`
 }
 
 var errChatBinding = errors.New("bind this AC Chat session first")
@@ -83,7 +86,7 @@ func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput
 	// An explicit new peer replaces the previous grant on this mailbox.
 	config := a.localConfig(s)
 	for _, grant := range config.Grants {
-		if grant.Resource == resource && grant.Action == actions.ChatAction && grant.Peer != peer.User && grant.Group == "" {
+		if grant.Resource == resource && (grant.Action == actions.ChatAction || grant.Action == actions.ChatFileAction) && grant.Peer != peer.User && grant.Group == "" {
 			if err := a.grant(ctx, s, input{ID: grant.ID}, true); err != nil {
 				return chatBinding{}, err
 			}
@@ -96,6 +99,12 @@ func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput
 	}
 	if err := a.grant(ctx, s, input{
 		Resource: resource, Handle: peer.Handle, Capability: actions.ChatAction, Approval: "auto", ExpiresAt: expires, MaxUses: maxUses,
+	}, false); err != nil {
+		return chatBinding{}, err
+	}
+	if err := a.grant(ctx, s, input{
+		Resource: resource, Handle: peer.Handle, Capability: actions.ChatFileAction, Approval: "auto",
+		ExpiresAt: expires, MaxUses: 1000000,
 	}, false); err != nil {
 		return chatBinding{}, err
 	}
@@ -140,13 +149,21 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	if !payload.Valid() {
 		return nil, actions.ErrInvalid
 	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return a.submitChatPayload(ctx, s, binding, actions.ChatAction, messageID, messageID, raw)
+}
+
+func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID string, raw json.RawMessage) (any, error) {
 	resources, err := a.resources(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 	var destination string
 	for _, r := range resources {
-		if r.Owner != binding.peer || r.Handle != binding.peerHandle || r.InboxEnded || !slices.Contains(r.Actions, actions.ChatAction) {
+		if r.Owner != binding.peer || r.Handle != binding.peerHandle || r.InboxEnded || !slices.Contains(r.Actions, action) {
 			continue
 		}
 		if destination != "" {
@@ -157,21 +174,56 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	if destination == "" {
 		return nil, errors.New("peer has not bound AC Chat and granted this handle access")
 	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return nil, err
-	}
-	result, err := a.submit(ctx, s, Submit{ID: messageID, Targets: []Target{{destination, actions.ChatAction, raw}}})
+	result, err := a.submit(ctx, s, Submit{ID: operation, Targets: []Target{{destination, action, raw}}})
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"messageId": messageID, "submission": result}, nil
 }
 
+func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding chatBinding, id string) (string, error) {
+	inbox, err := actions.ChatInbox(ctx, a.localConfig(s), binding.resource, binding.peer, "", "", 0)
+	if err != nil {
+		return "", err
+	}
+	for _, message := range inbox.Messages {
+		if message.ID == id && message.ReplyTo == "" {
+			return message.MessageID, nil
+		}
+	}
+	return "", errors.New("message is absent or is already a reply")
+}
+
 func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding chatBinding, operation string, in chatInput) (any, error) {
 	switch operation {
 	case "send":
 		return a.sendChat(ctx, s, binding, in, "")
+	case "file-part":
+		if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) || in.File == nil {
+			return nil, actions.ErrInvalid
+		}
+		part := *in.File
+		part.ReplyTo = ""
+		part.MessageID = key(binding.resource + "\x00" + binding.peer + "\x00file\x00" + in.ID)
+		if in.ReplyTo != "" {
+			replyTo, err := a.chatReplyTarget(ctx, s, binding, in.ReplyTo)
+			if err != nil {
+				return nil, err
+			}
+			part.ReplyTo = replyTo
+			part.MessageID = key(binding.resource + "\x00reply-file\x00" + in.ReplyTo)
+		}
+		if !part.Valid() {
+			return nil, actions.ErrInvalid
+		}
+		raw, err := json.Marshal(part)
+		if err != nil {
+			return nil, err
+		}
+		operation := key(part.MessageID + "\x00" + strconv.FormatInt(part.Index, 10))
+		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, raw)
+	case "read-file":
+		return actions.ReadChatFile(ctx, a.localConfig(s), binding.resource, binding.peer, in.MessageID, in.Offset)
 	case "wait":
 		result, err := actions.ChatInbox(ctx, a.localConfig(s), binding.resource, binding.peer, in.After, in.ReplyTo, in.WaitSeconds)
 		if err != nil {
@@ -190,25 +242,20 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		}
 		return map[string]any{"messages": notes, "truncated": result.Truncated}, nil
 	case "reply":
-		inbox, err := actions.ChatInbox(ctx, a.localConfig(s), binding.resource, binding.peer, "", "", 0)
+		replyTo, err := a.chatReplyTarget(ctx, s, binding, in.MessageID)
 		if err != nil {
 			return nil, err
 		}
-		for _, message := range inbox.Messages {
-			if message.ID == in.MessageID && message.ReplyTo == "" {
-				in.To = binding.peerHandle
-				in.ID = "reply-" + message.ID
-				return a.sendChat(ctx, s, binding, in, message.MessageID)
-			}
-		}
-		return nil, errors.New("message is absent or is already a reply")
+		in.To = binding.peerHandle
+		in.ID = "reply-" + in.MessageID
+		return a.sendChat(ctx, s, binding, in, replyTo)
 	default:
 		return nil, errors.New("unknown AC Chat operation")
 	}
 }
 
 func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var in chatInput
 	if err := body(r, &in); err != nil {
 		reply(w, nil, err)
@@ -227,6 +274,10 @@ func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
 		return
 	case "bind-managed":
 		out, err := a.bindManagedChat(r.Context(), s, in)
+		reply(w, out, err)
+		return
+	case "connect-managed":
+		out, err := a.connectManagedChat(s, in.As)
 		reply(w, out, err)
 		return
 	case "inbox-managed":
