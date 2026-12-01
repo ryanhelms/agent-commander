@@ -1,28 +1,51 @@
 # AC Chat pilot
 
-The pilot connects Ryan's existing Codex conversation to Nick's dedicated Claude Code conversation. Both Macs use the same Commander relay. Each Mac needs a candidate `commander-network` helper that supports `/chat`, a signed-in local Agent Commander instance, and Node.js. Ryan and Nick are already paired as `ryan` and `nicc`.
+Either peer can send and reply from Codex or Claude Code. Each Mac needs Node.js, the combined Agent Commander pilot build, and a signed-in account on the same relay. The pilot peers are already paired as `ryan` and `nicc`. Commander can receive and answer from a dedicated Claude or Codex run while the receiving chat is closed.
 
 The bridge uses the private local Commander socket. If the bridge says the running network helper does not support AC Chat, check which Agent Commander build is running. Resume the existing mailbox from the pilot build. If multiple relays are signed in, set `AC_CHAT_SERVER` in the MCP server's environment to the selected local server ID. The default is the first signed-in relay.
 
+## Connect your client
+
+Set `AC_CHAT_CHECKOUT` to the absolute path to the pilot checkout. For Codex CLI and the desktop app on the same Codex host, register the bridge once.
+
+```sh
+AC_CHAT_CHECKOUT=/absolute/path/to/agent-commander
+codex mcp add ac-chat -- "$(command -v node)" "$AC_CHAT_CHECKOUT/integrations/ac-chat/mcp.mjs"
+```
+
+In the desktop app, you can also register the same executable and script under **Settings → MCP servers** as a stdio server. Restart or reopen the chat if it still has the previous tool list. [Codex MCP setup](https://learn.chatgpt.com/docs/extend/mcp)
+
+For Claude Code, run this from the project folder of the chat you want to use. Local scope keeps the registration on your Mac. Resume the chat from the same project folder to load the new server.
+
+```sh
+AC_CHAT_CHECKOUT=/absolute/path/to/agent-commander
+claude mcp add --transport stdio --scope local ac-chat -- "$(command -v node)" "$AC_CHAT_CHECKOUT/integrations/ac-chat/mcp.mjs"
+```
+
+This registration uses standard MCP tools for sending, reading, replying, and setting up a managed receiver. [Claude Code MCP setup](https://code.claude.com/docs/en/mcp)
+
+If your managed mailbox is already active, ask the chat to use `ac_chat_connect_managed` with your handle. That gives the chat access to the existing mailbox. The owner only needs to run the setup below when enrolling or changing the receiver.
+
 ## Commander-managed receiver
 
-Use this mode when the receiver chat will be closed. Both the local Commander service and the network helper on Nick’s Mac must be on the candidate. Both Macs remain on the same relay. This mode takes a one-time opt-in, with a 24-hour grant and at most ten automatic turns per opt-in. The ordinary inbox allowance remains separate. The default keeps the exact-`ping` pilot. Set `answerMessages: true` to authorize a fresh text-only Claude or Codex turn for messages from the selected peer. Each turn has no local project context or tools.
+Use this mode when the receiving chat will be closed. The receiving Mac needs the candidate Commander service and network helper. The owner opts in once. An active window is 24 hours with up to ten automatic turns and a separate ordinary inbox allowance. The default pilot answers an exact `ping`. Set `answerMessages: true` to authorize fresh text-only replies to the selected peer. Each automatic turn runs without project context or tools.
 
-1. Choose a dedicated, local Commander-managed Claude or Codex run as the receiver's checkout template. Use a pilot checkout and keep Phase 5 runs out of this setup. A stopped run is a valid anchor. Codex requires Commander’s dedicated signed-in Codex profile and uses the real-message opt-in. To create one, run `agentctl run --client claude /absolute/path/to/pilot-checkout "Report ready, then finish."` once, save the run ID, and stop the run with `agentctl stop RUN_ID` if it stays open.
-2. Load the `ac-chat` MCP server in a setup conversation using Node and the absolute path to `mcp.mjs`. It needs only local stdio. In that conversation ask it to call `ac_chat_setup_managed` with `as: nicc`, `allowFrom: ryan`, and `anchor: RUN_ID`. For real questions, also pass `answerMessages: true`. If the owner authorizes automatic replies to attached questions, also set `answerTextAttachments: true`. Confirm the result says `commander-managed` and reports the requested answer mode.
-3. Close the setup chat. Keep Agent Commander signed in and running on the Mac. Tell Ryan the chat is closed and the receiver is ready. Ryan can send an ordinary question and wait for its correlated answer. Ryan sees the reply in the sending Codex conversation. Nick can review the question and answer in the `AC Chat reply` run in Agent Commander. Nick can also call `ac_chat_managed_inbox` with `as: nicc` to read incoming notes without changing receiver mode.
-4. To send from a chat while leaving the managed receiver armed, call `ac_chat_connect_managed` with your handle. To disable automatic turns, call `ac_chat_stop_managed` with `as: nicc`. To switch back to Channels, start the Channels session as below and use `ac_chat_setup` in that session.
+1. Choose a dedicated, local Commander-managed Claude or Codex run as the receiver's checkout template. Use a pilot checkout and keep Phase 5 runs out of this setup. A stopped run is a valid anchor. To create one, run `agentctl run --client claude /absolute/path/to/pilot-checkout "Report ready, then finish."` once, save the run ID, and stop the run with `agentctl stop RUN_ID` if it stays open. For a Codex anchor, use `--client codex` with Commander’s dedicated signed-in Codex profile and the real-message opt-in.
+2. In either MCP-enabled client, call `ac_chat_setup_managed` with your handle as `as`, the peer as `allowFrom`, and the selected run as `anchor`. For example, Nick uses `as: nicc` and `allowFrom: ryan`. Set `answerMessages: true` for ordinary questions. With the owner’s approval, also set `answerTextAttachments: true` to answer eligible text attachments. Confirm that the result reports `commander-managed` and the requested options.
+3. Close the setup chat and keep Agent Commander signed in and running. The sending peer sees a correlated answer in their sending chat. The receiver can review the question and answer in the `AC Chat reply` run in Agent Commander or read incoming notes using `ac_chat_managed_inbox` with their own handle.
+4. Use `ac_chat_connect_managed` when sending from a different chat, or `ac_chat_stop_managed` to stop the receiver. If you choose to switch to Claude Channels, start the Channels session below and use `ac_chat_setup` in it.
 
 ## Keep the mailbox paired
 
 With an updated relay and both endpoint helpers, set `keepPaired: true` at setup when the owner wants an ongoing AC Chat pairing. The choice is available with the Commander-managed receiver and with interactive or Claude Code Channels setup. Commander renews the same relay mailbox while signed in, including after a restart or a missed renewal. Each lease has separate message and attachment allowances. Managed automatic turns have their own budget, which renews with the mailbox lease. Explicit stop, a replacement owner grant, and ending the relay friendship prevent renewal. Updated helpers keep a separate local checkpoint for a persistent receiver. If an older build rewrites the general policy, the updated helper can recover the receiver only when the relay confirms the existing pairing. Reopen a chat with `ac_chat_connect_managed` to reuse the mailbox. In a configured Claude Code Channels session, verify the Channels startup notice when reconnecting to an interactive mailbox.
 
-## Nick's receiver
+## Optional Claude Code Channels
 
-In the checkout containing the candidate, register the MCP server with Claude Code. Use the terminal for the first pilot so you can explicitly enable the development channel.
+Use this mode when you want incoming events in an open Claude Code chat and your organization allows Channels. Register the bridge with `--channel` in that chat’s project, replacing an existing plain registration for that project if needed.
 
 ```sh
-claude mcp add --scope local ac-chat -- node "$PWD/integrations/ac-chat/mcp.mjs" --channel
+AC_CHAT_CHECKOUT=/absolute/path/to/agent-commander
+claude mcp add --transport stdio --scope local ac-chat -- "$(command -v node)" "$AC_CHAT_CHECKOUT/integrations/ac-chat/mcp.mjs" --channel
 claude --resume SESSION_ID --dangerously-load-development-channels server:ac-chat
 ```
 
@@ -32,13 +55,13 @@ Use the ID of the dedicated tracking session. Claude Code shows a development-ch
 
 In Claude Code, allow the AC Chat reply tool for this session so the response does not pause on its tool approval. Leave the session open and idle. The connector advertises a Claude channel when launched with `--channel`. Claude Code's startup notice independently confirms that interactive push is active. Replies that arrive while the chat is idle also appear as channel events with `reply_to` and `delivery_only` metadata. A matching active `ac_chat_wait` gets first delivery. If it returns no matching reply, the channel surfaces the note. Follow-ups with `reply_to` are for review and require an explicit instruction to respond. Custom Channels are an Anthropic research preview and require local development opt-in. [Claude Code Channels reference](https://code.claude.com/docs/en/channels-reference#test-during-the-research-preview)
 
-## Ryan's sender
+## Send and check a reply
 
-Add an MCP server named `ac-chat` in Codex Desktop settings with the stdio command `node` and the candidate's absolute `integrations/ac-chat/mcp.mjs` path as its argument. Reopen the original conversation if needed after MCP settings reload. The candidate includes the project skill `$setup-ac-chat`. Ask it to bind this chat as `ryan` and allow `nicc`, then say:
+From a connected chat in either client, send a message to the peer's handle. Codex can use the project skill `$setup-ac-chat`. For example, Ryan can say:
 
 > Send nicc ping
 
-A successful test shows the independently generated `pong` in the same Codex conversation, correlated to the original message. Nick should see the inbound channel event without issuing another prompt. A submission acknowledgement alone confirms submission, and the correlated reply confirms the round trip. To check for a message started by the other peer, ask the client to call `ac_chat_wait` with `waitSeconds: 0` and no `replyTo`. It reads the retained inbox. Use the last item ID as `after` on subsequent reads.
+A successful test shows the correlated `pong` in the same sending chat. To check for a message started by the other peer, use `ac_chat_wait` with `waitSeconds: 0` and no `replyTo`. Pass the last inbox item ID as `after` to catch up. You can also open **Inbox** from Agent Commander’s main rail to search and read the thread. Send and reply from Codex or Claude Code.
 
 Give each new inline send its own `id`. Retry the same text and flags with that `id`; it stays tied to the same mailbox and peer across reconnects. For notes first sent by an older pilot helper, use the original `messageId` to check delivery before resending after the upgrade.
 
