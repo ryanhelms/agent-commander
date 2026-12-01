@@ -30,21 +30,11 @@ func (s *service) scopedToolScope(r *http.Request) (toolregistry.Scope, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	actor := s.state.Tokens[digest(bearer)]
+	actor := s.credentials.Tokens[digest(bearer)]
 	if actor == "" {
 		return toolregistry.Scope{}, &apiError{http.StatusUnauthorized, "invalid worker credential"}
 	}
-	run, worker := s.worker(actor)
-	if run == nil || worker == nil || actor != r.PathValue("worker") || run.ID != r.PathValue("run") ||
-		run.Status != "running" || run.CoordinatorID != actor || worker.Role != "coordinator" || worker.Host != "localhost" {
-		return toolregistry.Scope{}, denied()
-	}
-	switch worker.State {
-	case "starting", "working", "waiting", "idle":
-		return toolregistry.Scope{RunID: run.ID, WorkerID: actor, ProjectPath: run.Path}, nil
-	default:
-		return toolregistry.Scope{}, denied()
-	}
+	return s.scopedToolAccess(r, actor)
 }
 
 func (s *service) listScopedTools(w http.ResponseWriter, r *http.Request) {

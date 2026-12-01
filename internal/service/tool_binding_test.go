@@ -164,6 +164,44 @@ func TestEndedCoordinatorReleasesItsTools(t *testing.T) {
 	}
 }
 
+func TestCoordinatorPinsCurrentToolsAfterCommit(t *testing.T) {
+	dir := t.TempDir()
+	binding, err := newToolBinding(dir, ToolSource{Compiled: []toolregistry.Tool{echoTool()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSectionTestService(nil)
+	s.path = filepath.Join(dir, "state.json")
+	s.tools = binding
+	initial := binding.current
+	// Publish a new generation between the endpoint mutation and its commit
+	// callback, as a concurrent tool refresh can do during the state write.
+	s.stateCommitted = func() {
+		grantEcho(t, dir, dir)
+		binding.refresh()
+	}
+	api := fixture{t: t, api: s.handle(s.createRun)}
+	request := map[string]string{"path": dir, "task": "Plan", "client": "codex"}
+
+	if err := os.Mkdir(s.path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	api.call("POST", "/v1/runs", "", request, http.StatusInternalServerError, "")
+	if len(binding.pins) != 0 {
+		t.Fatal("failed reservation pinned a tool generation")
+	}
+	if err := os.Remove(s.path); err != nil {
+		t.Fatal(err)
+	}
+	var run Run
+	if err := json.Unmarshal(api.call("POST", "/v1/runs", "", request, http.StatusCreated, ""), &run); err != nil {
+		t.Fatal(err)
+	}
+	if binding.current == initial || binding.pins[run.CoordinatorID] != binding.current {
+		t.Fatal("coordinator pinned the generation from before durable acceptance")
+	}
+}
+
 // With a plugin host, as agentctl serve runs it, an install or removal made
 // by the CLI reaches the contribution stream and the Plugins page without a
 // request, a bad file in between changes nothing, and a removed plugin's

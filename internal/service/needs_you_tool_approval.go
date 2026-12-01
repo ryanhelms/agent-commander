@@ -156,7 +156,7 @@ func (s *service) checkToolApprovalReply(req *http.Request, actor string, q *Que
 // reports whether it changed the state. Call it after load.
 func (s *service) retireToolApprovals() bool {
 	changed := false
-	for _, run := range s.state.Runs {
+	for _, run := range s.agentsState().Runs {
 		for _, q := range run.Requests {
 			if q.Kind == ToolApprovalKind && q.Status == "pending" {
 				q.Status, changed = "cancelled", true

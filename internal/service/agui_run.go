@@ -169,7 +169,7 @@ func (s *service) lookupWorkerRun(r *http.Request) (aguiRunReceipt, error) {
 	}
 	runPath := "/v1/ag-ui/workers/" + r.PathValue("worker") + "/run"
 	key := receiptKey(receiptActor(r, ""), runPath, runID)
-	receipt, found := s.state.Receipts[key]
+	receipt, found := s.credentials.Receipts[key]
 	if !found {
 		return aguiRunReceipt{}, missing("worker operation")
 	}

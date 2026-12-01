@@ -14,6 +14,25 @@ import (
 	"time"
 )
 
+// legacyDatabase is the flat on-disk shape from before section registration.
+type legacyDatabase struct {
+	Projects          []*Project                    `json:"projects,omitempty"`
+	Permissions       map[string]providerPermission `json:"provider_permissions,omitempty"`
+	OutputBatches     map[string]outputReceipt      `json:"output_batches,omitempty"`
+	Runs              []*Run                        `json:"runs"`
+	Tokens            map[string]string             `json:"tokens"`
+	Receipts          map[string]retryReceipt       `json:"receipts"`
+	PromptParts       map[string][]PromptPart       `json:"prompt_parts,omitempty"`
+	WorkspaceHandoffs map[string]*workspaceHandoff  `json:"workspace_handoffs,omitempty"`
+}
+
+func newSectionTestService(launcher Launcher, runs ...*Run) *service {
+	s := &service{}
+	s.registerBuiltInState(launcher)
+	s.agentsState().Runs = append(s.agentsState().Runs, runs...)
+	return s
+}
+
 type recorder struct {
 	starts chan LaunchSpec
 	stops  chan string
@@ -408,7 +427,7 @@ func TestInterruptedStopResumesWithoutLaunching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var db database
+	var db legacyDatabase
 	if err = json.Unmarshal(data, &db); err != nil {
 		t.Fatal(err)
 	}

@@ -1,10 +1,16 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
+	"path/filepath"
 
+	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
 	"agentcommander/internal/linear"
+	"agentcommander/internal/pluginstate"
+	"agentcommander/internal/toolregistry"
 )
 
 // The service's composition root: the one place that names the Go halves of
@@ -13,6 +19,69 @@ import (
 // tool IDs only; each plugin's code lives in that plugin's own files. A
 // system plugin whose routes or recovery still sit in the service API core
 // (api.go) moves here when its plan item moves it.
+
+// New binds the given tools for the life of the service. Grants bind live.
+func New(stateDir string, launcher Launcher, tools ...toolregistry.Tool) (http.Handler, error) {
+	return NewWithTools(stateDir, launcher, ToolSource{Compiled: tools})
+}
+
+// NewWithTools binds scoped tools from source. With a plugin host, installs,
+// upgrades and removals bind while the service runs, until the host closes.
+func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.Handler, error) {
+	binding, err := newToolBinding(stateDir, source)
+	if err != nil {
+		return nil, err
+	}
+	s := &service{tools: binding, consoleInstance: randomID("console-")}
+	s.registerBuiltInState(launcher)
+	s.hooks = newHookRunner(s, stateDir, binding)
+	if err := s.load(stateDir); err != nil {
+		return nil, err
+	}
+	s.repairAgentsState()
+	s.pluginState = pluginstate.Open(filepath.Join(stateDir, pluginstate.DirName))
+	// Coordinators that outlived a service restart keep the tools bound now.
+	for coordinator := range s.activeToolUsers() {
+		binding.pin(coordinator)
+	}
+	dirty, err := s.startSystemPlugins(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	if dirty {
+		if err := s.persist(); err != nil {
+			return nil, err
+		}
+	}
+	s.resumeSystemPlugins()
+	mux := newRouteMux()
+	s.mu.Lock()
+	bus := s.eventBus()
+	s.mu.Unlock()
+	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools, bus)
+	(&noticeRoutes{stateDir: stateDir, bus: bus}).register(mux)
+	s.registerSystemPluginRoutes(mux, stateDir, launcher, pluginRoutes.contributions)
+	pluginRoutes.register(mux)
+	s.registerHookRoutes(mux)
+	mux.handle("GET /v1/runs/{run}/workers/{worker}/tools", workerOnly(WorkerCoordinator), s.listScopedTools)
+	mux.handle("POST /v1/runs/{run}/workers/{worker}/tools/calls", workerOnly(WorkerCoordinator), s.callScopedTool)
+	mux.handle("GET /v1/health", ownerOnly, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "api": buildinfo.APIVersion, "version": buildinfo.Current()})
+	})
+	if source.Plugins != nil {
+		go s.watchTools(source.Plugins.Done())
+	}
+	return mux, nil
+}
+
+// registerBuiltInState runs before state.json is read.
+func (s *service) registerBuiltInState(launcher Launcher) {
+	s.registerCredentials()
+	s.registerAgentsState(launcher)
+	s.registerNeedsYouState()
+	s.registerTeamsState()
+}
 
 // startSystemPlugins runs each system plugin's start-up on the loaded state,
 // before any route serves. It reports whether durable state changed.

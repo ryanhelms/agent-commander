@@ -58,18 +58,18 @@ func (s *service) checkLaunch(ctx context.Context, prepared *launchPreparation) 
 	}
 	if input.host == "" || input.host == "localhost" {
 		if input.agent {
-			if launcher, ok := s.launcher.(interface{ CheckAgentClient(string) error }); ok {
+			if launcher, ok := s.agentsState().launcher.(interface{ CheckAgentClient(string) error }); ok {
 				if err := launcher.CheckAgentClient(input.client); err != nil {
 					return conflict(err.Error())
 				}
 			}
 		}
 		var checkClient func(string) error
-		if launcher, ok := s.launcher.(interface{ CheckClient(string) error }); ok {
+		if launcher, ok := s.agentsState().launcher.(interface{ CheckClient(string) error }); ok {
 			checkClient = launcher.CheckClient
 		}
 		if input.chatReplyOnly {
-			if launcher, ok := s.launcher.(interface{ CheckChatReplyClient(string) error }); ok {
+			if launcher, ok := s.agentsState().launcher.(interface{ CheckChatReplyClient(string) error }); ok {
 				checkClient = launcher.CheckChatReplyClient
 			}
 		}
@@ -79,7 +79,7 @@ func (s *service) checkLaunch(ctx context.Context, prepared *launchPreparation) 
 			}
 		}
 	} else {
-		placement, ok := s.launcher.(hostPlacement)
+		placement, ok := s.agentsState().launcher.(hostPlacement)
 		if !ok {
 			return conflict("SSH hosts are unavailable")
 		}
@@ -98,7 +98,7 @@ func (s *service) checkLaunch(ctx context.Context, prepared *launchPreparation) 
 	if input.host != "localhost" {
 		return conflict("coding worktree placement currently requires the coordinator's host")
 	}
-	if checker, ok := s.launcher.(interface{ CheckCodingClient(string) error }); ok {
+	if checker, ok := s.agentsState().launcher.(interface{ CheckCodingClient(string) error }); ok {
 		if err := checker.CheckCodingClient(input.client); err != nil {
 			return conflict(err.Error())
 		}

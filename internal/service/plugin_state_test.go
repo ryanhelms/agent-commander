@@ -27,7 +27,7 @@ func testSection() pluginstate.Section {
 // written before or during the mutation, and the plugin's projection, stay.
 func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 	dir := t.TempDir()
-	s := &service{}
+	s := newSectionTestService(nil)
 	if err := s.load(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 	// The core state file cannot be written: its folder does not exist.
 	s.path = filepath.Join(dir, "missing", "state.json")
 	mutate := s.handle(func(*http.Request, string) (outcome, error) {
-		s.state.Runs = append(s.state.Runs, &Run{ID: "unsaved"})
+		s.agentsState().Runs = append(s.agentsState().Runs, &Run{ID: "unsaved"})
 		if err := section.Set("", json.RawMessage(`{"count":2}`)); err != nil {
 			return outcome{}, err
 		}
@@ -57,8 +57,8 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("failed mutation = %d: %s", w.Code, w.Body.String())
 	}
-	if len(s.state.Runs) != 0 {
-		t.Fatalf("the run state was not rolled back: %d runs", len(s.state.Runs))
+	if len(s.agentsState().Runs) != 0 {
+		t.Fatalf("the run state was not rolled back: %d runs", len(s.agentsState().Runs))
 	}
 	if v, err := section.Get(""); err != nil || string(v) != `{"count":2}` {
 		t.Fatalf("section after the failed mutation = %s, %v", v, err)
@@ -67,7 +67,7 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 		t.Fatalf("projection after the failed mutation = %s", got)
 	}
 	// The section is on disk, outside state.json, for the next service.
-	reopened := &service{}
+	reopened := newSectionTestService(nil)
 	if err := reopened.load(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -79,18 +79,18 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 	if v, err := again.Get(""); err != nil || string(v) != `{"count":2}` {
 		t.Fatalf("section after reopening = %s, %v", v, err)
 	}
-	if len(reopened.state.Runs) != 0 {
+	if len(reopened.agentsState().Runs) != 0 {
 		t.Fatal("the failed run reached state.json")
 	}
 	// A later core mutation that succeeds leaves the section alone.
 	s.path = statePath
 	w = httptest.NewRecorder()
 	s.handle(func(*http.Request, string) (outcome, error) {
-		s.state.Runs = append(s.state.Runs, &Run{ID: "saved"})
+		s.agentsState().Runs = append(s.agentsState().Runs, &Run{ID: "saved"})
 		return changed(map[string]string{}), nil
 	}).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/example", strings.NewReader(`{}`)))
-	if w.Code != http.StatusOK || len(s.state.Runs) != 1 {
-		t.Fatalf("later mutation = %d, %d runs", w.Code, len(s.state.Runs))
+	if w.Code != http.StatusOK || len(s.agentsState().Runs) != 1 {
+		t.Fatalf("later mutation = %d, %d runs", w.Code, len(s.agentsState().Runs))
 	}
 	if v, _ := section.Get(""); string(v) != `{"count":2}` {
 		t.Fatalf("section after a later mutation = %s", v)
@@ -99,9 +99,9 @@ func TestPluginStateSurvivesAFailedCoreMutation(t *testing.T) {
 
 func TestPluginProjectionSectionsInTheWorkspaceFeed(t *testing.T) {
 	run := &Run{ID: "r", Workers: []*Worker{{ID: "w", RunID: "r"}}}
-	s := &service{state: database{Runs: []*Run{run}}}
+	s := newSectionTestService(nil, run)
 	s.workspace = &workspaceProjection{incrementalReaders: 1, readers: 2, plugins: s.pluginProjectionsCopy()}
-	s.workspace.rebuild(s.state.Runs)
+	s.workspace.rebuild(s.agentsState().Runs)
 	p := s.workspace
 	before, _ := p.snapshot(true, false)
 	if bytes.Contains(before, []byte(`"plugins"`)) {
@@ -153,7 +153,7 @@ func TestPluginProjectionSectionsInTheWorkspaceFeed(t *testing.T) {
 	}
 	// A new feed starts from the plugins' current sections.
 	fresh := &workspaceProjection{plugins: s.pluginProjectionsCopy()}
-	fresh.rebuild(s.state.Runs)
+	fresh.rebuild(s.agentsState().Runs)
 	if again, _ := fresh.snapshot(false, false); !bytes.Contains(again, []byte(`"plugins":{"commander.example":{"count":1}}`)) {
 		t.Fatalf("fresh snapshot = %s", again)
 	}

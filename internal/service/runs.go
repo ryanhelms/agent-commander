@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,9 +21,171 @@ import (
 // They moved here unchanged from the service API core (api.go) and the state
 // store (store.go); agents_plugin.go registers their routes.
 
+type LaunchSpec struct {
+	ID, RunID, ParentID, Name, Task, Role, Path, Token, Client string
+	Host, Worktree                                             string
+	CodingSource                                               *worktrees.Checkout
+	Reattach                                                   *ReattachSpec `json:",omitempty"`
+	WorkspaceCoordinator                                       bool          `json:",omitempty"`
+	ChatReplyOnly                                              bool          `json:",omitempty"`
+}
+
+type Launcher interface {
+	Launch(context.Context, LaunchSpec) error
+	Stop(context.Context, string) error
+}
+
+type hostPlacement interface {
+	WorkerCheckout(host, localCheckout, client string) (string, error)
+}
+
+type Worker struct {
+	ID                   string               `json:"id"`
+	Name                 string               `json:"name"`
+	Role                 string               `json:"role"`
+	ParentID             string               `json:"parent_id"`
+	RunID                string               `json:"run_id"`
+	State                string               `json:"state"`
+	Host                 string               `json:"host"`
+	Worktree             string               `json:"worktree"`
+	Branch               string               `json:"branch,omitempty"`
+	Client               string               `json:"client,omitempty"`
+	CreatedAt            string               `json:"created_at,omitempty"`
+	Task                 string               `json:"task"`
+	Output               string               `json:"output"`
+	Error                string               `json:"error,omitempty"`
+	Result               string               `json:"result,omitempty"`
+	Console              []ConsoleEvent       `json:"console,omitempty"`
+	Control              *WorkerControl       `json:"control,omitempty"`
+	NativeSession        *NativeSession       `json:"native_session,omitempty"`
+	ProviderBinding      string               `json:"provider_binding,omitempty"`
+	PeerCapabilities     *SessionCapabilities `json:"peer_session_capabilities,omitempty"`
+	Connection           string               `json:"connection,omitempty"`
+	Coding               *worktrees.Checkout  `json:"coding,omitempty"`
+	Handoff              *CodingHandoff       `json:"handoff,omitempty"`
+	FrontendTools        bool                 `json:"frontend_tools,omitempty"`
+	Telemetry            *WorkerTelemetry     `json:"telemetry,omitempty"`
+	ClaudeProgress       *ClaudeProgress      `json:"claude_progress,omitempty"`
+	ProviderAvailability string               `json:"provider_availability,omitempty"`
+}
+
+type Run struct {
+	ID                          string         `json:"id"`
+	Project                     string         `json:"project"`
+	ProjectID                   string         `json:"project_id,omitempty"`
+	Path                        string         `json:"path"`
+	Task                        string         `json:"task"`
+	Title                       string         `json:"title,omitempty"`
+	Branch                      string         `json:"branch,omitempty"`
+	CreatedAt                   string         `json:"created_at,omitempty"`
+	Client                      string         `json:"client"`
+	CoordinatorID               string         `json:"coordinator_id"`
+	Workers                     []*Worker      `json:"workers"`
+	Requests                    []*Question    `json:"requests"`
+	Status                      string         `json:"status"`
+	WorkerLimit                 int            `json:"worker_limit"`
+	TestCommand                 []string       `json:"test_command,omitempty"`
+	Integrations                []*Integration `json:"integrations,omitempty"`
+	WorkspaceHandoffDestination string         `json:"workspace_handoff_destination,omitempty"`
+	InitialWorkspaceHandoffID   string         `json:"initial_workspace_handoff_id,omitempty"`
+}
+
+func (s *service) run(id string) *Run {
+	for _, r := range s.agentsState().Runs {
+		if r.ID == id {
+			return r
+		}
+	}
+	return nil
+}
+
+func (s *service) worker(id string) (*Run, *Worker) {
+	for _, r := range s.agentsState().Runs {
+		for _, w := range r.Workers {
+			if id == w.ID {
+				return r, w
+			}
+		}
+	}
+	return nil, nil
+}
+
+const defaultWorkerLimit = 10
+
+func displayTitle(text string) string {
+	const limit = 72
+	for line := range strings.SplitSeq(text, "\n") {
+		title := strings.TrimSpace(line)
+		if title == "" {
+			continue
+		}
+		runes := []rune(title)
+		if len(runes) > limit {
+			return string(runes[:limit-1]) + "…"
+		}
+		return title
+	}
+	return ""
+}
+
+// Workers in the local planning slice share the run's checkout. Capture its
+// branch once at run creation so reopening a run cannot relabel its history.
+func checkoutBranch(ctx context.Context, dir string) string {
+	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "symbolic-ref", "--quiet", "HEAD")
+	cmd.Dir = dir
+	// An inherited GIT_DIR or GIT_WORK_TREE can point at a different checkout.
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	cmd.WaitDelay = 100 * time.Millisecond
+	ref, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	branch, ok := strings.CutPrefix(strings.TrimSpace(string(ref)), "refs/heads/")
+	if !ok {
+		return ""
+	}
+	return branch
+}
+
+func (r *Run) activeWorkers() int {
+	count := 0
+	for _, w := range r.Workers {
+		if w.Role == "worker" && w.State != "failed" && w.State != "completed" && w.State != "stopped" {
+			count++
+		}
+	}
+	return count
+}
+
+func ended(state string) bool { return state == "completed" || state == "failed" || state == "stopped" }
+
+func (s *service) canRead(actor string, target *Run) bool {
+	if actor == "" {
+		return true
+	}
+	own, _ := s.worker(actor)
+	return own != nil && own.Path == target.Path
+}
+
+func (s *service) own(req *http.Request, actor string) (*Run, *Worker, error) {
+	r, w := s.worker(req.PathValue("worker"))
+	if w == nil {
+		return nil, nil, missing("worker")
+	}
+	if actor != w.ID {
+		return nil, nil, denied()
+	}
+	if r.Status == "stopping" || r.Status == "stopped" || w.State == "stopping" || w.State == "stopped" {
+		return nil, nil, conflict("run or worker is stopping or stopped")
+	}
+	return r, w, nil
+}
+
 func (s *service) listRuns(_ *http.Request, actor string) (outcome, error) {
 	runs := []*Run{}
-	for _, r := range s.state.Runs {
+	for _, r := range s.agentsState().Runs {
 		if s.canRead(actor, r) {
 			runs = append(runs, r)
 		}
@@ -149,9 +313,9 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 	}
 	w, spec := s.newWorker(r, randomID("w-"), "Coordinator", in.Task, "", "coordinator", r.Client, "localhost", r.Path)
 	r.CoordinatorID = w.ID
-	s.state.Runs = append(s.state.Runs, r)
+	s.agentsState().Runs = append(s.agentsState().Runs, r)
 	s.remember(key, intent, r.ID)
-	return outcome{r, 201, true, func() { s.launch(spec) }}, nil
+	return outcome{body: r, code: 201, mutated: true, after: func() { s.launch(spec) }, commit: func() { s.tools.pin(w.ID) }}, nil
 }
 
 func (s *service) delegate(req *http.Request, actor string) (outcome, error) {
@@ -218,7 +382,7 @@ func (s *service) delegate(req *http.Request, actor string) (outcome, error) {
 		w.Branch, w.Coding, spec.CodingSource = prepared.isolated.Branch, prepared.isolated, prepared.source
 	}
 	s.remember(key, intent, w.ID)
-	return outcome{w, 201, true, func() { s.launch(spec) }}, nil
+	return outcome{body: w, code: 201, mutated: true, after: func() { s.launch(spec) }}, nil
 }
 
 func (s *service) output(req *http.Request, actor string) (outcome, error) {
@@ -292,18 +456,18 @@ func (s *service) output(req *http.Request, actor string) (outcome, error) {
 	receipt := in.receipt(req)
 	if durable {
 		if w.NativeSession == nil && receipt.Stream != "" {
-			if s.state.OutputBatches == nil {
-				s.state.OutputBatches = make(map[string]outputReceipt)
+			if s.agentsState().OutputBatches == nil {
+				s.agentsState().OutputBatches = make(map[string]outputReceipt)
 			}
-			s.state.OutputBatches[w.ID] = receipt
+			s.agentsState().OutputBatches[w.ID] = receipt
 		}
 		if err := s.persist(); err != nil {
 			*w = before
 			if w.NativeSession == nil && receipt.Stream != "" {
 				if previous.Stream == "" {
-					delete(s.state.OutputBatches, w.ID)
+					delete(s.agentsState().OutputBatches, w.ID)
 				} else {
-					s.state.OutputBatches[w.ID] = previous
+					s.agentsState().OutputBatches[w.ID] = previous
 				}
 			}
 			return outcome{}, fmt.Errorf("persist runner output: %w", err)
@@ -353,7 +517,7 @@ func (s *service) workerState(req *http.Request, actor string) (outcome, error) 
 	}
 	if w.ID == r.CoordinatorID && r.InitialWorkspaceHandoffID != "" {
 		if in.State == "working" {
-			if h := s.state.WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; h != nil && h.expiredBeforeClaim(time.Now()) {
+			if h := s.teamsState().WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; h != nil && h.expiredBeforeClaim(time.Now()) {
 				return s.expireWorkspaceHandoff(r, w, nil), nil
 			}
 			s.acceptWorkspaceHandoff(r.InitialWorkspaceHandoffID, w)
@@ -419,7 +583,7 @@ func (s *service) stopRun(req *http.Request, actor string) (outcome, error) {
 		w.State = "stopping"
 		s.stopWorkerInbox(r, w)
 	}
-	return outcome{r, 200, true, func() { s.stop(r.ID, owned) }}, nil
+	return outcome{body: r, code: 200, mutated: true, after: func() { s.stop(r.ID, owned) }}, nil
 }
 
 func (r *Run) refreshOutcome() {
@@ -460,18 +624,15 @@ func (s *service) newWorker(r *Run, id, name, task, parent, role, client, host, 
 		w.Branch = r.Branch
 	}
 	token := randomID("") + randomID("")
-	s.state.Tokens[digest(token)] = w.ID
+	s.credentials.Tokens[digest(token)] = w.ID
 	r.Workers = append(r.Workers, w)
-	if role == "coordinator" {
-		s.tools.pin(w.ID)
-	}
 	return w, LaunchSpec{ID: w.ID, RunID: r.ID, ParentID: parent, Name: name, Task: task, Role: role, Path: r.Path, Token: token, Client: client, Host: host, Worktree: checkout}
 }
 
 // A persisted reservation may have reached tmux even if the service exits before it
 // records the outcome. Preserve that identity across restart and never relaunch blindly.
 func (s *service) launch(spec LaunchSpec) {
-	if s.launcher == nil {
+	if s.agentsState().launcher == nil {
 		return
 	}
 	s.process.Lock()
@@ -487,7 +648,7 @@ func (s *service) launch(spec LaunchSpec) {
 	if !active {
 		return
 	}
-	if err := s.launcher.Launch(context.Background(), spec); err != nil {
+	if err := s.agentsState().launcher.Launch(context.Background(), spec); err != nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		r, w = s.worker(spec.ID)
@@ -508,13 +669,13 @@ func (s *service) launch(spec LaunchSpec) {
 }
 
 func (s *service) stop(runID string, workers []string) {
-	if s.launcher == nil {
+	if s.agentsState().launcher == nil {
 		return
 	}
 	s.process.Lock()
 	defer s.process.Unlock()
 	for _, id := range workers {
-		if err := s.launcher.Stop(context.Background(), id); err != nil {
+		if err := s.agentsState().launcher.Stop(context.Background(), id); err != nil {
 			s.mu.Lock()
 			_, w := s.worker(id)
 			w.Error = err.Error()

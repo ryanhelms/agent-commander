@@ -256,24 +256,9 @@ func (s *service) syncTools() {
 	}
 	s.tools.refresh()
 	s.mu.Lock()
-	s.tools.dropPins(s.activeCoordinators())
+	s.tools.dropPins(s.activeToolUsers())
 	s.mu.Unlock()
 	s.tools.sweep()
-}
-
-// activeCoordinators lists the coordinators that may still call scoped tools.
-// A worker that is unknown or disconnected may come back, so it stays. The
-// caller holds s.mu.
-func (s *service) activeCoordinators() map[string]bool {
-	active := map[string]bool{}
-	for _, run := range s.state.Runs {
-		for _, w := range run.Workers {
-			if w.Role == "coordinator" && !ended(w.State) {
-				active[w.ID] = true
-			}
-		}
-	}
-	return active
 }
 
 // watchTools checks for changes until the plugin host closes, so the

@@ -368,7 +368,8 @@ func TestWorkspaceHandoffKeepsMultibyteManagedReply(t *testing.T) {
 	text := strings.Repeat("🌐", 1300)
 	worker := &Worker{ID: "reply-worker", Result: text}
 	handoff := &workspaceHandoff{workspaceHandoffStatus: workspaceHandoffStatus{State: "accepted", Worker: worker.ID}, ChatReply: true}
-	svc := &service{state: database{WorkspaceHandoffs: map[string]*workspaceHandoff{"reply": handoff}}}
+	svc := newSectionTestService(nil)
+	svc.teamsState().WorkspaceHandoffs = map[string]*workspaceHandoff{"reply": handoff}
 	svc.finishWorkspaceHandoff(t.Context(), "reply", worker, "completed", "end_turn")
 	if handoff.State != "completed" || handoff.Reply != text {
 		t.Fatalf("handoff state %q, %d reply bytes, failure %q", handoff.State, len(handoff.Reply), handoff.Failure)

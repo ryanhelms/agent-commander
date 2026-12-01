@@ -58,7 +58,7 @@ func (s *service) markOperationEnd(run *Run, worker *Worker, message *WorkerFoll
 		end.ConsoleInstance = s.consoleInstance
 	}
 	message.End = end
-	delete(s.state.PromptParts, message.ID)
+	delete(s.agentsState().PromptParts, message.ID)
 }
 
 // ClaimedWorkerFollowUp exposes ordered attachments only to the worker that
@@ -226,13 +226,13 @@ func (s *service) sendWorkerMessage(req *http.Request, actor string) (outcome, e
 	m := WorkerFollowUp{ID: randomID("m-"), Status: "queued", Text: input.Text, Generation: c.Generation}
 	c.Messages = append(c.Messages, m)
 	if len(parts) > 0 {
-		if s.state.PromptParts == nil {
-			s.state.PromptParts = make(map[string][]PromptPart)
+		if s.agentsState().PromptParts == nil {
+			s.agentsState().PromptParts = make(map[string][]PromptPart)
 		}
-		s.state.PromptParts[m.ID] = parts
+		s.agentsState().PromptParts[m.ID] = parts
 	}
 	s.remember(key, intent, m.ID)
-	return outcome{m, 202, true, nil}, nil
+	return outcome{body: m, code: 202, mutated: true}, nil
 }
 
 // cancelWorkerMessage removes the developer's queued follow-up. A claimed
@@ -300,7 +300,7 @@ func (s *service) workerControlSnapshot(workerID, actor, turn string) (workerCon
 		w.PeerCapabilities.ProtocolVersion == 2
 	if turn != "" && (turn == activeProviderTurn(w) || sessionPermissions) {
 		for _, q := range r.Requests {
-			permission := s.state.Permissions[q.ID]
+			permission := s.needsYouState().Permissions[q.ID]
 			if q.WorkerID == w.ID && permission.Turn == turn &&
 				q.Status == "answered" && q.Delivery != "unknown" {
 				feed.Answers = append(feed.Answers, workerControlAnswer{q.ID, permission.Request, q.Answer})
@@ -384,7 +384,7 @@ func (s *service) claimWorkerMessage(req *http.Request, actor string) (outcome, 
 	}
 	if w.Control != nil && turnActive(w.State) {
 		if active := w.Control.message(req.PathValue("message")); active != nil && active.Status == "processing" {
-			return read(ClaimedWorkerFollowUp{*active, s.state.PromptParts[active.ID]}), nil
+			return read(ClaimedWorkerFollowUp{*active, s.agentsState().PromptParts[active.ID]}), nil
 		}
 	}
 	if !canFollowUp(r, w) || (w.State != "idle" && w.State != "completed") {
@@ -394,7 +394,7 @@ func (s *service) claimWorkerMessage(req *http.Request, actor string) (outcome, 
 	if m == nil || m.ID != req.PathValue("message") {
 		return outcome{}, conflict("follow-up is no longer eligible for delivery")
 	}
-	if h := s.state.WorkspaceHandoffs[m.WorkspaceHandoffID]; h != nil && h.expiredBeforeClaim(time.Now()) {
+	if h := s.teamsState().WorkspaceHandoffs[m.WorkspaceHandoffID]; h != nil && h.expiredBeforeClaim(time.Now()) {
 		return s.expireWorkspaceHandoff(r, w, m), nil
 	}
 	m.Status = "processing"
@@ -405,7 +405,7 @@ func (s *service) claimWorkerMessage(req *http.Request, actor string) (outcome, 
 		w.Control.ActiveTurnID = m.ID
 	}
 	w.State, w.Error, w.Result = "working", "", ""
-	return changed(ClaimedWorkerFollowUp{*m, s.state.PromptParts[m.ID]}), nil
+	return changed(ClaimedWorkerFollowUp{*m, s.agentsState().PromptParts[m.ID]}), nil
 }
 
 func (s *service) finishWorkerTurn(req *http.Request, actor string) (outcome, error) {
@@ -479,7 +479,7 @@ func (s *service) finishWorkerTurn(req *http.Request, actor string) (outcome, er
 		w.Control.ActiveTurnID == "" && w.Control.LastStopReason == in.StopReason {
 		// An acknowledged Codex turn remains idle so its coordinator can receive more work.
 		return read(w), nil
-	} else if h := s.state.WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; h != nil && h.Worker == w.ID &&
+	} else if h := s.teamsState().WorkspaceHandoffs[r.InitialWorkspaceHandoffID]; h != nil && h.Worker == w.ID &&
 		h.State != "accepted" && h.State != "queued" && w.State == "idle" && in.State == "completed" {
 		// A successful workspace turn stays idle so it can accept the next handoff.
 		return read(w), nil
@@ -610,7 +610,7 @@ func (s *service) interruptWorker(req *http.Request, actor string) (outcome, err
 	if c.ActiveTurnID != "" {
 		c.Interrupt = &WorkerInterrupt{ID: randomID("i-"), TurnID: c.ActiveTurnID, Generation: c.Generation, Phase: "accepted"}
 	}
-	return outcome{c, 202, true, nil}, nil
+	return outcome{body: c, code: 202, mutated: true}, nil
 }
 
 func (s *service) claimWorkerInterrupt(req *http.Request, actor string) (outcome, error) {
@@ -643,7 +643,7 @@ func (s *service) claimWorkerInterrupt(req *http.Request, actor string) (outcome
 			return outcome{}, conflict("interrupt does not match the active provider permission turn")
 		}
 		for _, q := range r.Requests {
-			if q.WorkerID == w.ID && q.Status == "pending" && s.state.Permissions[q.ID].Turn == input.PermissionTurn {
+			if q.WorkerID == w.ID && q.Status == "pending" && s.needsYouState().Permissions[q.ID].Turn == input.PermissionTurn {
 				q.Status = "cancelled"
 			}
 		}
@@ -699,11 +699,11 @@ func (s *service) stopWorker(req *http.Request, actor string) (outcome, error) {
 	s.stopWorkerInbox(r, w)
 	r.cancelQuestions(w.ID)
 	id := w.ID
-	return outcome{w, 202, true, func() { s.stopOne(id) }}, nil
+	return outcome{body: w, code: 202, mutated: true, after: func() { s.stopOne(id) }}, nil
 }
 
 func (s *service) stopOne(id string) {
-	if s.launcher == nil {
+	if s.agentsState().launcher == nil {
 		return
 	}
 	s.process.Lock()
@@ -715,7 +715,7 @@ func (s *service) stopOne(id string) {
 	if !active {
 		return
 	}
-	err := s.launcher.Stop(context.Background(), id)
+	err := s.agentsState().launcher.Stop(context.Background(), id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, w = s.worker(id)
