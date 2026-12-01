@@ -321,3 +321,110 @@ test('large files and oversized text travel as assembled attachments', { timeout
   assert.equal(JSON.parse(escaped.content[0].text).largeText, true);
   assert.deepEqual(inlineSends, ['x'.repeat(4094)]);
 });
+
+test('grant failures are explained and text falls back to files only when chat.file is granted', { timeout: 10000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ac-chat-grant-'));
+  const socket = join(dir, 'mcp.sock');
+  const unrouted = 'peer has not bound AC Chat and granted this handle access';
+  const fileParts = [];
+  const sendBodies = [];
+  const refusals = {
+    exhausted: { code: 'grant-exhausted', action: 'chat.message', peer: 'ryan', maxUses: 10, used: 10, available: ['chat.file'] },
+    old: { code: 'peer-not-offering', action: 'chat.message', peer: 'ryan', available: ['chat.file'] },
+    future: { code: 'grant-paused', action: 'chat.message', peer: 'ryan', available: ['chat.file'] },
+    expired: { code: 'grant-expired', action: 'chat.message', peer: 'ryan', expiresAt: '2026-12-02T03:51:51Z', available: [] },
+    legacy: {},
+  };
+  const server = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    const input = JSON.parse(Buffer.concat(buffers));
+    const answer = body => res.end(JSON.stringify(body));
+    if (req.url === '/chat/bind') return answer({ ok: true, data: { token: 'private-nicc', handle: 'nicc', peer: 'ryan' } });
+    if (req.url === '/chat/send') {
+      sendBodies.push(input);
+      return answer({ ok: false, error: unrouted, ...refusals[input.text] });
+    }
+    if (req.url === '/chat/reply') {
+      return answer({ ok: false, error: unrouted, code: 'action-not-granted', action: 'chat.message', peer: 'ryan', available: ['chat.file'] });
+    }
+    if (req.url === '/chat/file-part') {
+      if (input.file.name === 'blocked.txt') {
+        return answer({ ok: false, error: unrouted, code: 'grant-expired', action: 'chat.file', peer: 'ryan', expiresAt: '2026-12-02T00:00:00Z', available: [] });
+      }
+      fileParts.push(input);
+      return answer({ ok: true, data: { messageId: 'file-' + fileParts.length, submission: {} } });
+    }
+    answer({ ok: false, error: 'unexpected ' + req.url });
+  });
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const nicc = client(t, socket, false);
+  await nicc.call('tools/call', { name: 'ac_chat_setup', arguments: { as: 'nicc', allowFrom: 'ryan' } });
+  const tool = (name, args) => nicc.call('tools/call', { name, arguments: args });
+
+  // A used-up text grant is the grantor's limit: explained, never routed around through files.
+  const exhausted = await tool('ac_chat_send', { to: 'ryan', text: 'exhausted', id: 'note-0', deliveryOnly: true });
+  assert.equal(exhausted.isError, true);
+  assert.match(exhausted.content[0].text, /^ryan's chat\.message grant to you is used up \(10 of 10\)\. Still available: chat\.file\. The bridge did not resend it as a file/);
+  assert.equal(fileParts.length, 0);
+
+  // Without deliveryOnly the note may be a question for a managed receiver, so it is not turned into an attachment.
+  const question = await tool('ac_chat_send', { to: 'ryan', text: 'old', id: 'note-q' });
+  assert.equal(question.isError, true);
+  assert.match(question.content[0].text, /does not offer chat\.message.*Not resent as a file: without deliveryOnly/);
+  assert.equal(fileParts.length, 0);
+
+  // A deliveryOnly update to a peer whose build never offered chat.message goes as message.txt.
+  const sent = await tool('ac_chat_send', { to: 'ryan', text: 'old', id: 'note-1', deliveryOnly: true });
+  assert.equal(sent.isError, undefined);
+  const fallback = JSON.parse(sent.content[0].text);
+  assert.equal(fallback.fallback, 'chat.file');
+  assert.equal(fallback.reason, 'peer-not-offering');
+  assert.match(fallback.explanation, /ryan's AC Chat does not offer chat\.message; their build may be older\. Still available: chat\.file\./);
+  assert.equal(fileParts[0].to, 'ryan');
+  assert.equal(fileParts[0].id, 'text-note-1');
+  assert.equal(fileParts[0].replyTo, undefined);
+  assert.equal(Buffer.from(fileParts[0].file.data, 'base64').toString(), 'old');
+
+  assert.equal(sendBodies.find(body => body.id === 'note-1').deliveryOnly, true, 'deliveryOnly reaches the helper');
+  assert.equal(sendBodies.find(body => body.id === 'note-q').deliveryOnly, undefined);
+
+  // A code this bridge does not know behaves like a missing code: exact text plus the hint, no fallback.
+  const future = await tool('ac_chat_send', { to: 'ryan', text: 'future', deliveryOnly: true });
+  assert.equal(future.isError, true);
+  assert.match(future.content[0].text, /^peer has not bound AC Chat and granted this handle access\. If files still reach the peer/);
+  assert.equal(fileParts.length, 1);
+
+  // A reply keeps its correlation through the fallback.
+  const replied = JSON.parse((await tool('ac_chat_reply', { messageId: 'inbox-7', text: 'pong' })).content[0].text);
+  assert.equal(replied.reason, 'action-not-granted');
+  assert.match(replied.explanation, /offers chat\.message but has not granted it to you/);
+  assert.equal(fileParts[1].replyTo, 'inbox-7');
+  assert.equal(fileParts[1].to, 'ryan');
+
+  // Nothing left to fall back to: a clear error and no file traffic.
+  const expired = await tool('ac_chat_send', { to: 'ryan', text: 'expired' });
+  assert.equal(expired.isError, true);
+  assert.equal(expired.content[0].text,
+    "ryan's chat.message grant to you expired at 2026-12-02T03:51:51Z. No AC Chat action is available to you.");
+  assert.equal(fileParts.length, 2);
+
+  // An older helper sends no code: keep its text, add a hint, and do not guess a fallback.
+  const legacy = await tool('ac_chat_send', { to: 'ryan', text: 'legacy' });
+  assert.equal(legacy.isError, true);
+  assert.match(legacy.content[0].text, /^peer has not bound AC Chat and granted this handle access\. If files still reach the peer/);
+  assert.equal(fileParts.length, 2);
+
+  // A refused file is explained and not retried another way.
+  const blockedPath = join(dir, 'blocked.txt');
+  await (await import('node:fs/promises')).writeFile(blockedPath, 'x');
+  const blocked = await tool('ac_chat_send_file', { to: 'ryan', path: blockedPath });
+  assert.equal(blocked.isError, true);
+  assert.match(blocked.content[0].text, /ryan's chat\.file grant to you expired at 2026-12-02T00:00:00Z/);
+});
