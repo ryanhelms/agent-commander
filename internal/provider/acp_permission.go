@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"strings"
+	"unicode"
 
 	model "agent-acp.local/sdks/go/model"
 	"agentcommander/internal/acpprocessor"
@@ -86,7 +87,8 @@ func recordACPApprovalTool(screen *screen, event *model.Observation, v2 bool, qu
 		ToolCallID, Name, Kind string
 		RawInput               json.RawMessage
 	}
-	if json.Unmarshal(raw, &tool) != nil || !validPlanKey(tool.ToolCallID, 256) ||
+	if json.Unmarshal(raw, &tool) != nil || strings.TrimSpace(tool.ToolCallID) == "" ||
+		strings.ContainsFunc(tool.ToolCallID, unicode.IsControl) ||
 		consoleToolID(tool.ToolCallID) != question.ProviderToolCallID {
 		return
 	}

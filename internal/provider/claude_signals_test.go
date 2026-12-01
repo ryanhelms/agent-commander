@@ -81,6 +81,45 @@ func TestClaudeProviderSignalReplacesAlreadyPublishedPartial(t *testing.T) {
 	}
 }
 
+func TestClaudeEmptyProviderErrorReplacesOnlyMatchingPartial(t *testing.T) {
+	const partialText = "Unpublished diagnostic details"
+	for _, tc := range []struct {
+		name, envelope string
+		replaces       bool
+	}{
+		{"matching error", `{"type":"assistant","session_id":"s","isApiErrorMessage":true,"message":{"id":"failed","content":[]}}`, true},
+		{"unrelated error", `{"type":"assistant","session_id":"s","isApiErrorMessage":true,"message":{"id":"unrelated","content":[]}}`, false},
+		{"other scope", `{"type":"assistant","session_id":"s","parent_tool_use_id":"child","isApiErrorMessage":true,"message":{"id":"failed","content":[]}}`, false},
+		{"ordinary empty envelope", claudeEnvelope("failed", ""), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, batches, terminal := renderBatches(t,
+				claudeMessageStart("failed"), claudeDelta("", 0, partialText), tc.envelope,
+				`{"type":"result","subtype":"success"}`,
+			)
+			partial, final := batches[2], batches[3]
+			if len(partial) != 1 || partial[0].TextID == "" || partial[0].Text != partialText {
+				t.Fatalf("the partial was not published: %+v", partial)
+			}
+			if tc.replaces {
+				if len(final) != 1 || final[0].TextID != partial[0].TextID || final[0].TextOp != "replace" ||
+					final[0].ProviderSignal != service.ProviderModelAPIError || final[0].Text != "" {
+					t.Fatalf("the empty API error did not replace the same row: %+v", final)
+				}
+				if len(batches[4]) != 0 {
+					t.Fatalf("the result republished discarded text: %+v", batches[4])
+				}
+			} else if len(final) != 0 && final[0].TextID != "" {
+				t.Fatalf("an unrelated or ordinary envelope replaced a partial: %+v", final)
+			}
+			got := terminal[len(terminal)-1]
+			if tc.replaces && got != "" || !tc.replaces && got != partialText+"\n" {
+				t.Fatalf("unexpected terminal transcript: %q", got)
+			}
+		})
+	}
+}
+
 func TestClaudeProviderSignalPreviewsAreBoundedUTF8(t *testing.T) {
 	event, ok := claudeHookSignal([]byte(`{"type":"system","subtype":"hook_system_message","content":"\u001b` +
 		strings.Repeat("界", service.MaxProviderSignalBytes) + `"}`))

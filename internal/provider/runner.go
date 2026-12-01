@@ -707,7 +707,13 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 				}
 			}
 			if apiError && !failureShown {
-				showModelFailure(claudeText{})
+				addresses := partials.discardMessage(e)
+				if len(addresses) == 0 {
+					showModelFailure(claudeText{})
+				}
+				for _, address := range addresses {
+					showModelFailure(claudeText{key: address})
+				}
 			}
 			if e.Parent == "" {
 				modelFailure = nil

@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -110,12 +112,22 @@ func TestACPApprovalToolKeepsOnlyExactPendingPlanEvidence(t *testing.T) {
 	const tool = `{"toolCallId":"plan-call","name":"ExitPlanMode","kind":"switch_mode","rawInput":
 		{"plan":"# Test the change\nRun the focused suite.","planFilePath":"/private/owner-only.plan","secret":"private"}}`
 	const expected = `{"plan":"# Test the change\nRun the focused suite."}`
+	longID := strings.Repeat("provider-tool-id-", 512)
+	longTool := strings.Replace(tool, "plan-call", longID, 1)
+	normalizedLongID := fmt.Sprintf("commander-sha256:%x", sha256.Sum256([]byte(longID)))
+	wrongLongID := fmt.Sprintf("commander-sha256:%x", sha256.Sum256([]byte(longID+"other")))
 	cases := []struct {
-		name, session, sourceType, tool, questionTool, questionState, wantName, wantInput string
-		v2                                                                                bool
+		name, session, sourceType, tool, questionTool, questionState, wantName, wantInput, wantToolID string
+		v2                                                                                            bool
 	}{
 		{name: "v1 exact", tool: tool, wantName: "ExitPlanMode", wantInput: expected},
 		{name: "v2 exact subject ignores v1 payload", tool: tool, v2: true, wantName: "ExitPlanMode", wantInput: expected},
+		{name: "v1 exact long ID", tool: longTool, questionTool: normalizedLongID, wantName: "ExitPlanMode", wantInput: expected, wantToolID: normalizedLongID},
+		{name: "v2 exact long ID", tool: longTool, v2: true, questionTool: normalizedLongID, wantName: "ExitPlanMode", wantInput: expected, wantToolID: normalizedLongID},
+		{name: "v1 wrong long ID", tool: longTool, questionTool: wrongLongID},
+		{name: "v2 wrong long ID", tool: longTool, v2: true, questionTool: wrongLongID},
+		{name: "whitespace ID", tool: strings.Replace(tool, "plan-call", " ", 1), questionTool: " "},
+		{name: "control character in ID", tool: strings.Replace(tool, "plan-call", `plan\ncall`, 1), questionTool: "plan\ncall"},
 		{name: "foreign session", session: "other", tool: tool},
 		{name: "unrelated source", sourceType: "acp.update", tool: tool},
 		{name: "unrelated question", tool: tool, questionTool: "other-call"},
@@ -165,7 +177,14 @@ func TestACPApprovalToolKeepsOnlyExactPendingPlanEvidence(t *testing.T) {
 					t.Fatalf("missing approval evidence: %+v %+v", screen.events, screen.details)
 				}
 				event, detail := screen.events[0], screen.details[0]
-				if event.Kind != "tool_update" || event.ToolID != "plan-call" || event.Name != tc.wantName ||
+				wantToolID := tc.wantToolID
+				if wantToolID == "" {
+					wantToolID = "plan-call"
+				}
+				if got := acpPermissionToolCallID(observation, tc.v2); got != wantToolID {
+					t.Fatalf("permission tool ID = %q, want %q", got, wantToolID)
+				}
+				if event.Kind != "tool_update" || event.ToolID != wantToolID || event.Name != tc.wantName ||
 					event.Text != "" || event.CommanderInput != "" ||
 					detail.Key != event.ToolID || detail.Name != tc.wantName || detail.Input != tc.wantInput {
 					t.Fatalf("wrong approval evidence: %+v %+v", event, detail)

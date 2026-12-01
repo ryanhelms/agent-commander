@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentcommander/internal/acpprocessor"
 	"agentcommander/internal/service"
 )
 
@@ -141,5 +142,43 @@ func TestACPToolNameProjectionRequiresTheSameCall(t *testing.T) {
 		if event.Name != tc.want || event.Kind != "tool_update" || event.Text != "Progress" {
 			t.Fatalf("unexpected tool event projection: %+v", event)
 		}
+	}
+}
+
+func TestACPToolNameProjectionKeepsRawAndReplayIdentitiesSeparate(t *testing.T) {
+	long := strings.Repeat("provider-tool-id-", 32)
+	reserved := consoleToolID(long) // A provider can send these same bytes as its raw ID.
+	for _, tc := range []struct{ name, raw, other string }{
+		{"long", long, reserved},
+		{"reserved prefix", reserved, long},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"sessionUpdate":"tool_call","toolCallId":"` + tc.raw + `","name":"ExitPlanMode","kind":"switch_mode","title":"Review"}`)
+			detail := wireToolDetail(raw)
+			update := acpprocessor.Decode(raw)
+			for _, scenario := range []struct {
+				name, id, want string
+				replay, linked bool
+			}{
+				{"live same", tc.raw, "ExitPlanMode", false, false},
+				{"live other", tc.other, "Review", false, false},
+				{"replay same", consoleToolID(tc.raw), "ExitPlanMode", true, true},
+				{"replay other", consoleToolID(tc.other), "Review", true, false},
+			} {
+				t.Run(scenario.name, func(t *testing.T) {
+					event := service.ConsoleEvent{Kind: "tool_call", ToolID: scenario.id, Name: "Review"}
+					if scenario.replay {
+						if linked := linkReplaySource(&event, &update, "exact-source"); linked != scenario.linked {
+							t.Fatalf("replay linked = %t, want %t", linked, scenario.linked)
+						}
+					} else {
+						projectACPToolName(&event, detail)
+					}
+					if event.Name != scenario.want || event.ToolID != scenario.id {
+						t.Fatalf("projection name = %q and key = %q, want %q and %q", event.Name, event.ToolID, scenario.want, scenario.id)
+					}
+				})
+			}
+		})
 	}
 }

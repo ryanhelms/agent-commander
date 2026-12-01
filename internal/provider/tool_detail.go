@@ -150,6 +150,17 @@ func projectACPToolName(event *service.ConsoleEvent, detail *service.ToolDetail)
 	}
 }
 
+// Replay has already normalized the event key. Normalize only the source key,
+// which is still the provider's raw tool ID.
+func projectReplayACPToolName(event *service.ConsoleEvent, detail *service.ToolDetail) {
+	if detail == nil {
+		return
+	}
+	normalized := *detail
+	normalized.Key = consoleToolID(detail.Key)
+	projectACPToolName(event, &normalized)
+}
+
 // merge adds the provider's values to the timing started for the same event.
 func mergeDetail(timing, values *service.ToolDetail) *service.ToolDetail {
 	if values == nil {

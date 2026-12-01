@@ -420,7 +420,7 @@ func linkReplaySource(event *service.ConsoleEvent, update *acpprocessor.Update, 
 	if matches {
 		event.ACP = update.Activity("provider", cursor)
 		if event.ToolID != "" {
-			projectACPToolName(event, wireToolDetail(update.Raw))
+			projectReplayACPToolName(event, wireToolDetail(update.Raw))
 		}
 	}
 	return matches
