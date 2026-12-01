@@ -709,6 +709,7 @@ var readOnlyVerbs = map[string]bool{"workspace-prs": true,
 	"groups": true, "workspaces": true, "knowledge": true, "queue": true, "threads": true,
 	"admin-members": true, "workspace-combined": true, "admin-requests": true,
 	"sent": true, "handoffs": true, "workspace-plugins": true,
+	"chat-mailboxes": true, "chat-mailbox-page": true,
 }
 
 // Handler serves the tray and coordinator APIs for every server.
