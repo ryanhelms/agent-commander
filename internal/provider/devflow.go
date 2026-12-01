@@ -10,6 +10,11 @@ import (
 
 const devflowTool = "devflow_ui_open"
 
+// RegisterCompanions contributes the provider's first-party attachment.
+func RegisterCompanions(registry *toolregistry.CompanionRegistry) error {
+	return registry.RegisterCompanion(DevflowCompanion())
+}
+
 func DevflowCompanion() toolregistry.Companion {
 	args := []string{"mcp", "--ui-only", "--client", "agent-commander"}
 	return toolregistry.Companion{

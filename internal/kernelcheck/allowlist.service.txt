@@ -42,9 +42,7 @@ internal/service/store.go
 
 [5.12] Hosts, service half: 0 entries in 0 files
 
-[5.14] Linear, companions and core tools as contributions: 1 entries in 1 files
-internal/toolregistry/registry.go
-    Companion
+[5.14] Linear, companions and core tools as contributions: 0 entries in 0 files
 
 [5.15] agentctl subcommands as contributions: 2 entries in 1 files
 cmd/agentctl/main.go

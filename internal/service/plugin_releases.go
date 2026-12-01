@@ -10,7 +10,7 @@ import (
 // releaseInstallOptions keeps a release from claiming a compiled tool's ID,
 // as agentctl plugin install does.
 func releaseInstallOptions() plugins.InstallOptions {
-	return plugins.InstallOptions{Reserved: compiledToolIDs()}
+	return plugins.InstallOptions{Reserved: CompiledToolIDs()}
 }
 
 // registerReleases adds the owner routes the install consent sheet uses:

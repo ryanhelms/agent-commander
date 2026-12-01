@@ -15,10 +15,8 @@ import (
 
 // The service's composition root: the one place that names the Go halves of
 // the compiled-in system plugins, as SystemPlugins.all does for the app.
-// owners.txt marks this file root. It holds direct calls and the compiled-in
-// tool IDs only; each plugin's code lives in that plugin's own files. A
-// system plugin whose routes or recovery still sit in the service API core
-// (api.go) moves here when its plan item moves it.
+// owners.service.txt marks this file root. Each plan item brings its system
+// plugin's routes and recovery here as they move out of the service API core.
 
 // New binds the given tools for the life of the service. Grants bind live.
 func New(stateDir string, launcher Launcher, tools ...toolregistry.Tool) (http.Handler, error) {
@@ -129,7 +127,17 @@ func registerSystemPluginPoints(registry *contributions.Registry) error {
 	return errors.Join(failed...)
 }
 
-// compiledToolIDs are the IDs of the tools agentctl compiles in, which a
-// plugin release may not claim. agentctl's composition root
-// (cmd/agentctl/system_plugins.go) lists the same IDs.
-func compiledToolIDs() []string { return []string{linear.IssueReadID} }
+// CompiledTools collects the system plugins' scoped tool registrations.
+func CompiledTools(stateDir string) []toolregistry.Tool {
+	return linear.Tools(stateDir)
+}
+
+// CompiledToolIDs reserves IDs from the same registrations used at startup.
+func CompiledToolIDs() []string {
+	tools := CompiledTools("")
+	ids := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		ids = append(ids, tool.Descriptor.ID)
+	}
+	return ids
+}
