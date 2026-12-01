@@ -30,37 +30,40 @@ type chatBinding struct {
 	pairingID                                                      string
 }
 
+const maxChatFileWindow = 4
+
 type chatInput struct {
 	managedFileReply      bool   // owner-local receiver only
 	managedFileReplyID    string // preserves the inline identity on file fallback
 	inheritedTopic        *actions.ChatTopic
-	As                    string                `json:"as,omitempty"`
-	Anchor                string                `json:"anchor,omitempty"`
-	File                  *actions.ChatFilePart `json:"file,omitempty"`
-	FromPart              int64                 `json:"fromPart,omitempty"`
-	Attempt               int                   `json:"attempt,omitempty"`
-	PartCount             int                   `json:"partCount,omitempty"`
-	Before                string                `json:"before,omitempty"`
-	Limit                 int                   `json:"limit,omitempty"`
-	Offset                int64                 `json:"offset,omitempty"`
-	SavePath              string                `json:"savePath,omitempty"`
-	ExpectedSHA256        string                `json:"expectedSha256,omitempty"`
-	BatchBytes            int64                 `json:"batchBytes,omitempty"`
-	AnswerTextAttachments bool                  `json:"answerTextAttachments,omitempty"`
-	AnswerMessages        bool                  `json:"answerMessages,omitempty"`
-	KeepPaired            bool                  `json:"keepPaired,omitempty"`
-	DeliveryOnly          bool                  `json:"deliveryOnly,omitempty"`
-	ExpectReply           bool                  `json:"expectReply,omitempty"`
-	AllowFrom             string                `json:"allowFrom,omitempty"`
-	To                    string                `json:"to,omitempty"`
-	Text                  string                `json:"text,omitempty"`
-	ID                    string                `json:"id,omitempty"`
-	After                 string                `json:"after,omitempty"`
-	WaitSeconds           int                   `json:"waitSeconds,omitempty"`
-	MessageID             string                `json:"messageId,omitempty"`
-	ReplyTo               string                `json:"replyTo,omitempty"`
-	ReplyID               string                `json:"replyId,omitempty"`
-	Topic                 string                `json:"topic,omitempty"`
+	As                    string                 `json:"as,omitempty"`
+	Anchor                string                 `json:"anchor,omitempty"`
+	File                  *actions.ChatFilePart  `json:"file,omitempty"`
+	Files                 []actions.ChatFilePart `json:"files,omitempty"`
+	FromPart              int64                  `json:"fromPart,omitempty"`
+	Attempt               int                    `json:"attempt,omitempty"`
+	PartCount             int                    `json:"partCount,omitempty"`
+	Before                string                 `json:"before,omitempty"`
+	Limit                 int                    `json:"limit,omitempty"`
+	Offset                int64                  `json:"offset,omitempty"`
+	SavePath              string                 `json:"savePath,omitempty"`
+	ExpectedSHA256        string                 `json:"expectedSha256,omitempty"`
+	BatchBytes            int64                  `json:"batchBytes,omitempty"`
+	AnswerTextAttachments bool                   `json:"answerTextAttachments,omitempty"`
+	AnswerMessages        bool                   `json:"answerMessages,omitempty"`
+	KeepPaired            bool                   `json:"keepPaired,omitempty"`
+	DeliveryOnly          bool                   `json:"deliveryOnly,omitempty"`
+	ExpectReply           bool                   `json:"expectReply,omitempty"`
+	AllowFrom             string                 `json:"allowFrom,omitempty"`
+	To                    string                 `json:"to,omitempty"`
+	Text                  string                 `json:"text,omitempty"`
+	ID                    string                 `json:"id,omitempty"`
+	After                 string                 `json:"after,omitempty"`
+	WaitSeconds           int                    `json:"waitSeconds,omitempty"`
+	MessageID             string                 `json:"messageId,omitempty"`
+	ReplyTo               string                 `json:"replyTo,omitempty"`
+	ReplyID               string                 `json:"replyId,omitempty"`
+	Topic                 string                 `json:"topic,omitempty"`
 }
 
 var errChatBinding = errors.New("bind this AC Chat session first")
@@ -167,7 +170,7 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true, "questionFileFallback": true}, nil
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true, "questionFileFallback": true, "filePartBatches": true}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
@@ -269,21 +272,16 @@ func (a *Agent) sendChatQuestion(ctx context.Context, s identity.Session, bindin
 	return out, nil
 }
 
-func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage, local chatSentLocal) (map[string]any, error) {
-	sent, err := sentChatIntent(binding.peer, action, raw)
-	if err != nil {
-		return nil, err
-	}
-	sent.chatSentLocal = local
+func (a *Agent) resolveChatRecipient(ctx context.Context, s identity.Session, binding chatBinding, action string) (identity.Session, *control.Resource, error) {
 	var catalog struct {
 		Resources []control.Resource
 		Directory []control.DirectoryResource
 	}
-	s, err = a.readWithRenewal(ctx, s, func(current identity.Session) error {
+	s, err := a.readWithRenewal(ctx, s, func(current identity.Session) error {
 		return a.remote(ctx, current, http.MethodGet, "/v1/resources", nil, &catalog)
 	})
 	if err != nil {
-		return nil, err
+		return s, nil, err
 	}
 	var destination *control.Resource
 	for _, r := range catalog.Resources {
@@ -291,13 +289,30 @@ func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, bindi
 			continue
 		}
 		if destination != nil {
-			return nil, errors.New("peer has more than one AC Chat device inbox")
+			return s, nil, errors.New("peer has more than one AC Chat device inbox")
 		}
 		destination = &r
 	}
 	if destination == nil {
-		return nil, a.chatGrantError(ctx, s, binding, action, catalog.Directory)
+		return s, nil, a.chatGrantError(ctx, s, binding, action, catalog.Directory)
 	}
+	return s, destination, nil
+}
+
+func (a *Agent) submitChatPayload(ctx context.Context, s identity.Session, binding chatBinding, action, operation, messageID, previousOperation string, raw json.RawMessage, local chatSentLocal) (map[string]any, error) {
+	s, destination, err := a.resolveChatRecipient(ctx, s, binding, action)
+	if err != nil {
+		return nil, err
+	}
+	return a.submitResolvedChat(ctx, s, binding, destination, action, operation, messageID, previousOperation, raw, local)
+}
+
+func (a *Agent) submitResolvedChat(ctx context.Context, s identity.Session, binding chatBinding, destination *control.Resource, action, operation, messageID, previousOperation string, raw json.RawMessage, local chatSentLocal) (map[string]any, error) {
+	sent, err := sentChatIntent(binding.peer, action, raw)
+	if err != nil {
+		return nil, err
+	}
+	sent.chatSentLocal = local
 	if sent.content.Topic != nil && !offersNamedChatTopics(destination.Capabilities) {
 		return nil, errors.New("the paired peer needs a network helper that supports named AC Chat topics")
 	}
@@ -437,6 +452,102 @@ func explicitChatReplyID(binding chatBinding, parent, replyID string) string {
 	return key(binding.resource + "\x00" + binding.peer + "\x00manual-reply\x00" + parent + "\x00" + replyID)
 }
 
+func (a *Agent) sendChatFilePart(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, destination *control.Resource) (map[string]any, error) {
+	if in.ReplyID != "" && (!idPattern.MatchString(in.ReplyID) || in.ReplyTo == "") {
+		return nil, actions.ErrInvalid
+	}
+	if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) || in.File == nil || in.Attempt < 0 {
+		return nil, actions.ErrInvalid
+	}
+	part := *in.File
+	part.ReplyTo = ""
+	part.MessageID = key(binding.resource + "\x00" + binding.peer + "\x00file\x00" + in.ID)
+	if in.ReplyTo != "" {
+		if in.Topic != "" {
+			return nil, errors.New("an attachment reply inherits its parent topic")
+		}
+		parent, err := actions.FindChatNote(ctx, a.localConfig(s), binding.resource, binding.peer, in.ReplyTo)
+		if err != nil {
+			return nil, err
+		}
+		part.ReplyTo = parent.MessageID
+		in.inheritedTopic = parent.Topic
+		part.MessageID = key(binding.resource + "\x00reply-file\x00" + in.ReplyTo)
+		if in.ReplyID != "" {
+			part.MessageID = explicitChatReplyID(binding, in.ReplyTo, in.ReplyID)
+		}
+		if in.managedFileReplyID != "" {
+			part.MessageID = in.managedFileReplyID
+		}
+	}
+	topic, err := chatSendTopic(s.User, binding.peer, in.Topic, in.inheritedTopic)
+	if err != nil {
+		return nil, err
+	}
+	part.Topic = topic
+	if !part.Valid() {
+		return nil, actions.ErrInvalid
+	}
+	raw, err := json.Marshal(part)
+	if err != nil {
+		return nil, err
+	}
+	operation := chatFileOperation(part.MessageID, part.Index, in.Attempt)
+	var previous string
+	if in.Attempt > 0 {
+		previous = chatFileOperation(part.MessageID, part.Index, in.Attempt-1)
+	}
+	var local chatSentLocal
+	if in.managedFileReply {
+		local.managedReply = part.Data
+	} else {
+		local.upload = &chatUpload{ID: in.ID, ReplyTo: in.ReplyTo, ReplyID: in.ReplyID, Topic: in.Topic}
+	}
+	if destination == nil {
+		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw, local)
+	}
+	return a.submitResolvedChat(ctx, s, binding, destination, actions.ChatFileAction, operation, part.MessageID, previous, raw, local)
+}
+
+type chatPartOutcome struct {
+	Data  map[string]any `json:"data,omitempty"`
+	Error string         `json:"error,omitempty"`
+}
+
+func (a *Agent) sendChatFileWindow(ctx context.Context, s identity.Session, binding chatBinding, in chatInput) ([]chatPartOutcome, error) {
+	if in.To != binding.peerHandle || in.Attempt != 0 || in.File != nil ||
+		len(in.Files) < 2 || len(in.Files) > maxChatFileWindow {
+		return nil, actions.ErrInvalid
+	}
+	first := in.Files[0]
+	for i, part := range in.Files {
+		if part.Index < 0 || part.ChatAttachment != first.ChatAttachment || part.ExpectReply != first.ExpectReply ||
+			(i > 0 && (part.Index == 0 || part.Index-1 != in.Files[i-1].Index)) {
+			return nil, actions.ErrInvalid
+		}
+	}
+	s, destination, err := a.resolveChatRecipient(ctx, s, binding, actions.ChatFileAction)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]chatPartOutcome, len(in.Files))
+	var uploads sync.WaitGroup
+	for i := range in.Files {
+		uploads.Go(func() {
+			item := in
+			item.File = &in.Files[i]
+			out, err := a.sendChatFilePart(ctx, s, binding, item, destination)
+			if err != nil {
+				results[i].Error = err.Error()
+			} else {
+				results[i].Data = out
+			}
+		})
+	}
+	uploads.Wait()
+	return results, nil
+}
+
 func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding chatBinding, operation string, in chatInput) (any, error) {
 	switch operation {
 	case "send":
@@ -448,57 +559,9 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 		}
 		return a.sendChat(ctx, s, binding, in, "")
 	case "file-part":
-		if in.ReplyID != "" && (!idPattern.MatchString(in.ReplyID) || in.ReplyTo == "") {
-			return nil, actions.ErrInvalid
-		}
-		if in.To != binding.peerHandle || !idPattern.MatchString(in.ID) || in.File == nil || in.Attempt < 0 {
-			return nil, actions.ErrInvalid
-		}
-		part := *in.File
-		part.ReplyTo = ""
-		part.MessageID = key(binding.resource + "\x00" + binding.peer + "\x00file\x00" + in.ID)
-		if in.ReplyTo != "" {
-			if in.Topic != "" {
-				return nil, errors.New("an attachment reply inherits its parent topic")
-			}
-			parent, err := actions.FindChatNote(ctx, a.localConfig(s), binding.resource, binding.peer, in.ReplyTo)
-			if err != nil {
-				return nil, err
-			}
-			part.ReplyTo = parent.MessageID
-			in.inheritedTopic = parent.Topic
-			part.MessageID = key(binding.resource + "\x00reply-file\x00" + in.ReplyTo)
-			if in.ReplyID != "" {
-				part.MessageID = explicitChatReplyID(binding, in.ReplyTo, in.ReplyID)
-			}
-			if in.managedFileReplyID != "" {
-				part.MessageID = in.managedFileReplyID
-			}
-		}
-		topic, err := chatSendTopic(s.User, binding.peer, in.Topic, in.inheritedTopic)
-		if err != nil {
-			return nil, err
-		}
-		part.Topic = topic
-		if !part.Valid() {
-			return nil, actions.ErrInvalid
-		}
-		raw, err := json.Marshal(part)
-		if err != nil {
-			return nil, err
-		}
-		operation := chatFileOperation(part.MessageID, part.Index, in.Attempt)
-		var previous string
-		if in.Attempt > 0 {
-			previous = chatFileOperation(part.MessageID, part.Index, in.Attempt-1)
-		}
-		var local chatSentLocal
-		if in.managedFileReply {
-			local.managedReply = part.Data
-		} else {
-			local.upload = &chatUpload{ID: in.ID, ReplyTo: in.ReplyTo, ReplyID: in.ReplyID, Topic: in.Topic}
-		}
-		return a.submitChatPayload(ctx, s, binding, actions.ChatFileAction, operation, part.MessageID, previous, raw, local)
+		return a.sendChatFilePart(ctx, s, binding, in, nil)
+	case "file-parts":
+		return a.sendChatFileWindow(ctx, s, binding, in)
 	case "message-status":
 		return a.chatMessageStatus(ctx, s, binding, in.MessageID)
 	case "file-status":
@@ -761,7 +824,12 @@ func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding 
 }
 
 func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	operation := r.PathValue("verb")
+	limit := int64(64 << 10)
+	if operation == "file-parts" {
+		limit *= maxChatFileWindow
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	var in chatInput
 	if err := body(r, &in); err != nil {
 		reply(w, nil, err)
@@ -772,7 +840,6 @@ func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, err)
 		return
 	}
-	operation := r.PathValue("verb")
 	switch operation {
 	case "bind":
 		out, err := a.bindChat(r.Context(), s, in)

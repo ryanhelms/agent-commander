@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,5 +165,82 @@ func TestChatFileContinuesAfterReadAuthorizationRefresh(t *testing.T) {
 				t.Fatalf("transfer did not continue in place: ID %q, error %q, parts %v", secondID, problem, accepted)
 			}
 		})
+	}
+}
+
+func TestChatFileWindowUsesOneLookupAndKeepsPartResults(t *testing.T) {
+	resources := []control.Resource{{
+		ID: "chat-recipient", Handle: "sam", Kind: "agent", Actions: []string{actions.ChatFileAction},
+	}}
+	a := newRequester(t, resources, false, func(_ control.Child, raw json.RawMessage) any {
+		var part actions.ChatFilePart
+		if err := json.Unmarshal(raw, &part); err != nil || !part.Valid() {
+			t.Errorf("invalid file part accepted by relay: %v", err)
+		}
+		return map[string]any{"messageId": part.MessageID, "status": "completed"}
+	})
+	s := a.creds.Session
+	binding := chatBinding{user: s.User, device: s.Device, resource: "chat-sender", peer: resources[0].Owner,
+		peerHandle: "sam", token: newID(), expires: time.Now().Add(time.Hour)}
+	a.chat = binding
+	const partBytes = 32 << 10
+	contents := bytes.Repeat([]byte{0x61}, 2*partBytes+7)
+	digest := sha256.Sum256(contents)
+	attachment := actions.ChatAttachment{Name: "window.txt", Size: int64(len(contents)), SHA256: hex.EncodeToString(digest[:])}
+	parts := []actions.ChatFilePart{
+		{ChatAttachment: attachment, Index: 0, Data: contents[:partBytes]},
+		{ChatAttachment: attachment, Index: 1, Data: contents[partBytes : 2*partBytes]},
+	}
+	logical := key(binding.resource + "\x00" + binding.peer + "\x00file\x00batch")
+	refuse := chatFileOperation(logical, 0, 0)
+	catalogReads := 0
+	var mu sync.Mutex
+	relay := a.http.Transport.(relayTransport)
+	a.http.Transport = relayTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/v1/resources" {
+			catalogReads++
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/submissions" {
+			var envelope outbound
+			if err := json.NewDecoder(r.Body).Decode(&envelope); err != nil {
+				t.Errorf("invalid submission: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if envelope.ID == refuse {
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "access denied"})
+				return
+			}
+			raw, _ := json.Marshal(envelope)
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+		relay.ServeHTTP(w, r)
+	})}
+	window := chatInput{To: "sam", ID: "batch", Files: parts}
+	raw, err := json.Marshal(window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/chat/file-parts", bytes.NewReader(raw)).WithContext(t.Context())
+	req.Header.Set("Authorization", "Bearer "+binding.token)
+	res := httptest.NewRecorder()
+	a.Handler().ServeHTTP(res, req)
+	var response struct {
+		OK   bool
+		Data []chatPartOutcome
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &response); err != nil || !response.OK || len(response.Data) != 2 {
+		t.Fatalf("invalid window response: %s, %v", res.Body.String(), err)
+	}
+	if catalogReads != 1 || !strings.Contains(response.Data[0].Error, "403: access denied") ||
+		response.Data[1].Data["messageId"] != logical {
+		t.Fatalf("lookup count %d and ordered window outcomes %+v", catalogReads, response.Data)
+	}
+	window.Files[1].Index = 2
+	if _, err := a.sendChatFileWindow(t.Context(), s, binding, window); err == nil || catalogReads != 1 {
+		t.Fatal("a window with a gap performed relay work")
 	}
 }

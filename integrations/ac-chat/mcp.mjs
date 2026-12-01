@@ -379,11 +379,11 @@ function canRetryFilePart(error) {
     /relay HTTP (429|502|503|504):|AC Chat timed out/.test(error.message);
 }
 
-async function submitFilePart(body, current, signal) {
+async function submitFileRequest(verb, body, current, signal) {
   for (let attempt = 0; ; attempt++) {
     if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
     try {
-      return await daemon('file-part', body, current.token, signal);
+      return await daemon(verb, body, current.token, signal);
     } catch (error) {
       if (!canRetryFilePart(error) || attempt >= 4) throw error;
       await delay(150 * 2 ** attempt + Math.random() * 75, undefined, { signal });
@@ -405,18 +405,42 @@ async function sendParts(to, id, file, readPart, {
   let nextPart = fromPart;
   let result;
   let interruption;
-  const submit = async index => {
+  const prepare = async index => {
     signal.throwIfAborted();
     const data = (await readPart(index)).toString('base64');
-    return submitFilePart({ to, id, ...(topic && { topic }), ...(replyTo && { replyTo }), ...(replyId && { replyId }), ...(attempt && { attempt }),
-      file: { ...file, index, data, ...(expectReply && { expectReply }) } }, current, signal);
+    return { to, id, ...(topic && { topic }), ...(replyTo && { replyTo }), ...(replyId && { replyId }), ...(attempt && { attempt }),
+      file: { ...file, index, data, ...(expectReply && { expectReply }) } };
+  };
+  const sendOne = body => submitFileRequest('file-part', body, current, signal);
+  const sendWindow = async indices => {
+    try {
+      const bodies = await Promise.all(indices.map(prepare));
+      const { file: _, ...common } = bodies[0];
+      const outcomes = await submitFileRequest('file-parts', { ...common, files: bodies.map(body => body.file) }, current, signal);
+      if (!Array.isArray(outcomes) || outcomes.length !== bodies.length) throw new Error('The AC Chat helper returned an invalid attachment window.');
+      return Promise.allSettled(outcomes.map(async (outcome, index) => {
+        if (typeof outcome?.error === 'string' && outcome.error) {
+          const error = chatError(outcome);
+          if (canRetryFilePart(error)) return sendOne(bodies[index]);
+          throw error;
+        }
+        if (typeof outcome?.data?.messageId !== 'string') throw new Error('The AC Chat helper returned an invalid attachment part result.');
+        return outcome.data;
+      }));
+    } catch (reason) {
+      // The whole window is uncertain. The original per-part IDs allow
+      // replay from its start without publishing another attachment.
+      return indices.map(() => ({ status: 'rejected', reason }));
+    }
   };
   while (nextPart < end) {
     // Submit the final part after all earlier submissions have succeeded.
     // The receiver can still claim those submissions in a different order.
     const remaining = nextPart === count - 1 ? 1 : Math.min(end, count - 1) - nextPart;
     const width = attempt > 0 ? 1 : Math.min(parallelParts, remaining);
-    const outcomes = await Promise.allSettled(Array.from({ length: width }, (_, i) => submit(nextPart + i)));
+    const indices = Array.from({ length: width }, (_, i) => nextPart + i);
+    const outcomes = current.filePartBatches && width > 1 ?
+      await sendWindow(indices) : await Promise.allSettled(indices.map(async index => sendOne(await prepare(index))));
     if (binding !== current) throw new Error('The AC Chat binding changed during the upload.');
     controller.signal.throwIfAborted();
     const failed = outcomes.findIndex(outcome => outcome.status === 'rejected');
@@ -652,6 +676,7 @@ async function call(name, input) {
       ...(next.distinctReplies && { distinctReplies: true }),
       ...(next.namedTopics && { namedTopics: true }),
       ...(next.questionFileFallback && { questionFileFallback: true }),
+      ...(next.filePartBatches && { filePartBatches: true }),
       receiveMode: channel ? 'claude-code-channel' : 'tool-wait',
       ...(channel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
@@ -672,6 +697,7 @@ async function call(name, input) {
       ...(next.distinctReplies && { distinctReplies: true }),
       ...(next.namedTopics && { namedTopics: true }),
       ...(next.questionFileFallback && { questionFileFallback: true }),
+      ...(next.filePartBatches && { filePartBatches: true }),
       receiveMode: useChannel ? 'claude-code-channel' : next.receiveMode,
       ...(useChannel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };

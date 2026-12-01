@@ -1045,3 +1045,60 @@ test('grant failures are explained and text falls back to files only when chat.f
   assert.equal(blocked.isError, true);
   assert.match(blocked.content[0].text, /ryan's chat\.file grant to you expired at 2026-12-02T00:00:00Z/);
 });
+
+
+test('a helper window preserves the first gap and retries only a transient part', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ac-chat-window-'));
+  const socket = join(dir, 'mcp.sock');
+  const path = join(dir, 'question.txt');
+  const contents = Buffer.alloc(2 * 32768 + 1, 'a');
+  await (await import('node:fs/promises')).writeFile(path, contents);
+  const windows = [];
+  const single = [];
+  const server = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    const input = JSON.parse(Buffer.concat(buffers));
+    const answer = data => res.end(JSON.stringify({ ok: true, data }));
+    const accepted = { messageId: 'one-file' };
+    if (req.url === '/chat/bind') return answer({ token: 'bound', handle: 'ryan', peer: 'nicc', filePartBatches: true });
+    assert.equal(req.headers.authorization, 'Bearer bound');
+    assert.equal(input.to, 'nicc');
+    assert.equal(input.id, 'large-question');
+    if (req.url === '/chat/file-parts') {
+      windows.push(input.files);
+      assert.deepEqual(input.files.map(file => file.index), [0, 1]);
+      assert.ok(input.files.every(file => file.expectReply));
+      const error = windows.length === 1 ? 'relay HTTP 403: paused' : 'relay HTTP 503: retry';
+      return answer([{ error }, { data: accepted }]);
+    }
+    assert.equal(req.url, '/chat/file-part');
+    single.push(input.file.index);
+    return answer(accepted);
+  });
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const sender = client(t, socket, false);
+  const bound = await sender.call('tools/call', { name: 'ac_chat_setup', arguments: { as: 'ryan', allowFrom: 'nicc' } });
+  assert.equal(JSON.parse(bound.content[0].text).filePartBatches, true);
+  const route = { to: 'nicc', path, id: 'large-question', expectReply: true };
+  const send = async args => JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: args,
+  })).content[0].text);
+  const pending = await send(route);
+  assert.equal(pending.nextPart, 0);
+  assert.equal(pending.complete, false);
+  assert.match(pending.interruption, /403: paused/);
+  assert.equal(pending.messageId, 'one-file', 'a later accepted chunk preserves the transfer identity');
+  assert.deepEqual(single, []);
+  const resumed = await send({ ...route, fromPart: 0, sha256: pending.attachment.sha256 });
+  assert.equal(resumed.complete, true);
+  assert.equal(resumed.messageId, pending.messageId);
+  assert.deepEqual(windows[1], windows[0], 'window replay uses identical chunk identities and bytes');
+  assert.deepEqual(single, [0, 2], 'only the transient failure and the final chunk use the single-part route');
+});
