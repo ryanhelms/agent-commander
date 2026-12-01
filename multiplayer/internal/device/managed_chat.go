@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -255,26 +257,13 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 		}
 		input.DeliveryOnly = true
 		input.Text = "The managed reply could not complete. Your message is available in the AC Inbox for a manual reply."
-		_, err = a.sendChat(probe, s, binding, input, note.MessageID)
-		// A definitive denial of the return route cannot block the next
-		// question. Ambiguous delivery still retries with the same identity.
-		var refusal *chatGrantRefusal
-		return err == nil || errors.As(err, &refusal)
+		return a.sendManagedChatText(probe, s, binding, note, input)
 	}
+	input.Text = answer
 	if actions.ChatInlineTextFits(answer) {
-		input.Text = answer
-		_, err = a.sendChat(probe, s, binding, input, note.MessageID)
-		return err == nil
+		return a.sendManagedChatText(probe, s, binding, note, input)
 	}
-	data := []byte(answer)
-	digest := sha256.Sum256(data)
-	input.ReplyTo = note.ID
-	input.managedFileReply = true
-	input.File = &actions.ChatFilePart{
-		ChatAttachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
-		Data:           data,
-	}
-	_, err = a.chatOperation(probe, s, binding, "file-part", input)
+	err = a.sendManagedChatFile(probe, s, binding, note, input, "")
 	var refusal *chatGrantRefusal
 	if errors.As(err, &refusal) && refusal.action == actions.ChatFileAction && slices.Contains(refusal.available, actions.ChatAction) {
 		// The relay did not admit the attachment. Only the separately granted
@@ -285,4 +274,44 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 		}, note.MessageID)
 	}
 	return err == nil
+}
+
+func (a *Agent) sendManagedChatText(ctx context.Context, s identity.Session, binding chatBinding, note actions.ChatNote, input chatInput) bool {
+	messageID := inlineChatReplyID(binding.resource, input.ID)
+	record, err := readChatSent(filepath.Join(a.chatSentDir(s, binding.peer), "items", messageID+".json"))
+	if err == nil && record.MessageID != messageID {
+		return false
+	}
+	if err == nil && record.Attachment != nil {
+		// A previous attempt selected the attachment route. Keep it even
+		// after inline delivery becomes available again.
+		err = a.sendManagedChatFile(ctx, s, binding, note, input, messageID)
+	} else {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		_, err = a.sendChat(ctx, s, binding, input, note.MessageID)
+		var refusal *chatGrantRefusal
+		if record.MessageID == "" && errors.As(err, &refusal) && slices.Contains(refusal.available, actions.ChatFileAction) {
+			// Only a definitive refusal before an inline submission was
+			// journaled can switch routes. Both routes share the logical ID.
+			err = a.sendManagedChatFile(ctx, s, binding, note, input, messageID)
+		}
+	}
+	var refusal *chatGrantRefusal
+	return err == nil || (input.DeliveryOnly && errors.As(err, &refusal))
+}
+
+func (a *Agent) sendManagedChatFile(ctx context.Context, s identity.Session, binding chatBinding, note actions.ChatNote, input chatInput, messageID string) error {
+	data := []byte(input.Text)
+	digest := sha256.Sum256(data)
+	input.ReplyTo = note.ID
+	input.managedFileReply = true
+	input.managedFileReplyID = messageID
+	input.File = &actions.ChatFilePart{
+		ChatAttachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
+		Data:           data,
+	}
+	_, err := a.chatOperation(ctx, s, binding, "file-part", input)
+	return err
 }

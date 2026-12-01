@@ -637,6 +637,68 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		!strings.Contains(notice.Messages[0].Text, "file delivery is unavailable") {
 		t.Fatalf("missing correlated file-grant notice: %+v", notice)
 	}
+	// Short responses can use the independently granted file path when
+	// the requester's inline return grant is revoked.
+	ryan.must(t, ctx, "/tray/grant", input{Resource: ownerChatResource(ryanSession), Handle: nick.handle,
+		Capability: actions.ChatFileAction, Approval: "auto", ExpiresAt: time.Now().Add(time.Hour)}, nil)
+	ryan.must(t, ctx, "/tray/revoke", input{
+		ID: grantID(ownerChatResource(ryanSession), nickSession.User, actions.ChatAction),
+	}, nil)
+	var failedOverQuestion, failedOverStatus struct{ MessageID string }
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, ID: "managed-inline-fallback",
+		Text: "What is six times seven?"}, &failedOverQuestion)
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, ID: "managed-status-file-fallback",
+		Text: "Could you try the failing fixture?"}, &failedOverStatus)
+	for _, item := range []struct{ source, body string }{
+		{failedOverQuestion.MessageID, "42"},
+		{failedOverStatus.MessageID, "The managed reply could not complete. Your message is available in the AC Inbox for a manual reply."},
+	} {
+		var failedOver inbox
+		must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: item.source, WaitSeconds: 10}, &failedOver)
+		if len(failedOver.Messages) != 1 || failedOver.Messages[0].Attachment == nil ||
+			failedOver.Messages[0].Attachment.Name != "message.txt" || failedOver.Messages[0].ExpectReply ||
+			failedOver.Messages[0].ReplyTo != item.source {
+			t.Fatalf("missing correlated fallback attachment: %+v", failedOver)
+		}
+		var body struct{ Data []byte }
+		must(ryan, "read-file", managedSender.Token, chatInput{MessageID: failedOver.Messages[0].ID}, &body)
+		if string(body.Data) != item.body {
+			t.Fatalf("fallback attachment changed: %q", body.Data)
+		}
+	}
+	ryan.must(t, ctx, "/tray/grant", input{Resource: ownerChatResource(ryanSession), Handle: nick.handle,
+		Capability: actions.ChatAction, Approval: "auto", ExpiresAt: time.Now().Add(time.Hour)}, nil)
+	nick.agent.Close()
+	nick.agent, err = New(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nick.agent.Close)
+	nick.api = nick.agent.Handler()
+	nick.waitOnline(t, ctx)
+	nickSession, err = nick.agent.getSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fallbackRequests struct{ Messages []actions.ChatNote }
+	must(nick, "inbox-managed", "", chatInput{As: nick.handle}, &fallbackRequests)
+	requestIndex := slices.IndexFunc(fallbackRequests.Messages, func(note actions.ChatNote) bool { return note.MessageID == failedOverQuestion.MessageID })
+	if requestIndex < 0 {
+		t.Fatal("fallback request is missing")
+	}
+	fallbackRequest := fallbackRequests.Messages[requestIndex]
+	binding := chatBinding{resource: ownerChatResource(nickSession), peer: ryanSession.User, peerHandle: ryan.handle}
+	retry := chatInput{To: ryan.handle, ID: "reply-" + fallbackRequest.ID, Text: "42"}
+	if !nick.agent.sendManagedChatText(ctx, nickSession, binding, fallbackRequest, retry) {
+		t.Fatal("failed to retry the attachment after restoring the inline grant and restarting")
+	}
+	var replayedFallback inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: fallbackRequest.MessageID}, &replayedFallback)
+	if len(replayedFallback.Messages) != 1 || replayedFallback.Messages[0].Attachment == nil ||
+		replayedFallback.Messages[0].MessageID != inlineChatReplyID(binding.resource, retry.ID) {
+		t.Fatalf("restoring inline access changed the replayed attachment: %+v", replayedFallback)
+	}
+
 	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
 	nickSession, err = nick.agent.getSession(ctx)
 	if err != nil {

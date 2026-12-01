@@ -31,6 +31,7 @@ type chatBinding struct {
 
 type chatInput struct {
 	managedFileReply      bool                  // owner-local receiver only
+	managedFileReplyID    string                // preserves the inline identity on file fallback
 	As                    string                `json:"as,omitempty"`
 	Anchor                string                `json:"anchor,omitempty"`
 	File                  *actions.ChatFilePart `json:"file,omitempty"`
@@ -173,7 +174,7 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 	messageID := key(binding.resource + "\x00" + binding.peer + "\x00message\x00" + in.ID)
 	if replyTo != "" {
 		// A reply belongs to the retained inbox item, even after a rebind.
-		messageID = key(binding.resource + "\x00" + in.ID)
+		messageID = inlineChatReplyID(binding.resource, in.ID)
 	}
 	if in.ReplyID != "" {
 		messageID = explicitChatReplyID(binding, in.MessageID, in.ReplyID)
@@ -337,6 +338,10 @@ func (a *Agent) chatReplyTarget(ctx context.Context, s identity.Session, binding
 	return note.MessageID, nil
 }
 
+func inlineChatReplyID(resource, replyID string) string {
+	return key(resource + "\x00" + replyID)
+}
+
 // The incoming inbox item identifies the parent, while a caller-supplied
 // reply ID identifies one child. Both inline and file routes use that child.
 func explicitChatReplyID(binding chatBinding, parent, replyID string) string {
@@ -369,6 +374,9 @@ func (a *Agent) chatOperation(ctx context.Context, s identity.Session, binding c
 			part.MessageID = key(binding.resource + "\x00reply-file\x00" + in.ReplyTo)
 			if in.ReplyID != "" {
 				part.MessageID = explicitChatReplyID(binding, in.ReplyTo, in.ReplyID)
+			}
+			if in.managedFileReplyID != "" {
+				part.MessageID = in.managedFileReplyID
 			}
 		}
 		if !part.Valid() {
