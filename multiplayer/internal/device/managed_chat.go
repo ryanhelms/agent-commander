@@ -1,11 +1,7 @@
 package device
 
 import (
-	"agentcommander.network/hostkit"
-
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"os"
@@ -13,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"agentcommander.network/hostkit"
 	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/control"
 	"agentcommander.network/pilot/internal/identity"
@@ -32,23 +29,24 @@ type managedChatRetry struct {
 }
 
 type managedChat struct {
-	Retries               []managedChatRetry `json:"retries,omitempty"`
-	Pending               []string           `json:"pending,omitempty"`
-	SettledAhead          []string           `json:"settledAhead,omitempty"`
-	Handle                string             `json:"handle"`
-	Peer                  string             `json:"peer"`
-	PeerHandle            string             `json:"peerHandle"`
-	Device                string             `json:"device"`
-	Resource              string             `json:"resource"`
-	PairingID             string             `json:"pairingId,omitempty"`
-	WindowStartsAt        time.Time          `json:"windowStartsAt,omitempty"`
-	Anchor                string             `json:"anchor"`
-	AnswerTextAttachments bool               `json:"answerTextAttachments,omitempty"`
-	AnswerMessages        bool               `json:"answerMessages,omitempty"`
-	TurnsSettled          int                `json:"turnsSettled,omitempty"`
-	After                 string             `json:"after,omitempty"`
-	StartsAt              time.Time          `json:"startsAt"`
-	ExpiresAt             time.Time          `json:"expiresAt"`
+	FileReplies           []managedChatFileReply `json:"fileReplies,omitempty"`
+	Retries               []managedChatRetry     `json:"retries,omitempty"`
+	Pending               []string               `json:"pending,omitempty"`
+	SettledAhead          []string               `json:"settledAhead,omitempty"`
+	Handle                string                 `json:"handle"`
+	Peer                  string                 `json:"peer"`
+	PeerHandle            string                 `json:"peerHandle"`
+	Device                string                 `json:"device"`
+	Resource              string                 `json:"resource"`
+	PairingID             string                 `json:"pairingId,omitempty"`
+	WindowStartsAt        time.Time              `json:"windowStartsAt,omitempty"`
+	Anchor                string                 `json:"anchor"`
+	AnswerTextAttachments bool                   `json:"answerTextAttachments,omitempty"`
+	AnswerMessages        bool                   `json:"answerMessages,omitempty"`
+	TurnsSettled          int                    `json:"turnsSettled,omitempty"`
+	After                 string                 `json:"after,omitempty"`
+	StartsAt              time.Time              `json:"startsAt"`
+	ExpiresAt             time.Time              `json:"expiresAt"`
 }
 
 // The caller holds managedChatMu while changing enrollment or its cursor.
@@ -281,7 +279,14 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 			blocked[topic] = true
 			continue
 		}
-		text, status := managedChatNoteContent(cfg, receiver, note)
+		var text, status string
+		if staged := receiver.fileReplyFor(note.ID); staged != nil {
+			// The verified question has already been answered. Its body is no
+			// longer needed to advance the staged file reply.
+			text = staged.Text
+		} else {
+			text, status = managedChatNoteContent(cfg, receiver, note)
+		}
 		if text != "" && !slices.Contains(receiver.Pending, note.ID) {
 			if len(receiver.Pending) == managedChatParallelTopics ||
 				(retry == nil && receiver.reservedTurns() >= managedChatTurnLimit) {
@@ -298,6 +303,7 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 			continue
 		}
 		receiver.Pending = deleteManagedNote(receiver.Pending, note.ID)
+		receiver.FileReplies = slices.DeleteFunc(receiver.FileReplies, func(reply managedChatFileReply) bool { return reply.InboxID == note.ID })
 		receiver.Retries = slices.DeleteFunc(receiver.Retries, func(retry managedChatRetry) bool { return retry.InboxID == note.ID })
 		if text != "" {
 			receiver.TurnsSettled++
@@ -358,6 +364,9 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	}
 	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
 	input := chatInput{To: receiver.PeerHandle, ID: "reply-" + note.ID, inheritedTopic: note.Topic}
+	if staged := receiver.fileReplyFor(note.ID); staged != nil {
+		return a.advanceManagedFileReply(probe, s, receiver, binding, note, *staged) == nil
+	}
 	if status != "" {
 		input.DeliveryOnly, input.Text = true, status
 		return a.sendManagedChatText(probe, s, binding, note, input)
@@ -418,10 +427,13 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 		return a.sendManagedChatText(probe, s, binding, note, input)
 	}
 	input.Text = answer
-	if actions.ChatInlineTextFits(answer) {
-		return a.sendManagedChatText(probe, s, binding, note, input)
+	stage := func(messageID string) error {
+		return a.stageManagedFileReply(probe, s, receiver, binding, note, answer, messageID)
 	}
-	err = a.sendManagedChatFile(probe, s, binding, note, input, "")
+	if actions.ChatInlineTextFits(answer) {
+		return a.sendManagedChatTextOrFile(probe, s, binding, note, input, stage)
+	}
+	err = stage("")
 	var refusal *chatGrantRefusal
 	if errors.As(err, &refusal) && refusal.action == actions.ChatFileAction && slices.Contains(refusal.available, actions.ChatAction) {
 		// The relay did not admit the attachment. Only the separately granted
@@ -435,6 +447,12 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 }
 
 func (a *Agent) sendManagedChatText(ctx context.Context, s identity.Session, binding chatBinding, note actions.ChatNote, input chatInput) bool {
+	return a.sendManagedChatTextOrFile(ctx, s, binding, note, input, func(messageID string) error {
+		return a.sendManagedChatFile(ctx, s, binding, note, input, messageID)
+	})
+}
+
+func (a *Agent) sendManagedChatTextOrFile(ctx context.Context, s identity.Session, binding chatBinding, note actions.ChatNote, input chatInput, sendFile func(string) error) bool {
 	messageID := inlineChatReplyID(binding.resource, input.ID)
 	record, err := readChatSent(filepath.Join(a.chatSentDir(s, binding.peer), "items", messageID+".json"))
 	if err == nil && record.MessageID != messageID {
@@ -443,7 +461,7 @@ func (a *Agent) sendManagedChatText(ctx context.Context, s identity.Session, bin
 	if err == nil && record.Attachment != nil {
 		// A previous attempt selected the attachment route. Keep it even
 		// after inline delivery becomes available again.
-		err = a.sendManagedChatFile(ctx, s, binding, note, input, messageID)
+		err = sendFile(messageID)
 	} else {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return false
@@ -453,7 +471,7 @@ func (a *Agent) sendManagedChatText(ctx context.Context, s identity.Session, bin
 		if record.MessageID == "" && errors.As(err, &refusal) && slices.Contains(refusal.available, actions.ChatFileAction) {
 			// Only a definitive refusal before an inline submission was
 			// journaled can switch routes. Both routes share the logical ID.
-			err = a.sendManagedChatFile(ctx, s, binding, note, input, messageID)
+			err = sendFile(messageID)
 		}
 	}
 	var refusal *chatGrantRefusal
@@ -461,20 +479,11 @@ func (a *Agent) sendManagedChatText(ctx context.Context, s identity.Session, bin
 }
 
 func (a *Agent) sendManagedChatFile(ctx context.Context, s identity.Session, binding chatBinding, note actions.ChatNote, input chatInput, messageID string) error {
-	data := []byte(input.Text)
-	digest := sha256.Sum256(data)
-	input.ReplyTo = note.ID
-	input.managedFileReply = true
-	input.managedFileReplyID = messageID
-	input.File = &actions.ChatFilePart{
-		ChatAttachment: actions.ChatAttachment{Name: "message.txt", Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])},
-		Data:           data,
-	}
-	_, err := a.chatOperation(ctx, s, binding, "file-part", input)
-	return err
+	return a.submitManagedFileReply(ctx, s, binding, note, newManagedFileReply(binding, note, input.Text, messageID))
 }
 
 func (r managedChat) clone() managedChat {
+	r.FileReplies = slices.Clone(r.FileReplies)
 	r.Pending = slices.Clone(r.Pending)
 	r.SettledAhead = slices.Clone(r.SettledAhead)
 	r.Retries = slices.Clone(r.Retries)

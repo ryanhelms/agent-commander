@@ -45,17 +45,16 @@ type workspaceRun struct {
 }
 
 type workspaceWorker struct {
-	run            *workspaceRun
-	path           string
-	attributes     json.RawMessage
-	output         string
-	telemetry      *WorkerTelemetry
-	claudeProgress *ClaudeProgress
-	chunks         []string
-	events         []ConsoleEvent
-	messages       []aguiMessage
-	plain          bool
-	encoded        [2]json.RawMessage
+	run             *workspaceRun
+	path            string
+	attributes      json.RawMessage
+	output          string
+	telemetry       *WorkerTelemetry
+	claudeProgress  *ClaudeProgress
+	chunks          []string
+	projectionState any // private cache owned by the workspace feature
+	messages        []aguiMessage
+	encoded         [2]json.RawMessage
 }
 
 func projectionIndex(incremental bool) int {

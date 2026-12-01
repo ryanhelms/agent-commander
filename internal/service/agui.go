@@ -259,6 +259,11 @@ func (p *workspaceProjection) runAttributes(r *Run) json.RawMessage {
 	}{Run: r, Requests: append([]*Question{}, r.Requests...)})
 }
 
+type consoleProjectionState struct {
+	events []ConsoleEvent
+	plain  bool
+}
+
 func (p *workspaceProjection) reconcileWorker(v *workspaceWorker, w *Worker, initial bool) ([]aguiPatch, bool) {
 	attrs := p.workerAttributes(w)
 	var delta []aguiPatch
@@ -279,12 +284,14 @@ func (p *workspaceProjection) reconcileWorker(v *workspaceWorker, w *Worker, ini
 		v.chunks, v.output = next, w.Output
 		changed = true
 	}
-	if initial || !slices.Equal(w.Console, v.events) {
+	console := v.projectionState.(*consoleProjectionState)
+	if initial || !slices.Equal(w.Console, console.events) {
 		next := aguiMessages(w.ID, w.Console)
 		if !initial && p.incrementalReaders > 0 {
 			delta = append(delta, messagePatches(v.path+"/messages", v.messages, next)...)
 		}
-		v.messages, v.events, v.plain = next, w.Console, plainConsole(w.Console)
+		v.messages = next
+		console.events, console.plain = w.Console, plainConsole(w.Console)
 		changed = true
 	}
 	if changed {
@@ -319,7 +326,11 @@ func (p *workspaceProjection) rebuild(runs []*Run) {
 		for j, w := range r.Workers {
 			newWorker := j == len(item.workers)
 			if newWorker {
-				item.workers = append(item.workers, &workspaceWorker{run: item, path: path + "/workers/" + strconv.Itoa(j)})
+				item.workers = append(item.workers, &workspaceWorker{
+					run:             item,
+					path:            path + "/workers/" + strconv.Itoa(j),
+					projectionState: &consoleProjectionState{},
+				})
 			}
 			v := item.workers[j]
 			workerDelta, dirty := p.reconcileWorker(v, w, newWorker)
@@ -381,10 +392,11 @@ func (p *workspaceProjection) updateWorker(w *Worker, appended string, events []
 		}
 		v.telemetry, v.claudeProgress, v.attributes = w.Telemetry, w.ClaudeProgress, attrs
 	}
+	console := v.projectionState.(*consoleProjectionState)
 	if len(events) > 0 {
 		var next []aguiMessage
-		extendsLast := len(v.events) > 0 && events[0].Sequence <= v.events[len(v.events)-1].Sequence
-		if v.plain && !extendsLast && plainConsole(events) && len(w.Console) > 0 {
+		extendsLast := len(console.events) > 0 && events[0].Sequence <= console.events[len(console.events)-1].Sequence
+		if console.plain && !extendsLast && plainConsole(events) && len(w.Console) > 0 {
 			first := w.Console[0].Sequence
 			keep := 0
 			for keep < len(v.messages) && v.messages[keep].sequence < first {
@@ -397,14 +409,14 @@ func (p *workspaceProjection) updateWorker(w *Worker, appended string, events []
 			next = append(v.messages[keep:], aguiMessages(w.ID, w.Console[start:])...)
 		} else {
 			next = aguiMessages(w.ID, w.Console)
-			v.plain = plainConsole(w.Console)
+			console.plain = plainConsole(w.Console)
 		}
 		if p.incrementalReaders > 0 {
 			patches = append(patches, messagePatches(v.path+"/messages", v.messages, next)...)
 		}
 		v.messages = next
 	}
-	v.events = w.Console
+	console.events = w.Console
 	v.encoded = [2]json.RawMessage{}
 	v.run.encoded = [2]json.RawMessage{}
 	v.run.changed = p.revision + 1

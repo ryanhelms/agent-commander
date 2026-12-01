@@ -21,6 +21,28 @@ import (
 // plugin's own package.
 const HarnessPoint = "harnesses.entries"
 
+var harnessExtensionPolicy = extensionPolicy{
+	point:       HarnessPoint,
+	runsProgram: true,
+	check:       checkManifestHarnessEntries,
+}
+
+// A harness outside the plugin's namespace would install and never appear.
+func checkManifestHarnessEntries(owner string, entries []json.RawMessage) error {
+	for _, raw := range entries {
+		var entry struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			return fmt.Errorf("%s entry: %w", HarnessPoint, err)
+		}
+		if err := CheckHarnessID(owner, entry.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ErrNoHarness reports a harness ID that no enabled plugin contributes.
 var ErrNoHarness = errors.New("no enabled plugin contributes this harness")
 

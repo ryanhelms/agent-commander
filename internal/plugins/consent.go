@@ -9,7 +9,7 @@ import (
 )
 
 // Consent kinds. The manifest's capabilities give network, events and ui.
-// A runtime or harness adapter and each allowed environment variable widen
+// A shipped program and each allowed environment variable widen
 // trust as much, so an update that adds a process or reads a new variable asks
 // again too.
 const (
@@ -80,10 +80,17 @@ func ManifestConsent(m pluginapi.ManifestV2) []ConsentItem {
 	return sortItems(append(append(consentItems(m.Capabilities, m.Runtime != nil || shipsProgram(m.Contributes), env), requiresItems(m.Requires)...), writeItems(m.Contributes)...))
 }
 
-// shipsProgram reports a contribution Commander runs even without a runtime:
-// a harness entry carries its own adapter executable.
+// shipsProgram reports a contribution Commander runs even without a runtime.
 func shipsProgram(c *pluginapi.ManifestV2Contributes) bool {
-	return c != nil && len(c.Extensions[HarnessPoint]) > 0
+	if c == nil {
+		return false
+	}
+	for _, policy := range systemExtensionPolicies {
+		if policy.runsProgram && len(c.Extensions[policy.point]) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Consented lists what the person consented to for this record.

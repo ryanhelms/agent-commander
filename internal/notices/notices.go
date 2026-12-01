@@ -13,16 +13,12 @@ import (
 	"slices"
 	"strings"
 
-	"agentcommander/internal/catalog"
 	"agentcommander/internal/plugins"
 	pluginapi "agentcommander/plugin-api"
 )
 
-// Sources, as a notice's source names them.
-const (
-	SourceCatalog = "catalog"
-	SourcePlugins = "plugins"
-)
+// SourcePlugins is the name of the plugin host notice source.
+const SourcePlugins = "plugins"
 
 // Problem says a source could not be read.
 type Problem struct {
@@ -37,26 +33,31 @@ type Set struct {
 	Problems []Problem          `json:"problems,omitempty"`
 }
 
-type source struct {
-	name string
-	read func(stateDir string) ([]pluginapi.Notice, error)
+// Source reads notices and identifies the local paths that can change them.
+type Source struct {
+	Name    string
+	Read    func(stateDir string) ([]pluginapi.Notice, error)
+	Watched func(stateDir string) []string
 }
 
-var sources = []source{
-	{SourceCatalog, catalogNotices},
-	{SourcePlugins, pluginNotices},
+// Reader gathers notice sources in the order supplied by the service.
+type Reader []Source
+
+// PluginSource reads the plugin host's release and update notices.
+func PluginSource() Source {
+	return Source{Name: SourcePlugins, Read: pluginNotices, Watched: pluginNoticePaths}
 }
 
 // Read gathers every source's notices, ordered by source and then ID, so an
 // unchanged state always gives an equal set.
-func Read(stateDir string) Set {
+func (sources Reader) Read(stateDir string) Set {
 	set := Set{Notices: []pluginapi.Notice{}}
 	for _, s := range sources {
-		notices, err := s.read(stateDir)
+		notices, err := s.Read(stateDir)
 		if err != nil {
 			// The error can name local paths; the log keeps it, the set does not.
-			log.Printf("%s notices are unavailable: %v", s.name, err)
-			set.Problems = append(set.Problems, Problem{Source: s.name, Text: s.name + " notices are unavailable"})
+			log.Printf("%s notices are unavailable: %v", s.Name, err)
+			set.Problems = append(set.Problems, Problem{Source: s.Name, Text: s.Name + " notices are unavailable"})
 			continue
 		}
 		slices.SortFunc(notices, func(a, b pluginapi.Notice) int { return strings.Compare(a.ID, b.ID) })
@@ -65,11 +66,8 @@ func Read(stateDir string) Set {
 	return set
 }
 
-// Watched lists the files and directories whose change can change the set.
-// A stream compares their stamps to decide when to read again.
-func Watched(stateDir string) []string {
+func pluginNoticePaths(stateDir string) []string {
 	return []string{
-		filepath.Join(stateDir, "catalog", "pins"),
 		filepath.Join(plugins.Root(stateDir), "installed.json"),
 		plugins.UpdatesPath(stateDir),
 		filepath.Join(plugins.Root(stateDir), ".releases"),
@@ -79,43 +77,19 @@ func Watched(stateDir string) []string {
 // Stamp summarizes the watched paths' modification times and sizes. Writers
 // replace these files by atomic rename, which also changes a directory's
 // modification time.
-func Stamp(stateDir string) string {
+func (sources Reader) Stamp(stateDir string) string {
 	var b strings.Builder
-	for _, path := range Watched(stateDir) {
-		info, err := os.Stat(path)
-		if err != nil {
-			b.WriteString("-;")
-			continue
+	for _, source := range sources {
+		for _, path := range source.Watched(stateDir) {
+			info, err := os.Stat(path)
+			if err != nil {
+				b.WriteString("-;")
+				continue
+			}
+			fmt.Fprintf(&b, "%d:%d;", info.ModTime().UnixNano(), info.Size())
 		}
-		fmt.Fprintf(&b, "%d:%d;", info.ModTime().UnixNano(), info.Size())
 	}
 	return b.String()
-}
-
-// catalogNotices are the ACP catalog's verified, staged adapter releases, the
-// same set GET /v1/catalog/notices/events sends in its own shape.
-func catalogNotices(stateDir string) ([]pluginapi.Notice, error) {
-	refreshed, err := catalog.RefreshNotices(stateDir)
-	if err != nil {
-		return nil, err
-	}
-	out := []pluginapi.Notice{}
-	for _, n := range refreshed {
-		current := n.CurrentVersion
-		if current == "" {
-			current = "none"
-		}
-		out = append(out, pluginapi.Notice{
-			ID: "catalog.adapter:" + n.AdapterID, Source: SourceCatalog, Kind: pluginapi.NoticeKindAdapterUpdateStaged,
-			Tone:  pluginapi.ToneNeutral,
-			Title: clip(fmt.Sprintf("%s %s is staged", n.AdapterID, n.AvailableVersion), 128),
-			Text:  clip(fmt.Sprintf("%s is in use. A catalog refresh verified the new version; nothing changes until it is activated.", current), 1024),
-			Subject: &pluginapi.NoticeSubject{
-				Adapter: n.AdapterID, InstalledVersion: n.CurrentVersion, AvailableVersion: n.AvailableVersion, Digest: n.ManifestSHA256,
-			},
-		})
-	}
-	return out, nil
 }
 
 // pluginNotices are the plugin releases waiting on the person: a staged
@@ -155,7 +129,7 @@ func pluginNotices(stateDir string) ([]pluginapi.Notice, error) {
 		out = append(out, pluginapi.Notice{
 			ID: "plugins.staged:" + view.ID, Source: SourcePlugins, Kind: pluginapi.NoticeKindPluginReleaseStaged,
 			Tone:  pluginapi.ToneFocus,
-			Title: clip(fmt.Sprintf("%s %s waits for your review", name(view.ID, view.Name), view.Version), 128),
+			Title: Clip(fmt.Sprintf("%s %s waits for your review", name(view.ID, view.Name), view.Version), 128),
 			Text:  text,
 			Subject: &pluginapi.NoticeSubject{
 				Plugin: view.ID, Repository: view.Source.Repository, InstalledVersion: view.InstalledVersion,
@@ -182,7 +156,7 @@ func pluginNotices(stateDir string) ([]pluginapi.Notice, error) {
 			out = append(out, pluginapi.Notice{
 				ID: "plugins.update:" + c.ID, Source: SourcePlugins, Kind: pluginapi.NoticeKindPluginUpdateAvailable,
 				Tone:    pluginapi.ToneFocus,
-				Title:   clip(fmt.Sprintf("%s %s is available", name(c.ID, ""), c.LatestVersion), 128),
+				Title:   Clip(fmt.Sprintf("%s %s is available", name(c.ID, ""), c.LatestVersion), 128),
 				Text:    fmt.Sprintf("%s is installed. Review the update to see what it asks for before it installs.", c.InstalledVersion),
 				Subject: subject,
 				Action:  &pluginapi.NoticeAction{Kind: pluginapi.NoticeActionKindStageRelease, Label: "Review update"},
@@ -191,7 +165,7 @@ func pluginNotices(stateDir string) ([]pluginapi.Notice, error) {
 			out = append(out, pluginapi.Notice{
 				ID: "plugins.update:" + c.ID, Source: SourcePlugins, Kind: pluginapi.NoticeKindPluginUpdateRefused,
 				Tone:  pluginapi.ToneFailure,
-				Title: clip(fmt.Sprintf("%s %s is signed by another key", name(c.ID, ""), c.LatestVersion), 128),
+				Title: Clip(fmt.Sprintf("%s %s is signed by another key", name(c.ID, ""), c.LatestVersion), 128),
 				Text: "The update is stopped; nothing was staged or installed. If the publisher really replaced its key, " +
 					"remove the plugin and install it again to trust the new key.",
 				Subject: subject,
@@ -201,8 +175,8 @@ func pluginNotices(stateDir string) ([]pluginapi.Notice, error) {
 	return out, nil
 }
 
-// clip shortens text from a plugin or an adapter to the schema's limit.
-func clip(s string, limit int) string {
+// Clip shortens text to the notice schema's byte limit.
+func Clip(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
