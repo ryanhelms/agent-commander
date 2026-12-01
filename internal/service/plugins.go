@@ -15,6 +15,7 @@ import (
 	"agentcommander/internal/contributions"
 	"agentcommander/internal/events"
 	"agentcommander/internal/plugins"
+	pluginapi "agentcommander/plugin-api"
 )
 
 // pluginLogTail bounds how much of plugin.log the cockpit receives.
@@ -35,6 +36,8 @@ type pluginRoutes struct {
 	contributions *contributions.Registry
 	contributedMu sync.Mutex
 	contributed   map[string]bool
+	// contributionProblems reports feature-specific problems the schema cannot express.
+	contributionProblems func(pluginapi.ContributionSnapshot) map[string][]string
 	// github runs gh for release installs; the zero value finds gh on PATH.
 	github plugins.GitHub
 	// events delivers the bus's topics to the plugins that subscribe.
@@ -45,13 +48,16 @@ type pluginRoutes struct {
 	device deviceHolds
 }
 
-// newPluginRoutes binds the current plugins and every later load. bus is the
+// bindPluginRoutes binds the current plugins and every later load. bus is the
 // service's event bus, which plugin subscriptions read.
-func newPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *events.Bus) *pluginRoutes {
+func bindPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *events.Bus,
+	contributionProblems func(pluginapi.ContributionSnapshot) map[string][]string,
+) *pluginRoutes {
 	p := &pluginRoutes{
 		stateDir: stateDir, binding: binding, sync: sync,
 		contributions: contributions.New(), contributed: map[string]bool{},
 		events: newPluginEvents(bus, binding.host), bus: bus,
+		contributionProblems: contributionProblems,
 	}
 	if err := registerSystemPluginPoints(p.contributions); err != nil {
 		log.Printf("a system plugin's extension points did not register: %v", err)
@@ -194,7 +200,10 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 	for _, g := range grants {
 		byTool[g.Tool] = append(byTool[g.Tool], g)
 	}
-	_, harnessProblems := plugins.HarnessEntries(p.contributions.Snapshot())
+	var contributionProblems map[string][]string
+	if p.contributionProblems != nil {
+		contributionProblems = p.contributionProblems(p.contributions.Snapshot())
+	}
 	pluginsDiffer := false
 	list := PluginList{Plugins: make([]PluginView, 0, len(records))}
 	if loadErr != nil {
@@ -223,7 +232,7 @@ func (p *pluginRoutes) snapshot() (PluginList, error) {
 					refused = append(refused, problem.String())
 				}
 			}
-			refused = append(refused, harnessProblems[r.ID]...)
+			refused = append(refused, contributionProblems[r.ID]...)
 			if len(refused) > 0 {
 				view.Problem = "plugin " + r.ID + " " + r.Version + " contributions refused: " + strings.Join(refused, "; ")
 			}
@@ -283,7 +292,7 @@ func (p *pluginRoutes) respond(w http.ResponseWriter) error {
 	if err != nil {
 		return err
 	}
-	writeHarnessJSON(w, list)
+	writeJSON(w, list)
 	return nil
 }
 
@@ -415,7 +424,7 @@ func (p *pluginRoutes) log(w http.ResponseWriter, r *http.Request) error {
 		out := PluginLog{Path: record.LogPath(p.stateDir)}
 		file, err := os.Open(out.Path)
 		if errors.Is(err, os.ErrNotExist) {
-			writeHarnessJSON(w, out)
+			writeJSON(w, out)
 			return nil
 		}
 		if err != nil {
@@ -440,7 +449,7 @@ func (p *pluginRoutes) log(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		out.Text = strings.ToValidUTF8(string(raw), "�")
-		writeHarnessJSON(w, out)
+		writeJSON(w, out)
 		return nil
 	}
 	return missing("plugin")

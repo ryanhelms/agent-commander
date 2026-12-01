@@ -17,28 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"agentcommander/internal/acpprocessor"
 	"agentcommander/internal/events"
 	"agentcommander/internal/pluginstate"
 	"agentcommander/internal/toolregistry"
 )
-
-// ConsoleEvent preserves a provider event for structured conversation views.
-type ConsoleEvent struct {
-	ACP      *acpprocessor.Activity `json:"acp,omitempty"`
-	Sequence int                    `json:"sequence"`
-	Kind     string                 `json:"kind"`
-	ToolID   string                 `json:"tool_id,omitempty"`
-	// Only the validated request or operation ID from a Commander call's ACP raw input.
-	CommanderInput string `json:"commander_input,omitempty"`
-	Name           string `json:"name,omitempty"`
-	Phase          string `json:"phase,omitempty"`
-	Text           string `json:"text,omitempty"`
-	// TextID addresses one provider text block across console events. TextOp
-	// appends to or replaces that block's displayed text.
-	TextID string `json:"text_id,omitempty"`
-	TextOp string `json:"text_op,omitempty"`
-}
 
 type retryReceipt struct {
 	Intent string `json:"intent"`

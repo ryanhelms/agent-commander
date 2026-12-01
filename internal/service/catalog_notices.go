@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"agentcommander/internal/catalog"
+	"agentcommander/internal/notices"
+	pluginapi "agentcommander/plugin-api"
 )
 
 // Refreshes can run while Commander is closed or in another process using
@@ -80,4 +83,42 @@ func (s *service) streamCatalogNotices(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+const catalogNoticeName = "catalog"
+
+func catalogNoticeSource() notices.Source {
+	return notices.Source{
+		Name: catalogNoticeName,
+		Read: stagedAdapterNotices,
+		Watched: func(stateDir string) []string {
+			return []string{filepath.Join(stateDir, "catalog", "pins")}
+		},
+	}
+}
+
+// stagedAdapterNotices are the ACP catalog's verified, staged adapter releases, the
+// same set GET /v1/catalog/notices/events sends in its own shape.
+func stagedAdapterNotices(stateDir string) ([]pluginapi.Notice, error) {
+	refreshed, err := catalog.RefreshNotices(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	out := []pluginapi.Notice{}
+	for _, n := range refreshed {
+		current := n.CurrentVersion
+		if current == "" {
+			current = "none"
+		}
+		out = append(out, pluginapi.Notice{
+			ID: "catalog.adapter:" + n.AdapterID, Source: catalogNoticeName, Kind: pluginapi.NoticeKindAdapterUpdateStaged,
+			Tone:  pluginapi.ToneNeutral,
+			Title: notices.Clip(fmt.Sprintf("%s %s is staged", n.AdapterID, n.AvailableVersion), 128),
+			Text:  notices.Clip(fmt.Sprintf("%s is in use. A catalog refresh verified the new version; nothing changes until it is activated.", current), 1024),
+			Subject: &pluginapi.NoticeSubject{
+				Adapter: n.AdapterID, InstalledVersion: n.CurrentVersion, AvailableVersion: n.AvailableVersion, Digest: n.ManifestSHA256,
+			},
+		})
+	}
+	return out, nil
 }
