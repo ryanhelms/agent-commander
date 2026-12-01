@@ -238,7 +238,7 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 				observed["state"], observed["failure"] = "failed", hostkit.ChatProviderThrottled
 			}
 		}
-		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "verified_message_opening") {
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "plan=globe") {
 			_, raw, found := strings.Cut(in.Text, "\n")
 			var body struct {
 				Question string `json:"question"`
