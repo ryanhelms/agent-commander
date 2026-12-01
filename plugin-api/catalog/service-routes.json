@@ -988,7 +988,7 @@
       },
       "response": {
         "stream": "text/event-stream",
-        "description": "AG-UI workspace projection: a snapshot, then deltas. ?projection=incremental selects incremental frames."
+        "description": "AG-UI workspace projection: a snapshot, then deltas. ?projection=incremental selects incremental frames. When available, plugins.commander.network.coordinator_operations contains the retained coordinator receipt updates without source_id. Handoff milestones belong to individual signed receipts. When the local coordinator operation cache is unavailable, plugins.commander.network is {\"status\":\"degraded\",\"retryable\":true}."
       }
     },
     {
@@ -1563,6 +1563,123 @@
             "run",
             "worker"
           ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/network/coordinator-operation",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "routeMux.handle refuses hosted, device-class and worker requests. The handler requires the private Unix listener and checks that the run and worker name its local coordinator."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "worker_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "operation_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "source_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "submitted_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "observed_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "state": {
+              "enum": [
+                "queued",
+                "processing",
+                "completed",
+                "failed",
+                "cancelled",
+                "delivery_unknown"
+              ]
+            },
+            "receipts": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "receipt_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  },
+                  "state": {
+                    "enum": [
+                      "pending",
+                      "processing",
+                      "completed",
+                      "declined",
+                      "denied",
+                      "expired",
+                      "revoked",
+                      "rejected",
+                      "delivery_unknown"
+                    ]
+                  },
+                  "handoff_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$"
+                  },
+                  "delivered_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "accepted_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "verified_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "receipt_id",
+                  "state"
+                ]
+              }
+            }
+          },
+          "required": [
+            "run_id",
+            "worker_id",
+            "operation_id",
+            "source_id",
+            "submitted_at",
+            "observed_at",
+            "state",
+            "receipts"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "additionalProperties": false
         }
       }
     },

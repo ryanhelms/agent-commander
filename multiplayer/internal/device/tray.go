@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -729,16 +728,14 @@ func (a *Agent) tray(ctx context.Context, verb string, in input) (any, error) {
 	case "sent", "handoffs":
 		// History can fetch many relay receipts. Each has its own submission
 		// synchronization and must not exclude a new tray operation.
-		s, err := a.getSession(ctx)
+		s, generation, err := a.sessionForRequest(ctx)
 		if err != nil {
 			return nil, err
 		}
+		ctx = context.WithValue(ctx, submissionGenerationKey{}, generation)
 		result, err := a.requesterVerb(ctx, s, verb, in)
-		a.mu.Lock()
-		sameIdentity := a.creds.Session.User == s.User && a.creds.Session.Device == s.Device
-		a.mu.Unlock()
-		if !sameIdentity {
-			return nil, errors.New("local identity changed")
+		if identityErr := a.checkSubmissionSession(ctx, s); identityErr != nil {
+			return nil, identityErr
 		}
 		return result, err
 	case "login":
@@ -884,11 +881,8 @@ func proofCoordinator(ctx context.Context, socket string, h http.Header) error {
 	if socket == "" || !strings.HasPrefix(h.Get("Authorization"), "Bearer ") || h.Get("X-Commander-Run") == "" || h.Get("X-Commander-Worker") == "" {
 		return errors.New("coordinator credential required")
 	}
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	}}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client, closeIdle := commanderUnixClient(socket)
+	defer closeIdle()
 	req, e := http.NewRequestWithContext(ctx, "GET", "http://commander/v1/network/coordinator", nil)
 	if e != nil {
 		return e
@@ -961,20 +955,26 @@ func (a *Agent) Handler() http.Handler {
 			reply(w, nil, e)
 			return
 		}
-		s, e := a.getSession(r.Context())
+		s, generation, e := a.sessionForRequest(r.Context())
 		if e != nil {
 			reply(w, nil, e)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var res any
-		var publicID string
+		origin := coordinatorOrigin{
+			RunID: r.Header.Get("X-Commander-Run"), WorkerID: r.Header.Get("X-Commander-Worker"),
+		}
 		scope := func(id string) (string, error) {
 			if _, err := segment(id); err != nil {
 				return "", err
 			}
-			publicID = id
-			return key(r.Header.Get("X-Commander-Run") + "\x00" + r.Header.Get("X-Commander-Worker") + "\x00" + id), nil
+			origin.OperationID = id
+			return origin.submissionID(), nil
+		}
+		originContext := func() context.Context {
+			ctx := context.WithValue(r.Context(), submissionGenerationKey{}, generation)
+			return context.WithValue(ctx, coordinatorOriginKey{}, origin)
 		}
 		switch r.PathValue("verb") {
 		case "inbox":
@@ -1044,7 +1044,7 @@ func (a *Agent) Handler() http.Handler {
 				}) {
 					e = errChatBinding
 				} else if in.ID, e = scope(in.ID); e == nil {
-					res, e = a.submit(r.Context(), s, in)
+					res, e = a.submit(originContext(), s, in)
 				}
 			}
 		case "receipt":
@@ -1053,14 +1053,14 @@ func (a *Agent) Handler() http.Handler {
 			}
 			if e = body(r, &in); e == nil {
 				if in.ID, e = scope(in.ID); e == nil {
-					res, e = a.receipt(r.Context(), s, in.ID)
+					res, e = a.receipt(originContext(), s, in.ID)
 				}
 			}
 		default:
 			e = fmt.Errorf("unknown coordinator operation")
 		}
-		if row, ok := res.(map[string]any); ok && publicID != "" {
-			row["id"] = publicID
+		if row, ok := res.(map[string]any); ok && origin.OperationID != "" {
+			row["id"] = origin.OperationID
 		}
 		reply(w, res, e)
 	})

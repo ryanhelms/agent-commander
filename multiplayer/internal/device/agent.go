@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentcommander.network/pilot/internal/actions"
@@ -86,14 +87,23 @@ type Agent struct {
 	// submissionMu protects the registry, never the work performed under a gate.
 	submissionMu    sync.Mutex
 	submissionGates map[string]*submissionGate
+	// Explicit relay retirement fences journal writes before scanning them.
+	submissionWrites  sync.RWMutex
+	submissionStopped atomic.Bool
+
+	coordinatorMu      sync.Mutex
+	coordinatorWake    chan struct{}
+	coordinatorPending map[string]*coordinatorOperation
+	coordinatorRetired map[coordinatorRetirement]time.Time
 	// auditMu guards the current account's outstanding requester audits.
-	auditMu        sync.Mutex
-	requesterAudit *requesterAuditState
-	creds          credentials
-	policy         localPolicy
-	lease          control.Lease
-	loginPending   bool
-	problem        string
+	auditMu           sync.Mutex
+	requesterAudit    *requesterAuditState
+	creds             credentials
+	sessionGeneration uint64 // a.mu guards enrollment changes; renewal keeps the generation.
+	policy            localPolicy
+	lease             control.Lease
+	loginPending      bool
+	problem           string
 	// access is the membership-request state after a refused sign-in:
 	// "", requestable, pending, approved, denied or full.
 	access      string
@@ -136,7 +146,11 @@ func writePrivateFile(path string, write func(io.Writer) error) error {
 	if e = os.Rename(f.Name(), path); e != nil {
 		return e
 	}
-	dir, e := os.Open(filepath.Dir(path))
+	return syncDirectory(filepath.Dir(path))
+}
+
+func syncDirectory(path string) error {
+	dir, e := os.Open(path)
 	if e != nil {
 		return e
 	}
@@ -228,6 +242,10 @@ func prepareAgent(ctx context.Context, c Config) (*Agent, error) {
 }
 
 func (a *Agent) start() {
+	if filepath.IsAbs(a.cfg.CommanderSocket) {
+		a.coordinatorWake = make(chan struct{}, 1)
+		go a.coordinatorOperationsLoop(time.Now().UTC())
+	}
 	go a.receiveLoop()
 	go a.eventsLoop()
 }
@@ -318,18 +336,25 @@ func (a *Agent) loadPolicy(user string) error {
 	return nil
 }
 func (a *Agent) getSession(ctx context.Context) (identity.Session, error) {
+	s, _, err := a.sessionForRequest(ctx)
+	return s, err
+}
+
+func (a *Agent) sessionForRequest(ctx context.Context) (identity.Session, uint64, error) {
 	a.authMu.Lock()
 	defer a.authMu.Unlock()
 	a.mu.Lock()
 	s := a.creds.Session
+	generation := a.sessionGeneration
 	a.mu.Unlock()
 	if s.User == "" {
-		return s, errNotSignedIn
+		return s, generation, errNotSignedIn
 	}
 	if time.Until(s.ExpiresAt) > 30*time.Second {
-		return s, nil
+		return s, generation, nil
 	}
-	return a.renew(ctx, s)
+	s, err := a.renew(ctx, s)
+	return s, generation, err
 }
 func (a *Agent) startLogin(handle, invite string) (any, error) {
 	a.mu.Lock()
@@ -357,7 +382,7 @@ func (a *Agent) startLogin(handle, invite string) (any, error) {
 				e = a.persistCredentials(next)
 			}
 			if e == nil {
-				a.creds = next
+				a.replaceEnrollment(next)
 				a.refresh = refreshState{}
 			}
 		}
@@ -426,7 +451,7 @@ func (a *Agent) signout(ctx context.Context) error {
 	if e := a.persistCredentials(next); e != nil {
 		return e
 	}
-	a.creds = next
+	a.replaceEnrollment(next)
 	a.lease = control.Lease{}
 	a.refresh = refreshState{}
 	a.problem = ""
@@ -471,11 +496,17 @@ func (a *Agent) remote(ctx context.Context, s identity.Session, method, path str
 		req.Header.Set("Authorization", "Bearer "+s.AccessToken)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return err
+	}
 	resp, e := a.http.Do(req)
 	if e != nil {
 		return e
 	}
 	defer resp.Body.Close()
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return err
+	}
 	if resp.StatusCode/100 != 2 {
 		var msg struct{ Error, Holder, Claim string }
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&msg)
@@ -501,6 +532,9 @@ func (a *Agent) remote(ctx context.Context, s identity.Session, method, path str
 	return json.Unmarshal(data, out)
 }
 func (a *Agent) pin(ctx context.Context, s identity.Session, user, device string) (devicekeys.Public, error) {
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return devicekeys.Public{}, err
+	}
 	p, e := a.identity.Lookup(ctx, s.AccessToken, device)
 	if e != nil {
 		return p, e
@@ -510,6 +544,9 @@ func (a *Agent) pin(ctx context.Context, s identity.Session, user, device string
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if err := a.checkSubmissionSessionLocked(ctx, s); err != nil {
+		return p, err
+	}
 	if a.creds.Session.User != s.User {
 		return p, errors.New("local identity changed")
 	}

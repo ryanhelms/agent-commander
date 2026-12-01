@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"regexp"
 	"slices"
@@ -10,6 +11,26 @@ import (
 
 	"agentcommander/internal/hosted"
 )
+
+type ownerUnixKey struct{}
+
+// LocalConnContext marks HTTP connections accepted by the private Unix listener.
+func LocalConnContext(ctx context.Context, conn net.Conn) context.Context {
+	if _, ok := conn.(*net.UnixConn); ok {
+		return context.WithValue(ctx, ownerUnixKey{}, true)
+	}
+	return ctx
+}
+
+func requireOwnerUnix(handler http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Value(ownerUnixKey{}) != true {
+			respondError(w, denied())
+			return
+		}
+		handler(w, r)
+	}
+}
 
 // AuthClass names a kind of caller a route accepts. The catalog in
 // plugin-api/catalog/service-routes.json lists the same classes per route.

@@ -185,10 +185,11 @@ func (a *Agent) updateRequesterAudit(user, id string, pending bool) {
 // Settle requests whose caller closed the tray or never polled a receipt.
 // Recover the outstanding IDs from disk once on startup or account change.
 func (a *Agent) pollReceipts(ctx context.Context) {
-	s, err := a.getSession(ctx)
+	s, generation, err := a.sessionForRequest(ctx)
 	if err != nil {
 		return
 	}
+	ctx = context.WithValue(ctx, submissionGenerationKey{}, generation)
 	a.auditMu.Lock()
 	if a.requesterAudit == nil || a.requesterAudit.user != s.User {
 		a.requesterAudit = &requesterAuditState{user: s.User, recovering: true, unsettled: make(map[string]bool)}
