@@ -90,7 +90,7 @@ func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput
 		return chatBinding{}, errors.New("pair with the peer on this relay before binding AC Chat")
 	}
 
-	resource := "chat-" + key(s.User+"\x00"+s.Device)
+	resource := ownerChatResource(s)
 	_, err := a.publishResourceWithChat(ctx, s, input{
 		ID: resource, Name: owner.Handle + " AC Chat", Kind: "agent", Target: resource,
 	}, false, true)

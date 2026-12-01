@@ -198,3 +198,69 @@ func ChatHistory(ctx context.Context, cfg Config, resource, peer, before string,
 	}
 	return result, nil
 }
+
+// ChatHistoryPeers lists the peer identities in one owner mailbox. Older
+// archives use hashed peer directories, so read one archived note per folder
+// to recover the identity without loading the retained message bodies.
+func ChatHistoryPeers(ctx context.Context, cfg Config, resource string) ([]string, error) {
+	path := chatPath(cfg, resource)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return []string{}, nil
+	} else if err != nil {
+		return nil, ErrUnavailable
+	}
+	lock, err := lockWorkspaceFile(filepath.Join(filepath.Dir(path), ".lock"))
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	defer lock.Close()
+
+	live, err := readMailbox(path)
+	if err != nil {
+		return nil, err
+	}
+	peers := make(map[string]string)
+	for _, note := range live.Messages {
+		if note.Peer != "" {
+			peers[hash([]byte(note.Peer))] = note.Peer
+		}
+	}
+	history := chatHistoryDir(path)
+	folders, err := os.ReadDir(history)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, ErrUnavailable
+	}
+	for _, folder := range folders {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !folder.IsDir() || peers[folder.Name()] != "" {
+			continue
+		}
+		items := filepath.Join(history, folder.Name(), "items")
+		entries, err := os.ReadDir(items)
+		if err != nil {
+			return nil, ErrUnavailable
+		}
+		for _, entry := range entries {
+			id, ok := strings.CutSuffix(entry.Name(), ".json")
+			if !ok || entry.IsDir() || !identifier.MatchString(id) {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(items, entry.Name()))
+			var note coordinatorNote
+			if err != nil || strict(raw, &note) != nil || note.ID != id || note.Resource != resource ||
+				note.Peer == "" || hash([]byte(note.Peer)) != folder.Name() {
+				return nil, ErrUnavailable
+			}
+			peers[folder.Name()] = note.Peer
+			break
+		}
+	}
+	out := make([]string, 0, len(peers))
+	for _, peer := range peers {
+		out = append(out, peer)
+	}
+	slices.Sort(out)
+	return out, nil
+}

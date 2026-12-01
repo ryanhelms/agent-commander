@@ -62,6 +62,23 @@ Oversized text sent through `ac_chat_send` or `ac_chat_reply` supports the same 
 
 File transfers are independent of a provider’s context window. The sender and receiver do not have to load a whole file into model context. Transfers are subject to the peer’s file grant, available disk space, and the retained inbox window. The receiving helper writes contiguous parts into the private body as they arrive and preserves the assembled prefix across restarts. The attachment becomes visible after the complete body passes SHA-256 verification. Set `expectReply: true` on `ac_chat_send` or `ac_chat_send_file` when you want an answer to a long question. With both helpers updated and the recipient’s attachment reply option enabled, Commander can read a complete verified UTF-8 attachment up to 64 KiB and pass it to the same isolated Claude or Codex reply turn. The reply uses the original message ID. Larger text and binary files remain readable in the inbox and can be answered manually. Channels can show the attachment preview and its inbox ID.
 
+## Read local Inbox history
+
+The owner can enumerate retained AC Chat mailboxes through the local network helper. The read works without pairing the invoking chat. It uses local history and does not require the relay to be reachable.
+
+```sh
+printf '%s' '{}' | commander-network tray chat-mailboxes
+```
+
+The `profiles` array covers configured relays. Each available entry supplies a `serverId`, the current `accountId`, and peers with `peerId`, `hasInbox`, and `hasSent`. Use the peer handle when it is present. A profile with no loaded, signed-in account or with a certificate pin mismatch is unavailable. An unreadable history is marked `history-unavailable` and healthy profiles remain usable.
+
+```sh
+printf '%s' '{"serverId":"server-id","accountId":"account-id","peerId":"peer-id","direction":"received"}' |
+  commander-network tray chat-mailbox-page
+```
+
+Read `received` and `sent` separately for each peer. Pages are newest first and default to 20 items. Pass the same scope and direction with `before` set to the returned `nextBefore` to read older items. Records include message IDs, reply links, text, and attachment metadata as available. A sent record records a local attempt. Use the signed receipt to confirm peer delivery. Both commands are restricted to the owner-local helper socket.
+
 ## Checks
 
 Run `node --test integrations/ac-chat/mcp.test.mjs` for the stdio and channel contract test. Run `TestACChatAcrossRelayEdges` with an isolated PostgreSQL and JetStream fixture for the relay path, using the setup in [the relay test guide](../../multiplayer/deploy/README.md#repeat-the-two-edge-network-test).

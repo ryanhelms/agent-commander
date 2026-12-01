@@ -118,10 +118,21 @@ func (a *Agent) storeChatSent(ctx context.Context, s identity.Session, intent ch
 }
 
 func (a *Agent) chatSentHistory(ctx context.Context, s identity.Session, binding chatBinding, before string, limit int) (any, error) {
+	result, err := a.readChatSentHistory(ctx, s, binding.peer, binding.peerHandle, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.activeChat(s, binding.token); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (a *Agent) readChatSentHistory(ctx context.Context, s identity.Session, peer, handle, before string, limit int) (any, error) {
 	if limit < 1 || limit > 32 || (before != "" && !chatMessageID(before)) {
 		return nil, actions.ErrInvalid
 	}
-	dir := a.chatSentDir(s, binding.peer)
+	dir := a.chatSentDir(s, peer)
 	items := filepath.Join(dir, "items")
 	cutoff := ""
 	if before != "" {
@@ -145,7 +156,7 @@ func (a *Agent) chatSentHistory(ctx context.Context, s identity.Session, binding
 		To         string           `json:"to"`
 		Messages   []chatSentRecord `json:"messages"`
 		NextBefore string           `json:"nextBefore,omitempty"`
-	}{To: binding.peerHandle, Messages: make([]chatSentRecord, 0, limit)}
+	}{To: handle, Messages: make([]chatSentRecord, 0, limit)}
 	for i := len(index) - 1; i >= 0; i-- {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -171,9 +182,6 @@ func (a *Agent) chatSentHistory(ctx context.Context, s identity.Session, binding
 			return nil, actions.ErrUnavailable
 		}
 		result.Messages = append(result.Messages, record)
-	}
-	if _, err := a.activeChat(s, binding.token); err != nil {
-		return nil, err
 	}
 	return result, nil
 }

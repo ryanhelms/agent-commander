@@ -722,6 +722,22 @@ func (m *Manager) Handler() http.Handler {
 		}
 		verb := r.PathValue("verb")
 		switch verb {
+		case "chat-mailboxes", "chat-mailbox-page":
+			var in chatMailboxQuery
+			d := json.NewDecoder(bytes.NewReader(raw))
+			d.DisallowUnknownFields()
+			if e = d.Decode(&in); e != nil {
+				reply(w, nil, errors.New("invalid request"))
+				return
+			}
+			var res any
+			if verb == "chat-mailboxes" {
+				res, e = m.chatMailboxes(r.Context())
+			} else {
+				res, e = m.chatMailboxPage(r.Context(), in)
+			}
+			reply(w, res, e)
+			return
 		case "remote-enable", "remote-disable", "remote-devices", "remote-revoke", "remote-rename":
 			var in remoteInput
 			d := json.NewDecoder(bytes.NewReader(raw))
