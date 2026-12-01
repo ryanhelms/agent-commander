@@ -146,6 +146,12 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if in.ChatReply && in.Text == "Reply with the multibyte sample." {
 			observed["state"], observed["reply"] = "completed", strings.Repeat("🌐", 1300)
 		}
+		if in.ChatReply && in.Text == "Previous AC Chat message from this mailbox (context only):\n42\n\nFollow-up question:\nWhat is one more?" {
+			observed["state"], observed["reply"] = "completed", "43"
+		}
+		if in.ChatReply && in.Text == "Previous AC Chat message from this mailbox (context only):\n43\n\nFollow-up question:\nWhat is one more again?" {
+			observed["state"], observed["reply"] = "completed", "44"
+		}
 		if in.ChatReply && in.Text == strings.Repeat("Long UTF-8 context: café. ", 1500)+"\nWhat is seven times eight?" {
 			observed["state"], observed["reply"] = "completed", "56"
 		}

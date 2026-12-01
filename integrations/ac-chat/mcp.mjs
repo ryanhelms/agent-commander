@@ -80,8 +80,8 @@ const tools = [
   tool('ac_chat_history', 'Read this paired peer’s received messages, newest first, including older notes and files. Pass nextBefore from a result as before to read the next older page.', {
     before: string, limit: { type: 'integer', minimum: 1, maximum: 32 },
   }, []),
-  tool('ac_chat_reply', 'Reply to the inbox item ID of an incoming note from the allowed peer. For oversized text, partLimit bounds the upload and nextPart and SHA-256 let you resume.', {
-    messageId: string, text: string, ...partControls,
+  tool('ac_chat_reply', 'Reply to the inbox item ID of an incoming note from the allowed peer. Set expectReply for an explicit question in the same thread. For oversized text, partLimit bounds the upload and nextPart and SHA-256 let you resume.', {
+    messageId: string, text: string, expectReply: { type: 'boolean' }, ...partControls,
   }, ['messageId', 'text']),
 ];
 
@@ -261,7 +261,7 @@ async function pump(current) {
 function channelEvent(note) {
   const meta = { message_id: note.id, from: note.from };
   if (note.replyTo) meta.reply_to = note.replyTo;
-  if (note.deliveryOnly || note.replyTo || (note.attachment && !note.expectReply)) meta.delivery_only = 'true';
+  if (note.deliveryOnly || (!note.expectReply && (note.replyTo || note.attachment))) meta.delivery_only = 'true';
   else if (note.expectReply) meta.reply_requested = 'true';
   if (!note.attachment) return { content: note.text, meta };
   const { name, size, sha256 } = note.attachment;
@@ -434,7 +434,9 @@ async function sendParts(to, id, file, readPart, {
 }
 
 async function sendFile(args) {
-  if (args.replyTo && args.expectReply) throw new Error('Choose either replyTo or expectReply.');
+  if (args.replyTo && args.expectReply && !binding.threadedQuestions) {
+    throw new Error('A question in the same AC Chat thread needs the updated network helper.');
+  }
   if (args.sha256 && !/^[a-f0-9]{64}$/.test(args.sha256)) throw new Error('Expected a lowercase SHA-256 digest.');
   if (((args.fromPart ?? 0) > 0 || (args.attempt ?? 0) > 0) && (!args.id || !args.sha256)) {
     throw new Error('Resume or retry with the id and SHA-256 returned by the previous upload.');
@@ -691,9 +693,13 @@ async function call(name, input) {
       () => sendLargeText(send.to, send.text, 'text-' + createHash('sha256').update(id).digest('hex')),
       send.deliveryOnly === true);
   }
-  if (oversized) return sendLargeText(binding.peer, note.text, undefined, { ...transfer, replyTo: note.messageId });
-  return withFileFallback(() => daemon('reply', note, binding.token),
-    () => sendLargeText(binding.peer, note.text, undefined, { replyTo: note.messageId }), true);
+  const { expectReply, ...reply } = note;
+  if (expectReply && !binding.threadedQuestions) {
+    throw new Error('A question in the same AC Chat thread needs the updated network helper.');
+  }
+  const asFile = () => sendLargeText(binding.peer, reply.text, undefined, { ...transfer, replyTo: reply.messageId, expectReply });
+  if (oversized) return asFile();
+  return withFileFallback(() => daemon('reply', { ...reply, ...(expectReply && { expectReply }) }, binding.token), asFile, true);
 }
 
 async function handle(line) {

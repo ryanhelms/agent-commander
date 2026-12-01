@@ -46,6 +46,7 @@ type chatInput struct {
 	AnswerMessages        bool                  `json:"answerMessages,omitempty"`
 	KeepPaired            bool                  `json:"keepPaired,omitempty"`
 	DeliveryOnly          bool                  `json:"deliveryOnly,omitempty"`
+	ExpectReply           bool                  `json:"expectReply,omitempty"`
 	AllowFrom             string                `json:"allowFrom,omitempty"`
 	To                    string                `json:"to,omitempty"`
 	Text                  string                `json:"text,omitempty"`
@@ -160,7 +161,7 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true}, nil
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
@@ -172,7 +173,7 @@ func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBi
 		// A reply belongs to the retained inbox item, even after a rebind.
 		messageID = key(binding.resource + "\x00" + in.ID)
 	}
-	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo, DeliveryOnly: in.DeliveryOnly}
+	payload := actions.ChatPayload{Text: in.Text, MessageID: messageID, ReplyTo: replyTo, DeliveryOnly: in.DeliveryOnly, ExpectReply: in.ExpectReply}
 	if !payload.Valid() {
 		return nil, actions.ErrInvalid
 	}

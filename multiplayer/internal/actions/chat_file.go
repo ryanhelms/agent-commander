@@ -56,7 +56,7 @@ func (part ChatFilePart) last() int64 {
 
 func (part ChatFilePart) Valid() bool {
 	if part.Size < 0 || part.Index < 0 || part.Index > part.last() ||
-		(part.ExpectReply && part.ReplyTo != "") || !identifier.MatchString(part.MessageID) || (part.ReplyTo != "" && !identifier.MatchString(part.ReplyTo)) || !chatFileHash.MatchString(part.SHA256) ||
+		!identifier.MatchString(part.MessageID) || (part.ReplyTo != "" && !identifier.MatchString(part.ReplyTo)) || !chatFileHash.MatchString(part.SHA256) ||
 		len(part.Name) == 0 || len(part.Name) > 240 || part.Name == "." || part.Name == ".." ||
 		strings.ContainsAny(part.Name, `/\`) || strings.ContainsFunc(part.Name, unicode.IsControl) {
 		return false
@@ -303,14 +303,14 @@ func chatFileExpectsReply(cfg Config, resource, peer string, note coordinatorNot
 		return false
 	}
 	var manifest chatFileManifest
-	return strict(body, &manifest) == nil && manifest.ExpectReply && manifest.ReplyTo == "" && manifest.ChatAttachment == *note.Attachment
+	return strict(body, &manifest) == nil && manifest.ExpectReply && manifest.ReplyTo == note.ReplyTo && manifest.ChatAttachment == *note.Attachment
 }
 
 // ManagedChatAttachmentText reads only the already published body of a
 // request from the enrolled peer. Verify it again before invoking a model.
 func ManagedChatAttachmentText(cfg Config, resource, peer string, note ChatNote) (string, error) {
 	attachment := note.Attachment
-	if !note.ExpectReply || note.ReplyTo != "" || attachment == nil ||
+	if !note.ExpectReply || attachment == nil ||
 		attachment.Size < 1 || attachment.Size > ManagedChatTextLimit {
 		return "", ErrInvalid
 	}

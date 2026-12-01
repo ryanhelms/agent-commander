@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -161,7 +162,7 @@ func (a *Agent) connectManagedChat(ctx context.Context, s identity.Session, hand
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "receiveMode": mode, "keepPaired": receiver.PairingID != "", "fileExport": true}, nil
+		"after": binding.after, "receiveMode": mode, "keepPaired": receiver.PairingID != "", "fileExport": true, "threadedQuestions": true}, nil
 }
 
 func (a *Agent) managedChatInbox(ctx context.Context, s identity.Session, handle, after string) (any, error) {
@@ -197,8 +198,9 @@ func (a *Agent) syncManagedChat(ctx context.Context, s identity.Session, lease c
 		return
 	}
 	for _, note := range inbox.Messages {
+		question := note.ReplyTo == "" || (receiver.AnswerMessages && note.ExpectReply)
 		if receiver.TurnsSettled < managedChatTurnLimit && !note.DeliveryOnly &&
-			note.ReplyTo == "" && !note.ReceivedAt.Before(receiver.StartsAt) {
+			question && !note.ReceivedAt.Before(receiver.StartsAt) {
 			var text string
 			switch {
 			case note.Attachment == nil && (receiver.AnswerMessages || note.Text == "ping"):
@@ -240,6 +242,12 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	expires := note.ReceivedAt.Add(2 * time.Minute)
 	if expires.After(receiver.ExpiresAt) {
 		expires = receiver.ExpiresAt
+	}
+	if chatMessageID(note.ReplyTo) {
+		prior, err := readChatSent(filepath.Join(a.chatSentDir(s, receiver.Peer), "items", note.ReplyTo+".json"))
+		if err == nil && prior.MessageID == note.ReplyTo && prior.Text != "" {
+			text = "Previous AC Chat message from this mailbox (context only):\n" + prior.Text + "\n\nFollow-up question:\n" + text
+		}
 	}
 	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
 		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)

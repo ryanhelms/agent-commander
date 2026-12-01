@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,11 +16,13 @@ type ChatPayload struct {
 	MessageID    string `json:"messageId"`
 	ReplyTo      string `json:"replyTo,omitempty"`
 	DeliveryOnly bool   `json:"deliveryOnly,omitempty"`
+	ExpectReply  bool   `json:"expectReply,omitempty"`
 }
 
 func (p ChatPayload) Valid() bool {
 	return ChatInlineTextFits(p.Text) && identifier.MatchString(p.MessageID) &&
-		(p.ReplyTo == "" || identifier.MatchString(p.ReplyTo))
+		(p.ReplyTo == "" || identifier.MatchString(p.ReplyTo)) &&
+		(!p.ExpectReply || (p.ReplyTo != "" && !p.DeliveryOnly))
 }
 
 func ChatInlineTextFits(text string) bool {
@@ -36,10 +39,21 @@ func chatMessage(ctx context.Context, cfg Config, r Resource, req Request, id st
 	if strict(req.Payload, &payload) != nil || !payload.Valid() {
 		return nil, ErrInvalid
 	}
-	return appendMailboxNote(ctx, chatPath(cfg, r.ID), coordinatorNote{
+	path := chatPath(cfg, r.ID)
+	var preserveIntent func() error
+	if payload.ExpectReply {
+		preserveIntent = func() error {
+			marker := chatReplyRequestPath(path, id)
+			if err := privateDir(filepath.Dir(marker)); err != nil {
+				return ErrUnavailable
+			}
+			return save(marker, true)
+		}
+	}
+	return appendMailboxNote(ctx, path, coordinatorNote{
 		ID: id, Peer: req.Peer, Resource: r.ID, Text: payload.Text,
 		MessageID: payload.MessageID, ReplyTo: payload.ReplyTo, DeliveryOnly: payload.DeliveryOnly,
-	}, recoverOnly, nil, true)
+	}, recoverOnly, preserveIntent, true)
 }
 
 type ChatNote struct {
@@ -144,11 +158,23 @@ func chatInbox(ctx context.Context, cfg Config, resource, peer, after, replyTo s
 	}
 }
 
+// Keep inline reply intent outside the note snapshot so an older helper
+// can still read the mailbox during a downgrade.
+func chatReplyRequestPath(path, id string) string {
+	return filepath.Join(filepath.Dir(path), "reply-requests", id+".json")
+}
+
 func chatNoteView(cfg Config, note coordinatorNote, includeReplyIntent bool) ChatNote {
 	message := ChatNote{ID: note.ID, Text: note.Text, MessageID: note.MessageID,
 		ReplyTo: note.ReplyTo, ReceivedAt: note.ReceivedAt, Attachment: note.Attachment, DeliveryOnly: note.DeliveryOnly}
-	if includeReplyIntent && note.Attachment != nil && note.ReplyTo == "" {
-		message.ExpectReply = chatFileExpectsReply(cfg, note.Resource, note.Peer, note)
+	if includeReplyIntent {
+		if note.Attachment != nil {
+			message.ExpectReply = chatFileExpectsReply(cfg, note.Resource, note.Peer, note)
+		} else if note.ReplyTo != "" {
+			raw, err := os.ReadFile(chatReplyRequestPath(chatPath(cfg, note.Resource), note.ID))
+			var requested bool
+			message.ExpectReply = err == nil && strict(raw, &requested) == nil && requested
+		}
 	}
 	return message
 }

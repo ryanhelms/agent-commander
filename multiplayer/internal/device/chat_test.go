@@ -112,7 +112,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		Messages []struct {
 			ID, From, Text, MessageID, ReplyTo string
 			Attachment                         *actions.ChatAttachment
-			DeliveryOnly                       bool
+			DeliveryOnly, ExpectReply          bool
 		}
 	}
 	var received inbox
@@ -420,7 +420,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	// old expiry. Fast-forward both durable records with the helper stopped.
 	var persistent struct{ KeepPaired bool }
 	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle,
-		Anchor: nick.run, AnswerMessages: true, KeepPaired: true}, &persistent)
+		Anchor: nick.run, AnswerMessages: true, AnswerTextAttachments: true, KeepPaired: true}, &persistent)
 	if !persistent.KeepPaired {
 		t.Fatal("persistent pairing was not reported")
 	}
@@ -528,6 +528,45 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 	must(ryan, "wait", managedSender.Token, chatInput{WaitSeconds: 10, ReplyTo: renewedQuestion.MessageID}, &renewedAnswer)
 	if len(renewedAnswer.Messages) != 1 || renewedAnswer.Messages[0].Text != "42" {
 		t.Fatalf("renewed receiver did not reply: %+v", renewedAnswer)
+	}
+	ryanTurnsBeforeThread := ryan.workspaceStarts.Load()
+	var threadedQuestion struct{ MessageID string }
+	must(ryan, "reply", managedSender.Token, chatInput{MessageID: renewedAnswer.Messages[0].ID,
+		Text: "What is one more?", ExpectReply: true}, &threadedQuestion)
+	var threadedAnswer inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: threadedQuestion.MessageID, WaitSeconds: 10}, &threadedAnswer)
+	if len(threadedAnswer.Messages) != 1 || threadedAnswer.Messages[0].Text != "43" || threadedAnswer.Messages[0].ExpectReply {
+		t.Fatalf("threaded inline question lost its prior answer: %+v", threadedAnswer)
+	}
+	threadedBytes := []byte("What is one more again?")
+	threadedDigest := sha256.Sum256(threadedBytes)
+	part := &actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{Name: "question.txt",
+		Size: int64(len(threadedBytes)), SHA256: hex.EncodeToString(threadedDigest[:])},
+		Data: threadedBytes, ExpectReply: true}
+	var threadedFile struct{ MessageID string }
+	must(ryan, "file-part", managedSender.Token, chatInput{To: nick.handle, ID: "threaded-file-question",
+		ReplyTo: threadedAnswer.Messages[0].ID, File: part}, &threadedFile)
+	var threadedFileAnswer inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: threadedFile.MessageID, WaitSeconds: 10}, &threadedFileAnswer)
+	if len(threadedFileAnswer.Messages) != 1 || threadedFileAnswer.Messages[0].Text != "44" || threadedFileAnswer.Messages[0].ExpectReply {
+		t.Fatalf("threaded file question lost its prior answer: %+v", threadedFileAnswer)
+	}
+	var threadedInbox inbox
+	must(nick, "inbox-managed", "", chatInput{As: nick.handle}, &threadedInbox)
+	for _, expected := range []struct{ question, parent string }{
+		{threadedQuestion.MessageID, renewedAnswer.Messages[0].MessageID},
+		{threadedFile.MessageID, threadedAnswer.Messages[0].MessageID},
+	} {
+		marked := false
+		for _, note := range threadedInbox.Messages {
+			marked = marked || (note.MessageID == expected.question && note.ReplyTo == expected.parent && note.ExpectReply)
+		}
+		if !marked {
+			t.Fatal("the inbound thread lost its parent edge or explicit request flag")
+		}
+	}
+	if ryan.workspaceStarts.Load() != ryanTurnsBeforeThread {
+		t.Fatal("receiving an automatic answer triggered another automatic turn")
 	}
 	var multibyteQuestion struct{ MessageID string }
 	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, ID: "managed-multibyte-answer",

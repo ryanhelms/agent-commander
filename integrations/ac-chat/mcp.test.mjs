@@ -80,7 +80,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
     const input = JSON.parse(Buffer.concat(buffers));
     let data;
     if (req.url === '/chat/bind') {
-      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom };
+      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom, threadedQuestions: true };
     } else if (req.url === '/chat/bind-managed') {
       assert.deepEqual(input, { as: 'nicc', allowFrom: 'ryan', anchor: 'pilot-run', answerMessages: true, answerTextAttachments: true, keepPaired: true });
       assert.equal(req.headers.authorization, undefined);
@@ -132,8 +132,13 @@ test('existing chats bind locally, get a channel notification and correlate a re
     } else if (req.url === '/chat/reply') {
       assert.equal(req.headers.authorization, 'Bearer private-nicc');
       assert.equal(input.messageId, 'inbox-note');
-      assert.equal(input.text, 'pong');
-      data = { messageId: 'response' };
+      if (input.text === 'pong') {
+        assert.equal(input.expectReply, undefined);
+        data = { messageId: 'response' };
+      } else {
+        assert.deepEqual(input, { messageId: 'inbox-note', text: 'Can you explain?', expectReply: true });
+        data = { messageId: 'question-in-thread' };
+      }
     } else if (req.headers.authorization === 'Bearer private-ryan' && input.after?.startsWith('burst-')) {
       assert.equal(input.waitSeconds, 0);
       const offset = burst.findIndex(note => note.id === input.after) + 1;
@@ -196,6 +201,11 @@ test('existing chats bind locally, get a channel notification and correlate a re
   assert.equal(statusChecks, 2);
   const reply = await receiver.call('tools/call', { name: 'ac_chat_reply', arguments: { messageId: 'inbox-note', text: 'pong' } });
   assert.equal(JSON.parse(reply.content[0].text).messageId, 'response');
+  const threaded = await receiver.call('tools/call', {
+    name: 'ac_chat_reply', arguments: { messageId: 'inbox-note', text: 'Can you explain?', expectReply: true },
+  });
+  assert.equal(JSON.parse(threaded.content[0].text).messageId, 'question-in-thread');
+
   const result = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { replyTo: 'request' } });
   assert.equal(JSON.parse(result.content[0].text).messages[0].text, 'pong');
   const managed = await receiver.call('tools/call', {
@@ -345,7 +355,8 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
   const attachment = { name: 'message.txt', size: 8192, sha256: 'f'.repeat(64) };
   const update = { id: 'long-update', from: 'ryan', attachment };
   const question = { id: 'long-question', from: 'ryan', attachment, expectReply: true };
-  send(afterLate, { messages: [update, question] });
+  const threaded = { id: 'threaded-question', from: 'ryan', text: 'Can you explain?', replyTo: 'thread-parent', expectReply: true };
+  send(afterLate, { messages: [update, question, threaded] });
   const updateEvent = (await receiver.receive()).params;
   const questionEvent = (await receiver.receive()).params;
   assert.equal(updateEvent.meta.message_id, 'long-update');
@@ -354,6 +365,10 @@ test('Claude Channels deliver idle follow-ups and suppress only replies returned
   assert.equal(questionEvent.meta.message_id, 'long-question');
   assert.equal(questionEvent.meta.reply_requested, 'true');
   assert.equal(questionEvent.meta.delivery_only, undefined);
+  const threadedEvent = (await receiver.receive()).params;
+  assert.deepEqual(threadedEvent.meta, {
+    message_id: 'threaded-question', from: 'ryan', reply_to: 'thread-parent', reply_requested: 'true',
+  });
   assert.equal(questionEvent.meta.attachment_name, attachment.name);
 });
 
