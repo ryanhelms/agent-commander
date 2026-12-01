@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1153,4 +1153,56 @@ test('a background upload can be queued in one MCP session and read or cancelled
   await call(second, 'ac_chat_connect_managed', { as: 'ryan' });
   assert.deepEqual(await call(second, 'ac_chat_upload_status', { id: job.id }), job);
   assert.equal((await call(second, 'ac_chat_cancel_upload', { id: job.id })).status, 'cancelled');
+});
+
+test('attachment questions are optional, capability gated, and passed through each file path', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ac-file-question-'));
+  const socket = join(dir, 'mcp.sock');
+  const path = join(dir, 'document.txt');
+  await writeFile(path, 'Dock: 9');
+  let updated = false;
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    const input = JSON.parse(Buffer.concat(buffers));
+    requests.push([req.url, input]);
+    const data = req.url === '/chat/connect-managed'
+      ? { token: 'token', handle: 'alice', peer: 'bob', backgroundUploads: true, fileQuestions: updated }
+      : { messageId: 'attachment-test-id', status: 'queued' };
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ ok: true, data }));
+  });
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const bridge = client(t, socket, false);
+  const call = (name, args) => bridge.call('tools/call', { name, arguments: args });
+  const note = { to: 'bob', path, question: 'Which dock?', expectReply: true };
+  await call('ac_chat_connect_managed', { as: 'alice' });
+  const legacy = await call('ac_chat_send_file', { ...note, background: true });
+  assert.equal(legacy.isError, true);
+  assert.match(legacy.content[0].text, /updated AC Chat network helper/);
+  assert.equal(requests.length, 1);
+  await call('ac_chat_send_file', { to: 'bob', path, background: true });
+  assert.equal(requests.at(-1)[0], '/chat/queue-file');
+  assert.equal('question' in requests.at(-1)[1], false);
+
+  updated = true;
+  await call('ac_chat_connect_managed', { as: 'alice' });
+  const missingConsent = await call('ac_chat_send_file', { ...note, expectReply: false });
+  assert.equal(missingConsent.isError, true);
+  assert.match(missingConsent.content[0].text, /needs expectReply/);
+  assert.equal(requests.at(-1)[0], '/chat/connect-managed');
+  await call('ac_chat_send_file', { ...note, background: true });
+  assert.equal(requests.at(-1)[0], '/chat/queue-file');
+  assert.equal(requests.at(-1)[1].question, note.question);
+  await call('ac_chat_send_file', { ...note });
+  assert.equal(requests.at(-1)[0], '/chat/file-part');
+  assert.equal(requests.at(-1)[1].file.question, note.question);
+  assert.equal(Buffer.from(requests.at(-1)[1].file.data, 'base64').toString(), 'Dock: 9');
 });

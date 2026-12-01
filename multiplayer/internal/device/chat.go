@@ -53,6 +53,7 @@ type chatInput struct {
 	AnswerMessages        bool                   `json:"answerMessages,omitempty"`
 	KeepPaired            bool                   `json:"keepPaired,omitempty"`
 	DeliveryOnly          bool                   `json:"deliveryOnly,omitempty"`
+	Question              string                 `json:"question,omitempty"`
 	ExpectReply           bool                   `json:"expectReply,omitempty"`
 	AllowFrom             string                 `json:"allowFrom,omitempty"`
 	To                    string                 `json:"to,omitempty"`
@@ -172,7 +173,7 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	a.chat = binding
 	a.chatMu.Unlock()
 	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
-		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true, "questionFileFallback": true, "filePartBatches": true, "backgroundUploads": in.KeepPaired}, nil
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires, "fileExport": true, "fileQuestions": true, "threadedQuestions": true, "distinctReplies": true, "namedTopics": true, "questionFileFallback": true, "filePartBatches": true, "backgroundUploads": in.KeepPaired}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
@@ -318,6 +319,10 @@ func (a *Agent) submitResolvedChat(ctx context.Context, s identity.Session, bind
 	if sent.content.Topic != nil && !offersNamedChatTopics(destination.Capabilities) {
 		return nil, errors.New("the paired peer needs a network helper that supports named AC Chat topics")
 	}
+	if sent.content.Question != "" && !offersFileQuestions(destination.Capabilities) {
+		return nil, errors.New("the paired peer needs a network helper that supports separate AC Chat attachment questions")
+	}
+
 	target := Target{destination.ID, action, raw}
 	if previousOperation != "" {
 		if err := a.authorizeChatFileRetry(ctx, s, binding, previousOperation, target); err != nil {
@@ -444,6 +449,10 @@ func offersNamedChatTopics(capabilities *control.Capabilities) bool {
 	return capabilities != nil && slices.Contains(capabilities.Tools, actions.ChatTopicsCapability)
 }
 
+func offersFileQuestions(capabilities *control.Capabilities) bool {
+	return capabilities != nil && slices.Contains(capabilities.Tools, actions.ChatFileQuestionCapability)
+}
+
 func inlineChatReplyID(resource, replyID string) string {
 	return key(resource + "\x00" + replyID)
 }
@@ -523,7 +532,7 @@ func (a *Agent) sendChatFileWindow(ctx context.Context, s identity.Session, bind
 	}
 	first := in.Files[0]
 	for i, part := range in.Files {
-		if part.Index < 0 || part.ChatAttachment != first.ChatAttachment || part.ExpectReply != first.ExpectReply ||
+		if part.Index < 0 || part.ChatAttachment != first.ChatAttachment || part.ExpectReply != first.ExpectReply || part.Question != first.Question ||
 			(i > 0 && (part.Index == 0 || part.Index-1 != in.Files[i-1].Index)) {
 			return nil, actions.ErrInvalid
 		}
@@ -759,11 +768,12 @@ func (a *Agent) verifyChatTopic(s identity.Session, peer, messageID string, actu
 }
 
 type chatFilePartStatus struct {
-	Index      int64                   `json:"index"`
-	Status     string                  `json:"status"`
-	Retryable  bool                    `json:"retryable,omitempty"`
-	Attachment *actions.ChatAttachment `json:"attachment,omitempty"`
-	Topic      *actions.ChatTopic      `json:"topic,omitempty"`
+	QuestionSHA256 string                  `json:"questionSha256,omitempty"`
+	Index          int64                   `json:"index"`
+	Status         string                  `json:"status"`
+	Retryable      bool                    `json:"retryable,omitempty"`
+	Attachment     *actions.ChatAttachment `json:"attachment,omitempty"`
+	Topic          *actions.ChatTopic      `json:"topic,omitempty"`
 }
 
 func (a *Agent) chatFilePartStatus(ctx context.Context, s identity.Session, binding chatBinding, messageID string, index int64, attempt int) (chatFilePartStatus, error) {
@@ -777,22 +787,37 @@ func (a *Agent) chatFilePartStatus(ctx context.Context, s identity.Session, bind
 	if part.Status == "completed" {
 		value, _ := json.Marshal(row["result"])
 		var proof struct {
-			MessageID  string
-			Attachment *actions.ChatAttachment
-			Topic      *actions.ChatTopic
+			QuestionSHA256 string
+			MessageID      string
+			Attachment     *actions.ChatAttachment
+			Topic          *actions.ChatTopic
 		}
 		if json.Unmarshal(value, &proof) != nil || proof.MessageID != messageID {
 			part.Status = "unverified"
 		} else if proof.Attachment != nil {
 			topic, valid := a.verifyChatTopic(s, binding.peer, messageID, proof.Topic)
-			if !valid {
+			if !valid || !a.verifyFileQuestionReceipt(s, binding.peer, messageID, proof.QuestionSHA256) {
 				part.Status = "unverified"
 			} else {
-				part.Attachment, part.Topic = proof.Attachment, topic
+				part.Attachment, part.Topic, part.QuestionSHA256 = proof.Attachment, topic, proof.QuestionSHA256
 			}
 		}
 	}
 	return part, nil
+}
+
+func (a *Agent) verifyFileQuestionReceipt(s identity.Session, peer, messageID, digest string) bool {
+	record, err := readChatSent(filepath.Join(a.chatSentDir(s, peer), "items", messageID+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return digest == "" // Old receipts can predate the local sent journal.
+	}
+	if err != nil || record.MessageID != messageID {
+		return false
+	}
+	if record.Question == "" {
+		return digest == ""
+	}
+	return digest == key(record.Question)
 }
 
 func (a *Agent) chatFileStatus(ctx context.Context, s identity.Session, binding chatBinding, in chatInput) (any, error) {

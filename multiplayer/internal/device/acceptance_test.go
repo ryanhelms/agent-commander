@@ -149,6 +149,59 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if in.ChatReply && (in.Text == "What is six times seven?" || strings.HasSuffix(in.Text, "\n\nFollow-up question:\nWhat is six times seven?")) {
 			observed["state"], observed["reply"] = "completed", "42"
 		}
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "Many pages fixture") {
+			_, raw, found := strings.Cut(in.Text, "\n")
+			var body struct {
+				Question string `json:"question"`
+				Page     string `json:"document_page"`
+				Notes    string `json:"earlier_notes"`
+			}
+			if !found || json.Unmarshal([]byte(raw), &body) != nil || body.Question != "Many pages fixture" {
+				http.Error(w, "malformed multipage fixture", http.StatusBadRequest)
+				return
+			}
+			var page int
+			if _, err := fmt.Sscanf(body.Page, "page=%02d", &page); err != nil || page < 0 || page >= 36 {
+				http.Error(w, "invalid page marker", http.StatusBadRequest)
+				return
+			}
+			wantPrevious := ""
+			if page > 0 {
+				wantPrevious = fmt.Sprintf("%d pages verified", page)
+			}
+			if body.Notes != wantPrevious {
+				http.Error(w, "skipped or out-of-order page", http.StatusBadRequest)
+				return
+			}
+			observed["state"], observed["reply"] = "completed", fmt.Sprintf("%d pages verified", page+1)
+		}
+
+		if in.ChatReply && strings.HasPrefix(id, "page-") && strings.Contains(in.Text, "Paged scheduling fixture") {
+			_, raw, found := strings.Cut(in.Text, "\n")
+			var page struct {
+				Question string `json:"question"`
+				Page     string `json:"document_page"`
+				Notes    string `json:"earlier_notes"`
+			}
+			if !found || json.Unmarshal([]byte(raw), &page) != nil || page.Question != "Paged scheduling fixture" {
+				http.Error(w, "invalid paged fixture", http.StatusBadRequest)
+				return
+			}
+			switch {
+			case strings.Contains(page.Page, "A=14") && page.Notes == "":
+				observed["state"], observed["reply"] = "completed", "Verified earlier A=14"
+			case strings.Contains(page.Page, "B=28") && page.Notes == "Verified earlier A=14":
+				if strings.HasSuffix(id, "-retry") {
+					observed["state"], observed["reply"] = "completed", "42"
+				} else {
+					observed["state"], observed["failure"] = "failed", hostkit.ChatProviderThrottled
+				}
+			default:
+				http.Error(w, "page content or saved notes did not match", http.StatusBadRequest)
+				return
+			}
+		}
+
 		if in.ChatReply && in.Text == "Rate-limit this fixture question." {
 			if strings.HasSuffix(id, "-retry") {
 				observed["state"], observed["reply"] = "completed", "42"

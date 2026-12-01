@@ -29,6 +29,7 @@ type chatUploadSource struct {
 }
 
 type chatUploadSpec struct {
+	Question                                      string `json:",omitempty"`
 	Path, ExpectedSHA256, Topic, ReplyTo, ReplyID string
 	ExpectReply                                   bool
 }
@@ -141,13 +142,14 @@ func (a *Agent) queueChatUpload(ctx context.Context, s identity.Session, binding
 		return chatUploadProgress{}, err
 	}
 	spec := chatUploadSpec{Path: filepath.Clean(in.UploadPath), ExpectedSHA256: in.ExpectedSHA256, Topic: in.Topic,
-		ReplyTo: in.ReplyTo, ReplyID: in.ReplyID, ExpectReply: in.ExpectReply}
+		ReplyTo: in.ReplyTo, ReplyID: in.ReplyID, ExpectReply: in.ExpectReply, Question: in.Question}
 	name := in.UploadName
 	if name == "" {
 		name = filepath.Base(spec.Path)
 	}
 	// Validate metadata before persisting. The same validator runs for real parts.
-	empty := actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{Name: name, SHA256: key("")}, MessageID: key(in.ID)}
+	empty := actions.ChatFilePart{ChatAttachment: actions.ChatAttachment{Name: name, SHA256: key("")}, MessageID: key(in.ID),
+		ExpectReply: spec.ExpectReply, Question: spec.Question}
 	if !empty.Valid() {
 		return chatUploadProgress{}, actions.ErrInvalid
 	}
@@ -167,6 +169,16 @@ func (a *Agent) queueChatUpload(ctx context.Context, s identity.Session, binding
 			return chatUploadProgress{}, err
 		}
 	}
+	if spec.Question != "" {
+		_, peer, err := a.resolveChatRecipient(ctx, s, binding, actions.ChatFileAction)
+		if err != nil {
+			return chatUploadProgress{}, err
+		}
+		if !offersFileQuestions(peer.Capabilities) {
+			return chatUploadProgress{}, errors.New("the paired peer needs a network helper that supports separate AC Chat attachment questions")
+		}
+	}
+
 	file, source, err := uploadSource(spec.Path)
 	if err != nil {
 		return chatUploadProgress{}, errors.New("the AC Chat upload could not open its source file")
@@ -524,7 +536,7 @@ func (job *chatUploadJob) readParts(binding chatBinding, file *os.File, first, e
 		if _, err := file.ReadAt(data, offset); err != nil {
 			return chatInput{}, errChatUploadSourceChanged
 		}
-		in.Files = append(in.Files, actions.ChatFilePart{ChatAttachment: job.Attachment, Index: index, Data: data, ExpectReply: job.Spec.ExpectReply})
+		in.Files = append(in.Files, actions.ChatFilePart{ChatAttachment: job.Attachment, Index: index, Data: data, ExpectReply: job.Spec.ExpectReply, Question: job.Spec.Question})
 	}
 	stamp, err := uploadFileStamp(file)
 	if err != nil || stamp != job.Source {

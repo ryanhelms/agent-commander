@@ -21,6 +21,7 @@ import (
 const chatSentTimestamp = "20060102T150405.000000000Z"
 
 type chatSentContent struct {
+	Question     string                  `json:"question,omitempty"`
 	MessageID    string                  `json:"messageId"`
 	ReplyTo      string                  `json:"replyTo,omitempty"`
 	Text         string                  `json:"text,omitempty"`

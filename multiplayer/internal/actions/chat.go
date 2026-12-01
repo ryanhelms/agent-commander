@@ -138,6 +138,7 @@ type ChatNote struct {
 	Attachment   *ChatAttachment `json:"attachment,omitempty"`
 	DeliveryOnly bool            `json:"deliveryOnly,omitempty"`
 	ExpectReply  bool            `json:"expectReply,omitempty"`
+	Question     string          `json:"question,omitempty"`
 	Topic        *ChatTopic      `json:"topic,omitempty"`
 }
 
@@ -250,7 +251,7 @@ func chatNoteView(cfg Config, note coordinatorNote, includeReplyIntent bool) Cha
 	message.Topic, _ = loadChatTopic(chatTopicPath(chatPath(cfg, note.Resource), note.ID))
 	if includeReplyIntent {
 		if note.Attachment != nil {
-			message.ExpectReply = chatFileExpectsReply(cfg, note.Resource, note.Peer, note)
+			message.ExpectReply, message.Question = chatFileReplyRequest(cfg, note.Resource, note.Peer, note)
 		} else if note.ReplyTo != "" {
 			raw, err := os.ReadFile(chatReplyRequestPath(chatPath(cfg, note.Resource), note.ID))
 			var requested bool
