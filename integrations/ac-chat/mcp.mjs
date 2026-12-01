@@ -23,16 +23,16 @@ const offset = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
 
 const string = { type: 'string', minLength: 1 };
 const tools = [
-  tool('ac_chat_setup', 'Bind this session as your relay handle for one paired peer. Use only on explicit request.', {
-    as: string, allowFrom: string,
+  tool('ac_chat_setup', 'Bind this session as your relay handle for one paired peer. Set keepPaired only when the owner requests a persistent mailbox.', {
+    as: string, allowFrom: string, keepPaired: { type: 'boolean' },
   }, ['as', 'allowFrom']),
-  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies to the selected peer.', {
-    as: string, allowFrom: string, anchor: string, answerMessages: { type: 'boolean' },
+  tool('ac_chat_setup_managed', 'With the owner’s explicit approval, enable a Commander-managed receiver with no open chat. Set answerMessages only when the owner authorizes automatic text-only replies. Set keepPaired only when the owner requests a persistent mailbox.', {
+    as: string, allowFrom: string, anchor: string, keepPaired: { type: 'boolean' }, answerMessages: { type: 'boolean' },
   }, ['as', 'allowFrom', 'anchor']),
-  tool('ac_chat_stop_managed', 'Disable this handle’s Commander-managed receiver.', {
+  tool('ac_chat_stop_managed', 'Disable this handle’s Commander-managed receiver and revoke an active persistent AC Chat pairing.', {
     as: string,
   }, ['as']),
-  tool('ac_chat_connect_managed', 'Connect this chat to send and read without disabling the active managed receiver.', {
+  tool('ac_chat_connect_managed', 'Connect this chat to your opted-in mailbox without replacing its receiver mode.', {
     as: string,
   }, ['as']),
   tool('ac_chat_managed_inbox', 'Read notes from the allowed peer without changing managed mode.', {
@@ -379,6 +379,7 @@ async function call(name, input) {
     return {
       handle: binding.handle,
       peer: binding.peer,
+      keepPaired: next.keepPaired === true,
       receiveMode: channel ? 'claude-code-channel' : 'tool-wait',
       ...(channel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
     };
@@ -393,7 +394,12 @@ async function call(name, input) {
     const next = await daemon('connect-managed', args);
     if (!next?.token) throw new Error('AC did not issue a chat binding.');
     binding = next;
-    return { handle: next.handle, peer: next.peer, receiveMode: next.receiveMode };
+    const useChannel = channel && next.receiveMode === 'tool-wait';
+    if (useChannel) channelTask = next;
+    return { handle: next.handle, peer: next.peer, keepPaired: next.keepPaired === true,
+      receiveMode: useChannel ? 'claude-code-channel' : next.receiveMode,
+      ...(useChannel && { idleDelivery: 'confirm the Claude Code startup notice says this channel injects into the session' }),
+    };
   }
   if (name === 'ac_chat_managed_inbox') return daemon('inbox-managed', args);
   if (!binding) throw new Error('Bind this session with ac_chat_setup first.');

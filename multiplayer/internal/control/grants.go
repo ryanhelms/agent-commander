@@ -26,10 +26,11 @@ type LimitUsage struct {
 }
 
 type grantPolicy struct {
-	Actions   []string  `json:"actions"`
-	ExpiresAt time.Time `json:"expires_at"`
-	MaxUses   int64     `json:"max_uses"`
-	Limits    []Limit   `json:"limits"`
+	Actions     []string  `json:"actions"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	MaxUses     int64     `json:"max_uses"`
+	Limits      []Limit   `json:"limits"`
+	chatPairing string
 }
 
 func (g *grantPolicy) validate(now time.Time) error {
@@ -249,9 +250,9 @@ func (g grantPolicy) replace(ctx context.Context, tx pgx.Tx, res, peer, source s
 			}
 		}
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO mp_grants(resource,grantee,actions,expires_at,max_uses,per_action,source) VALUES($1,$2,$3,$4,$5,$6,$7)
+	_, err := tx.Exec(ctx, `INSERT INTO mp_grants(resource,grantee,actions,expires_at,max_uses,per_action,source,chat_pairing) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
         ON CONFLICT(resource,grantee,source) DO UPDATE SET actions=EXCLUDED.actions,expires_at=EXCLUDED.expires_at,
-        max_uses=EXCLUDED.max_uses,per_action=EXCLUDED.per_action`, res, peer, g.Actions, g.ExpiresAt, g.MaxUses, g.Limits != nil, source)
+        max_uses=EXCLUDED.max_uses,per_action=EXCLUDED.per_action,chat_pairing=EXCLUDED.chat_pairing`, res, peer, g.Actions, g.ExpiresAt, g.MaxUses, g.Limits != nil, source, g.chatPairing)
 	if err != nil {
 		return err
 	}

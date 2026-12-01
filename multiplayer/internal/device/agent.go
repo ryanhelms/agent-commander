@@ -78,6 +78,7 @@ type Agent struct {
 	chat     chatBinding
 
 	managedChatMu sync.Mutex
+	chatRenewAt   time.Time
 
 	grantReadMu sync.Mutex
 	receiptMu   sync.Mutex

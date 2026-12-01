@@ -21,6 +21,7 @@ import (
 type chatBinding struct {
 	user, device, resource, handle, peer, peerHandle, token, after string
 	expires                                                        time.Time
+	pairingID                                                      string
 }
 
 type chatInput struct {
@@ -29,6 +30,7 @@ type chatInput struct {
 	File           *actions.ChatFilePart `json:"file,omitempty"`
 	Offset         int64                 `json:"offset,omitempty"`
 	AnswerMessages bool                  `json:"answerMessages,omitempty"`
+	KeepPaired     bool                  `json:"keepPaired,omitempty"`
 	DeliveryOnly   bool                  `json:"deliveryOnly,omitempty"`
 	AllowFrom      string                `json:"allowFrom,omitempty"`
 	To             string                `json:"to,omitempty"`
@@ -94,25 +96,27 @@ func (a *Agent) enrollChat(ctx context.Context, s identity.Session, in chatInput
 			}
 		}
 	}
-	expires := time.Now().UTC().Add(24 * time.Hour)
 	inbox, err := actions.ChatInbox(ctx, config, resource, peer.User, "", "", 0)
 	if err != nil {
 		return chatBinding{}, err
 	}
-	if err := a.grant(ctx, s, input{
-		Resource: resource, Handle: peer.Handle, Capability: actions.ChatAction, Approval: "auto", ExpiresAt: expires,
-	}, false); err != nil {
-		return chatBinding{}, err
-	}
-	if err := a.grant(ctx, s, input{
-		Resource: resource, Handle: peer.Handle, Capability: actions.ChatFileAction, Approval: "auto",
-		ExpiresAt: expires, MaxUses: 1000000,
-	}, false); err != nil {
-		return chatBinding{}, err
-	}
 	binding := chatBinding{
 		user: s.User, device: s.Device, resource: resource, handle: owner.Handle,
-		peer: peer.User, peerHandle: peer.Handle, token: newID(), expires: expires,
+		peer: peer.User, peerHandle: peer.Handle, token: newID(),
+		expires: time.Now().UTC().Add(24 * time.Hour),
+	}
+	if !in.KeepPaired {
+		if err := a.grant(ctx, s, input{
+			Resource: resource, Handle: peer.Handle, Capability: actions.ChatAction, Approval: "auto", ExpiresAt: binding.expires,
+		}, false); err != nil {
+			return chatBinding{}, err
+		}
+		if err := a.grant(ctx, s, input{
+			Resource: resource, Handle: peer.Handle, Capability: actions.ChatFileAction, Approval: "auto",
+			ExpiresAt: binding.expires, MaxUses: control.ChatFileUses,
+		}, false); err != nil {
+			return chatBinding{}, err
+		}
 	}
 	if len(inbox.Messages) > 0 {
 		binding.after = inbox.Messages[len(inbox.Messages)-1].ID
@@ -129,13 +133,20 @@ func (a *Agent) bindChat(ctx context.Context, s identity.Session, in chatInput) 
 	if err != nil {
 		return nil, err
 	}
-	if err := a.setManagedChat(s, nil); err != nil {
+	if in.KeepPaired {
+		receiver := managedReceiver(binding, chatInput{})
+		if err := a.enrollChatPairing(ctx, s, &receiver); err != nil {
+			return nil, err
+		}
+		binding.expires, binding.pairingID = receiver.ExpiresAt, receiver.PairingID
+	} else if err := a.setManagedChat(s, nil); err != nil {
 		return nil, err
 	}
 	a.chatMu.Lock()
 	a.chat = binding
 	a.chatMu.Unlock()
-	return map[string]string{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle, "after": binding.after}, nil
+	return map[string]any{"token": binding.token, "handle": binding.handle, "peer": binding.peerHandle,
+		"after": binding.after, "keepPaired": binding.pairingID != "", "expiresAt": binding.expires}, nil
 }
 
 func (a *Agent) sendChat(ctx context.Context, s identity.Session, binding chatBinding, in chatInput, replyTo string) (any, error) {
@@ -380,7 +391,7 @@ func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
 		reply(w, out, err)
 		return
 	case "connect-managed":
-		out, err := a.connectManagedChat(s, in.As)
+		out, err := a.connectManagedChat(r.Context(), s, in.As)
 		reply(w, out, err)
 		return
 	case "inbox-managed":
@@ -388,7 +399,7 @@ func (a *Agent) serveChat(w http.ResponseWriter, r *http.Request) {
 		reply(w, out, err)
 		return
 	case "unbind-managed":
-		reply(w, nil, a.unbindManagedChat(s, in.As))
+		reply(w, nil, a.unbindManagedChat(r.Context(), s, in.As))
 		return
 	}
 	header := r.Header.Values("Authorization")

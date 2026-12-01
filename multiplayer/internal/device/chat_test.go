@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -14,7 +16,9 @@ import (
 	"time"
 
 	"agentcommander.network/pilot/internal/actions"
+	"agentcommander.network/pilot/internal/control"
 	"agentcommander.network/pilot/internal/testpilot"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestACChatAcrossRelayEdges(t *testing.T) {
@@ -273,4 +277,103 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		t.Fatalf("expected a specific exhausted grant error with file availability, got %q %+v", errText, refusal)
 	}
 	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
+
+	// The device renews its standing mailbox after being offline beyond the
+	// old expiry. Fast-forward both durable records with the helper stopped.
+	var persistent struct{ KeepPaired bool }
+	must(nick, "bind-managed", "", chatInput{As: nick.handle, AllowFrom: ryan.handle,
+		Anchor: nick.run, AnswerMessages: true, KeepPaired: true}, &persistent)
+	if !persistent.KeepPaired {
+		t.Fatal("persistent pairing was not reported")
+	}
+	nick.agent.Close()
+	nick.agent.mu.Lock()
+	paired := *nick.agent.policy.ManagedChat
+	nick.agent.mu.Unlock()
+	expired := time.Now().UTC().Add(-time.Minute)
+	db, err := pgxpool.New(ctx, pilot.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(ctx, `UPDATE mp_grants SET expires_at=$2,used=max_uses WHERE resource=$1`, paired.Resource, expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE mp_grant_limits SET expires_at=$2,used=max_uses WHERE resource=$1`, paired.Resource, expired); err != nil {
+		t.Fatal(err)
+	}
+	if err := nick.agent.saveChatPairing(nickSession, &paired, control.ChatPairingWindow{
+		StartsAt: expired.Add(-24 * time.Hour), ExpiresAt: expired,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	paired.TurnsSettled = managedChatTurnLimit
+	if err := nick.agent.setManagedChat(nickSession, &paired); err != nil {
+		t.Fatal(err)
+	}
+	nick.agent, err = New(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nick.agent.Close)
+	nick.api = nick.agent.Handler()
+	nick.waitOnline(t, ctx)
+	for {
+		nick.agent.mu.Lock()
+		current := nick.agent.policy.ManagedChat
+		nick.agent.mu.Unlock()
+		if current != nil && current.ExpiresAt.After(expired.Add(time.Hour)) {
+			if current.PairingID != paired.PairingID || current.TurnsSettled != 0 {
+				t.Fatalf("unexpected renewed pairing: %+v", current)
+			}
+			break
+		}
+		if !wait(ctx, 100*time.Millisecond) {
+			t.Fatal("persistent pairing failed to renew")
+		}
+	}
+	var renewedQuestion struct{ MessageID string }
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle,
+		Text: "What is six times seven?", ID: "renewed-pairing-question"}, &renewedQuestion)
+	var renewedAnswer inbox
+	must(ryan, "wait", managedSender.Token, chatInput{WaitSeconds: 10, ReplyTo: renewedQuestion.MessageID}, &renewedAnswer)
+	if len(renewedAnswer.Messages) != 1 || renewedAnswer.Messages[0].Text != "42" {
+		t.Fatalf("renewed receiver did not reply: %+v", renewedAnswer)
+	}
+	must(nick, "unbind-managed", "", chatInput{As: nick.handle}, nil)
+	nickSession, err = nick.agent.getSession(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused statusError
+	if err := nick.agent.changeChatPairing(ctx, nickSession, paired, http.MethodPost, nil); !errors.As(err, &refused) || refused.code != http.StatusNotFound {
+		t.Fatalf("renewal after explicit stop did not fail closed: %v", err)
+	}
+	errText = call(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "after stop", ID: "stopped-chat"}, nil)
+	if !strings.Contains(errText, "has not granted you") {
+		t.Fatalf("peer could still send after stop: %q", errText)
+	}
+
+	// Reopening an interactive mailbox can attach an MCP process without
+	// creating a managed worker. A delayed stop targets only the old pairing.
+	must(nick, "bind", "", chatInput{As: nick.handle, AllowFrom: ryan.handle, KeepPaired: true}, nil)
+	var staleStop struct{ Revoked bool }
+	if err := nick.agent.changeChatPairing(ctx, nickSession, paired, http.MethodDelete, &staleStop); err != nil || staleStop.Revoked {
+		t.Fatalf("stale stop affected the replacement pairing: %+v %v", staleStop, err)
+	}
+	var reopened struct {
+		KeepPaired                bool
+		Token, ReceiveMode, After string
+	}
+	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &reopened)
+	if !reopened.KeepPaired || reopened.ReceiveMode != "tool-wait" || reopened.Token == "" {
+		t.Fatalf("reopened mailbox lost interactive mode: %+v", reopened)
+	}
+	var interactiveNote struct{ MessageID string }
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, Text: "new interactive note", ID: "reopened-chat"}, &interactiveNote)
+	var interactiveInbox inbox
+	must(nick, "wait", reopened.Token, chatInput{After: reopened.After, WaitSeconds: 5}, &interactiveInbox)
+	if len(interactiveInbox.Messages) != 1 || interactiveInbox.Messages[0].MessageID != interactiveNote.MessageID {
+		t.Fatalf("reopened mailbox did not receive: %+v", interactiveInbox)
+	}
 }
