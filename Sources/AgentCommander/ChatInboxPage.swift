@@ -62,7 +62,7 @@ struct ChatSenderMark: View {
     var body: some View {
         switch direction {
         case .received:
-            MultiplayerAvatar(image: nil, name: author, size: ChatLayout.mark)
+            ThemeAvatar(image: nil, name: author, size: ChatLayout.mark)
         case .sent:
             let shape = RoundedRectangle(cornerRadius: theme.radius.chip, style: .continuous)
             Image(systemName: "arrow.up.right")
@@ -123,7 +123,7 @@ struct ChatScopeTag: View {
     var body: some View {
         HStack(spacing: Space.xs + 2) {
             ShellServerTag(id: relayID, name: relayName)
-            if let accountTag { MultiplayerBadge(text: accountTag, symbol: "person.crop.square") }
+            if let accountTag { ThemeBadge(text: accountTag, symbol: "person.crop.square") }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accountTag.map { "\($0) account on \(relayName)" } ?? "on \(relayName)")
@@ -143,7 +143,7 @@ struct ChatInboxRowView: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: Space.s) {
-                MultiplayerAvatar(image: nil, name: row.handle, size: ChatLayout.mark).padding(.top, 1)
+                ThemeAvatar(image: nil, name: row.handle, size: ChatLayout.mark).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                         Text(row.title).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
@@ -184,10 +184,10 @@ struct ChatInboxRowView: View {
     @ViewBuilder private var facts: some View {
         HStack(spacing: Space.s) {
             if isSearching, row.matchCount > 0 {
-                MultiplayerBadge(text: row.matchCount == 1 ? "1 match" : "\(row.matchCount) matches", tone: .attention)
+                ThemeBadge(text: row.matchCount == 1 ? "1 match" : "\(row.matchCount) matches", tone: .attention)
             }
-            if row.isJoined { MultiplayerBadge(text: "\(row.topicCount) joined", symbol: "arrow.triangle.merge", tone: .focus) }
-            if row.hasGap { MultiplayerBadge(text: "gap", symbol: "ellipsis", tone: .attention) }
+            if row.isJoined { ThemeBadge(text: "\(row.topicCount) joined", symbol: "arrow.triangle.merge", tone: .focus) }
+            if row.hasGap { ThemeBadge(text: "gap", symbol: "ellipsis", tone: .attention) }
             if row.attachmentCount > 0 { figure("paperclip", "\(row.attachmentCount)") }
             figure(row.lastDirection == .sent ? "arrow.up.right" : "arrow.down.left", "\(row.messageCount)")
         }
@@ -378,10 +378,10 @@ struct ChatMessageView: View {
     private var heading: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             Text(line.author).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
-            MultiplayerBadge(text: message.direction == .sent ? "sent" : "received",
+            ThemeBadge(text: message.direction == .sent ? "sent" : "received",
                              symbol: message.direction == .sent ? "arrow.up.right" : "arrow.down.left",
                              tone: message.direction == .sent ? .focus : .neutral)
-            if line.hit != nil { MultiplayerBadge(text: "match", tone: .attention) }
+            if line.hit != nil { ThemeBadge(text: "match", tone: .attention) }
             Spacer(minLength: Space.s)
             Text(ChatClock.full(message.sentAt)).themeType(theme.type.fingerprint).monospacedDigit()
                 .foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
@@ -705,8 +705,8 @@ struct ChatReader: View {
                     .accessibilityLabel("Back to the list")
                     .accessibilityIdentifier("chat-back")
             }
-            MultiplayerSwatch(color: MultiplayerTheme.swatch(for: reading.peer.scope.relay))
-            MultiplayerAvatar(image: nil, name: reading.peer.handle, size: theme.space.rowIcon)
+            MultiplayerSwatch(color: ThemeRole.swatch(for: reading.peer.scope.relay))
+            ThemeAvatar(image: nil, name: reading.peer.handle, size: theme.space.rowIcon)
             VStack(alignment: .leading, spacing: 2) {
                 Text(reading.title).themeType(theme.type.title).foregroundStyle(.theme(\.color.foreground))
                     .lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)

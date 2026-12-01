@@ -120,7 +120,7 @@ A tray component names a role through `ThemeRole`, or reads `@Environment(\.them
 
 Increase Contrast swaps the rule and outline roles for `strongBorder`, as it does in the main window.
 
-Not mapped, because no theme role has their console value: the banner's and the capability note's fills (base palette), the server and harness swatches, and the QR code's ink. `ThemeRole.Motion` keeps the console pace for code that animates outside a view.
+Not mapped, because no theme role has their console value: the banner's and the capability note's fills (base palette), the server and harness swatches, and the QR code's ink. Motion is a value of the theme, not a role token. A view reads `theme.motion` (`Theme.Motion` in `ThemeTokens.swift`): the paces `fast`, `standard`, `slow` and `pulse`, the distance `travel`, and the curve, with `animation(_:)` giving the eased animation for a pace. Code that animates outside a view, such as a model's `withAnimation`, cannot read the environment. It uses `ThemeRole.Motion`, which holds the console theme's values under the same names, with `ease(_:)` (declared with the tray's motion modifiers in `MultiplayerSkin.swift`).
 
 ### Wall
 
