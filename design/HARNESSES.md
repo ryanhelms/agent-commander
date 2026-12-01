@@ -9,7 +9,7 @@ The Harnesses mode lists the AI harnesses this Mac can run, shows whether each o
 - Sign in and Install run the harness's own command in a dedicated tmux session. The cockpit attaches to it with the native terminal viewer. Credentials never pass through Commander.
 - Status changes reach the cockpit within about 2 s of a login or logout, without running any status command on a timer (see "How status stays current").
 
-Later increments: SSH and headless hosts, update checks with the latest version, usage limits, catalog delivery through the signed adapter catalog refresh, flagging running workers whose sign-in lapses, and Add your own harness (built on the ACP profile registry).
+Later increments: SSH and headless hosts, update checks with the latest version, usage limits, catalog delivery through the signed adapter catalog refresh, worker sign-in warnings for other harnesses, and Add your own harness (built on the ACP profile registry).
 
 Codex runs in Commander only with `AGENT_COMMANDER_CODEX_PROFILE` set to a dedicated profile. Without it, the page reports Codex sign-in as unknown and says why.
 
@@ -100,6 +100,8 @@ A one-shot deadline handles the next stored token expiry or an event deferred du
 For a signed-in managed Codex profile, the service reads the optional ChatGPT email and plan through the local Codex App Server. The status stream publishes sign-in before that bounded metadata read. It fingerprints the configured credential files and the identity and permissions of the profile directory. App Server database and log writes leave the credential fingerprint alone. The next signed-out frame clears the account fields. The request asks Codex to use its current account information and leaves token refresh to Codex.
 
 The native sign-in check uses the same resolved managed directory for its working directory and `CODEX_HOME`. If that directory is unavailable, the service skips the auth command. If the directory changes during the sign-in check, the result is unknown until the monitor rechecks. If it changes during the optional account lookup, the service discards the account result.
+
+When the native probe confirms that a managed Codex profile has lost sign-in, the owner run views and cockpit workspace flag workers whose live tmux runners use that physical profile. The runner records an opaque profile identity tied to its pane and process. An inconclusive check within the same profile preserves the last conclusive state. A replacement profile starts with its own observation. Successful sign-in clears the flag. The service keeps warnings out of persisted worker state and worker-scoped views, and preserves any worker error. It rechecks pane liveness only while a warning is visible, without polling credentials.
 
 ## Catalog
 

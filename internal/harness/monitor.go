@@ -22,14 +22,15 @@ import (
 // notifications and probes only affected harnesses. A timer handles known
 // deadlines and provides a fingerprint fallback on platforms without a watcher.
 type Monitor struct {
-	env           Env
-	entries       []Entry // the embedded catalog, fixed
-	settingsPath  string
-	interval      time.Duration
-	newWatcher    func() (statusChangeWatcher, error)
-	pathsChanged  chan struct{}
-	statusChanged chan struct{}
-	settings      atomic.Pointer[map[string]Settings] // immutable, published after saving
+	env               Env
+	entries           []Entry // the embedded catalog, fixed
+	settingsPath      string
+	interval          time.Duration
+	newWatcher        func() (statusChangeWatcher, error)
+	pathsChanged      chan struct{}
+	statusChanged     chan struct{}
+	credentialChanged chan struct{}
+	settings          atomic.Pointer[map[string]Settings] // immutable, published after saving
 
 	mu sync.Mutex
 	// contributed holds the third-party plugins' entries, after the catalog.
@@ -41,6 +42,7 @@ type Monitor struct {
 	pending     map[string]bool
 	// A fresh Codex probe supersedes any previous optional account lookup.
 	cancelCodexAccount context.CancelFunc
+	codexObservation   CredentialObservation
 	runCheck           func(id string) error
 	keychain           map[string]keychainPrint
 	subs               map[chan []Status]struct{}
@@ -68,7 +70,8 @@ func newMonitor(stateDir string, env Env, entries []Entry) (*Monitor, error) {
 		interval: time.Second, statuses: map[string]Status{}, prints: map[string]statusFingerprint{},
 		inFlight: map[string]chan struct{}{}, again: map[string]bool{}, pending: map[string]bool{}, keychain: map[string]keychainPrint{}, subs: map[chan []Status]struct{}{},
 		newWatcher: newStatusChangeWatcher, pathsChanged: make(chan struct{}, 1), statusChanged: make(chan struct{}, 1),
-		ready: make(chan struct{}), ctx: ctx, stop: cancel}
+		credentialChanged: make(chan struct{}, 1),
+		ready:             make(chan struct{}), ctx: ctx, stop: cancel}
 	m.sessions = newSessions(stateDir, env, m.Recheck)
 	raw, err := os.ReadFile(m.settingsPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -261,12 +264,19 @@ func observeCodexProfile(env Env, e Entry) codexProfile {
 	if info == nil {
 		return codexProfile{}
 	}
+	return resolveCodexProfile(path, info)
+}
+
+func resolveCodexProfile(path string, info os.FileInfo) codexProfile {
+	if !filepath.IsAbs(path) || info == nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return codexProfile{}
+	}
 	canonical, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return codexProfile{}
 	}
 	resolved, err := os.Stat(canonical)
-	if err != nil || !os.SameFile(info, resolved) {
+	if err != nil || resolved.Mode().Perm()&0077 != 0 || !os.SameFile(info, resolved) {
 		return codexProfile{}
 	}
 	return codexProfile{path: canonical, info: info}
@@ -304,7 +314,7 @@ func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
 		profile = codexProfile{}
 		m.markCodexProfileChanged()
 	}
-	m.publishEntry(next, &e)
+	m.publishEntry(next, &e, &profile)
 	return next, profile
 }
 
@@ -342,13 +352,19 @@ func (m *Monitor) markCodexProfileChanged() {
 	wakeMonitor(m.statusChanged)
 }
 
-func (m *Monitor) publishEntry(next Status, expected *Entry) {
+func (m *Monitor) publishEntry(next Status, expected *Entry, profile *codexProfile) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// A probe of an entry withdrawn while it ran publishes nothing.
 	entry, current := m.entryLocked(next.ID)
 	if !current || expected != nil && !reflect.DeepEqual(entry, *expected) || m.ctx.Err() != nil {
 		return
+	}
+	if prev, had := m.statuses[next.ID]; had && next.CheckedAt.Before(prev.CheckedAt) {
+		return
+	}
+	if profile != nil && entry.ID == "codex" && entry.Managed {
+		m.recordCredentialObservation(profile.identity(), next.Auth.State)
 	}
 	m.publishLocked(next)
 }
@@ -380,7 +396,7 @@ func (m *Monitor) publishLocked(next Status) {
 	m.broadcastLocked(frame)
 }
 
-func (m *Monitor) publish(next Status) { m.publishEntry(next, nil) }
+func (m *Monitor) publish(next Status) { m.publishEntry(next, nil, nil) }
 
 // broadcastLocked sends a frame to every subscriber. The caller holds m.mu.
 func (m *Monitor) broadcastLocked(frame []Status) {

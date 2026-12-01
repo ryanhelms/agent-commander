@@ -98,6 +98,7 @@ func runACP(ctx context.Context, j job, a *api, s *screen) error {
 	source := newACPSourcePublisher()
 	source.portable = j.BuiltinInstance != ""
 	config.OnACPUpdate = source.capture
+	profileID := j.managedCredentialProfile()
 	rt, err := openSessionRuntime(j, config)
 	if err != nil {
 		return err
@@ -158,7 +159,13 @@ func runACP(ctx context.Context, j job, a *api, s *screen) error {
 		if nativeSession != resume.Ref || !managed || resume.ProtocolVersion != 0 && protocolVersion != resume.ProtocolVersion {
 			return errors.New("harness did not reattach the original worker session")
 		}
-	} else {
+	}
+	// Bind the live pane before reporting the session, which wakes the
+	// service's credential monitor. Refuse a profile replaced during open.
+	if profileID != "" && profileID == j.managedCredentialProfile() {
+		j.recordWorkerCredentialProfile(ctx, profileID)
+	}
+	if j.Worker.Reattach == nil {
 		binding := struct {
 			service.NativeSession
 			ProviderBinding  string                      `json:"provider_binding,omitempty"`

@@ -153,15 +153,14 @@ func (s *sessions) open(ctx context.Context, e Entry, purpose string, argv []str
 		return Attachment{}, err
 	}
 	name := purpose + "-" + e.ID
-	directoryID := profile.directoryID()
-	if directoryID != "" {
-		scope := sha256.Sum256([]byte(profile.path + "\x00" + directoryID))
-		name += fmt.Sprintf("-%x", scope[:12])
+	identity := profile.identity()
+	if identity != "" {
+		name += "-" + identity[:24]
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	alive := s.alive(ctx, tmux, name)
-	if directoryID != "" && !profile.matches(observeCodexProfile(s.env, e)) {
+	if identity != "" && !profile.matches(observeCodexProfile(s.env, e)) {
 		return Attachment{}, errLoginProfileChanged
 	}
 	if !alive {
@@ -171,7 +170,7 @@ func (s *sessions) open(ctx context.Context, e Entry, purpose string, argv []str
 	}
 	// The tmux server outlives a service restart, so also track sessions adopted here.
 	attachment, err := s.track(ctx, tmux, name, e.ID, purpose)
-	if err == nil && directoryID != "" && !profile.matches(observeCodexProfile(s.env, e)) {
+	if err == nil && identity != "" && !profile.matches(observeCodexProfile(s.env, e)) {
 		return Attachment{}, errLoginProfileChanged
 	}
 	return attachment, err

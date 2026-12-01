@@ -98,6 +98,7 @@ func (s *service) registerHarnessRoutes(mux *routeMux, stateDir string, launcher
 	h := &harnessRoutes{stateDir: stateDir, launcher: launcher, contributions: registry}
 	s.agentsState().prepareHarnessGate = h.prepareLaunchGate
 	h.register(mux)
+	s.observeWorkerCredentials(h, launcher)
 }
 
 // Load settings during launch preparation, outside the service mutex. The

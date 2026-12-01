@@ -186,10 +186,13 @@ func (s *service) own(req *http.Request, actor string) (*Run, *Worker, error) {
 	return r, w, nil
 }
 
-func (s *service) listRuns(_ *http.Request, actor string) (outcome, error) {
+func (s *service) listRuns(req *http.Request, actor string) (outcome, error) {
 	runs := []*Run{}
 	for _, r := range s.agentsState().Runs {
 		if s.canRead(actor, r) {
+			if localSessionOwner(req) {
+				r = s.projectRunCredentialWarnings(r)
+			}
 			runs = append(runs, r)
 		}
 	}
@@ -214,6 +217,9 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 			anchor["managed_chat_codex"] = "supported"
 		}
 		return read(anchor), nil
+	}
+	if localSessionOwner(req) {
+		r = s.projectRunCredentialWarnings(r)
 	}
 	if req.URL.Query().Get("view") == "ag-ui" {
 		projected := aguiRun{Run: *r, Workers: make([]aguiWorker, len(r.Workers))}
