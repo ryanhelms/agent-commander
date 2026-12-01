@@ -144,7 +144,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
       assert.equal(input.waitSeconds, 0);
       const offset = input.after ? thread.findIndex(note => note.id === input.after) + 1 : 0;
       assert.ok(!input.after || offset > 0);
-      data = { messages: thread.slice(offset), truncated: false };
+      data = { messages: thread.slice(offset), truncated: !input.after };
     } else if (req.headers.authorization === 'Bearer private-ryan' && input.after?.startsWith('burst-')) {
       assert.equal(input.waitSeconds, 0);
       const offset = burst.findIndex(note => note.id === input.after) + 1;
@@ -153,7 +153,7 @@ test('existing chats bind locally, get a channel notification and correlate a re
       const peerPing = { id: 'peer-ping', from: 'nicc', text: 'ping' };
       const pong = { id: 'reply', from: 'nicc', text: 'pong', replyTo: 'request' };
       if (input.replyTo === 'request' || input.after === 'peer-ping') {
-        data = { messages: [pong] };
+        data = { messages: [pong], ...(input.replyTo === 'request' && { truncated: true }) };
       } else {
         assert.equal(input.replyTo, undefined);
         assert.equal(input.after, undefined);
@@ -213,7 +213,11 @@ test('existing chats bind locally, get a channel notification and correlate a re
   assert.deepEqual(JSON.parse(threaded.content[0].text), { messageId: 'question-in-thread', replyId: 'separate-question' });
 
   const result = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { replyTo: 'request' } });
-  assert.equal(JSON.parse(result.content[0].text).messages[0].text, 'pong');
+  const retainedReply = JSON.parse(result.content[0].text);
+  assert.equal(retainedReply.messages[0].text, 'pong');
+  assert.equal(retainedReply.truncated, true);
+  assert.match(retainedReply.historyNote, /mailbox has a history gap.*inline reply returned here is complete/);
+  assert.equal(retainedReply.nextAfter, undefined);
   const managed = await receiver.call('tools/call', {
     name: 'ac_chat_setup_managed', arguments: { as: 'nicc', allowFrom: 'ryan', anchor: 'pilot-run', answerMessages: true, answerTextAttachments: true, keepPaired: true },
   });
@@ -274,6 +278,9 @@ test('existing chats bind locally, get a channel notification and correlate a re
       name: 'ac_chat_wait', arguments: { replyTo: 'thread-with-many-replies', after: threadCursor, waitSeconds: 0 },
     });
     const page = JSON.parse(response.content[0].text);
+    assert.ok(Buffer.byteLength(response.content[0].text) <= 8250, 'history metadata fits within the response budget');
+    if (threadCursor) assert.equal(page.historyNote, undefined);
+    else assert.match(page.historyNote, /mailbox has a history gap/);
     correlated.push(...page.messages);
     if (!page.nextAfter) break;
     assert.equal(page.nextAfter, page.messages.at(-1).id);

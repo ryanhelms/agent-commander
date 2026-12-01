@@ -71,7 +71,7 @@ const tools = [
   tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, save to that local path and verify the inbox digest. Set resume to true for a bounded save you can continue after closing the chat. Repeat the same messageId and path until complete. Supply sha256 to verify an older peer. Without path, returns a page of up to 4 KiB before encoding by default. Set binary for base64 instead of UTF-8 text. Continue at nextOffset until eof.', {
     messageId: string, path: string, sha256: string, offset, binary: { type: 'boolean' }, resume: { type: 'boolean' }, maxBytes: { type: 'integer', minimum: 4, maximum: 1024 * 1024 },
   }, ['messageId']),
-  tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use the original sent message ID as replyTo. Omit after to start with the earliest retained reply, including archived replies. To continue, pass any returned nextAfter as after, keeping replyTo if set. Otherwise pass after by itself to read beyond the last live inbox item ID. Waits up to 10 seconds per call.', {
+  tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use the original sent message ID as replyTo. Omit after to start with the earliest retained reply, including archived replies. To continue, pass any returned nextAfter as after, keeping replyTo if set. Without replyTo, after reads beyond the last inbox item. The truncated flag describes mailbox history coverage; matching inline reply texts are complete. Report a history gap separately when the user asks about completeness or no reply was found. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, []),
   tool('ac_chat_sent', 'Read outgoing messages recorded locally for this paired peer, newest first. A record is a send attempt; use message or file status to verify delivery. Earlier pilot sends may have no local copy. Pass nextBefore as before to continue.', {
@@ -272,8 +272,8 @@ function channelEvent(note) {
   };
 }
 
-function boundedNotePage(messages) {
-  let bytes = 0;
+function boundedNotePage(messages, reservedBytes = 0) {
+  let bytes = reservedBytes;
   let count = 0;
   for (const note of messages) {
     const size = Buffer.byteLength(JSON.stringify(note)) + 1;
@@ -285,7 +285,8 @@ function boundedNotePage(messages) {
 }
 
 function pageIncoming(result) {
-  const messages = boundedNotePage(result.messages);
+  const reservedBytes = result.historyNote ? Buffer.byteLength(JSON.stringify({ historyNote: result.historyNote })) : 0;
+  const messages = boundedNotePage(result.messages, reservedBytes);
   if (messages === result.messages && messages.length < helperInboxPageSize) return result;
   return { ...result, messages, nextAfter: messages.at(-1).id };
 }
@@ -308,7 +309,11 @@ async function waitForChat(args, current) {
     waits.add(request);
   }
   try {
-    const result = pageIncoming(await request);
+    const page = await request;
+    if (args.replyTo && page.truncated) {
+      page.historyNote = 'The local mailbox has a history gap. The text of each inline reply returned here is complete. Use nextAfter when present to read the next page.';
+    }
+    const result = pageIncoming(page);
     if (current !== binding) throw new Error('The AC Chat binding changed during the wait.');
     if (delivery) {
       for (const note of result.messages) delivery.reported.add(note.id);
