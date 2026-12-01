@@ -43,6 +43,28 @@ function client(t, socket, channel) {
   };
 }
 
+test('a running pre-pilot helper explains a missing AC Chat route', { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ac-chat-legacy-helper-'));
+  const socket = join(dir, 'mcp.sock');
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('404 page not found\n');
+  });
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const mcp = client(t, socket, false);
+  const reply = await mcp.call('tools/call', { name: 'ac_chat_connect_managed', arguments: { as: 'ryan' } });
+  assert.equal(reply.isError, true);
+  assert.match(reply.content[0].text, /running Agent Commander network helper does not support this AC Chat operation/);
+  assert.match(reply.content[0].text, /reconnect to the existing mailbox/);
+});
+
 test('existing chats bind locally, get a channel notification and correlate a reply', { timeout: 5000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'ac-chat-'));
   const socket = join(dir, 'mcp.sock');

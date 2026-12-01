@@ -2,7 +2,7 @@
 
 The pilot connects Ryan's existing Codex conversation to Nick's dedicated Claude Code conversation. Both Macs use the same Commander relay. Each Mac needs a candidate `commander-network` helper that supports `/chat`, a signed-in local Agent Commander instance, and Node.js. Ryan and Nick are already paired as `ryan` and `nicc`.
 
-The bridge uses the private local Commander socket. If multiple relays are signed in, set `AC_CHAT_SERVER` in the MCP server's environment to the selected local server ID. The default is the first signed-in relay.
+The bridge uses the private local Commander socket. If the bridge says the running network helper does not support AC Chat, check which Agent Commander build is running. Resume the existing mailbox from the pilot build. If multiple relays are signed in, set `AC_CHAT_SERVER` in the MCP server's environment to the selected local server ID. The default is the first signed-in relay.
 
 ## Commander-managed receiver
 

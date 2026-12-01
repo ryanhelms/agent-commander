@@ -197,12 +197,25 @@ function daemon(verb, body, token) {
         chunks.push(chunk);
       });
       res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        if (res.statusCode === 404 && raw.trim() === '404 page not found') {
+          reject(new Error('The running Agent Commander network helper does not support this AC Chat operation. Use the AC Chat pilot build of Agent Commander to reconnect to the existing mailbox.'));
+          return;
+        }
+        const invalidResponse = () => new Error('The local AC Chat helper returned an invalid response (HTTP ' + res.statusCode + ').');
+        let reply;
         try {
-          const reply = JSON.parse(Buffer.concat(chunks));
-          if (!reply.ok) throw chatError(reply);
+          reply = JSON.parse(raw);
+        } catch {
+          reject(invalidResponse());
+          return;
+        }
+        if (reply?.ok === false) {
+          reject(chatError(reply));
+        } else if (reply?.ok !== true || res.statusCode < 200 || res.statusCode >= 300) {
+          reject(invalidResponse());
+        } else {
           resolve(reply.data);
-        } catch (error) {
-          reject(error);
         }
       });
     });
