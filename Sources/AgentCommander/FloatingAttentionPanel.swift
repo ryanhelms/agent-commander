@@ -764,7 +764,15 @@ struct FloatingAttentionRoot: View {
     /// The resize zones' drag, which the controller turns into the window's frame.
     let resize: WindowResizeIntents
 
-    @FocusState private var replyFocus: String?
+    /// This window's own keyboard focus: its one holder (ShellWindowFocus.swift). The cockpit
+    /// window's never reaches here: a deliberate move into a reply arrives as
+    /// `ui.floatingReplyFocus`, a plain request ID.
+    @FocusState private var focusLeaf: WindowFocusTarget?
+    private var replyScope: WindowFocusScope { WindowFocus($focusLeaf).replies }
+    private var replyFocus: String? {
+        get { replyScope.wrappedValue }
+        nonmutating set { replyScope.wrappedValue = newValue }
+    }
     /// Height of everything in the stack except the conversation, as last laid out. It does not
     /// depend on the conversation's height, so measuring it settles in one pass.
     @State private var chrome: CGFloat = 250
@@ -836,7 +844,7 @@ struct FloatingAttentionRoot: View {
     private func replyContext(_ content: CockpitContent) -> ReplyContext {
         ReplyContext(
             draft: { id in Binding(get: { ui.drafts[id] ?? "" }, set: { ui.drafts[id] = $0 }) },
-            focus: $replyFocus,
+            focus: replyScope,
             sending: content.sending,
             isOnline: content.connection == .online,
             send: { request in send(request) })

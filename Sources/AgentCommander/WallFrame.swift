@@ -232,7 +232,7 @@ struct WallRemoteBand: View {
     /// Opens a review or a fan-out on its page.
     let openWork: (MultiplayerRemoteWork) -> Void
     /// The owner's keyboard focus among the remote tiles, by remote worker ID.
-    var focus: FocusState<String?>.Binding? = nil
+    var focus: WindowFocusScope? = nil
     /// The contribution registry and what its surfaces share: the plugins' `wall.tiles`
     /// (WallTiles.swift). Without them the band has no plugin tiles.
     @Environment(ContributionMirror.self) private var mirror: ContributionMirror?

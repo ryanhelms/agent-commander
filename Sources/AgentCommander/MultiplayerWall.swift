@@ -141,7 +141,7 @@ struct RemoteWorkerGroup: View {
     var onOpenAll: (() -> Void)? = nil
     /// The owner's keyboard focus among the tiles, by remote worker ID, so a zoom can return to
     /// the tile it came from. Each tile stays the native button it is.
-    var focus: FocusState<String?>.Binding? = nil
+    var focus: WindowFocusScope? = nil
 
     @Environment(\.theme) private var theme
     var body: some View {
@@ -189,7 +189,7 @@ struct RemoteWorkerGroup: View {
 /// Binds a remote tile's keyboard focus to its owner's, when the owner keeps one.
 private struct RemoteTileFocus: ViewModifier {
     let id: String
-    let focus: FocusState<String?>.Binding?
+    let focus: WindowFocusScope?
 
     func body(content: Content) -> some View {
         if let focus { content.focused(focus, equals: id) } else { content }
@@ -344,7 +344,7 @@ struct MultiplayerRemoteWorkerBand: View {
     /// Zooms a remote worker in the cockpit. Without it, a tile opens its hand-off's window page.
     var onZoom: ((MultiplayerRemoteWorker) -> Void)? = nil
     /// The cockpit's keyboard focus among the remote tiles.
-    var focus: FocusState<String?>.Binding? = nil
+    var focus: WindowFocusScope? = nil
 
     var body: some View {
         let workers = model.share.remoteWorkers

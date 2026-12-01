@@ -156,14 +156,13 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
-[5.4] Needs you, app half: 22 entries in 6 files
+[5.4] Needs you, app half: 21 entries in 6 files
 Sources/AgentCommander/CockpitModel.swift
     ElicitationModel
     ElicitationScope
 Sources/AgentCommander/CockpitView.swift
     CockpitModel.elicitationIntents
     ElicitationAccess
-    FloatingAttentionController
     NeedsYouDecision
     NeedsYouInbox
     NeedsYouItem
