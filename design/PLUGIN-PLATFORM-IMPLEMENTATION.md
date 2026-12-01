@@ -4,9 +4,9 @@ Status: proposed, 2026-11-29. [Issue #269](https://github.com/ryanhelms/agent-co
 
 ## How the work runs
 
-- **Two tracks per phase.** Frontend items go to Claude Fable and load the `frontend-design` skill first. Backend items go to Codex or Claude. The tracks run in parallel subagents.
+- **Two tracks per phase.** Frontend items go to Claude Fable and load the `frontend-design` skill first. Backend items go to Codex. The tracks run in parallel subagents.
 - **One issue, one worktree, one PR per item.** Each item below links to its GitHub issue. Start it with `agentflow start <issue> --worktree`.
-- **New surfaces need an approved mockup first.** Items 3.2, 3.6, 4.6, 6.3, 6.7, 6.8, 6.10 and 7.4 start with a mockup that Ryan approves; verification compares with it.
+- **New surfaces need an approved mockup first.** Items 3.2, 3.6, 4.6, 6.3, 6.7, 6.8, 6.10 and 7.4 start with a mockup that the owner approves; verification compares with it.
 - **Verification closes each phase.** Codex drives the running app through Computer Use and compares each state with its approved screenshot. A phase is done when its verification item passes.
 - **Each phase ships.** The app works after every phase. Until a feature moves, its old code path stays.
 - **Pattern check per item.** Before coding, read the item's row in the architecture plan's pattern table. Start with the simpler alternative it names. Record the choice in `design/PATTERN-DECISIONS.md` with source and test evidence in the same PR.
@@ -74,7 +74,7 @@ A third-party plugin shows a native page with no host code written for it. The p
 | [3.7](https://github.com/ryanhelms/agent-commander/issues/298) | B | **Fixture page plugin.** A dependency-free example with a page, a live list and an action. | Passes the conformance suite | 3.1 |
 | [3.8](https://github.com/ryanhelms/agent-commander/issues/299) | B | **Plugin author guide.** How to write, test and release a plugin against the contract. | A reader can build the fixture plugin from the guide alone | 3.4, 3.7 |
 | [3.9](https://github.com/ryanhelms/agent-commander/issues/300) | V | **Verify phase 3: fixture plugin page.**  | Captures match the approved mockups | 3.3, 3.6 |
-| [3.10](https://github.com/ryanhelms/agent-commander/issues/301) | X | **Go SDK (public repository).** Generated from the contract. The repository does not exist yet; Ryan decides who creates it. | Its example plugin passes the conformance suite | 3.4 |
+| [3.10](https://github.com/ryanhelms/agent-commander/issues/301) | X | **Go SDK (public repository).** Generated from the contract. | Its example plugin passes the conformance suite | 3.4 |
 | [3.11](https://github.com/ryanhelms/agent-commander/issues/302) | X | **Node SDK (public repository).** Generated from the contract. The repository does not exist yet. | Its example plugin passes the conformance suite | 3.4 |
 | [3.12](https://github.com/ryanhelms/agent-commander/issues/303) | X | **Plugin template (public repository).** A starter plugin with a release workflow that produces the assets 4.4 expects. | A plugin made from the template installs from its release | 3.10, 4.4 |
 | [3.13](https://github.com/ryanhelms/agent-commander/issues/304) | X | **`adag.mqtt` serves its panel as a declarative page.** Move the bridge's data behind the plugin. Delegated to that plugin's repository. | The plugin passes conformance and shows figures, topic tree, live list and inspector | 3.4 |
@@ -134,7 +134,7 @@ Independent of phase 7.
 | [6.6](https://github.com/ryanhelms/agent-commander/issues/337) | B | **Hooks: observe and veto.** A plugin holding the veto capability may block any hooked operation: run start, tool call, hand-off, commit. | A veto blocks each operation in tests, and each names the plugin and reason | 3.5 |
 | [6.7](https://github.com/ryanhelms/agent-commander/issues/338) | F | **Show a blocked operation.** In the transcript and in Needs you. | The person sees which plugin blocked what, and why | 6.6 |
 | [6.8](https://github.com/ryanhelms/agent-commander/issues/339) | F | **Web panel host.** Sandboxed web view, theme tokens as CSS variables, host bridge, no network unless declared. Check alignment with MCP Apps `ui://` resources. | A fixture panel draws themed and cannot reach an undeclared host | 3.3 |
-| [6.9](https://github.com/ryanhelms/agent-commander/issues/340) | F | **Pretty result renderers and tool kinds from contributions.** Console stays frozen. | A plugin tool's result draws in its declared shape | 5.2 |
+| [6.9](https://github.com/ryanhelms/agent-commander/issues/340) | F | **Pretty result renderers and tool kinds from contributions.** Pretty is the only transcript view after #371. | A plugin tool's result draws in its declared shape | 5.2 |
 | [6.10](https://github.com/ryanhelms/agent-commander/issues/341) | F | **Wall tiles and PiP rows.**  | A fixture plugin's tile and row appear and update | 5.2 |
 | [6.11](https://github.com/ryanhelms/agent-commander/issues/342) | F | **Composer attachments, slash commands and context actions.**  | A fixture attachment source resolves into a prompt | 5.2 |
 | [6.12](https://github.com/ryanhelms/agent-commander/issues/343) | B | **Third-party extension points and dependencies.** `requires` resolution and host-routed calls between plugins. | Plugin B contributes to plugin A's point; removing A disables B's entry and says so | 1.4, 3.5 |
@@ -205,6 +205,8 @@ The user asked on 2026-11-29 for the whole plan in one pull request ([#360](http
 | 7.1, 7.7 | Verify across two machines. The user authorized using a machine on their private network. Prefer a lab or idle one; install only under a user account in its own directory; do not stop or change services already running there; remove what was installed. This repository is public, so describe the machine generically, such as "a Linux lab host", never by name or address. |
 
 ## Phase 5 stopped at the cockpit screen: re-planning needed (plan only)
+
+Re-planned: [phase 5 and the remaining work, in two lanes](PLUGIN-PLATFORM-PHASE5.md). Its order and owners replace the steps below. The rest of this section records where the work stopped.
 
 Remaining kernel check entries: 407. Item 5.17 ([#330](https://github.com/ryanhelms/agent-commander/issues/330)) stays open. The MQTT entries are a named exception until 3.13 to 3.15 happen; the Harnesses entries are assigned to 5.2 and 5.3.
 
