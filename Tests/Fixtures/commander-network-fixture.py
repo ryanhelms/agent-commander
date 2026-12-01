@@ -143,15 +143,17 @@ Probe an address containing "fail" to see a failed step, or "trusted" for a cert
 already trusts. Any other address passes and asks for its fingerprint to be confirmed.
 """
 import base64
+import fcntl
 import hashlib
 import json
 import os
 import sys
 import tempfile
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 
-STATE = os.environ.get("COMMANDER_NETWORK_FIXTURE_STATE") or os.path.join(
-    tempfile.gettempdir(), "commander-network-fixture-state.json")
+STATE = os.path.realpath(os.environ.get("COMMANDER_NETWORK_FIXTURE_STATE") or os.path.join(
+    tempfile.gettempdir(), "commander-network-fixture-state.json"))
 
 
 def clock():
@@ -479,8 +481,14 @@ def effective(state):
 
 
 def save(state):
-    with open(STATE, "w") as handle:
-        json.dump(state, handle)
+    temporary = tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(STATE), delete=False)
+    try:
+        with temporary as handle:
+            json.dump(state, handle)
+        os.replace(temporary.name, STATE)
+    finally:
+        with suppress(FileNotFoundError):
+            os.unlink(temporary.name)
 
 
 def pending(state):
@@ -1491,7 +1499,7 @@ def presented(url):
     return key(host + "/rotated" if "relay.team.example" in host else host)
 
 
-def probe(request):
+def probe(state, request):
     url = (request.get("url") or "").strip()
     if not url:
         raise ValueError("Enter the server's address.")
@@ -1513,7 +1521,7 @@ def probe(request):
         steps.append({"step": "signin", "ok": True, "detail": "https://accounts.example", "clientId": "fixture.apps.example",
                       "clientConfigured": True})
     result = {"url": full, "steps": steps}
-    for server in load()["servers"]:
+    for server in state["servers"]:
         if server["url"].split("://")[-1].strip("/") == host:
             result["existing"] = server["id"]
     return result
@@ -1619,9 +1627,9 @@ def run(verb, request):
         others = sorted([s for s in ordered if not s["favorite"]], key=lambda s: s.get("lastUsedAt") or "", reverse=True)
         return {"servers": [summary(s, state) for s in favorites + others]}
     if verb == "server-probe":
-        return probe(request)
+        return probe(state, request)
     if verb == "server-add":
-        checked = probe(request)
+        checked = probe(state, request)
         host = checked["url"].split("://")[-1]
         server = {"id": "s-" + hashlib.sha256(checked["url"].encode()).hexdigest()[:8], "url": checked["url"],
                   "name": request.get("name") or host.split(":")[0].split(".")[0], "favorite": False,
@@ -1765,7 +1773,11 @@ def main():
         return 2
     try:
         request = json.loads(sys.stdin.read() or "{}")
-        print(json.dumps({"ok": True, "data": run(sys.argv[2], request)}))
+        # Keep the lock on a separate file so replacing STATE never replaces the lock inode.
+        with open(STATE + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            data = run(sys.argv[2], request)
+        print(json.dumps({"ok": True, "data": data}))
         return 0
     except ValueError as problem:
         print(json.dumps(dict(getattr(problem, "fields", {}), ok=False, error=str(problem))))

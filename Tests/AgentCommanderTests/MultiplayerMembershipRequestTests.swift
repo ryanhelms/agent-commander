@@ -417,6 +417,7 @@ enum MembershipRequestFixture {
         }
         // The relay turns the sign-in away, and says the person may ask.
         model.signIn(server)
+        await model.settle()
         await read()
         #expect(model.session(server)?.status?.membershipAsk == .requestable)
         #expect(discovery.checklist(for: try #require(discovery.selectedRelay)).action == .requestAccess)
