@@ -1,7 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { open, rm, stat } from 'node:fs/promises';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -12,6 +14,12 @@ const controller = new AbortController();
 
 let binding;
 let channelTask;
+
+// Large transfers go through the daemon's durable file assembly in 32 KiB raw parts.
+const partBytes = 32 * 1024;
+// Inline notes must fit the daemon's 4096-byte JSON text limit (Go json.Marshal length).
+const inlineLimit = 4096;
+const offset = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 
 const string = { type: 'string', minLength: 1 };
 const tools = [
@@ -30,6 +38,12 @@ const tools = [
   tool('ac_chat_send', 'Send a note to the peer handle. Reuse the same id when retrying this exact note.', {
     to: string, text: string, id: string,
   }, ['to', 'text']),
+  tool('ac_chat_send_file', 'Send a local file of any size to the peer handle. It is streamed in parts and assembled by AC on the peer. Reuse the same id when retrying this exact file.', {
+    to: string, path: string, name: string, id: string,
+  }, ['to', 'path']),
+  tool('ac_chat_read_file', 'Read the attachment of an incoming note by its inbox item ID. With path, the whole file is streamed to that local path and checked against sha256 when given. Without path, returns up to maxBytes of text starting at offset.', {
+    messageId: string, path: string, sha256: string, offset, maxBytes: { type: 'integer', minimum: 1, maximum: 1024 * 1024 },
+  }, ['messageId']),
   tool('ac_chat_wait', 'Read or wait for incoming peer messages. Use replyTo for a specific sent message, or after to read beyond the last inbox item ID. Waits up to 10 seconds per call.', {
     after: string, replyTo: string, waitSeconds: { type: 'integer', minimum: 0, maximum: 10 },
   }, []),
@@ -37,6 +51,29 @@ const tools = [
     messageId: string, text: string,
   }, ['messageId', 'text']),
 ];
+
+function encodedLength(text) {
+  let length = 2;
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    if (char === '"' || char === '\\' || char === '\n' || char === '\r' || char === '\t') length += 2;
+    else if (code < 0x20 || char === '<' || char === '>' || char === '&' || code === 0x2028 || code === 0x2029) length += 6;
+    else length += Buffer.byteLength(char);
+  }
+  return length;
+}
+
+// Length of the longest prefix that ends on a complete UTF-8 sequence.
+function completeUtf8(buffer, eof) {
+  if (eof) return buffer.length;
+  for (let back = 1; back <= Math.min(3, buffer.length); back++) {
+    const byte = buffer[buffer.length - back];
+    if ((byte & 0xc0) === 0x80) continue;
+    const need = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+    return need > back ? buffer.length - back : buffer.length;
+  }
+  return buffer.length;
+}
 
 function tool(name, description, properties, required) {
   return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } };
@@ -90,10 +127,7 @@ async function pump(current) {
       for (const note of result.messages) {
         after = note.id;
         if (note.replyTo) continue;
-        write({ method: 'notifications/claude/channel', params: {
-          content: note.text,
-          meta: { message_id: note.id, from: note.from },
-        } });
+        write({ method: 'notifications/claude/channel', params: channelEvent(note) });
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -101,6 +135,119 @@ async function pump(current) {
       await delay(1000, undefined, { signal: controller.signal }).catch(() => {});
     }
   }
+}
+
+function channelEvent(note) {
+  const meta = { message_id: note.id, from: note.from };
+  if (!note.attachment) return { content: note.text, meta };
+  const { name, size, sha256 } = note.attachment;
+  const preview = `[AC Chat attachment ${name}, ${size} bytes, sha256 ${sha256}. Read it with ac_chat_read_file messageId ${note.id}.]`;
+  return {
+    content: note.text ? note.text + '\n\n' + preview : preview,
+    meta: { ...meta, attachment_name: name, attachment_size: String(size), attachment_sha256: sha256 },
+  };
+}
+
+async function fileDigest(path) {
+  const hash = createHash('sha256');
+  let size = 0;
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk);
+    size += chunk.length;
+  }
+  return { size, sha256: hash.digest('hex') };
+}
+
+// Sends parts 0..n-1; readPart(index) returns that part's bytes. An empty file is one empty part.
+async function sendParts(to, id, file, readPart) {
+  const count = Math.max(1, Math.ceil(file.size / partBytes));
+  let result;
+  for (let index = 0; index < count; index++) {
+    const data = (await readPart(index)).toString('base64');
+    result = await daemon('file-part', { to, id, file: { ...file, index, data } }, binding.token);
+  }
+  return { ...result, parts: count, attachment: file };
+}
+
+async function sendFile(args) {
+  const info = await stat(args.path);
+  if (!info.isFile()) throw new Error('ac_chat_send_file needs a regular file.');
+  const { size, sha256 } = await fileDigest(args.path);
+  const name = args.name ?? basename(args.path);
+  const handle = await open(args.path, 'r');
+  try {
+    const buffer = Buffer.alloc(partBytes);
+    return await sendParts(args.to, args.id ?? 'file-' + sha256.slice(0, 56), { name, size, sha256 }, async index => {
+      const { bytesRead } = await handle.read(buffer, 0, partBytes, index * partBytes);
+      return buffer.subarray(0, bytesRead);
+    });
+  } finally {
+    await handle.close();
+  }
+}
+
+async function sendLargeText(args) {
+  const bytes = Buffer.from(args.text, 'utf8');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const file = { name: 'message.txt', size: bytes.length, sha256 };
+  const result = await sendParts(args.to, args.id ?? 'text-' + sha256.slice(0, 56), file,
+    async index => bytes.subarray(index * partBytes, (index + 1) * partBytes));
+  return { ...result, largeText: true };
+}
+
+async function readPage(messageId, from) {
+  const page = await daemon('read-file', { messageId, offset: from }, binding.token);
+  return { ...page, bytes: Buffer.from(page.data ?? '', 'base64') };
+}
+
+async function readFileTo(args) {
+  const hash = createHash('sha256');
+  const output = await open(args.path, 'w');
+  let position = 0;
+  let size = 0;
+  try {
+    for (;;) {
+      const page = await readPage(args.messageId, position);
+      size = page.size;
+      if (page.bytes.length === 0) break;
+      await output.write(page.bytes, 0, page.bytes.length, position);
+      hash.update(page.bytes);
+      position = page.nextOffset;
+      if (position >= size) break;
+    }
+  } finally {
+    await output.close();
+  }
+  const sha256 = hash.digest('hex');
+  if (position !== size || (args.sha256 && args.sha256 !== sha256)) {
+    await rm(args.path, { force: true });
+    throw new Error('The AC Chat attachment did not match its size or sha256.');
+  }
+  return { path: args.path, size, sha256 };
+}
+
+async function readFileText(args) {
+  const limit = args.maxBytes ?? 64 * 1024;
+  const start = args.offset ?? 0;
+  const parts = [];
+  let position = start;
+  let size = 0;
+  let total = 0;
+  for (;;) {
+    const page = await readPage(args.messageId, position);
+    size = page.size;
+    if (page.bytes.length === 0) break;
+    parts.push(page.bytes);
+    total += page.bytes.length;
+    position = page.nextOffset;
+    if (position >= size || total >= limit) break;
+  }
+  let bytes = Buffer.concat(parts);
+  if (bytes.length > limit) bytes = bytes.subarray(0, limit);
+  const eof = start + bytes.length >= size;
+  bytes = bytes.subarray(0, completeUtf8(bytes, eof));
+  const nextOffset = start + bytes.length;
+  return { text: bytes.toString('utf8'), offset: start, nextOffset, size, eof: nextOffset >= size };
 }
 
 function argumentsFor(name, args) {
@@ -153,7 +300,12 @@ async function call(name, input) {
     if (current !== binding) throw new Error('The AC Chat binding changed during the wait.');
     return result;
   }
-  if (name === 'ac_chat_send') return daemon('send', { ...args, id: args.id ?? randomUUID() }, binding.token);
+  if (name === 'ac_chat_send_file') return sendFile(args);
+  if (name === 'ac_chat_read_file') return args.path ? readFileTo(args) : readFileText(args);
+  if (name === 'ac_chat_send') {
+    if (encodedLength(args.text) > inlineLimit) return sendLargeText(args);
+    return daemon('send', { ...args, id: args.id ?? randomUUID() }, binding.token);
+  }
   return daemon('reply', args, binding.token);
 }
 

@@ -136,3 +136,140 @@ test('existing chats bind locally, get a channel notification and correlate a re
   const after = await sender.call('tools/call', { name: 'ac_chat_wait', arguments: { after: 'peer-ping', waitSeconds: 0 } });
   assert.deepEqual(JSON.parse(after.content[0].text).messages.map(note => note.text), ['pong']);
 });
+
+test('large files and oversized text travel as assembled attachments', { timeout: 10000 }, async t => {
+  const { createHash } = await import('node:crypto');
+  const { readFile, writeFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'ac-chat-file-'));
+  const socket = join(dir, 'mcp.sock');
+  const uploads = new Map(); // id -> { file, parts: [] }
+  const inbox = [];
+  let pendingWait;
+  const deliver = note => {
+    inbox.push(note);
+    if (pendingWait) {
+      const res = pendingWait;
+      pendingWait = undefined;
+      res.end(JSON.stringify({ ok: true, data: { messages: [note] } }));
+    }
+  };
+  const server = createServer(async (req, res) => {
+    const buffers = [];
+    for await (const chunk of req) buffers.push(chunk);
+    const input = JSON.parse(Buffer.concat(buffers));
+    let data;
+    if (req.url === '/chat/bind') {
+      data = { token: 'private-' + input.as, handle: input.as, peer: input.allowFrom };
+    } else if (req.url === '/chat/file-part') {
+      assert.equal(req.headers.authorization, 'Bearer private-ryan');
+      assert.equal(input.to, 'nicc');
+      const { name, size, sha256, index, data: part } = input.file;
+      const raw = Buffer.from(part, 'base64');
+      const count = Math.max(1, Math.ceil(size / 32768));
+      assert.ok(index < count);
+      assert.equal(raw.length, index < count - 1 ? 32768 : size - 32768 * (count - 1));
+      const upload = uploads.get(input.id) ?? { file: { name, size, sha256 }, parts: [] };
+      assert.deepEqual(upload.file, { name, size, sha256 });
+      upload.parts[index] = raw;
+      uploads.set(input.id, upload);
+      if (upload.parts.filter(Boolean).length === count) {
+        const bytes = Buffer.concat(upload.parts);
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256);
+        upload.bytes = bytes;
+        deliver({ id: 'item-' + input.id, from: 'ryan', text: '', messageId: 'logical-' + input.id, attachment: upload.file });
+      }
+      data = { messageId: 'logical-' + input.id, submission: { id: 'sub-' + index } };
+    } else if (req.url === '/chat/read-file') {
+      assert.equal(req.headers.authorization, 'Bearer private-nicc');
+      const upload = uploads.get(input.messageId.slice('item-'.length));
+      const page = upload.bytes.subarray(input.offset, input.offset + 32768);
+      data = { data: page.toString('base64'), offset: input.offset, nextOffset: input.offset + page.length, size: upload.bytes.length };
+    } else if (req.url === '/chat/wait') {
+      const fresh = inbox.filter(note => !input.after || inbox.indexOf(note) > inbox.findIndex(n => n.id === input.after));
+      if (fresh.length || input.waitSeconds === 0) data = { messages: fresh };
+      else {
+        pendingWait = res;
+        return;
+      }
+    } else if (req.url === '/chat/send') {
+      inlineSends.push(input.text);
+      data = { messageId: 'inline' };
+    } else {
+      data = undefined;
+    }
+    res.end(JSON.stringify(data === undefined ? { ok: false, error: 'unexpected ' + req.url } : { ok: true, data }));
+  });
+  const inlineSends = [];
+  server.listen(socket);
+  await once(server, 'listening');
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  const sender = client(t, socket, false);
+  const receiver = client(t, socket, true);
+  await receiver.call('initialize');
+  const tools = (await sender.call('tools/list')).tools.map(tool => tool.name);
+  assert.ok(tools.includes('ac_chat_send_file') && tools.includes('ac_chat_read_file'));
+  for (const [who, as, peer] of [[sender, 'ryan', 'nicc'], [receiver, 'nicc', 'ryan']]) {
+    await who.call('tools/call', { name: 'ac_chat_setup', arguments: { as, allowFrom: peer } });
+  }
+
+  // A 100 KiB + 7 byte binary file: four parts, the last one partial.
+  const original = Buffer.alloc(100 * 1024 + 7);
+  for (let i = 0; i < original.length; i++) original[i] = (i * 31 + 7) & 0xff;
+  const source = join(dir, 'blob.bin');
+  await writeFile(source, original);
+  const digest = createHash('sha256').update(original).digest('hex');
+  const sent = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send_file', arguments: { to: 'nicc', path: source },
+  })).content[0].text);
+  assert.equal(sent.parts, 4);
+  assert.deepEqual(sent.attachment, { name: 'blob.bin', size: original.length, sha256: digest });
+
+  const event = await receiver.receive();
+  assert.equal(event.method, 'notifications/claude/channel');
+  assert.match(event.params.content, /ac_chat_read_file messageId item-file-/);
+  assert.equal(event.params.meta.attachment_name, 'blob.bin');
+  assert.equal(event.params.meta.attachment_size, String(original.length));
+  const itemId = event.params.meta.message_id;
+
+  const target = join(dir, 'received.bin');
+  const saved = JSON.parse((await receiver.call('tools/call', {
+    name: 'ac_chat_read_file', arguments: { messageId: itemId, path: target, sha256: digest },
+  })).content[0].text);
+  assert.deepEqual(saved, { path: target, size: original.length, sha256: digest });
+  assert.ok((await readFile(target)).equals(original));
+  const wrong = await receiver.call('tools/call', {
+    name: 'ac_chat_read_file', arguments: { messageId: itemId, path: join(dir, 'bad.bin'), sha256: '0'.repeat(64) },
+  });
+  assert.equal(wrong.isError, true);
+
+  // Oversized inline text (multi-byte characters across part boundaries) takes the same path.
+  const longText = 'Größe ✓ <&> '.repeat(6000);
+  const textSent = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send', arguments: { to: 'nicc', text: longText },
+  })).content[0].text);
+  assert.equal(textSent.largeText, true);
+  assert.equal(textSent.attachment.name, 'message.txt');
+  const textEvent = await receiver.receive();
+  const textItem = textEvent.params.meta.message_id;
+  let collected = '';
+  let position = 0;
+  for (;;) {
+    const page = JSON.parse((await receiver.call('tools/call', {
+      name: 'ac_chat_read_file', arguments: { messageId: textItem, offset: position, maxBytes: 10000 },
+    })).content[0].text);
+    collected += page.text;
+    position = page.nextOffset;
+    if (page.eof) break;
+  }
+  assert.equal(collected, longText);
+
+  // Text that fits the 4096-byte JSON limit stays inline; escapes count toward that limit.
+  await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: 'x'.repeat(4094) } });
+  const escaped = await sender.call('tools/call', { name: 'ac_chat_send', arguments: { to: 'nicc', text: '<'.repeat(700) } });
+  assert.equal(JSON.parse(escaped.content[0].text).largeText, true);
+  assert.deepEqual(inlineSends, ['x'.repeat(4094)]);
+});
