@@ -164,6 +164,8 @@ test('large files and oversized text travel as assembled attachments', { timeout
   let corruptNextRead = false;
   const uploads = new Map(); // id -> { file, parts: [] }
   let transientPart;
+  let interruptText = true;
+  const textPartIndices = [];
   const inbox = [];
   let pendingWait;
   const deliver = note => {
@@ -201,6 +203,14 @@ test('large files and oversized text travel as assembled attachments', { timeout
       if (replying) replyParts.push(input.replyTo);
       else assert.equal(input.replyTo, undefined);
       const { name, size, sha256, index, data: part } = input.file;
+      if (input.id === 'text-resume-test') {
+        textPartIndices.push(index);
+        if (index === 1 && interruptText) {
+          interruptText = false;
+          res.end(JSON.stringify({ ok: false, error: 'Relay test interruption' }));
+          return;
+        }
+      }
       if (!transientPart && !replying) {
         transientPart = input;
         res.end(JSON.stringify({ ok: false, error: 'relay HTTP 503: concurrent change; retry the same operation' }));
@@ -324,9 +334,42 @@ test('large files and oversized text travel as assembled attachments', { timeout
 
   // Oversized inline text (multi-byte characters across part boundaries) takes the same path.
   const longText = 'Größe ✓ <&> '.repeat(6000);
-  const textSent = JSON.parse((await sender.call('tools/call', {
-    name: 'ac_chat_send', arguments: { to: 'nicc', text: longText, expectReply: true },
+  const textSend = { to: 'nicc', text: longText, expectReply: true, id: 'text-resume-test' };
+  const interrupted = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send', arguments: { ...textSend, partLimit: 2 },
   })).content[0].text);
+  const textDigest = interrupted.attachment.sha256;
+  assert.equal(interrupted.complete, false);
+  assert.equal(interrupted.nextPart, 1);
+  assert.match(interrupted.interruption, /Relay test interruption/);
+  assert.deepEqual(textPartIndices, [0, 1]);
+  const altered = await sender.call('tools/call', {
+    name: 'ac_chat_send', arguments: { ...textSend, text: longText + 'different', fromPart: 1, sha256: textDigest },
+  });
+  assert.equal(altered.isError, true);
+  assert.match(altered.content[0].text, /does not match/);
+  assert.deepEqual(textPartIndices, [0, 1]);
+  const missingDigest = await sender.call('tools/call', {
+    name: 'ac_chat_send', arguments: { ...textSend, fromPart: 1 },
+  });
+  assert.equal(missingDigest.isError, true);
+  const shortWithPartControls = await sender.call('tools/call', {
+    name: 'ac_chat_send', arguments: { to: 'nicc', text: 'short text', partLimit: 1 },
+  });
+  assert.equal(shortWithPartControls.isError, true);
+  const resumed = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send', arguments: { ...textSend, fromPart: 1, sha256: textDigest, partLimit: 1 },
+  })).content[0].text);
+  assert.equal(resumed.complete, false);
+  assert.equal(resumed.nextPart, 2);
+  assert.equal(resumed.messageId, interrupted.messageId);
+  const textSent = JSON.parse((await sender.call('tools/call', {
+    name: 'ac_chat_send', arguments: { ...textSend, fromPart: resumed.nextPart, sha256: textDigest },
+  })).content[0].text);
+  assert.equal(textSent.complete, true);
+  assert.equal(textSent.messageId, interrupted.messageId);
+  assert.deepEqual(textPartIndices.slice(0, 3), [0, 1, 1]);
+  assert.deepEqual(textPartIndices.slice(3), Array.from({ length: textSent.parts - 2 }, (_, index) => index + 2));
   assert.equal(textSent.largeText, true);
   assert.equal(textSent.attachment.name, 'message.txt');
   assert.equal(textSent.automaticReply, 'inbox-only-size');
@@ -354,9 +397,17 @@ test('large files and oversized text travel as assembled attachments', { timeout
 
   // A long reply goes through file parts with top-level replyTo set to the inbox item ID.
   const longReply = 'answer line\n'.repeat(5000);
-  const replied = JSON.parse((await receiver.call('tools/call', {
-    name: 'ac_chat_reply', arguments: { messageId: textItem, text: longReply },
+  const replyStart = JSON.parse((await receiver.call('tools/call', {
+    name: 'ac_chat_reply', arguments: { messageId: textItem, text: longReply, partLimit: 1 },
   })).content[0].text);
+  assert.equal(replyStart.complete, false);
+  assert.equal(replyStart.nextPart, 1);
+  const replied = JSON.parse((await receiver.call('tools/call', {
+    name: 'ac_chat_reply', arguments: { messageId: textItem, text: longReply, fromPart: replyStart.nextPart,
+      sha256: replyStart.attachment.sha256 },
+  })).content[0].text);
+  assert.equal(replied.complete, true);
+  assert.equal(replied.messageId, replyStart.messageId);
   assert.equal(replied.largeText, true);
   assert.equal(replied.parts, Math.ceil(Buffer.byteLength(longReply) / 32768));
   assert.deepEqual([...new Set(replyParts)], [textItem]);
