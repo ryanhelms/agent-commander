@@ -10,6 +10,48 @@ Track the live result in [#428](https://github.com/ryanhelms/agent-commander/iss
 
 The recorded pre-renewal baseline for this pilot is December 2, 2026 at 04:50:21 UTC for nicc and 06:53 UTC for Ryan. Presence on the relay only establishes that the helper is online. The isolated two-edge restart test covers recovery of an expired checkpoint. [Pairing tests](../../../multiplayer/internal/device/chat_pairing_test.go)
 
+### Record the window locally
+
+On each Mac, set `network_relay_dir` to the local relay directory under `~/.agent-commander/network/servers`, or under the configured network state directory. Use that Mac’s server ID from the configured relay list. Set `self` and `peer` to the two enrolled handles. The commands read saved receiver state without contacting the relay or changing the binding.
+
+```sh
+pilot_records=$(mktemp -d)
+
+record_window() {
+  (umask 077
+   jq -es --arg self "$self" --arg peer "$peer" '
+     map(.managedChat | select(.handle == $self and .peerHandle == $peer)) |
+     if length != 1 then error("expected one matching receiver on this relay") else .[0] end |
+     select((.pairingId | length) > 0 and (.anchor | length) > 0 and
+            (.windowStartsAt | type) == "string" and (.expiresAt | type) == "string") |
+     {pairingId, windowStartsAt, expiresAt}
+   ' "$network_relay_dir"/policy-*.json > "$pilot_records/$1.json") &&
+  jq 'del(.pairingId)' "$pilot_records/$1.json"
+}
+
+compare_windows() {
+  jq -en --slurpfile before "$pilot_records/$1.json" \
+         --slurpfile after "$pilot_records/$2.json" --arg expected "$3" '
+    $before[0] as $old | $after[0] as $new |
+    select(($old.pairingId | length) > 0 and ($new.pairingId | length) > 0) |
+    {same_pairing: ($old.pairingId == $new.pairingId),
+     window: (if $new.windowStartsAt > $old.windowStartsAt and $new.expiresAt > $old.expiresAt
+              then "advanced"
+              elif $new.windowStartsAt == $old.windowStartsAt and $new.expiresAt == $old.expiresAt
+              then "unchanged" else "unexpected" end)} |
+    select(.same_pairing and .window == $expected)
+  '
+}
+
+record_window before
+# After natural renewal, in the same shell:
+record_window renewed && compare_windows before renewed advanced
+# After upgrading the helper:
+record_window upgraded && compare_windows renewed upgraded unchanged
+```
+
+Share only the printed timestamps and comparison result. If the comparison exits without a result, verify the local receiver before starting the named exchange. Keep the temporary snapshots local.
+
 ## Confirm both helpers are ready
 
 After observing renewal, check the source revision or source-tree ID in each running bundle. Use the helper from that bundle when checking the relay. Connect each sending chat to its saved pairing with `ac_chat_connect_managed` and its own relay handle.
