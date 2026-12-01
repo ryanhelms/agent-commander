@@ -12,7 +12,8 @@ import Foundation
 //   PluginContributions      everything one plugin contributes, by plugin ID
 //   CommanderSystemPlugin    a compiled-in plugin: its ID, its name, its navigation, its pages,
 //                            its commands, its themes, its layouts and its preference sections
-//   ShellNavigationState     the live state system plugins read, as values
+//   ShellNavigationState     the live state system plugins read, each the input filed under its
+//                            own ID (WindowSessions.swift)
 //   ContributionRegistry     the system plugins and the third-party contributions in force. The
 //                            third-party half mirrors the service's registry (ContributionMirror.swift)
 //   CommanderNavigation.init(contributions:selection:)   the merge and its ordering rule
@@ -141,24 +142,6 @@ extension PluginContributions {
         self.init(id: manifest.id, name: manifest.name, source: .thirdParty,
                   navigation: NavigationContribution(contract: manifest.contributes?.navPlaces ?? []))
     }
-}
-
-/// The live state system plugins read to build their contributions. Counts, hot state, and the
-/// project and workspace places all come from here, so they follow the models that own them.
-struct ShellNavigationState {
-    var runCount = 0
-    /// The Projects group, one entry per place.
-    var projects: [ProjectEntry] = []
-    var needsYou = 0
-    var network = ShellNetwork()
-    /// The local service answers. New run and Open folder are off without it.
-    var isOnline = true
-    var canOpenFolder = false
-    var showsHosts = false
-    /// The headless host in use, shown as the Hosts row's figure.
-    var serviceHost: String? = nil
-    var harnesses = HarnessTally()
-    var plugins = PluginTally()
 }
 
 /// A plugin compiled into the app. It is always on, and its contributions follow the live state.

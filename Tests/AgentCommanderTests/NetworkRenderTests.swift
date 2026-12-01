@@ -61,8 +61,9 @@ let networkRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_RENDER
         store.ui.shellPlace = NetworkPlace.handoffs
         let cockpit = CockpitScreen(
             content: DesignFixture.content(for: store), ui: store.ui, actions: DesignFixture.actions(for: store),
-            shell: ShellContext(network: ShellLiveTests.network, chrome: .drawn, now: ShellLiveTests.now,
-                                networkPage: { place, go in AnyView(NetworkPageView(place: place, pages: live.network.pages(go: go))) }))
+            shell: ShellContext(sessions: .values(network: ShellLiveTests.network, networkPage: { place, go in
+                AnyView(NetworkPageView(place: place, pages: live.network.pages(go: go)))
+            }), chrome: .drawn, now: ShellLiveTests.now))
         try await ShellRenderTests.write(cockpit, "live-network-handoffs", theme: .console, to: folder)
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("people-console.png").path))
     }

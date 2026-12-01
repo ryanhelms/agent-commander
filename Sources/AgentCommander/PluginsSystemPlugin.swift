@@ -6,13 +6,40 @@ import SwiftUI
 // of it through the contribution registry (ShellContributions.swift, ShellPages.swift,
 // CockpitShortcuts.swift).
 
+/// The installed tool plugins as one window reads them, and the MQTT Bridge's panel, each read
+/// from its source when asked for.
+@MainActor final class PluginsWindowSession: WindowSession {
+    private let readPlugins: @MainActor () -> PluginsContext?
+    private let readMQTT: @MainActor () -> MQTTContext?
+
+    init(plugins: @escaping @MainActor () -> PluginsContext?, mqtt: @escaping @MainActor () -> MQTTContext? = { nil }) {
+        readPlugins = plugins
+        readMQTT = mqtt
+    }
+
+    var plugins: PluginsContext? { readPlugins() }
+    var mqtt: MQTTContext? { readMQTT() }
+}
+
+extension WindowSessions {
+    private var pluginsSession: PluginsWindowSession? { session(PluginsWindowSession.self, for: PluginsSystemPlugin.pluginID) }
+    /// The installed tool plugins, with the grant intents. Nil shows the Plugins mode as unavailable.
+    var plugins: PluginsContext? { pluginsSession?.plugins }
+    /// The MQTT Bridge plugin's panel. Nil leaves its place without a page.
+    var mqtt: MQTTContext? { pluginsSession?.mqtt }
+}
+
 struct PluginsSystemPlugin: CommanderSystemPlugin {
-    let id = "commander.plugins"
+    static let pluginID = "commander.plugins"
+    /// The Plugins page. The window draws it with its own checkouts and selection (CockpitPages).
+    static let pluginsPage = "\(pluginID).plugins"
+    let id = PluginsSystemPlugin.pluginID
     let name = "Plugins"
 
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
-        NavigationContribution(mode: PluginPlace.mode(state.plugins), order: 600, places: PluginPlace.places(state.plugins),
-                               hostsPluginPlaces: true)
+        let tally = state[id, as: PluginTally.self] ?? PluginTally()
+        return NavigationContribution(mode: PluginPlace.mode(tally), order: 600, places: PluginPlace.places(tally),
+                                      hostsPluginPlaces: true)
     }
 
     // MARK: Pages
@@ -20,9 +47,9 @@ struct PluginsSystemPlugin: CommanderSystemPlugin {
     /// The MQTT Bridge's panel is asked first. Without its bridge the place shows the Plugins page.
     var pages: [PageContribution] {
         [PageContribution("\(id).mqtt", places: [PluginPlace.mqtt]) { context in
-            context.shell.mqtt.map { AnyView(MQTTPanelPage(crumbs: context.crumbs, context: $0)) }
+            context.shell.sessions.mqtt.map { AnyView(MQTTPanelPage(crumbs: context.crumbs, context: $0)) }
         },
-         PageContribution("\(id).plugins", draws: { PluginPlace.hasPage($0) }) { $0.cockpit.plugins() }]
+         PageContribution(Self.pluginsPage, draws: { PluginPlace.hasPage($0) }) { $0.cockpit.page(Self.pluginsPage) }]
     }
 
     // MARK: Commands

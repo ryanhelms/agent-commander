@@ -5,12 +5,21 @@ import SwiftUI
 // team tools, the page that draws them, and the mode's key. The shell reaches all of it through
 // the contribution registry (ShellContributions.swift, ShellPages.swift, CockpitShortcuts.swift).
 
+/// The page that draws one window's Teams places: a workspace or a team tool.
+@MainActor final class TeamsWindowSession: WindowSession {
+    let page: NetworkWindowSession.Page
+
+    init(page: @escaping NetworkWindowSession.Page) { self.page = page }
+}
+
 struct TeamsSystemPlugin: CommanderSystemPlugin {
-    let id = "commander.teams"
+    static let pluginID = "commander.teams"
+    let id = TeamsSystemPlugin.pluginID
     let name = "Teams"
 
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
-        let network = state.network
+        // The workspaces and the admin's requests are the network's.
+        let network = state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] ?? ShellNetwork()
         let teams = network.workspaces.map { pending in
             CommanderPlace(id: LiveShell.team(pending), title: pending.item.name.multiplayerDisplay,
                            mark: .letter(String(pending.item.name.prefix(1)).uppercased()),
@@ -28,7 +37,8 @@ struct TeamsSystemPlugin: CommanderSystemPlugin {
 
     var pages: [PageContribution] {
         [PageContribution("\(id).pages", draws: { TeamsPlace.hasPage($0) }) { context in
-            context.shell.teamsPage.map { $0(context.place, context.show) }
+            context.shell.sessions.session(TeamsWindowSession.self, for: TeamsSystemPlugin.pluginID)?
+                .page(context.place, context.show)
         }]
     }
 

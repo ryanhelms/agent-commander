@@ -8,9 +8,10 @@ import SwiftUI
 //
 //   ShellNetwork          the network model's state the shell shows, as values
 //   ShellNetworkActions   the network model's intents the shell can ask for
-//   ShellContext          both, plus how the toolbar is drawn, the wall's live work (WallLiveWork) and
-//                         the contribution registry in force;
-//                         given to CockpitScreen by the live page
+//   NetworkWindowSession  both for one window, with the network's page and the wall's live work
+//                         (WallLiveWork), filed under the Network plugin's ID
+//   ShellContext          the window's sessions, how the toolbar is drawn and the contribution
+//                         registry in force; given to CockpitScreen by the live page
 //   LiveShell             place IDs, navigation(…) assembled from the contribution registry, places(…)
 //                         and inbox(…) built from live state
 //   LiveNeedsYouPage      the inbox page, re-read each second while a request counts down
@@ -136,37 +137,68 @@ struct ShellNetworkActions {
     var hosting = ShellHostingActions()
 }
 
-/// What the live page hands the cockpit so it draws the redesigned shell.
+/// The network as one window reads it: its state as values, its intents, the page that draws its
+/// places, and what it adds to the coordinator wall. The state is read from its source each time
+/// it is asked for, so a view that asks follows the model behind it.
+@MainActor final class NetworkWindowSession: WindowSession {
+    typealias Page = @MainActor (_ place: String, _ go: @escaping (String) -> Void) -> AnyView
+
+    private let readNetwork: @MainActor () -> ShellNetwork
+    private let readWall: @MainActor () -> WallLiveWork
+    let actions: ShellNetworkActions
+    /// The page for a network place. `go` takes the window to another place. Nil leaves the placeholder.
+    let page: Page?
+    let wallActions: WallLiveWorkActions
+
+    init(network: @escaping @MainActor () -> ShellNetwork, actions: ShellNetworkActions = ShellNetworkActions(),
+         page: Page? = nil, wall: @escaping @MainActor () -> WallLiveWork = { WallLiveWork() },
+         wallActions: WallLiveWorkActions = WallLiveWorkActions()) {
+        readNetwork = network
+        readWall = wall
+        self.actions = actions
+        self.page = page
+        self.wallActions = wallActions
+    }
+
+    var network: ShellNetwork { readNetwork() }
+    /// Remote workers, who holds control of a worker, and suggestions waiting. Empty leaves the
+    /// wall as it is without a network.
+    var wall: WallLiveWork { readWall() }
+}
+
+extension WindowSessions {
+    var networkSession: NetworkWindowSession? { session(NetworkWindowSession.self, for: NetworkSystemPlugin.pluginID) }
+    /// The network's state now. Empty in a window without a network session.
+    var network: ShellNetwork { networkSession?.network ?? ShellNetwork() }
+    var networkActions: ShellNetworkActions { networkSession?.actions ?? ShellNetworkActions() }
+    var wall: WallLiveWork { networkSession?.wall ?? WallLiveWork() }
+    var wallActions: WallLiveWorkActions { networkSession?.wallActions ?? WallLiveWorkActions() }
+}
+
+/// What the live page hands the cockpit so it draws the redesigned shell. It names no feature:
+/// each system plugin keeps what it reads for this window in its own session (WindowSessions.swift).
 struct ShellContext {
-    var network: ShellNetwork
-    var actions = ShellNetworkActions()
+    /// One session per system plugin, for the lifetime of the window.
+    var sessions: WindowSessions
     /// `.hosted` in a window: the cockpit fills the native toolbar. `.drawn` for a headless render.
     var chrome = ShellChrome.hosted
     /// A fixed time for a render or a test. Nil reads the clock each second.
     var now: Date? = nil
-    /// The page for a network place. `go` takes the window to another place. Nil leaves the
-    /// placeholder.
-    var networkPage: (@MainActor (_ place: String, _ go: @escaping (String) -> Void) -> AnyView)? = nil
-    /// The page for a Teams place: a workspace or a team tool. Nil leaves the placeholder.
-    var teamsPage: (@MainActor (_ place: String, _ go: @escaping (String) -> Void) -> AnyView)? = nil
-    /// What the network adds to the coordinator wall: remote workers, who holds control of a
-    /// worker, and suggestions waiting. Empty leaves the wall as it is without a network.
-    var wall = WallLiveWork()
-    var wallActions = WallLiveWorkActions()
-    /// The services the app can talk to and the choice of one. Nil leaves the Hosts place out.
-    var hosts: CommanderHostsContext? = nil
-    /// The harnesses this Mac can run, with the sign-in and install intents. Nil shows the
-    /// Harnesses mode as unavailable.
-    var harnesses: HarnessesContext? = nil
-    /// The installed tool plugins, with the grant intents. Nil shows the Plugins mode as unavailable.
-    var plugins: PluginsContext? = nil
-    /// The MQTT Bridge plugin's panel. Nil leaves its place without a page.
-    var mqtt: MQTTContext? = nil
     /// The contributions in force: the system plugins, and the third-party half as the service's
     /// registry last sent it (ContributionMirror.swift). The navigation and the pages come from it.
     var registry: ContributionRegistry = .system
     /// The feed of a third-party place's page (PluginPlacePage.swift). Nil leaves the placeholder.
     var pluginPages: PluginPagesContext? = nil
+
+    /// Without sessions every system plugin shows what it shows with nothing to read.
+    @MainActor init(sessions: WindowSessions = WindowSessions(), chrome: ShellChrome = .hosted, now: Date? = nil,
+                    registry: ContributionRegistry = .system, pluginPages: PluginPagesContext? = nil) {
+        self.sessions = sessions
+        self.chrome = chrome
+        self.now = now
+        self.registry = registry
+        self.pluginPages = pluginPages
+    }
 }
 
 enum LiveShell {
@@ -236,9 +268,11 @@ enum LiveShell {
         // The open run's project: the row that holds the run, else the row for its directory.
         let openProject = openRunID.flatMap { id in entries.first { $0.runIDs.contains(id) } }
             ?? openRunPath.flatMap { path in entries.first { $0.path == path } }
-        let state = ShellNavigationState(runCount: runs.count, projects: entries, needsYou: needsYou, network: network,
-                                         isOnline: isOnline, canOpenFolder: canOpenFolder, showsHosts: showsHosts,
-                                         serviceHost: serviceHost, harnesses: harnesses, plugins: plugins)
+        // Each plugin reads the input filed under its own ID (SystemPluginList.swift).
+        let state = ShellNavigationState.system(isOnline: isOnline, runCount: runs.count, projects: entries,
+                                                canOpenFolder: canOpenFolder, needsYou: needsYou, network: network,
+                                                showsHosts: showsHosts, serviceHost: serviceHost,
+                                                harnesses: harnesses, plugins: plugins)
         var navigation = registry.navigation(state, selection: place)
 
         let known = Set(navigation.places.map(\.id))
