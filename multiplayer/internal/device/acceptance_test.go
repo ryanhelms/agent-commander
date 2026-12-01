@@ -24,6 +24,11 @@ import (
 	"agentcommander.network/pilot/internal/testpilot"
 )
 
+func maximumManagedQuestion() string {
+	const question = "\nWhat is seven times eight?"
+	return strings.Repeat("<", actions.ManagedChatTextLimit-len(question)) + question
+}
+
 // The test uses the tray's and coordinator's public request handlers. Its only
 // substitute for a local Commander is the worker/actor Unix socket on each Mac.
 type pilotPeer struct {
@@ -140,7 +145,7 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if in.CaptureReply && who.managedChat.Load() && strings.Contains(in.Text, "result exactly pong") {
 			observed["reply"] = "pong"
 		}
-		if in.ChatReply && in.Text == "What is six times seven?" {
+		if in.ChatReply && (in.Text == "What is six times seven?" || strings.HasSuffix(in.Text, "\n\nFollow-up question:\nWhat is six times seven?")) {
 			observed["state"], observed["reply"] = "completed", "42"
 		}
 		if in.ChatReply && in.Text == "Reply with the multibyte sample." {
@@ -155,8 +160,11 @@ func startPilotCommander(t *testing.T, handle string) (*pilotPeer, string) {
 		if in.ChatReply && in.Text == "Previous AC Chat message from this mailbox (context only):\n43\n\nFollow-up question:\nWhat is one more again?" {
 			observed["state"], observed["reply"] = "completed", "44"
 		}
-		if in.ChatReply && in.Text == strings.Repeat("Long UTF-8 context: café. ", 1500)+"\nWhat is seven times eight?" {
+		if in.ChatReply && in.Text == maximumManagedQuestion() {
 			observed["state"], observed["reply"] = "completed", "56"
+		}
+		if in.ChatReply && strings.HasSuffix(in.Text, "Could you try the failing fixture?") {
+			observed["state"], observed["failure"] = "failed", "private provider diagnostic"
 		}
 		if in.ExpectedHead == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
 			observed["state"], observed["verifiedAt"], observed["head"] = "verified", now, in.ExpectedHead

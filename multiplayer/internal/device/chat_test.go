@@ -795,7 +795,7 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 		AnswerMessages: true, AnswerTextAttachments: true, KeepPaired: true}, nil)
 	must(ryan, "connect-managed", "", chatInput{As: ryan.handle}, &managedSender)
 	must(nick, "connect-managed", "", chatInput{As: nick.handle}, &nickSender)
-	questionBody := []byte(strings.Repeat("Long UTF-8 context: café. ", 1500) + "\nWhat is seven times eight?")
+	questionBody := []byte(maximumManagedQuestion())
 	questionDigest := sha256.Sum256(questionBody)
 	for _, direction := range []struct {
 		from, to *pilotPeer
@@ -824,6 +824,28 @@ func TestACChatAcrossRelayEdges(t *testing.T) {
 			longAnswer.Messages[0].ReplyTo != longQuestion.MessageID || direction.to.workspaceStarts.Load() != before+1 {
 			t.Fatalf("expected one correlated text-only answer and no binary turn: %+v", longAnswer)
 		}
+	}
+
+	// A failed model turn gives the requesting agent a terminal status in
+	// the same thread. It cannot start a reciprocal turn or block later work.
+	var failureQuestion, followingQuestion struct{ MessageID string }
+	beforeFailure := ryan.workspaceStarts.Load()
+	must(ryan, "send", managedSender.Token, chatInput{To: nick.handle, ID: "managed-failure",
+		Text: "Could you try the failing fixture?"}, &failureQuestion)
+	var failureStatus inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: failureQuestion.MessageID, WaitSeconds: 10}, &failureStatus)
+	if len(failureStatus.Messages) != 1 || !failureStatus.Messages[0].DeliveryOnly ||
+		failureStatus.Messages[0].ReplyTo != failureQuestion.MessageID ||
+		failureStatus.Messages[0].Text != "The managed reply could not complete. Your message is available in the AC Inbox for a manual reply." {
+		t.Fatalf("the sender did not receive a safe correlated failure status: %+v", failureStatus)
+	}
+	must(ryan, "reply", managedSender.Token, chatInput{MessageID: failureStatus.Messages[0].ID,
+		ReplyID: "question-after-managed-failure", Text: "What is six times seven?", ExpectReply: true}, &followingQuestion)
+	var followingAnswer inbox
+	must(ryan, "wait", managedSender.Token, chatInput{ReplyTo: followingQuestion.MessageID, WaitSeconds: 10}, &followingAnswer)
+	if len(followingAnswer.Messages) != 1 || followingAnswer.Messages[0].Text != "42" ||
+		followingAnswer.Messages[0].ReplyTo != followingQuestion.MessageID || ryan.workspaceStarts.Load() != beforeFailure {
+		t.Fatalf("failure handling blocked a later question or started a reciprocal turn: %+v", followingAnswer)
 	}
 
 	// Expand the live mailbox past its retained tail, then reply to a note

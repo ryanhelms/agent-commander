@@ -247,11 +247,20 @@ func (a *Agent) processManagedChatNote(ctx context.Context, s identity.Session, 
 	}
 	answer, terminal := actions.ManagedChatTurn(probe, a.cfg.CommanderSocket, "chat-"+note.ID,
 		receiver.Resource, receiver.Anchor, text, receiver.AnswerMessages, expires)
-	if answer == "" {
-		return terminal
-	}
 	binding := chatBinding{resource: receiver.Resource, peer: receiver.Peer, peerHandle: receiver.PeerHandle}
 	input := chatInput{To: receiver.PeerHandle, ID: "reply-" + note.ID}
+	if answer == "" {
+		if !terminal || !receiver.AnswerMessages {
+			return terminal
+		}
+		input.DeliveryOnly = true
+		input.Text = "The managed reply could not complete. Your message is available in the AC Inbox for a manual reply."
+		_, err = a.sendChat(probe, s, binding, input, note.MessageID)
+		// A definitive denial of the return route cannot block the next
+		// question. Ambiguous delivery still retries with the same identity.
+		var refusal *chatGrantRefusal
+		return err == nil || errors.As(err, &refusal)
+	}
 	if actions.ChatInlineTextFits(answer) {
 		input.Text = answer
 		_, err = a.sendChat(probe, s, binding, input, note.MessageID)

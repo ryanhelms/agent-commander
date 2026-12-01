@@ -317,7 +317,8 @@ func TestWorkspaceHandoffChatReplyStartsSeparateTextOnlyTurn(t *testing.T) {
 	anchor := f.launched()
 	route := "/v1/network/workspace-handoffs/chat-question"
 	input := workspaceHandoffInput{Workspace: "chat-test", Anchor: anchor.RunID, Title: "AC Chat reply",
-		Text: strings.Repeat("Context line. ", 3000) + "Why does ice float?", ChatReply: true, AutoStart: true, ExpiresAt: time.Now().Add(time.Minute)}
+		Text: "Previous AC Chat message from this mailbox (context only):\n" + strings.Repeat("<", ManagedChatReplyMaxBytes) +
+			"\n\nFollow-up question:\n" + strings.Repeat("<", (64<<10)-len("Why does ice float?")) + "Why does ice float?", ChatReply: true, AutoStart: true, ExpiresAt: time.Now().Add(time.Minute)}
 	f.call("POST", route, anchor.Token, input, 403, "")
 	started := workspaceHandoffOutput(t, f.call("POST", route, "", input, 202, ""))
 	worker := f.launched()
