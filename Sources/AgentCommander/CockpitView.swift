@@ -17,7 +17,7 @@ import SwiftUI
 //                                              beside either (Needs you's panel, the default)
 //                                    floating  WindowOverlayHost: the plugins' floating overlay
 //                                              (Needs you's PiP stack, the alternative)
-//                                  or TaskSheet via NewRunView
+//                                  or the contributed run form
 //                  Given a ShellContext (the live page), the same canvas sits in the redesigned
 //                  shell instead:
 //                    ShellTemplate
@@ -136,7 +136,8 @@ final class CockpitPresentationState {
         keyCommandCount += 1
     }
     var composingRun = false
-    var newRunDraft = NewRunDraft()
+    /// Feature presentation state shared by the live and preview window layouts.
+    let presentationSessions: WindowSessions = WindowSessions()
     /// A headless host's service is in use and Open folder asks for that host's own path.
     var promptingFolderPath = false
     var folderPathDraft = ""
@@ -608,8 +609,6 @@ struct CockpitScreen: View {
     @Bindable var ui: CockpitPresentationState
     let actions: WorkspaceIntents
     var fixtureNavigation: FixtureNavigation? = nil
-    /// What the run setup form may offer. The live app uses the local default.
-    var runSetup = RunSetupCapabilities()
     /// Extra title-bar control supplied by the hosting page (the preview gallery).
     var toolbarAccessory: AnyView? = nil
     /// The redesigned shell: the mode rail, the toolbar readouts and the Needs you inbox, with
@@ -1061,19 +1060,6 @@ struct CockpitScreen: View {
         return context
     }
 
-    /// What the run form offers: the caller's capabilities, with the harnesses the Harnesses mode
-    /// reports. A harness that isn't signed in is off in the form until the list says otherwise.
-    private var liveRunSetup: RunSetupCapabilities {
-        var setup = runSetup
-        if setup.harnesses == nil { setup.harnesses = shell?.sessions.harnesses?.runHarnesses }
-        // On a headless host's service the run is on that host, and so is its directory.
-        if let host = shell?.sessions.hosts?.serviceName {
-            setup.typedDirectoryHost = host
-            setup.localHostName = host
-        }
-        return setup
-    }
-
     /// Routes one navigation action. The navigation value itself is rebuilt from state.
     private func act(_ action: CommanderNavigationAction, in navigation: CommanderNavigation, _ shell: ShellContext) {
         switch action {
@@ -1121,12 +1107,7 @@ struct CockpitScreen: View {
             ui.composingRun = false
             ui.shellPlace = LiveShell.wall
         } else if id == LiveShell.newRun {
-            // No run can start while the service is offline; the row and ⌘N are both off.
-            guard isOnline else { return }
-            // From a project's overview the form is that project's, and Cancel returns to it.
-            let project = shownProject
-            if project == nil { ui.shellPlace = LiveShell.wall }
-            startComposing(in: project)
+            openNewRun(in: shownProject)
         } else if id == LiveShell.openFolder {
             openFolder()
         } else if let key = LiveShell.projectKey(of: id) {
@@ -1332,11 +1313,7 @@ struct CockpitScreen: View {
     }
 
     private var crumbs: [String] {
-        // The form names the project it starts the run in, before the run that happens to be open.
-        if ui.composingRun {
-            let project = ui.newRunDraft.project?.name ?? run?.project
-            return (project.map { [$0] } ?? []) + ["New run"]
-        }
+        if ui.composingRun { return runFormCrumbs }
         guard let run else { return [] }
         // The project's recorded name, the opened groups, then the zoomed worker, as the worker
         // pane's own crumb names them.
@@ -1403,22 +1380,7 @@ struct CockpitScreen: View {
     /// without a run. A run in front is its page's (`runWorkspace`).
     @ViewBuilder private var canvas: some View {
         if ui.composingRun {
-            NewRunView(connection: content.connection, draft: ui.newRunDraft, projectName: run?.project,
-                       capabilities: liveRunSetup,
-                       create: { path, task, title, key in
-                           try await actions.createRun(path, task, title, key)
-                           showStartedRun()
-                       },
-                       // Cancel returns to where the form was opened: the wall, or the project.
-                       cancel: { ui.composingRun = false },
-                       signIn: shell?.sessions.harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
-                       createInProject: createInProject,
-                       createWithHarness: actions.createRunWithHarness.map { create in
-                           { run in
-                               try await create(run)
-                               showStartedRun()
-                           }
-                       })
+            runForm
         } else {
             emptyState
         }
@@ -1665,38 +1627,6 @@ struct CockpitScreen: View {
 
     // MARK: Intents
 
-    /// Opens the run form. From a project it is that project's: its recorded folder, fixed, and
-    /// its ID for the request. Otherwise the directory starts at the open run's and can be chosen.
-    private func startComposing(in project: ProjectEntry? = nil) {
-        if let project {
-            ui.newRunDraft = NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path))
-        } else {
-            // The last directory used is this Mac's. It is no default for a headless host's service.
-            let recent = shell?.sessions.hosts?.serviceName == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
-            ui.newRunDraft = NewRunDraft(path: run?.path ?? recent ?? "")
-        }
-        ui.composingRun = true
-    }
-
-    /// Starts a run in a recorded project by its ID, then shows its wall. Nil where the service
-    /// records no projects.
-    private var createInProject: (@MainActor (String, String, String?, String) async throws -> Void)? {
-        guard let create = actions.createRunInProject else { return nil }
-        let start: @MainActor (String, String, String?, String) async throws -> Void = { projectID, task, title, key in
-            try await create(projectID, task, title, key)
-            showStartedRun()
-        }
-        return start
-    }
-
-    /// A run was started from the form. The model selected it; the window shows its wall, unzoomed.
-    private func showStartedRun() {
-        ui.composingRun = false
-        ui.shellPlace = LiveShell.wall
-        ui.zoomedRemoteWorkerID = nil
-        ui.zoomAfterSelection = nil
-    }
-
     /// Shows one run's wall by its exact ID, zoomed to a worker when one is named.
     private func openRun(_ id: String, worker: String? = nil) {
         ui.showRun(id, worker: worker, current: run?.id, selectRun: { actions.selectRun($0) })
@@ -1706,13 +1636,6 @@ struct CockpitScreen: View {
         let action = projectFolderCommand
         guard action.isEnabled() else { return }
         action.perform()
-    }
-
-    /// An older service opens the run form on the chosen directory.
-    func composeRunForUnrecordedFolder(_ path: String) {
-        ui.shellPlace = LiveShell.wall
-        ui.newRunDraft = NewRunDraft(path: path)
-        ui.composingRun = true
     }
 
     private func send(_ request: RequestPresentation) {

@@ -544,6 +544,7 @@ enum PreviewWallStage: String, CaseIterable, Identifiable {
 final class PreviewStore {
     var scenario: DesignPreviewScenario
     var ui: CockpitPresentationState
+    private let runSetup: RunSetupCapabilities
     var sidebarExpanded = true
     var selectedRunID = "R-042"
     /// Bumped on every navigation so pages start from their sample state.
@@ -574,9 +575,10 @@ final class PreviewStore {
         try await SourceFixture.page(workerID: workerID, source: kind, cursor: cursor)
     }
 
-    init(scenario: DesignPreviewScenario) {
+    init(scenario: DesignPreviewScenario, runSetup: RunSetupCapabilities = RunSetupCapabilities()) {
         self.scenario = scenario
-        self.ui = DesignFixture.state(for: scenario)
+        self.runSetup = runSetup
+        self.ui = DesignFixture.state(for: scenario, runSetup: runSetup)
         self.selectedRunID = scenario == .attentionSwitch ? "R-039" : "R-042"
     }
 
@@ -596,7 +598,7 @@ final class PreviewStore {
         agentProject = project ?? "All projects"
         self.scenario = scenario
         selectedRunID = run ?? (scenario == .attentionSwitch ? "R-039" : "R-042")
-        let state = DesignFixture.state(for: scenario)
+        let state = DesignFixture.state(for: scenario, runSetup: runSetup)
         if let workerID { state.zoomedWorkerID = workerID }
         ui = state
         sidebarExpanded = true
@@ -700,7 +702,7 @@ struct DesignPreviewPage: View {
     @Environment(SessionMessageStore.self) private var sessionMessages: SessionMessageStore?
 
     init(scenario: DesignPreviewScenario) {
-        _store = State(initialValue: PreviewStore(scenario: scenario))
+        _store = State(initialValue: PreviewStore(scenario: scenario, runSetup: DesignFixture.referenceRunSetup))
     }
 
     private var gallery: AnyView? {
@@ -741,7 +743,6 @@ struct DesignPreviewPage: View {
             CockpitScreen(content: DesignFixture.content(for: store), ui: store.ui,
                           actions: DesignFixture.actions(for: store),
                           fixtureNavigation: DesignFixture.navigation(for: store),
-                          runSetup: DesignFixture.referenceRunSetup,
                           toolbarAccessory: gallery)
         } else {
             WorkspaceScreen(crumbs: store.scenario.info.crumbs, connection: .online,
@@ -1081,12 +1082,14 @@ enum SourceFixture {
 enum DesignFixture {
     // MARK: Presentation state per scenario
 
-    static func state(for scenario: DesignPreviewScenario) -> CockpitPresentationState {
+    static func state(for scenario: DesignPreviewScenario, runSetup: RunSetupCapabilities) -> CockpitPresentationState {
         let ui = CockpitPresentationState()
         ui.offersReturnNavigation = true
         // The floating PiP fixture: the PiP presentation leaves the window for the live panel,
         // which DesignPreviewPage starts for the cockpit states only.
         ui.floatsPiP = FloatingPiPFixture.isRequested && scenario.isCockpit
+        let newRun = SystemPlugins.newRunSession(for: ui)
+        newRun.capabilities = runSetup
         switch scenario {
         case .coordinatorWall:
             ui.dismissedRequests = ["Q-018", "Q-021"]
@@ -1119,7 +1122,7 @@ enum DesignFixture {
         case .startRun:
             ui.sidebarExpanded = true
             ui.composingRun = true
-            ui.newRunDraft = NewRunDraft(
+            newRun.draft = NewRunDraft(
                 title: "Retry policy",
                 path: NSHomeDirectory() + "/Developer/relay",
                 task: "Plan and implement a retry policy for upstream requests. Keep non-idempotent calls safe.")

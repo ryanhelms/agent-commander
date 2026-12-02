@@ -53,3 +53,7 @@ The Agents page contribution assembles the wall from the current run and its win
 ## Phase 5 project page and folder selection
 
 Agents and Projects also assemble project pages and handle local and headless folder selection. The cockpit keeps the window's prompt bindings and routes commands through the existing composition root. The feature retains catalog lookup, active and earlier run ordering, and the existing New Run handoff for older services. See `AgentsProjects.swift`, `ProjectsTests` and `CockpitCommandDispatchTests`.
+
+## Phase 5 New Run ownership
+
+Agents assembles the form and keeps one draft seed in the window's presentation sessions. The mounted form keeps edits and the launch key across service updates. The cockpit keeps navigation state for the return place and hands off through `SystemPluginList.swift`. The form reads the selected host and live Harnesses readiness on each render. A successful launch shows the selected run's wall. Cancel returns to the original place, and a failed launch stays in the form. The project launch regression is in `ProjectsTests`. Native verification is pending. [Form and launch transitions](../../Sources/AgentCommander/RunViews.swift)

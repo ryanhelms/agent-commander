@@ -209,6 +209,49 @@ import Testing
         #expect(ProjectFolderPicker.typed("") == nil)
     }
 
+    @Test func projectRunFormKeepsItsDraftAndRouteUntilLaunchSucceeds() async throws {
+        let ui = CockpitPresentationState()
+        let project = ProjectEntry(key: Self.projectID, projectID: Self.projectID, name: "Relay", path: "/code/relay", runIDs: [])
+        let content = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [],
+                                            selected: nil, pending: [], sending: [], projects: [project])
+        let rejection = ServiceStatusError(status: 409, message: "Run refused")
+        var operationIDs: [String] = []
+        var actions = WorkspaceIntents(selectRun: { _ in }, reply: { _, _ in false }, stopRun: { _ in },
+                                       reconnect: {}, dismissNotice: {}, createRun: { _, _, _, _ in
+                                           Issue.record("The recorded project should use its project ID")
+                                       })
+        actions.createRunInProject = { projectID, task, title, key in
+            #expect(projectID == Self.projectID && task == "Review retries" && title == "Retry policy")
+            operationIDs.append(key)
+            if operationIDs.count == 1 { throw rejection }
+        }
+
+        let window = CockpitScreen(content: content, ui: ui, actions: actions, shell: ShellContext())
+        ui.showProject(project.key)
+        window.show(place: LiveShell.newRun)
+        let session = SystemPlugins.newRunSession(for: ui)
+        #expect(session.draft.project == NewRunProject(id: Self.projectID, name: "Relay", path: "/code/relay"))
+        #expect(window.runFormCrumbs == ["Relay", "New run"])
+        let newRun = AgentsNewRun(state: session, ui: ui, content: content, actions: actions, sessions: nil)
+        newRun.view.cancel()
+        #expect(!ui.composingRun && ui.shellPlace == LiveShell.project(project.key))
+
+        window.show(place: LiveShell.newRun)
+        #expect(SystemPlugins.newRunSession(for: ui) === session)
+        let start = try #require(newRun.view.createInProject)
+        await #expect(throws: rejection) {
+            try await start(Self.projectID, "Review retries", "Retry policy", "launch-key")
+        }
+        #expect(ui.composingRun && ui.shellPlace == LiveShell.project(project.key))
+        #expect(session.draft.project?.id == Self.projectID)
+        ui.zoomAfterSelection = "pending-worker"
+        ui.zoomedRemoteWorkerID = "remote-worker"
+        try await start(Self.projectID, "Review retries", "Retry policy", "launch-key")
+        #expect(operationIDs == ["launch-key", "launch-key"])
+        #expect(!ui.composingRun && ui.shellPlace == LiveShell.wall)
+        #expect(ui.zoomAfterSelection == nil && ui.zoomedRemoteWorkerID == nil)
+    }
+
     // MARK: The router
 
     @Test func aLinkWaitsForTheWindowAndOnlyTheLastIsFollowed() throws {

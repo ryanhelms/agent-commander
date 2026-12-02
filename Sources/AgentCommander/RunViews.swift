@@ -34,6 +34,98 @@ struct NewRunDraft: Equatable {
     var project: NewRunProject? = nil
 }
 
+/// The form's initial draft and capability overrides for one window. The mounted form
+/// keeps its edits and in-flight launch state in SwiftUI.
+@Observable @MainActor
+final class AgentsNewRunSession: WindowSession {
+    var draft = NewRunDraft()
+    var capabilities = RunSetupCapabilities()
+}
+
+/// Assembles the form from the window's current service, actions, and navigation state.
+@MainActor
+struct AgentsNewRun {
+    let state: AgentsNewRunSession
+    let ui: CockpitPresentationState
+    let content: WorkspacePresentation
+    let actions: WorkspaceIntents
+    let sessions: WindowSessions?
+
+    var crumbs: [String] {
+        let project = state.draft.project?.name ?? content.selected?.project
+        return (project.map { [$0] } ?? []) + ["New run"]
+    }
+
+    /// The navigation row and shortcut share the online gate and the project's return place.
+    func open(in project: ProjectEntry?) {
+        guard content.connection == .online else { return }
+        if project == nil { ui.shellPlace = LiveShell.wall }
+        compose(in: project)
+    }
+
+    func compose(in project: ProjectEntry? = nil) {
+        if let project {
+            state.draft = NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path))
+        } else {
+            // The last directory used is this Mac's. It is no default for a headless host's service.
+            let recent = sessions?.hosts?.serviceName == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
+            state.draft = NewRunDraft(path: content.selected?.path ?? recent ?? "")
+        }
+        ui.composingRun = true
+    }
+
+    /// An older service opens the run form on the directory chosen in Open folder.
+    func openLegacyFolder(_ path: String) {
+        ui.shellPlace = LiveShell.wall
+        state.draft = NewRunDraft(path: path)
+        ui.composingRun = true
+    }
+
+    var view: NewRunView {
+        let harnesses = sessions?.harnesses
+        var setup = state.capabilities
+        if setup.harnesses == nil { setup.harnesses = harnesses?.runHarnesses }
+        // On a headless host's service the run is on that host, and so is its directory.
+        if let host = sessions?.hosts?.serviceName {
+            setup.typedDirectoryHost = host
+            setup.localHostName = host
+        }
+        return NewRunView(connection: content.connection, draft: state.draft, projectName: content.selected?.project,
+                          capabilities: setup,
+                          create: { path, task, title, key in
+                              try await actions.createRun(path, task, title, key)
+                              showStartedRun()
+                          },
+                          // Cancel returns to the wall or project where the form was opened.
+                          cancel: { ui.composingRun = false },
+                          signIn: harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
+                          createInProject: createInProject,
+                          createWithHarness: actions.createRunWithHarness.map { create in
+                              { run in
+                                  try await create(run)
+                                  showStartedRun()
+                              }
+                          })
+    }
+
+    private var createInProject: (@MainActor (String, String, String?, String) async throws -> Void)? {
+        guard let create = actions.createRunInProject else { return nil }
+        let start: @MainActor (String, String, String?, String) async throws -> Void = { projectID, task, title, key in
+            try await create(projectID, task, title, key)
+            showStartedRun()
+        }
+        return start
+    }
+
+    /// The service selected the started run. Show its wall with no pending worker zoom.
+    private func showStartedRun() {
+        ui.composingRun = false
+        ui.shellPlace = LiveShell.wall
+        ui.zoomedRemoteWorkerID = nil
+        ui.zoomAfterSelection = nil
+    }
+}
+
 struct RunSetupCapabilities {
     struct Host: Identifiable {
         let id: String

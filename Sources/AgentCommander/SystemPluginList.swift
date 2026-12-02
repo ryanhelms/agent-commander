@@ -27,6 +27,15 @@ extension SystemPlugins {
                                                       openRun: openRun, startCoordinator: startCoordinator))
         }
     }
+
+    /// The live and fixture cockpits keep the draft alongside their window presentation state.
+    @MainActor static func newRunSession(for ui: CockpitPresentationState) -> AgentsNewRunSession {
+        let sessions = ui.presentationSessions
+        if let state = sessions.session(AgentsNewRunSession.self, for: AgentsSystemPlugin.pluginID) { return state }
+        let state = AgentsNewRunSession()
+        sessions.install(state, for: AgentsSystemPlugin.pluginID)
+        return state
+    }
 }
 
 extension CockpitScreen {
@@ -37,7 +46,20 @@ extension CockpitScreen {
     private var projectFolder: AgentsProjectFolder {
         AgentsProjectFolder(ui: ui, serviceHost: shell?.sessions.hosts?.serviceName,
                             isOnline: content.connection == .online, isOpeningProject: content.isOpeningProject,
-                            openProject: actions.openProject, openLegacyRun: { composeRunForUnrecordedFolder($0) })
+                            openProject: actions.openProject, openLegacyRun: { newRun.openLegacyFolder($0) })
+    }
+}
+
+extension CockpitScreen {
+    var runForm: AnyView { AnyView(newRun.view) }
+    var runFormCrumbs: [String] { newRun.crumbs }
+
+    func openNewRun(in project: ProjectEntry?) { newRun.open(in: project) }
+    func startComposing(in project: ProjectEntry? = nil) { newRun.compose(in: project) }
+
+    private var newRun: AgentsNewRun {
+        AgentsNewRun(state: SystemPlugins.newRunSession(for: ui), ui: ui,
+                     content: content, actions: actions, sessions: shell?.sessions)
     }
 }
 
