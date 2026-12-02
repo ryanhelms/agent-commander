@@ -269,6 +269,8 @@ From a Commander-managed coordinator, `agentctl network-online` lists accepted c
 
 `agentctl network-receipt ID` retrieves the coordinator's receipt for a previously submitted operation. Receipt lookup can recover an uncertain submission and resend its original operation after the relay confirms it is absent. If the lookup itself fails or is canceled, its outcome may be uncertain.
 
+`agentctl network-board-list [--workspace ID]` lists shared workspaces, or the cards in a specified workspace. This command exposes listing only; board claim, release, complete and comment actions are not available through it.
+
 A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
 
 From a managed follow-up with an already active app tool bridge, `agentctl call-frontend < invocation.json` calls a tool offered for that follow-up. The command does not establish the bridge. The JSON must contain a string `name` and an object `arguments`; duplicate or extra top-level fields are rejected. The input is limited to 1 MiB, and the service applies its own tool argument limits. The JSON result contains `content` and `error`; an app error also makes the command exit unsuccessfully. A lost response can leave a call's outcome unconfirmed, so check the original follow-up before issuing another call.
