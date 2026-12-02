@@ -68,7 +68,7 @@ func run(args []string) error {
 	}
 	// Formatting the original JSON avoids decoding numbers through float64.
 	var pretty bytes.Buffer
-	if err = json.Indent(&pretty, b, "", "  "); err != nil {
+	if err = json.Indent(&pretty, bytes.TrimSpace(b), "", "  "); err != nil {
 		return err
 	}
 	pretty.WriteByte('\n')

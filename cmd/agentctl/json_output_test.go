@@ -48,7 +48,7 @@ func TestCommandOutputPreservesJSONNumbers(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/test", "/v1/runs/r":
-			_, _ = w.Write([]byte(response))
+			_, _ = w.Write([]byte(response + " \n"))
 		case "/v1/exponent":
 			_, _ = w.Write([]byte(`{"exponent":1e1000}`))
 		case "/v1/invalid":
@@ -76,7 +76,7 @@ func TestCommandOutputPreservesJSONNumbers(t *testing.T) {
 	}
 	for _, args := range [][]string{{"api", "GET", "/v1/test"}, {"show", "r"}} {
 		out, stderr, err := command(args...)
-		if err != nil || stderr != "" || !json.Valid([]byte(out)) {
+		if err != nil || stderr != "" || !json.Valid([]byte(out)) || !strings.HasSuffix(out, "\n") || strings.HasSuffix(out, "\n\n") {
 			t.Fatalf("%v: output %q, stderr %q, error %v", args, out, stderr, err)
 		}
 		for _, literal := range []string{"9007199254740993", "-9007199254740993", "1.234567890123456789", "<tag>"} {
