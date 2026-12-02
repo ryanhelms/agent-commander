@@ -165,7 +165,7 @@ import Testing
 
     @Test func aNeedsYouLinkOpensItsRequestWhateverTheCatalogLists() throws {
         let link = try #require(NeedsYouRequestLink(id: "approval:srv-studio/ap-1"))
-        let request = CommanderOpenRequest(needsYou: link)
+        let request = link.openRequest
         #expect(request.place == LiveShell.needsYou && request.server == nil)
         // A cold start: nothing is listed yet, and the request keeps its item.
         let nothing = CommanderOpenCatalog(places: []) { _, _ in false }
@@ -174,15 +174,19 @@ import Testing
         #expect(request.landingCrumbs.last == "Needs you")
     }
 
-    @Test func aLinkedRequestWaitsInTheRouterForAColdWindow() throws {
+    @Test func linkedRequestsReachColdAndWarmWindows() throws {
         var presented = 0
         var shown: [CommanderOpenRequest] = []
         let router = CommanderWindowRouter(present: { presented += 1 })
-        let request = CommanderOpenRequest(needsYou: try #require(NeedsYouRequestLink(id: "Q-018")))
+        let request = try #require(NeedsYouRequestLink(id: "Q-018")).openRequest
         router.open(request)
         #expect(presented == 1 && shown.isEmpty && router.waiting == request)
         router.attach { shown.append($0) }
         #expect(shown == [request] && router.waiting == nil)
+
+        let next = try #require(NeedsYouRequestLink(id: "Q-021")).openRequest
+        router.open(next)
+        #expect(presented == 2 && shown == [request, next] && router.waiting == nil)
     }
 
     @Test func aLinkedRequestOpensUnsettledThenSettles() async {
@@ -218,7 +222,7 @@ import Testing
                 Issue.record("\(url) is a Needs you link")
                 continue
             }
-            #expect(CommanderOpenRequest(needsYou: link).item == .needsYou(request: id))
+            #expect(link.openRequest.item == .needsYou(request: id))
         }
     }
 
