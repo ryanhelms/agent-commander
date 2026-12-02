@@ -170,6 +170,16 @@
       "name": "terminal",
       "dispatcher": "run",
       "in_usage": true
+    },
+    {
+      "name": "wait",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "withdraw-question",
+      "dispatcher": "call",
+      "in_usage": true
     }
   ],
   "routes": [
@@ -1895,6 +1905,14 @@
     },
     {
       "scope": "cli/terminal",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/wait",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/withdraw-question",
       "reason": "subcommands and options are opaque"
     },
     {
