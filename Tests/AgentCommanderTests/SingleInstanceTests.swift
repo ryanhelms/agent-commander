@@ -100,6 +100,30 @@ struct SingleInstanceTests {
         #expect(SingleInstancePreference.isEnabled(in: copyDefaults))
     }
 
+    @Test func nativeQAAllowsTwoLaunchesWithTheSameBundleIdentifier() throws {
+        let sandbox = try LaunchSandbox()
+        defer { sandbox.remove() }
+        let contents = sandbox.support.appending(path: "Agent Commander QA.app/Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let info = ["CFBundleIdentifier": "local.agentcommander.qa", "AgentCommanderQAHelperKey": "test-helper"]
+        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try plist.write(to: contents.appending(path: "Info.plist"))
+        let bundle = try #require(Bundle(url: contents.deletingLastPathComponent()))
+        let defaults = try #require(UserDefaults(suiteName: sandbox.support.lastPathComponent))
+        defer { defaults.removePersistentDomain(forName: sandbox.support.lastPathComponent) }
+        defaults.set(true, forKey: SingleInstancePreference.key)
+
+        let onlyOneInstance = SingleInstancePreference.isEnabled(in: defaults, bundle: bundle)
+        #expect(!onlyOneInstance)
+        #expect(SingleInstancePreference.isEnabled(in: defaults))
+        let identifier = try #require(bundle.bundleIdentifier)
+        let first = try #require(try sandbox.launch(identifier).admit(onlyOneInstance: onlyOneInstance, pid: 101).membership)
+        defer { first.relinquish() }
+        let second = try #require(try sandbox.launch(identifier).admit(onlyOneInstance: onlyOneInstance, pid: 102).membership)
+        defer { second.relinquish() }
+        #expect(try sandbox.launch(identifier).members() == [101, 102])
+    }
+
     @Test func firstLaunchRegistersWithOwnerOnlyRecords() throws {
         let sandbox = try LaunchSandbox()
         defer { sandbox.remove() }
