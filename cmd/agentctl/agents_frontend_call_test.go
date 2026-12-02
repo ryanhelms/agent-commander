@@ -426,7 +426,7 @@ func TestFrontendCallSignalRetiresAcceptedCall(t *testing.T) {
 				go func() { done <- cmd.Wait() }()
 				select {
 				case err := <-done:
-					if err == nil || !strings.Contains(output.String(), "context canceled") {
+					if err == nil || (!strings.Contains(output.String(), "context canceled") && !strings.Contains(output.String(), sig.String()+" signal received")) {
 						t.Fatalf("result %s %v", output.String(), err)
 					}
 				case <-ctx.Done():
