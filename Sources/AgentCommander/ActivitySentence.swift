@@ -1489,7 +1489,7 @@ enum ActivityConversation {
                     flush()
                     out.append(.entry(entry))
                 } else if let mark = entry.replyAttachment, facts.replyAttachment(mark) != nil {
-                    // A link or a text resource the agent sent as part of its reply: it ends the
+                    // An attachment the agent sent as part of its reply: it ends the
                     // group where it arrived, as prose does.
                     flush()
                     out.append(.entry(entry))

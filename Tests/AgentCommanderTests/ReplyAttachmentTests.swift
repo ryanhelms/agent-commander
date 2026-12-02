@@ -81,7 +81,7 @@ private actor Reads {
 
     // MARK: The mark
 
-    @Test func onlyALiveReplyChunkOfTheTwoTypesWithACursorIsMarked() throws {
+    @Test func onlyALiveSupportedReplyChunkWithACursorIsMarked() throws {
         func marked(_ message: AGUIMessage) -> ReplyAttachmentMark? {
             TranscriptEntry.entries(from: [message]).first?.replyAttachment
         }
@@ -90,7 +90,7 @@ private actor Reads {
         #expect(marked(try chunk(3, type: "resource"))?.content == .resource)
         #expect(marked(try chunk(3, type: "resource", turn: nil))?.turnID == nil)
 
-        #expect(marked(try chunk(3, type: "image")) == nil)
+        #expect(marked(try chunk(3, type: "image"))?.content == .image)
         #expect(marked(try chunk(3, type: "audio")) == nil)
         #expect(marked(try chunk(3, type: "text")) == nil)
         #expect(marked(try chunk(3, type: "resource_link", cursor: "")) == nil)
@@ -163,6 +163,36 @@ private actor Reads {
         #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource","resource":{"uri":"fixture://b","blob":"AAAA"}}"#)],
                          try mark("resource")) == nil)
         #expect(try find([], link) == nil)
+    }
+
+    @Test func imageUsesOnlyTheOriginalReplyRecordAndKeepsTheLeadAndTrailInPlace() throws {
+        let image = try mark("image")
+        let bytes = ResultImageTests.plum
+        let png = bytes.base64EncodedString()
+        let original = #"{"type":"image","mimeType":"image/png","data":"\#(png)"}"#
+        let records = try page([
+            observation(cursor: "c-2", content: original),
+            observation(cursor: "c-3", content: original)
+        ]).observations
+        let found = try #require(ReplyAttachment.find(image, in: records))
+        #expect(found == .image(ResultImages(images: [.init(format: .png, data: bytes)], unkept: [])))
+        #expect(ReplyAttachment.find(image, in: Array(records.prefix(1))) == nil)
+        #expect(ReplyAttachment.find(image, in: records + Array(records.suffix(1))) == nil)
+
+        let messages = try [prose(2, "There is a preview."), chunk(3, type: "image"), prose(4, "End of preview.")]
+        #expect(pretty(messages, read: [image: found]).map(\.id) == ["w:2", "w:3", "w:4"])
+        #expect(pretty(messages).map(\.id) == ["w:2", "w:3#group", "w:4"])
+    }
+
+    @Test func unusableOriginalImageBytesKeepTheDeclaredFormatAndNeverUseAURL() throws {
+        let image = try mark("image")
+        for content in [
+            #"{"type":"image","mimeType":"image/gif","data":"","uri":"https://example.com/remote.gif"}"#,
+            #"{"type":"image","mimeType":"image/gif","data":"\#(ResultImageTests.plum.base64EncodedString())"}"#
+        ] {
+            let read = try page([observation(cursor: "c-3", content: content)]).observations
+            #expect(ReplyAttachment.find(image, in: read) == .image(ResultImages(images: [], unkept: [.gif])))
+        }
     }
 
     // MARK: Order and fallback
