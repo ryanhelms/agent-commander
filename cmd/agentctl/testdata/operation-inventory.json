@@ -159,6 +159,11 @@
       "in_usage": true
     },
     {
+      "name": "network-online",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
       "name": "persistent-acp",
       "dispatcher": "run",
       "in_usage": false
@@ -1945,6 +1950,10 @@
     },
     {
       "scope": "cli/network-inbox",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/network-online",
       "reason": "subcommands and options are opaque"
     },
     {
