@@ -1484,6 +1484,10 @@ enum ActivityConversation {
                     // One row per compaction, where its first update arrived. It ends the group.
                     flush()
                     out.append(.compaction(compaction))
+                } else if entry.origin?.isHistoryGap == true {
+                    // A gap the provider reported, where it arrived. Never folded: it ends the group.
+                    flush()
+                    out.append(.entry(entry))
                 } else if let mark = entry.replyAttachment, facts.replyAttachment(mark) != nil {
                     // A link or a text resource the agent sent as part of its reply: it ends the
                     // group where it arrived, as prose does.
@@ -1621,7 +1625,8 @@ enum ActivityConversation {
                 // A provider notice that does not fold (a warning, an error, or one with no
                 // stated level) stays, where it arrived. Every other entry is left out.
                 // Chosen by the notice's level alone: no title is read or prepared here.
-                if entry.origin?.notice?.folds == false { shown.append(item) }
+                // A history gap also stays: the reader of a short window still learns of it.
+                if entry.origin?.notice?.folds == false || entry.origin?.isHistoryGap == true { shown.append(item) }
             case .plan, .approval, .card, .turnEnd, .formOutcome, .message:
                 break
             }

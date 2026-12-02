@@ -701,6 +701,12 @@ struct PrettyConsoleView: View {
                     }
                 }
                 .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
+            } else if entry.origin?.isHistoryGap == true {
+                // The title, then the service's own sentence from this message. The provider's
+                // reason stays in the gap's source record; nothing is read for the row.
+                PrettyHistoryGapRow(note: PrettyHistoryGapRow.note(for: entry, hidesSecrets: details?.hidesSecrets ?? false),
+                                    metrics: metrics)
+                    .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
             } else if let event = ActivityEvent(entry: entry, hidesSecrets: details?.hidesSecrets ?? false) {
                 // A warning, harness stderr or a permission notice: one visible line in the
                 // attention ink. It never carries a reply; a request is answered only in its form.

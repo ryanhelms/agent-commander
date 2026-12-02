@@ -82,6 +82,9 @@ struct TranscriptOrigin: Equatable, Sendable {
     /// identity, exactly (`PlanEventBinding`). Never drawn, spoken or copied.
     var planCursor: String? = nil
     var planTurnID: String? = nil
+    /// Set on the service's own message for a provider observation gap: output this console did
+    /// not receive. Pretty draws it as the history gap row; see `historyGapKind`.
+    var isHistoryGap = false
 }
 
 enum ConversationChunks {
@@ -252,6 +255,23 @@ extension TranscriptOrigin {
             planCursor = acp["cursor"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             planTurnID = acp["turnId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         }
+        isHistoryGap = Self.marksHistoryGap(message: message, acp: acp)
+    }
+
+    /// The kind the service gives the message it writes when a live provider reports a gap in
+    /// its observations (`showObservationGap` in the ACP runner).
+    static let historyGapKind = "agentacp.gap"
+
+    /// True only for that message: a kind of exactly `agentacp.gap` on a live reference, from a
+    /// role that is neither the developer nor the agent, with no tool call or result. The text is
+    /// never read to decide this. The message's text is Commander's own sentence, which the row
+    /// shows under its title; the provider's reason stays in the gap's source record, which
+    /// Pretty does not read.
+    static func marksHistoryGap(message: AGUIMessage, acp: [String: AGUIValue]) -> Bool {
+        message.role != "user" && message.role != "assistant" && message.role != "tool"
+            && message.toolCallID == nil && (message.toolCalls?.isEmpty ?? true)
+            && acp["kind"]?.stringValue == historyGapKind
+            && acp["source"]?.stringValue == ConversationChunks.liveSource
     }
 
     /// The ACP session update that states a plan as it now is, and the one that removes a plan.

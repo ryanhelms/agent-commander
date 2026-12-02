@@ -6,6 +6,7 @@ import SwiftUI
 //   Molecule   PrettyTurnEndLine       the end of a turn: how long it worked, or why it stopped
 //              PrettyFormOutcomeLine   the line after a form reply: answered, declined, cancelled
 //              PrettyCompactionDivider the boundary of a finished compaction, and its summary
+//              PrettyHistoryGapRow     the place where a provider reported missing output
 //              PrettyChoiceCard        a provider question's choices, read-only
 //              PrettyPlanDocument      a proposed plan as Markdown beside a rule
 //              PrettyDeliverableCard   a published artifact or a sent file: name, kind, Open
@@ -40,6 +41,63 @@ struct PrettyFormOutcomeLine: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(outcome.spoken)
+    }
+}
+
+/// The place where a live provider reported that some of its output did not reach this console
+/// (spec section H, "ACP history gap"): the live line's hollow dot, then "Some history is missing
+/// here" in secondary ink. Under it, the service's own sentence about the gap, when the message
+/// holds one: what was preserved, or that turn delivery may be uncertain. It is text: it does not
+/// open and takes no Tab stop. Never folded.
+struct PrettyHistoryGapRow: View {
+    static let title = "Some history is missing here"
+
+    /// The service's sentence, as `note(for:hidesSecrets:)` prepared it. Nil draws the title alone.
+    var note: String? = nil
+    let metrics: PrettyMetrics
+
+    /// The sentence the service wrote in the gap's own message, as plain text: trimmed, and with
+    /// `hidesSecrets` (the transcript setting) masked as a notice's title is. Nil when the message
+    /// has no text. It is Commander's sentence, never the provider's reason, and nothing is read
+    /// for it: the provider's report stays in the gap's source record.
+    static func note(for entry: TranscriptEntry, hidesSecrets: Bool = false) -> String? {
+        guard entry.origin?.isHistoryGap == true, case .other(_, let text) = entry.kind else { return nil }
+        let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else { return nil }
+        return hidesSecrets ? SecretValues.masked(prose: plain).text : plain
+    }
+
+    /// What VoiceOver reads, once: the title, then the note.
+    static func accessibilityLabel(note: String?) -> String {
+        guard let note else { return title }
+        return title + ". " + note
+    }
+
+    private var markSize: CGFloat { metrics.density == .pip ? 10 : 12 }
+    private var markSpacing: CGFloat { metrics.density == .pip ? 7 : 10 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // The mark and its distance from the words are the live line's.
+            HStack(alignment: .center, spacing: markSpacing) {
+                PrettySpinner(isSpinning: false, size: markSize)
+                Text(verbatim: Self.title)
+                    .font(metrics.body)
+                    .foregroundStyle(.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note {
+                // Under the title's words, in the opened line's type: subordinate to the title.
+                Text(verbatim: note)
+                    .font(.system(size: metrics.detailSize))
+                    .foregroundStyle(.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, markSize + markSpacing)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityLabel(note: note))
     }
 }
 
