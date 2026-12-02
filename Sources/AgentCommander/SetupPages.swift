@@ -158,6 +158,65 @@ struct ConnectionTimeline: View {
     }
 }
 
+// MARK: - Recovery
+
+/// A setup step that failed, in two sentences: what happened, then the one thing to do about it.
+/// `output` is what the tool itself printed (agentctl, a harness's command), kept as it was sent.
+struct SetupRecovery: Equatable {
+    let problem: String
+    /// Names the one action that retries: a button in the same region, or the page's Refresh.
+    let next: String
+    var output: String? = nil
+    var tone: Tone = .failure
+
+    /// What VoiceOver reads for the two sentences.
+    var spoken: String { "\(problem) \(next)" }
+
+    /// A message of ours is a lead sentence, then the tool's own reason ("Couldn’t start the
+    /// sign-in. No such session."). The lead stays a sentence; the rest is output.
+    static func split(_ message: String) -> (lead: String, rest: String?) {
+        guard let separator = message.range(of: ". ") else {
+            return (message.trimmingCharacters(in: .whitespacesAndNewlines), nil)
+        }
+        let lead = message[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines) + "."
+        let output = String(message[separator.upperBound...])
+        return (lead, output.isEmpty ? nil : output)
+    }
+}
+
+/// A recovery in place (molecule): a 2 pt rule in the state's ink, the two sentences, then the
+/// tool's output in the output well, which keeps its own height and scroll. It holds no button:
+/// the region it sits in has the one action the second sentence names.
+struct RecoveryNote: View {
+    let recovery: SetupRecovery
+    /// The most output lines shown before the well scrolls.
+    var outputLines = 6
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            Rectangle().fill(.theme(recovery.tone.role)).frame(width: theme.line.selectedMarker > 0 ? theme.line.selectedMarker : 2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Space.s) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(recovery.problem).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground))
+                    Text(recovery.next).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityLabel(recovery.spoken)
+                if let output = recovery.output, !output.isEmpty {
+                    ThemeOutputWell(text: output, lines: outputLines)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 // MARK: - Connect a workspace
 
 struct SetupHost: Identifiable, Equatable {
