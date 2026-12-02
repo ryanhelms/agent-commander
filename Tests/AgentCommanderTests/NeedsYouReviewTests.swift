@@ -241,9 +241,17 @@ import Testing
         let friend = try #require(LiveShell.detail(for: "friend:srv-studio/fr-1", pending: [], network: network))
         #expect(friend.sourceTitle == "Open in People" && friend.prompt.contains("tomas"))
 
-        let alert = HarnessAlert(harnessID: "claude", name: "Claude Code", expired: true, since: ShellLiveTests.now)
-        let signIn = try #require(LiveShell.detail(for: alert.inboxID, pending: [], network: network, harnessAlerts: [alert]))
+        let alert = HarnessAlert(harnessID: "acme:project/cli", name: "Acme CLI", expired: true, since: ShellLiveTests.now)
+        var harnesses = HarnessesContext()
+        harnesses.alerts = [alert]
+        let sessions = WindowSessions.values(network: network, harnesses: harnesses)
+        let signIn = try #require(LiveShell.detail(for: alert.inboxID, pending: [], network: network,
+                                                  beforeNetwork: { sessions.inboxDetailBeforeNetwork(for: $0) }))
+        #expect(signIn.reference == alert.harnessID && signIn.sourceTitle == "Open in Harnesses")
         #expect(signIn.leavesNote?.contains("stays selected") == true && !signIn.answersHere)
+        #expect(LiveShell.detail(for: "friend:srv-studio/fr-1", pending: [], network: network,
+                                 beforeNetwork: { sessions.inboxDetailBeforeNetwork(for: $0) }) == friend)
+        #expect(sessions.inboxDetailBeforeNetwork(for: "harness:missing") == nil)
 
         #expect(LiveShell.detail(for: "approval:srv-studio/gone", pending: [], network: network) == nil)
     }

@@ -102,6 +102,15 @@ extension WindowSessions {
         return state
     }
 
+    /// Harnesses keeps its sign-in requests before Network in the mixed inbox.
+    func inboxItemsBeforeNetwork(at now: Date) -> [NeedsYouItem] {
+        harnessesSession?.inboxItems(at: now) ?? []
+    }
+
+    func inboxDetailBeforeNetwork(for id: String) -> NeedsYouDetail? {
+        harnessesSession?.inboxDetail(for: id)
+    }
+
     /// A blocked operation opens its plugin in Installed, where its hooks are listed.
     func blockedPluginDestination(inboxID: String) -> (plugin: String, place: String)? {
         guard let plugin = plugins?.hooks.plugin(ofInboxID: inboxID) else { return nil }

@@ -219,9 +219,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 1 entries in 1 files
-Sources/AgentCommander/ShellLive.swift
-    HarnessAlert
+[harnesses] Harnesses: 0 entries in 0 files
 
 [3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 3 entries in 1 files
 Sources/AgentCommander/CockpitView.swift

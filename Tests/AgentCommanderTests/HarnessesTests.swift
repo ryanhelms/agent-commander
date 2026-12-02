@@ -141,8 +141,11 @@ private actor HarnessReply<Value: Sendable> {
         feed.apply(list, now: HarnessFixture.now)
         feed.apply(list, now: HarnessFixture.now)
         #expect(feed.alerts.map(\.title) == ["Claude Code signed out"] && notified.count == 1)
-        let inbox = LiveShell.inbox(pending: [], network: ShellNetwork(), now: HarnessFixture.now.addingTimeInterval(90),
-                                    harnessAlerts: feed.alerts)
+        let now = HarnessFixture.now.addingTimeInterval(90)
+        let sessions = WindowSessions.values(harnesses: HarnessesContext(feed: feed))
+        let rows = sessions.inboxItemsBeforeNetwork(at: now)
+        let inbox = LiveShell.inbox(pending: [], network: ShellNetwork(), now: now, beforeNetwork: rows)
+        #expect(sessions.inboxItemsBeforeNetwork(at: HarnessFixture.now.addingTimeInterval(-1)).first?.waiting == 0)
         #expect(inbox.items.first?.kind == .harnessSignIn && inbox.items.first?.verbs == [.signIn])
         #expect(inbox.items.first?.waiting == 90 && inbox.summary == "1 sign-in")
         #expect(HarnessAlert.harnessID(inboxID: inbox.items[0].id) == "claude")

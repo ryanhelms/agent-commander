@@ -331,12 +331,12 @@ enum LiveShell {
     ///             shows even after the source has dropped the request.
     ///   failures  why the last answer to a request didn't go through, by request. The row says so
     ///             and keeps its answers.
-    ///   harnessAlerts  harnesses that were signed in and no longer are. Each offers Sign in.
+    ///   beforeNetwork  contributed rows that follow local worker requests and precede Network.
     ///   extra     rows another feature lists as they stand, such as an operation a plugin's hook
     ///             blocked. Each carries its own answers, outcome and failure.
     static func inbox(pending: [RequestPresentation], network: ShellNetwork, now: Date,
                       decided: [NeedsYouItem] = [], failures: [String: String] = [:],
-                      harnessAlerts: [HarnessAlert] = [], extra: [NeedsYouItem] = []) -> NeedsYouInbox {
+                      beforeNetwork: [NeedsYouItem] = [], extra: [NeedsYouItem] = []) -> NeedsYouInbox {
         var items: [NeedsYouItem] = pending.map { request in
             let isApproval = !request.choices.isEmpty && request.awaitingApprovalToolID != nil
             let detail = request.isWorkerDisconnected
@@ -356,13 +356,7 @@ enum LiveShell {
                                 title: firstLine(request.promptWithoutChoiceList), detail: detail,
                                 waiting: nil, answers: [.reply])
         }
-        items += harnessAlerts.map { alert in
-            NeedsYouItem(id: alert.inboxID, kind: .harnessSignIn, origin: .worker(name: alert.name, host: "This Mac"),
-                         title: alert.title,
-                         detail: alert.expired ? "Its sign-in ran out. Sign in again to keep using \(alert.name)."
-                                               : "It was signed in and no longer is. Sign in again to keep using \(alert.name).",
-                         waiting: max(0, now.timeIntervalSince(alert.since)))
-        }
+        items += beforeNetwork
         items += network.approvals.map { pending in
             let approval = pending.item
             let server = network.serverName(pending.server)
@@ -418,7 +412,7 @@ enum LiveShell {
     /// it reaches and what the app already holds about it. Read from the same lists as `inbox`.
     /// Nil when nothing lists the request now.
     static func detail(for id: String, pending: [RequestPresentation], network: ShellNetwork,
-                       harnessAlerts: [HarnessAlert] = [],
+                       beforeNetwork: (String) -> NeedsYouDetail? = { _ in nil },
                        extra: (String) -> NeedsYouDetail? = { _ in nil }) -> NeedsYouDetail? {
         if let request = pending.first(where: { $0.id == id }) {
             var scope = [NeedsYouFact(label: "Project", value: request.project),
@@ -444,16 +438,7 @@ enum LiveShell {
             detail.toolCall = request.toolCall
             return detail
         }
-        if let harness = HarnessAlert.harnessID(inboxID: id), let alert = harnessAlerts.first(where: { $0.harnessID == harness }) {
-            return NeedsYouDetail(reference: alert.harnessID,
-                                  prompt: alert.expired ? "\(alert.name)’s sign-in ran out. Sign in again to keep using it."
-                                                        : "\(alert.name) was signed in and no longer is. Sign in again to keep using it.",
-                                  identity: [NeedsYouFact(label: "Harness", value: alert.name),
-                                             NeedsYouFact(label: "Host", value: "This Mac")],
-                                  scope: [NeedsYouFact(label: "Affects", value: "New runs and workers that use \(alert.name)")],
-                                  sourceTitle: "Open in Harnesses",
-                                  leavesNote: "Sign in opens \(alert.name)’s own sign-in in a sheet. This request stays selected until the harness is signed in.")
-        }
+        if let detail = beforeNetwork(id) { return detail }
         if let pending = network.approvals.first(where: { self.id($0) == id }) {
             let approval = pending.item, server = network.serverName(pending.server)
             let resource = network.resourceName(approval.resource, on: pending.server)
@@ -522,7 +507,8 @@ struct LiveNeedsYouPage: View {
     let network: ShellNetwork
     let decided: [NeedsYouItem]
     var failures: [String: String] = [:]
-    var harnessAlerts: [HarnessAlert] = []
+    /// Earlier contributions also use the page's time.
+    var beforeNetwork: (Date) -> [NeedsYouItem] = { _ in [] }
     /// Rows another feature lists, built for the page's own time.
     var extra: (Date) -> [NeedsYouItem] = { _ in [] }
     var now: Date? = nil
@@ -545,7 +531,7 @@ struct LiveNeedsYouPage: View {
 
     private func page(at date: Date) -> some View {
         let inbox = LiveShell.inbox(pending: pending, network: network, now: date, decided: decided, failures: failures,
-                                    harnessAlerts: harnessAlerts, extra: extra(date))
+                                    beforeNetwork: beforeNetwork(date), extra: extra(date))
         var review = review
         review?.now = date
         return NeedsYouPage(inbox: inbox, decide: { id, decision in decide(inbox, id, decision) }, open: open,
