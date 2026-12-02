@@ -141,6 +141,8 @@ struct BackgroundJob: Identifiable, Equatable {
 
     private func lastKnownWord(_ line: Line) -> String {
         switch kind {
+        case .acpChild: state.isEmpty ? "state not reported" : Self.plain(state)
+        case .childPermission: Self.plain(state)
         case .worker, .stop:
             switch state.lowercased() {
             case "completed": "finished"
@@ -151,8 +153,7 @@ struct BackgroundJob: Identifiable, Equatable {
             state.lowercased() == "pending"
                 ? (questionOwner.map { "waiting for \($0.phrase)'s answer" } ?? "waiting for your answer")
                 : Self.plain(state)
-        case .followUp, .integration, .providerChild, .command, .childPermission: Self.plain(state)
-        case .acpChild: state.isEmpty ? "state not reported" : Self.plain(state)
+        case .followUp, .integration, .providerChild, .command: Self.plain(state)
         }
     }
 
