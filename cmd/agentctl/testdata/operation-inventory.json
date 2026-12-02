@@ -107,6 +107,11 @@
       "in_usage": true
     },
     {
+      "name": "result",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
       "name": "run",
       "dispatcher": "call",
       "in_usage": true
@@ -120,6 +125,11 @@
       "name": "runner-history",
       "dispatcher": "run",
       "in_usage": false
+    },
+    {
+      "name": "send",
+      "dispatcher": "call",
+      "in_usage": true
     },
     {
       "name": "serve",
@@ -1836,6 +1846,10 @@
       "reason": "subcommands and options are opaque"
     },
     {
+      "scope": "cli/result",
+      "reason": "subcommands and options are opaque"
+    },
+    {
       "scope": "cli/run",
       "reason": "subcommands and options are opaque"
     },
@@ -1845,6 +1859,10 @@
     },
     {
       "scope": "cli/runner-history",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/send",
       "reason": "subcommands and options are opaque"
     },
     {
