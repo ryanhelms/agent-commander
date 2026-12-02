@@ -95,16 +95,36 @@ extension CockpitPresentationState {
     }
 }
 
-/// Keep the window subscription and record actions at the same scope as its consoles.
-struct AgentsConsoleInspectorAccess: ViewModifier {
+extension AgentsPresentationSession {
+    /// The stack projects jobs from its run. A worker link zooms within that run. Request
+    /// links resolve only exact pending IDs and hand off to the window's existing reply route.
+    func backgroundWorkAccess(content: WorkspacePresentation, ui: CockpitPresentationState,
+                              openRequest: @escaping @MainActor (RequestPresentation) -> Void) -> BackgroundWorkAccess {
+        let openWorker: @MainActor (String) -> Void = { workerID in
+            ui.zoomedRemoteWorkerID = nil
+            ui.zoomedWorkerID = workerID
+            ui.returnFocusWorkerID = workerID
+        }
+        let openPendingRequest: @MainActor (String) -> Void = { requestID in
+            if let request = content.pending.first(where: { $0.id == requestID }) { openRequest(request) }
+        }
+        return BackgroundWorkAccess(isConnected: content.connection == .online,
+                                    openWorker: openWorker, openRequest: openPendingRequest)
+    }
+}
+
+/// Keep record actions, inspector subscriptions and background navigation scoped to the window.
+struct AgentsConsoleAccess: ViewModifier {
     let inspectors: AgentsConsoleInspectors
     let actions: WorkspaceIntents
+    let backgroundWork: BackgroundWorkAccess
 
     func body(content: Content) -> some View {
         let presentSource: @MainActor (String) -> Void = { workerID in inspectors.presentSource(of: workerID) }
         let openSource = actions.source == nil ? nil : presentSource
         content
             .consoleRecordAccess(actions, openSource: openSource)
+            .environment(\.backgroundWork, backgroundWork)
             .onChange(of: inspectors.sourceWorkerID) { _, workerID in actions.source?.inspect(workerID) }
             .onChange(of: inspectors.providerSessionWorkerID) { _, workerID in actions.providerSession?.inspect(workerID) }
     }

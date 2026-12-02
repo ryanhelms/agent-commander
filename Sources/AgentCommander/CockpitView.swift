@@ -660,20 +660,6 @@ struct CockpitScreen: View {
         ui.stopWorkerCandidate.map { "Stop \($0.name)?" } ?? "Stop worker?"
     }
 
-    /// What a console's background stack may do here: go to a worker of the selected run, and
-    /// open a pending request where it is answered. Offline, the stack draws no spinner or timer.
-    private var backgroundWork: BackgroundWorkAccess {
-        let openWorker: @MainActor (String) -> Void = { workerID in
-            ui.zoomedRemoteWorkerID = nil
-            ui.zoomedWorkerID = workerID
-            ui.returnFocusWorkerID = workerID
-        }
-        let openRequest: @MainActor (String) -> Void = { requestID in
-            if let request = content.pending.first(where: { $0.id == requestID }) { open(request) }
-        }
-        return BackgroundWorkAccess(isConnected: isOnline, openWorker: openWorker, openRequest: openRequest)
-    }
-
     // MARK: Body
 
     var body: some View {
@@ -690,7 +676,6 @@ struct CockpitScreen: View {
         // Reactions to data sit apart from the window chrome, which keeps each expression small
         // enough for the type checker.
         chrome
-            .environment(\.backgroundWork, backgroundWork)
             .onChange(of: run?.id) { _, _ in runChanged() }
             // A key command is run here, where the page's values are current.
             .onChange(of: ui.keyCommandCount) { _, _ in if let command = ui.keyCommand { perform(command) } }
@@ -698,7 +683,7 @@ struct CockpitScreen: View {
             .onChange(of: content.pending.map(\.id)) { old, new in pendingChanged(from: old, to: new) }
             .onChange(of: disconnectedRequestIDs) { old, new in disconnectedRequestsChanged(from: old, to: new) }
             .onChange(of: heldReplyRequestIDs) { old, new in heldReplyRequestsChanged(from: old, to: new) }
-            .modifier(consoleInspectorAccess)
+            .modifier(SystemPlugins.consoleAccess(for: ui, content: content, actions: actions, openRequest: open))
             // And for input requests: read on opening and while open, dropped on closing.
             .onChange(of: ui.elicitationWorkerID) { _, workerID in actions.elicitations?.inspect(workerID) }
             .onAppear { seedFocus() }

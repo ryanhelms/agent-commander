@@ -74,6 +74,14 @@ extension SystemPlugins {
         agentsPresentation(for: ui).newRun
     }
 
+    @MainActor static func consoleAccess(for ui: CockpitPresentationState, content: WorkspacePresentation,
+                                         actions: WorkspaceIntents,
+                                         openRequest: @escaping @MainActor (RequestPresentation) -> Void) -> AgentsConsoleAccess {
+        let session = agentsPresentation(for: ui)
+        return AgentsConsoleAccess(inspectors: session.consoleInspectors, actions: actions,
+                                   backgroundWork: session.backgroundWorkAccess(content: content, ui: ui, openRequest: openRequest))
+    }
+
     @MainActor static func consoleInspectors(for ui: CockpitPresentationState) -> AgentsConsoleInspectors {
         agentsPresentation(for: ui).consoleInspectors
     }
@@ -92,10 +100,6 @@ extension SystemPlugins {
 }
 
 extension CockpitScreen {
-    var consoleInspectorAccess: some ViewModifier {
-        AgentsConsoleInspectorAccess(inspectors: SystemPlugins.consoleInspectors(for: ui), actions: actions)
-    }
-
     func consoleSource(for worker: WorkerPresentation) -> ConsoleSourceAccess? {
         SystemPlugins.consoleInspectors(for: ui).sourceAccess(worker, content: content, actions: actions)
     }
