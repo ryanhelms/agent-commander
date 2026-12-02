@@ -917,12 +917,15 @@ struct PrettyRequestForm: View {
 
     /// The group is the request's focus target. Only an explicit arrow movement sets a choice
     /// for keyboard activation, so focusing the request never gives it a default answer.
+    @ViewBuilder
     private func choices(blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics,
                          layout: PrettyRequestLayout) -> some View {
+        let offered = Self.presentationOrder(request.choices)
+        let primary = Self.primaryChoice(in: request.choices)
         ScrollViewReader { scroll in
             PrettyBoundedScroll(maxHeight: layout.choicesHeight, minHeight: layout.choicesFloor, step: choiceStep) {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
+                    ForEach(offered) { choice in
                         let current = isFocused && keyboardChoiceID == choice.id
                         let decision = planDecision?.action(for: choice.id, requestID: request.id)
                         Button {
@@ -944,7 +947,7 @@ struct PrettyRequestForm: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .buttonStyle(PrettyFormButtonStyle(isPrimary: planDecision?.requestID == request.id
-                                                            ? decision == .approve : index == 0,
+                                                            ? decision == .approve : choice.id == primary,
                                                           metrics: metrics, fillsWidth: true))
                         .overlay {
                             RoundedRectangle(cornerRadius: metrics.listRadius)
@@ -973,7 +976,7 @@ struct PrettyRequestForm: View {
             .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                 guard isFocused, Self.isChoiceKey(press) else { return .ignored }
                 let direction = press.key == .downArrow ? 1 : -1
-                guard let id = Self.nextChoiceID(in: request.choices, from: keyboardChoiceID, direction: direction) else {
+                guard let id = Self.nextChoiceID(in: offered, from: keyboardChoiceID, direction: direction) else {
                     return .ignored
                 }
                 keyboardChoiceID = id
@@ -987,7 +990,7 @@ struct PrettyRequestForm: View {
             }
             .onKeyPress(keys: [.space, .return], phases: .down) { press in
                 guard isFocused, Self.isChoiceKey(press),
-                      let choice = request.choices.first(where: { $0.id == keyboardChoiceID }) else { return .ignored }
+                      let choice = offered.first(where: { $0.id == keyboardChoiceID }) else { return .ignored }
                 sendChoice(choice, blocked: blocked)
                 return .handled
             }
@@ -1000,6 +1003,24 @@ struct PrettyRequestForm: View {
             .accessibilityLabel("Choices for request \(request.shortID)")
             .accessibilityHint("Use Up and Down to focus a choice, then Space or Return to reply")
         }
+        if request.choices.contains(where: { $0.kind == .allowAlways || $0.kind == .rejectAlways }) {
+            Text("An always choice also answers later requests of this kind.")
+                .font(.system(size: metrics.detailSize)).foregroundStyle(.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // Apply the ACP order only when every choice has a known kind. Repeated kinds keep their
+    // relative order, and keyboard movement uses the same sequence as the visible buttons.
+    static func presentationOrder(_ choices: [QuestionChoice]) -> [QuestionChoice] {
+        guard choices.allSatisfy({ $0.kind != nil }) else { return choices }
+        let kinds: [QuestionChoice.Kind] = [.allowOnce, .allowAlways, .rejectOnce, .rejectAlways]
+        return kinds.flatMap { kind in choices.filter { $0.kind == kind } }
+    }
+
+    static func primaryChoice(in choices: [QuestionChoice]) -> String? {
+        guard choices.allSatisfy({ $0.kind != nil }) else { return choices.first?.id }
+        return choices.first(where: { $0.kind == .allowOnce })?.id
     }
 
     static func nextChoiceID(in choices: [QuestionChoice], from current: String?, direction: Int) -> String? {

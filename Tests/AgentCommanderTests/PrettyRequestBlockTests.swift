@@ -99,6 +99,25 @@ private struct FormHost: View {
     #expect(PrettyRequestForm.nextChoiceID(in: [], from: "deny", direction: 1) == nil)
 }
 
+@MainActor @Test func typedPermissionChoicesKeepExactIDsInTheirVisibleKeyboardOrder() {
+    let allow = QuestionChoice(id: "one", label: "Yes, this time", kind: .allowOnce)
+    let later = QuestionChoice(id: "every", label: "Remember", kind: .allowAlways)
+    let deny = QuestionChoice(id: "decline", label: "No, this time", kind: .rejectOnce)
+    let denyToo = QuestionChoice(id: "partial", label: "Decline this version", kind: .rejectOnce)
+    let stop = QuestionChoice(id: "never", label: "Remember my refusal", kind: .rejectAlways)
+    let typed = [denyToo, stop, allow, deny, later]
+    let ordered = PrettyRequestForm.presentationOrder(typed)
+    #expect(ordered == [allow, later, denyToo, deny, stop])
+    #expect(PrettyRequestForm.primaryChoice(in: typed) == allow.id)
+    #expect(PrettyRequestForm.primaryChoice(in: [stop, later, deny]) == nil)
+    #expect(PrettyRequestForm.nextChoiceID(in: ordered, from: later.id, direction: 1) == denyToo.id)
+
+    let raw = QuestionChoice(id: "untyped", label: "Provider option")
+    let mixed = [stop, raw, allow]
+    #expect(PrettyRequestForm.presentationOrder(mixed) == mixed)
+    #expect(PrettyRequestForm.primaryChoice(in: mixed) == stop.id)
+}
+
 @MainActor @Suite struct PrettyRequestFormLayoutTests {
     private static let surfaces: [(PrettyDensity, CGFloat)] = [(.regular, 720), (.pip, 320)]
 
