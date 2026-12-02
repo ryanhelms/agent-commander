@@ -41,7 +41,8 @@ func TestDelegateCLIImplementsAdvertisedMCPFields(t *testing.T) {
 			args := []string{"delegate", flag, "value", "r-1", "w-1", "reader", "task"}
 			call, err := delegateCall(args)
 			input, ok := call.input.(map[string]string)
-			if err != nil || !ok || call.path != "/v1/runs/r-1/workers" || input[field] != "value" {
+			if err != nil || !ok || call.path != "/v1/runs/r-1/workers" ||
+				input["parent_id"] != "w-1" || input["name"] != "reader" || input["task"] != "task" || input[field] != "value" {
 				missing[field] = true
 				if !legacyDelegateOptionGaps[field] {
 					t.Errorf("CLI option %q did not forward MCP field %q: %#v (%v)", flag, field, call.input, err)
