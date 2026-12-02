@@ -81,6 +81,7 @@ internal/provider/devflow.go                companions  # the devflow companion
 internal/provider/acp*.go                   harnesses
 internal/provider/harness_*.go              harnesses
 internal/provider/*.go                      agents      # run launch, runners, history
+internal/agents/*.go                        agents      # shared managed status behavior
 internal/worktrees/*.go                     agents      # run worktrees and integration
 internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
 internal/mcpbridge/network*.go              network     # the network tools
@@ -150,6 +151,7 @@ internal/service/worker_telemetry.go        agents
 cmd/agentctl/host.go                        hosts
 cmd/agentctl/hosted.go                      hosts
 cmd/agentctl/projects.go                    agents
+cmd/agentctl/agents_status*.go              agents      # managed status command and tests
 cmd/agentctl/terminal.go                    agents
 cmd/agentctl/system_plugins.go              root        # agentctl's composition root: lists each system plugin's commands, tools and companions
 cmd/agentctl/agents_commands.go             agents      # run, project, worker and launcher subcommands

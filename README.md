@@ -165,6 +165,8 @@ agentctl run --cwd "Plan the onboarding guide"
 
 Add `--open` after `project open` or `run` to open the exact result in the macOS cockpit. The commands still print the service receipt as JSON. A caller can also open `agentcommander://project/PROJECT_ID` or `agentcommander://run/RUN_ID` using the returned ID on the Mac connected to that service. To watch a new run in the calling terminal, pass its `coordinator_id` to `agentctl terminal observe WORKER_ID`. The same command accepts any worker ID listed by `agentctl show RUN_ID`.
 
+From a Commander-managed session, `agentctl status` reads run status. Add `--wait-seconds N` to wait up to 30 seconds for a status change, and `--wait-for-workers` to return immediately when direct delegated workers have finished their current turns.
+
 Choose **New run**, select a project directory and enter a planning task. For a quick first run, enter the following task in a small project.
 
 > Plan an onboarding note for this project. Delegate a reader-profile worker and a structure-review worker. Have the first worker ask me which audience I’m writing for and wait for my answer. Have the second suggest three headings while I decide. Bring their findings back together.
