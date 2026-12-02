@@ -23,6 +23,7 @@ struct WallPluginTile: View {
         if let open, figure.opens != nil {
             Button(action: open) { face(opens: true) }
                 .buttonStyle(ShellRowButtonStyle())
+                .opensOnReturn(open)
                 .help("Open \(figure.title) in \(figure.pluginName)")
                 .accessibilityLabel(spoken)
                 .accessibilityHint("Opens it on the plugin’s page")

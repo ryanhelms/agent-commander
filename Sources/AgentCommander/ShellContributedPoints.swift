@@ -721,6 +721,21 @@ extension Array where Element == ContributedFigure {
 
 /// One contributed figure as a row: symbol, title, detail, then the figure in its tone. It is a
 /// button when the figure opens a place, and text otherwise.
+extension View {
+    /// Return presses the contributed button that holds the keyboard. A plain macOS button answers
+    /// Space by itself and leaves Return to the window's default button, so Return is answered
+    /// here and Space is left to the button: one press, one opening. Only the key going down
+    /// counts, without a modifier, so a held key opens once and no chord is taken. Nil answers
+    /// nothing, and this never makes a view a keyboard stop.
+    func opensOnReturn(_ open: (() -> Void)?) -> some View {
+        onKeyPress(keys: [.return], phases: .down) { press in
+            guard let open, press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+            open()
+            return .handled
+        }
+    }
+}
+
 struct ContributedFigureRow: View {
     @Environment(\.theme) private var theme
     let figure: ContributedFigure
@@ -732,6 +747,7 @@ struct ContributedFigureRow: View {
         if let open, figure.opens != nil {
             Button(action: open) { label(opens: true) }
                 .buttonStyle(ShellRowButtonStyle())
+                .opensOnReturn(open)
                 .help("Open \(figure.title) in \(figure.pluginName)")
                 .accessibilityLabel(figure.spoken)
                 .accessibilityHint("Opens it on the plugin’s page")

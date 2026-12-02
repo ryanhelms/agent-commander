@@ -162,6 +162,8 @@ struct WallWorkList: View {
                                 tip: "Open \(row.title) in \(list.pluginName)", hint: "Opens it on the plugin’s page",
                                 identifier: "wall-work-\(row.id)",
                                 open: row.opens.map { _ in { open(row) } })
+                        // The row's button is the shared wall work row's; Return is answered around it.
+                        .opensOnReturn(row.opens.map { _ in { open(row) } })
                         .focused(row.opens == nil ? nil : focus, key: WallContributionFocus.row(row.id))
                         .locatesWallContribution(WallContributionFocus.row(row.id), in: row.opens == nil ? nil : frames)
                 }
