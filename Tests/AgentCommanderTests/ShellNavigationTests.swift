@@ -104,10 +104,13 @@ import Testing
         navigation.apply(.select(TeamsSample.infraPlace))
         #expect(navigation.collapsed.isEmpty)
 
-        navigation.apply(.setPresence(.busy))
-        #expect(navigation.profile?.choice == .busy)
-        #expect(navigation.profile?.presence == .busy)
+        // The choice shows at once, as its own preview, until the servers report what they show.
+        navigation.apply(.setPresence("busy"))
+        #expect(navigation.profile?.chosen == "busy")
+        #expect(navigation.profile?.lamp == .busy)
         #expect(navigation.profile?.presenceTitle == "Busy")
+        navigation.apply(.setPresence("no-such-choice"))
+        #expect(navigation.profile?.chosen == "busy" && navigation.profile?.presenceTitle == "Busy")
     }
 
     @Test func foldedGroupKeepsItsHotCount() {
