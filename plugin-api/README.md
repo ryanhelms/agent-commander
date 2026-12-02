@@ -76,6 +76,13 @@ other contribution problems. A future consumer must validate the handler
 binding, and the handler must enforce the caller's actual authority. CLI and MCP
 generation from these entries is not implemented yet.
 
+`service.OperationBindings` supplies an in-process view of descriptions that
+match a system feature's route registration. It reports missing, duplicate or
+incompatible bindings and omits them from that view. This view does not call a
+handler or authorize anyone. Third-party descriptions remain visible as
+metadata but have no executable operation binding yet; their scoped tools keep
+using the existing grant and host path. There is no external binding catalog.
+
 For the contributed delegation operation, focused checks compare the managed
 MCP input fields to the descriptor, exercise each advertised field through the
 registered MCP handler, and check the CLI registration, actual route and worker receipt. The MCP

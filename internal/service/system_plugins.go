@@ -60,9 +60,10 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	bus := s.eventBus()
 	s.mu.Unlock()
 	pluginRoutes := newPluginRoutes(stateDir, binding, s.syncTools, bus)
+	operations := &operationRoutes{}
 	noticeSources := notices.Reader{catalogNoticeSource(), notices.PluginSource()}
 	(&noticeRoutes{stateDir: stateDir, bus: bus, sources: noticeSources}).register(mux)
-	s.registerSystemPluginRoutes(mux, stateDir, launcher, pluginRoutes.contributions)
+	s.registerSystemPluginRoutes(mux, stateDir, launcher, pluginRoutes.contributions, operations)
 	pluginRoutes.register(mux)
 	s.registerHookRoutes(mux)
 	mux.handle("GET /v1/runs/{run}/workers/{worker}/tools", workerOnly(WorkerCoordinator), s.listScopedTools)
@@ -74,7 +75,7 @@ func NewWithTools(stateDir string, launcher Launcher, source ToolSource) (http.H
 	if source.Plugins != nil {
 		go s.watchTools(source.Plugins.Done())
 	}
-	return mux, nil
+	return &operationHandler{routeMux: mux, operations: operations, contributions: pluginRoutes.contributions}, nil
 }
 
 func newPluginRoutes(stateDir string, binding *toolBinding, sync func(), bus *events.Bus) *pluginRoutes {
@@ -120,9 +121,9 @@ func (s *service) resumeSystemPlugins() {
 }
 
 // registerSystemPluginRoutes adds each system plugin's routes to the mux.
-func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry) {
+func (s *service) registerSystemPluginRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry, operations *operationRoutes) {
 	s.registerHarnessRoutes(mux, stateDir, launcher, registry)
-	s.registerAgentRoutes(mux)
+	s.registerAgentRoutes(mux, operations)
 	s.registerNetworkRoutes(mux)
 	s.registerTeamRoutes(mux)
 	s.registerHostRoutes(mux)

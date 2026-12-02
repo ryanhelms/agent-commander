@@ -102,6 +102,15 @@ CLI option gaps remain; these focused checks do not establish full parity.
 · [Registry tests](../internal/service/operation_points_test.go)
 · [MCP binding test](../internal/mcpbridge/delegate_binding_test.go)
 
+An in-process operation binding view joins a validated description to the
+route registered by its owning system feature at the same call that installs
+the handler. It omits incompatible or missing bindings; the route's existing
+admission and handler retain authority. Third-party descriptions remain
+metadata until a separate binding to the admitted, project-scoped plugin host
+exists. No generic operation dispatch or external catalog is implied.
+[Binding](../internal/service/operation_bindings.go) ·
+[Binding tests](../internal/service/operation_bindings_test.go)
+
 ## Host, provider, and worker boundaries
 
 The project catalog persists directory identity in the service and associates runs when they are accepted. Each run retains its original checkout for execution and existing authorization. The app and CLI share the API for opening folders and starting runs. Cockpit links identify saved projects or runs by ID and perform navigation only.

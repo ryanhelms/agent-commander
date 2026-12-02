@@ -122,6 +122,7 @@ internal/service/teams_plugin.go            teams       # the Teams plugin's han
 internal/service/teams_points.go            teams       # agent.packs (item 6.14)
 internal/service/linear_plugin.go           linear      # Linear as an integrations.tasks entry (item 6.14)
 internal/service/operation_points.go         operations  # shared operation contribution point
+internal/service/operation_bindings.go       operations  # trusted operation route bindings
 internal/service/ssh_link.go                hosts
 internal/service/hosts_plugin.go            hosts       # the Hosts plugin's route
 # Runs, workers, AG-UI, consoles and prompts. No catch-all: a new file in this

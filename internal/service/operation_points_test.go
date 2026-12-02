@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -124,7 +125,9 @@ func TestInstalledPluginContributesOperation(t *testing.T) {
 	installManifest(t, dir, fmt.Sprintf(`{"schema":2,"id":"acme.example","version":"1.0.0","api":"1","name":"Example","contributes":{"operations.entries":[%s]}}`, entry))
 	registry := testPluginRoutes(t, dir).contributions
 	operations, problems := plugins.Operations(registry.Snapshot())
-	if len(problems) != 0 || len(operations) != 1 || operations[0].Owner != "acme.example" || operations[0].Entry.ID != "acme.example.delegate" {
+	if len(problems) != 0 || !slices.ContainsFunc(operations, func(operation plugins.OperationContribution) bool {
+		return operation.Owner == "acme.example" && operation.Entry.ID == "acme.example.delegate"
+	}) {
 		t.Fatalf("installed plugin operation: %+v, problems %+v", operations, problems)
 	}
 }

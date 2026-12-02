@@ -131,6 +131,10 @@ test-contracts:
 		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^$$name$$" ./internal/service)"; \
 		printf '%s\n' "$$names" | grep -F -x -q "$$name"; done
 	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegation(OperationHasRegisteredRoute|DescriptorMatchesWorkerReceipt)$$' ./internal/service
+	@set -e; for name in TestVerifiedOperationBindingUsesRegisteredHandler TestOperationBindingsRejectIncompatibleRegistrations TestThirdPartyOperationIsMetadataOnly TestOperationBindingsRejectThirdPartySpoof TestThirdPartyUnsupportedBindingDoesNotDegradePlugin; do \
+		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^$$name$$" ./internal/service)"; \
+		printf '%s\n' "$$names" | grep -F -x -q "$$name"; done
+	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^Test(VerifiedOperationBindingUsesRegisteredHandler|OperationBindingsRejectIncompatibleRegistrations|ThirdPartyOperationIsMetadataOnly|OperationBindingsRejectThirdPartySpoof|ThirdPartyUnsupportedBindingDoesNotDegradePlugin)$$' ./internal/service
 	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegateRegisteredToolForwardsAdvertisedOptions$$' ./internal/mcpbridge)"; \
 		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegateRegisteredToolForwardsAdvertisedOptions'
 	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegateRegisteredToolForwardsAdvertisedOptions$$' ./internal/mcpbridge
