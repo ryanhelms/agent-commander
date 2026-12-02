@@ -261,6 +261,8 @@ From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 
 
 From a Commander-managed coordinator, `agentctl network-discover` lists peer resources and available actions through the network device.
 
+`agentctl network-inbox [--after-message-id ID] [--wait-seconds N]` reads that coordinator's messages. Omit the cursor to read the retained window and use the last returned message ID to continue. Wait is optional (0–10 seconds); a missing retained cursor can return a truncated window. A canceled or timed-out request reports an error.
+
 A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
 
 ### Link a Go session adapter
