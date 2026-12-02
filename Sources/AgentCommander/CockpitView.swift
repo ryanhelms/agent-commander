@@ -785,7 +785,7 @@ struct CockpitScreen: View {
         shell.registry.windowSurfaces(in: .window(sessions: shell.sessions, theme: theme, now: shell.now,
                                                   go: { show(place: $0) },
                                                   profileInSidebar: sidebarHoldsProfile(navigation),
-                                                  plugins: { pluginsContext(shell) }))
+                                                  pluginCheckouts: { pluginCheckouts }))
     }
 
     private var chrome: some View {
@@ -998,9 +998,9 @@ struct CockpitScreen: View {
                                    openAppSettings: { openSettings() })
             },
             plugins: {
-                AnyView(PluginsPage(place: selection, crumbs: navigation.crumbs,
-                                    context: pluginsContext(shell), shown: $ui.pluginShown,
-                                    openPanel: { place in show(place: place) }))
+                CockpitPages.pluginInventory(sessions: shell.sessions, place: selection, crumbs: navigation.crumbs,
+                                             checkouts: pluginCheckouts, shown: $ui.pluginShown,
+                                             openPanel: { place in show(place: place) })
             })
         return ShellPageContext(place: selection, crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
                                 shell: shell, show: { place in show(place: place) }, cockpit: cockpit)
@@ -1020,18 +1020,8 @@ struct CockpitScreen: View {
             .id(project.key)
     }
 
-    /// The plugins as the page shows them, with the cockpit's own checkouts offered first in the
-    /// grant form. Where nothing reports plugins, the mode says so and offers no action.
-    private func pluginsContext(_ shell: ShellContext) -> PluginsContext {
-        guard var context = shell.sessions.plugins else {
-            var missing = PluginsContext()
-            missing.link = .unavailable
-            return missing
-        }
-        var seen = Set<String>()
-        let known = content.runs.filter { seen.insert($0.path).inserted }.map { PluginProject(path: $0.path, name: $0.project) }
-        context.projects = PluginProject.choices(known: known, plugins: context.plugins)
-        return context
+    private var pluginCheckouts: [(path: String, name: String)] {
+        content.runs.map { (path: $0.path, name: $0.project) }
     }
 
     /// What the run form offers: the caller's capabilities, with the harnesses the Harnesses mode
@@ -2865,7 +2855,7 @@ struct CockpitView: View {
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
             // Staged adapter updates, for the Harnesses plugin's title-bar notice.
             adapterUpdates: model.adapterUpdates,
-            plugins: { PluginsContext(feed: model.plugins, releases: model.pluginReleases, registry: model.contributions.registry) },
+            pluginSource: model,
             mqtt: {
                 MQTTContext(feed: model.mqtt, openWebUI: { [address = model.mqtt.address] in
                     _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))

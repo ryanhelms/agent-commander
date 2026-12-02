@@ -215,14 +215,11 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.11] Hosts, app half: 0 entries in 0 files
 
-[5.13] Plugins, Settings and Appearance: 7 entries in 2 files
+[5.13] Plugins, Settings and Appearance: 4 entries in 2 files
 Sources/AgentCommander/CockpitView.swift
     PluginPlace
     PluginPlace.afterWithdrawal
-    PluginProject
     PluginTally
-    PluginsContext
-    PluginsPage
 Sources/AgentCommander/ShellLive.swift
     PluginTally
 

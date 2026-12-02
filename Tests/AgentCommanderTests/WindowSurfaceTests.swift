@@ -88,11 +88,25 @@ import Testing
     func networkReadoutsKeepTheirSlotsWhenTheSidebarShowsTheProfile(profileInSidebar: Bool) {
         let network = NetworkSystemPlugin()
         let context = WindowSurfaceContext.window(sessions: WindowSessions.values(), theme: .console, now: nil,
-                                                  go: { _ in }, profileInSidebar: profileInSidebar,
-                                                  plugins: { PluginsContext() })
+                                                  go: { _ in }, profileInSidebar: profileInSidebar)
         let surfaces = ContributionRegistry(system: [network]).windowSurfaces(in: context)
 
         #expect(surfaces.titleBarReadouts.map(\.id) == ["\(network.id).servers", "\(network.id).host", "\(network.id).presence"])
         #expect(surfaces.titleBarReadouts.map { $0.isShown() } == [true, false, !profileInSidebar])
+    }
+
+    @Test func pluginCheckoutChoicesKeepTheFirstRunNameAndAppendGrantedProjects() throws {
+        let session = PluginsWindowSession(plugins: { PluginsContext(feed: PluginFixture.feed()) })
+        let context = try #require(session.context(checkouts: [
+            (path: "/Users/me/Developer/zeta", name: "Zeta"),
+            (path: "/Users/me/Developer/relay", name: "Relay checkout"),
+            (path: "/Users/me/Developer/relay", name: "Another Relay run"),
+            (path: "", name: "Missing folder")
+        ]))
+
+        #expect(context.projects.map(\.path) == [
+            "/Users/me/Developer/zeta", "/Users/me/Developer/relay", "/Users/me/Developer/beacon"
+        ])
+        #expect(context.projects.map(\.name) == ["Zeta", "Relay checkout", "beacon"])
     }
 }
