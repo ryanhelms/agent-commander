@@ -33,6 +33,7 @@ func systemCommands() []command {
 		withdrawQuestionCommand,
 		resultCommand,
 		commitCommand,
+		frontendToolsCommand,
 		askCommand,
 		replyCommand,
 		waitCommand,
