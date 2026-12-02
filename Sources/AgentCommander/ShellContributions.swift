@@ -155,6 +155,8 @@ protocol CommanderSystemPlugin: Sendable {
     /// Where the window goes when `place`, one of the plugin's own, is no longer listed. Nil
     /// for a place of another plugin, and for a plugin whose places fall back to the wall.
     func fallbackPlace(for place: String) -> String?
+    /// The same fallback, with the state that produced the current places.
+    func fallbackPlace(for place: String, in state: ShellNavigationState) -> String?
     /// The pages the plugin draws, in the order to try them (ShellPages.swift).
     var pages: [PageContribution] { get }
     /// The commands the plugin names, each with its default key (CockpitShortcuts.swift).
@@ -188,6 +190,7 @@ extension CommanderSystemPlugin {
     func navigation(_ state: ShellNavigationState) -> NavigationContribution { NavigationContribution() }
     /// A plugin's vanished place falls back to the wall.
     func fallbackPlace(for place: String) -> String? { nil }
+    func fallbackPlace(for place: String, in state: ShellNavigationState) -> String? { fallbackPlace(for: place) }
     /// A plugin without a page draws none.
     var pages: [PageContribution] { [] }
     /// A plugin without a command names none.
@@ -282,8 +285,8 @@ struct ContributionRegistry: Sendable {
 
     /// Where the window goes from a place that is no longer listed: the first system plugin that
     /// claims the place says. Nil leaves the choice to the window.
-    func fallbackPlace(for place: String) -> String? {
-        systemPlugins.lazy.compactMap { $0.fallbackPlace(for: place) }.first
+    func fallbackPlace(for place: String, in state: ShellNavigationState) -> String? {
+        systemPlugins.lazy.compactMap { $0.fallbackPlace(for: place, in: state) }.first
     }
 
     /// Every place the third-party half lists now. A place that leaves this set was withdrawn.

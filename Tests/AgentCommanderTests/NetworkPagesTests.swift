@@ -360,7 +360,7 @@ import Testing
         network.friendRequests = [NetworkInboxSnapshot.FriendRequest(server: "srv-studio", request: MultiplayerIncoming(
             id: "fr-1", handle: "tomas", requestedAt: ShellLiveTests.now.addingTimeInterval(-600)))]
         let id = LiveShell.id(network.friendRequests[0])
-        let inbox = LiveShell.inbox(pending: [], network: network, now: ShellLiveTests.now, failures: [id: "Couldn’t accept. Try again."])
+        let inbox = NeedsYouLiveInbox.inbox(pending: [], network: network, now: ShellLiveTests.now, failures: [id: "Couldn’t accept. Try again."])
         let friend = try #require(inbox.items.first { $0.id == id })
         #expect(friend.verbs == [.decline, .accept] && friend.waiting == 600)
         #expect(friend.failure == "Couldn’t accept. Try again." && friend.isPending)

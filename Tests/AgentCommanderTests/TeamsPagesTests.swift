@@ -649,7 +649,7 @@ import Testing
         let network = ShellNetwork(model: model)
         let snapshot = NetworkInboxSnapshot(model: model)
         #expect(snapshot.approvals.count == 2 && snapshot.waitingApprovals.isEmpty && snapshot.waitingAccess.count == model.share.waitingAccess.count)
-        let inbox = LiveShell.inbox(pending: [], network: snapshot, now: model.currentDate())
+        let inbox = NeedsYouLiveInbox.inbox(pending: [], network: snapshot, now: model.currentDate())
         let items = inbox.items.filter { $0.kind == .networkApproval }.sorted { $0.id < $1.id }
         #expect(items.map(\.decision) == [.approved, .denied] && items.allSatisfy { $0.expiresIn == nil })
         #expect(inbox.pendingCount(of: .networkApproval) == 0)

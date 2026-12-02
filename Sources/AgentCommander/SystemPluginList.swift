@@ -92,6 +92,13 @@ extension SystemPlugins {
 }
 
 extension WindowSessions {
+    /// Installs page state needed even before live providers are attached to the window.
+    static func windowPageSessions() -> WindowSessions {
+        let sessions = WindowSessions()
+        sessions.install(NeedsYouWindowSession(), for: NeedsYouSystemPlugin.pluginID)
+        return sessions
+    }
+
     /// The sessions of a window drawn from fixed values: a preview, a render or a test. The live
     /// window files sessions that read its models instead (CockpitView). A value left out files
     /// no session, so its plugin shows what it shows with nothing to read. People's session reads
@@ -181,7 +188,7 @@ extension WindowSessions {
         // People and Teams read the same model that every window and the tray share.
         install(PeopleWindowSession(model: model), for: PeopleSystemPlugin.pluginID)
         install(TeamsWindowSession { place, go in
-            AnyView(LiveTeamsPage(place: place, model: model, state: ui.teamsPages, go: go,
+            AnyView(LiveTeamsPage(place: place, model: model, state: SystemPlugins.teamsWindowState(in: ui), go: go,
                                   share: { resource, server in
                                       if let destination = network.shareTeamsResource(resource, on: server) { go(destination) }
                                   },
@@ -292,18 +299,70 @@ extension CockpitPages {
     /// plugin contributes. The window's views stay the window's: it hands over the builders, and
     /// each is called only when its page draws.
     static func window(wall: @escaping () -> AnyView, project: @escaping () -> AnyView?,
-                       needsYou: @escaping () -> AnyView, preferences: @escaping () -> PreferencesContext,
+                       workspace: WindowWorkspace, shell: ShellContext,
+                       openRequestSource: @escaping (String) -> Void, show: @escaping (String) -> Void,
+                       copy: @escaping (String) -> Void, preferences: @escaping () -> PreferencesContext,
                        plugins: @escaping () -> AnyView) -> CockpitPages {
         var pages = CockpitPages()
         // The coordinator wall, the new-run form or the empty state.
         pages.register(AgentsSystemPlugin.wallPage) { wall() }
         // The overview of the project the window shows. Nil on the wall of one of its runs.
         pages.register(AgentsSystemPlugin.projectPage, project)
-        // The inbox, with the drafts, outcomes and review the window keeps for it.
-        pages.register(NeedsYouSystemPlugin.inboxPage) { needsYou() }
+        pages.register(NeedsYouSystemPlugin.inboxPage) {
+            guard let session = workspace.ui.pageSessions.needsYouSession else { return nil }
+            return AnyView(session.page(in: workspace, shell: shell, openSource: openRequestSource, show: show, copy: copy))
+        }
         // What the Preferences page reads: the window's choices, and the way to change them.
         pages.register(SettingsSystemPlugin.preferencesPage) { AnyView(PreferencesPage(context: preferences())) }
         pages.register(PluginsSystemPlugin.pluginsPage) { plugins() }
         return pages
+    }
+}
+
+extension SystemPlugins {
+    /// The window owns this state before it installs page builders or follows its first route.
+    @MainActor static func makeTeamsWindowState() -> any WindowSession { TeamsPagesLiveState() }
+
+    @MainActor fileprivate static func teamsWindowState(in ui: CockpitPresentationState) -> TeamsPagesLiveState {
+        // The presentation slot is immutable and only makeTeamsWindowState supplies it.
+        ui.teamsPages as! TeamsPagesLiveState
+    }
+
+    /// The window router keeps the catalog checks. Teams owns the place and selection identities.
+    static func workspacePlace(for item: CommanderOpenRequest.Item, on server: String) -> String? {
+        item.workspaceLandingPlace(on: server)
+    }
+
+    @MainActor static func selectWindowRoute(_ item: CommanderOpenRequest.Item, in ui: CockpitPresentationState,
+                                            on server: String) {
+        teamsWindowState(in: ui).pages.selectRouteItem(item, on: server)
+    }
+}
+
+@MainActor
+extension SystemPlugins {
+    /// The inbox figures the window places in navigation.
+    static func inboxReadout(pending: [RequestPresentation], shell: ShellContext,
+                             pages: WindowSessions) -> (pendingCount: Int, summary: String?) {
+        pages.needsYouSession?.readout(pending: pending, shell: shell) ?? (0, nil)
+    }
+}
+
+extension CockpitPresentationState {
+    /// The destination can arrive before the window installs its live providers.
+    func openNeedsYou(linked id: String) {
+        pageSessions.needsYouSession?.open(linked: id)
+    }
+
+    func bindWorkerActionAccessory(using actions: WorkspaceIntents) {
+        actions.elicitations?(pageSessions)
+    }
+
+    func workerActionAccessory(for worker: WorkerPresentation, copy: @escaping (String) -> Void) -> WorkerActionAccessory? {
+        pageSessions.needsYouSession?.elicitationAccessory(for: worker, copy: copy)
+    }
+
+    func dismissWorkerActionAccessory() {
+        pageSessions.needsYouSession?.dismissElicitationPanel()
     }
 }

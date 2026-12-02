@@ -24,3 +24,40 @@ extension CommanderOpenRequest {
         }
     }
 }
+
+private extension CommanderOpenRequest.WorkspaceBand {
+    var teamsBand: TeamsBand {
+        switch self {
+        case .board: .board
+        case .combined: .combined
+        case .integration: .integration
+        case .claims: .claims
+        }
+    }
+}
+
+extension CommanderOpenRequest.Item {
+    func workspaceLandingPlace(on server: String) -> String? {
+        guard case .workspace(let id, _, _) = self else { return nil }
+        return TeamsPlace.workspace(id, on: server)
+    }
+}
+
+extension TeamsPagesState {
+    @MainActor func selectRouteItem(_ item: CommanderOpenRequest.Item, on server: String) {
+        switch item {
+        case .group(let id): selection.group = TeamsKey.make(id, on: server)
+        case .workspace(let id, let band, let card):
+            let key = TeamsKey.make(id, on: server)
+            if let band { selection.band[key] = band.teamsBand }
+            if let card { selection.card = TeamsKey.make(card, on: key) }
+        case .host(let resource): selection.host = TeamsKey.make(resource, on: server)
+        case .knowledge(let id): selection.knowledge = TeamsKey.make(id, on: server)
+        case .reputation(let resource):
+            selection.searchServer = server
+            selection.hit = TeamsKey.make(resource, on: server)
+        case .server: selection.adminServer = server
+        default: break
+        }
+    }
+}

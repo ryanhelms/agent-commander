@@ -160,11 +160,3 @@ extension ContributionRegistry {
         }
     }
 }
-
-// MARK: The system plugins' pages
-
-extension NeedsYouSystemPlugin {
-    var pages: [PageContribution] {
-        [PageContribution(Self.inboxPage, places: [LiveShell.needsYou]) { $0.cockpit.page(Self.inboxPage) }]
-    }
-}

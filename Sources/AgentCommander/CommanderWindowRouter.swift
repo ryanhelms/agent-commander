@@ -15,6 +15,11 @@ import SwiftUI
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
 struct CommanderOpenRequest: Equatable, Sendable {
+    /// A workspace band an opener can ask to see.
+    enum WorkspaceBand: Equatable, Sendable {
+        case board, combined, integration, claims
+    }
+
     /// What to open on the place. Each names its target by the network's own ID.
     enum Item: Equatable, Sendable {
         case approval(String)
@@ -26,7 +31,7 @@ struct CommanderOpenRequest: Equatable, Sendable {
         case fanout(request: String)
         case group(String)
         /// A workspace, on one of its bands, with a card open. Board when no band is named.
-        case workspace(String, band: TeamsBand? = nil, card: String? = nil)
+        case workspace(String, band: WorkspaceBand? = nil, card: String? = nil)
         case host(resource: String)
         case knowledge(String)
         case reputation(resource: String)
@@ -94,8 +99,7 @@ extension CommanderOpenRequest {
             guard places.contains(own) else { return CommanderOpenDestination(place: place) }
             return CommanderOpenDestination(place: own, server: server, item: item)
         }
-        if case .workspace(let id, _, _) = item {
-            let own = TeamsPlace.workspace(id, on: server)
+        if let own = SystemPlugins.workspacePlace(for: item, on: server) {
             guard places.contains(own) else { return CommanderOpenDestination(place: place) }
             return CommanderOpenDestination(place: own, server: server, item: item)
         }
@@ -124,16 +128,6 @@ extension CommanderOpenRequest {
         let places = Set(navigation(at: LiveShell.wall).places.map(\.id))
         let landing = item.flatMap { item in server.map { destination(of: item, on: $0, places: places).place } } ?? place
         return navigation(at: landing).crumbs
-    }
-}
-
-// MARK: - A linked Needs you request
-
-extension CommanderOpenRequest {
-    /// The request an `agentcommander://needs-you?request=<ID>` link opens: Needs you, with that
-    /// request in its review.
-    init(needsYou link: NeedsYouRequestLink) {
-        self.init(place: LiveShell.needsYou, item: .needsYou(request: link.id))
     }
 }
 
@@ -251,21 +245,11 @@ extension CommanderOpenDestination {
             return
         }
         guard let item, let server else { return }
-        let teams = ui.teamsPages.pages
         switch item {
         case .approval, .handoff, .thread, .audit, .fanout, .remoteWorker, .review:
             sessions.openNetworkWindowItem(item, on: server, in: ui)
-        case .group(let id): teams.selection.group = TeamsKey.make(id, on: server)
-        case .workspace(let id, let band, let card):
-            let key = TeamsKey.make(id, on: server)
-            if let band { teams.selection.band[key] = band }
-            if let card { teams.selection.card = TeamsKey.make(card, on: key) }
-        case .host(let resource): teams.selection.host = TeamsKey.make(resource, on: server)
-        case .knowledge(let id): teams.selection.knowledge = TeamsKey.make(id, on: server)
-        case .reputation(let resource):
-            teams.selection.searchServer = server
-            teams.selection.hit = TeamsKey.make(resource, on: server)
-        case .server: teams.selection.adminServer = server
+        case .group, .workspace, .host, .knowledge, .reputation, .server:
+            SystemPlugins.selectWindowRoute(item, in: ui, on: server)
         // Shown above: it has no server.
         case .needsYou: break
         }

@@ -113,44 +113,13 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
-[5.4] Needs you, app half: 18 entries in 5 files
-Sources/AgentCommander/CockpitView.swift
-    ElicitationAccess
-    NeedsYouDecision
-    NeedsYouInbox
-    NeedsYouItem
-    NeedsYouReviewContext
-    NeedsYouReviewState
-Sources/AgentCommander/CommanderWindowRouter.swift
-    NeedsYouRequestLink
-Sources/AgentCommander/Components.swift
-    ElicitationIntents
-Sources/AgentCommander/Organisms.swift
-    ElicitationAccess
-    ElicitationPresentation
-Sources/AgentCommander/ShellLive.swift
-    NeedsYouDecision
-    NeedsYouDetail
-    NeedsYouFact
-    NeedsYouInbox
-    NeedsYouItem
-    NeedsYouPage
-    NeedsYouReviewContext
-    QuestionToolCall.waitingLine
+[5.4] Needs you, app half: 0 entries in 0 files
 
 [5.6] Network and the tray, app half: 0 entries in 0 files
 
 [5.8] People: 0 entries in 0 files
 
-[5.9] Teams, app half: 5 entries in 3 files
-Sources/AgentCommander/CockpitView.swift
-    TeamsPagesLiveState
-Sources/AgentCommander/CommanderWindowRouter.swift
-    TeamsBand
-    TeamsKey
-    TeamsPlace
-Sources/AgentCommander/ShellLive.swift
-    LiveShell.isTeamsPlace
+[5.9] Teams, app half: 0 entries in 0 files
 
 [5.11] Hosts, app half: 0 entries in 0 files
 
@@ -158,7 +127,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 21 entries in 6 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 20 entries in 6 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -184,7 +153,6 @@ Sources/AgentCommander/Organisms.swift
     ShapeStyle.consoleHeaderControlInk
     View.harnessConsoleSurface
 Sources/AgentCommander/ShellLive.swift
-    HarnessAlert
     HarnessTally
 
 [3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 3 entries in 1 files
