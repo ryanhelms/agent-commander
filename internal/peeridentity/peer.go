@@ -9,9 +9,11 @@ import (
 
 var ErrUnsupported = errors.New("Unix peer identity is unsupported on this platform")
 
-// Identity describes the peer associated with the socket at connection time.
-// PID reuse, inherited or passed sockets, process changes, and platform PID
-// namespaces mean these values alone do not establish a trusted process.
+// Identity contains platform-specific observations about the peer socket.
+// On Linux SO_PEERCRED is a connection-time observation; on Darwin the peer
+// PID can change when another process uses an inherited or passed socket.
+// PID reuse, process changes, and namespaces mean these values alone do not
+// establish a trusted process, or necessarily identify the current sender.
 type Identity struct {
 	PID int
 	UID uint32
