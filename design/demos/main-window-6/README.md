@@ -2,7 +2,9 @@
 
 This increment adds the open-in-window router the triage tray will call, fixes the 11 defects the [running-window check of increment 5](../main-window-5/verify/REPORT.md) found, and adopts the Teams reads and calls from PRs #22 and #24.
 
-**Not seen in a real window.** Everything here was checked by build, unit tests and headless renders. `PageRevealTests` hosts three pages in a window that is never shown and reads the page's scroll offset, with the bands' sideways scroll on as it is live. Nothing else was driven. The tray's "Open in Agent Commander" row is the network session's and isn't built yet, so the router has no caller.
+The tray's "Open in Agent Commander" rows now use the window router. The [running-window report](verify/FINAL-REPORT.md) records the destination and selected item for each exercised link, both with the cockpit already open and when the link reopened it. The [menu bar retest](verify/MENU-BAR-REOPEN.md) verified that the first click opens the tray after a link dismisses it. The earlier checks used the network fixture.
+
+On `develop` at `22fcc93`, all 46 tests in `MultiplayerOpenInWindowTests` and `CommanderWindowRouterTests` passed. Watch's zoom to a remote worker inside an active run still needs a running-window check. The router test covers the exact remote worker and server.
 
 ## Draw the pictures again
 
@@ -26,7 +28,7 @@ Each state is drawn at 1440 × 900 (`<name>-console.png`) and at 1280 × 800 (`f
 | `teams-groups-delete-confirm` | "Its 1 member loses every grant made to the group." |
 | `teams-admin`, `teams-admin-suspend-confirm` | Members and devices as the relay lists them: a member with no handle, devices by ID, online or last seen. |
 
-## Needs a check in a window
+## Original running-window checklist
 
 - The three confirmations scroll into view at 1280 × 800 against the fixture.
 - Presence shows one chevron. The pull-down's own arrow is turned off; the picture can't show a toolbar.
@@ -34,5 +36,7 @@ Each state is drawn at 1440 × 900 (`<name>-console.png`) and at 1280 × 800 (`f
 - A page's message is gone on the next page, and Admin shows one "Policy set" band.
 - The sidebar wraps "Relay reconnect" to two lines.
 - `CommanderWindowRouter.open` from the tray, with the window open and with it closed.
+
+See the [running-window report](verify/FINAL-REPORT.md) for results.
 
 Requests to the network session are in [TRAY-REQUESTS.md](TRAY-REQUESTS.md).
