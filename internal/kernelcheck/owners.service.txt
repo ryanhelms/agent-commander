@@ -53,6 +53,7 @@ plugin-api/*.go                             kernel      # the contract ("Contrac
 
 # --- Go: kernel packages ---
 internal/contributions/*.go                 kernel      # the registry
+internal/argumentdigest/*.go                 kernel      # versioned canonical argument authentication primitive
 internal/events/*.go                        kernel      # the event bus
 internal/pluginstate/*.go                   kernel      # the state store: plugin state sections (item 5.1)
 internal/toolregistry/companion.go          companions  # the companion point is moved by item 5.14

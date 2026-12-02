@@ -34,7 +34,9 @@ struct SystemScenes: Scene {
                     // A design-preview launch renders a fixture page and never starts the live subscription.
                     DesignPreviewPage(scenario: scenario)
                 } else {
-                    CockpitView(model: model)
+                    CockpitView(model: model, companionContext: { ui in
+                        .window(model: model, ui: ui, actions: model.workspaceIntents, disclosures: stores.disclosures)
+                    })
                 }
             }
             .environment(stores.disclosures)
