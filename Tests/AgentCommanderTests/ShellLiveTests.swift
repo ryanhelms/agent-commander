@@ -197,7 +197,7 @@ import Testing
     static var pending: [RequestPresentation] { DesignFixture.requests }
 
     @Test func inboxMergesWorkersAndTheNetworkInTheOrderOfUrgency() {
-        let inbox = LiveShell.inbox(pending: Self.pending, network: Self.network, now: Self.now)
+        let inbox = NeedsYouLiveInbox.inbox(pending: Self.pending, network: Self.network, now: Self.now)
         #expect(inbox.pendingCount == Self.pending.count + 4)
         #expect(inbox.localCount == Self.pending.count)
         #expect(inbox.networkCount == 4)
@@ -214,7 +214,7 @@ import Testing
     }
 
     @Test func rowsSayWhereTheyCameFromAndOfferOnlyWhatCanBeDone() throws {
-        let inbox = LiveShell.inbox(pending: Self.pending, network: Self.network, now: Self.now)
+        let inbox = NeedsYouLiveInbox.inbox(pending: Self.pending, network: Self.network, now: Self.now)
         let local = try #require(inbox.items.first)
         let request = try #require(Self.pending.first)
         #expect(local.origin == .worker(name: request.workerName, host: request.host))
@@ -237,27 +237,27 @@ import Testing
     }
 
     @Test func aDecidedRequestShowsItsOutcomeEvenAfterItsSourceDropsIt() throws {
-        var approved = try #require(LiveShell.inbox(pending: [], network: Self.network, now: Self.now)
+        var approved = try #require(NeedsYouLiveInbox.inbox(pending: [], network: Self.network, now: Self.now)
             .items.first { $0.id == "approval:srv-studio/ap-1" })
         approved.decision = .approved
         // Still listed by the model: the decided form replaces the waiting one, in place.
-        let during = LiveShell.inbox(pending: [], network: Self.network, now: Self.now, decided: [approved])
+        let during = NeedsYouLiveInbox.inbox(pending: [], network: Self.network, now: Self.now, decided: [approved])
         #expect(during.items.count == 4)
         #expect(during.items.first { $0.id == approved.id }?.decision == .approved)
         #expect(during.pendingCount == 3)
         // Dropped by the model: the outcome still shows.
         var after = Self.network
         after.approvals.removeAll { $0.item.id == "ap-1" }
-        let later = LiveShell.inbox(pending: [], network: after, now: Self.now, decided: [approved])
+        let later = NeedsYouLiveInbox.inbox(pending: [], network: after, now: Self.now, decided: [approved])
         #expect(later.items.count == 4 && later.pendingCount == 3)
         // Once the outcome has been shown the row is gone.
-        #expect(LiveShell.inbox(pending: [], network: after, now: Self.now).items.count == 3)
+        #expect(NeedsYouLiveInbox.inbox(pending: [], network: after, now: Self.now).items.count == 3)
     }
 
     @Test func aLapsedCountdownStopsAtZeroAndAnEmptyInboxIsEmpty() {
-        let late = LiveShell.inbox(pending: [], network: Self.network, now: Self.now.addingTimeInterval(10_000))
+        let late = NeedsYouLiveInbox.inbox(pending: [], network: Self.network, now: Self.now.addingTimeInterval(10_000))
         #expect(late.items.compactMap(\.expiresIn).allSatisfy { $0 == 0 })
-        let empty = LiveShell.inbox(pending: [], network: ShellNetwork(), now: Self.now)
+        let empty = NeedsYouLiveInbox.inbox(pending: [], network: ShellNetwork(), now: Self.now)
         #expect(empty.items.isEmpty && empty.summary == nil)
     }
 

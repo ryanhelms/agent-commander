@@ -648,7 +648,7 @@ import Testing
         // Needs you and the navigation read the same rows and the same counts.
         let network = ShellNetwork(model: model)
         #expect(network.approvals.count == 2 && network.waitingApprovals.isEmpty && network.waitingAccess.count == model.share.waitingAccess.count)
-        let inbox = LiveShell.inbox(pending: [], network: network, now: model.currentDate())
+        let inbox = NeedsYouLiveInbox.inbox(pending: [], network: network, now: model.currentDate())
         let items = inbox.items.filter { $0.kind == .networkApproval }.sorted { $0.id < $1.id }
         #expect(items.map(\.decision) == [.approved, .denied] && items.allSatisfy { $0.expiresIn == nil })
         #expect(inbox.pendingCount(of: .networkApproval) == 0)
