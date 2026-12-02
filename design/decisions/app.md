@@ -24,6 +24,16 @@ Window sessions supply their toolbar items, readouts, environment values, and sh
 
 A contributed sheet can bind dismissal to its own presentation identity. Harnesses captures the original session and endpoint-scoped action, then handles dismissal through the lifecycle of that sheet’s content. A delayed callback for one presentation cannot end another service’s session. Plugins keep slot dismissal. The contribution tests exercise both paths. [Surface host](../../Sources/AgentCommander/ShellWindowSurfaces.swift) · [Harnesses sheet](../../Sources/AgentCommander/HarnessSystemPlugin.swift) · [Contribution tests](../../Tests/AgentCommanderTests/WindowSurfaceTests.swift)
 
+## Exact Network approval and Teams Knowledge reviews
+
+The Network and Teams system plugins translate their own URLs into `CommanderOpenRequest` through `NetworkApprovalLink` and `TeamsKnowledgeLink`. An approval address carries a server and an approval ID. A Knowledge address carries a server, item ID and optional version. Both decoders reject extra keys. Forwarding the request to the existing router selects the target and grants no authority. An accepted link keeps its target while the selected page loads the visible catalog. A missing or inaccessible item goes from Looking to Not found and offers no action. Each open has an independent request generation, so a previous wait cannot settle the current link.
+
+The existing page selection holds the item, its Beside or Full presentation, and the row to restore on close. Approval and Knowledge rows use the cockpit's `WindowFocus`. Back, Close and Escape return focus by exact row ID. Approval decisions pass through `NetworkPageActions` and `NetworkAnswerQueue`. The send-time guard checks that the approval is still waiting and has not expired. The existing result state drops duplicate presses while a decision runs.
+
+Knowledge holds the version in `TeamsPagesSelection`. The page reads versions only for a listed item. A retry is scoped to the open item and keeps the requested version. Install is disabled while a named version is unavailable. The confirmation names the selected version, and the action rereads versions and confirms that target before installation. The existing network model still checks permissions.
+
+`NetworkApprovalLinkTests`, `TeamsKnowledgeLinkTests`, and the review focus tests cover these transitions. The signed fixture verified cold and warm opens, exact keyboard return, unavailable state and version Retry. Verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
 ## Phase 5 workspace overlays and keyboard focus
 
 The workspace window owns one keyboard focus target. Feature scopes address a target by plugin and key. The window remembers where to return focus separately from the control currently receiving it. A reply inside a pane returns to that pane. Replies in the drawer or stack use the previous workspace target, which can be a remote tile. The floating request panel is a separate native window and owns its own keyboard focus.
