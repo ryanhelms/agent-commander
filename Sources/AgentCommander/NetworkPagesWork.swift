@@ -794,55 +794,133 @@ struct NetworkCompareColumns: View {
     }
 }
 
-/// Network, Fan-out: the fan-outs you sent and the open one's answers, or the composer.
+/// Network, Fan-out: sent answers in review, or the page's existing composer.
 struct NetworkFanoutPage: View {
     @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenRow: String?
     let pages: NetworkPages
 
     var body: some View {
+        if let focus = pages.focus {
+            page(focus.fanoutRows)
+        } else {
+            WindowFocusHolder { page($0.fanoutRows) }
+        }
+    }
+
+    private func page(_ focus: WindowFocusScope) -> some View {
+        GeometryReader { geometry in review(width: geometry.size.width, focus: focus) }
+    }
+
+    private func review(width: CGFloat, focus: WindowFocusScope) -> some View {
         let state = pages.content, actions = pages.actions
         let rows = state.fanoutRows
-        let open = openFanout
-        let servers = state.online.filter { $0.fanoutTargets.count >= MultiplayerFanoutDraft.targetRange.lowerBound }
-        NetworkPageScaffold(place: NetworkPlace.fanout, pages: pages) {
-            if servers.count == 1, let only = servers.first {
-                Button("New fan-out…") { actions.startFanout(only.id) }.buttonStyle(ThemeButtonStyle(prominent: true))
-                    .disabled(state.isBusy)
-            } else {
-                Menu("New fan-out…") {
-                    ForEach(servers) { server in Button("On \(server.name)") { actions.startFanout(server.id) } }
-                }
-                .menuStyle(.button)
-                .buttonStyle(ThemeButtonStyle(prominent: true))
-                .fixedSize()
-                .disabled(state.isBusy || servers.isEmpty)
-                .help(servers.isEmpty ? "A fan-out needs two workers you may consult on one server" : "Choose the server to fan out on")
-            }
+        let target = NetworkFanoutTarget(route: state.route)
+        let selected = target.flatMap(state.listedFanout)
+        let review = pages.selection.fanoutReview
+        let shown = target.map { NeedsYouReviewLayout.shown(review.mode(for: $0.rowID), width: width) }
+        return NetworkPageScaffold(place: NetworkPlace.fanout, pages: pages) {
+            newFanout
         } content: {
             CollectionInspector(collectionWidth: NetworkLayout.listWidth, spacing: Space.l) {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ShellBandHeading(title: "Sent by you", count: "\(rows.count)")
-                    NetworkWorkTable(rows: rows, selected: open.map { "\($0.server)/\($0.fanout.request)" }, now: state.now,
-                                     compact: true, empty: "You have sent no fan-out yet.") { row in
+                    NetworkWorkTable(rows: rows, selected: selected == nil ? nil : target?.rowID, now: state.now,
+                                     compact: true, empty: "You have sent no fan-out yet.",
+                                     focus: (rows: focus, voiceOver: $spokenRow)) { row in
                         actions.openFanout(row.request, row.server)
                     }
+                    .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.id),
+                                                       isCovered: state.sharePage?.page == .fanout || target != nil,
+                                                       rows: focus, voiceOver: $spokenRow))
                 }
             } inspector: {
                 if let page = state.sharePage, page.page == .fanout {
                     composer(on: page.server)
-                } else if let open {
-                    compare(open.fanout, on: open.server)
+                } else if let target {
+                    if shown == .aside {
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            bar(target, shown: .aside, width: width).themePanel()
+                            detail(selected, target: target)
+                        }
+                    }
                 } else {
                     NetworkInspectorNote(text: "Choose a fan-out to compare its answers, or start a new one.")
                 }
             }
         }
+        .disabled(shown == .full)
+        .accessibilityHidden(shown == .full)
+        .overlay(alignment: .topLeading) {
+            if shown == .full, let target {
+                fullReview(selected, target: target, width: width).frame(width: width).transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
     }
 
-    private var openFanout: (server: String, fanout: MultiplayerFanout)? {
-        guard let page = pages.content.sharePage, case .compare(let request) = page.page,
-              let fanout = pages.content.server(page.server)?.fanouts.first(where: { $0.request == request }) else { return nil }
-        return (page.server, fanout)
+    @ViewBuilder private var newFanout: some View {
+        let state = pages.content, actions = pages.actions
+        let servers = state.online.filter { $0.fanoutTargets.count >= MultiplayerFanoutDraft.targetRange.lowerBound }
+        if servers.count == 1, let only = servers.first {
+            Button("New fan-out…") { actions.startFanout(only.id) }.buttonStyle(ThemeButtonStyle(prominent: true))
+                .disabled(state.isBusy)
+        } else {
+            Menu("New fan-out…") {
+                ForEach(servers) { server in Button("On \(server.name)") { actions.startFanout(server.id) } }
+            }
+            .menuStyle(.button)
+            .buttonStyle(ThemeButtonStyle(prominent: true))
+            .fixedSize()
+            .disabled(state.isBusy || servers.isEmpty)
+            .help(servers.isEmpty ? "A fan-out needs two workers you may consult on one server" : "Choose the server to fan out on")
+        }
+    }
+
+    private func bar(_ target: NetworkFanoutTarget, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        NeedsYouReviewBar(shown: shown, mode: pages.selection.fanoutReview.mode(for: target.rowID),
+                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                          origin: NetworkPlace.title(NetworkPlace.fanout), identifier: "network-fanout-review",
+                          subject: "fan-out") { action in
+            var selection = pages.selection
+            switch action {
+            case .close:
+                selection.fanoutReview.close(target.rowID)
+                pages.actions.select(selection)
+                pages.actions.close()
+            case .setMode(let mode):
+                selection.fanoutReview.setMode(mode, for: target.rowID)
+                pages.actions.select(selection)
+            case .copy, .answer, .choose, .openSource:
+                break
+            }
+        }
+    }
+
+    private func fullReview(_ selected: MultiplayerFanout?, target: NetworkFanoutTarget, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            bar(target, shown: .full, width: width)
+            ThemeRule()
+            ScrollView(.vertical) {
+                detail(selected, target: target)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(selected?.title.multiplayerDisplay ?? "Fan-out")
+        .accessibilityIdentifier("network-fanout-review")
+    }
+
+    @ViewBuilder private func detail(_ selected: MultiplayerFanout?, target: NetworkFanoutTarget) -> some View {
+        if let selected {
+            compare(selected, target: target)
+        } else {
+            NetworkInspectorNote(text: "This fan-out is no longer listed.")
+        }
     }
 
     private func composer(on server: String) -> some View {
@@ -862,8 +940,9 @@ struct NetworkFanoutPage: View {
         .frame(maxWidth: NetworkLayout.inspectorWidth + 60, alignment: .leading)
     }
 
-    private func compare(_ fanout: MultiplayerFanout, on server: String) -> some View {
+    private func compare(_ fanout: MultiplayerFanout, target: NetworkFanoutTarget) -> some View {
         let state = pages.content, actions = pages.actions
+        let server = target.server
         let columns = fanout.children.map { child -> MultiplayerComparePage.Column in
             let entry = state.entry(child.resource, on: server)
             return MultiplayerComparePage.Column(child: child, name: entry?.name ?? child.resource, owner: entry?.owner ?? "",
@@ -892,11 +971,7 @@ struct NetworkFanoutPage: View {
             } else {
                 NetworkCompareColumns(columns: columns, winner: state.winner(of: fanout.request, on: server),
                                       choose: { actions.chooseWinner($0.id, fanout.request, server) },
-                                      thread: { child in
-                                          let name = state.entry(child.resource, on: server)?.name ?? child.resource
-                                          actions.go(NetworkPlace.threads)
-                                          actions.openThread(child.id, "\(name.multiplayerDisplay): \(fanout.title)", server)
-                                      })
+                                      thread: { actions.openFanoutChildThread($0.id, target) })
             }
             ThemeRule()
             Text("The winner is a note on this Mac. Nothing is sent.")
@@ -908,4 +983,9 @@ struct NetworkFanoutPage: View {
         .themePanel()
         .accessibilityIdentifier("network-compare")
     }
+}
+
+
+extension WindowFocus {
+    var fanoutRows: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "fanout-row") }
 }

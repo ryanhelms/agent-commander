@@ -85,7 +85,7 @@ extension NetworkPagesContent {
             server.outgoingAccess = share.outgoingAccess(summary.id)
             server.handoffs = share.handoffs[summary.id] ?? []
             server.reviews = live.reviews[summary.id] ?? []
-            server.fanouts = live.fanouts[summary.id] ?? []
+            server.fanouts = live.visibleFanouts(on: summary.id)
             server.handovers = live.handovers[summary.id] ?? []
             return server
         }
@@ -123,7 +123,12 @@ extension NetworkPagesContent {
         grantCompanions = share.grantCompanions
         grantHint = share.grantHint
         canGrant = share.canGrant
-        canSendFanout = !model.isBusy && state.fanout.canSend
+        if case .share(let server, let page) = route, page.isFanout,
+           let viewer = live.fanoutViewer(on: server), viewer == state.fanoutViewer {
+            canSendFanout = page == .fanout && !model.isBusy && state.fanout.canSend
+        } else if case .share(_, let page) = route, page.isFanout {
+            route = .home
+        }
         for server in model.servers {
             for approval in share.approvals[server.id] ?? [] {
                 if let answer = share.answer(for: approval, on: server.id) {
@@ -277,6 +282,8 @@ final class NetworkPagesLiveState {
     var access = MultiplayerAccessDraft()
     var comment = ""
     var fanout = MultiplayerFanoutDraft()
+    private(set) var fanoutViewer: MultiplayerLiveModel.FanoutViewer?
+    private(set) var fanoutSelection = 0
     var reviewLink = ""
     var profile = MultiplayerProfileDraft()
     /// A friend's plugin pages, while they show in place of the Directory (PluginRemotePages.swift).
@@ -361,15 +368,18 @@ final class NetworkPagesLiveState {
 
     /// Shows a page of the window. Confirmations of the page left behind are put away, and so is
     /// a link's approval or hand-off once the route names anything else.
-    func open(_ next: MultiplayerTrayRoute, threadViewer viewer: NetworkThreadViewer? = nil) {
+    func open(_ next: MultiplayerTrayRoute, threadViewer viewer: NetworkThreadViewer? = nil,
+              fanoutViewer nextFanoutViewer: MultiplayerLiveModel.FanoutViewer? = nil) {
         threadToOpen = nil
         if viewer != threadViewer || NetworkThreadTarget(route: next) != NetworkThreadTarget(route: route) {
             threadSelection += 1
             thread = .loading
             comment = ""
         }
+        if fanoutViewer != nil || nextFanoutViewer != nil { fanoutSelection += 1 }
         route = next
         threadViewer = viewer
+        fanoutViewer = nextFanoutViewer
         linkedApproval = nil
         linkedHandoff = nil
         confirmingTrust = nil
@@ -419,6 +429,9 @@ struct LiveNetworkPage: View {
             if place == NetworkPlace.threads {
                 LiveNetworkIntents(model: model, state: state, go: go).readThreads()
             }
+        }
+        .task(id: place == NetworkPlace.fanout ? model.threadViewers : nil) {
+            if place == NetworkPlace.fanout { await model.share.live.loadSentFanoutsIfNeeded() }
         }
         // The band says how the last action on this page ended. It does not follow to another page,
         // and what an action on a Teams page or in the tray said does not arrive with the window.
@@ -629,7 +642,10 @@ struct LiveNetworkIntents {
             state.open(.share(server, .review(request: request)))
             state.reviewLink = live.reviewLink(request)
         case .fanout:
-            state.open(.share(server, .compare(request: request)))
+            let target = NetworkFanoutTarget(server: server, request: request)
+            guard let viewer = live.fanoutViewer(on: server),
+                  NetworkPagesContent(model: model, state: state).listedFanout(target) != nil else { return }
+            state.open(.share(server, .compare(request: request)), fanoutViewer: viewer)
         }
     }
 
@@ -829,24 +845,43 @@ struct LiveNetworkIntents {
 
         // Fan-out
         actions.openFanout = { request, server in openWork(.fanout, request: request, on: server) }
-        actions.chooseWinner = { child, request, server in live.chooseWinner(child, of: request, on: server) }
+        actions.chooseWinner = { child, request, server in
+            let target = NetworkFanoutTarget(server: server, request: request)
+            let content = NetworkPagesContent(model: model, state: state)
+            guard content.currentFanoutChild(child, in: target)?.succeeded == true else { return }
+            live.chooseWinner(child, of: request, on: server)
+        }
+        actions.openFanoutChildThread = { child, target in
+            let content = NetworkPagesContent(model: model, state: state)
+            guard let answer = content.currentFanoutChild(child, in: target) else { return }
+            let thread = NetworkThreadTarget(server: target.server, request: answer.id)
+            if let viewer = model.threadViewer(on: target.server), state.threadLists[target.server]?.viewer == viewer,
+               content.listedThread(thread) == nil { return }
+            go(NetworkPlace.threads)
+            openThread(thread.request, title: "", on: thread.server)
+        }
         actions.startFanout = { server in
+            guard let viewer = live.fanoutViewer(on: server) else { return }
             let targets = live.fanoutTargets(on: server)
             state.fanout = MultiplayerFanoutDraft(targets: targets.count == 2 ? Set(targets.map(\.id)) : [])
-            state.open(.share(server, .fanout))
+            state.open(.share(server, .fanout), fanoutViewer: viewer)
         }
         actions.toggleFanoutTarget = { resource in
+            guard case .share(let server, .fanout) = state.route,
+                  let viewer = live.fanoutViewer(on: server), state.fanoutViewer == viewer else { return }
             if state.fanout.targets.contains(resource) { state.fanout.targets.remove(resource) } else { state.fanout.targets.insert(resource) }
         }
         actions.sendFanout = {
-            guard case .share(let server, .fanout) = state.route else { return }
+            guard case .share(let server, .fanout) = state.route,
+                  let viewer = live.fanoutViewer(on: server), state.fanoutViewer == viewer else { return }
             let draft = state.fanout
+            let selection = state.fanoutSelection
             Task {
+                guard state.fanoutSelection == selection, live.fanoutViewer(on: server) == viewer else { return }
                 let result = await model.sendFanout(draft, on: server)
-                guard result.isDone else { return }
+                guard result.isDone, state.fanoutSelection == selection, live.fanoutViewer(on: server) == viewer else { return }
                 state.fanout = MultiplayerFanoutDraft()
-                // The composer is replaced by the fan-out it made.
-                if state.route == .share(server, .fanout) { openWork(.fanout, request: result.id, on: server) }
+                openWork(.fanout, request: result.id, on: server)
             }
         }
 

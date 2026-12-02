@@ -311,6 +311,20 @@ struct NetworkPagesContent {
         .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
     }
 
+    /// A unique sent row of the named relay, and its own comparator.
+    func listedFanout(_ target: NetworkFanoutTarget) -> MultiplayerFanout? {
+        guard let server = server(target.server), server.isOnline else { return nil }
+        let matches = fanoutRows.filter { $0.id == target.rowID }
+        guard matches.count == 1, matches.first?.server == target.server, matches.first?.request == target.request else { return nil }
+        return server.fanouts.first { $0.request == target.request }
+    }
+
+    func currentFanoutChild(_ child: String, in target: NetworkFanoutTarget) -> MultiplayerFanoutChild? {
+        guard NetworkFanoutTarget(route: route) == target, let fanout = listedFanout(target) else { return nil }
+        let matches = fanout.children.filter { $0.id == child }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     /// Every request you sent that has a thread: hand-offs, reviews and each fan-out answer.
     var threadRows: [NetworkWorkRow] {
         if let threads { return Self.rows(threads: threads, in: self) }
@@ -641,6 +655,33 @@ struct NetworkSharedRow: Identifiable, Equatable {
 
 // MARK: - Selection, drafts, actions
 
+extension MultiplayerSharePage {
+    var isFanout: Bool {
+        switch self {
+        case .fanout, .compare: true
+        default: false
+        }
+    }
+}
+
+/// A sent fan-out is identified by its relay and request together.
+struct NetworkFanoutTarget: Equatable {
+    let server: String
+    let request: String
+
+    init(server: String, request: String) {
+        self.server = server
+        self.request = request
+    }
+
+    init?(route: MultiplayerTrayRoute) {
+        guard case .share(let server, .compare(let request)) = route else { return nil }
+        self.init(server: server, request: request)
+    }
+
+    var rowID: String { "\(server)/\(request)" }
+}
+
 /// A thread is addressed by both its server and its request.
 struct NetworkThreadTarget: Equatable, Sendable {
     let server: String
@@ -697,6 +738,7 @@ struct NetworkPagesSelection: Equatable {
     var handoffReview = NetworkApprovalReviewState()
     /// The same for Threads, keyed by the exact row on its server.
     var threadReview = NetworkApprovalReviewState()
+    var fanoutReview = NetworkApprovalReviewState()
 }
 
 /// A composer the network model hosts for a view outside the tray, with what it is for.
@@ -876,6 +918,7 @@ struct NetworkPagesActions {
     // Fan-out
     var openFanout: (String, String) -> Void = { _, _ in }
     var chooseWinner: (_ child: String, _ request: String, _ server: String) -> Void = { _, _, _ in }
+    var openFanoutChildThread: (_ child: String, _ target: NetworkFanoutTarget) -> Void = { _, _ in }
     var startFanout: (String) -> Void = { _ in }
     var toggleFanoutTarget: (String) -> Void = { _ in }
     var sendFanout: () -> Void = {}

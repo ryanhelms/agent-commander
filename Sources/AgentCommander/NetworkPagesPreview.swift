@@ -318,6 +318,7 @@ final class NetworkPreviewState {
     func open(_ route: MultiplayerTrayRoute) {
         let threadTarget = NetworkThreadTarget(route: route)
         if let threadTarget, content.listedThread(threadTarget) == nil { return }
+        if let fanout = NetworkFanoutTarget(route: route), content.listedFanout(fanout) == nil { return }
         if threadTarget != NetworkThreadTarget(route: content.route) {
             content.thread = .loading
             comment = ""
@@ -638,8 +639,17 @@ final class NetworkPreviewState {
         // Fan-out
         actions.openFanout = { [self] request, server in open(.share(server, .compare(request: request))) }
         actions.chooseWinner = { [self] child, request, server in
+            let target = NetworkFanoutTarget(server: server, request: request)
+            guard content.currentFanoutChild(child, in: target)?.succeeded == true else { return }
             let key = MultiplayerWinnerStore.key(request, on: server)
             content.winners[key] = content.winners[key] == child ? nil : child
+        }
+        actions.openFanoutChildThread = { [self] child, target in
+            guard let answer = content.currentFanoutChild(child, in: target) else { return }
+            let thread = NetworkThreadTarget(server: target.server, request: answer.id)
+            guard let row = content.listedThread(thread) else { return }
+            go(NetworkPlace.threads)
+            open(.share(thread.server, .thread(request: thread.request, title: row.title)))
         }
         actions.startFanout = { [self] server in
             fanout = MultiplayerFanoutDraft()
