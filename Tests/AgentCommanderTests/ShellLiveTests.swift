@@ -42,8 +42,6 @@ import Testing
         network.resourceNames = ["srv-studio/res-docs": "docs-agent", "srv-studio/res-relay": "relay-worker"]
         network.sent = 3
         network.friendsOnline = 3
-        network.presence = .online
-        network.presenceChoice = .auto
         return network
     }()
 
@@ -55,8 +53,11 @@ import Testing
 
     static func navigation(place: String = LiveShell.wall, openRunPath: String? = "/code/relay", composing: Bool = false,
                            needsYou: Int = 6, network: ShellNetwork = network) -> CommanderNavigation {
+        // People's input for the same fixed network, filed the way a window's sessions file it:
+        // the person the first signed-in server names, and an admin where the network says so.
         LiveShell.navigation(runs: runs, openRunPath: openRunPath, composing: composing, place: place,
-                             needsYou: needsYou, network: network)
+                             needsYou: needsYou, network: network,
+                             inputs: WindowSessions.values(network: network).navigationInputs)
     }
 
     // MARK: Navigation
