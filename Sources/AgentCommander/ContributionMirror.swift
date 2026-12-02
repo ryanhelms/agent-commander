@@ -287,11 +287,6 @@ final class ContributionMirror {
         Set(snapshot.contributions.lazy.filter { !$0.system && !$0.owner.isEmpty }.map { "\($0.owner) \($0.ownerVersion)" }).sorted()
     }
 
-    /// Each plugin's name by ID, from the plugin list.
-    nonisolated static func names(of plugins: [Plugin]) -> [String: String] {
-        Dictionary(plugins.filter { !$0.name.isEmpty }.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-    }
-
     /// Takes the plugins' names, which title their sections. A name already known is kept while
     /// the list doesn't give it, so the sections keep their titles with the service offline.
     func use(names update: [String: String]) {

@@ -18,6 +18,12 @@ extension SystemPlugins {
         InboxSystemPlugin(source: ChatMailboxSource.live),
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
+
+    static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
+        PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
+    }
+
+    static func showsMQTTPanel(at place: String) -> Bool { place == PluginPlace.mqtt }
 }
 
 extension ShellNetwork {
@@ -91,7 +97,7 @@ extension WindowSessions {
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
                      harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
-                     plugins: @escaping @MainActor () -> PluginsContext?,
+                     pluginSource: CommanderWindowServices,
                      mqtt: @escaping @MainActor () -> MQTTContext?) {
         install(agents, for: AgentsSystemPlugin.pluginID)
         install(network, for: NetworkSystemPlugin.pluginID)
@@ -101,16 +107,22 @@ extension WindowSessions {
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
         install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
-        install(PluginsWindowSession(plugins: plugins, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
+        install(PluginsWindowSession(store: pluginSource.pluginStore, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
     }
 
-    /// What the window's sessions give its navigation themselves, each filed under the ID of the
-    /// plugin that reads it: the person's profile and whether they administer a server. The shell
-    /// passes it on unread (`LiveShell.navigation`).
+    /// The profile and installed plugin tally each go under the ID of the plugin that reads them.
+    /// The shell passes those inputs through to the registry (`LiveShell.navigation`).
     var navigationInputs: ShellNavigationState {
         var state = ShellNavigationState()
         state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
+        state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins?.tally
         return state
+    }
+
+    /// A blocked operation opens its plugin in Installed, where its hooks are listed.
+    func blockedPluginDestination(inboxID: String) -> (plugin: String, place: String)? {
+        guard let plugin = plugins?.hooks.plugin(ofInboxID: inboxID) else { return nil }
+        return (plugin, PluginPlace.installed)
     }
 
     /// Picks the presence with that ID from the profile's choices. Nothing happens in a window
@@ -123,17 +135,17 @@ extension WindowSessions {
 
 extension WindowSurfaceContext {
     /// What a window hands the plugins that add to its frame (ShellWindowSurfaces.swift), with
-    /// the values it keeps for one plugin filed under that plugin's ID. `plugins` is the Plugins
-    /// page's context, with the window's own checkouts; it is read only while a grant shows.
+    /// the values it keeps for one plugin filed under that plugin's ID. The Plugins grant sheet
+    /// reads the window's own checkouts while it shows.
     /// `go` takes the window to a place, and `profileInSidebar` is true while the window's
     /// sidebar holds the profile: the network's readouts read both.
     static func window(sessions: WindowSessions, theme: Theme, now: Date?,
                        go: @escaping @MainActor (String) -> Void, profileInSidebar: Bool,
-                       plugins: @escaping @MainActor () -> PluginsContext) -> WindowSurfaceContext {
+                       pluginCheckouts: @escaping @MainActor () -> [(path: String, name: String)] = { [] }) -> WindowSurfaceContext {
         var context = WindowSurfaceContext(sessions: sessions, theme: theme, now: now)
         context[NetworkSystemPlugin.pluginID, as: NetworkSurfaceInput.self] =
             NetworkSurfaceInput(go: go, profileInSidebar: profileInSidebar)
-        context[PluginsSystemPlugin.pluginID, as: PluginsSurfaceInput.self] = PluginsSurfaceInput(context: plugins)
+        context[PluginsSystemPlugin.pluginID, as: PluginsSurfaceInput.self] = PluginsSurfaceInput(checkouts: pluginCheckouts)
         return context
     }
 }
@@ -164,11 +176,11 @@ extension WindowCompanionContext {
 extension ShellNavigationState {
     /// The navigation inputs of a window, each filed under the ID of the plugin that reads it.
     /// People and Teams read the network's. `inputs` is what the window's sessions filed
-    /// themselves (`WindowSessions.navigationInputs`): People's profile stays under People's ID,
-    /// and its admin fact goes into the network's input, where Teams reads it.
+    /// themselves (`WindowSessions.navigationInputs`). People's admin fact goes into the network's
+    /// input, where Teams reads it.
     static func system(isOnline: Bool, runCount: Int, projects: [ProjectEntry], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
-                       harnesses: HarnessTally, plugins: PluginTally,
+                       harnesses: HarnessTally,
                        inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
         var state = inputs
         state.isOnline = isOnline
@@ -181,12 +193,18 @@ extension ShellNavigationState {
         state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
             HostsNavigationInput(showsHosts: showsHosts, serviceHost: serviceHost)
         state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
-        state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins
         return state
     }
 }
 
 extension CockpitPages {
+    static func pluginInventory(sessions: WindowSessions, place: String, crumbs: [String],
+                                checkouts: [(path: String, name: String)], shown: Binding<String?>,
+                                openPanel: @escaping (String) -> Void) -> AnyView {
+        PluginsSystemPlugin.inventoryPage(sessions: sessions, place: place, crumbs: crumbs,
+                                          checkouts: checkouts, shown: shown, openPanel: openPanel)
+    }
+
     /// The pages the window draws from its own state, each filed under the ID of the page its
     /// plugin contributes. The window's views stay the window's: it hands over the builders, and
     /// each is called only when its page draws.

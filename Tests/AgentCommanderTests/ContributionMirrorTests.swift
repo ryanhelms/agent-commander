@@ -135,6 +135,15 @@ import Testing
         #expect(plugins[0].navigation.places.map(\.place.id) == ["acme.jira.board"])
     }
 
+    @Test func thePluginListGivesTheMirrorOneNamePerPlugin() {
+        let names = PluginsWindowStore.names(of: [
+            Plugin(id: "acme.jira", name: "Acme Jira"),
+            Plugin(id: "acme.jira", name: "Second Jira"),
+            Plugin(id: "adag.mqtt", name: "")
+        ])
+        #expect(names == ["acme.jira": "Acme Jira"])
+    }
+
     @Test func aFrameAddsPlacesUnderPluginsAndTheNextFrameRemovesThem() {
         let mirror = ContributionMirror()
         let before = ShellContributionsTests.live(mirror.registry)
