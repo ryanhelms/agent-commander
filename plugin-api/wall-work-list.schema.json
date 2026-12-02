@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/wall-work-list.schema.json",
+  "title": "wall.work_lists entry",
+  "description": "One entry of contributes[\"wall.work_lists\"], owned by the Agents system plugin. The host follows the plugin's declared page source while the wall list is visible and reads its value using wall-work-list-data. The entry ID starts with the plugin's ID and a dot.",
+  "type": "object",
+  "required": ["id", "title", "page", "source"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "$ref": "#/$defs/id" },
+    "title": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "\\S"
+    },
+    "page": {
+      "$ref": "#/$defs/id",
+      "description": "A page of the contributing plugin."
+    },
+    "source": {
+      "$ref": "#/$defs/id",
+      "description": "A source declared by that page."
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_.:-]*$"
+    }
+  }
+}

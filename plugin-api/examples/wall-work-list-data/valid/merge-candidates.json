@@ -1,0 +1,16 @@
+{
+  "rows": [
+    {
+      "id": "merge_candidate",
+      "title": "Merge candidate",
+      "detail": "Retry policy",
+      "state": "Running",
+      "tone": "attention",
+      "opens": "qa.surfaces.board_place"
+    },
+    {
+      "id": "review",
+      "title": "Review queued"
+    }
+  ]
+}

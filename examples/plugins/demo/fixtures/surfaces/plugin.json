@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "api": "1",
   "name": "QA surfaces",
-  "description": "QA fixture for items 6.9 to 6.13 and 7.4: result renderers and tool kinds for its own read tools, wall tiles, PiP rows, toolbar readouts, a composer attachment and slash commands, context actions, search, onboarding, open and URL handlers, and a static page to share.",
+  "description": "QA fixture for items 6.9 to 6.13 and 7.4: result renderers and tool kinds for its own read tools, wall tiles and work lists, PiP rows, toolbar readouts, a composer attachment and slash commands, context actions, search, onboarding, open and URL handlers, and a static page to share.",
   "runtime": { "command": ["node", "server.mjs"] },
   "capabilities": { "ui": ["page"] },
   "contributes": {
@@ -23,7 +23,7 @@
         "kind": "declarative",
         "sources": [
           "qa.surfaces.figures", "qa.surfaces.open_count", "qa.surfaces.sync", "qa.surfaces.pip",
-          "qa.surfaces.onboarded", "qa.surfaces.received", "qa.surfaces.selected"
+          "qa.surfaces.onboarded", "qa.surfaces.received", "qa.surfaces.selected", "qa.surfaces.build_checks_snapshot"
         ]
       },
       { "id": "qa.surfaces.shared", "title": "QA shared notes", "kind": "declarative", "source": "pages/shared.json" }
@@ -50,11 +50,19 @@
     "wall.tiles": [
       { "id": "qa.surfaces.tile_open", "title": "QA open issues", "symbol": "ticket", "figure": "…", "detail": "Waiting for the plugin",
         "page": "qa.surfaces.board", "source": "qa.surfaces.open_count", "opens": "qa.surfaces.board_place", "order": 1 },
-      { "id": "qa.surfaces.tile_static", "title": "QA static tile", "figure": "7", "detail": "A fixed figure, no source", "tone": "attention", "order": 2 }
+      { "id": "qa.surfaces.tile_static", "title": "QA static tile", "figure": "7", "detail": "A fixed figure, no source", "tone": "attention", "order": 2 },
+      { "id": "qa.surfaces.build_checks_tile", "title": "Build checks", "symbol": "checkmark.circle", "order": 3,
+        "page": "qa.surfaces.board", "source": "qa.surfaces.build_checks_snapshot", "opens": "qa.surfaces.board_place" }
+    ],
+    "wall.work_lists": [
+      { "id": "qa.surfaces.build_checks_list", "title": "Merge candidates",
+        "page": "qa.surfaces.board", "source": "qa.surfaces.build_checks_snapshot", "order": 1 }
     ],
     "pip.rows": [
       { "id": "qa.surfaces.pip_row", "title": "QA queue", "symbol": "tray.full", "figure": "…",
-        "page": "qa.surfaces.board", "source": "qa.surfaces.pip", "opens": "qa.surfaces.board_place" }
+        "page": "qa.surfaces.board", "source": "qa.surfaces.pip", "opens": "qa.surfaces.board_place" },
+      { "id": "qa.surfaces.build_checks_pip", "title": "Build checks", "symbol": "checkmark.circle", "order": 2,
+        "page": "qa.surfaces.board", "source": "qa.surfaces.build_checks_snapshot", "opens": "qa.surfaces.board_place" }
     ],
     "toolbar.readouts": [
       { "id": "qa.surfaces.readout_sync", "title": "QA sync", "symbol": "arrow.triangle.2.circlepath", "figure": "…",

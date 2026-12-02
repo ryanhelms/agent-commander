@@ -11,9 +11,10 @@ import SwiftUI
 //   WallCrumb          "Worker wall / name" over a zoomed worker or an opened group, with the
 //                      opened groups between (molecule)
 //   wallGroupFrame     the container a group of tiles sits in (atom, as a modifier)
-//   WallWorkRow        a review or fan-out you sent: kind glyph, title, state (molecule)
-//   WallRemoteBand     hand-offs as remote worker tiles, then reviews and fan-outs, then the
-//                      plugins' tiles (organism; the tiles are in WallTiles.swift)
+//   WallWorkRow        one piece of work as a row: glyph, title, target, state; a button when
+//                      it opens a page (molecule)
+//   WallRemoteBand     hand-offs as remote worker tiles, then reviews and fan-outs (organism).
+//                      What plugins add follows it on the wall (WallContributions.swift)
 //   WallSuggestionRow  a waiting Co-pilot suggestion and the way to its review (molecule)
 //   WallControlDock    under a held worker's tile: who holds it, how long, Take back (organism)
 //   WallBranchDock     under a child's tile in an opened group: what is under it, Open group (molecule)
@@ -155,37 +156,75 @@ enum WallCrumbLabel {
     }
 }
 
-/// A review or a fan-out you sent that still needs a look. The whole row opens its page.
+/// One piece of work on the wall as a 28 pt row: a glyph, the title, the target, then the state in
+/// its tone. With `open` the whole row is a button with a chevron that opens the work's page.
+/// Without it the row is text and takes no keyboard stop. A review or a fan-out you sent draws
+/// through it, and so does a row of a plugin's work list (WallContributions.swift).
 struct WallWorkRow: View {
     @Environment(\.theme) private var theme
-    let work: MultiplayerRemoteWork
-    let open: () -> Void
+    let symbol: String
+    let title: String
+    var detail: String? = nil
+    var state: String? = nil
+    var tone: Tone = .neutral
+    /// What VoiceOver reads for the whole row.
+    let spoken: String
+    /// The pointer's help tag on a row that opens a page.
+    var tip = ""
+    var hint = "Opens it on its page"
+    var identifier = ""
+    var open: (() -> Void)? = nil
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: Space.s) {
-                Image(systemName: work.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.theme(\.color.secondary))
-                    .frame(width: 20)
-                    .accessibilityHidden(true)
-                Text(work.title).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
-                Text(work.detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+        if let open {
+            Button(action: open) { face(opens: true) }
+                .buttonStyle(ShellRowButtonStyle())
+                .help(tip)
+                .accessibilityLabel(spoken)
+                .accessibilityHint(hint)
+                .accessibilityIdentifier(identifier)
+        } else {
+            face(opens: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
+                .accessibilityIdentifier(identifier)
+        }
+    }
+
+    private func face(opens: Bool) -> some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.theme(\.color.secondary))
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            Text(verbatim: title).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
+            if let detail {
+                Text(verbatim: detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
                     .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: Space.s)
-                Text(work.state).themeType(theme.type.state).lineLimit(1)
-                    .foregroundStyle(.theme(work.tone == .neutral ? \.color.secondary : work.tone.role))
+            }
+            Spacer(minLength: Space.s)
+            if let state {
+                Text(verbatim: state).themeType(theme.type.state).lineLimit(1)
+                    .foregroundStyle(.theme(tone == .neutral ? \.color.secondary : tone.role))
+            }
+            if opens {
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.theme(\.color.secondary))
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: WallFrameLayout.workRow)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ShellRowButtonStyle())
-        .help("Open this \(work.kindTitle.lowercased())")
-        .accessibilityLabel("\(work.kindTitle): \(work.title), \(work.detail), \(work.state)")
-        .accessibilityHint("Opens it on its page")
+        .frame(minHeight: WallFrameLayout.workRow)
+        .contentShape(Rectangle())
+    }
+}
+
+extension WallWorkRow {
+    /// A review or a fan-out you sent that still needs a look. The whole row opens its page.
+    init(work: MultiplayerRemoteWork, open: @escaping () -> Void) {
+        self.init(symbol: work.symbol, title: work.title, detail: work.detail, state: work.state, tone: work.tone,
+                  spoken: "\(work.kindTitle): \(work.title), \(work.detail), \(work.state)",
+                  tip: "Open this \(work.kindTitle.lowercased())", open: open)
     }
 }
 
@@ -216,7 +255,8 @@ struct WallSuggestionRow: View {
 // MARK: - Organisms
 
 /// Hand-offs running on friends' Macs, as the network's own remote worker group, then the reviews
-/// and fan-outs that still need a look in a group frame of their own. Draws nothing when there is neither.
+/// and fan-outs that still need a look in a group frame of their own. Draws nothing when there is
+/// neither. Network supplies it; Agents places it first in the wall's footer.
 struct WallRemoteBand: View {
     /// A row never grows past the wall's own three columns.
     static let tileLimit = RemoteWorkerGroup.limit
@@ -233,15 +273,9 @@ struct WallRemoteBand: View {
     let openWork: (MultiplayerRemoteWork) -> Void
     /// The owner's keyboard focus among the remote tiles, by remote worker ID.
     var focus: WindowFocusScope? = nil
-    /// The contribution registry and what its surfaces share: the plugins' `wall.tiles`
-    /// (WallTiles.swift). Without them the band has no plugin tiles.
-    @Environment(ContributionMirror.self) private var mirror: ContributionMirror?
-    @Environment(ContributionHost.self) private var host: ContributionHost?
 
     var body: some View {
-        let registry = mirror?.registry
-        let tiles = registry.map { ContributedFigure.list(ContributedFigure.wallTiles, in: $0, limit: ContributedLimits.tiles) } ?? []
-        if !workers.isEmpty || !work.isEmpty || !tiles.isEmpty {
+        if !workers.isEmpty || !work.isEmpty {
             let rows = Array(work.prefix(WallLiveWork.rowLimit))
             VStack(spacing: Metric.wallRowGap) {
                 // The network's own worker group: its heading, its tiles and its frame follow the theme.
@@ -260,13 +294,10 @@ struct WallRemoteBand: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Reviews and fan-outs")
                 }
-                WallPluginTiles(figures: tiles, isOffline: registry?.thirdPartyIsOffline == true,
-                                value: { host?.value($0.source) }, open: { host?.open($0) })
             }
             // The room between the tiles above and the band is the band's own, so a band with
             // nothing to draw takes none.
             .padding(.top, Metric.wallRowGap)
-            .followsContributedPages(tiles.pages, host: host)
         }
     }
 

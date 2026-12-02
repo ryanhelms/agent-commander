@@ -33,6 +33,50 @@ struct PageHeader<Actions: View>: View {
     }
 }
 
+/// A page's way back to where it was opened from: the place the button names, what the pointer
+/// reads, and what a press does.
+struct PageBack {
+    /// "Back to Retry policy".
+    let title: String
+    let help: String
+    let action: () -> Void
+}
+
+/// The Back button that leads a page opened from somewhere the window returns to: a back chevron
+/// and the place it returns to, in the compact theme button. The same control as the review's
+/// "‹ Needs you".
+struct PageBackButton: View {
+    let back: PageBack
+
+    var body: some View {
+        Button(action: back.action) {
+            HStack(spacing: Space.xs) {
+                Image(systemName: "chevron.left").font(.system(size: 9.5, weight: .semibold)).accessibilityHidden(true)
+                Text(verbatim: back.title).lineLimit(1)
+            }
+        }
+        .buttonStyle(ThemeButtonStyle(compact: true))
+        .help(back.help)
+        .accessibilityLabel(back.title)
+        .accessibilityIdentifier("page-back")
+    }
+}
+
+extension View {
+    /// Leads a page's header with its Back button, on a line of its own above the kicker. Nil
+    /// leaves the header as it is.
+    @ViewBuilder func pageBack(_ back: PageBack?) -> some View {
+        if let back {
+            VStack(alignment: .leading, spacing: Space.l) {
+                PageBackButton(back: back)
+                self
+            }
+        } else {
+            self
+        }
+    }
+}
+
 /// Section heading with a trailing slot for a count, a state or an action.
 struct SectionHeading<Trailing: View>: View {
     let title: String

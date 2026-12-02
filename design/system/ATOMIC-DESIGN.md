@@ -451,12 +451,15 @@ Provisional. A plugin contributes values to a point; the owner of the surface dr
 | Organism | `ContributedLinkSheet` | `url.handlers`, `open.handlers` | `ShellContributedPoints.swift` |
 | Organism | `ContributedSearchPanel`, `ContributedOnboardingList` (not placed yet) | `search.providers`, `onboarding.steps` | `ShellContributedPoints.swift` |
 | Molecule | `WallPluginTile` | `wall.tiles` | `WallTiles.swift` |
-| Organism | `WallPluginTiles`, placed in `WallRemoteBand` | `wall.tiles` | `WallTiles.swift` |
+| Organism | `WallPluginTiles`, placed in `WallContributedBand` | `wall.tiles` | `WallTiles.swift` |
+| Organism | `WallWorkList`, composed of the existing `WallWorkRow` and placed in `WallContributedBand` | `wall.work_lists` | `WallContributions.swift` |
+| Organism | `WallContributedBand`, placed by `AgentsWall` in the wall's footer after the network's `WallRemoteBand` | `wall.work_lists`, `wall.tiles` | `WallContributions.swift` |
+| Molecule | `PageBackButton` (value `PageBack`, placed with `pageBack`), composed of the existing `ThemeButtonStyle`. `DeclarativePage` and `WebPanelPlacePage` lead their `PageHeader` with it when the page router hands them a way back | The place a `wall.tiles`, `wall.work_lists` or `pip.rows` entry opened | `WorkspaceMolecules.swift` |
 | Molecule | `DeclaredLinkList`, `DeclaredTree` | `transcript.result_renderers` | `ResultRenderers.swift` |
 | Organism | `DeclaredResultBody`, placed in `ActivityResultView`; reuses `ResultRecordTable`, `ResultFieldList`, `ResultChangeList`, `ResultImageRow` | `transcript.result_renderers` | `ResultRenderers.swift` |
 | Molecule | `ComposerPluginMenu`, `ComposerChoiceList`, `ComposerAttachmentChip`, `ComposerSlashList`, placed in `PrettyComposer` | `composer.attachments`, `composer.commands` | `PrettyComposerContributions.swift` |
 
-Components take values and emit actions. `ContributionHost` is the one feature model: it follows the data sources of the figures on screen and sends a press to a plugin.
+Components take values and emit actions. `ContributionHost` is the one feature model: it follows the data sources of the figures and lists on screen and sends a press to a plugin. A contributed button binds its keyboard focus through the window's `WindowFocusScope`, and `View.focusSuccession` tells its surface when the button that held the keyboard left.
 
 ## Verification and evolution
 

@@ -231,6 +231,8 @@ make reload SERVICE=1
 
 A coordinator in that checkout finds the tool through `commander_list_tools` and calls it with `commander_call_tool`. A running service applies each grant to the next coordinator in that checkout, without a restart. `agentctl plugin revoke TOOL` withdraws a tool, and `agentctl plugin remove ID` uninstalls a plugin with its grants.
 
+From a managed coordinator, `agentctl list-tools` lists its scoped extension descriptors through the same service route as `commander_list_tools`. The service checks the coordinator credential; a listing provides discovery, and access may be restricted as grants change.
+
 Each plugin runs as its own process with a stripped environment, and never receives Commander's token or sockets. Install pins a digest of the plugin's files, and Commander refuses a plugin whose files changed until you reinstall it. The process still runs as you, so install only plugins you trust. [Writing a plugin](examples/plugins/README.md) · [Design](design/PLUGINS.md)
 
 ## Use the CLI
@@ -249,11 +251,15 @@ Each plugin runs as its own process with a stripped environment, and never recei
 ./dist/agentctl stop RUN_ID
 ```
 
+From a Commander-managed coding worker, `agentctl commit --message 'Describe the change' -- path/to/file` commits selected paths in its assigned worktree through the service. The response contains the revision. Quote paths as needed, and use `--` before paths that begin with `--`.
+
 From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. An empty key opts out of retry receipts; other keys are used exactly as supplied. Use `--` before question text that begins with `--`.
 
 From a Commander-managed worker, `agentctl wait --timeout-seconds 30 REQUEST_ID` waits for its question. Omit the timeout for 15 seconds; waits are capped at 45 seconds. A pending result is the last observed state, and the same request ID can be used to check again. During a persistent SSH interruption, a pending result may be an earlier authorized observation; it is not a fresh policy decision.
 
 From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key. An empty key opts out of retry receipts; other keys are used exactly as supplied.
+
+From a Commander-managed coordinator, `agentctl network-discover` lists peer resources and available actions through the network device.
 
 A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
 

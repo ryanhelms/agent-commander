@@ -227,6 +227,7 @@ struct AgentsWall: View {
                 }
                 WorkerWall(layout: run.wall, collapsed: navigation.collapsedGroups,
                            scrollOffset: Bindable(navigation).scrollOffset, reveal: navigation.reveal,
+                           footerReveal: navigation.footerReveal,
                            toggleGroup: { id in window.toggleGroup(id) },
                            openGroup: { id in window.openGroup(id) }) { worker in
                     // The dock sits under the tile, outside its shell.
@@ -236,7 +237,11 @@ struct AgentsWall: View {
                     }
                 } footer: {
                     // In the wall's own scroll, so remote work never takes height from the tiles.
+                    // Agents sets the order: the network's remote workers and its reviews and
+                    // fan-outs, then each plugin work list, then the plugins' tiles.
                     remoteBand
+                    WallContributedBand(focus: focus, coordinatorID: run.coordinator?.id,
+                                        navigation: navigation, runID: run.id)
                 }
                 HStack(spacing: 17) {
                     // Back from the wall is the run's project, as back from a worker is the wall.
