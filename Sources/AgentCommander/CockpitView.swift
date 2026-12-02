@@ -2759,7 +2759,7 @@ struct CockpitView: View {
             // The service's contribution registry, mirrored on its own subscription. Its last
             // third-party snapshot is already applied from the cache, so the shell draws without it.
             .task(id: model.serviceGeneration) { await model.contributions.follow() }
-            .onChange(of: ContributionMirror.names(of: model.plugins.plugins), initial: true) { _, names in
+            .onChange(of: model.pluginNames, initial: true) { _, names in
                 model.contributions.use(names: names)
             }
             // A third-party place leaves when its plugin is disabled or removed. A window on it

@@ -285,9 +285,6 @@ enum LiveShell {
         } else if !known.contains(place), let fallback = registry.fallbackPlace(for: place) {
             // A place its plugin no longer lists goes where the plugin says, so its mode stays open.
             selection = fallback
-        } else if PluginPlace.hasPage(place), !known.contains(place) {
-            // Problems leaves the list once every plugin passes, and a panel when its plugin is removed.
-            selection = PluginPlace.installed
         } else if place == wall || place == openFolder || !known.contains(place) {
             // Open folder is an action, so it is never where the window is.
             selection = openProject.map { project($0.key) } ?? wall

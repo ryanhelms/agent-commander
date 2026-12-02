@@ -52,6 +52,12 @@ struct PluginsSystemPlugin: CommanderSystemPlugin {
          PageContribution(Self.pluginsPage, draws: { PluginPlace.hasPage($0) }) { $0.cockpit.page(Self.pluginsPage) }]
     }
 
+    /// Problems leaves the list once every plugin passes, and a panel when its plugin is removed.
+    /// The mode stays open.
+    func fallbackPlace(for place: String) -> String? {
+        PluginPlace.hasPage(place) ? PluginPlace.installed : nil
+    }
+
     // MARK: Commands
 
     var commands: [CockpitShortcut] { [.mode(5, name)] }
