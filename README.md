@@ -249,6 +249,8 @@ From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which opti
 
 From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key. An empty key opts out of retry receipts; other keys are used exactly as supplied.
 
+From a Commander-managed session, `agentctl status` reads run status. Add `--wait-seconds N` to wait up to 30 seconds for a status change, and `--wait-for-workers` to return immediately when direct delegated workers have finished their current turns.
+
 A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
 
 ### Link a Go session adapter

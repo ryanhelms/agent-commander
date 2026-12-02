@@ -23,6 +23,7 @@ func systemCommands() []command {
 		pluginsCommand,
 		listCommand,
 		showCommand,
+		statusCommand,
 		sessionCommand,
 		terminalCommand,
 		delegateCommand,
