@@ -887,29 +887,49 @@ struct TeamsAdminPage: View {
 
     var body: some View {
         let state = pages.content
-        let server = pages.selection.adminServer.flatMap(state.server) ?? state.adminServers.first
+        let server = pages.selection.adminServer.flatMap { id in state.adminServers.first { $0.id == id } } ?? state.adminServers.first
         TeamsPageScaffold(place: TeamsPlace.admin, pages: pages) {
-            if let server, server.isAdmin, let saved = server.policy {
+            if let server {
                 serverChoice(server)
                 NetworkSplit {
-                    policy(server, saved: saved)
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        sectionRead(.policy, server: server, keepsEarlier: server.policy != nil)
+                        if let saved = server.policy, pages.adminDraftScope == server.adminScope {
+                            policy(server, saved: saved).disabled(server.policyRead != .ready)
+                        }
+                    }
                 } inspector: {
                     moderation(server)
                 }
-                // The draft starts from the server's saved policy.
-                .task(id: server.id) { if pages.selection.adminServer != server.id { pages.send(.chooseAdminServer(server.id)) } }
-            } else if let server, server.isAdmin {
-                // The policy and the lists are the window's own reads: a member or a device is
-                // chosen from the list the relay gives, never typed.
-                serverChoice(server)
-                if let problem = server.adminProblem {
-                    ShellLoadNote(text: problem, lamp: .error)
-                } else {
-                    ShellLoadNote(text: "Reading \(server.name)’s policy, members and devices…", lamp: .waiting)
-                }
+                .task(id: server.adminScope) { pages.send(.chooseAdminServer(server.id)) }
             } else {
                 ShellLoadNote(text: "You administer no server. A relay’s admin sets its policy and moderates its members here.")
             }
+        }
+    }
+
+    /// Errors and Retry belong to the read that failed. Other sections keep their normal controls.
+    @ViewBuilder private func sectionRead(_ section: TeamsAdminSection, server: TeamsPagesContent.Server,
+                                         keepsEarlier: Bool = false) -> some View {
+        switch server.adminRead(section) {
+        case .loading:
+            ShellLoadNote(text: "Reading \(section.title.lowercased()) on \(server.name)…", lamp: .waiting)
+                .accessibilityIdentifier("teams-admin-\(section.rawValue)-loading")
+        case .failed(let reason):
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellLoadNote(text: "Couldn’t read \(section.title.lowercased()) on \(server.name). \(reason)", lamp: .error)
+                    .accessibilityIdentifier("teams-admin-\(section.rawValue)-error")
+                if keepsEarlier {
+                    Text("Showing the last read results.").themeType(theme.type.sub)
+                        .foregroundStyle(.theme(\.color.secondary))
+                }
+                Button("Retry") { pages.send(.retryAdmin(section, server: server.id)) }
+                    .buttonStyle(ThemeButtonStyle(compact: true))
+                    .accessibilityLabel("Retry \(section.title.lowercased()) on \(server.name)")
+                    .accessibilityIdentifier("teams-admin-\(section.rawValue)-retry")
+            }
+        case .ready:
+            EmptyView()
         }
     }
 
@@ -959,32 +979,41 @@ struct TeamsAdminPage: View {
         return NetworkInspector(title: "Members and devices", serverID: server.id, serverName: server.name,
                                 note: "Each of these asks first and names who or what it cuts off.") {
             if let requests = server.requests { requestsBand(requests, server: server) }
-            ThemeBand{
-                VStack(alignment: .leading, spacing: 2) {
-                    MultiplayerBandHeading(title: "Members", count: "\(members.count)") { EmptyView() }
-                    if let problem = server.adminProblem {
-                        Text(problem).font(ThemeRole.sub).foregroundStyle(ThemeRole.failure)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if members.isEmpty {
-                        Text("No member is listed.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
-                    }
-                    ForEach(Array(members.enumerated()), id: \.element.id) { index, row in
-                        if index > 0 { ThemeRule() }
-                        memberRow(row, server: server)
-                    }
+            if server.requestsRead != .ready {
+                ThemeBand { sectionRead(.requests, server: server) }
+            }
+            if server.rosterRead != .ready {
+                ThemeBand {
+                    sectionRead(.roster, server: server, keepsEarlier: !members.isEmpty || !server.devices.isEmpty)
                 }
             }
-            ThemeBand{
-                VStack(alignment: .leading, spacing: 2) {
-                    MultiplayerBandHeading(title: "Devices", count: "\(server.devices.count)") { EmptyView() }
-                    if server.devices.isEmpty {
-                        Text("No device is signed in.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
-                    }
-                    ForEach(Array(server.devices.enumerated()), id: \.element.id) { index, device in
-                        if index > 0 { ThemeRule() }
-                        deviceRow(device, server: server)
+            if server.rosterRead == .ready || !members.isEmpty || !server.devices.isEmpty {
+                ThemeBand {
+                    VStack(alignment: .leading, spacing: 2) {
+                        MultiplayerBandHeading(title: "Members", count: "\(members.count)") { EmptyView() }
+                        if members.isEmpty {
+                            Text("No member is listed.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
+                        }
+                        ForEach(Array(members.enumerated()), id: \.element.id) { index, row in
+                            if index > 0 { ThemeRule() }
+                            memberRow(row, server: server)
+                        }
                     }
                 }
+                .disabled(server.rosterRead != .ready)
+                ThemeBand {
+                    VStack(alignment: .leading, spacing: 2) {
+                        MultiplayerBandHeading(title: "Devices", count: "\(server.devices.count)") { EmptyView() }
+                        if server.devices.isEmpty {
+                            Text("No device is signed in.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
+                        }
+                        ForEach(Array(server.devices.enumerated()), id: \.element.id) { index, device in
+                            if index > 0 { ThemeRule() }
+                            deviceRow(device, server: server)
+                        }
+                    }
+                }
+                .disabled(server.rosterRead != .ready)
             }
         }
     }

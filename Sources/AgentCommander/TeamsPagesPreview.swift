@@ -322,8 +322,8 @@ final class TeamsPreviewState {
             break
         }
         // The policy draft starts from the saved policy, as it does when Admin is opened.
-        state.selection.adminServer = TeamsSample.studio
-        state.drafts.policy = MultiplayerPolicyDraft(TeamsSample.policy)
+        let studio = TeamsSample.content.server(TeamsSample.studio)
+        if let studio, let scope = studio.adminScope { state.chooseAdmin(scope, saved: studio.policy) }
     }
 
     convenience init(scenario: DesignPreviewScenario) {

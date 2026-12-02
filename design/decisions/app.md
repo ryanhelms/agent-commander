@@ -46,6 +46,12 @@ The Needs You page binds the same window target. Its rows and its review's free-
 
 Needs You supplies the drawer, in-window stack, and floating companion. The workspace template places the side and floating overlays in its existing slots, including their sizing and ordering. The window shell starts the companion once per live window. Production keyboard and visual comparison is tracked against the Phase 5 baseline.
 
+## Teams Admin section reads
+
+Policy, membership requests and the member/device roster start together and publish separately. The window holds independent policy and roster reads by relay and signed-in account, with a generation for each read. Only the matching, newest response can change that section. The existing membership poll reports its scoped load state to Admin, clears rows when the read fails and discards an older read once the relay confirms a decision. Its route and decision commands are unchanged. Retry reads only its named section. Policy and roster can show their last read values while their controls wait for a successful read. A policy refresh updates untouched fields of the current account’s draft and leaves local edits in place. Changing server or account dismisses the old policy draft and confirmation.
+
+Source: `TeamsPagesLive.swift`, `TeamsPagesModel.swift`, `TeamsPagesTools.swift`, `MultiplayerMembershipRequests.swift`. Regression evidence: `TeamsAdminReadTests` and `MembershipRequestAdminTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
 ## Teams Directory search
 
 `TeamsPagesState` binds each read to a submitted query, relay and signed-in account. A generation counter holds only the newest answer, including a repeated query. Changing the selected relay invalidates the old generation. The live boundary checks the relay and account before and after its read, and the page displays results only for the current scope. The same-account, same-relay last success stays in the search state as a distinct snapshot and is marked as earlier results on failure. Retry uses the failed request and leaves the current draft field alone. The selected result’s endorsement and access actions keep their existing authorities. Endorsement completion updates its own search snapshot without replacing a newer failure or draft.

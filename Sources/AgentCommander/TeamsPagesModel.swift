@@ -182,6 +182,35 @@ struct TeamsDevice: Identifiable, Equatable {
     var isOnline: Bool? = nil
 }
 
+struct TeamsAdminScope: Equatable, Hashable, Sendable {
+    let server: String
+    let viewer: String
+}
+
+enum TeamsAdminSection: String, Hashable, Sendable {
+    case policy, requests, roster
+
+    var title: String {
+        switch self {
+        case .policy: "Policy"
+        case .requests: "Membership requests"
+        case .roster: "Members and devices"
+        }
+    }
+}
+
+enum TeamsAdminReadPhase: Equatable {
+    case loading, ready, failed(String)
+
+    init<Value>(_ load: MultiplayerLoad<Value>) {
+        switch load {
+        case .loading: self = .loading
+        case .loaded: self = .ready
+        case .failed(let reason): self = .failed(reason)
+        }
+    }
+}
+
 struct TeamsPagesContent {
     /// One server the person is signed in to, and what it lists.
     struct Server: Identifiable {
@@ -204,8 +233,19 @@ struct TeamsPagesContent {
         var requests: [MultiplayerMembershipRequest]? = nil
         /// The widest scope the relay lets a member share knowledge with, as it tells every member.
         var knowledgeWidest: MultiplayerKnowledgeScope? = nil
-        /// Why the policy or the member and device lists couldn't be read.
-        var adminProblem: String? = nil
+        var policyRead = TeamsAdminReadPhase.ready
+        var rosterRead = TeamsAdminReadPhase.ready
+        var requestsRead = TeamsAdminReadPhase.ready
+
+        var adminScope: TeamsAdminScope? { isAdmin ? TeamsAdminScope(server: id, viewer: handle) : nil }
+
+        func adminRead(_ section: TeamsAdminSection) -> TeamsAdminReadPhase {
+            switch section {
+            case .policy: policyRead
+            case .requests: requestsRead
+            case .roster: rosterRead
+            }
+        }
     }
 
     var now = Date()
@@ -903,6 +943,7 @@ enum TeamsIntent {
 
     // Admin
     case chooseAdminServer(String)
+    case retryAdmin(TeamsAdminSection, server: String)
     case askSetPolicy(server: String)
     case askSuspend(String, server: String)
     case unsuspend(String, server: String)
@@ -986,6 +1027,7 @@ struct TeamsPageActions {
     var requestAccess: (@MainActor (_ resource: String, _ server: String) -> Void)? = nil
 
     // Admin
+    var retryAdmin: @MainActor (TeamsAdminSection, TeamsAdminScope) async -> Void = { _, _ in }
     /// Saves what differs from `saved`.
     var setPolicy: @MainActor (MultiplayerPolicyDraft, _ saved: MultiplayerRelayPolicy, _ server: String) async -> Result
         = { _, _, server in unavailable("policy", server) }
@@ -1074,6 +1116,8 @@ final class TeamsPagesState {
     /// The window's own reads.
     var search: TeamsSearchState? = nil
     private var searchGeneration = 0
+    private(set) var adminDraftScope: TeamsAdminScope?
+    private var adminRetries: [TeamsAdminScope: Set<TeamsAdminSection>] = [:]
     var hostRuns: [String: MultiplayerSentRequest] = [:]
     /// What the last action confirmed, why it failed, and why the open form was refused.
     var notice: String? = nil
@@ -1131,7 +1175,8 @@ final class TeamsPagesState {
         let laid = shown(content, place: place)
         return TeamsPages(content: laid, selection: selection,
                           drafts: Binding(get: { [self] in drafts }, set: { [self] in drafts = $0 }),
-                          send: { [self] intent in send(intent, in: laid, through: actions, go: go, from: place) }, host: host)
+                          send: { [self] intent in send(intent, in: laid, through: actions, go: go, from: place) },
+                          host: host, adminDraftScope: adminDraftScope)
     }
 
     /// The window left a page: what that page last said goes with it, and so does a second press
@@ -1484,21 +1529,74 @@ final class TeamsPagesState {
 
         // Admin
         case .chooseAdminServer(let server):
-            selection.adminServer = server
-            selection.confirming = nil
-            drafts.policy = content.server(server)?.policy.map(MultiplayerPolicyDraft.init) ?? MultiplayerPolicyDraft()
+            guard let listed = content.server(server), let scope = listed.adminScope else { return }
+            chooseAdmin(scope, saved: listed.policy)
+        case .retryAdmin(let section, let server):
+            guard let listed = selectedAdmin(server, in: content), let scope = listed.adminScope,
+                  case .failed = listed.adminRead(section),
+                  adminRetries[scope, default: []].insert(section).inserted else { return }
+            Task { [self] in
+                await actions.retryAdmin(section, scope)
+                adminRetries[scope]?.remove(section)
+                if adminRetries[scope]?.isEmpty == true { adminRetries[scope] = nil }
+            }
         case .askSetPolicy(let server):
-            guard let saved = content.server(server)?.policy, drafts.policy.changes(from: saved)?.isEmpty == false else { return }
+            guard let listed = selectedAdmin(server, in: content), listed.policyRead == .ready,
+                  listed.adminScope == adminDraftScope, let saved = listed.policy,
+                  drafts.policy.changes(from: saved)?.isEmpty == false else { return }
             selection.confirming = .setPolicy(server: server)
         case .askSuspend(let handle, let server):
+            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+                  listed.members.contains(where: { $0.handle == handle && $0.canModerate && !$0.isSuspended }),
+                  handle != listed.handle else { return }
             selection.confirming = .suspend(handle: handle, server: server)
         case .unsuspend(let handle, let server):
+            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+                  listed.members.contains(where: { $0.handle == handle && $0.canModerate && $0.isSuspended }) else { return }
             run(TeamsKey.result("member", TeamsKey.make(handle, on: server)), from: place) { await actions.setSuspended(handle, server, false) }
         case .askRevoke(let device, let server):
+            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+                  listed.devices.contains(where: { $0.id == device }) else { return }
             selection.confirming = .revokeDevice(device: device, server: server)
         case .decideRequest(let request, let server, let approve):
+            guard let listed = selectedAdmin(server, in: content), listed.requestsRead == .ready,
+                  listed.requests?.contains(where: { $0.id == request }) == true else { return }
             run(TeamsKey.result("request", TeamsKey.make(request, on: server)), from: place) { await actions.decideRequest(request, server, approve) }
         }
+    }
+
+    private func selectedAdmin(_ id: String, in content: TeamsPagesContent) -> TeamsPagesContent.Server? {
+        let selected = selection.adminServer.flatMap { candidate in content.adminServers.first { $0.id == candidate } }
+            ?? content.adminServers.first
+        return selected?.id == id ? selected : nil
+    }
+
+    func chooseAdmin(_ scope: TeamsAdminScope, saved: MultiplayerRelayPolicy?) {
+        guard selection.adminServer != scope.server || adminDraftScope != scope else { return }
+        selection.adminServer = scope.server
+        selection.confirming = nil
+        adminDraftScope = scope
+        drafts.policy = saved.map(MultiplayerPolicyDraft.init) ?? MultiplayerPolicyDraft()
+    }
+
+    /// Refresh untouched fields without discarding edits made during a load or save.
+    func applyAdminPolicy(_ saved: MultiplayerRelayPolicy, to scope: TeamsAdminScope, over basis: MultiplayerPolicyDraft) {
+        guard adminDraftScope == scope, selection.adminServer == scope.server else { return }
+        let updated = MultiplayerPolicyDraft(saved)
+        guard basis != updated else { return }
+        var draft = drafts.policy
+        func refresh<Value: Equatable>(_ field: WritableKeyPath<MultiplayerPolicyDraft, Value>) {
+            if draft[keyPath: field] == basis[keyPath: field] { draft[keyPath: field] = updated[keyPath: field] }
+        }
+        refresh(\.knowledgeDefault)
+        refresh(\.knowledgeWidest)
+        refresh(\.reputationVisibility)
+        refresh(\.directory)
+        refresh(\.maxGrantDays)
+        refresh(\.maxBudgetTokens)
+        refresh(\.retentionDays)
+        drafts.policy = draft
+        if selection.confirming == .setPolicy(server: scope.server) { selection.confirming = nil }
     }
 
     private func directoryServer(in content: TeamsPagesContent) -> TeamsPagesContent.Server? {
@@ -1592,12 +1690,18 @@ final class TeamsPagesState {
         case .install(let draft):
             run(TeamsKey.result("install", TeamsKey.make(draft.item, on: draft.server)), from: place) { await actions.installKnowledge(draft) }
         case .setPolicy(let server):
-            guard let saved = content.server(server)?.policy else { return }
+            guard let listed = selectedAdmin(server, in: content), listed.policyRead == .ready,
+                  listed.adminScope == adminDraftScope, let saved = listed.policy else { return }
             let draft = drafts.policy
             run(TeamsKey.result("policy", server), from: place) { await actions.setPolicy(draft, saved, server) }
         case .suspend(let handle, let server):
+            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+                  listed.members.contains(where: { $0.handle == handle && $0.canModerate && !$0.isSuspended }),
+                  handle != listed.handle else { return }
             run(TeamsKey.result("member", TeamsKey.make(handle, on: server)), from: place) { await actions.setSuspended(handle, server, true) }
         case .revokeDevice(let device, let server):
+            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+                  listed.devices.contains(where: { $0.id == device }) else { return }
             run(TeamsKey.result("device", TeamsKey.make(device, on: server)), from: place) { await actions.revokeDevice(device, server) }
         }
     }
@@ -1617,6 +1721,7 @@ struct TeamsPages {
     /// Nil where a page is drawn alone (a preview, a render or a test); a page that binds leaves
     /// then keeps a holder of its own (`WindowFocusHolder`).
     var focus: WindowFocus? = nil
+    var adminDraftScope: TeamsAdminScope? = nil
 
     /// A page's result for a key, and whether it still runs.
     func result(_ subject: String, _ key: String) -> NetworkActionResult? { content.results[TeamsKey.result(subject, key)] }

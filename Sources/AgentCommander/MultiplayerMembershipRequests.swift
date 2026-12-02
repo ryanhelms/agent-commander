@@ -10,8 +10,8 @@ import SwiftUI
 // - What a verb answered stands until `status` says something new; then `status` decides.
 // - A pending request is read again on the tray's cadence, after each server list.
 // - Nothing here says who else is a member of a relay, or who decided a request.
-// - An admin's list that can't be read is left out, without an error: a member who isn't an
-//   admin sees nothing.
+// - The Admin page can retry its own authorized read. A member without admin access sees
+//   neither the list nor a read error.
 //
 // ATOMIC LEVELS:
 //   values     MultiplayerMembershipAsk, MultiplayerMembershipRequest, MultiplayerMembershipRequestStatus
@@ -254,14 +254,31 @@ final class MultiplayerMembershipRequestModel {
     private(set) var failures: [String: String] = [:]
     /// The note field, by server.
     var notes: [String: String] = [:]
-    /// The requests waiting on the person, by the server they administer. A server whose list
-    /// can't be read has no entry.
-    private(set) var waiting: [String: [MultiplayerMembershipRequest]] = [:]
+    private struct WaitingRead {
+        let viewer: String
+        var load: MultiplayerLoad<[MultiplayerMembershipRequest]>
+    }
+
+    private struct WaitingTask {
+        let viewer: String
+        let token: UUID
+        let task: Task<Void, Never>
+    }
+
+    /// The tray counts only the successful reads still visible to the current account.
+    var waiting: [String: [MultiplayerMembershipRequest]] {
+        Dictionary(uniqueKeysWithValues: waitingReads.keys.compactMap { server in
+            guard let found = waitingLoad(on: server)?.value else { return nil }
+            return (server, found)
+        })
+    }
+
+    private var waitingReads: [String: WaitingRead] = [:]
 
     @ObservationIgnored weak var tray: MultiplayerModel?
     private let client: MultiplayerClient?
     @ObservationIgnored private var reads: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var adminReads: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var adminReads: [String: WaitingTask] = [:]
     @ObservationIgnored private var sends: [String: Task<Void, Never>] = [:]
     /// Servers whose decided request has been read once, so it isn't read on every pass.
     @ObservationIgnored private var settled: Set<String> = []
@@ -335,8 +352,8 @@ final class MultiplayerMembershipRequestModel {
             }
             if tray.isAdmin(id), tray.session(id)?.isOnline == true {
                 readWaiting(on: id)
-            } else if waiting[id] != nil {
-                waiting[id] = nil
+            } else {
+                clearWaiting(on: id)
             }
         }
     }
@@ -372,24 +389,68 @@ final class MultiplayerMembershipRequestModel {
         }
     }
 
-    /// Reads the requests waiting on one server's admins. A refusal hides the list and says nothing.
+    private func adminViewer(on server: String) -> String? {
+        guard let tray, tray.isAdmin(server), let session = tray.session(server),
+              session.isOnline, let status = session.status, status.signedIn else { return nil }
+        return status.handle
+    }
+
+    /// The Admin section's current read. A previous account's list and failures stay hidden.
+    func waitingLoad(on server: String) -> MultiplayerLoad<[MultiplayerMembershipRequest]>? {
+        guard let viewer = adminViewer(on: server), let record = waitingReads[server],
+              record.viewer == viewer else { return nil }
+        return record.load
+    }
+
+    /// Reads one admin's requests from the existing shared poll. A concurrent caller joins that
+    /// read. A refusal clears the list, leaving a retryable read result for the Admin page.
     @discardableResult
     func readWaiting(on server: String) -> Task<Void, Never>? {
-        guard let client else { return nil }
-        if let running = adminReads[server] { return running }
-        let task = Task {
-            let found = try? await client.scoped(to: server).adminMembershipRequests()
-            self.adminReads[server] = nil
-            guard !Task.isCancelled else { return }
-            self.waiting[server] = found?.filter { $0.status == .pending }
+        guard let viewer = adminViewer(on: server) else {
+            clearWaiting(on: server)
+            return nil
         }
-        adminReads[server] = task
+        if let running = adminReads[server], running.viewer == viewer { return running.task }
+        clearWaitingTask(on: server)
+        guard let client else {
+            waitingReads[server] = WaitingRead(viewer: viewer, load: .failed("The network helper isn’t available."))
+            return nil
+        }
+        if waitingLoad(on: server)?.value == nil {
+            waitingReads[server] = WaitingRead(viewer: viewer, load: .loading)
+        }
+        let token = UUID()
+        let task = Task {
+            let load: MultiplayerLoad<[MultiplayerMembershipRequest]>
+            do {
+                let found = try await client.scoped(to: server).adminMembershipRequests()
+                load = .loaded(found.filter { $0.status == .pending })
+            } catch {
+                load = .failed(MultiplayerShareModel.readFailure(error))
+            }
+            guard self.adminReads[server]?.token == token else { return }
+            self.adminReads[server] = nil
+            guard !Task.isCancelled, self.adminViewer(on: server) == viewer else { return }
+            self.waitingReads[server] = WaitingRead(viewer: viewer, load: load)
+        }
+        adminReads[server] = WaitingTask(viewer: viewer, token: token, task: task)
         return task
     }
 
-    /// A request an admin answered leaves the list at once, ahead of the next read.
+    /// A confirmed answer supersedes any pending read of the old list.
     func answered(_ id: String, on server: String) {
-        waiting[server]?.removeAll { $0.id == id }
+        clearWaitingTask(on: server)
+        guard let viewer = adminViewer(on: server), let found = waitingLoad(on: server)?.value else { return }
+        waitingReads[server] = WaitingRead(viewer: viewer, load: .loaded(found.filter { $0.id != id }))
+    }
+
+    private func clearWaitingTask(on server: String) {
+        adminReads.removeValue(forKey: server)?.task.cancel()
+    }
+
+    private func clearWaiting(on server: String) {
+        clearWaitingTask(on: server)
+        waitingReads[server] = nil
     }
 
     private func clear(_ server: String) {
@@ -402,12 +463,14 @@ final class MultiplayerMembershipRequestModel {
 
     private func forget(except ids: Set<String>) {
         for id in Set(records.keys).union(marks.keys).union(failures.keys).union(notes.keys) where !ids.contains(id) { clear(id) }
-        waiting = waiting.filter { ids.contains($0.key) }
+        for id in Set(waitingReads.keys).union(adminReads.keys) where !ids.contains(id) {
+            clearWaiting(on: id)
+        }
     }
 
     /// The panel closed: the reads in flight stop. A request being sent is left to finish.
     func cancel() {
-        (Array(reads.values) + Array(adminReads.values)).forEach { $0.cancel() }
+        (Array(reads.values) + adminReads.values.map(\.task)).forEach { $0.cancel() }
         reads = [:]
         adminReads = [:]
     }
@@ -465,7 +528,7 @@ final class MultiplayerMembershipRequestModel {
     // MARK: Testing support
 
     /// A request being sent or read, if any.
-    var quietTask: Task<Void, Never>? { sends.values.first ?? reads.values.first ?? adminReads.values.first }
+    var quietTask: Task<Void, Never>? { sends.values.first ?? reads.values.first ?? adminReads.values.first?.task }
 
     /// Waits until no request is being sent or read.
     func settle() async {

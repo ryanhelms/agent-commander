@@ -126,6 +126,43 @@ enum TeamsLiveMapper {
     }
 }
 
+/// One Admin section's retained reads, keyed by relay and authenticated account. Each read owns
+/// its own generation so cancellation and late replies cannot overwrite a newer result.
+@Observable @MainActor final class TeamsAdminReads<Value: Equatable> {
+    struct Snapshot {
+        var value: Value?
+        var phase = TeamsAdminReadPhase.loading
+    }
+
+    private var settled: [TeamsAdminScope: Snapshot] = [:]
+    private var inFlight: [TeamsAdminScope: Int] = [:]
+    private var nextGeneration = 0
+
+    func snapshot(for scope: TeamsAdminScope) -> Snapshot {
+        let snapshot = settled[scope] ?? Snapshot()
+        return inFlight[scope] == nil ? snapshot : Snapshot(value: snapshot.value)
+    }
+
+    func read(_ scope: TeamsAdminScope, whileCurrent: @MainActor () -> Bool,
+              fetch: @MainActor () async -> MultiplayerLoad<Value>) async -> Value? {
+        guard whileCurrent(), !Task.isCancelled else { return nil }
+        nextGeneration &+= 1
+        let generation = nextGeneration
+        inFlight[scope] = generation
+        let load = await fetch()
+        guard inFlight[scope] == generation else { return nil }
+        inFlight[scope] = nil
+        guard whileCurrent() else {
+            settled[scope] = nil
+            return nil
+        }
+        guard !Task.isCancelled else { return nil }
+        settled[scope] = Snapshot(value: load.value ?? settled[scope]?.value, phase: TeamsAdminReadPhase(load))
+        return load.value
+    }
+
+}
+
 /// What the live window keeps for the Teams pages.
 @Observable @MainActor
 final class TeamsPagesLiveState {
@@ -141,9 +178,8 @@ final class TeamsPagesLiveState {
     /// What each server tells a member: how widely its policy lets knowledge travel.
     var me: [String: MultiplayerMe] = [:]
     /// For a server the person administers: its policy, and its members and devices.
-    var policies: [String: MultiplayerRelayPolicy] = [:]
-    var rosters: [String: MultiplayerRelayRoster] = [:]
-    var adminProblems: [String: String] = [:]
+    let adminPolicies = TeamsAdminReads<MultiplayerRelayPolicy>()
+    let adminRosters = TeamsAdminReads<MultiplayerRelayRoster>()
     var merging: Set<String> = []
     /// The order of the version reads, by item key: the last one started, and the last one whose
     /// versions were kept. An older read never replaces what a newer one read.
@@ -161,7 +197,8 @@ final class TeamsPagesLiveState {
         content.servers = teams.servers.map { summary in
             let id = summary.id
             let status = model.session(id)?.status
-            var server = TeamsPagesContent.Server(id: id, name: summary.displayName, handle: teams.handle(on: id), isAdmin: model.isAdmin(id))
+            let scope = adminScope(id, model)
+            var server = TeamsPagesContent.Server(id: id, name: summary.displayName, handle: teams.handle(on: id), isAdmin: scope != nil)
             server.friends = status?.friends ?? []
             server.groups = teams.groups[id] ?? []
             server.workspaces = teams.workspaces[id] ?? []
@@ -169,13 +206,20 @@ final class TeamsPagesLiveState {
             server.hosts = teams.myHosts(on: id).map { TeamsLiveMapper.host($0, grants: status?.grants ?? []) }
             server.offeredHosts = teams.friendHosts(on: id)
             server.knowledgeWidest = me[id]?.knowledgeWidestScope
-            server.policy = policies[id]
-            if let roster = rosters[id] {
-                server.members = TeamsLiveMapper.members(roster)
-                server.devices = TeamsLiveMapper.devices(roster)
+            if let scope {
+                let policy = adminPolicies.snapshot(for: scope)
+                let roster = adminRosters.snapshot(for: scope)
+                server.policy = policy.value
+                server.policyRead = policy.phase
+                server.rosterRead = roster.phase
+                if let found = roster.value {
+                    server.members = TeamsLiveMapper.members(found)
+                    server.devices = TeamsLiveMapper.devices(found)
+                }
+                let requests = model.requests.waitingLoad(on: id) ?? .loading
+                server.requests = requests.value
+                server.requestsRead = TeamsAdminReadPhase(requests)
             }
-            server.adminProblem = adminProblems[id]
-            server.requests = server.isAdmin ? model.requests.waiting[id] : nil
             return server
         }
         for server in content.servers {
@@ -218,7 +262,9 @@ final class TeamsPagesLiveState {
         }
         if place == TeamsPlace.directory, let key = pages.selection.hit { await readReputation(key, model) }
         if place == TeamsPlace.knowledge { await readMe(model) }
-        if place == TeamsPlace.admin, let server = adminServer(model) { await readAdmin(server, model) }
+        if place == TeamsPlace.admin, let server = adminServer(model), let scope = adminScope(server, model) {
+            await readAdmin(scope, model)
+        }
     }
 
     /// Whether an open knowledge item's versions are read: only when a saved server's library
@@ -230,7 +276,7 @@ final class TeamsPagesLiveState {
 
     /// The server the Admin page shows: the one chosen, or the first the person administers.
     func adminServer(_ model: MultiplayerModel) -> String? {
-        let admin = model.share.teams.servers.map(\.id).filter { model.isAdmin($0) }
+        let admin = model.share.teams.servers.map(\.id).filter { adminScope($0, model) != nil }
         return pages.selection.adminServer.flatMap { admin.contains($0) ? $0 : nil } ?? admin.first
     }
 
@@ -241,21 +287,37 @@ final class TeamsPagesLiveState {
         }
     }
 
-    /// Reads a server's policy and its members and devices. The policy form starts from the saved
-    /// policy the first time it is read; after that the draft is the person's own.
-    func readAdmin(_ server: String, _ model: MultiplayerModel, resetsDraft: Bool = false) async {
-        let teams = model.share.teams
-        let policy = await teams.loadPolicy(on: server)
-        if let saved = policy.value {
-            if policies[server] == nil || resetsDraft { pages.drafts.policy = MultiplayerPolicyDraft(saved) }
-            policies[server] = saved
+    func adminScope(_ server: String, _ model: MultiplayerModel) -> TeamsAdminScope? {
+        guard model.isAdmin(server), let session = model.session(server), session.isOnline,
+              let status = session.status, status.signedIn else { return nil }
+        return TeamsAdminScope(server: server, viewer: status.handle)
+    }
+
+    /// The three sections start together and each publishes as soon as its own read finishes.
+    private func readAdmin(_ scope: TeamsAdminScope, _ model: MultiplayerModel) async {
+        let requests = model.requests.readWaiting(on: scope.server)
+        async let policy: Void = readAdminPolicy(scope, model)
+        async let roster: Void = readAdminRoster(scope, model)
+        await requests?.value
+        _ = await (policy, roster)
+    }
+
+    private func readAdminPolicy(_ scope: TeamsAdminScope, _ model: MultiplayerModel,
+                                 replacing submitted: MultiplayerPolicyDraft? = nil) async {
+        let before = adminPolicies.snapshot(for: scope).value
+        let basis = submitted ?? before.map(MultiplayerPolicyDraft.init) ?? MultiplayerPolicyDraft()
+        if adminScope(scope.server, model) == scope, adminServer(model) == scope.server {
+            pages.chooseAdmin(scope, saved: before)
         }
-        let roster = await teams.loadRoster(on: server)
-        if let found = roster.value { rosters[server] = found }
-        adminProblems[server] = policy.failure ?? roster.failure
-        // The requests to join are the model's own list, read on the tray's cadence too. A relay
-        // that won't list them leaves the band out, with no problem shown.
-        await model.requests.readWaiting(on: server)?.value
+        guard let saved = await adminPolicies.read(scope, whileCurrent: { adminScope(scope.server, model) == scope },
+                                                   fetch: { await model.share.teams.loadPolicy(on: scope.server) }),
+              adminServer(model) == scope.server else { return }
+        pages.applyAdminPolicy(saved, to: scope, over: basis)
+    }
+
+    private func readAdminRoster(_ scope: TeamsAdminScope, _ model: MultiplayerModel) async {
+        _ = await adminRosters.read(scope, whileCurrent: { adminScope(scope.server, model) == scope },
+                                    fetch: { await model.share.teams.loadRoster(on: scope.server) })
     }
 
     func readWorkspace(_ key: String, _ model: MultiplayerModel) async {
@@ -451,30 +513,40 @@ final class TeamsPagesLiveState {
             return result
         }
 
-        // Admin. The page draws the policy form and the member and device lists itself, so each
-        // change is followed by a read of what it changed.
+        // Each moderation change rereads only the section it changes.
+        actions.retryAdmin = { [self] section, scope in
+            guard adminScope(scope.server, model) == scope, adminServer(model) == scope.server else { return }
+            switch section {
+            case .policy: await readAdminPolicy(scope, model)
+            case .roster: await readAdminRoster(scope, model)
+            case .requests: await model.requests.readWaiting(on: scope.server)?.value
+            }
+        }
         actions.setPolicy = { [self] draft, saved, server in
-            // The page says what was saved, as every Admin change does. The band is Admin's alone.
             let name = model.server(server)?.displayName ?? server
+            guard let scope = adminScope(server, model), pages.adminDraftScope == scope else {
+                return .failed(id: server, server: server, reason: "The administrator for \(name) changed. Read the policy again.")
+            }
             let result = NetworkActionResult(await model.savePolicy(draft, from: saved, on: server)
                 .result(id: server, server: server, message: "Policy set on \(name)."))
-            if result.isDone { await readAdmin(server, model, resetsDraft: true) }
+            if result.isDone { await readAdminPolicy(scope, model, replacing: draft) }
             return result
         }
         actions.setSuspended = { [self] handle, server, suspended in
+            let scope = adminScope(server, model)
             let result = NetworkActionResult(await model.setSuspended(suspended, member: handle, on: server))
-            await readAdmin(server, model)
+            if let scope { await readAdminRoster(scope, model) }
             return result
         }
         actions.revokeDevice = { [self] device, server in
+            let scope = adminScope(server, model)
             let result = NetworkActionResult(await model.revokeDevice(device, on: server))
-            await readAdmin(server, model)
+            if let scope { await readAdminRoster(scope, model) }
             return result
         }
-        actions.decideRequest = { [self] request, server, approve in
+        actions.decideRequest = { request, server, approve in
             let result = NetworkActionResult(await model.decideMembershipRequest(request, on: server, approve: approve))
-            // An approval is a member the next time they sign in; the lists are read again either way.
-            await readAdmin(server, model)
+            await model.requests.readWaiting(on: server)?.value
             return result
         }
         return actions
@@ -549,6 +621,7 @@ struct LiveTeamsPage: View {
         let listed = state.pages.selection.knowledge.map { key in
             TeamsPagesLiveState.readsVersions(of: key, listed: { model.share.teams.item($0, on: $1) != nil })
         } ?? false
+        let admin = place == TeamsPlace.admin ? state.adminServer(model).flatMap { state.adminScope($0, model) } : nil
         TeamsPageView(place: place, pages: pages)
             // A workspace's recommended plugins are read when its page opens. Reading installs nothing.
             .task(id: place) {
@@ -558,7 +631,7 @@ struct LiveTeamsPage: View {
             }
             // Reads again when the place or the open row changes.
             .task(id: [place, state.pages.selection.knowledge ?? "", listed ? "listed" : "", state.pages.selection.hit ?? "",
-                       state.pages.selection.adminServer ?? ""]) {
+                       admin?.server ?? "", admin?.viewer ?? ""]) {
                 await state.read(place: place, model: model)
             }
             // What a page said stays on that page: it is cleared when the window leaves it, for
