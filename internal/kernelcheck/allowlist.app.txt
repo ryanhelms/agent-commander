@@ -198,20 +198,7 @@ Sources/AgentCommander/ShellMolecules.swift
 Sources/AgentCommander/ShellPages.swift
     NetworkPlace
 
-[5.8] People: 9 entries in 4 files
-Sources/AgentCommander/CockpitView.swift
-    MultiplayerLinkWindow
-Sources/AgentCommander/ShellLive.swift
-    MultiplayerModel.effectivePresenceChoice
-    MultiplayerModel.isAdmin
-    MultiplayerModel.shownPresence
-    MultiplayerPersonPresence
-    MultiplayerPresenceChoice
-Sources/AgentCommander/ShellMolecules.swift
-    MultiplayerPresenceChoice
-Sources/AgentCommander/ShellNavigation.swift
-    MultiplayerPersonPresence
-    MultiplayerPresenceChoice
+[5.8] People: 0 entries in 0 files
 
 [5.9] Teams, app half: 7 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
