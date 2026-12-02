@@ -263,6 +263,7 @@ From a Commander-managed worker, `agentctl wait --timeout-seconds 30 REQUEST_ID`
 From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key. An empty key opts out of retry receipts; other keys are used exactly as supplied.
 
 From a Commander-managed coordinator, `agentctl network-discover` lists peer resources and available actions through the network device.
+From a Commander-managed coordinator, `agentctl network-online` lists accepted contacts, presence and shared resources through the network device.
 
 `agentctl network-inbox [--after-message-id ID] [--wait-seconds N]` reads that coordinator's messages. Omit the cursor to read the retained window and use the last returned message ID to continue. Wait is optional (0–10 seconds); a missing retained cursor can return a truncated window. A canceled or timed-out request reports an error.
 
