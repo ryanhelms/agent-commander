@@ -157,8 +157,8 @@ let pluginPlaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_PLA
 
     @Test func noThirdPartyTakesASystemPlaceOrAKey() {
         // Plugins whose IDs are the system places' own prefixes, naming places that are not
-        // listed now: Problems (no plugin is refused), the MQTT panel (not installed), a project.
-        let taken = [PluginPlace.problems, PluginPlace.mqtt, PluginPlace.installed, HarnessPlace.signIn, LiveShell.people,
+        // listed now: Problems (no plugin is refused), a project.
+        let taken = [PluginPlace.problems, PluginPlace.installed, HarnessPlace.signIn, LiveShell.people,
                      LiveShell.workspaces]
         var entries: [ContractContribution] = []
         for place in taken {

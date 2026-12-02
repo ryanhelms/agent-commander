@@ -264,14 +264,12 @@ final class ShellPreviewState {
     /// The sample harnesses behind the Harnesses mode, and the one in its inspector.
     var harnesses = HarnessFixture.feed()
     var harnessShown: String?
-    /// The sample plugins behind the Plugins mode, the one in its inspector, and the sample broker
-    /// behind the MQTT panel.
+    /// The sample plugins behind the Plugins mode, and the one in its inspector.
     var plugins = PluginFixture.feed()
     var pluginShown: String?
     /// Installing from a GitHub release. The sample service has no release routes unless a
     /// scenario gives it some, so the other Plugins scenarios look as they did.
     var pluginReleases = PluginReleaseFeed(fixture: [], support: .unknown)
-    var mqtt = MQTTFixture.feed()
     /// The sample declarative page, and whether the navigation lists its place. Only the
     /// declarative-page scenarios list it: no plugin is installed for it.
     var pluginPage = PluginPageFixture.feed()
@@ -308,10 +306,9 @@ final class ShellPreviewState {
         chatIsEmpty = scenario == .chatInboxEmpty
         chatIsUnavailable = scenario == .chatInboxUnavailable
         chatOpensLead = scenario == .chatInbox
-        // The Plugins scenarios: which plugin is shown, the grant sheet as a refused Save left it,
-        // and a bridge that doesn't answer.
+        // The Plugins scenarios: which plugin is shown, and the grant sheet as a refused Save left it.
         switch scenario {
-        case .plugins: pluginShown = MQTTBridge.pluginID
+        case .plugins: pluginShown = PluginFixture.bridgeID
         case .pluginsProblem: pluginShown = "example.hello"
         case .pluginsGrant:
             pluginShown = "acme.jira"
@@ -319,18 +316,17 @@ final class ShellPreviewState {
         case .pluginsInstall, .pluginsConsent:
             pluginShown = "acme.jira"
             plugins = PluginFeed(fixture: PluginFixture.releasePlugins,
-                                 logs: [MQTTBridge.pluginID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
+                                 logs: [PluginFixture.bridgeID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
             pluginReleases = PluginReleaseFixture.feed(reviewing: scenario == .pluginsConsent ? "acme.jira" : nil)
         case .pluginsBrowse, .pluginsUpdates:
             plugins = PluginFeed(fixture: PluginUpdateFixture.plugins,
-                                 logs: [MQTTBridge.pluginID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
+                                 logs: [PluginFixture.bridgeID: PluginFixture.log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
             pluginReleases = PluginReleaseFixture.catalogFeed()
         case .harnessesPlugin:
             harnesses = HarnessFixture.feedWithPlugin()
             harnessShown = "acme.plant.agent"
             // The sample plugin's harnesses get their names and accents, as the live feed gives them.
             HarnessFeed.publishToApp(harnesses.harnesses)
-        case .pluginsMQTTOffline: mqtt = MQTTFixture.offline()
         case .pluginsPage: listsPluginPage = true
         case .pluginsPageStale:
             listsPluginPage = true
@@ -600,16 +596,13 @@ struct ShellPreviewCanvas: View {
                 }
         case ChatPlace.inbox:
             ChatInboxPreviewHost(crumbs: navigation.crumbs, model: state.chat, opensLead: state.chatOpensLead)
-        case PluginPlace.mqtt:
-            MQTTPanelPage(crumbs: navigation.crumbs, context: MQTTContext(feed: state.mqtt))
         case PluginPageFixture.place:
             PluginPlacePage(target: PluginPageFixture.target, crumbs: navigation.crumbs,
                             isOffline: state.pluginPageIsOffline, feed: state.pluginPage)
         case let place where PluginPlace.hasPage(place):
             let plugins = PluginsContext(feed: state.plugins, projects: PluginFixture.projects, releases: state.pluginReleases)
             PluginsPage(place: place, crumbs: navigation.crumbs, context: plugins,
-                        shown: Binding(get: { state.pluginShown }, set: { state.pluginShown = $0 }),
-                        openPanel: { act(.select($0)) })
+                        shown: Binding(get: { state.pluginShown }, set: { state.pluginShown = $0 }))
                 .sheet(item: Binding(get: { plugins.draft }, set: { if $0 == nil { plugins.actions.closeGrant() } })) { draft in
                     PluginGrantSheet(draft: draft, projects: plugins.projects, actions: plugins.actions)
                 }
