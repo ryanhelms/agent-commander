@@ -26,7 +26,7 @@ struct CommanderHostsContext {
 
 extension CommanderHostEntry.State {
     /// This Mac's row shows the app's own link to the local service.
-    init(_ connection: CockpitModel.Connection) {
+    init(_ connection: ServiceConnection.State) {
         switch connection {
         case .online: self = .connected
         case .connecting: self = .connecting

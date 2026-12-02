@@ -318,7 +318,7 @@ final class ProviderSessionModel {
     struct Service: Sendable {
         var status: @Sendable (_ workerID: String) async throws -> ProviderSessionStatus
         var sessions: @Sendable (_ workerID: String, _ cursor: String?) async throws -> ProviderSessionPage
-        var reattach: @Sendable (_ workerID: String, _ request: ProviderReattachRequest, _ key: String) async throws -> Void
+        var reattach: @MainActor @Sendable (_ workerID: String, _ request: ProviderReattachRequest, _ key: String) async throws -> Void
     }
 
     /// The reattach the developer last asked for and that has not been accepted. A retry of the
@@ -333,15 +333,26 @@ final class ProviderSessionModel {
     /// The requests in flight. Read by tests; views read `inspection`.
     @ObservationIgnored private(set) var statusTask: Task<Void, Never>?
     @ObservationIgnored private(set) var listingTask: Task<Void, Never>?
+    /// The most recently started reattach. Earlier reattaches may still be in flight.
     @ObservationIgnored private(set) var reattachTask: Task<Void, Never>?
     @ObservationIgnored private(set) var pendingReattach: PendingReattach?
     @ObservationIgnored private let service: Service
     /// Changes whenever the open worker changes, so an answer for an earlier one is dropped.
-    @ObservationIgnored private var epoch = 0
+    @ObservationIgnored private var inspectionEpoch = 0
+    @ObservationIgnored private var serviceEpoch = 0
     @ObservationIgnored private var listingToken = 0
 
     init(service: Service) {
         self.service = service
+    }
+
+    /// A new service is a different scope even when it names the same worker.
+    func serviceChanged() {
+        serviceEpoch += 1
+        inspect(nil)
+        reattachTask?.cancel()
+        reattachTask = nil
+        pendingReattach = nil
     }
 
     /// Opens the panel's reading on a worker by ID, or closes it with nil. Opening the worker that
@@ -352,7 +363,7 @@ final class ProviderSessionModel {
         listingTask?.cancel()
         statusTask = nil
         listingTask = nil
-        epoch += 1
+        inspectionEpoch += 1
         guard let workerID, !workerID.isEmpty else {
             inspection = nil
             return
@@ -407,7 +418,10 @@ final class ProviderSessionModel {
         pendingReattach = PendingReattach(workerID: workerID, request: request, key: key)
         current.reattach = .sending
         inspection = current
+        let host = serviceEpoch
+        let panel = inspectionEpoch
         reattachTask = Task { [service] in
+            guard !Task.isCancelled, host == self.serviceEpoch else { return }
             let failure: String?
             do {
                 try await service.reattach(workerID, request, key)
@@ -415,8 +429,9 @@ final class ProviderSessionModel {
             } catch {
                 failure = error.localizedDescription
             }
+            guard !Task.isCancelled, host == self.serviceEpoch else { return }
             if failure == nil, self.pendingReattach?.key == key { self.pendingReattach = nil }
-            guard var latest = self.inspection, latest.workerID == workerID else { return }
+            guard panel == self.inspectionEpoch, var latest = self.inspection else { return }
             latest.reattach = failure.map(ProviderSessionInspection.ReattachPhase.failed) ?? .accepted
             self.inspection = latest
             // Either way the service's own view is read again: after acceptance the worker is
@@ -428,7 +443,7 @@ final class ProviderSessionModel {
     private func loadStatus() {
         guard var current = inspection else { return }
         statusTask?.cancel()
-        let token = epoch
+        let token = inspectionEpoch
         let workerID = current.workerID
         if current.loadedStatus != nil {
             current.isRefreshing = true
@@ -438,13 +453,14 @@ final class ProviderSessionModel {
         }
         inspection = current
         statusTask = Task { [service] in
+            guard !Task.isCancelled, token == self.inspectionEpoch else { return }
             let result: Result<ProviderSessionStatus, Error>
             do {
                 result = .success(try await service.status(workerID))
             } catch {
                 result = .failure(error)
             }
-            guard !Task.isCancelled, token == self.epoch, var latest = self.inspection,
+            guard !Task.isCancelled, token == self.inspectionEpoch, var latest = self.inspection,
                   latest.workerID == workerID else { return }
             latest.isRefreshing = false
             switch result {
@@ -467,16 +483,17 @@ final class ProviderSessionModel {
         listingTask?.cancel()
         listingToken += 1
         let token = listingToken
-        let currentEpoch = self.epoch
+        let currentEpoch = inspectionEpoch
         let workerID = current.workerID
         listingTask = Task { [service] in
+            guard !Task.isCancelled, token == self.listingToken, currentEpoch == self.inspectionEpoch else { return }
             let result: Result<ProviderSessionPage, Error>
             do {
                 result = .success(try await service.sessions(workerID, cursor))
             } catch {
                 result = .failure(error)
             }
-            guard !Task.isCancelled, token == self.listingToken, currentEpoch == self.epoch,
+            guard !Task.isCancelled, token == self.listingToken, currentEpoch == self.inspectionEpoch,
                   var latest = self.inspection, latest.workerID == workerID else { return }
             var listing = latest.listing
             listing.isLoadingMore = false
@@ -527,7 +544,7 @@ struct ProviderSessionIntents {
     var reattach: @MainActor (_ workerID: String, _ acknowledgeDeliveryUnknown: Bool) -> Void
 }
 
-extension CockpitModel {
+extension AgentsStore {
     var providerSessionIntents: ProviderSessionIntents {
         ProviderSessionIntents(
             inspect: { [self] workerID in providerSessions.inspect(workerID) },
@@ -1070,9 +1087,15 @@ extension ServiceClient {
 
     /// Reattaches the worker to its own bound provider session under `request.generation`. The
     /// same `operationID` is sent for a retry of the same request, so the service applies it once.
-    func reattachWorker(_ workerID: String, request body: ProviderReattachRequest, operationID: String) throws {
+    @MainActor func reattachWorker(_ workerID: String, request body: ProviderReattachRequest, operationID: String) async throws {
+        let expected = endpointSelection
+        try await sendReattach(workerID, request: body, operationID: operationID, expecting: expected)
+    }
+
+    private func sendReattach(_ workerID: String, request body: ProviderReattachRequest, operationID: String,
+                              expecting expected: ServiceEndpoint.Selection) throws {
         _ = try request("/v1/workers/\(Self.percentEncoded(workerID))/reattach", fields: body,
-                        operationID: operationID)
+                        operationID: operationID, expecting: expected)
     }
 
     nonisolated static func providerSessionPath(_ workerID: String) -> String {

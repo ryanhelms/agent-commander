@@ -320,8 +320,9 @@ extension ServiceClient {
     /// Interrupts the worker's current turn. With a `target`, the request names the observed turn
     /// and control generation, so a retry returns the same receipt and a stale one is rejected.
     /// Without one the body is the original empty object.
-    func interruptWorker(_ workerID: String, target: WorkerInterruptTarget? = nil) throws {
-        _ = try request("/v1/workers/\(workerID)/interrupt", fields: Self.interruptFields(target))
+    func interruptWorker(_ workerID: String, target: WorkerInterruptTarget?,
+                         expecting expected: ServiceEndpoint.Selection) throws {
+        _ = try request("/v1/workers/\(workerID)/interrupt", fields: Self.interruptFields(target), expecting: expected)
     }
 
     /// The interrupt request's JSON body.

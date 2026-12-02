@@ -451,7 +451,7 @@ extension PromptAttachmentModel {
     }
 }
 
-extension CockpitModel {
+extension AgentsStore {
     /// The attachment operations over the state the app holds and this model's one open read.
     var promptAttachmentIntents: PromptAttachmentIntents {
         PromptAttachmentIntents(

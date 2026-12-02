@@ -1,7 +1,7 @@
 import Foundation
 
 // VALUE. Who answers a worker's pending input: its questions and its portable ACP approval
-// choices. This is the one rule. `CockpitModel.pending`, `CockpitModel.reply`, the cockpit's
+// choices. This is the one rule. `NeedsYouStore.pending`, `NeedsYouStore.reply`, the cockpit's
 // projection (`RunContent`) and the input-request panel's scope all read it, so a request is
 // never counted, shown as actionable or sent on one surface and withheld on another.
 //

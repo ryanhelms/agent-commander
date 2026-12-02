@@ -26,7 +26,7 @@ import SwiftUI
 //                                  (WindowSurfaces.readouts, ShellWindowSurfaces.swift)
 //                      canvas      banners over the wall above, LiveNeedsYouPage, PreferencesPage
 //                                  or ShellPlaceholderPage, by the selected place
-//   CockpitView    the live page: binds CockpitModel to CockpitScreen and owns the subscription.
+//   CockpitView    the live page: binds the window services to CockpitScreen and owns the subscription.
 
 /// Presentation state keyed by stable IDs. It survives data refreshes and belongs to the feature
 /// layer, never to a component: zoom, collapsed groups, the split, and one draft per request.
@@ -301,7 +301,7 @@ final class CockpitPresentationState {
     }
 }
 
-extension CockpitContent {
+extension WorkspacePresentation {
     /// The request answered inline in the focused worker, if there is one: that worker's first
     /// pending request. Its other pending requests are answered from Attention.
     @MainActor func inlineRequestID(_ ui: CockpitPresentationState) -> String? {
@@ -447,7 +447,7 @@ struct FixtureNavigation {
 struct WorkspaceToolbar: ToolbarContent {
     @Binding var sidebarExpanded: Bool
     let crumbs: [String]
-    let connection: CockpitModel.Connection
+    let connection: ServiceConnection.State
     /// The headless host whose service is in use. Nil for this Mac's.
     var serviceHost: String? = nil
     /// Workspace search is offered only where a search action exists.
@@ -557,9 +557,9 @@ struct WorkspaceToolbar: ToolbarContent {
 }
 
 struct CockpitScreen: View {
-    let content: CockpitContent
+    let content: WorkspacePresentation
     @Bindable var ui: CockpitPresentationState
-    let actions: CockpitActions
+    let actions: WorkspaceIntents
     var fixtureNavigation: FixtureNavigation? = nil
     /// What the run setup form may offer. The live app uses the local default.
     var runSetup = RunSetupCapabilities()
@@ -2657,7 +2657,7 @@ struct WorkspaceScreenProbe: NSViewRepresentable {
 /// routes each intent back to the model by run or request ID.
 struct CockpitView: View {
     @Environment(ConsoleDisclosureStore.self) private var disclosures
-    let model: CockpitModel
+    let model: CommanderWindowServices
     /// The network tray's model. The main window reads it and calls its intents; it owns nothing
     /// of the network's.
     private let network = MultiplayerModel.shared
@@ -2703,7 +2703,7 @@ struct CockpitView: View {
     }
 
     var body: some View {
-        CockpitScreen(content: CockpitContent(model: model), ui: ui, actions: actions,
+        CockpitScreen(content: model.workspacePresentation, ui: ui, actions: actions,
                       shell: ShellContext(sessions: installedSessions(),
                                           registry: model.contributions.registry,
                                           pluginPages: PluginPagesContext(feeds: model.pluginPages,
@@ -2816,7 +2816,7 @@ struct CockpitView: View {
     /// one that never shows leaves the window where it is and says so. A newer link takes over.
     /// The lookup is the window's Agents session's one task, so it ends when the window leaves the
     /// router and never outlives the window.
-    @MainActor static func follow(_ link: CommanderLink, in ui: CockpitPresentationState, model: CockpitModel) {
+    @MainActor static func follow(_ link: CommanderLink, in ui: CockpitPresentationState, model: CommanderWindowServices) {
         model.agentsSession.follow(link) { [weak model] result in
             guard let model else { return }
             switch result {
@@ -2846,7 +2846,7 @@ struct CockpitView: View {
                                             openPanel: actions.openNetworkPanel))
                 },
                 // The wall's live work, read from the network model as values.
-                wall: { WallLiveWork(model: network, workers: CockpitContent(model: model).selected?.wall.workers.map(\.id) ?? []) },
+                wall: { WallLiveWork(model: network, workers: model.workspacePresentation.selected?.wall.workers.map(\.id) ?? []) },
                 wallActions: .live(network, pages: ui.networkPages)),
             teamsPage: { place, go in
                 AnyView(LiveTeamsPage(place: place, model: network, state: ui.teamsPages, go: go,
@@ -2917,71 +2917,7 @@ struct CockpitView: View {
                 }))
     }
 
-    private var actions: CockpitActions {
-        CockpitActions(
-            selectRun: { id in model.select(id) },
-            // By exact ID. The model checks who answers the request now, at the moment of sending.
-            reply: { requestID, answer in await model.reply(requestID: requestID, text: answer) },
-            stopRun: { runID in
-                guard let run = model.runs.first(where: { $0.id == runID }) else { return }
-                Task { await model.stop(run) }
-            },
-            reconnect: { Task { await model.refresh(allowStart: true) } },
-            dismissNotice: { model.notice = nil },
-            createRun: { path, task, title, key in
-                try await model.create(path: path, task: task, title: title, operationID: key)
-            },
-            // A run in a recorded project names the project. The service supplies its folder.
-            createRunInProject: { projectID, task, title, key in
-                try await model.create(projectID: projectID, task: task, title: title, operationID: key)
-            },
-            // A plugin's harness: the same two routes, with the harness ID as the client.
-            createRunWithHarness: { run in
-                if let projectID = run.projectID {
-                    try await model.create(projectID: projectID, task: run.task, title: run.title, client: run.harness, operationID: run.operationID)
-                } else {
-                    try await model.create(path: run.path, task: run.task, title: run.title, client: run.harness, operationID: run.operationID)
-                }
-            },
-            openProject: { path in
-                if let project = await model.openProject(path: path) { return .opened(project) }
-                return model.projectCatalog == .unsupported ? .noCatalog : .refused
-            },
-            // Per-worker control. Each call names its worker; the model decides, per worker, which
-            // of them apply (see the `can…` queries below).
-            handBack: { workerID in Task { await model.handBack(workerID) } },
-            sendFollowUp: { workerID, text in await model.sendFollowUp(to: workerID, text: text) },
-            sendFollowUpWithContext: { workerID, text, context in
-                await model.sendFollowUp(to: workerID, text: text, context: context)
-            },
-            // The chosen file is read on this Mac, for the named worker's scope only.
-            prepareFollowUpContext: { url, kind, scope in FollowUpContextReader.prepare(url, kind: kind, scope: scope) },
-            // Status, discovery and reattach name the worker only. The model owns every request.
-            providerSession: model.providerSessionIntents,
-            // Input requests name the worker; the model checks its bound session and owns replies.
-            elicitations: model.elicitationIntents,
-            takeControl: { workerID in Task { await model.takeControl(workerID) } },
-            interruptWorker: { workerID in Task { await model.interruptWorker(workerID) } },
-            stopWorker: { workerID in Task { await model.stopWorker(workerID) } },
-            cancelFollowUp: { workerID, messageID in Task { await model.cancelFollowUp(workerID, messageID: messageID) } },
-            canControlWorker: { workerID in model.canControlWorker(workerID) },
-            canInterruptWorker: { workerID in model.canInterruptWorker(workerID) },
-            canStopWorker: { workerID in model.canStopWorker(workerID) },
-            // The model's one gate for the owner's text to a recovered coordinator.
-            canSendCoordinatorFollowUp: { workerID in model.canSendCoordinatorFollowUp(workerID) },
-            workerIsBusy: { workerID in model.workerActions.contains(workerID) },
-            // Source reads name only the worker. The service resolves its bound session.
-            source: ConsoleSourceIntents(
-                inspect: { workerID in model.source.inspect(workerID) },
-                select: { source in model.source.select(source) },
-                loadMore: { model.source.loadMore() },
-                retry: { model.source.retry() },
-                follow: { model.source.follow() }),
-            // Entry fields come from the state the app already holds, for the named worker only.
-            recordDetail: { workerID, entryID in model.recordDetail(workerID: workerID, entryID: entryID) },
-            // A prompt's media is read by its own worker and turn. The model owns the read.
-            promptAttachments: model.promptAttachmentIntents,
-            // A reported file is opened for the named worker only, and only on this Mac.
-            toolLocation: model.toolLocationIntents)
+    private var actions: WorkspaceIntents {
+        model.workspaceIntents
     }
 }

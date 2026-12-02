@@ -6,7 +6,7 @@ import SwiftUI
 
 struct WorkspaceScreen<Canvas: View>: View {
     let crumbs: [String]
-    let connection: CockpitModel.Connection
+    let connection: ServiceConnection.State
     let navigation: FixtureNavigation
     @Binding var sidebarExpanded: Bool
     /// Workspace search is offered only where a search action exists.

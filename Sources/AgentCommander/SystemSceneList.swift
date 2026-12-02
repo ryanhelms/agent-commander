@@ -21,7 +21,7 @@ struct SystemSceneStores {
 
 /// The app's scenes, in the order the app declares them.
 struct SystemScenes: Scene {
-    let model: CockpitModel
+    let model: CommanderWindowServices
     let stores: SystemSceneStores
 
     var body: some Scene {
