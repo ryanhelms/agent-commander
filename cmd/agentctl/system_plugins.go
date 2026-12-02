@@ -29,6 +29,7 @@ func systemCommands() []command {
 		delegateCodingCommand,
 		integrateCommand,
 		resultCommand,
+		commitCommand,
 		askCommand,
 		replyCommand,
 		reconcileCommand,

@@ -7,6 +7,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 ### Added
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
+- Managed coding workers can commit selected paths with `agentctl commit`.
 
 - Managed workers can ask retry-safe questions with `agentctl ask`.
 - Managed workers can send retry-safe follow-ups with `agentctl send`.
