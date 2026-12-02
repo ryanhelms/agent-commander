@@ -103,7 +103,8 @@ import Testing
         // Hand-offs looks for a linked hand-off itself (NetworkHandoffLinkTests).
         #expect(CommanderOpenRequest.pageAwaits(.handoff(request: "rq-1")))
         #expect(CommanderOpenRequest.pageAwaits(.person(handle: "fixture-sam")))
-        for item: CommanderOpenRequest.Item in [.thread(request: "rq-1", title: ""), .audit(resource: "res-1"),
+        #expect(CommanderOpenRequest.pageAwaits(.thread(request: "rq-1", title: "")))
+        for item: CommanderOpenRequest.Item in [.audit(resource: "res-1"),
                                                 .fanout(request: "fo-1"), .group("g-1"), .workspace("ws-1"), .host(resource: "res-1"),
                                                 .reputation(resource: "res-1"), .server,
                                                 .remoteWorker(resource: "res-1"), .review(request: "rv-1")] {

@@ -62,6 +62,7 @@ extension NetworkPagesContent {
         route = state.route
         linkedApproval = state.linkedApproval
         linkedHandoff = state.linkedHandoff
+        linkedThread = state.linkedThread
         servers = model.servers.map { summary in
             var server = Server(summary: summary)
             let session = model.session(summary.id)
@@ -346,6 +347,22 @@ final class NetworkPagesLiveState {
         }
     }
 
+    var linkedThread: NetworkLinkedThread?
+    private var threadLinkOpen = 0
+
+    func open(linkedThread target: NetworkThreadTarget, viewer: NetworkThreadViewer?,
+              grace: Duration = CommanderOpenRequest.linkGrace) {
+        open(.home)
+        linkedThread = NetworkLinkedThread(target: target, viewer: viewer)
+        threadLinkOpen += 1
+        let opened = threadLinkOpen
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.threadLinkOpen == opened, self.linkedThread?.target == target else { return }
+            self.linkedThread?.isSettled = true
+        }
+    }
+
     private var friendLinkOpen = 0
 
     /// The People page resolves the friend against its own visible lists. Opening a link only
@@ -383,6 +400,7 @@ final class NetworkPagesLiveState {
         fanoutViewer = nextFanoutViewer
         linkedApproval = nil
         linkedHandoff = nil
+        linkedThread = nil
         confirmingTrust = nil
         confirmingPost = false
         selection.apply = nil
@@ -441,12 +459,18 @@ struct LiveNetworkPage: View {
             model.dismissFailure()
         }
         .onChange(of: place) { previous, _ in
-            if previous == NetworkPlace.threads { state.threadToOpen = nil }
+            if previous == NetworkPlace.threads {
+                state.threadToOpen = nil
+                state.linkedThread = nil
+            }
             model.dismissNotice()
             model.dismissFailure()
         }
         .onDisappear {
-            if place == NetworkPlace.threads { state.threadToOpen = nil }
+            if place == NetworkPlace.threads {
+                state.threadToOpen = nil
+                state.linkedThread = nil
+            }
             model.dismissNotice()
             model.dismissFailure()
         }
@@ -525,6 +549,17 @@ struct LiveNetworkIntents {
         }
     }
 
+    func openLinkedThread(_ request: String, on server: String) {
+        let target = NetworkThreadTarget(server: server, request: request)
+        let viewer = model.threadViewer(on: target.server)
+        if let viewer, NetworkPagesContent(model: model, state: state).listedThread(target) != nil {
+            openThread(NetworkThreadOpen(target: target, viewer: viewer))
+        } else {
+            state.open(linkedThread: target, viewer: viewer)
+            readThreads()
+        }
+    }
+
     func openThread(_ request: String, title _: String, on server: String) {
         guard let viewer = model.threadViewer(on: server) else { return }
         let opening = NetworkThreadOpen(target: NetworkThreadTarget(server: server, request: request), viewer: viewer)
@@ -589,6 +624,9 @@ struct LiveNetworkIntents {
     /// Keeps a previous list on retry only for the same viewer of that relay.
     func readThreads() {
         let viewers = model.threadViewers
+        if let linked = state.linkedThread, linked.viewer == nil {
+            state.linkedThread?.viewer = viewers[linked.target.server]
+        }
         state.threadListRead += 1
         let read = state.threadListRead
         Task {
@@ -610,6 +648,10 @@ struct LiveNetworkIntents {
             if let opening = state.threadToOpen {
                 state.threadToOpen = nil
                 openThread(opening)
+            }
+            if let linked = state.linkedThread, let viewer = linked.viewer,
+               updates[linked.target.server]?.viewer == viewer {
+                openThread(NetworkThreadOpen(target: linked.target, viewer: viewer))
             }
         }
     }

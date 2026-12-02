@@ -159,6 +159,10 @@ extension NetworkSystemPlugin {
     /// The request of the last Network link in the list. Launch Services may deliver several
     /// addresses at once; opening a page twice shows the second.
     static func request(in urls: [URL]) -> CommanderOpenRequest? {
-        urls.compactMap { NetworkApprovalLink(url: $0)?.request ?? NetworkHandoffLink(url: $0)?.request }.last
+        urls.compactMap { url in
+            NetworkApprovalLink(url: url)?.request
+                ?? NetworkHandoffLink(url: url)?.request
+                ?? NetworkThreadLink(address: url.absoluteString)?.request
+        }.last
     }
 }

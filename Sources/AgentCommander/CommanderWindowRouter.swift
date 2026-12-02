@@ -52,6 +52,7 @@ enum CommanderLinkQuery {
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
 struct CommanderOpenRequest: Equatable, Sendable {
+    static let linkGrace: Duration = .seconds(8)
     /// What to open on the place. Each names its target by the network's own ID.
     enum Item: Equatable, Sendable {
         case approval(String)
@@ -128,7 +129,7 @@ extension CommanderOpenRequest {
         // Approvals says "Looking", then "Not found", for an approval no list holds.
         // Knowledge does the same for an item, and its version, that no library lists yet.
         // Hand-offs does the same for a hand-off the person's own sent list does not hold.
-        case .approval, .knowledge, .handoff, .person: return true
+        case .approval, .knowledge, .handoff, .person, .thread: return true
         default: return false
         }
     }
@@ -419,7 +420,12 @@ extension CommanderOpenDestination {
             } else {
                 network.openWork(.handoff, request: request, on: server)
             }
-        case .thread(let request, let title): network.openThread(request, title: title, on: server)
+        case .thread(let request, let title):
+            if isAwaited {
+                network.openLinkedThread(request, on: server)
+            } else {
+                network.openThread(request, title: title, on: server)
+            }
         case .audit(let resource): network.openAudit(resource, on: server)
         case .fanout(let request): network.openWork(.fanout, request: request, on: server)
         case .group(let id): teams.selection.group = TeamsKey.make(id, on: server)

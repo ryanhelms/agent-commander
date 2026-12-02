@@ -118,6 +118,7 @@ struct NetworkPagesContent {
     var linkedApproval: NetworkLinkedApproval? = nil
     /// The hand-off a link named, while the route still names it (NetworkHandoffLink.swift).
     var linkedHandoff: NetworkLinkedHandoff? = nil
+    var linkedThread: NetworkLinkedThread? = nil
     var servers: [Server] = []
     /// The latest status or result of a hand-off, by request.
     var reports: [String: MultiplayerHandoffReport] = [:]

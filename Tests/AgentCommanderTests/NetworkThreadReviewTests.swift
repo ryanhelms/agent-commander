@@ -108,6 +108,55 @@ private let threadRenderDirectory = ProcessInfo.processInfo.environment["NETWORK
         #expect(afterSwitch.value?.comments.count == before + 1)
     }
 
+    @Test func aLinkedThreadWaitsForItsOwnRelayListAndOffersNoReplyWhenAbsent() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("network-thread-link-review")
+        defer { model.close() }
+        let state = NetworkPagesLiveState()
+        let (intents, actions) = NetworkPagesLiveTests.pages(model, state)
+        let handoff = try #require(model.share.allHandoffs.first)
+        let target = NetworkThreadTarget(server: handoff.server, request: handoff.item.request)
+        let wrongRelay = NetworkThreadTarget(server: "unknown-relay", request: target.request)
+
+        state.open(linkedThread: wrongRelay, viewer: nil, grace: .zero)
+        intents.readThreads()
+        await NetworkPagesLiveTests.settle(model) { state.linkedThread?.isSettled == true }
+        let missing = NetworkPagesContent(model: model, state: state)
+        #expect(missing.linkedThread?.target == wrongRelay)
+        #expect(missing.route == .home)
+        #expect(missing.thread == .loading)
+        #expect(!missing.canComment)
+        state.comment = "Unavailable link cannot send"
+        actions.postThreadComment(wrongRelay)
+        #expect(!model.isBusy)
+
+        let viewer = try #require(model.threadViewer(on: target.server))
+        let previousViewer = NetworkThreadViewer(session: viewer.session, handle: "previous account")
+        state.threadLists = [:]
+        state.open(linkedThread: target, viewer: previousViewer, grace: .zero)
+        intents.readThreads()
+        await NetworkPagesLiveTests.settle(model) { state.threadLists[target.server]?.viewer == viewer }
+        #expect(state.linkedThread?.viewer == previousViewer)
+        #expect(state.route == .home)
+        #expect(!NetworkPagesContent(model: model, state: state).canComment)
+
+        // A cold launch has not populated this window's thread list yet.
+        state.threadLists = [:]
+        intents.openLinkedThread(target.request, on: target.server)
+        #expect(state.linkedThread?.target == target)
+        #expect(state.thread == .loading)
+        await NetworkPagesLiveTests.settle(model) { state.linkedThread == nil && state.thread.value != nil }
+        #expect(NetworkThreadTarget(route: state.route) == target)
+        #expect(state.thread.value != nil)
+        #expect(state.comment.isEmpty)
+
+        // The warm open keeps the draft when it resolves to the same row and viewer.
+        state.comment = "Old draft"
+        intents.openLinkedThread(target.request, on: target.server)
+        await NetworkPagesLiveTests.settle(model) { state.linkedThread == nil && state.thread.value != nil }
+        #expect(NetworkThreadTarget(route: state.route) == target)
+        #expect(state.comment == "Old draft")
+    }
+
     @Test func aConsultReceiptOpensOnlyAfterItsRowIsListed() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("network-thread-consult-receipt")
         defer { model.close() }

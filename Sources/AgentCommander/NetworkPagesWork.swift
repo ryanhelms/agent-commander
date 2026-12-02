@@ -25,8 +25,9 @@ struct NetworkWorkTable: View {
     /// The rows' leaves in the window's keyboard focus, and where VoiceOver's focus on a row is
     /// kept, so a closed review can hand both back to its row. Nil draws rows that take neither.
     var focus: (rows: WindowFocusScope, voiceOver: AccessibilityFocusState<String?>.Binding)? = nil
-    /// Copies a hand-off row's link, from its context menu. Nil offers no menu.
+    /// Copies a supported row's link from its context menu. Nil offers no menu.
     var copyLink: ((NetworkWorkRow) -> Void)? = nil
+    var linkSubject: String? = nil
     let open: (NetworkWorkRow) -> Void
 
     private static let title = ShellColumn(title: "request")
@@ -57,10 +58,9 @@ struct NetworkWorkTable: View {
             }
             .padding(.vertical, compact ? Space.xs : 0)
             .accessibilityIdentifier("network-work-\(row.id)")
-            // The link opens this hand-off on its page and nothing more: no action travels with it.
             .contextMenu {
-                if let copyLink, row.kind == .handoff {
-                    Button("Copy Link to Hand-off") { copyLink(row) }
+                if let copyLink, let subject = linkSubject ?? (row.kind == .handoff ? "Hand-off" : nil) {
+                    Button("Copy Link to \(subject)") { copyLink(row) }
                 }
             }
         }
@@ -475,8 +475,9 @@ struct NetworkThreadsPage: View {
     private func reviewed(width: CGFloat, focus: WindowFocusScope) -> some View {
         let state = pages.content, actions = pages.actions
         let rows = state.threadRows
-        let target = NetworkThreadTarget(route: state.route)
-        let selected = target.flatMap(state.listedThread)
+        let open = NetworkThreadTarget(route: state.route)
+        let target = open ?? state.linkedThread?.target
+        let selected = open.flatMap(state.listedThread)
         let review = pages.selection.threadReview
         let shown = target.map { NeedsYouReviewLayout.shown(review.mode(for: $0.rowID), width: width) }
         return NetworkPageScaffold(place: NetworkPlace.threads, pages: pages) {
@@ -485,7 +486,10 @@ struct NetworkThreadsPage: View {
                     ShellBandHeading(title: "Requests", count: "\(rows.count)")
                     NetworkWorkTable(rows: rows, selected: selected?.id, now: state.now, compact: true,
                                      empty: "Nothing you sent has a thread yet.",
-                                     focus: (rows: focus, voiceOver: $spokenRow)) { row in
+                                     focus: (rows: focus, voiceOver: $spokenRow),
+                                     copyLink: { row in
+                                         NetworkThreadLink(target: NetworkThreadTarget(server: row.server, request: row.request))?.copy()
+                                     }, linkSubject: "Thread") { row in
                         actions.openThread(row.request, row.title, row.server)
                     }
                     .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.id),
@@ -517,8 +521,10 @@ struct NetworkThreadsPage: View {
     }
 
     private func bar(_ target: NetworkThreadTarget, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
-        NeedsYouReviewBar(shown: shown, mode: pages.selection.threadReview.mode(for: target.rowID),
-                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+        let link = pages.content.linkedThread == nil && pages.content.listedThread(target) != nil
+            ? NetworkThreadLink(target: target) : nil
+        return NeedsYouReviewBar(shown: shown, mode: pages.selection.threadReview.mode(for: target.rowID),
+                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link?.url?.absoluteString,
                           origin: NetworkPlace.title(NetworkPlace.threads), identifier: "network-thread-review",
                           subject: "thread") { action in
             var selection = pages.selection
@@ -530,7 +536,9 @@ struct NetworkThreadsPage: View {
             case .setMode(let mode):
                 selection.threadReview.setMode(mode, for: target.rowID)
                 pages.actions.select(selection)
-            case .copy, .answer, .choose, .openSource:
+            case .copy:
+                link?.copy()
+            case .answer, .choose, .openSource:
                 break
             }
         }
@@ -571,6 +579,16 @@ struct NetworkThreadsPage: View {
                     .disabled(!state.canComment)
             }
             .frame(maxWidth: Self.measure, alignment: .leading)
+        } else if let linked = pages.content.linkedThread {
+            VStack(alignment: .leading, spacing: Space.s) {
+                NetworkInspectorNote(text: linked.isSettled
+                    ? "No thread with this ID is listed for you on the server this link names."
+                    : "Looking for this thread…")
+                NeedsYouFactList(facts: [
+                    NeedsYouFact(label: "Thread", value: linked.target.request, isData: true),
+                    NeedsYouFact(label: "Server", value: linked.target.server, isData: true)
+                ])
+            }
         } else {
             NetworkInspectorNote(text: "This thread is no longer listed.")
         }
