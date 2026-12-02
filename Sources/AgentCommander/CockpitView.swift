@@ -2837,19 +2837,15 @@ struct CockpitView: View {
     private func installedSessions() -> WindowSessions {
         let sessions = sessions
         guard !sessions.holdsLiveSessions else { return sessions }
-        let ui = ui, model = model, network = network, actions = networkActions
+        let ui = ui, model = model, network = network
+        let networkSession = SystemPlugins.makeNetworkWindowSession(model: network, in: ui, sessions: sessions) {
+            model.workspacePresentation.selected?.wall.workers.map(\.id) ?? []
+        }
+        let actions = networkSession.actions
         // Each is filed under its plugin's ID (SystemPluginList.swift).
         sessions.installLive(
             agents: model.agentsSession,
-            network: NetworkWindowSession(
-                network: { ShellNetwork(model: network) }, actions: actions,
-                page: { place, go in
-                    AnyView(LiveNetworkPage(place: place, model: network, state: ui.networkPages, go: go,
-                                            openPanel: actions.openNetworkPanel))
-                },
-                // The wall's live work, read from the network model as values.
-                wall: { WallLiveWork(model: network, workers: model.workspacePresentation.selected?.wall.workers.map(\.id) ?? []) },
-                wallActions: .live(network, pages: ui.networkPages)),
+            network: networkSession,
             teamsPage: { place, go in
                 AnyView(LiveTeamsPage(place: place, model: network, state: ui.teamsPages, go: go,
                                       share: { resource, server in
@@ -2872,48 +2868,6 @@ struct CockpitView: View {
                 })
             })
         return sessions
-    }
-
-    /// The network intents the shell may ask for: the same model methods the tray calls.
-    private var networkActions: ShellNetworkActions {
-        // Both are references, so the actions outlive this value of the view in the window's session.
-        let network = network, ui = ui, sessions = sessions
-        // The network panel's window belongs to the session that owns it, asked for when it is used.
-        // The sessions keep these actions, so the opener holds them weakly: the window owns them.
-        let showPanel: @MainActor () -> Void = { [weak sessions] in sessions?.showNetworkPanel() }
-        var panel: (@MainActor () -> Void)?
-        if network.client != nil { panel = showPanel }
-        return ShellNetworkActions(
-            answers: .live(network),
-            openNetworkPanel: panel,
-            // The window opens the approval on its own page. The tray stays where it is.
-            openLink: { link in
-                if case .approval(let id, let server) = link { ui.networkPages.open(.share(server, .approval(id))) }
-            },
-            reviewAccess: { pending in
-                // Fills the grant sheet from the request; Approvals then hosts it beside the request.
-                guard network.share.prepareGrant(on: pending.server, handle: pending.item.requester,
-                                                 resourceID: pending.item.resource, actions: Set(pending.item.actions)) else { return false }
-                ui.networkPages.selection.grant = pending.server
-                return true
-            },
-            // The host menu acts on the shared model, and opens the network panel's own pages in
-            // its window, so the window and the tray show one hosting state.
-            hosting: ShellHostingActions(
-                start: { network.host.start() },
-                stop: { network.host.stop() },
-                addHosted: {
-                    network.addHostedServer()
-                    showPanel()
-                },
-                addServer: {
-                    network.startAddServer()
-                    showPanel()
-                },
-                openHosting: {
-                    network.go(.hosting)
-                    showPanel()
-                }))
     }
 
     private var actions: WorkspaceIntents {

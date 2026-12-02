@@ -26,6 +26,14 @@ extension ShellNetwork {
 }
 
 extension SystemPlugins {
+    @MainActor static func makeNetworkWindowSession(model: MultiplayerModel, in ui: CockpitPresentationState,
+                                                    sessions: WindowSessions,
+                                                    workerIDs: @escaping @MainActor () -> [String]) -> NetworkWindowSession {
+        .live(model: model, pages: ui.networkPages, workerIDs: workerIDs,
+              // The window owns the sessions, and the Network actions can outlive this call.
+              showPanel: { [weak sessions] in sessions?.showNetworkPanel() })
+    }
+
     @MainActor static func hasRemoteWindowWorker(_ resource: String, on server: String,
                                                  model: MultiplayerModel) -> Bool {
         NetworkWindowRoutes.remoteWorker(resource, on: server, among: model.share.remoteWorkers) != nil
