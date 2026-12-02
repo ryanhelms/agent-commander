@@ -207,6 +207,50 @@ extension CockpitPages {
     }
 }
 
+extension SystemPlugins {
+    /// The window owns this state before it installs page builders or follows its first route.
+    @MainActor static func makeTeamsWindowState() -> any WindowSession { TeamsPagesLiveState() }
+
+    @MainActor private static func teamsWindowState(in ui: CockpitPresentationState) -> TeamsPagesLiveState {
+        // The presentation slot is immutable and only makeTeamsWindowState supplies it.
+        ui.teamsPages as! TeamsPagesLiveState
+    }
+
+    @MainActor static func teamsPage(in ui: CockpitPresentationState, model: CommanderWindowServices,
+                                     network: MultiplayerModel, actions: ShellNetworkActions) -> NetworkWindowSession.Page {
+        let state = teamsWindowState(in: ui)
+        return { place, go in
+            AnyView(LiveTeamsPage(place: place, model: network, state: state, go: go,
+                                  share: { resource, server in
+                                      // The grant sheet is the network pages' own, on Shared.
+                                      guard actions.answers.prepareGrant(server, nil, resource, []) else { return }
+                                      ui.networkPages.selection.grant = server
+                                      go(NetworkPlace.shared)
+                                  },
+                                  recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
+        }
+    }
+
+    @MainActor static func workspaceNavigation(for model: MultiplayerModel) -> [ShellNetwork.Workspace] {
+        TeamsSystemPlugin.workspaceNavigation(model.share.teams.allWorkspaces)
+    }
+
+    /// Connects the tray pages owned by Teams to their window routes.
+    static func trayWindowRequest(for page: MultiplayerSharePage, on server: String?) -> CommanderOpenRequest? {
+        CommanderOpenRequest.teamsTrayRequest(for: page, on: server)
+    }
+
+    /// The window router keeps the catalog checks. Teams owns the place and selection identities.
+    static func workspacePlace(for item: CommanderOpenRequest.Item, on server: String) -> String? {
+        item.workspaceLandingPlace(on: server)
+    }
+
+    @MainActor static func selectWindowRoute(_ item: CommanderOpenRequest.Item, in ui: CockpitPresentationState,
+                                            on server: String) {
+        teamsWindowState(in: ui).pages.selectRouteItem(item, on: server)
+    }
+}
+
 @MainActor
 extension SystemPlugins {
     /// The inbox figures the window places in navigation.
