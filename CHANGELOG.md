@@ -20,6 +20,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Fixed
 
+- The worker question-read endpoint now requires the requesting worker's credential or the local owner.
 - The Needs Attention picture-in-picture sits over the cockpit's workspace, also in a smaller window, and no longer pushes worker tiles aside when it opens or closes.
 - Commander starts when a project grants a tool that this build no longer supplies. The grant takes effect again when its tool version returns. If the service still exits during startup, `agentctl start` reports the failure.
 - The Pretty transcript keeps the lines an agent wrote. A reply printed as separate lines is no longer run together into one paragraph, and a paragraph's indented lines keep their indentation. Headings, lists, tables, links and code blocks read as before.
