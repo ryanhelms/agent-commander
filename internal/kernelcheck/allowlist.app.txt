@@ -16,102 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 88 entries in 7 files
-Sources/AgentCommander/CockpitView.swift
-    BackgroundWorkAccess
-    CommanderLink
-    ConsoleDisclosureStore
-    ConsoleSourceAccess
-    ConsoleSourceIntents
-    FollowUpContextAccess
-    GroupBranchStatus
-    GroupInside
-    GroupZoomFrame
-    GroupZoomLevel
-    GroupZoomPlan
-    NewRunDraft
-    NewRunProject
-    NewRunView
-    ProjectEntry
-    ProjectFolderPicker
-    ProjectPage
-    ProviderSessionAccess
-    RunSetupCapabilities
-    View.consoleRecordAccess
-    WallBranchDock
-    WallCount
-    WallCrumb
-    WallFocus
-    WallHeading
-    WallLayout.inside
-    WallReveal
-    WallRoute
-    WorkspaceSplitGeometry
-Sources/AgentCommander/CommanderWindowRouter.swift
-    CommanderLink
-    WallLiveWork
-Sources/AgentCommander/Components.swift
-    AGUIMessage
-    BackgroundJob
-    ClaudeProgressTrack
-    CommanderCallFacts
-    CommanderWorkflow
-    ConsoleRecordDetail
-    ConsoleSourceIntents
-    ConversationChunks
-    FollowUpContextError
-    FollowUpContextItem
-    FollowUpContextKind
-    FollowUpContextScope
-    FollowUpReceipts
-    InterruptReceiptStatement
-    ProjectCatalogState
-    ProjectEntry
-    ProjectOpenOutcome
-    PromptAttachmentIntents
-    ProviderSessionIntents
-    ProviderTelemetry
-    QueuedFollowUp
-    SourceInspection
-    ToolLocationIntents
-    TranscriptOrigin
-    WorkerInputOwner
-    WorkerPromptCapabilities
-Sources/AgentCommander/Molecules.swift
-    FollowUpContextAccess
-    FollowUpContextChip
-    FollowUpContextItem
-    FollowUpContextKind
-    FollowUpContextMenu
-Sources/AgentCommander/Organisms.swift
-    ActivityStoryContext
-    ClaudeProgressDisplay
-    ClaudeProgressStatus
-    ConsoleAssignment
-    ConsoleHost
-    ConsoleSourceAccess
-    ConsoleTitlebarMenu
-    CoordinatorAssignmentButton
-    FollowUpContextAccess
-    FollowUpReceiptStatus
-    InterruptReceiptStatement
-    InterruptReceiptStatus
-    PrettyACPConsole
-    PrettyACPScope
-    PrettyComposer
-    PrettyLive
-    ProviderSessionAccess
-    ProviderSessionPresentation
-    ProviderUsageStatus
-    View.wallGroupFrame
-    WallFrameLayout
-    WallFrames
-    WallPlan
-    WallReveal
-Sources/AgentCommander/ShellLive.swift
-    ProjectEntry
-Sources/AgentCommander/Templates.swift
-    WorkspaceSplitGeometry
+[5.2] Agents and Projects, app half: 0 entries in 0 files
 
 [5.4] Needs you, app half: 0 entries in 0 files
 
@@ -127,33 +32,7 @@ Sources/AgentCommander/Templates.swift
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 20 entries in 6 files
-Sources/AgentCommander/Atoms.swift
-    HarnessAccentStore
-    HarnessName
-    View.registersHarness
-Sources/AgentCommander/CockpitView.swift
-    HarnessAlert
-    HarnessPlace
-    HarnessTally
-    HarnessesContext
-    ProviderAvailability
-Sources/AgentCommander/Components.swift
-    ContributedHarnessNames
-    ProviderAvailability
-    ProviderAvailabilityStatement
-Sources/AgentCommander/Molecules.swift
-    HarnessAccent.headerRule
-    HarnessAccentStore
-    View.harnessHeaderFill
-Sources/AgentCommander/Organisms.swift
-    ProviderAvailability
-    ProviderAvailabilityNotice
-    ReservedInputCue
-    ShapeStyle.consoleHeaderControlInk
-    View.harnessConsoleSurface
-Sources/AgentCommander/ShellLive.swift
-    HarnessTally
+[harnesses] Harnesses: no phase 5 item owns these yet: 0 entries in 0 files
 
 [3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 3 entries in 1 files
 Sources/AgentCommander/CockpitView.swift

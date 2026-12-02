@@ -45,6 +45,105 @@ struct NewRunDraft: Equatable {
     var operationID: String? = nil
 }
 
+/// The form's initial draft and capability overrides for one window. The mounted form
+/// keeps its edits and in-flight launch state in SwiftUI.
+@Observable @MainActor
+final class AgentsNewRunSession: WindowSession {
+    var draft = NewRunDraft()
+    var capabilities = RunSetupCapabilities()
+    var newRunDraftEndpoint: String?
+    var newRunDraftIsWritten = false
+    var newRunFormID = 0
+    var newRunDraftRevision = 0
+}
+
+/// Assembles the form from the window's current service, actions, and navigation state.
+@MainActor
+struct AgentsNewRun {
+    let state: AgentsNewRunSession
+    let ui: CockpitPresentationState
+    let content: WorkspacePresentation
+    let actions: WorkspaceIntents
+    let sessions: WindowSessions?
+
+    var crumbs: [String] {
+        let project = state.draft.project?.name ?? content.selected?.project
+        return (project.map { [$0] } ?? []) + ["New run"]
+    }
+
+    /// The navigation row and shortcut share the online gate and the project's return place.
+    func open(in project: ProjectEntry?) {
+        guard content.connection == .online else { return }
+        if project == nil { ui.shellPlace = LiveShell.wall }
+        compose(in: project)
+    }
+
+    func compose(in project: ProjectEntry? = nil) {
+        guard !ui.composingRun else { return }
+        if let project {
+            ui.composeRun(NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path)), endpoint: endpoint)
+        } else {
+            let recent = endpoint == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
+            ui.composeRun(NewRunDraft(path: content.selected?.path ?? recent ?? ""), endpoint: endpoint)
+        }
+    }
+
+    func openLegacyFolder(_ path: String) {
+        ui.shellPlace = LiveShell.wall
+        ui.composeRun(NewRunDraft(path: path), endpoint: endpoint, directory: true)
+    }
+
+    private var endpoint: String? { sessions?.hosts?.entries.first(where: \.isInUse)?.destination }
+
+    private func requireCurrentForm(_ form: Int) throws {
+        guard ui.showsNewRunForm(form, on: endpoint) else { throw CancellationError() }
+    }
+
+    var view: NewRunView {
+        let harnesses = sessions?.harnesses
+        let form = ui.newRunFormID
+        var setup = state.capabilities
+        if setup.harnesses == nil { setup.harnesses = harnesses?.runHarnesses }
+        if let host = sessions?.hosts?.serviceName {
+            setup.typedDirectoryHost = host
+            setup.localHostName = host
+        }
+        return NewRunView(connection: content.connection, draft: state.draft, projectName: content.selected?.project,
+                          capabilities: setup,
+                          create: { path, task, title, key in
+                              try requireCurrentForm(form)
+                              try await actions.createRun(path, task, title, key)
+                              showStartedRun(form)
+                          },
+                          cancel: { ui.finishNewRun(form: form) },
+                          signIn: harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
+                          createInProject: createInProject(form),
+                          createWithHarness: actions.createRunWithHarness.map { create in
+                              { run in
+                                  try requireCurrentForm(form)
+                                  try await create(run)
+                                  showStartedRun(form)
+                              }
+                          }, keep: { ui.keepNewRunDraft($0, form: form) })
+    }
+
+    private func createInProject(_ form: Int) -> (@MainActor (String, String, String?, String) async throws -> Void)? {
+        guard let create = actions.createRunInProject else { return nil }
+        return { projectID, task, title, key in
+            try requireCurrentForm(form)
+            try await create(projectID, task, title, key)
+            showStartedRun(form)
+        }
+    }
+
+    private func showStartedRun(_ form: Int) {
+        guard ui.finishNewRun(form: form) else { return }
+        ui.shellPlace = LiveShell.wall
+        ui.zoomedRemoteWorkerID = nil
+        ui.zoomAfterSelection = nil
+    }
+}
+
 struct RunSetupCapabilities {
     struct Host: Identifiable {
         let id: String
@@ -121,21 +220,32 @@ struct RunSetupCapabilities {
         return coordinator.reason ?? "\(coordinator.name) is \(coordinator.state.lowercased()). Sign in to start a run."
     }
 
-    /// The harnesses the person can start the run with: Claude Code, and each plugin's harness
-    /// that is ready. A plugin's harness starts only from this form, never from a coordinator.
+    /// The harnesses the person can start the run with: Claude Code, and each other harness that
+    /// is ready. Every listed harness is managed, so it can coordinate a run: Codex, and a
+    /// plugin's harness (which starts only from this form, never from a coordinator).
     var startChoices: [RunHarness] {
-        (harnesses ?? []).filter { $0.id == Self.coordinatorHarness || ($0.plugin != nil && $0.isReady) }
+        (harnesses ?? []).filter { $0.id == Self.coordinatorHarness || $0.isReady }
     }
 
     /// Why a run can't start with the chosen harness now. Claude Code keeps `coordinatorBlock`.
-    /// A plugin's harness that is gone or no longer ready says so, and names its plugin.
+    /// A harness that is gone or no longer ready says so. A plugin's harness names its plugin.
     func startBlock(harness id: String) -> String? {
         guard id != Self.coordinatorHarness else { return coordinatorBlock }
         guard let harness = harnesses?.first(where: { $0.id == id }) else {
-            return "That plugin’s harness is no longer available. Choose another harness."
+            return "That harness is no longer available. Choose another harness."
         }
+        return Self.unavailableReason(harness)
+    }
+
+    /// Why a harness can't coordinate a run now, in one sentence. Nil while it is ready. The
+    /// service's own reason comes first; otherwise the state says where to fix it.
+    static func unavailableReason(_ harness: RunHarness) -> String? {
         if harness.isReady { return nil }
-        return harness.reason ?? "\(harness.name) can’t start a run: \(harness.state.lowercased()). Check its plugin in Plugins."
+        if let reason = harness.reason { return reason }
+        let state = harness.state.lowercased()
+        if harness.plugin != nil { return "\(harness.name) can’t start a run: \(state). Check its plugin in Plugins." }
+        if harness.canSignIn { return "\(harness.name) can’t start a run: \(state). Sign in to use it." }
+        return "\(harness.name) can’t start a run: \(state). Check it in Harnesses."
     }
 
     /// True when several coordinators, models or hosts can be chosen, so values show a chevron.
@@ -159,8 +269,8 @@ struct NewRunView: View {
     var keep: ((NewRunDraft) -> Void)? = nil
     /// Opens a harness's own sign-in. Nil leaves the gate without a button.
     var signIn: ((String) -> Void)? = nil
-    /// Starts the run with a plugin's harness. Nil offers Claude Code alone: a plugin's harness is
-    /// then listed with its state and can't be chosen.
+    /// Starts the run with a harness other than Claude Code: Codex or a plugin's. Nil offers Claude
+    /// Code alone: the others are then listed with their state and can't be chosen.
     var createWithHarness: (@MainActor (RunHarnessStart) async throws -> Void)? = nil
     /// The project the form was opened from. Its folder is fixed.
     private let project: NewRunProject?
@@ -214,15 +324,18 @@ struct NewRunView: View {
         runPath != nil && !trimmedTask.isEmpty && isOnline && !busy && startBlock == nil
     }
 
-    /// The harnesses the person can choose between. Empty unless a plugin's harness is ready and
-    /// the form can start one, so the form without plugins is the one it always was.
+    /// The harnesses the person can choose between. Empty unless a harness other than Claude Code
+    /// is ready (Codex or a plugin's) and the form can start one, so with Claude Code alone the
+    /// form is the one it always was. With Claude Code turned off, a sole ready harness is still
+    /// offered, so the person can leave the unavailable default.
     private var startChoices: [RunSetupCapabilities.RunHarness] {
         guard createWithHarness != nil else { return [] }
         let choices = capabilities.startChoices
-        // A chosen plugin's harness that stopped being ready leaves Claude Code to go back to.
-        return choices.contains { $0.plugin != nil } || harnessID != RunSetupCapabilities.coordinatorHarness ? choices : []
+        let offersOther = choices.contains { $0.id != RunSetupCapabilities.coordinatorHarness }
+        // A chosen harness that stopped being ready leaves Claude Code to go back to.
+        return offersOther || harnessID != RunSetupCapabilities.coordinatorHarness ? choices : []
     }
-    /// The chosen harness, while it can still be chosen. A plugin's harness that left the list or
+    /// The chosen harness, while it can still be chosen. A harness that left the list or
     /// stopped being ready stays chosen and holds the run back with its reason.
     private var chosenHarness: RunSetupCapabilities.RunHarness? {
         capabilities.harnesses?.first { $0.id == harnessID }
@@ -237,9 +350,13 @@ struct NewRunView: View {
         if let plugin = harness.plugin {
             return harness.id == harnessID ? "Coordinator · from the plugin \(plugin)" : "From the plugin \(plugin)"
         }
-        if harness.id == RunSetupCapabilities.coordinatorHarness {
+        if harness.id == RunSetupCapabilities.coordinatorHarness || harness.id == harnessID {
             return harnessID == harness.id ? "Coordinator" : "Not chosen"
         }
+        // Codex coordinates the run when it is ready and the form can start it.
+        if startChoices.contains(where: { $0.id == harness.id }) { return "Not chosen" }
+        if !harness.isReady, createWithHarness != nil { return "Can’t coordinate now" }
+        // A service that starts Claude Code runs alone: the harness works only as a worker.
         return "Workers"
     }
 
@@ -609,8 +726,8 @@ struct NewRunView: View {
         Task {
             do {
                 if harness != RunSetupCapabilities.coordinatorHarness {
-                    // A plugin's harness. `canStart` holds the run back when the form can't start one.
-                    guard let createWithHarness else { throw ServiceError.rejected("This service can’t start a run with a plugin’s harness.") }
+                    // Codex or a plugin's harness. `canStart` holds the run back while it isn't ready.
+                    guard let createWithHarness else { throw ServiceError.rejected("This service can’t start a run with that harness.") }
                     try await createWithHarness(RunHarnessStart(harness: harness, path: runPath, projectID: projectID, task: runTask,
                                                                 title: runTitle, operationID: runKey))
                 } else if let projectID, let createInProject {
@@ -646,6 +763,7 @@ struct NewRunView: View {
 /// sign-in. It follows the live harness list, so it turns back on as soon as the sign-in lands.
 /// Where the run can start with more than one harness, the row is one choice of them: a radio
 /// mark leads it, and pressing the row chooses it. A plugin's harness says which plugin it is from.
+/// Codex that isn't ready reads "Can’t coordinate now" with its reason, and is no choice until ready.
 struct RunHarnessGateRow: View {
     let harness: RunSetupCapabilities.RunHarness
     let role: String
@@ -701,6 +819,102 @@ struct RunHarnessGateRow: View {
         }
         .fieldBox(focused: isChosen == true)
         .contentShape(Rectangle())
-        .help(harness.reason ?? (harness.plugin.map { "\(harness.name) is contributed by the plugin \($0)." } ?? ""))
+        .help(RunSetupCapabilities.unavailableReason(harness)
+              ?? (harness.plugin.map { "\(harness.name) is contributed by the plugin \($0)." } ?? ""))
+    }
+}
+
+@MainActor extension CockpitPresentationState {
+    private var runDraftState: AgentsNewRunSession { SystemPlugins.newRunSession(for: self) }
+    var newRunDraft: NewRunDraft {
+        get { runDraftState.draft }
+        set { runDraftState.draft = newValue }
+    }
+    var newRunDraftEndpoint: String? {
+        get { runDraftState.newRunDraftEndpoint }
+        set { runDraftState.newRunDraftEndpoint = newValue }
+    }
+    var newRunDraftIsWritten: Bool {
+        get { runDraftState.newRunDraftIsWritten }
+        set { runDraftState.newRunDraftIsWritten = newValue }
+    }
+    var newRunFormID: Int {
+        get { runDraftState.newRunFormID }
+        set { runDraftState.newRunFormID = newValue }
+    }
+    var newRunDraftRevision: Int {
+        get { runDraftState.newRunDraftRevision }
+        set { runDraftState.newRunDraftRevision = newValue }
+    }
+
+    /// Opens the run form. Fields the person wrote earlier come back when the form opens for the
+    /// same service and the same project (or, both times, for no project). Any other service or
+    /// project gets `fresh`, and the earlier fields are dropped: they are never shown or sent there.
+    /// `endpoint` is the destination of the host in use, nil for this Mac.
+    /// `directory` is true when the person has just named `fresh`'s directory (Open folder on a
+    /// service with no catalog). That directory is then the project: the kept fields come back
+    /// only when they are for the same directory. Without it, a form with no project keeps its
+    /// fields whatever directory `fresh` suggests.
+    func composeRun(_ fresh: NewRunDraft, endpoint: String?, directory: Bool = false) {
+        defer { composingRun = true }
+        let kept = newRunDraft
+        let sameProject: Bool
+        switch (kept.project, fresh.project) {
+        case (nil, nil): sameProject = !directory || kept.path == fresh.path
+        case (let old?, let new?): sameProject = old.isSame(as: new)
+        default: sameProject = false
+        }
+        guard newRunDraftIsWritten, newRunDraftEndpoint == endpoint, sameProject else {
+            // A new form number: a start still in flight for the earlier fields cannot write to,
+            // close or clear these.
+            newRunDraft = fresh
+            newRunDraftEndpoint = endpoint
+            newRunDraftIsWritten = false
+            newRunFormID += 1
+            newRunDraftRevision += 1
+            return
+        }
+        // The project as it is recorded now, with what the person wrote.
+        newRunDraft.project = fresh.project
+        if newRunDraft != kept { newRunDraftRevision += 1 }
+    }
+
+    /// Whether `form` is the form showing now and the service in use is still the one it was
+    /// opened for. A start is sent only while this holds.
+    func showsNewRunForm(_ form: Int, on endpoint: String?) -> Bool {
+        composingRun && form == newRunFormID && newRunDraftEndpoint == endpoint
+    }
+
+    /// Keeps what the form holds now. Fields from an earlier form, or of another project than
+    /// the form's, are not taken.
+    func keepNewRunDraft(_ draft: NewRunDraft, form: Int) {
+        guard form == newRunFormID, draft.project == newRunDraft.project else { return }
+        newRunDraft = draft
+        newRunDraftIsWritten = true
+    }
+
+    /// The form's run started or the person cancelled it: the form closes and opens clean next
+    /// time. False, and nothing changes, when `form` is an earlier form than the one held now.
+    @discardableResult func finishNewRun(form: Int) -> Bool {
+        guard form == newRunFormID else { return false }
+        composingRun = false
+        discardNewRunDraft()
+        return true
+    }
+
+    /// The app now talks to another service. The form closes and its fields are dropped: they
+    /// name a directory or a project of the service the form was opened for.
+    func serviceEndpointChanged() {
+        composingRun = false
+        discardNewRunDraft()
+    }
+
+    /// Drops the fields. The form opens clean next time.
+    func discardNewRunDraft() {
+        newRunDraft = NewRunDraft()
+        newRunDraftEndpoint = nil
+        newRunDraftIsWritten = false
+        newRunFormID += 1
+        newRunDraftRevision += 1
     }
 }

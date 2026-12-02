@@ -13,6 +13,13 @@ struct AgentsNavigationInput: Equatable {
     /// The Projects group, one entry per place.
     var projects: [ProjectEntry] = []
     var canOpenFolder = false
+
+    /// The run's membership takes precedence over the row for its directory.
+    func selectedRunProjectPlace(runID: String?, path: String?) -> String? {
+        let project = runID.flatMap { id in projects.first { $0.runIDs.contains(id) } }
+            ?? path.flatMap { path in projects.first { $0.path == path } }
+        return project.map { LiveShell.project($0.key) }
+    }
 }
 
 /// The window's Agents session is the model's: the selected run, and the run or project link the
@@ -65,6 +72,36 @@ struct AgentsSystemPlugin: CommanderSystemPlugin {
             places: places)
     }
 
+    /// Claims the last run or project URL in this batch. Other URLs stay with their own handlers.
+    @MainActor @discardableResult
+    static func openWindowLinks(_ urls: [URL], in router: CommanderWindowRouter) -> Bool {
+        guard let url = urls.last(where: { CommanderLink($0) != nil }) else { return false }
+        router.open(windowLink: url)
+        return true
+    }
+
+    /// Follows a run or project link: shows the run's wall or the project's overview, by exact ID,
+    /// on the service the app is using. It only navigates: nothing is started, stopped or sent,
+    /// and the service in use is never changed for a link. A target the service doesn't list yet
+    /// (a run just started from Terminal, whose stream hasn't arrived) is waited for, bounded;
+    /// one that never shows leaves the window where it is and says so. A newer link takes over.
+    /// The lookup is the window's Agents session's one task, so it ends when the window leaves the
+    /// router and never outlives the window.
+    @MainActor static func followWindowLink(_ url: URL, in ui: CockpitPresentationState, model: CommanderWindowServices) {
+        guard let link = CommanderLink(url) else { return }
+        model.agentsSession.follow(link) { [weak model] result in
+            guard let model else { return }
+            switch result {
+            case .missing(let link, let serviceName):
+                model.notice = "Couldn’t open the link. \(link.subject) isn’t on \(serviceName)."
+            case .found(.run(let id)):
+                ui.showRun(id, current: model.selectedID, selectRun: { model.select($0) })
+            case .found(.project(let id)):
+                ui.showProject(id)
+            }
+        }
+    }
+
     // MARK: Pages
 
     /// A project's row is selected on its overview and on the wall of one of its runs, so the
@@ -74,7 +111,12 @@ struct AgentsSystemPlugin: CommanderSystemPlugin {
             guard let key = LiveShell.projectKey(of: context.place), let page = context.cockpit.page(Self.projectPage) else { return nil }
             return AnyView(page.environment(\.agentsWindowSession, context.shell.sessions.agents)
                 .environment(\.projectRunReviewKey, key))
-        }, PageContribution(Self.wallPage, draws: { LiveShell.showsWall($0) }) { $0.cockpit.page(Self.wallPage) }]
+        }, PageContribution(Self.wallPage, draws: { LiveShell.showsWall($0) }) { context in
+            // The wall of the run the window files, composed here. With no run filed the window
+            // still draws the place itself: the new-run form or the empty state.
+            if let run = context.cockpit.run { return AnyView(AgentsWall(window: run)) }
+            return context.cockpit.page(Self.wallPage)
+        }]
     }
 
     // MARK: Commands

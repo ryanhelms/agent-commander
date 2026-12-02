@@ -226,7 +226,7 @@ import Testing
         let id = request.id
         let content = WorkspacePresentation(connection: .online, isStopping: false, runs: [],
                                             pending: [request], sending: [])
-        let inbox = NeedsYouLiveInbox.inbox(pending: content.pending, now: Self.now)
+        let inbox = NeedsYouLiveInbox.inbox(pending: content.pending)
         let item = try #require(inbox.items.first)
         let text = "  exact reply  "
         var calls: [[String]] = []
@@ -293,8 +293,15 @@ import Testing
     // MARK: The full request
 
     @Test func aNetworkRequestsDetailNamesWhoAsksAndWhatItReaches() throws {
-        let network = ShellLiveTests.inboxNetwork
-        let approval = try #require(NeedsYouLiveInbox.detail(for: "approval:srv-studio/ap-1", pending: [], network: network))
+        let alert = HarnessAlert(harnessID: "acme:project/cli", name: "Acme CLI", expired: true, since: ShellLiveTests.now)
+        var harnesses = HarnessesContext()
+        harnesses.alerts = [alert]
+        let sessions = WindowSessions.values(networkInbox: ShellLiveTests.inboxNetwork, harnesses: harnesses)
+        func detail(_ id: String) -> NeedsYouDetail? {
+            NeedsYouLiveInbox.detail(for: id, pending: [], extra: { sessions.inboxContributionDetail(for: $0) })
+        }
+
+        let approval = try #require(detail("approval:srv-studio/ap-1"))
         #expect(approval.reference == "ap-1" && approval.prompt.contains("Read docs/retries.md"))
         #expect(approval.identity.first { $0.label == "From" }?.value.contains("jonah") == true)
         #expect(approval.identity.contains { $0.label == "Request ID" && $0.value == "ap-1" && $0.isData })
@@ -303,17 +310,19 @@ import Testing
         #expect(approval.sourceTitle == "Open in Approvals")
 
         // Review leaves the page for the grant sheet, and the review says so.
-        let access = try #require(NeedsYouLiveInbox.detail(for: "access:srv-studio/ac-1", pending: [], network: network))
+        let access = try #require(detail("access:srv-studio/ac-1"))
         #expect(access.leavesNote?.contains("grant sheet") == true && !access.answersHere)
 
-        let friend = try #require(NeedsYouLiveInbox.detail(for: "friend:srv-studio/fr-1", pending: [], network: network))
+        let friend = try #require(detail("friend:srv-studio/fr-1"))
         #expect(friend.sourceTitle == "Open in People" && friend.prompt.contains("tomas"))
 
-        let alert = HarnessAlert(harnessID: "claude", name: "Claude Code", expired: true, since: ShellLiveTests.now)
-        let signIn = try #require(NeedsYouLiveInbox.detail(for: alert.inboxID, pending: [], network: network, harnessAlerts: [alert]))
+        let signIn = try #require(detail(alert.inboxID))
+        #expect(signIn.reference == alert.harnessID && signIn.sourceTitle == "Open in Harnesses")
         #expect(signIn.leavesNote?.contains("stays selected") == true && !signIn.answersHere)
+        #expect(sessions.inboxContributions(at: ShellLiveTests.now).first?.id == alert.inboxID)
+        #expect(detail("harness:missing") == nil)
 
-        #expect(NeedsYouLiveInbox.detail(for: "approval:srv-studio/gone", pending: [], network: network) == nil)
+        #expect(detail("approval:srv-studio/gone") == nil)
     }
 
     @Test func theSampleInboxHasADetailForEveryRow() {

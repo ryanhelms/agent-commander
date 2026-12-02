@@ -198,7 +198,7 @@ private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
                                              workerIsCoordinator: false, client: .codex, runID: "run-1", runTitle: "Retry policy", project: "relay",
                                              host: "This Mac", platform: .localMac, inputHolder: "Coordinator", contextTail: [])
                        : request
-        }, now: PluginFixture.now)
+        })
         let item = try #require(inbox.items.first { $0.id == "q-7c1" })
         #expect(item.kind == .toolApproval && item.kind.tag == "write tool" && item.kind.isLocal)
         #expect(item.title == "Allow acme.jira.create_issue to write in relay?")
@@ -255,7 +255,7 @@ private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
         #expect(items[0].verbs == [.disableHook, .allowOnce] && items[1].verbs == [.dismiss])
         #expect(items[0].origin == .plugin(name: "Jira lookups", hook: "acme.jira.guard") && items[0].waiting == 18)
         #expect(items[1].title == "Jira lookups blocked a run from starting" && items[1].detail == "The task names no open issue.")
-        let inbox = NeedsYouLiveInbox.inbox(pending: [], now: now, extra: items)
+        let inbox = NeedsYouLiveInbox.inbox(pending: [], extra: items)
         #expect(inbox.blockedCount == 2 && inbox.networkCount == 0 && inbox.summary == "2 blocked by a plugin")
         let detail = try #require(context.detail(for: "hook-block:hb-1"))
         #expect(detail.evidence == ["The task names no open issue."] && detail.evidenceTitle == "The plugin’s reason, in its own words")
@@ -587,7 +587,7 @@ private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
             // 3 and 4. Needs you: a write tool approval and two blocked operations, the list and each review.
             let approval = Self.request(toolCall: Self.call)
             let blocked = hooks.inboxItems(now: now)
-            let inbox = NeedsYouLiveInbox.inbox(pending: [approval], now: now, extra: blocked)
+            let inbox = NeedsYouLiveInbox.inbox(pending: [approval], extra: blocked)
             func review(_ id: String, mode: NeedsYouReviewMode = .aside) -> NeedsYouReviewContext {
                 var state = NeedsYouReviewState()
                 state.open(id)

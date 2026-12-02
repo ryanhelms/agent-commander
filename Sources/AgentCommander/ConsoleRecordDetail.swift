@@ -76,12 +76,11 @@ extension EnvironmentValues {
 extension View {
     /// Lets every console beneath this view read its entries' fields through the cockpit's
     /// action. Without that action the consoles show the fields their entries hold.
-    func consoleRecordAccess(_ actions: WorkspaceIntents,
+    func consoleRecordAccess(_ records: ConsoleRecordAccess?,
                              openSource: (@MainActor (_ workerID: String) -> Void)? = nil) -> some View {
-        environment(\.consoleRecordAccess, actions.recordDetail.map {
-            ConsoleRecordAccess(detail: $0, attachments: actions.promptAttachments, openSource: openSource,
-                                toolLocation: actions.toolLocation)
-        })
+        var records = records
+        records?.openSource = openSource
+        return environment(\.consoleRecordAccess, records)
     }
 }
 

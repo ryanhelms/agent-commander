@@ -41,7 +41,7 @@ enum ProjectRunFacts {
         if let session = worker.session, !session.sessionID.isEmpty {
             result.append(NeedsYouFact(label: "Provider session", value: session.sessionID, isData: true))
         }
-        if !worker.transcript.isEmpty {
+        if !worker.console.transcript.isEmpty {
             result.append(NeedsYouFact(label: "Source", value: "Structured transcript"))
         } else if !worker.output.isEmpty {
             result.append(NeedsYouFact(label: "Source", value: "Unformatted output"))

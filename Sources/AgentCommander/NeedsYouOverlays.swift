@@ -104,8 +104,7 @@ struct NeedsYouAttention {
                               showNext: { showNext(after: current) },
                               expand: { expand(current) },
                               close: { close(current) },
-                              source: ui.sourcePointer(for: current, intents: actions.source,
-                                                       reveal: { expand(current) }))
+                              source: ui.sourcePointer(for: current, reveal: { expand(current) }))
     }
 
     /// Shows the worker that raised the request, in its run.

@@ -107,11 +107,12 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
         let name = "workspace-layout-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        #expect(CockpitView.storedSplitFraction(in: defaults) == nil)
-        defaults.set(0.45, forKey: CockpitView.coordinatorSplitKey)
-        #expect(CockpitView.storedSplitFraction(in: defaults) == 0.45)
-        defaults.set(3.0, forKey: CockpitView.coordinatorSplitKey)
-        #expect(CockpitView.storedSplitFraction(in: defaults) == nil)
+        #expect(WorkspaceSplitGeometry.storedFraction(in: defaults) == nil)
+        WorkspaceSplitGeometry.saveFraction(0.45, in: defaults)
+        #expect(defaults.double(forKey: "coordinatorSplitFraction") == 0.45)
+        #expect(WorkspaceSplitGeometry.storedFraction(in: defaults) == 0.45)
+        defaults.set(3.0, forKey: "coordinatorSplitFraction")
+        #expect(WorkspaceSplitGeometry.storedFraction(in: defaults) == nil)
     }
 }
 

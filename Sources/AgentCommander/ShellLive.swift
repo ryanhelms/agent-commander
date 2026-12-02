@@ -128,8 +128,8 @@ enum LiveShell {
     /// selected row is the open run's project, and the new-run form selects New run.
     /// `serviceHost` is the headless host in use, shown as the Hosts row's figure; `showsHosts`
     /// lists the Hosts place.
-    /// `projects` is the Projects group (`ProjectEntry.list`); without it the group is the
-    /// directories the runs name. `openRunID` finds the open run's project by the run itself,
+    /// Without project inputs the group is the directories the runs name.
+    /// `openRunID` finds the open run's project by the run itself,
     /// before its directory. `canOpenFolder` lists Open folder.
     /// `inputs` holds what the window's sessions file for their own plugins, such as the person's
     /// profile and the plugin tally. Empty lets each plugin use its default.
@@ -138,20 +138,15 @@ enum LiveShell {
     static func navigation(runs: [RunSummary], openRunPath: String?, composing: Bool, place: String,
                            needsYou: Int, network: ShellNetwork, isOnline: Bool = true,
                            showsHosts: Bool = false, serviceHost: String? = nil,
-                           harnesses: HarnessTally = HarnessTally(),
-                           projects entries: [ProjectEntry]? = nil, openRunID: String? = nil,
+                           openRunID: String? = nil,
                            canOpenFolder: Bool = false,
                            inputs: ShellNavigationState = ShellNavigationState(),
                            registry: ContributionRegistry = .system) -> CommanderNavigation {
-        let entries = entries ?? ProjectEntry.list(catalog: [], runs: runs)
-        // The open run's project: the row that holds the run, else the row for its directory.
-        let openProject = openRunID.flatMap { id in entries.first { $0.runIDs.contains(id) } }
-            ?? openRunPath.flatMap { path in entries.first { $0.path == path } }
         // Each plugin reads the input filed under its own ID (SystemPluginList.swift).
-        let state = ShellNavigationState.system(isOnline: isOnline, runCount: runs.count, projects: entries,
+        let state = ShellNavigationState.system(isOnline: isOnline, runs: runs,
                                                 canOpenFolder: canOpenFolder, needsYou: needsYou, network: network,
                                                 showsHosts: showsHosts, serviceHost: serviceHost,
-                                                harnesses: harnesses, inputs: inputs)
+                                                inputs: inputs)
         var navigation = registry.navigation(state, selection: place)
 
         let known = Set(navigation.places.map(\.id))
@@ -163,7 +158,7 @@ enum LiveShell {
             selection = fallback
         } else if place == wall || place == openFolder || !known.contains(place) {
             // Open folder is an action, so it is never where the window is.
-            selection = openProject.map { project($0.key) } ?? wall
+            selection = state.selectedRunProjectPlace(runID: openRunID, path: openRunPath) ?? wall
         } else {
             selection = place
         }
@@ -183,13 +178,6 @@ enum LiveShell {
     /// and on the wall of one of its runs.
     static func showsWall(_ selection: String) -> Bool {
         selection == wall || selection == newRun || projectKey(of: selection) != nil
-    }
-
-    /// The project whose overview the window shows: the place names it and it is still listed.
-    /// Nil on the wall, in the new-run form and once the project is gone.
-    static func shownProject(place: String, composing: Bool, in projects: [ProjectEntry]) -> ProjectEntry? {
-        guard !composing, let key = projectKey(of: place) else { return nil }
-        return projects.first { $0.key == key }
     }
 
     /// What a place without a page yet says.

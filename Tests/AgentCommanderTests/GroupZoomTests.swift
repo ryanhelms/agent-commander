@@ -266,6 +266,26 @@ private struct GroupFrameHost: View {
         #expect(route.shownPanes(in: Self.wall, collapsed: ["a"]) == ["leaf"])
     }
 
+    @Test func backToTheWallUnfoldsAndRevealsTheFocusedWorker() {
+        let run = RunContent(id: "r", shortID: "r", project: "P", path: "/p", title: "Run", task: "",
+                             client: .codex, branch: nil, startedAt: nil, status: .running, canStop: true,
+                             coordinator: Self.worker("lead"), wall: Self.wall, awaiting: [])
+        let ui = CockpitPresentationState()
+        let wall = SystemPlugins.wallNavigation(for: ui)
+        wall.toggleGroup("a")
+        ui.zoomedWorkerID = "b"
+        var focused: [String] = []
+        var revealed: [String] = []
+
+        let handled = wall.back(in: run, ui: ui, refocus: { focused.append($0) }, revealAfterReturn: { revealed.append($0) })
+
+        #expect(handled)
+        #expect(SystemPlugins.wallNavigation(for: ui).collapsedGroups.isEmpty)
+        #expect(ui.zoomedWorkerID == nil)
+        #expect(ui.returnFocusWorkerID == "b")
+        #expect(focused == ["b"] && revealed == ["b"])
+    }
+
     // MARK: Passive updates
 
     @Test func aRouteFallsBackToTheNearestSurvivingLevel() {
@@ -392,7 +412,7 @@ private struct GroupFrameHost: View {
     static func cockpit(groups: [String], zoom: String? = nil) -> some View {
         let store = PreviewStore(scenario: .coordinatorWall)
         store.wallStage = .nested
-        store.ui.groupPath = groups.map { GroupZoomLevel(groupID: $0) }
+        SystemPlugins.wallNavigation(for: store.ui).setPreviewGroups(groups)
         store.ui.zoomedWorkerID = zoom
         return CockpitScreen(content: DesignFixture.content(for: store), ui: store.ui, actions: DesignFixture.actions(for: store),
                              fixtureNavigation: DesignFixture.navigation(for: store))

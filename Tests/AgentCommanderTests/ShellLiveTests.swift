@@ -262,7 +262,7 @@ import Testing
     @Test func aLapsedCountdownStopsAtZeroAndAnEmptyInboxIsEmpty() {
         let late = NeedsYouLiveInbox.inbox(pending: [], network: Self.inboxNetwork, now: Self.now.addingTimeInterval(10_000))
         #expect(late.items.compactMap(\.expiresIn).allSatisfy { $0 == 0 })
-        let empty = NeedsYouLiveInbox.inbox(pending: [], now: Self.now)
+        let empty = NeedsYouLiveInbox.inbox(pending: [])
         #expect(empty.items.isEmpty && empty.summary == nil)
     }
 
@@ -307,13 +307,7 @@ extension NeedsYouLiveInbox {
     /// Mixes fixed Network requests into the same Needs You assembler as a window session.
     @MainActor static func inbox(pending: [RequestPresentation], network: NetworkInboxSnapshot, now: Date,
                       decided: [NeedsYouItem] = [], failures: [String: String] = [:]) -> NeedsYouInbox {
-        inbox(pending: pending, now: now, decided: decided, failures: failures,
+        inbox(pending: pending, decided: decided, failures: failures,
               extra: NetworkInbox.items(network, at: now))
-    }
-
-    static func detail(for id: String, pending: [RequestPresentation], network: NetworkInboxSnapshot,
-                       harnessAlerts: [HarnessAlert] = []) -> NeedsYouDetail? {
-        detail(for: id, pending: pending, harnessAlerts: harnessAlerts,
-               extra: { NetworkInbox.detail(for: $0, in: network) })
     }
 }

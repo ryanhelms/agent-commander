@@ -67,23 +67,35 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
     @Test func presentationKeepsTheWorkersOwnState() throws {
         let content = try RunContent(run: #require(Run.list(json: Data(#"{"runs":[\#(runJSON(fixtureWorkers))]}"#.utf8)).first))
         // The contract names delegates only: a coordinator is unchanged.
-        #expect(content.coordinator?.providerAvailability == nil)
+        #expect(content.coordinator?.consoleRestriction == nil)
         let byID = Dictionary(uniqueKeysWithValues: content.wall.workers.map { ($0.id, $0) })
 
         let exited = try #require(byID["exited"])
-        #expect(exited.providerAvailability == .exited)
+        #expect(exited.consoleRestriction?.summary == "Claude adapter exited")
+        #expect(exited.consoleRestriction?.inputCue == nil)
+        #expect(exited.consoleRestriction?.controlSummary == nil)
+        #expect(exited.consoleRestriction?.suppressesConsoleNotice == false)
+        #expect(!SystemPlugins.providerAllowsControl(for: exited))
         #expect(exited.state == .completed)
         #expect(byID["idleExited"]?.state == .idle)
-        #expect(byID["idleExited"]?.providerAvailability == .exited)
+        #expect(byID["idleExited"]?.consoleRestriction?.summary == "Claude adapter exited")
 
         let checking = try #require(byID["checking"])
-        #expect(checking.providerAvailability == .checking)
+        #expect(checking.consoleRestriction?.summary == "checking Claude session")
+        #expect(checking.control == .held)
+        #expect(checking.consoleRestriction?.inputCue != nil)
+        #expect(checking.consoleRestriction?.controlSummary == "input reserved for you, usable after the original turn is verified")
+        #expect(!SystemPlugins.providerAllowsControl(for: checking))
         if case .unknown = checking.state {} else { Issue.record("checking keeps Unknown, got \(checking.state)") }
         #expect(byID["checkingIdle"]?.state == .idle)
+        #expect(byID["checkingIdle"]?.consoleRestriction?.summary == "checking Claude session")
+        #expect(byID["checkingIdle"]?.consoleRestriction?.inputCue == nil)
+        #expect(byID["checkingIdle"]?.consoleRestriction?.controlSummary == nil)
 
         for id in normalWorkers {
-            #expect(byID[id]?.providerAvailability == nil, "\(id)")
-            #expect(byID[id]?.availabilityStatement == nil, "\(id)")
+            let worker = try #require(byID[id])
+            #expect(worker.consoleRestriction == nil, "\(id)")
+            #expect(SystemPlugins.providerAllowsControl(for: worker), "\(id)")
         }
     }
 
@@ -153,14 +165,14 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
         }
         func delta(_ operation: String) -> String { #"{"type":"STATE_DELTA","delta":[\#(operation)]}"# }
 
-        #expect(try current()?.providerAvailability == nil)
+        #expect(try current()?.consoleRestriction == nil)
         #expect(model.agents.canControlWorker("w"))
 
         // The adapter's stream ends after a completed turn: the state stays Completed, the service
         // releases the lease, and neither taking nor handing back control is offered.
         try reducer.apply(frame: delta(#"{"op":"add","path":"/runs/0/workers/1/provider_availability","value":"exited"}"#))
         try reducer.apply(frame: delta(#"{"op":"replace","path":"/runs/0/workers/1/control/held","value":false}"#))
-        #expect(try current()?.providerAvailability == .exited)
+        #expect(try current()?.consoleRestriction?.summary == "Claude adapter exited")
         #expect(try current()?.state == .completed)
         #expect(!model.agents.canControlWorker("w"))
     }
@@ -186,9 +198,9 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
             #"{"op":"replace","path":"/runs/0/workers/1/state","value":"unknown"}"#,
             #"{"op":"replace","path":"/runs/0/workers/1/error","value":"\#(restartReason)"}"#))
         let checking = try #require(try current())
-        #expect(checking.providerAvailability == .checking)
-        #expect(checking.availabilityStatement?.reason == restartReason)
-        #expect(checking.availabilityStatement?.suppressesConsoleNotice == true)
+        #expect(checking.consoleRestriction?.summary == "checking Claude session")
+        #expect(checking.error == restartReason)
+        #expect(checking.consoleRestriction?.suppressesConsoleNotice == true)
         #expect(!model.agents.canControlWorker("w"))
 
         // The checks succeed: the service publishes the literal `available`, clears its reason and
@@ -199,8 +211,7 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
             #"{"op":"replace","path":"/runs/0/workers/1/state","value":"idle"}"#))
         let recovered = try #require(try current())
         #expect(reducer.runs.first?.workers?.first { $0.id == "w" }?.allFields["provider_availability"]?.stringValue == "available")
-        #expect(recovered.providerAvailability == nil)
-        #expect(recovered.availabilityStatement == nil)
+        #expect(recovered.consoleRestriction == nil)
         #expect(recovered.state == .idle)
         #expect(model.agents.canControlWorker("w"))
     }

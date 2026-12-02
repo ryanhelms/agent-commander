@@ -43,6 +43,41 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
         return BackgroundJobs.jobs(entries: wire.entries, records: records(workers, requests: requests))
     }
 
+    @Test func windowLinksRetainTheirWorkerAndPendingRequestTargets() {
+        func request(id: String, runID: String) -> RequestPresentation {
+            RequestPresentation(id: id, shortID: id, question: "Review the result?", workerID: "worker",
+                                workerName: "Reviewer", workerIsCoordinator: false, client: .claude,
+                                runID: runID, runTitle: runID, project: "Project", host: "",
+                                platform: .localMac, inputHolder: "Developer", contextTail: [])
+        }
+
+        let ui = CockpitPresentationState()
+        ui.zoomedRemoteWorkerID = "server/remote"
+        let target = request(id: "target", runID: "second-run")
+        var content = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [],
+                                            selected: nil, pending: [request(id: "other", runID: "first-run"), target],
+                                            sending: [])
+        var opened: [RequestPresentation] = []
+        let online = SystemPlugins.consoleAccess(for: ui, content: content,
+                                                 openRequest: { opened.append($0) }).backgroundWork
+        #expect(online.isConnected)
+        online.openWorker?("reviewer")
+        #expect(ui.zoomedWorkerID == "reviewer")
+        #expect(ui.returnFocusWorkerID == "reviewer")
+        #expect(ui.zoomedRemoteWorkerID == nil)
+        online.openRequest?("missing")
+        online.openRequest?(target.id)
+        #expect(opened == [target])
+
+        content.connection = .offline("Service stopped")
+        content.pending.removeAll()
+        let offline = SystemPlugins.consoleAccess(for: ui, content: content,
+                                                  openRequest: { opened.append($0) }).backgroundWork
+        #expect(!offline.isConnected)
+        offline.openRequest?(target.id)
+        #expect(opened == [target])
+    }
+
     // MARK: Records by exact ID
 
     @Test func aJobIsReadFromTheWorkerRecordByTheBareIDTheDelegationReturned() {
@@ -238,8 +273,8 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
         let run = Run(id: "r-1", project: "p", path: "/tmp", task: "t", client: "claude", coordinatorID: coordinator.id,
                       status: "completed", workers: [coordinator, reader], requests: [])
         let content = RunContent(run: run)
-        #expect(content.coordinator?.backgroundJobs.map(\.id) == ["worker:" + reader.id])
-        #expect(content.wall.workers.first?.backgroundJobs.isEmpty == true)
+        #expect(content.coordinator?.console.backgroundJobs.map(\.id) == ["worker:" + reader.id])
+        #expect(content.wall.workers.first?.console.backgroundJobs.isEmpty == true)
     }
 
     /// The same reading over the service's own records, when a saved snapshot is named.
@@ -255,8 +290,8 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
             let content = RunContent(run: run)
             let ids = Set((run.workers ?? []).map(\.id))
             for worker in (content.coordinator.map { [$0] } ?? []) + content.wall.workers {
-                delegations += worker.transcript.filter { CommanderCall(entry: $0)?.tool == .delegate }.count
-                for job in worker.backgroundJobs {
+                delegations += worker.console.transcript.filter { CommanderCall(entry: $0)?.tool == .delegate }.count
+                for job in worker.console.backgroundJobs {
                     found += 1
                     print("background job:", worker.name, job.id, job.state, "→", job.line(connected: true).sentence.plain)
                     if job.kind == .worker || job.kind == .stop { #expect(ids.contains(job.recordID)) }

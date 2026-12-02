@@ -6,9 +6,6 @@ import SwiftUI
 // take their content as slots. They know nothing about runs, workers or requests.
 //
 //   CockpitShell      navigation | (banners over canvas), on the window's glass
-//   CoordinatorSplit  run header over a resizable coordinator | worker region, or the coordinator
-//                     alone while the worker region is closed, with a side-panel anchor at the
-//                     trailing edge and a floating anchor at the bottom trailing corner
 //   TaskSheet         page header, form beside an aside, pinned footer
 
 // MARK: - CockpitShell
@@ -79,129 +76,6 @@ struct WindowGlass: ViewModifier {
         } else {
             content.containerBackground(.ultraThinMaterial, for: .window)
         }
-    }
-}
-
-// MARK: - CoordinatorSplit
-
-/// The coordinator stays in the leading pane while the trailing region switches between wall and
-/// zoom. With the trailing region closed the coordinator takes the whole width and there is no
-/// divider. The leading slot is the same view in both forms, so opening or closing the trailing
-/// region never rebuilds it. The divider is draggable, focusable and adjustable through
-/// accessibility, and reports the width as drawn. The side panel and the floating stack are
-/// anchored to the region's trailing edge in both forms.
-struct CoordinatorSplit<Header: View, Leading: View, Trailing: View, Floating: View, Drawer: View>: View {
-    /// The coordinator's remembered share of the width. Written only when the divider is moved.
-    @Binding var fraction: Double
-    /// The trailing region is open.
-    var showsTrailing = true
-    let showsFloating: Bool
-    /// The side panel is on screen, and whether it is pinned. Pinned, the pane beside it gives up
-    /// the panel's width while a readable tile is left; otherwise the panel lies over the pane.
-    var showsDrawer = false
-    var drawerPinned = false
-    @ViewBuilder let header: Header
-    @ViewBuilder let leading: Leading
-    @ViewBuilder let trailing: Trailing
-    @ViewBuilder let floating: Floating
-    @ViewBuilder let drawer: Drawer
-    @State private var dragOrigin: Double?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            Hairline()
-            GeometryReader { geo in
-                let geometry = WorkspaceSplitGeometry(width: geo.size.width, fraction: fraction, showsWorkers: showsTrailing,
-                                                      showsDrawer: showsDrawer, drawerPinned: drawerPinned)
-                HStack(spacing: 0) {
-                    leading
-                        .padding(.horizontal, Metric.paneInset)
-                        .padding(.bottom, Metric.paneBottom)
-                        .padding(.trailing, showsTrailing ? 0 : geometry.drawerReservation)
-                        .frame(width: geometry.coordinatorWidth)
-                    if showsTrailing {
-                        divider(geometry)
-                        trailing
-                            .padding(.horizontal, Metric.paneInset)
-                            .padding(.bottom, Metric.paneBottom)
-                            .padding(.trailing, geometry.drawerReservation)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .overlay(alignment: .trailing) {
-                    if showsDrawer { drawer }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if showsFloating {
-                        floating
-                            .frame(width: geometry.floatingWidth)
-                            .padding(.trailing, Metric.pipTrailing)
-                            .padding(.bottom, Metric.pipBottom)
-                    }
-                }
-            }
-        }
-    }
-
-    private func divider(_ geometry: WorkspaceSplitGeometry) -> some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.2))
-            .frame(width: WorkspaceSplitGeometry.divider)
-            .frame(maxHeight: .infinity)
-            .overlay {
-                ZStack {
-                    Color.clear.frame(width: Metric.dividerHitWidth).contentShape(Rectangle())
-                    Capsule().fill(Color(hex: 0x5E6372))
-                        .overlay { Capsule().strokeBorder(Color(hex: 0x999DAE)) }
-                        .frame(width: 5, height: 36)
-                }
-                .frame(maxHeight: .infinity)
-                .onHover { inside in
-                    if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                }
-                .gesture(
-                    DragGesture(minimumDistance: 1)
-                        .onChanged { value in
-                            // A drag starts from where the divider is drawn, not from a remembered
-                            // share this window could not show.
-                            let origin = dragOrigin ?? geometry.renderedFraction
-                            dragOrigin = origin
-                            adjust(geometry.adjustedFraction(from: origin,
-                                                             movedBy: value.translation.width / max(1, geometry.width)))
-                        }
-                        .onEnded { _ in dragOrigin = nil }
-                )
-            }
-            .zIndex(1)
-            .focusable()
-            .onMoveCommand { direction in
-                if direction == .left { adjust(geometry.adjustedFraction(movedBy: -0.02)) }
-                if direction == .right { adjust(geometry.adjustedFraction(movedBy: 0.02)) }
-            }
-            .help("Drag, or focus and use the arrow keys, to resize the coordinator")
-            .accessibilityElement()
-            .accessibilityLabel("Coordinator width")
-            .accessibilityValue("\(geometry.percent) percent")
-            .accessibilityAdjustableAction { direction in
-                adjust(geometry.adjustedFraction(movedBy: direction == .increment ? 0.04 : -0.04))
-            }
-    }
-
-    /// Writes the remembered share only when the divider actually moves.
-    private func adjust(_ next: Double?) {
-        if let next { fraction = next }
-    }
-}
-
-extension CoordinatorSplit where Drawer == EmptyView {
-    /// A split with no side panel.
-    init(fraction: Binding<Double>, showsTrailing: Bool = true, showsFloating: Bool,
-         @ViewBuilder header: () -> Header, @ViewBuilder leading: () -> Leading,
-         @ViewBuilder trailing: () -> Trailing, @ViewBuilder floating: () -> Floating) {
-        self.init(fraction: fraction, showsTrailing: showsTrailing, showsFloating: showsFloating,
-                  header: header, leading: leading, trailing: trailing, floating: floating, drawer: { EmptyView() })
     }
 }
 
