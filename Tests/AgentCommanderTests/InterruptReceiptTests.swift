@@ -324,22 +324,22 @@ private func bodyObject(_ target: WorkerInterruptTarget?) throws -> NSDictionary
             workerJSON("plain", control: controlJSON())
         ]
         let content = try RunContent(run: #require(Run.list(json: Data(#"{"runs":[\#(runJSON(workers))]}"#.utf8)).first))
-        #expect(content.coordinator?.interruptReceipt == nil)
+        #expect(content.coordinator?.console.interruptReceipt == nil)
         let byID = Dictionary(uniqueKeysWithValues: content.wall.workers.map { ($0.id, $0) })
 
-        let pending = try #require(byID["pending"]?.interruptReceipt)
+        let pending = try #require(byID["pending"]?.console.interruptReceipt)
         #expect(pending.workerName == "pending")
         #expect(pending.activeTurnID == "turn-4a1f2c3d9e")
         #expect(byID["pending"]?.interruptPending == true)
 
-        #expect(byID["done"]?.interruptReceipt?.receipt.outcome == .interrupted)
+        #expect(byID["done"]?.console.interruptReceipt?.receipt.outcome == .interrupted)
         #expect(byID["done"]?.interruptPending == false)
 
         // An older service keeps the generic cue and its gate.
-        #expect(byID["legacy"]?.interruptReceipt == nil)
-        #expect(byID["legacy"]?.interruptRequested == true)
+        #expect(byID["legacy"]?.console.interruptReceipt == nil)
+        #expect(byID["legacy"]?.console.interruptRequested == true)
         #expect(byID["legacy"]?.interruptPending == true)
-        #expect(byID["plain"]?.interruptReceipt == nil)
+        #expect(byID["plain"]?.console.interruptReceipt == nil)
         #expect(byID["plain"]?.interruptPending == false)
     }
 
@@ -355,19 +355,19 @@ private func bodyObject(_ target: WorkerInterruptTarget?) throws -> NSDictionary
             return try RunContent(run: #require(reducer.runs.first)).wall.workers.first { $0.id == "w" }
         }
 
-        #expect(try current()?.interruptReceipt == nil)
+        #expect(try current()?.console.interruptReceipt == nil)
         #expect(model.agents.canInterruptWorker("w"))
 
         try reducer.apply(frame: delta(
             #"{"op":"add","path":"/runs/0/workers/1/control/interrupt","value":\#(receiptJSON(phase: "accepted"))}"#))
-        #expect(try current()?.interruptReceipt?.stepLabel == "accepted by service")
+        #expect(try current()?.console.interruptReceipt?.stepLabel == "accepted by service")
         #expect(!model.agents.canInterruptWorker("w"))
 
         for phase in ["claimed", "sent"] {
             try reducer.apply(frame: delta(
                 #"{"op":"replace","path":"/runs/0/workers/1/control/interrupt/phase","value":"\#(phase)"}"#))
-            #expect(try current()?.interruptReceipt?.receipt.phaseValue == phase)
-            #expect(try current()?.interruptReceipt?.needsInspection == true)
+            #expect(try current()?.console.interruptReceipt?.receipt.phaseValue == phase)
+            #expect(try current()?.console.interruptReceipt?.needsInspection == true)
         }
 
         // The peer stays open: the sent step and an unresolved outcome remain through a reconnect.
@@ -375,14 +375,14 @@ private func bodyObject(_ target: WorkerInterruptTarget?) throws -> NSDictionary
         var reconnected = AGUIWorkspaceReducer()
         try reconnected.apply(frame: snapshot([lead, workerJSON("w", control: sent)]))
         let afterReconnect = try RunContent(run: #require(reconnected.runs.first)).wall.workers.first { $0.id == "w" }
-        #expect(afterReconnect?.interruptReceipt == (try current()?.interruptReceipt))
-        #expect(afterReconnect?.interruptReceipt?.outcomeLabel == "unresolved")
+        #expect(afterReconnect?.console.interruptReceipt == (try current()?.console.interruptReceipt))
+        #expect(afterReconnect?.console.interruptReceipt?.outcomeLabel == "unresolved")
 
         // The turn ends as interrupted, and the receipt stays after the next turn opens.
         try reducer.apply(frame: delta(
             #"{"op":"add","path":"/runs/0/workers/1/control/interrupt/outcome","value":"interrupted"}"#,
             #"{"op":"replace","path":"/runs/0/workers/1/control/active_turn_id","value":"turn-next"}"#))
-        let settled = try #require(try current()?.interruptReceipt)
+        let settled = try #require(try current()?.console.interruptReceipt)
         #expect(settled.receipt.id == "int-7f3a9c21d4")
         #expect(settled.receipt.turnID == "turn-4a1f2c3d9e")
         #expect(settled.outcomeLabel == "turn interrupted")

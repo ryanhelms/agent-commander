@@ -89,7 +89,7 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
                       [question("q-1", worker: "child")])
         let child = try presented("child", in: RunContent(run: run))
         #expect(child.statusLabel == "Waiting for parent")
-        #expect(child.inputOwner?.phrase == "parent")
+        #expect(child.console.inputOwner?.phrase == "parent")
         #expect(model(run).needsYou.pending.isEmpty)
     }
 
@@ -124,7 +124,7 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
                                                         QuestionChoice(id: "reject", label: "Reject")],
                                   providerToolCallID: "plan")
         let tile = try presented("w", in: RunContent(run: run([planner], [permission])))
-        #expect(tile.transcript.map(\.id).contains("w:rival"))
+        #expect(tile.console.transcript.map(\.id).contains("w:rival"))
         let console = PrettyACPConsole(worker: tile, session: session)
 
         // Nothing the developer can act on: no form, no reply context, no story request action.
@@ -210,7 +210,7 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
         #expect(content.awaiting.map(\.id) == ["q-escalate"])
         #expect(content.coordinator?.request?.id == "q-escalate")
         #expect(content.coordinator?.observedRequests.isEmpty == true)
-        #expect(content.coordinator?.inputOwner == nil)
+        #expect(content.coordinator?.console.inputOwner == nil)
         #expect(content.awaiting.first?.workerIsCoordinator == true)
     }
 

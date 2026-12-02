@@ -539,7 +539,7 @@ enum PrettyToolInput {
     }
 
     /// The plan a held `ExitPlanMode` call proposes, drawn before its decision. `exactToolID` is
-    /// the call the pending permission names (`RequestPresentation.exactApprovalToolID`), and the
+    /// the call the pending permission names (`RequestConsolePresentation.exactApprovalToolID`), and the
     /// held call must be that one: a call marked only because it is the one open call shows no
     /// plan. `summary` and `record` read one console's stored details, so the plan is the one
     /// kept by this worker under this call's own ID: never another worker's call with the same

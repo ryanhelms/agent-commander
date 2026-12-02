@@ -74,12 +74,12 @@ struct AgentsWindowSessionTests {
         agents.readProjects = { [project] }
         let router = CommanderWindowRouter(present: {})
 
-        #expect(router.open(links: [runURL]))
-        #expect(router.waitingLink == .run(linkedRunID) && ui.shellPlace == LiveShell.settings)
+        #expect(SystemPlugins.openWindowLinks([runURL], in: router))
+        #expect(router.waitingLink == runURL && ui.shellPlace == LiveShell.settings)
         #expect(agents.selectedID == savedRunID)
 
         let attachment = router.attach({ _ in Issue.record("An Agents link should reach the follow handler") },
-                                       follow: { CockpitView.follow($0, in: ui, model: model) })
+                                       follow: { SystemPlugins.followWindowLink($0, in: ui, model: model) })
         defer {
             router.detach(attachment)
             agents.agentsSession.cancelLinkFollow()
@@ -94,16 +94,16 @@ struct AgentsWindowSessionTests {
         #expect(await NetworkPagesTests.eventually { ui.shellPlace == LiveShell.wall && agents.selected?.id == linkedRunID })
         #expect(router.waitingLink == nil && defaults.string(forKey: "selectedRun") == linkedRunID)
 
-        #expect(router.open(links: [projectURL]))
+        #expect(SystemPlugins.openWindowLinks([projectURL], in: router))
         let projectPlace = LiveShell.project(projectID)
         #expect(await NetworkPagesTests.eventually { ui.shellPlace == projectPlace })
         #expect(agents.projects == [project])
-        #expect(!router.open(links: [malformedURL]))
+        #expect(!SystemPlugins.openWindowLinks([malformedURL], in: router))
         #expect(agents.notice == nil && ui.shellPlace == projectPlace)
 
         agents.readProjects = { throw ServiceStatusError(status: 404, message: "No project catalog") }
         await agents.refreshProjects()
-        #expect(router.open(links: [missingURL]))
+        #expect(SystemPlugins.openWindowLinks([missingURL], in: router))
         let missing = CommanderLink.project(missingProjectID)
         #expect(await NetworkPagesTests.eventually {
             agents.notice == "Couldn’t open the link. \(missing.subject) isn’t on this Mac."

@@ -8,7 +8,8 @@ import SwiftUI
 //                    CockpitShell
 //                      navigation  NavigationRail (+ RunChooser popover)
 //                      banners     NoticeBanner
-//                      canvas      CoordinatorSplit
+//                      canvas      the run's page, which its plugin composes from WindowRunWorkspace
+//                                  and which fills CoordinatorSplit
 //                                    header    RunHeader
 //                                    leading   SectionBar + CoordinatorConsole
 //                                    trailing  SectionBar + WorkerWall of WorkerTile, or one focused WorkerTile,
@@ -16,7 +17,7 @@ import SwiftUI
 //                                              beside either (Needs you's panel, the default)
 //                                    floating  WindowOverlayHost: the plugins' floating overlay
 //                                              (Needs you's PiP stack, the alternative)
-//                                  or TaskSheet via NewRunView
+//                                  or the contributed run form
 //                  Given a ShellContext (the live page), the same canvas sits in the redesigned
 //                  shell instead:
 //                    ShellTemplate
@@ -36,15 +37,6 @@ final class CockpitPresentationState {
     /// A remote worker (a hand-off on a friend's Mac) shown in the zoom view, by `server/request`.
     var zoomedRemoteWorkerID: String?
     var zoomAfterSelection: String?
-    /// The groups opened in the worker pane, outermost first, each by its parent's ID with the
-    /// pane the keyboard returns to. Empty on the wall. The page reads it through
-    /// `WallRoute.surviving`, so a group that is gone is never drawn.
-    var groupPath: [GroupZoomLevel] = []
-    /// Where each opened group's child grid is scrolled, by the group's ID, so a child's zoom, a
-    /// deeper group and the way back return to the same place. The grids report it; nothing
-    /// reads it while drawing.
-    var groupScrollOffsets: [String: CGFloat] = [:]
-    var collapsedGroups = Set<String>()
     var drafts: [String: String] = [:]
     var activeRequestID: String?
     var dismissedRequests = Set<String>()
@@ -73,17 +65,6 @@ final class CockpitPresentationState {
     /// The coordinator's share of the split, as the developer last set it with the divider. It
     /// holds across runs and returns to the wall; the live page keeps it between launches.
     var splitFraction = Metric.coordinatorFraction
-    /// Where the worker wall is scrolled to, so a zoom and the way back return to the same place.
-    /// The wall reports it; nothing reads it while drawing.
-    var wallScrollOffset: CGFloat = 0
-    /// The worker whose tile the wall brings into view, for a keyboard return to a tile that was
-    /// scrolled away.
-    private(set) var wallReveal: WallReveal?
-
-    /// Asks the wall to bring a worker's tile into view.
-    func revealOnWall(_ workerID: String) {
-        wallReveal = WallReveal(workerID: workerID, token: (wallReveal?.token ?? 0) + 1)
-    }
     var sidebarExpanded = false
     /// The redesigned shell's place, by `LiveShell` ID. The wall is the default, as before.
     var shellPlace = LiveShell.wall
@@ -113,7 +94,8 @@ final class CockpitPresentationState {
         keyCommandCount += 1
     }
     var composingRun = false
-    var newRunDraft = NewRunDraft()
+    /// Feature presentation state shared by the live and preview window layouts.
+    let presentationSessions: WindowSessions = WindowSessions()
     /// A headless host's service is in use and Open folder asks for that host's own path.
     var promptingFolderPath = false
     var folderPathDraft = ""
@@ -200,42 +182,6 @@ final class CockpitPresentationState {
     /// reply has no text field to hold focus, still advances. Cleared when the developer picks
     /// another request by hand or it is no longer pending.
     var reachedRequestID: String?
-    /// Worker whose source inspector is open. The console showing that worker presents it; the
-    /// cockpit page starts and abandons the reading as this changes.
-    var sourceInspectorWorkerID: String?
-    /// Worker whose provider-session panel is open. The console showing that worker presents it;
-    /// the cockpit page starts and abandons the reading as this changes.
-    var providerSessionWorkerID: String?
-
-    /// Opens a worker's source inspector on its console, once the menu or list that asked for it
-    /// has closed and, after a reveal, once that console is in place.
-    func presentSource(of workerID: String, after delay: Duration = .milliseconds(120)) {
-        Task {
-            try? await Task.sleep(for: delay)
-            sourceInspectorWorkerID = workerID
-        }
-    }
-
-    /// Opens a worker's provider-session panel on its console, once the menu that asked for it
-    /// has closed.
-    func presentProviderSession(of workerID: String, after delay: Duration = .milliseconds(120)) {
-        Task {
-            try? await Task.sleep(for: delay)
-            providerSessionWorkerID = workerID
-        }
-    }
-
-    /// Source access for a compact request surface (the PiP, in the window or floating). Its
-    /// action shows the asking worker's console and opens the inspector there.
-    func sourcePointer(for request: RequestPresentation, intents: ConsoleSourceIntents?,
-                       reveal: @escaping () -> Void) -> ConsoleSourceAccess? {
-        guard let session = request.workerSession, intents != nil else { return nil }
-        return ConsoleSourceAccess(workerName: request.workerName, client: request.client, session: session,
-                                   open: { [weak self] in
-                                       reveal()
-                                       self?.presentSource(of: request.workerID, after: .milliseconds(400))
-                                   })
-    }
 
     /// Shows this request in the attention surfaces, picked by hand (Also pending, the stack's
     /// next card or its position). The next Next request starts from it.
@@ -382,6 +328,9 @@ struct AttentionNavigation: Equatable {
     }
 }
 
+/// Which surface of the worker region the window is presenting.
+enum WorkerPaneVariant { case wall, focused }
+
 /// Names for the worker viewport and the consoles reported inside it.
 enum ConsoleVisibility {
     /// Coordinate space of the clipped region that shows worker consoles: the wall's scroll view,
@@ -390,7 +339,7 @@ enum ConsoleVisibility {
     /// Share of a tile's area that must be inside the viewport for it to count as in view.
     static let threshold: CGFloat = 0.5
 
-    static func key(_ variant: WorkerTile.Variant, _ workerID: String) -> String {
+    static func key(_ variant: WorkerPaneVariant, _ workerID: String) -> String {
         (variant == .focused ? "focused:" : "wall:") + workerID
     }
 }
@@ -522,13 +471,54 @@ struct WorkspaceToolbar: ToolbarContent {
     }
 }
 
+/// The run a window shows in its workspace, as the window hands it to the page that draws the run
+/// (`CockpitPages.run`, ShellPages.swift). It names no page and no plugin. The window keeps the
+/// worker console, the focus history and every move of the keyboard: the page names a worker or
+/// a request and the window acts. Each closure reads the window's values when it runs.
+@MainActor
+struct WindowRunWorkspace {
+    let run: RunContent
+    /// The zoomed worker, while the run still lists it.
+    let zoomed: WorkerPresentation?
+    /// The window's values, presentation state and its one keyboard focus at this draw.
+    let workspace: WindowWorkspace
+    /// What the system plugins draw over the workspace now, by the split's slot.
+    let overlays: WindowOverlays
+    /// The worker region is open: the run lists a worker, or a remote worker is zoomed.
+    let showsWorkerPane: Bool
+    let presentationChoice: Binding<AttentionPresentation>
+    /// The window's plugin sessions. Nil without the redesigned shell.
+    let sessions: WindowSessions?
+    /// The window's console for a worker: a wall tile, a focused worker, or its identity alone.
+    let tile: @MainActor (_ worker: WorkerPresentation, _ variant: WorkerPaneVariant, _ identityOnly: Bool) -> AnyView
+    /// Opens a pending request where it is answered.
+    let open: @MainActor (RequestPresentation) -> Void
+    let nextRequest: @MainActor () -> Void
+    /// Back exactly one level: a zoomed worker, a group, then the run's project.
+    let back: @MainActor () -> Void
+    let zoomFocused: @MainActor () -> Void
+    let focusCoordinator: @MainActor () -> Void
+    /// Folds or unfolds a group on the wall, by its parent's ID.
+    let toggleGroup: @MainActor (String) -> Void
+    /// Opens a group in the worker pane, by its parent's ID.
+    let openGroup: @MainActor (String) -> Void
+    /// Takes the window to another place, by the place's ID.
+    let show: @MainActor (String) -> Void
+    /// Shows the run's project. Nil where the run has none to show.
+    let showProject: (() -> Void)?
+    /// Goes back to the run and worker recorded before a request was followed.
+    let followReturn: @MainActor (ReturnTarget) -> Void
+    /// The worker region closed while the run was in front.
+    let workerPaneClosed: @MainActor () -> Void
+    /// Workers moved between groups: where each sat before and sits now, by worker ID.
+    let regrouped: @MainActor (_ old: [String: String], _ new: [String: String]) -> Void
+}
+
 struct CockpitScreen: View {
     let content: WorkspacePresentation
     @Bindable var ui: CockpitPresentationState
     let actions: WorkspaceIntents
     var fixtureNavigation: FixtureNavigation? = nil
-    /// What the run setup form may offer. The live app uses the local default.
-    var runSetup = RunSetupCapabilities()
     /// Extra title-bar control supplied by the hosting page (the preview gallery).
     var toolbarAccessory: AnyView? = nil
     /// The redesigned shell: the mode rail, the toolbar readouts and the Needs you inbox, with
@@ -582,34 +572,6 @@ struct CockpitScreen: View {
         return run?.wall.workers.first { $0.id == id }
     }
 
-    /// Where the worker pane is, as far as the wall still lists it: the opened groups, then the
-    /// zoomed worker. Derived on every read, so a passive update that removes a group or a worker
-    /// only changes what is drawn. It never moves the keyboard.
-    private func route(in run: RunContent) -> WallRoute {
-        WallRoute(groups: ui.groupPath, zoomedWorkerID: ui.zoomedWorkerID).surviving(in: run.wall)
-    }
-
-    /// The group the worker pane shows, with the names of every opened group down to it.
-    private struct OpenGroup {
-        /// The parent, its direct children and what is under each branch child.
-        let inside: GroupInside
-        /// Names of the opened groups, outermost first. The last is this group's.
-        let trail: [String]
-
-        var parent: WorkerPresentation { inside.parent }
-        func hasChild(_ workerID: String) -> Bool { inside.children.contains { $0.id == workerID } }
-    }
-
-    private func openGroup(in run: RunContent) -> OpenGroup? {
-        let route = route(in: run)
-        guard let id = route.groupID, let inside = run.wall.inside(id) else { return nil }
-        let names = Dictionary(run.wall.workers.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return OpenGroup(inside: inside, trail: route.groups.compactMap { names[$0.groupID] })
-    }
-
-    /// The ⌘[ hint for the level the pane is at: the wall, or the group it goes back to.
-    private func backTitle(trail: [String]) -> String { trail.isEmpty ? "Return to wall" : "Back to group" }
-
     /// A request answered inline in the focused worker is left out of the PiP, so each request has
     /// exactly one reply field on screen.
     private var inlineRequestID: String? { content.inlineRequestID(ui) }
@@ -631,8 +593,7 @@ struct CockpitScreen: View {
     /// The worker region is open: the run lists a worker, in any state, or a remote worker is
     /// zoomed. Without either the coordinator takes the whole width.
     private var showsWorkerPane: Bool {
-        WorkspaceSplitGeometry.showsWorkers(localWorkers: run?.wall.workers.count ?? 0,
-                                            zoomsRemoteWorker: ui.zoomedRemoteWorkerID != nil)
+        SystemPlugins.showsWorkerRegion(in: run, zoomedRemoteWorkerID: ui.zoomedRemoteWorkerID)
     }
 
     /// The presentation menu's binding. Choosing a presentation shows it, even if the panel was closed.
@@ -667,46 +628,22 @@ struct CockpitScreen: View {
         ui.stopWorkerCandidate.map { "Stop \($0.name)?" } ?? "Stop worker?"
     }
 
-    /// Opens a worker's Source inspector. Nil when the service offers no source. The closure is
-    /// typed as main-actor where it is written, so it is never converted from an unisolated one.
-    private var openSource: (@MainActor (_ workerID: String) -> Void)? {
-        guard actions.source != nil else { return nil }
-        let present: @MainActor (String) -> Void = { workerID in ui.presentSource(of: workerID) }
-        return present
-    }
-
-    /// What a console's background stack may do here: go to a worker of the selected run, and
-    /// open a pending request where it is answered. Offline, the stack draws no spinner or timer.
-    private var backgroundWork: BackgroundWorkAccess {
-        let openWorker: @MainActor (String) -> Void = { workerID in
-            ui.zoomedRemoteWorkerID = nil
-            ui.zoomedWorkerID = workerID
-            ui.returnFocusWorkerID = workerID
-        }
-        let openRequest: @MainActor (String) -> Void = { requestID in
-            if let request = content.pending.first(where: { $0.id == requestID }) { open(request) }
-        }
-        return BackgroundWorkAccess(isConnected: isOnline, openWorker: openWorker, openRequest: openRequest)
-    }
-
     // MARK: Body
 
     var body: some View {
         reactions
             // A project that left the list (another service, a folder the service dropped) leaves
             // the window on the wall, so the place and what is drawn agree.
-            .onChange(of: content.projects.map(\.key)) { _, keys in
+            .onChange(of: SystemPlugins.projectKeys(in: content)) { _, keys in
                 if let key = LiveShell.projectKey(of: ui.shellPlace), !keys.contains(key) { ui.shellPlace = LiveShell.wall }
             }
-            .modifier(FolderPathPrompt(ui: ui, open: { openTypedFolder() }))
+            .modifier(projectFolderPrompt)
     }
 
     private var reactions: some View {
         // Reactions to data sit apart from the window chrome, which keeps each expression small
         // enough for the type checker.
         chrome
-            .consoleRecordAccess(actions, openSource: openSource)
-            .environment(\.backgroundWork, backgroundWork)
             .onChange(of: run?.id) { _, _ in runChanged() }
             // A key command is run here, where the page's values are current.
             .onChange(of: ui.keyCommandCount) { _, _ in if let command = ui.keyCommand { perform(command) } }
@@ -714,11 +651,7 @@ struct CockpitScreen: View {
             .onChange(of: content.pending.map(\.id)) { old, new in pendingChanged(from: old, to: new) }
             .onChange(of: disconnectedRequestIDs) { old, new in disconnectedRequestsChanged(from: old, to: new) }
             .onChange(of: heldReplyRequestIDs) { old, new in heldReplyRequestsChanged(from: old, to: new) }
-            // One inspector at a time. Opening it on a worker starts that worker's reading, and
-            // closing it or moving to another worker abandons the one in flight.
-            .onChange(of: ui.sourceInspectorWorkerID) { _, workerID in actions.source?.inspect(workerID) }
-            // The same for the provider-session panel: one worker at a time, read while it is open.
-            .onChange(of: ui.providerSessionWorkerID) { _, workerID in actions.providerSession?.inspect(workerID) }
+            .modifier(SystemPlugins.consoleAccess(for: ui, content: content, openRequest: open))
             .onAppear { seedFocus() }
     }
 
@@ -731,7 +664,7 @@ struct CockpitScreen: View {
             } banners: {
                 banners
             } canvas: {
-                canvas
+                unshelledCanvas
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     // The workspace the floating PiP sits over.
                     .background { WorkspaceScreenProbe(anchor: ui.workspace) }
@@ -822,10 +755,8 @@ struct CockpitScreen: View {
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
                                     serviceHost: shell.sessions.hosts?.serviceName,
                                     harnesses: shell.sessions.harnesses?.tally ?? HarnessTally(),
-                                    // Without a project list (a fixture) the group is the runs' directories.
-                                    projects: content.projects.isEmpty ? nil : content.projects,
-                                    openRunID: run?.id, canOpenFolder: actions.openProject != nil,
-                                    inputs: shell.sessions.navigationInputs,
+                                    openRunID: run?.id, canOpenFolder: canOpenProject,
+                                    inputs: shell.sessions.navigationInputs(for: content),
                                     registry: shell.registry)
         navigation.collapsed = ui.foldedNavigationGroups
         // The line under a pinned inbox: where its requests come from.
@@ -841,21 +772,21 @@ struct CockpitScreen: View {
     /// Back from a run's wall to its project. Nil where the window lists no projects (a fixture
     /// without the shell), and the run header then names the project as plain text.
     private var backToProject: (() -> Void)? {
-        guard shell != nil, let project = content.selectedProject else { return nil }
+        guard shell != nil, let project = SystemPlugins.selectedProject(in: content) else { return nil }
         let key = project.key
         return { ui.showProject(key) }
     }
 
     /// The project whose overview is showing. Nil on the wall and in the new-run form.
-    private var shownProject: ProjectEntry? {
+    private var shownProjectKey: String? {
         guard shell != nil else { return nil }
-        return LiveShell.shownProject(place: ui.shellPlace, composing: ui.composingRun, in: content.projects)
+        return SystemPlugins.shownProjectKey(place: ui.shellPlace, composing: ui.composingRun, in: content)
     }
 
     /// On the wall the breadcrumb is the cockpit's own: project, run, then the zoomed worker. A
     /// project's overview reads as its place: "Agents › Projects › Relay".
     private func shellCrumbs(_ navigation: CommanderNavigation) -> [String] {
-        guard LiveShell.showsWall(navigation.selection), shownProject == nil else { return navigation.crumbs }
+        guard LiveShell.showsWall(navigation.selection), shownProjectKey == nil else { return navigation.crumbs }
         // With no run open the wall has no crumbs of its own, so the place says where this is.
         if crumbs.isEmpty {
             let mode = navigation.modes.first { $0.id == navigation.selectedModeID }?.title
@@ -923,11 +854,15 @@ struct CockpitScreen: View {
     private func pageContext(_ shell: ShellContext, _ navigation: CommanderNavigation) -> ShellPageContext {
         let selection = navigation.selection
         // Each builder is filed under the page its plugin contributes (SystemPluginList.swift).
-        let cockpit = CockpitPages.window(
-            // The coordinator wall, the new-run form or the empty state.
+        var cockpit = CockpitPages.window(
+            // The new-run form or the empty state. A run's wall is its page's, from `cockpit.run`.
             wall: { AnyView(canvas) },
             // The overview of the project the window shows. Nil on the wall of one of its runs.
-            project: { shownProject.map { AnyView(projectPage($0, shell)) } },
+            project: {
+                SystemPlugins.projectOverview(shownProjectKey, content: content, serviceHost: shell.sessions.hosts?.serviceName,
+                                               openRun: { id, worker in openRun(id, worker: worker) },
+                                               startCoordinator: { startComposing(in: $0) })
+            },
             workspace: workspace, shell: shell,
             openRequestSource: { openFromInbox($0, shell) }, show: { show(place: $0) }, copy: { copy($0) },
             // What the Preferences page reads: the window's choices, and the way to change them.
@@ -945,39 +880,14 @@ struct CockpitScreen: View {
                                              checkouts: pluginCheckouts, shown: $ui.pluginShown,
                                              openPanel: { place in show(place: place) })
             })
+        // The run in front, for the page that composes its workspace.
+        cockpit.run = runWorkspace
         return ShellPageContext(place: selection, crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
                                 shell: shell, show: { place in show(place: place) }, cockpit: cockpit)
     }
 
-    /// A project's overview, from the service's catalog and runs: its folder, the coordinators
-    /// running in it and the runs that ended. A run opens by its exact ID.
-    private func projectPage(_ project: ProjectEntry, _ shell: ShellContext) -> some View {
-        let runs = content.runs(in: project)
-        // A headless host's path is shown as it is: this Mac's home folder says nothing about it.
-        let path = shell.sessions.hosts?.serviceName == nil ? PathDisplay.abbreviated(project.path) : project.path
-        return ProjectPage(name: project.name, path: path, runs: runs.active, history: runs.earlier,
-                           openRun: { run in openRun(run.id) },
-                           openWorker: { run, worker in openRun(run.id, worker: worker.id) },
-                           startCoordinator: { startComposing(in: project) },
-                           canStart: isOnline)
-            .id(project.key)
-    }
-
     private var pluginCheckouts: [(path: String, name: String)] {
         content.runs.map { (path: $0.path, name: $0.project) }
-    }
-
-    /// What the run form offers: the caller's capabilities, with the harnesses the Harnesses mode
-    /// reports. A harness that isn't signed in is off in the form until the list says otherwise.
-    private var liveRunSetup: RunSetupCapabilities {
-        var setup = runSetup
-        if setup.harnesses == nil { setup.harnesses = shell?.sessions.harnesses?.runHarnesses }
-        // On a headless host's service the run is on that host, and so is its directory.
-        if let host = shell?.sessions.hosts?.serviceName {
-            setup.typedDirectoryHost = host
-            setup.localHostName = host
-        }
-        return setup
     }
 
     /// Routes one navigation action. The navigation value itself is rebuilt from state.
@@ -997,7 +907,7 @@ struct CockpitScreen: View {
         case .share(let id):
             guard let key = LiveShell.projectKey(of: id), let name = navigation.place(id)?.title else { return }
             // A recorded project shares its folder; a row grouped by directory is keyed by it.
-            let path = content.project(key)?.path ?? key
+            let path = SystemPlugins.projectPath(for: key, in: content) ?? key
             SystemPlugins.networkRepositoryShare(path: path, name: name, in: shell.sessions)?()
         case .toggleGroup(let id):
             guard navigation.groups.contains(where: { $0.id == id && $0.isCollapsible }) else { return }
@@ -1020,25 +930,20 @@ struct CockpitScreen: View {
     /// showing; New run opens the form; Open folder records a folder and changes no place itself.
     func show(place id: String, from navigation: CommanderNavigation? = nil) {
         if id == LiveShell.wall {
-            if let navigation, LiveShell.showsWall(navigation.selection), shownProject == nil, !ui.composingRun,
+            if let navigation, LiveShell.showsWall(navigation.selection), shownProjectKey == nil, !ui.composingRun,
                !content.runs.isEmpty {
                 ui.showingRunChooser.toggle()
             }
             ui.composingRun = false
             ui.shellPlace = LiveShell.wall
         } else if id == LiveShell.newRun {
-            // No run can start while the service is offline; the row and ⌘N are both off.
-            guard isOnline else { return }
-            // From a project's overview the form is that project's, and Cancel returns to it.
-            let project = shownProject
-            if project == nil { ui.shellPlace = LiveShell.wall }
-            startComposing(in: project)
+            openNewRun(in: shownProjectKey)
         } else if id == LiveShell.openFolder {
             openFolder()
         } else if let key = LiveShell.projectKey(of: id) {
-            if let project = content.project(key) {
+            if let runIDs = SystemPlugins.projectRunIDs(for: key, in: content) {
                 // The row of the overview already showing goes on to the project's newest run.
-                if shownProject?.key == key, let latest = project.runIDs.last {
+                if shownProjectKey == key, let latest = runIDs.last {
                     openRun(latest)
                 } else {
                     ui.showProject(key)
@@ -1134,16 +1039,12 @@ struct CockpitScreen: View {
     }
 
     private var crumbs: [String] {
-        // The form names the project it starts the run in, before the run that happens to be open.
-        if ui.composingRun {
-            let project = ui.newRunDraft.project?.name ?? run?.project
-            return (project.map { [$0] } ?? []) + ["New run"]
-        }
+        if ui.composingRun { return runFormCrumbs }
         guard let run else { return [] }
         // The project's recorded name, the opened groups, then the zoomed worker, as the worker
         // pane's own crumb names them.
-        return [content.selectedProject?.name ?? run.project, run.title]
-            + (openGroup(in: run)?.trail ?? []) + (zoomed.map { [$0.name] } ?? [])
+        return [SystemPlugins.selectedProject(in: content)?.name ?? run.project, run.title]
+            + wallGroupTrail(in: run) + (zoomed.map { [$0.name] } ?? [])
     }
 
     /// Keyboard paths that must work whichever region is showing. Native defaults from the design
@@ -1201,75 +1102,33 @@ struct CockpitScreen: View {
 
     // MARK: Canvas
 
+    /// What the window draws on the wall's place itself: the new-run form, or the empty state
+    /// without a run. A run in front is its page's (`runWorkspace`).
     @ViewBuilder private var canvas: some View {
         if ui.composingRun {
-            NewRunView(connection: content.connection, draft: ui.newRunDraft, projectName: run?.project,
-                       capabilities: liveRunSetup,
-                       create: { path, task, title, key in
-                           try await actions.createRun(path, task, title, key)
-                           showStartedRun()
-                       },
-                       // Cancel returns to where the form was opened: the wall, or the project.
-                       cancel: { ui.composingRun = false },
-                       signIn: shell?.sessions.harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
-                       createInProject: createInProject,
-                       createWithHarness: actions.createRunWithHarness.map { create in
-                           { run in
-                               try await create(run)
-                               showStartedRun()
-                           }
-                       })
-        } else if let run = run {
-            // The coordinator is the same view with the worker region open or closed, so the first
-            // worker arriving, or the last one leaving, changes its width and nothing else.
-            // The split keeps a slot for each overlay: where it sits among the panes and how wide
-            // it is. What shows in a slot is its plugin's.
-            let shown = overlays
-            CoordinatorSplit(fraction: $ui.splitFraction, showsTrailing: showsWorkerPane,
-                             showsFloating: shown.floating != nil,
-                             showsDrawer: shown.side != nil, drawerPinned: shown.sidePinned) {
-                VStack(spacing: 0) {
-                    RunHeader(run: run, canStop: run.canStop && isOnline && !content.isStopping,
-                              showingDetails: $ui.showingRunDetails,
-                              showRuns: { ui.showingRunChooser = true },
-                              showProject: backToProject,
-                              stop: { ui.showingStopConfirmation = true },
-                              share: content.runs.first { $0.id == run.id }.flatMap {
-                                  SystemPlugins.networkRepositoryShare(path: $0.path, name: $0.project, in: shell?.sessions)
-                              })
-                    if let target = ui.returnTarget, target.runID != run.id {
-                        Hairline()
-                        ReturnStrip(target: target, goBack: { followReturn(target) },
-                                    dismiss: { ui.returnTarget = nil })
-                    }
-                }
-            } leading: {
-                coordinatorPane(run)
-            } trailing: {
-                workerPane(run)
-            } floating: {
-                WindowOverlayHost(overlay: shown.floating)
-            } drawer: {
-                WindowOverlayHost(overlay: shown.side)
-            }
-            // The network's hand-offs, reviews and fan-outs are read while a run is in front,
-            // with or without a wall, so their counts and pages stay current.
-            .onAppear { shell?.sessions.networkWallAppeared() }
-            .onDisappear { shell?.sessions.networkWallDisappeared() }
-            // The last worker left: a pane that had the keyboard is gone, so it goes to the coordinator.
-            .onChange(of: showsWorkerPane) { _, open in if !open { workerPaneClosed() } }
-            // A worker moved into or out of a group: the keyboard stays with it.
-            .onChange(of: WallFocus.placement(of: run.wall)) { old, new in wallRegrouped(from: old, to: new) }
+            runForm
         } else {
             emptyState
         }
+    }
+
+    /// The window's canvas without the redesigned shell. The run's workspace is the same page the
+    /// shell resolves for the wall's place (ShellPages.swift), asked with a shell context that has
+    /// nothing to read: the page draws from the run the window files, whose sessions are nil here.
+    private var unshelledCanvas: AnyView {
+        guard let run = runWorkspace else { return AnyView(canvas) }
+        var cockpit = CockpitPages()
+        cockpit.run = run
+        let context = ShellPageContext(place: LiveShell.wall, crumbs: crumbs, title: "", shell: ShellContext(),
+                                       show: { place in show(place: place) }, cockpit: cockpit)
+        return ContributionRegistry.system.page(for: context).view
     }
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: "rectangle.split.2x1").font(.system(size: 32)).foregroundStyle(Palette.working)
             Text("Open a project").font(TypeRole.pageTitle).tracking(-1.1)
-            Text(actions.openProject == nil
+            Text(!canOpenProject
                  ? "Choose a directory and give your coordinator a task."
                  : "Open a folder to keep it in Projects, or start a run and give your coordinator a task.")
                 .font(TypeRole.body).foregroundStyle(.inkSecondary)
@@ -1278,243 +1137,40 @@ struct CockpitScreen: View {
                     .buttonStyle(CapsuleButtonStyle(prominent: true))
                     .disabled(!isOnline)
                 // A folder becomes a project before any run starts in it.
-                if actions.openProject != nil {
+                if canOpenProject {
                     Button { openFolder() } label: { Label("Open Folder…", systemImage: "folder.badge.plus") }
                         .buttonStyle(CapsuleButtonStyle())
-                        .disabled(!isOnline || content.isOpeningProject)
+                        .disabled(!projectFolderCommand.isEnabled())
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func coordinatorPane(_ run: RunContent) -> some View {
-        VStack(spacing: 0) {
-            SectionBar {
-                WallHeading(symbol: "terminal", title: "Coordinator")
-            } trailing: {
-                // With no worker pane, the choice of attention presentation stays reachable here.
-                if !showsWorkerPane { AttentionPresentationMenu(selection: presentationChoice) }
-            }
-            if let coordinator = run.coordinator {
-                let sendMessage: ((String) -> Void)? = actions.messageCoordinator.map { send in { text in send(run.id, text) } }
-                CoordinatorConsole(coordinator: coordinator, assignment: run.task, startedAt: run.startedAt,
-                                   awaiting: run.awaiting, isKeyFocused: paneFocus == coordinator.id,
-                                   sendMessage: sendMessage, sendFollowUp: coordinatorFollowUp(coordinator),
-                                   source: sourceAccess(coordinator),
-                                   providerSession: providerSessionAccess(coordinator)) { request in
-                    open(request)
-                }
-                .focusable()
-                .focusEffectDisabled()
-                .focused(focus.panes, equals: coordinator.id)
-                .simultaneousGesture(TapGesture().onEnded { ui.returnFocusWorkerID = coordinator.id })
-            } else {
-                ContentUnavailableView("Coordinator unavailable", systemImage: "terminal",
-                                       description: Text("The service has not reported a coordinator for this run."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    /// The owner's follow-up to this coordinator, when the feature model's gate is open for it.
-    /// The view asks the gate and holds none of its conditions; the model checks them again on
-    /// every send. Nil without the gate, so a fixture keeps `messageCoordinator`.
-    private func coordinatorFollowUp(_ coordinator: WorkerPresentation) -> ((String) async -> Bool)? {
-        guard let send = actions.sendFollowUp, actions.canSendCoordinatorFollowUp?(coordinator.id) == true
-        else { return nil }
-        let id = coordinator.id
-        return { text in await send(id, text) }
-    }
-
-    /// The wall or the focused worker. The attention side panel is the split's own overlay at its
-    /// trailing edge, beside either one or beside the coordinator when it is alone, so pinning,
-    /// unpinning and the worker region opening or closing keep the same panel with its draft,
-    /// focus and scroll position. Pinned, the pane beside it gives up the panel's width while a
-    /// readable tile is left; otherwise the panel lies over it.
-    private func workerPane(_ run: RunContent) -> some View {
-        VStack(spacing: 0) { workerRegion(run) }
-    }
-
-    @ViewBuilder private func workerRegion(_ run: RunContent) -> some View {
-        if let remoteID = ui.zoomedRemoteWorkerID {
-            SystemPlugins.remoteWorkerZoom(remoteID, in: shell?.sessions, presentation: presentationChoice,
-                                           back: returnToWall, closeUnavailable: { ui.zoomedRemoteWorkerID = nil },
-                                           go: { show(place: $0) })
-        } else if let group = openGroup(in: run), zoomed.map({ group.hasChild($0.id) }) ?? true {
-            // An opened group: its parent pinned over its direct children, or over one zoomed child.
-            groupRegion(group)
-        } else if let zoomed = zoomed {
-            // Inside an opened group this is a worker the group does not hold as a child (its own
-            // parent, or one a request pointed at): the crumb keeps the path, and back returns to it.
-            let trail = openGroup(in: run)?.trail ?? []
-            VStack(spacing: 0) {
-                SectionBar {
-                    WallCrumb(trail: trail, name: zoomed.name, back: { returnToWall() })
-                } trailing: {
-                    HStack(spacing: 12) {
-                        KeyHint(keys: "⌘[", title: backTitle(trail: trail)) { returnToWall() }
-                        AttentionPresentationMenu(selection: presentationChoice)
-                    }
-                }
-                tile(zoomed, variant: .focused)
-                    .coordinateSpace(.named(ConsoleVisibility.viewport))
-                controlDock(for: zoomed)
-            }
-        } else {
-            let count = run.wall.workers.count
-            VStack(spacing: 0) {
-                SectionBar {
-                    WallHeading(symbol: "square.grid.2x2", title: "Worker wall", count: count > 0 ? count : nil)
-                } trailing: {
-                  HStack(spacing: 12) {
-                    // Offered only where the wall can actually be regrouped.
-                    if let chooseGrouping = actions.chooseWallGrouping {
-                        Button { chooseGrouping() } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "square.stack.3d.up").font(.system(size: 11))
-                                Text("Group by parent")
-                                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
-                                Hairline(vertical: true).frame(height: 17).padding(.horizontal, 3)
-                                Image(systemName: "square.grid.2x2").font(.system(size: 12))
-                            }
-                            .font(.system(size: 12))
-                            .foregroundStyle(.inkSecondary)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Wall grouping: by parent")
-                    }
-                    AttentionPresentationMenu(selection: presentationChoice)
-                  }
-                }
-                WorkerWall(layout: run.wall, collapsed: ui.collapsedGroups,
-                           scrollOffset: $ui.wallScrollOffset, reveal: ui.wallReveal,
-                           toggleGroup: { id in toggleGroup(id) },
-                           openGroup: { id in openGroup(id) }) { worker in
-                    // The dock sits under the tile, outside its shell.
-                    VStack(spacing: 0) {
-                        tile(worker, variant: .wall).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        controlDock(for: worker)
-                    }
-                } footer: {
-                    // In the wall's own scroll, so remote work never takes height from the tiles.
-                    remoteBand
-                }
-                HStack(spacing: 17) {
-                    // Back from the wall is the run's project, as back from a worker is the wall.
-                    if shell != nil, content.selectedProject != nil {
-                        KeyHint(keys: "⌘[", title: "Project") { returnToWall() }
-                    }
-                    KeyHint(keys: "⌘1", title: "Coordinator") { focusCoordinator() }
-                    KeyHint(keys: "⇧⌘A", title: "Next request", isEnabled: !content.pending.isEmpty) { nextRequest() }
-                    KeyHint(keys: "⌘]", title: "Zoom worker", isEnabled: count > 0) { zoomFocused() }
-                    Spacer(minLength: 0)
-                }
-                .frame(height: 31, alignment: .bottom)
-                .padding(.bottom, -11)
-            }
-        }
-    }
-
-    /// An opened group in the worker pane. The parent stays pinned across the top, outside the
-    /// scroll, while its direct children tile under it as a wall of their own, or while one of
-    /// them is zoomed under it. The remote band belongs to the wall and is not drawn here.
-    private func groupRegion(_ group: OpenGroup) -> some View {
-        let child = zoomed
-        // The crumb names the levels above what is shown: over the children that is every opened
-        // group but this one, over a zoomed child it is all of them.
-        let trail = child == nil ? Array(group.trail.dropLast()) : group.trail
-        let count = group.inside.children.count
-        return VStack(spacing: 0) {
-            SectionBar {
-                WallCrumb(trail: trail, name: child?.name ?? group.parent.name, back: { returnToWall() }) {
-                    if child == nil { WallCount(count: count, noun: count == 1 ? "nested worker" : "nested workers") }
-                }
-            } trailing: {
-                HStack(spacing: 12) {
-                    KeyHint(keys: "⌘[", title: backTitle(trail: trail)) { returnToWall() }
-                    AttentionPresentationMenu(selection: presentationChoice)
-                }
-            }
-            // The parent's slot is the frame's own, planned from the height alone: zooming a child
-            // or leaving it swaps only the content under the parent.
-            GroupZoomFrame(zoomsChild: child != nil) { form in
-                pinnedParent(group.parent, form: form)
-            } content: {
-                if let child {
-                    VStack(spacing: 0) {
-                        tile(child, variant: .focused)
-                            .coordinateSpace(.named(ConsoleVisibility.viewport))
-                        controlDock(for: child)
-                    }
-                } else {
-                    groupWall(group)
-                }
-            } hints: {
-                HStack(spacing: 17) {
-                    KeyHint(keys: "⌘1", title: "Coordinator") { focusCoordinator() }
-                    KeyHint(keys: "⇧⌘A", title: "Next request", isEnabled: !content.pending.isEmpty) { nextRequest() }
-                    KeyHint(keys: "⌘]", title: "Zoom worker") { zoomFocused() }
-                    Spacer(minLength: 0)
-                }
-                .frame(height: 31, alignment: .bottom)
-                .padding(.bottom, -11)
-            }
-        }
-    }
-
-    /// The opened group's parent, pinned: its wall tile where the pane leaves a readable row
-    /// under it, otherwise its identity and status alone. Keyed by the parent, so a deeper group's
-    /// parent is its own view.
-    @ViewBuilder private func pinnedParent(_ parent: WorkerPresentation, form: GroupZoomPlan.Parent) -> some View {
-        switch form {
-        case .tile(let height):
-            VStack(spacing: 0) {
-                tile(parent, variant: .wall).frame(maxWidth: .infinity, maxHeight: .infinity)
-                controlDock(for: parent)
-            }
-            .frame(height: height)
-            // The pinned tile is always in view, so its request counts as shown.
-            .coordinateSpace(.named(ConsoleVisibility.viewport))
-            .id(parent.id)
-        case .strip:
-            tile(parent, variant: .wall, identityOnly: true)
-                .fixedSize(horizontal: false, vertical: true)
-                .id(parent.id)
-        }
-    }
-
-    /// The opened group's direct children as one grid of peers, laid out by the wall's own plan
-    /// in the room under the parent. A child that delegated workers of its own carries a dock
-    /// under its tile with the way into its group. Each opened group keeps its own scroll
-    /// position by its ID.
-    private func groupWall(_ group: OpenGroup) -> some View {
-        let id = group.parent.id
-        let offset = Binding<CGFloat>(get: { ui.groupScrollOffsets[id] ?? 0 },
-                                      set: { ui.groupScrollOffsets[id] = $0 })
-        return WorkerWall(layout: group.inside.wall, collapsed: [],
-                          scrollOffset: offset, reveal: ui.wallReveal,
-                          toggleGroup: { _ in }) { worker in
-            VStack(spacing: 0) {
-                tile(worker, variant: .wall).frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let nested = group.inside.branches[worker.id] {
-                    WallBranchDock(name: worker.name, status: GroupBranchStatus(nested: nested)) { openGroup(worker.id) }
-                }
-                controlDock(for: worker)
-            }
-        }
-        // A deeper group is another grid, with its own scroll position.
-        .id(id)
-    }
-
-    /// The Network contribution in the wall's scroll, below the local worker tiles.
-    private var remoteBand: some View {
-        SystemPlugins.remoteWallBand(in: shell?.sessions, theme: theme, focus: focus.remoteTiles,
-                                    zoom: { workerID in
-                                        ui.zoomedWorkerID = nil
-                                        ui.zoomedRemoteWorkerID = workerID
-                                    }, go: { show(place: $0) })
+    /// The run this window shows in its workspace, as it hands it to the page that draws the run:
+    /// this draw's values, the worker console, and what the page asks of the window. Nil in the
+    /// new-run form and without a run, which the window draws itself. Each closure reads the
+    /// window's values when it runs, so none holds what was true when the page was drawn.
+    private var runWorkspace: WindowRunWorkspace? {
+        guard !ui.composingRun, let run else { return nil }
+        return WindowRunWorkspace(
+            run: run, zoomed: zoomed, workspace: workspace, overlays: overlays,
+            showsWorkerPane: showsWorkerPane, presentationChoice: presentationChoice, sessions: shell?.sessions,
+            tile: { worker, variant, identityOnly in AnyView(tile(worker, variant: variant, identityOnly: identityOnly)) },
+            open: { request in open(request) },
+            nextRequest: { nextRequest() },
+            back: { returnToWall() },
+            zoomFocused: { zoomFocused() },
+            focusCoordinator: { focusCoordinator() },
+            toggleGroup: { id in toggleGroup(id) },
+            openGroup: { id in openGroup(id) },
+            show: { place in show(place: place) },
+            showProject: backToProject,
+            followReturn: { target in followReturn(target) },
+            // The last worker left: a pane that had the keyboard is gone, so it goes to the coordinator.
+            workerPaneClosed: { workerPaneClosed() },
+            // A worker moved into or out of a group: the keyboard stays with it.
+            regrouped: { old, new in wallRegrouped(from: old, to: new) })
     }
 
     /// The remote tiles supply their keys to the window's shared keyboard focus.
@@ -1522,81 +1178,39 @@ struct CockpitScreen: View {
         SystemPlugins.remoteWallWorkerIDs(in: shell?.sessions)
     }
 
-    private func controlDock(for worker: WorkerPresentation) -> some View {
-        SystemPlugins.remoteControlDock(for: worker.id, in: shell?.sessions, go: { show(place: $0) })
-    }
-
-    private func tile(_ worker: WorkerPresentation, variant: WorkerTile.Variant, identityOnly: Bool = false) -> some View {
+    private func tile(_ worker: WorkerPresentation, variant: WorkerPaneVariant, identityOnly: Bool = false) -> some View {
         let openRequest: (() -> Void)? = worker.request.map { request in { open(request) } }
         // The worker's further requests, by ID. Repeated presses step past the one already shown.
         let further = worker.allRequests.dropFirst()
         let openFurtherRequest: (() -> Void)? = (further.first { $0.id != ui.activeRequestID } ?? further.first)
             .map { request in { open(request) } }
-        // The exact pending request a queued follow-up waits for, through the same ID routing: its
-        // inline form when it is the one shown there, otherwise Attention. Never Next request.
-        let openFollowUpBlocker: (() -> Void)? = worker.followUpReceipts?.blockingRequest
-            .map { request in { open(request) } }
-        // One mapping for every surface of a worker (wall tile, focused view, action list). Each
-        // action is offered only where it exists and the service says it applies to this worker
-        // now; every closure is bound to this worker's ID.
-        let held = worker.control == .held
-        // An exited or checking Claude adapter offers no take control, handback, interrupt or
-        // follow-up. One gate decides taking and returning control, read from the same policy as
-        // the model, so fixtures without model gates agree with the live app. Stop and passive
-        // source remain.
+        // Harness availability is supplied to the Agents operations, along with the window's
+        // current focus and existing confirmation route.
         let controlAllowed = ProviderAvailability.allowsControl(worker.providerAvailability)
-        let canControl = controlAllowed && (actions.canControlWorker?(worker.id) ?? true)
-        let canInterrupt = controlAllowed && (actions.canInterruptWorker?(worker.id) ?? true)
-        let canStop = actions.canStopWorker?(worker.id) ?? true
-        let handBack: (() -> Void)? = held && canControl
-            ? actions.handBack.map { handBack in { handBack(worker.id) } } : nil
-        let sendInput: ((String) async -> Bool)? = controlAllowed ? actions.sendFollowUp.map { send in
-            { text in await send(worker.id, text) }
-        } : nil
-        let followUpContext = sendInput == nil ? nil : followUpContextAccess(worker)
-        let takeControl: (() -> Void)? = !held && canControl
-            ? actions.takeControl.map { take in { take(worker.id) } } : nil
-        let interrupt: (() -> Void)? = canInterrupt
-            ? actions.interruptWorker.map { interrupt in { interrupt(worker.id) } } : nil
-        // Stopping asks first, naming this worker.
-        let stop: (() -> Void)? = canStop && actions.stopWorker != nil
-            ? { ui.stopWorkerCandidate = StopWorkerCandidate(id: worker.id, name: worker.name) } : nil
-        // The richer action list exists only where the service offers worker operations. Viewing the
-        // assignment and sending a follow-up open the worker, where both are shown.
+        var tileActions = SystemPlugins.workerConsoleActions(
+            for: worker, variant: variant, in: actions, ui: ui, allowsControl: controlAllowed,
+            openWorker: { toggleZoom(worker.id) },
+            focusWorker: { if ui.zoomedWorkerID != worker.id { toggleZoom(worker.id) } },
+            confirmStop: { ui.stopWorkerCandidate = StopWorkerCandidate(id: worker.id, name: worker.name) },
+            openBlockingRequest: { request in open(request) })
+        tileActions.toggleZoom = { toggleZoom(worker.id) }
+        tileActions.openRequest = openRequest
+        tileActions.openFurtherRequest = openFurtherRequest
+        tileActions.copyID = { copy(worker.id) }
+        tileActions.share = SystemPlugins.networkWorkerShare(id: worker.id, name: worker.name, in: shell?.sessions)
         let rich = actions.offersWorkerOperations
-        let showWorker: (() -> Void)? = rich && variant == .wall ? { toggleZoom(worker.id) } : nil
-        // A follow-up is written in the focused worker. Taking control first when it is not held.
-        let followUp: (() -> Void)? = rich && sendInput != nil && (held || takeControl != nil)
-            ? { if !held { takeControl?() }; if ui.zoomedWorkerID != worker.id { toggleZoom(worker.id) } } : nil
-        let tileActions = WorkerTileActions(
-            toggleZoom: { toggleZoom(worker.id) },
-            openRequest: openRequest,
-            openFurtherRequest: openFurtherRequest,
-            openFollowUpBlocker: openFollowUpBlocker,
-            copyID: { copy(worker.id) },
-            handBack: handBack,
-            sendInput: sendInput,
-            followUpContext: followUpContext,
-            removeQueued: controlAllowed ? actions.cancelFollowUp.map { cancel in { message in cancel(worker.id, message) } } : nil,
-            isBusy: actions.workerIsBusy?(worker.id) ?? false,
-            viewAssignment: showWorker,
-            followUp: followUp,
-            takeControl: takeControl,
-            interrupt: interrupt,
-            stop: stop,
-            share: SystemPlugins.networkWorkerShare(id: worker.id, name: worker.name, in: shell?.sessions))
         let menuPresented: Binding<Bool>? = rich ? Binding(
             get: { ui.actionMenuWorkerID == worker.id },
             set: { open in
                 if open { ui.actionMenuWorkerID = worker.id }
                 else if ui.actionMenuWorkerID == worker.id { ui.actionMenuWorkerID = nil }
             }) : nil
-        return WorkerTile(worker: worker, variant: variant, identityOnly: identityOnly,
-                          isKeyFocused: paneFocus == worker.id,
-                          reply: variant == .focused ? replyContext : nil, actions: tileActions,
-                          menuPresented: menuPresented, source: sourceAccess(worker),
-                          providerSession: providerSessionAccess(worker),
-                          actionAccessory: ui.workerActionAccessory(for: worker, copy: copy))
+        return SystemPlugins.workerConsole(for: worker, variant: variant, identityOnly: identityOnly,
+                                           isKeyFocused: paneFocus == worker.id,
+                                           reply: variant == .focused ? replyContext : nil, actions: tileActions,
+                                           menuPresented: menuPresented, source: consoleSource(for: worker),
+                                           providerSession: consoleProviderSession(for: worker),
+                                           actionAccessory: ui.workerActionAccessory(for: worker, copy: copy))
             .focusable()
             .focusEffectDisabled()
             .focused(focus.panes, equals: worker.id)
@@ -1604,159 +1218,17 @@ struct CockpitScreen: View {
             .modifier(ConsoleVisibilityReport(key: ConsoleVisibility.key(variant, worker.id), ui: ui))
     }
 
-    /// Source access for a console that hosts the inspector: a wall tile, the focused worker or
-    /// the coordinator. Nil for a worker without a provider session, and where no source can be
-    /// read, so those consoles are unchanged. The inspection is handed over only when it is this
-    /// worker's, so another worker's records are never drawn here.
-    private func sourceAccess(_ worker: WorkerPresentation) -> ConsoleSourceAccess? {
-        guard let session = worker.session, let intents = actions.source else { return nil }
-        let id = worker.id
-        let isPresented = Binding(
-            get: { ui.sourceInspectorWorkerID == id },
-            set: { shown in
-                if shown { ui.sourceInspectorWorkerID = id }
-                else if ui.sourceInspectorWorkerID == id { ui.sourceInspectorWorkerID = nil }
-            })
-        let panel = ConsoleSourceAccess.Panel(
-            isPresented: isPresented,
-            inspection: content.sourceInspection.flatMap { $0.workerID == id ? $0 : nil },
-            select: { source in intents.select(source) },
-            loadMore: { intents.loadMore() },
-            retry: { intents.retry() },
-            copy: { text in copy(text) },
-            follow: { intents.follow?() },
-            // Changes when the worker gains an entry or changes state, not as text streams into
-            // an entry, so the open source is checked for new records at that pace.
-            revision: "\(worker.transcript.count) \(worker.state)")
-        return ConsoleSourceAccess(workerName: worker.name, client: worker.client, session: session,
-                                   open: { ui.presentSource(of: id) }, panel: panel)
-    }
-
-    /// File context for a worker's focused follow-up, bound to that worker's checkout and the
-    /// prompt content its session accepts. Nil where the session or the service offers none.
-    private func followUpContextAccess(_ worker: WorkerPresentation) -> FollowUpContextAccess? {
-        guard let scope = worker.followUpContextScope, let sendContext = actions.sendFollowUpWithContext,
-              let prepare = actions.prepareFollowUpContext else { return nil }
-        let id = worker.id
-        return FollowUpContextAccess(
-            linkUnavailable: scope.linkUnavailableReason,
-            snapshotUnavailable: scope.snapshotUnavailableReason,
-            prepare: { url, kind in prepare(url, kind, scope) },
-            send: { text, context in await sendContext(id, text, context) })
-    }
-
-    /// Provider-session access for a console: a wall tile, the focused worker or the coordinator.
-    /// Nil where `ProviderSessionAccess.isOffered` says the worker has no action and where the
-    /// service offers none. The reading is handed over only when it is this worker's, and reattach
-    /// always names this worker.
-    private func providerSessionAccess(_ worker: WorkerPresentation) -> ProviderSessionAccess? {
-        guard ProviderSessionAccess.isOffered(to: worker), let intents = actions.providerSession else { return nil }
-        let session = worker.session
-        let id = worker.id
-        let isPresented = Binding(
-            get: { ui.providerSessionWorkerID == id },
-            set: { shown in
-                if shown { ui.providerSessionWorkerID = id }
-                else if ui.providerSessionWorkerID == id { ui.providerSessionWorkerID = nil }
-            })
-        let panel = ProviderSessionAccess.Panel(
-            isPresented: isPresented,
-            inspection: intents.inspection().flatMap { $0.workerID == id ? $0 : nil },
-            refresh: { intents.refresh() },
-            discover: { intents.discover() },
-            loadMore: { intents.loadMore() },
-            reattach: { acknowledge in intents.reattach(id, acknowledge) },
-            copy: { text in copy(text) },
-            isCoordinator: worker.isCoordinator)
-        return ProviderSessionAccess(workerID: id, workerName: worker.name, client: worker.client, session: session,
-                                     open: { ui.presentProviderSession(of: id) }, panel: panel)
-    }
-
     // MARK: Intents
-
-    /// Opens the run form. From a project it is that project's: its recorded folder, fixed, and
-    /// its ID for the request. Otherwise the directory starts at the open run's and can be chosen.
-    private func startComposing(in project: ProjectEntry? = nil) {
-        if let project {
-            ui.newRunDraft = NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path))
-        } else {
-            // The last directory used is this Mac's. It is no default for a headless host's service.
-            let recent = shell?.sessions.hosts?.serviceName == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
-            ui.newRunDraft = NewRunDraft(path: run?.path ?? recent ?? "")
-        }
-        ui.composingRun = true
-    }
-
-    /// Starts a run in a recorded project by its ID, then shows its wall. Nil where the service
-    /// records no projects.
-    private var createInProject: (@MainActor (String, String, String?, String) async throws -> Void)? {
-        guard let create = actions.createRunInProject else { return nil }
-        let start: @MainActor (String, String, String?, String) async throws -> Void = { projectID, task, title, key in
-            try await create(projectID, task, title, key)
-            showStartedRun()
-        }
-        return start
-    }
-
-    /// A run was started from the form. The model selected it; the window shows its wall, unzoomed.
-    private func showStartedRun() {
-        ui.composingRun = false
-        ui.shellPlace = LiveShell.wall
-        ui.zoomedRemoteWorkerID = nil
-        ui.zoomAfterSelection = nil
-    }
 
     /// Shows one run's wall by its exact ID, zoomed to a worker when one is named.
     private func openRun(_ id: String, worker: String? = nil) {
         ui.showRun(id, worker: worker, current: run?.id, selectRun: { actions.selectRun($0) })
     }
 
-    /// Records a folder as a project. On this Mac the folder comes from the system's picker. On a
-    /// headless host's service the person types that host's own path: a folder picked here would
-    /// be a path on the wrong machine.
     private func openFolder() {
-        guard isOnline, actions.openProject != nil, !content.isOpeningProject else { return }
-        if let host = shell?.sessions.hosts?.serviceName {
-            ui.folderPathHost = host
-            ui.folderPathProblem = nil
-            ui.promptingFolderPath = true
-            return
-        }
-        if let path = ProjectFolderPicker.pick() { register(folder: path) }
-    }
-
-    /// The path typed for a headless host. One that isn't absolute is asked for again.
-    private func openTypedFolder() {
-        guard let path = ProjectFolderPicker.typed(ui.folderPathDraft) else {
-            ui.folderPathProblem = "That isn’t an absolute path. Start it with a slash."
-            Task {
-                // The prompt is put away by its button first.
-                try? await Task.sleep(for: .milliseconds(250))
-                ui.promptingFolderPath = true
-            }
-            return
-        }
-        ui.folderPathDraft = ""
-        ui.folderPathProblem = nil
-        register(folder: path)
-    }
-
-    /// Sends the folder to the service and shows the project it recorded. An older service has no
-    /// catalog: the run form opens on the folder, and the folder is listed once a run names it.
-    private func register(folder path: String) {
-        guard let open = actions.openProject else { return }
-        Task {
-            switch await open(path) {
-            case .opened(let project):
-                ui.showProject(project.id)
-            case .noCatalog:
-                ui.shellPlace = LiveShell.wall
-                ui.newRunDraft = NewRunDraft(path: path)
-                ui.composingRun = true
-            case .refused:
-                break
-            }
-        }
+        let action = projectFolderCommand
+        guard action.isEnabled() else { return }
+        action.perform()
     }
 
     private func send(_ request: RequestPresentation) {
@@ -1845,16 +1317,11 @@ struct CockpitScreen: View {
         let focus = focus
         guard let run, !ui.composingRun, !ui.wallHidden else { return false }
         if let pane = focus.panes.key(of: leaf) {
-            if pane == run.coordinator?.id { return true }
-            guard ui.zoomedRemoteWorkerID == nil, run.wall.workers.contains(where: { $0.id == pane }) else { return false }
-            // A zoomed worker or an open group fills the worker pane with its own tiles.
-            if let zoomed = ui.zoomedWorkerID { return zoomed == pane || !ui.groupPath.isEmpty }
-            if !ui.groupPath.isEmpty { return true }
-            return WallFocus.foldedGroup(hiding: pane, layout: run.wall, collapsed: ui.collapsedGroups) == nil
+            return localWallDrawsPane(pane, in: run)
         }
         if let remote = focus.remoteTiles.key(of: leaf) {
-            return ui.zoomedWorkerID == nil && ui.zoomedRemoteWorkerID == nil && ui.groupPath.isEmpty
-                && WallFocus.remoteReturnTarget(remote, listed: remoteWorkerIDs) != nil
+            return ui.zoomedWorkerID == nil && ui.zoomedRemoteWorkerID == nil && !wallHasOpenGroup
+                && SystemPlugins.remoteWallReturnTarget(remote, listed: remoteWorkerIDs) != nil
         }
         if let reply = focus.replies.key(of: leaf) {
             return reply == content.shownInlineRequestID(ui) || overlays.draws(leaf)
@@ -1937,14 +1404,7 @@ struct CockpitScreen: View {
     /// the group's pinned parent, as a zoom moves it to the zoomed worker.
     private func openGroup(_ groupID: String) {
         guard let run else { return }
-        var route = route(in: run)
-        route.open(groupID, from: paneFocus ?? ui.lastPaneFocusID, in: run.wall)
-        ui.zoomedRemoteWorkerID = nil
-        ui.zoomedWorkerID = route.zoomedWorkerID
-        ui.groupPath = route.groups
-        // A group opened again starts at the top; one returned to keeps its place.
-        ui.groupScrollOffsets[groupID] = nil
-        ui.returnFocusWorkerID = groupID
+        openWallGroup(groupID, in: run, from: paneFocus)
         refocus(groupID)
     }
 
@@ -1963,46 +1423,11 @@ struct CockpitScreen: View {
             return
         }
         guard let run else { return }
-        var route = route(in: run)
-        let stale = ui.zoomedWorkerID
-        guard let back = route.back() else {
-            // A zoomed worker the run no longer lists: the wall is already showing.
-            ui.zoomedWorkerID = nil
-            ui.groupPath = []
-            if let stale { returnToWallTile(stale, in: run); return }
-            // Already on the wall: back is the run's project.
-            if shell != nil, !ui.composingRun, !ui.wallHidden, let project = content.selectedProject {
-                ui.showProject(project.key)
-            }
-            return
+        if backOnLocalWall(in: run, refocus: refocus, reveal: revealAfterReturn) { return }
+        // Already on the wall: back is the run's project.
+        if shell != nil, !ui.composingRun, !ui.wallHidden, let project = SystemPlugins.selectedProject(in: content) {
+            ui.showProject(project.key)
         }
-        ui.zoomedWorkerID = route.zoomedWorkerID
-        ui.groupPath = route.groups
-        switch back {
-        case .unzoomed(let workerID):
-            guard route.groupID != nil else { returnToWallTile(workerID, in: run); return }
-        case .closed(let level):
-            ui.groupScrollOffsets[level.groupID] = nil
-        }
-        let target = route.focus(after: back, in: run.wall, collapsed: ui.collapsedGroups, coordinator: run.coordinator?.id)
-        ui.returnFocusWorkerID = target
-        guard let target else { return }
-        refocus(target)
-        // Leaving a group only restores where its level was scrolled to. A zoomed child is also
-        // brought into view, as a zoomed tile is on the wall.
-        if case .unzoomed = back, target != run.coordinator?.id { revealAfterReturn(target) }
-    }
-
-    /// Back on the wall from a zoomed worker, with the keyboard on its tile.
-    private func returnToWallTile(_ preferred: String, in run: RunContent) {
-        let target = WallFocus.returnTarget(preferred: preferred, layout: run.wall, coordinator: run.coordinator?.id)
-        ui.returnFocusWorkerID = target
-        guard let target else { return }
-        if let group = WallFocus.foldedGroup(hiding: target, layout: run.wall, collapsed: ui.collapsedGroups) {
-            ui.collapsedGroups.remove(group)
-        }
-        refocus(target)
-        if target != run.coordinator?.id { revealAfterReturn(target) }
     }
 
     /// Back from a remote worker's zoom: the keyboard returns to that worker's own tile while the
@@ -2012,10 +1437,9 @@ struct CockpitScreen: View {
     /// the pane the developer was actually in, never one a request pointed at.
     private func returnFromRemote(_ remoteID: String) {
         guard let run else { return }
-        let fallback = WallFocus.returnTarget(preferred: ui.lastPaneFocusID, layout: run.wall,
-                                              coordinator: run.coordinator?.id)
+        let fallback = SystemPlugins.localWallReturnTarget(ui.lastPaneFocusID, in: run)
         ui.returnFocusWorkerID = fallback
-        guard let tile = WallFocus.remoteReturnTarget(remoteID, listed: remoteWorkerIDs) else {
+        guard let tile = SystemPlugins.remoteWallReturnTarget(remoteID, listed: remoteWorkerIDs) else {
             if let fallback { refocus(fallback) }
             return
         }
@@ -2040,18 +1464,8 @@ struct CockpitScreen: View {
     /// that did not hold the keyboard is never given it.
     private func wallRegrouped(from old: [String: String], to new: [String: String]) {
         let justLost = paneFocusLoss.flatMap { loss in Date().timeIntervalSince(loss.at) < 0.4 ? loss.id : nil }
-        guard let held = paneFocus ?? justLost, WallFocus.regrouped(held, from: old, to: new) else { return }
-        Task {
-            // Twice, like every focus set after views move: AppKit can clear the first one.
-            for delay in [120, 240] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard ui.zoomedWorkerID == nil, ui.zoomedRemoteWorkerID == nil else { return }
-                if WallFocus.restoresFocus(paneFocus: paneFocus, replyFocus: replyFocus, textHasKeyboard: textHasKeyboard) {
-                    paneFocus = held
-                }
-            }
-            if paneFocus == held { ui.revealOnWall(held) }
-        }
+        regroupLocalWall(from: old, to: new, held: paneFocus ?? justLost, focus: focus,
+                         textHasKeyboard: { textHasKeyboard })
     }
 
     /// Brings the tile into view once the wall is back and has returned to its kept offset.
@@ -2059,7 +1473,7 @@ struct CockpitScreen: View {
         Task {
             try? await Task.sleep(for: .milliseconds(160))
             guard ui.zoomedWorkerID == nil, ui.zoomedRemoteWorkerID == nil else { return }
-            ui.revealOnWall(workerID)
+            revealWallTile(workerID)
         }
     }
 
@@ -2098,7 +1512,7 @@ struct CockpitScreen: View {
     }
 
     private func toggleGroup(_ id: String) {
-        if ui.collapsedGroups.contains(id) { ui.collapsedGroups.remove(id) } else { ui.collapsedGroups.insert(id) }
+        toggleWallGroup(id)
     }
 
     private func copy(_ value: String) {
@@ -2113,12 +1527,9 @@ struct CockpitScreen: View {
         if ui.zoomAfterSelection != nil { ui.zoomedRemoteWorkerID = nil }
         ui.zoomedWorkerID = ui.zoomAfterSelection
         ui.zoomAfterSelection = nil
-        ui.collapsedGroups.removeAll()
-        ui.groupPath = []
-        ui.groupScrollOffsets = [:]
-        ui.wallScrollOffset = 0
+        resetLocalWall()
         ui.showingRunDetails = false
-        ui.sourceInspectorWorkerID = nil
+        closeConsoleSource()
         ui.dismissWorkerActionAccessory()
         ui.returnFocusWorkerID = ui.zoomedWorkerID ?? run?.coordinator?.id
     }
@@ -2184,28 +1595,6 @@ struct CockpitScreen: View {
             }
             ui.initialPaneFocus = nil
             ui.initialReplyFocus = nil
-        }
-    }
-}
-
-// MARK: - Folder path prompt
-
-/// Asks for a folder's path on the headless host whose service is in use. A native alert with one
-/// field: Open Folder on this Mac uses the system's folder picker instead, and the two are never
-/// mixed, so a path of this Mac is not sent to a host by mistake.
-struct FolderPathPrompt: ViewModifier {
-    @Bindable var ui: CockpitPresentationState
-    let open: () -> Void
-
-    func body(content: Content) -> some View {
-        content.alert("Open a folder on \(ui.folderPathHost)", isPresented: $ui.promptingFolderPath) {
-            TextField("/absolute/path/on/\(ui.folderPathHost)", text: $ui.folderPathDraft)
-                .autocorrectionDisabled()
-            Button("Open Folder") { open() }
-            Button("Cancel", role: .cancel) { ui.folderPathProblem = nil }
-        } message: {
-            Text(ui.folderPathProblem
-                 ?? "Type the folder’s absolute path on \(ui.folderPathHost). This Mac’s folders are not on that host.")
         }
     }
 }
@@ -2395,8 +1784,8 @@ struct WorkspaceScreenProbe: NSViewRepresentable {
 /// The production cockpit. It maps the feature model to presentation values on every refresh and
 /// routes each intent back to the model by run or request ID.
 struct CockpitView: View {
-    @Environment(ConsoleDisclosureStore.self) private var disclosures
     let model: CommanderWindowServices
+    let companionContext: @MainActor (CockpitPresentationState) -> WindowCompanionContext
     @State private var ui = CockpitView.initialState()
     /// Each system plugin's state for this window (WindowSessions.swift), filled once in `body`.
     @State private var sessions = WindowSessions()
@@ -2409,17 +1798,6 @@ struct CockpitView: View {
     /// Where the developer's choice of attention presentation is kept on this Mac.
     private static let attentionPresentationKey = "attentionPresentation"
     private static let attentionPanelPinnedKey = "attentionPanelPinned"
-    /// Where the divider's position is kept on this Mac, once the developer has moved it.
-    static let coordinatorSplitKey = "coordinatorSplitFraction"
-
-    /// The kept divider position, when there is a usable one. A value outside the divider's own
-    /// limits is not a position the developer could have set, so the default applies.
-    static func storedSplitFraction(in defaults: UserDefaults = .standard) -> Double? {
-        guard let stored = defaults.object(forKey: coordinatorSplitKey) as? Double,
-              WorkspaceSplitGeometry.fractionLimits.contains(stored) else { return nil }
-        return stored
-    }
-
     /// Starts from the stored choice when there is one. Without one the side-panel default applies
     /// and nothing is written, so a default never replaces a choice.
     private static func initialState() -> CockpitPresentationState {
@@ -2434,7 +1812,7 @@ struct CockpitView: View {
         if let pinned = UserDefaults.standard.object(forKey: attentionPanelPinnedKey) as? Bool {
             ui.drawerPinned = pinned
         }
-        if let fraction = storedSplitFraction() { ui.splitFraction = fraction }
+        SystemPlugins.restoreWorkerRegionSplit(in: ui)
         return ui
     }
 
@@ -2469,9 +1847,8 @@ struct CockpitView: View {
                 let ui = ui, model = model, sessions = sessions
                 routerAttachment = CommanderWindowRouter.shared.attach({ request in
                     sessions.openWindowRequest(request, in: ui)
-                }, follow: { link in
-                    // An agentcommander://run/… or …/project/… link, also one that waited for a cold launch.
-                    Self.follow(link, in: ui, model: model)
+                }, follow: { url in
+                    SystemPlugins.followWindowLink(url, in: ui, model: model)
                 }, ask: { link in
                     // An agentcommander://plugin/… link waits in a sheet for the person's answer.
                     model.contributionHost.pendingLink = link
@@ -2529,7 +1906,7 @@ struct CockpitView: View {
             .onAppear {
                 // Each plugin's companion is started once, however often the window appears.
                 companions.start(model.contributions.registry.windowCompanions(
-                    in: .window(model: model, ui: ui, actions: actions, disclosures: disclosures)))
+                    in: companionContext(ui)))
             }
             // Written only when the developer changes it from the menu.
             .onChange(of: ui.attentionPresentation) { _, mode in
@@ -2540,29 +1917,8 @@ struct CockpitView: View {
             }
             // Written only when the developer moves the divider: nothing else sets the share.
             .onChange(of: ui.splitFraction) { _, fraction in
-                UserDefaults.standard.set(fraction, forKey: Self.coordinatorSplitKey)
+                SystemPlugins.saveWorkerRegionSplit(fraction)
             }
-    }
-
-    /// Follows a run or project link: shows the run's wall or the project's overview, by exact ID,
-    /// on the service the app is using. It only navigates: nothing is started, stopped or sent,
-    /// and the service in use is never changed for a link. A target the service doesn't list yet
-    /// (a run just started from Terminal, whose stream hasn't arrived) is waited for, bounded;
-    /// one that never shows leaves the window where it is and says so. A newer link takes over.
-    /// The lookup is the window's Agents session's one task, so it ends when the window leaves the
-    /// router and never outlives the window.
-    @MainActor static func follow(_ link: CommanderLink, in ui: CockpitPresentationState, model: CommanderWindowServices) {
-        model.agentsSession.follow(link) { [weak model] result in
-            guard let model else { return }
-            switch result {
-            case .missing(let link, let serviceName):
-                model.notice = "Couldn’t open the link. \(link.subject) isn’t on \(serviceName)."
-            case .found(.run(let id)):
-                ui.showRun(id, current: model.selectedID, selectRun: { model.select($0) })
-            case .found(.project(let id)):
-                ui.showProject(id)
-            }
-        }
     }
 
     /// The window's sessions, one per system plugin, made once and kept for as long as the window
@@ -2571,6 +1927,7 @@ struct CockpitView: View {
         let sessions = sessions
         guard !sessions.holdsLiveSessions else { return sessions }
         let ui = ui, model = model
+        SystemPlugins.installLiveAgentsConsole(from: model, in: ui)
         ui.bindWorkerActionAccessory(using: self.actions)
         // Each is filed under its plugin's ID (SystemPluginList.swift).
         sessions.installLive(
