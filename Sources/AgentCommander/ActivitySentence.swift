@@ -1624,9 +1624,9 @@ enum ActivityConversation {
             case .entry(let entry):
                 // A provider notice that does not fold (a warning, an error, or one with no
                 // stated level) stays, where it arrived. Every other entry is left out.
-                // Chosen by the notice's level alone: no title is read or prepared here.
-                // A history gap also stays: the reader of a short window still learns of it.
-                if entry.origin?.notice?.folds == false || entry.origin?.isHistoryGap == true { shown.append(item) }
+                // History gaps and non-folding legacy signals also stay in the recent view.
+                if entry.origin?.notice?.folds == false || entry.origin?.isHistoryGap == true
+                    || entry.providerSignal?.folds == false { shown.append(item) }
             case .plan, .approval, .card, .turnEnd, .formOutcome, .message:
                 break
             }

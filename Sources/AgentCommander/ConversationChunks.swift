@@ -87,6 +87,8 @@ struct TranscriptOrigin: Equatable, Sendable {
     /// Set on the service's own message for a provider observation gap: output this console did
     /// not receive. Pretty draws it as the history gap row; see `historyGapKind`.
     var isHistoryGap = false
+    /// The service's typed legacy signal, independent of any ACP source reference.
+    var providerSignal: ProviderSignalMark? = nil
 }
 
 enum ConversationChunks {
@@ -142,7 +144,7 @@ enum ConversationChunks {
     /// tool call or result.
     static func bridges(open: Key?, message: AGUIMessage) -> Bool {
         guard message.toolCallID == nil, message.toolCalls?.isEmpty ?? true, !message.hasStructuredContent,
-              message.role != "tool" else { return false }
+              message.role != "tool", ProviderSignalMark(message: message) == nil else { return false }
         let acp: [String: AGUIValue]? = if case .object(let fields)? = message.metadata?["acp"] { fields } else { nil }
         if (acp?["kind"]?.stringValue ?? "").isEmpty, isAmbientStderr(message.content ?? "") {
             return bridgesAmbient(open: open, role: message.role, isChunk: key(of: message) != nil)
@@ -156,7 +158,7 @@ enum ConversationChunks {
     /// stderr line with or without an origin.
     static func bridges(open: Key?, entry: TranscriptEntry) -> Bool {
         guard case .other(let role, let text) = entry.kind, !entry.isThought,
-              entry.toolCallID == nil else { return false }
+              entry.toolCallID == nil, entry.providerSignal == nil else { return false }
         if (entry.origin?.kind ?? "").isEmpty, isAmbientStderr(text) {
             return bridgesAmbient(open: open, role: role, isChunk: entry.origin?.chunk != nil)
         }
@@ -174,6 +176,7 @@ enum ConversationChunks {
     /// provider history, or a message with no ACP mark.
     static func key(of message: AGUIMessage) -> Key? {
         guard message.role != "user", message.toolCallID == nil, message.toolCalls?.isEmpty ?? true,
+              ProviderSignalMark(message: message) == nil,
               case .object(let acp)? = message.metadata?["acp"],
               acp["source"]?.stringValue == liveSource,
               acp["contentType"]?.stringValue ?? "text" == "text",
@@ -235,11 +238,14 @@ enum ConversationChunks {
 }
 
 extension TranscriptOrigin {
-    /// The origin of the entry built from `message`. Nil when the service attached no ACP
-    /// reference, as for a message from a harness without one.
+    /// The origin of an entry with a service ACP reference or a typed legacy signal.
     /// - Parameter previous: the key of the message directly before this one.
     init?(message: AGUIMessage, key: ConversationChunks.Key?, previous: ConversationChunks.Key?) {
-        guard case .object(let acp)? = message.metadata?["acp"] else { return nil }
+        let reference = message.metadata?["acp"]?.objectValue
+        let signal = ProviderSignalMark(message: message)
+        guard reference != nil || signal != nil else { return nil }
+        let acp = reference ?? [:]
+        providerSignal = signal
         kind = acp["kind"]?.stringValue ?? ""
         sourceIDs = [message.id]
         chunk = key.map { Chunk(text: message.content ?? "", joinsPrevious: $0 == previous, key: $0) }
@@ -330,6 +336,8 @@ extension TranscriptOrigin {
 }
 
 extension TranscriptEntry {
+    var providerSignal: ProviderSignalMark? { origin?.providerSignal }
+
     /// The service messages this entry stands for, oldest first. Empty for an entry that is not
     /// built from a marked message, whose own `id` names its record.
     var sourceIDs: [String] { origin?.sourceIDs ?? [] }
@@ -395,7 +403,7 @@ extension TranscriptEntry {
         let standings = continuity(entries)
 
         func note(_ entry: TranscriptEntry) -> TranscriptEntry {
-            if let origin = entry.origin, let summary = origin.summary,
+            if entry.providerSignal == nil, let origin = entry.origin, let summary = origin.summary,
                case .other(let role, _) = entry.kind {
                 return TranscriptEntry(id: entry.id, kind: .other(role: role, text: summary), origin: origin)
             }
@@ -569,14 +577,18 @@ struct ActivityEvent: Equatable, Sendable {
     /// Nil for an entry that is not activity: a prompt, reply, tool, result or thought, and a
     /// note with neither an ACP kind nor a relayed marker, which keeps its role note.
     /// - Parameter hidesSecrets: the transcript setting (`ToolDetailStore.hidesSecrets`). It
-    ///   masks a provider notice's title; every other event is unchanged by it.
+    ///   masks a provider notice's title and a legacy hook's preview.
     init?(entry: TranscriptEntry, hidesSecrets: Bool = false) {
         guard case .other(let role, let text) = entry.kind, !entry.isThought,
               role != "user", role != "assistant" else { return nil }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let kind = entry.origin?.kind ?? ""
 
-        if SessionMessageMark.Kind(rawValue: kind) != nil {
+        if let signal = entry.providerSignal {
+            // A model failure uses its own failure line. Hook labels come from the typed signal.
+            guard let event = ActivityEvent(hook: signal, body: body, hidesSecrets: hidesSecrets) else { return nil }
+            self = event
+        } else if SessionMessageMark.Kind(rawValue: kind) != nil {
             // An update of a message from another session that is not drawn as that message: its
             // record is not read, is still being read, or says the message is not incoming. The
             // line names the update and nothing else. The service's text for one update may hold
@@ -748,7 +760,7 @@ enum RoutineStartupStderr: Equatable, Sendable {
     /// role the service gives relayed harness output; text of more than one line; any other text.
     init?(entry: TranscriptEntry) {
         guard case .other("system", let text) = entry.kind, !entry.isThought, entry.toolCallID == nil,
-              (entry.origin?.kind ?? "").isEmpty, entry.origin?.notice == nil else { return nil }
+              entry.providerSignal == nil, (entry.origin?.kind ?? "").isEmpty, entry.origin?.notice == nil else { return nil }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard body.hasPrefix(Self.prefix), !body.contains(where: \.isNewline) else { return nil }
         let rest = String(body.dropFirst(Self.prefix.count))

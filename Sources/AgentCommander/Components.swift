@@ -246,8 +246,8 @@ struct TranscriptEntry: Identifiable, Equatable {
 
     let id: String
     let kind: Kind
-    /// What the service's ACP reference says about the entry's record. Nil without one. Pretty
-    /// uses it to read a run of live chunks as one turn; see `ConversationChunks`.
+    /// The service's reference or typed mark for this record. Pretty uses the reference to read
+    /// a run of live chunks as one turn; see `ConversationChunks`.
     var origin: TranscriptOrigin? = nil
     /// For a Commander tool call, the `commander` correlation object its arguments carried and
     /// the live request state the projection matched to it. Nil for every other entry. Pretty

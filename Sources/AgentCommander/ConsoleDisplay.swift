@@ -76,6 +76,7 @@ enum PrettyContent {
     static func isPresentable(entries: [TranscriptEntry], rawOutput: String) -> Bool {
         if entries.isEmpty { return !isBlank(rawOutput) }
         return entries.contains { entry in
+            if entry.providerSignal != nil { return true }
             if case .other(_, let text) = entry.kind {
                 // A typed event can have a readable summary even without message text.
                 let kind = entry.origin?.kind ?? ""
@@ -729,6 +730,9 @@ struct PrettyConsoleView: View {
                 // reason stays in the gap's source record; nothing is read for the row.
                 PrettyHistoryGapRow(note: PrettyHistoryGapRow.note(for: entry, hidesSecrets: details?.hidesSecrets ?? false),
                                     metrics: metrics)
+                    .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
+            } else if let failure = ActivityStep(modelFailure: entry, hidesSecrets: details?.hidesSecrets ?? false) {
+                ActivityFailureLine(step: failure, isExpanded: false, metrics: metrics, opens: false, toggle: {}) { EmptyView() }
                     .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
             } else if let event = ActivityEvent(entry: entry, hidesSecrets: details?.hidesSecrets ?? false) {
                 // A warning, harness stderr or a permission notice: one visible line in the
