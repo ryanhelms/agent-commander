@@ -12,6 +12,8 @@ import SwiftUI
 //                       focus state: scopes, and focus set after the views settle
 //   WindowFocusScope    one plugin's leaves of one kind, read and set by the plugin's own key
 //   View.focused        binds a view to a scope's key
+//   \.windowFocus       the holder in the environment of a page the shell draws for a plugin;
+//                       nil where no window shell draws the view
 //   WindowFocusHolder   a holder for a view drawn alone, outside any window shell (a preview, a
 //                       render or a test); never made inside a window that has a holder
 //
@@ -67,6 +69,20 @@ struct WindowFocus {
                 leaf = drawn
             }
         }
+    }
+}
+
+private struct WindowFocusKey: EnvironmentKey {
+    static var defaultValue: WindowFocus? { nil }
+}
+
+extension EnvironmentValues {
+    /// The keyboard focus of the window that draws this view. The window's shell sets it on a
+    /// page it draws for a plugin, so the page binds its leaves without a focus state of its own.
+    /// Nil where no window shell draws the view: a preview, a render or a test.
+    var windowFocus: WindowFocus? {
+        get { self[WindowFocusKey.self] }
+        set { self[WindowFocusKey.self] = newValue }
     }
 }
 

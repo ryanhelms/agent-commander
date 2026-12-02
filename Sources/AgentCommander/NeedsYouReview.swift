@@ -126,6 +126,11 @@ struct NeedsYouReviewBar: View {
     /// False when the window is too narrow to show the review beside the list.
     let offersAside: Bool
     let link: String?
+    /// The list the full view goes back to, as its page names it. Another list that opens its own
+    /// requests in place (Network, Approvals) names itself here.
+    var origin = "Needs you"
+    /// The prefix of the bar's accessibility identifiers, so each list's bar is told apart.
+    var identifier = "needs-you-review"
     let act: (NeedsYouReviewAction) -> Void
 
     var body: some View {
@@ -134,14 +139,14 @@ struct NeedsYouReviewBar: View {
                 Button { act(.close) } label: {
                     HStack(spacing: Space.xs) {
                         Image(systemName: "chevron.left").font(.system(size: 9.5, weight: .semibold)).accessibilityHidden(true)
-                        Text("Needs you")
+                        Text(origin)
                     }
                 }
                 .buttonStyle(ThemeButtonStyle(compact: true))
                 .keyboardShortcut(.cancelAction)
                 .help("Back to the list, at this request’s row (Esc)")
-                .accessibilityLabel("Back to Needs you")
-                .accessibilityIdentifier("needs-you-review-back")
+                .accessibilityLabel("Back to \(origin)")
+                .accessibilityIdentifier("\(identifier)-back")
             } else {
                 ThemeHeading(text: "Review").accessibilityAddTraits(.isHeader)
             }
@@ -154,14 +159,14 @@ struct NeedsYouReviewBar: View {
                               selection: mode, choose: { act(.setMode($0)) })
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("How this request is shown")
-                    .accessibilityIdentifier("needs-you-review-mode")
+                    .accessibilityIdentifier("\(identifier)-mode")
             }
             if let link { NeedsYouCopyLink(link: link) { act(.copy($0)) } }
             if shown == .aside {
                 SymbolButton(symbol: "xmark", label: "Close the review (Esc)", size: 10) { act(.close) }
                     .foregroundStyle(.theme(\.color.secondary))
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("needs-you-review-close")
+                    .accessibilityIdentifier("\(identifier)-close")
             }
         }
         .padding(.horizontal, theme.space.sectionInset)

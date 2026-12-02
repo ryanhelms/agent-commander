@@ -151,6 +151,36 @@ import Testing
         #expect(state.linkedApproval == nil)
     }
 
+    @Test func reopeningTheSameLinkStartsItsOwnGracePeriod() async throws {
+        let state = NetworkPagesLiveState()
+        state.open(linkedApproval: "ap-2", on: "srv-studio", grace: .milliseconds(20))
+        state.open(linkedApproval: "ap-2", on: "srv-studio", grace: .seconds(60))
+
+        try await Task.sleep(for: .milliseconds(80))
+
+        #expect(state.linkedApproval == NetworkLinkedApproval(server: "srv-studio", approval: "ap-2"))
+    }
+
+    @Test func aDecisionChecksTheCurrentApprovalAtSendTime() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let server = "srv-studio"
+        let shown = MultiplayerApproval(id: "ap-2", peer: "sam", resource: "worker", action: "agent.ask",
+                                        expires: now.addingTimeInterval(60))
+        let expired = MultiplayerApproval(id: shown.id, peer: shown.peer, resource: shown.resource,
+                                           action: shown.action, expires: now)
+        let other = MultiplayerApproval(id: "ap-3", peer: shown.peer, resource: shown.resource, action: shown.action)
+
+        #expect(NetworkApprovalSendCheck.refusal(shown, on: server, listed: [other, shown], now: now, approve: true) == nil)
+
+        let expiredResult = NetworkApprovalSendCheck.refusal(shown, on: server, listed: [expired], now: now, approve: true)
+        #expect(expiredResult?.id == shown.id && expiredResult?.server == server)
+        #expect(expiredResult?.reason?.contains("It expired.") == true)
+
+        let missingResult = NetworkApprovalSendCheck.refusal(shown, on: server, listed: [other], now: now, approve: false)
+        #expect(missingResult?.id == shown.id && missingResult?.server == server)
+        #expect(missingResult?.reason?.contains("it is no longer yours to answer") == true)
+    }
+
     // MARK: What the aside says
 
     @Test func anUnlistedLinkedApprovalLooksThenIsNotFound() {

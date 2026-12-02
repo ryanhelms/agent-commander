@@ -648,6 +648,9 @@ struct NetworkPagesSelection: Equatable {
     var composer: NetworkComposer? = nil
     /// The grant waiting for its second press before it is revoked, as `server/grant`.
     var revoking: String? = nil
+    /// How each approval's review is shown, and the row a closed review hands the keyboard to
+    /// (NetworkApprovalReview.swift).
+    var approvalReview = NetworkApprovalReviewState()
 }
 
 /// A composer the network model hosts for a view outside the tray, with what it is for.
@@ -862,6 +865,10 @@ struct NetworkPages {
     var grantHost: ((_ server: String) -> AnyView)? = nil
     /// The network model's own host for a composer. Nil where composers aren't offered.
     var composerHost: ((NetworkComposer) -> AnyView)? = nil
+    /// The keyboard focus of the window that draws the pages: the live shell hands its own down.
+    /// Nil where a page is drawn alone (a preview, a render or a test); a page that binds leaves
+    /// then keeps a holder of its own (`WindowFocusHolder`).
+    var focus: WindowFocus? = nil
 }
 
 // MARK: - The action boundary

@@ -953,7 +953,10 @@ struct CockpitScreen: View {
     /// The page for the selected place. The registry resolves the place to the page its system
     /// plugin registered (ShellPages.swift); a place without a page shows the placeholder.
     private func shellCanvas(_ shell: ShellContext, _ navigation: CommanderNavigation) -> AnyView {
-        shell.registry.page(for: pageContext(shell, navigation)).view
+        // A contributed page binds its leaves through the window's one holder, read from the
+        // environment (ShellWindowFocus.swift), so no page factory carries it.
+        AnyView(shell.registry.page(for: pageContext(shell, navigation)).view
+            .environment(\.windowFocus, focus))
     }
 
     /// What the page builders read. The pages drawn from the cockpit's own state are handed over

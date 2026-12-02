@@ -173,8 +173,18 @@ extension NetworkPageActions {
                     return result
                 }
             },
+            // Read again at the moment of sending, after the answers before it: an approval the
+            // network no longer lists, or whose time is up, is not sent. The model still decides
+            // everything else, an approval already answered among it.
             decide: { approval, server, approve in
-                await queue.send(on: model) { NetworkActionResult(await model.decide(approval, on: server, approve: approve)) }
+                await queue.send(on: model) {
+                    if let refused = NetworkApprovalSendCheck.refusal(approval, on: server,
+                                                                      listed: model.share.approvals[server] ?? [],
+                                                                      now: model.currentDate(), approve: approve) {
+                        return refused
+                    }
+                    return NetworkActionResult(await model.decide(approval, on: server, approve: approve))
+                }
             },
             removeAccess: { request, server, declining in
                 await queue.send(on: model) { NetworkActionResult(await model.remove(request, on: server, declining: declining)) }
@@ -233,6 +243,9 @@ final class NetworkPagesLiveState {
 
     /// The approval a link named, while the route still names it (NetworkApprovalLink.swift).
     private(set) var linkedApproval: NetworkLinkedApproval?
+    /// Counts the links opened, so the wait of an earlier one never settles a later one: the same
+    /// link opened twice names the same approval both times.
+    private var linkedOpens = 0
 
     /// Opens an approval from a link. Nothing is checked or answered here: the page reads the
     /// approval from the live lists, and says it is looking until they have had time to arrive.
@@ -243,9 +256,13 @@ final class NetworkPagesLiveState {
         selection.access = nil
         selection.grant = nil
         linkedApproval = NetworkLinkedApproval(server: server, approval: id)
+        linkedOpens += 1
+        let opened = linkedOpens
         Task { [weak self] in
             try? await Task.sleep(for: grace)
-            guard let self, self.linkedApproval?.names(id, on: server) == true else { return }
+            // Only the latest link's own wait settles it. An earlier wait for the same approval
+            // would cut the later one short.
+            guard let self, self.linkedOpens == opened, self.linkedApproval?.names(id, on: server) == true else { return }
             self.linkedApproval?.isSettled = true
         }
     }
@@ -278,6 +295,9 @@ struct LiveNetworkPage: View {
     let go: (String) -> Void
     /// Shows the network panel in its own window.
     let openPanel: (() -> Void)?
+    /// The keyboard focus of the window that draws the page, handed down by its shell. Nil where
+    /// the page is drawn alone.
+    @Environment(\.windowFocus) private var focus
 
     var body: some View {
         Group {
@@ -344,7 +364,8 @@ struct LiveNetworkPage: View {
                                                              // A refusal stays on the sheet; a grant that went through closes it.
                                                              onFinish: { result in if result.isDone { state.selection.grant = nil } }))
                             },
-                            composerHost: { composer in intents.host(composer) })
+                            composerHost: { composer in intents.host(composer) },
+                            focus: focus)
     }
 }
 
