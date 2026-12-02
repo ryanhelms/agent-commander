@@ -35,6 +35,7 @@ func systemCommands() []command {
 		takeCommand,
 		handBackCommand,
 		followUpCommand,
+		sendCommand,
 		interruptCommand,
 		stopWorkerCommand,
 		apiCommand,
