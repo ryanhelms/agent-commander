@@ -55,7 +55,8 @@ func packageDistribution(d Distribution, manager string) *Package {
 	}
 }
 
-func publisherKey(data []byte) (ed25519.PublicKey, string, error) {
+// ParsePublisherKey validates a PKIX PEM Ed25519 key and returns its DER fingerprint.
+func ParsePublisherKey(data []byte) (ed25519.PublicKey, string, error) {
 	block, rest := pem.Decode(data)
 	if block == nil || block.Type != "PUBLIC KEY" || strings.TrimSpace(string(rest)) != "" {
 		return nil, "", errors.New("expected one PEM public key")
@@ -69,7 +70,7 @@ func publisherKey(data []byte) (ed25519.PublicKey, string, error) {
 }
 
 func verifyRelease(snapshot Snapshot, id, version, manager string, proof BinaryProof) (Binary, StagedBinary, error) {
-	key, fingerprint, err := publisherKey(proof.PublicKey)
+	key, fingerprint, err := ParsePublisherKey(proof.PublicKey)
 	if err != nil {
 		return Binary{}, StagedBinary{}, err
 	}

@@ -25,6 +25,7 @@ type workspaceProjection struct {
 	legacy                      workspaceFrame
 	snapshots                   [2][]byte
 	err                         error
+	projectWorker               func(*Worker) *Worker
 	// plugins holds each plugin's projection section, the snapshot's
 	// "plugins" member. It is nil, and the member absent, until a plugin
 	// first projects; after that the member stays, possibly empty, so a
@@ -383,6 +384,9 @@ func pointerToken(s string) string {
 // Attributes are generated from the service's ordinary wire structs. The feed
 // owns the output and message fields, and encodes each child independently.
 func (p *workspaceProjection) workerAttributes(w *Worker) json.RawMessage {
+	if p.projectWorker != nil {
+		w = p.projectWorker(w)
+	}
 	return p.encode(struct {
 		*Worker
 		Output  string         `json:"output,omitempty"`
@@ -598,7 +602,7 @@ func (s *service) subscribeWorkspace(incremental bool) (*workspaceSubscription, 
 	agents := s.agentsState()
 	feed := agents.workspace
 	if feed == nil {
-		feed = &workspaceProjection{plugins: s.pluginProjectionsCopy()}
+		feed = &workspaceProjection{plugins: s.pluginProjectionsCopy(), projectWorker: s.projectCredentialWarning}
 		feed.rebuild(agents.Runs)
 	}
 	initial, err := feed.snapshot(incremental, false)

@@ -255,6 +255,35 @@ func TestHarnessPointKeepsClientChecks(t *testing.T) {
 	}
 }
 
+func TestFreshClientUsesSettingsIDForTheSelectedHarness(t *testing.T) {
+	f := newHarnessFixture(t)
+	f.configureCodex(t)
+	installPluginHarness(t, f.l.stateDir, "1.0.0", "#!/bin/sh\n")
+	f.l.acpProfiles = map[string]acpProfile{"separate-provider": {Command: filepath.Join(f.acpBin, "claude-agent-acp")}}
+	for _, tc := range []struct {
+		client string
+		chat   bool
+		want   string
+	}{
+		{client: "", want: "claude"},
+		{client: " Claude Code ", want: "claude"},
+		{client: " CoDeX ", want: "codex"},
+		{client: "claude", chat: true, want: "claude"},
+		{client: "codex", chat: true, want: "codex"},
+		{client: " CoDeX ", chat: true, want: "claude"},
+		{client: "separate-provider", chat: true, want: "claude"},
+		{client: " ACME.Echo.Agent ", want: "acme.echo.agent"},
+		{client: "separate-provider"},
+	} {
+		if id, err := f.l.CheckFreshClient(tc.client, tc.chat); id != tc.want || err != nil {
+			t.Errorf("CheckFreshClient(%q, %v) = %q, %v, want %q", tc.client, tc.chat, id, err, tc.want)
+		}
+	}
+	if id, err := f.l.CheckFreshClient("builtin:missing-test-adapter", false); id != "" || err == nil {
+		t.Fatalf("explicit built-in selection acquired catalog settings: %q, %v", id, err)
+	}
+}
+
 // Persisted harness instances keep resolving to the same history reader.
 func TestHarnessPointKeepsPersistedHistoryBindings(t *testing.T) {
 	f := newHarnessFixture(t)

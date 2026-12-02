@@ -235,6 +235,11 @@ func lockCatalogFile(ctx context.Context, path string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
+	return LockOpenFile(ctx, file)
+}
+
+// LockOpenFile acquires a context-bound exclusive lock and takes ownership of file.
+func LockOpenFile(ctx context.Context, file *os.File) (func(), error) {
 	retry := time.NewTicker(25 * time.Millisecond)
 	defer retry.Stop()
 	for ctx.Err() == nil {

@@ -443,7 +443,11 @@ func agentCommand(ctx context.Context, j job, dir string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"--print", "--model", managedClaudeModel, "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--strict-mcp-config", "--mcp-config", path, "--tools", "Read,Grep,Glob", "--allowedTools", allowed, "--permission-mode", "dontAsk", "--append-system-prompt", base}
+	model := j.localDefaultModel()
+	if model == "" {
+		model = managedClaudeModel
+	}
+	args := []string{"--print", "--model", model, "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--strict-mcp-config", "--mcp-config", path, "--tools", "Read,Grep,Glob", "--allowedTools", allowed, "--permission-mode", "dontAsk", "--append-system-prompt", base}
 	cmd := exec.CommandContext(ctx, j.Claude, args...)
 	cmd.Dir = j.Worker.Path
 	cmd.Stdin = strings.NewReader(j.Worker.Task)

@@ -9,7 +9,7 @@ The Harnesses mode lists the AI harnesses this Mac can run, shows whether each o
 - Sign in and Install run the harness's own command in a dedicated tmux session. The cockpit attaches to it with the native terminal viewer. Credentials never pass through Commander.
 - Status changes reach the cockpit within about 2 s of a login or logout, without running any status command on a timer (see "How status stays current").
 
-Later increments: SSH and headless hosts, update checks with the latest version, usage limits, catalog delivery through the signed adapter catalog refresh, FSEvents in place of the once-a-second file comparison, flagging running workers whose sign-in lapses, and Add your own harness (built on the ACP profile registry).
+Later increments: SSH and headless hosts, update checks with the latest version, usage limits, catalog delivery through the signed adapter catalog refresh, worker sign-in warnings for additional launch paths, and Add your own harness (built on the ACP profile registry).
 
 Codex runs in Commander only with `AGENT_COMMANDER_CODEX_PROFILE` set to a dedicated profile. Without it, the page reports Codex sign-in as unknown and says why.
 
@@ -21,10 +21,12 @@ Every route refuses an `Authorization` header and hosted callers, like the other
 |---|---|
 | `GET /v1/harnesses` | Returns the current list. |
 | `GET /v1/harnesses/events` | Server-sent events. The first frame is the full list; a frame follows each change. A `: heartbeat` comment every 10 s. |
-| `POST /v1/harnesses/{id}/check` | Re-probes one harness now and returns it. |
+| `POST /v1/harnesses/{id}/check` | Starts or joins a fresh probe for this harness and returns its status. |
 | `POST /v1/harnesses/{id}/login` | Starts the harness's login command in its own tmux session and returns a terminal attachment. |
-| `POST /v1/harnesses/{id}/install` | Starts the install command the same way and returns a terminal attachment. |
-| `PUT /v1/harnesses/{id}/settings` | Body `{"enabled": bool, "default_model": "…"}`. Returns the harness. |
+| `POST /v1/harnesses/{id}/install` | Installs an absent harness using its catalog command and returns a terminal attachment. A configured native executable takes precedence over the catalog installer. |
+| `PUT /v1/harnesses/{id}/settings` | Body `{"enabled": bool, "default_model": "…"}`. Saves settings for launch admission, then returns this harness's status. |
+
+The local service checks the saved Enable setting before creating a managed run or worker with a Harnesses entry. A disabled entry refuses a new launch. The service also refuses a fresh managed launch when the native CLI confirms that sign-in has lapsed. Existing sessions can continue or reattach, and the owner can still sign in or change the setting. A separate host applies its own settings. The saved default model applies to fresh local managed Claude and Codex runs and workers. Resumed sessions continue under their provider's resume policy.
 
 A list frame and `GET /v1/harnesses` share this shape:
 
@@ -75,7 +77,7 @@ Field values:
 - `auth.source`: `status_command`, `credential_file`, `environment` (an API key variable is set) or `none`.
 - `plugin`, `plugin_version` and `accent`: present only on a harness a third-party plugin contributes (see "Harnesses from plugins"). `accent` is the contributed default accent, `#RRGGBB`.
 - `acp.mode`: `acp`, `legacy` (Claude Code in tmux without its adapter), `adapter_missing` (Commander needs the adapter to run this harness and cannot find it) or `unsupported` (no ACP adapter in the catalog). The service looks for an adapter where `internal/provider` does: `AGENT_COMMANDER_CLAUDE_ACP` or `AGENT_COMMANDER_CODEX_ACP`, then `AGENT_ACP_HARNESS_DIR`, then `PATH`.
-- `changed`: present only in a stream frame, on the harnesses that changed since the previous frame: `installed`, `auth`, `version`, `settings`, or `plugin` when a plugin's harness changes its name, models, accent or version. The cockpit raises a Needs you item and a macOS notification when a harness's `auth.state` moves from `signed_in` to `signed_out` or `expired`.
+- `changed`: present only in a stream frame, on the harnesses that changed since the previous frame: `installed`, `auth`, `version`, `settings`, or `plugin` when a plugin's harness changes its name, models, accent or version. The cockpit raises a Needs you item and a macOS notification when a confirmed sign-in is followed by `signed_out` or `expired`. An `unknown` result carries forward the previous sign-in or active alert until the next conclusive result. A malformed Claude response or a Codex configuration error is unknown. Codex launch admission still requires a successful native status check.
 
 A terminal attachment, from login and install:
 
@@ -83,18 +85,25 @@ A terminal attachment, from login and install:
 { "harness_id": "codex", "purpose": "login", "socket_path": "/private/tmp/tmux-501/ac-…-login", "session_id": "$3" }
 ```
 
-The session ends when the command exits. The service re-checks the harness then, so the stream carries the new state.
+After the command exits, its terminal keeps the output visible until Return closes the session. The service rechecks the harness when that specific tmux session ends, even if another session has already taken its name.
+
+A managed Codex sign-in session is keyed by the selected profile's resolved path and physical directory identity. The service adopts only a session for that profile. Before invoking Codex, the tmux pane verifies that its working directory and `CODEX_HOME` still refer to that same private directory.
 
 ## How status stays current
 
-The service never runs a status command on a timer. A watcher loop compares cheap file fingerprints once a second and re-probes a harness only when something it depends on changed:
+On macOS, the service subscribes to FSEvents for credentials, configured harness paths, and installation directories. A Keychain change wakes the monitor to re-read the default Claude Code item's modification date. That query reads only attributes. When `CLAUDE_CONFIG_DIR` selects another Claude account, the status and sign-in commands use that configuration and the watcher follows its credential file. A Keychain event asks Claude Code to check the selected account. It also asks Codex to check its configured managed profile, which can use Keychain storage. The monitor compares the current fingerprints and rechecks the harnesses they affect.
 
-- the harness's credential files and folders (for example `~/.codex/auth.json`, `~/.gemini/oauth_creds.json`)
-- Claude Code's `Claude Code-credentials` Keychain item: when the login keychain file changes, the service reads the item's modification date (attributes only, never the secret)
-- the folders on `PATH` and the usual install folders, to catch installs and removals
-- the end of a login or install session
-- the stored expiry time, where the status command reports one
-- a request from the cockpit (`check`) when the app becomes active
+The service also uses native vnode notifications for managed Claude and Codex credential files, harness and ACP executables, and executable search directories. File watches detect in-place changes, including permission changes. Directory watches detect creation, removal, and atomic replacement and let the monitor attach to the new file. These watches open metadata-only descriptors and still use fingerprint checks before starting a probe. The test suite verifies native stream registration and checks status changes from real file events. To diagnose delivery from the host's FSEvents daemon separately, run `AGENT_COMMANDER_FSEVENTS_DIAGNOSTIC=1 go test ./internal/harness -run '^TestDarwinStatusWatcherFSEventsDaemonDelivery$' -count=1`.
+
+A one-shot deadline handles the next stored token expiry or an event deferred during the minimum interval between probes. The same status stream also carries changes after a login or install session ends and when the cockpit asks for an activation check. Headless builds retain periodic file comparisons.
+
+For a signed-in managed Codex profile, the service reads the optional ChatGPT email and plan through the local Codex App Server. The status stream publishes sign-in before that bounded metadata read. It fingerprints the configured credential files and the identity and permissions of the profile directory. App Server database and log writes leave the credential fingerprint alone. The next signed-out frame clears the account fields. The request asks Codex to use its current account information and leaves token refresh to Codex.
+
+The native sign-in check uses the same resolved managed directory for its working directory and `CODEX_HOME`. If that directory is unavailable, the service skips the auth command. If the directory changes during the sign-in check, the result is unknown until the monitor rechecks. If it changes during the optional account lookup, the service discards the account result.
+
+When the native probe confirms that a managed profile has lost sign-in, the owner run views and cockpit workspace flag workers whose live tmux runners use that physical profile. The runner records an opaque profile identity tied to its pane and process. An inconclusive check within the same profile preserves the last conclusive state. A replacement profile starts with its own observation. Successful sign-in clears the flag. The service keeps warnings out of persisted worker state and worker-scoped views, and preserves any worker error. It rechecks pane liveness only while a warning is visible, without polling credentials.
+
+This covers managed Codex and directly launched local Claude ACP with the verified npm adapter version 0.109.1. Before marking a Claude runner, Commander confirms first-party stored sign-in through the adapter's native CLI and verifies that managed settings leave its probe environment equivalent to the session environment. The Claude profile identity includes both the physical directory and the exact default or explicit selector because the selector can affect the Keychain item name.
 
 ## Catalog
 

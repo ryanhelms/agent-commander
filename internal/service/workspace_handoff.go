@@ -249,6 +249,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 		worker, spec := s.newWorker(run, randomID("w-"), "Coordinator", in.Text, "", "coordinator", run.Client, "localhost", run.Path)
 		spec.WorkspaceCoordinator = !in.ChatReply
 		spec.ChatReplyOnly = in.ChatReply
+		spec.DefaultModel = prepared.defaultModel
 		run.CoordinatorID = worker.ID
 		s.agentsState().Runs = append(s.agentsState().Runs, run)
 		record.Run, record.Worker = run.ID, worker.ID

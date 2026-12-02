@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,7 +27,7 @@ func SetUpdateSource(ctx context.Context, state, id, entryURL, signatureURL stri
 			return err
 		}
 	}
-	_, fingerprint, err := publisherKey(publicKey)
+	_, fingerprint, err := ParsePublisherKey(publicKey)
 	if err != nil {
 		return err
 	}
@@ -80,7 +81,7 @@ func refresh(ctx context.Context, metadata, artifacts *http.Client, state, id st
 		return nil, errors.New("adapter has no configured update source")
 	}
 	current, source := pinned.Current, pinned.UpdateSource
-	_, fingerprint, err := publisherKey(source.PublicKey)
+	_, fingerprint, err := ParsePublisherKey(source.PublicKey)
 	if err != nil || fingerprint != current.PublisherKeySHA256 {
 		return nil, errors.New("update source does not match the pinned publisher")
 	}
@@ -188,4 +189,45 @@ func fetchProof(ctx context.Context, client *http.Client, address string, limit 
 		return nil, errors.New("publisher proof exceeds size limit")
 	}
 	return body, nil
+}
+
+// ValidateProofURL checks the URL requirements shared by publisher proof endpoints.
+func ValidateProofURL(address string) error {
+	_, err := readURL(address)
+	return err
+}
+
+// FetchPublisherProof reads the bounded payload and detached signature over HTTPS.
+func FetchPublisherProof(ctx context.Context, entryURL, signatureURL string, limit int64) (BinaryProof, error) {
+	client := httpsClient(15 * time.Second)
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		next.Header.Del("Referer")
+		return checkRedirect(next, via)
+	}
+	entry, err := fetchProof(ctx, client, entryURL, limit)
+	if err != nil {
+		return BinaryProof{}, publisherProofError("entry", err)
+	}
+	signature, err := fetchProof(ctx, client, signatureURL, ed25519.SignatureSize)
+	if err != nil {
+		return BinaryProof{}, publisherProofError("signature", err)
+	}
+	return BinaryProof{Manifest: entry, Signature: signature}, nil
+}
+
+func publisherProofError(part string, err error) error {
+	var request *url.Error
+	if errors.As(err, &request) {
+		// Request errors can include opaque query strings and redirect URLs.
+		switch {
+		case errors.Is(err, context.Canceled):
+			err = context.Canceled
+		case errors.Is(err, context.DeadlineExceeded):
+			err = context.DeadlineExceeded
+		default:
+			err = errors.New("HTTPS request failed")
+		}
+	}
+	return fmt.Errorf("read publisher %s: %w", part, err)
 }

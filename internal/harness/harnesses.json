@@ -18,7 +18,7 @@
       "binaries": ["codex"], "version_args": ["--version"],
       "install": ["npm", "install", "-g", "@openai/codex"],
       "login": ["login"],
-      "status": {"args": ["login", "status"], "parse": "exit"},
+      "status": {"args": ["login", "status"], "parse": "exit", "signed_out_match": "Not logged in"},
       "watch": ["~/.codex/auth.json"],
       "profile": {"env": "AGENT_COMMANDER_CODEX_PROFILE", "home_env": "CODEX_HOME", "watch": ["auth.json"]},
       "acp_adapter": "codex-acp", "models": ["gpt-5.5-codex", "gpt-5.5"]

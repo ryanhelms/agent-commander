@@ -34,6 +34,8 @@ type harnessContribution struct {
 	prepare func(l *Local, w service.LaunchSpec) (harnessLaunch, error)
 	// check reports whether a client this harness serves can start now.
 	check func(client string) error
+	// checkFresh optionally replaces check for admission of a new local launch.
+	checkFresh func(client string) error
 	// checkCoding reports whether the client can take a coding assignment.
 	// Nil means it cannot.
 	checkCoding func(client string) error

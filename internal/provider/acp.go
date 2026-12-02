@@ -98,6 +98,9 @@ func runACP(ctx context.Context, j job, a *api, s *screen) error {
 	source := newACPSourcePublisher()
 	source.portable = j.BuiltinInstance != ""
 	config.OnACPUpdate = source.capture
+	profileID := j.managedCredentialProfile()
+	claudeCredential := j.claudeCredentialBinding(config)
+	claudeProfileID := claudeCredential.attestProfile(ctx)
 	rt, err := openSessionRuntime(j, config)
 	if err != nil {
 		return err
@@ -158,7 +161,15 @@ func runACP(ctx context.Context, j job, a *api, s *screen) error {
 		if nativeSession != resume.Ref || !managed || resume.ProtocolVersion != 0 && protocolVersion != resume.ProtocolVersion {
 			return errors.New("harness did not reattach the original worker session")
 		}
-	} else {
+	}
+	// Bind the live pane before reporting the session, which wakes the
+	// service's credential monitor. Refuse a profile replaced during open.
+	if profileID != "" && profileID == j.managedCredentialProfile() {
+		j.recordWorkerCredentialProfile(ctx, profileID)
+	} else if claudeProfileID != "" && claudeCredential.confirmsStoredSignIn(ctx, claudeProfileID) {
+		j.recordWorkerCredentialProfile(ctx, claudeProfileID)
+	}
+	if j.Worker.Reattach == nil {
 		binding := struct {
 			service.NativeSession
 			ProviderBinding  string                      `json:"provider_binding,omitempty"`
@@ -394,8 +405,21 @@ func acpOpenRequest(j job, instance, cwd string) *model.OpenRequest {
 	req := &model.OpenRequest{HarnessInstance: instance, WorkingDirectory: cwd}
 	if h := runningHarness(j); h != nil {
 		req.Model = h.model
+		if selected := j.localDefaultModel(); selected != "" {
+			req.Model = selected
+		}
 	}
 	return req
+}
+
+// localDefaultModel is the owner preference captured for this managed launch.
+// Distinct providers and resumed runs keep their existing launch policy.
+func (j job) localDefaultModel() string {
+	if j.Worker.Reattach != nil || j.Worker.ChatReplyOnly || j.FocusedProof ||
+		j.SSH != nil || remoteLaunch(j.Worker) || j.RegisteredACP != nil || j.BuiltinInstance != "" {
+		return ""
+	}
+	return j.Worker.DefaultModel
 }
 
 func acpPromptRequest(ref *model.SessionRef, turnID, text string, parts []service.PromptPart) *model.SendRequest {

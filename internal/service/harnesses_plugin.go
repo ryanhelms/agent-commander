@@ -1,7 +1,9 @@
 package service
 
 import (
+	"fmt"
 	"log"
+	"net/http"
 
 	"agentcommander/internal/buildinfo"
 	"agentcommander/internal/contributions"
@@ -93,5 +95,27 @@ func contributedHarnesses(stateDir string, snapshot pluginapi.ContributionSnapsh
 // which read third-party harnesses.entries from registry.
 func (s *service) registerHarnessRoutes(mux *routeMux, stateDir string, launcher Launcher, registry *contributions.Registry) {
 	mux.handle("GET /v1/catalog/notices/events", ownerOnly, s.streamCatalogNotices)
-	(&harnessRoutes{stateDir: stateDir, launcher: launcher, contributions: registry}).register(mux)
+	h := &harnessRoutes{stateDir: stateDir, launcher: launcher, contributions: registry}
+	s.agentsState().prepareHarnessGate = h.prepareLaunchGate
+	h.register(mux)
+	s.observeWorkerCredentials(h, launcher)
+}
+
+// Load settings during launch preparation, outside the service mutex. The
+// returned gate only reads memory so admission can recheck after preparation.
+func (h *harnessRoutes) prepareLaunchGate(id string) func() (string, error) {
+	monitor, err := h.get()
+	return func() (string, error) {
+		if err != nil {
+			return "", &apiError{http.StatusServiceUnavailable, "harness launch settings are unavailable"}
+		}
+		settings := monitor.LaunchSettings(id)
+		if !settings.Enabled {
+			return "", conflict(fmt.Sprintf("harness %q is disabled for new runs", id))
+		}
+		if id == "claude" || id == "codex" {
+			return settings.DefaultModel, nil
+		}
+		return "", nil
+	}
 }

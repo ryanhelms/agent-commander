@@ -574,6 +574,7 @@ final class HarnessFeed {
     /// The live feed publishes to the app's own directory and accent store; a fixture publishes
     /// nowhere unless it is given a place.
     @ObservationIgnored var publishIdentity: @MainActor ([Harness]) -> Void = { _ in }
+    @ObservationIgnored private var confirmedSignIns: Set<String> = []
     @ObservationIgnored private var lastCall = 0
     @ObservationIgnored private var pause: Task<Void, Never>?
     @ObservationIgnored private var lastQuietCheck = Date.distantPast
@@ -600,6 +601,7 @@ final class HarnessFeed {
         self.harnesses = harnesses
         self.alerts = alerts
         self.link = link
+        confirmedSignIns = Set(harnesses.filter { $0.installed && $0.auth.state == .signedIn }.map(\.id))
     }
 
     var tally: HarnessTally { HarnessTally(harnesses) }
@@ -644,22 +646,32 @@ final class HarnessFeed {
         pause?.cancel()
     }
 
-    /// Replaces the list. A harness that was signed in and now is signed out or expired raises an
-    /// alert; one that is signed in again clears its alert.
+    /// Replaces the list. A lapse following a confirmed sign-in raises an alert.
+    /// An unknown probe preserves the last decision until a conclusive result arrives.
     func apply(_ next: [Harness], now: Date = .now) {
-        let before = Dictionary(harnesses.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let listed = Set(next.map(\.id))
+        confirmedSignIns.formIntersection(listed)
+        alerts.removeAll { !listed.contains($0.harnessID) }
         for harness in next {
-            if harness.needsSignIn {
-                guard before[harness.id]?.auth.state == .signedIn, !alerts.contains(where: { $0.harnessID == harness.id }) else { continue }
-                let alert = HarnessAlert(harnessID: harness.id, name: harness.name, expired: harness.auth.state == .expired, since: now)
+            let state = harness.installed ? harness.auth.state : .notInstalled
+            switch state {
+            case .unknown:
+                continue
+            case .signedOut, .expired:
+                guard confirmedSignIns.remove(harness.id) != nil,
+                      !alerts.contains(where: { $0.harnessID == harness.id }) else { continue }
+                let alert = HarnessAlert(harnessID: harness.id, name: harness.name, expired: state == .expired, since: now)
                 alerts.append(alert)
                 notify(alert)
-            } else {
+            case .signedIn, .notInstalled, .notRequired:
+                if state == .signedIn {
+                    confirmedSignIns.insert(harness.id)
+                } else {
+                    confirmedSignIns.remove(harness.id)
+                }
                 alerts.removeAll { $0.harnessID == harness.id }
             }
         }
-        let listed = Set(next.map(\.id))
-        alerts.removeAll { !listed.contains($0.harnessID) }
         let identity = { (list: [Harness]) in list.filter(\.isContributed).map { [$0.id, $0.name, $0.contribution?.accent?.text ?? ""] } }
         let renamed = identity(harnesses) != identity(next)
         if harnesses != next { harnesses = next }

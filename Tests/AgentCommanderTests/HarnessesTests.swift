@@ -122,6 +122,62 @@ let harnessRenderDirectory = ProcessInfo.processInfo.environment["HARNESS_RENDER
         #expect(feed.alerts.map(\.title) == ["Codex sign-in expired"] && notified.count == 2)
     }
 
+    @Test func anUnknownProbePreservesConfirmedSignInAndAnExistingLapse() throws {
+        var harness = try #require(HarnessFixture.harnesses.first)
+        let feed = HarnessFeed(fixture: [harness])
+        var notified: [HarnessAlert] = []
+        feed.notify = { notified.append($0) }
+
+        harness.auth.state = .unknown
+        feed.apply([harness])
+        #expect(feed.harness(harness.id)?.auth.state == .unknown)
+        #expect(feed.alerts.isEmpty && notified.isEmpty)
+
+        harness.auth.state = .expired
+        feed.apply([harness], now: HarnessFixture.now)
+        let alert = try #require(feed.alerts.first)
+        #expect(alert.expired && alert.since == HarnessFixture.now)
+        #expect(notified == [alert])
+
+        harness.auth.state = .unknown
+        feed.apply([harness])
+        harness.auth.state = .signedOut
+        feed.apply([harness])
+        #expect(feed.alerts == [alert] && notified == [alert])
+
+        harness.auth.state = .signedIn
+        feed.apply([harness])
+        #expect(feed.alerts.isEmpty)
+        harness.auth.state = .signedOut
+        feed.apply([harness])
+        #expect(feed.alerts.count == 1 && notified.count == 2)
+    }
+
+    @Test(arguments: [true, false]) func aRemovedHarnessLosesItsAlertAndConfirmedSignIn(unlisted: Bool) throws {
+        var harness = try #require(HarnessFixture.harnesses.first)
+        let feed = HarnessFeed(fixture: [harness])
+        var notified: [HarnessAlert] = []
+        feed.notify = { notified.append($0) }
+        harness.auth.state = .signedOut
+        feed.apply([harness])
+        #expect(feed.alerts.count == 1 && notified.count == 1)
+
+        harness.installed = false
+        harness.auth.state = .unknown
+        feed.apply(unlisted ? [] : [harness])
+        #expect(feed.alerts.isEmpty)
+        harness.installed = true
+        harness.auth.state = .signedIn
+        feed.apply([harness])
+
+        harness.installed = false
+        feed.apply(unlisted ? [] : [harness])
+        harness.installed = true
+        harness.auth.state = .signedOut
+        feed.apply([harness])
+        #expect(feed.alerts.isEmpty && notified.count == 1)
+    }
+
     @Test func theRunFormHoldsAHarnessThatIsNotReady() {
         var list = HarnessFixture.harnesses
         var context = HarnessesContext()

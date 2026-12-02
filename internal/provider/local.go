@@ -140,27 +140,46 @@ func localAdapter(name, override string) (string, error) {
 }
 
 func (l *Local) CheckClient(client string) error {
+	_, err := l.checkLocalClient(client, false)
+	return err
+}
+
+// CheckFreshClient returns the Harnesses settings ID for a local launch when
+// the existing provider selection uses a managed or contributed harness.
+func (l *Local) CheckFreshClient(client string, chatReplyOnly bool) (string, error) {
+	if chatReplyOnly {
+		return l.checkChatReplyClient(client)
+	}
+	return l.checkLocalClient(client, true)
+}
+
+func (l *Local) checkLocalClient(client string, fresh bool) (string, error) {
 	if _, selected, err := selectedBuiltin(client); selected {
-		return err
+		return "", err
 	}
 	id, profile, registered, err := l.registeredACP(client)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if registered {
 		if _, err := profile.executable(); err != nil {
-			return fmt.Errorf("ACP profile %q executable is unavailable: %w", id, err)
+			return "", fmt.Errorf("ACP profile %q executable is unavailable: %w", id, err)
 		}
-		return nil
+		return "", nil
 	}
-	if h, err := l.pluginHarness(client); h != nil || err != nil {
-		return err
+	if h, err := l.pluginHarness(client); err != nil {
+		return "", err
+	} else if h != nil {
+		return h.id, nil
 	}
 	if h := servingHarness(client); h != nil {
-		return h.check(client)
+		if fresh && h.checkFresh != nil {
+			return h.id, h.checkFresh(client)
+		}
+		return h.id, h.check(client)
 	}
 	_, _, err = localRunner(client)
-	return err
+	return "", err
 }
 
 func (l *Local) Launch(ctx context.Context, w service.LaunchSpec) error {

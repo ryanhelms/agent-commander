@@ -30,6 +30,7 @@ type LaunchSpec struct {
 	Reattach                                                   *ReattachSpec `json:",omitempty"`
 	WorkspaceCoordinator                                       bool          `json:",omitempty"`
 	ChatReplyOnly                                              bool          `json:",omitempty"`
+	DefaultModel                                               string        `json:",omitempty"`
 }
 
 type Launcher interface {
@@ -185,10 +186,13 @@ func (s *service) own(req *http.Request, actor string) (*Run, *Worker, error) {
 	return r, w, nil
 }
 
-func (s *service) listRuns(_ *http.Request, actor string) (outcome, error) {
+func (s *service) listRuns(req *http.Request, actor string) (outcome, error) {
 	runs := []*Run{}
 	for _, r := range s.agentsState().Runs {
 		if s.canRead(actor, r) {
+			if localSessionOwner(req) {
+				r = s.projectRunCredentialWarnings(r)
+			}
 			runs = append(runs, r)
 		}
 	}
@@ -213,6 +217,9 @@ func (s *service) getRun(req *http.Request, actor string) (outcome, error) {
 			anchor["managed_chat_codex"] = "supported"
 		}
 		return read(anchor), nil
+	}
+	if localSessionOwner(req) {
+		r = s.projectRunCredentialWarnings(r)
 	}
 	if req.URL.Query().Get("view") == "ag-ui" {
 		projected := aguiRun{Run: *r, Workers: make([]aguiWorker, len(r.Workers))}
@@ -314,6 +321,7 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 		Status: "running", WorkerLimit: in.WorkerLimit, Requests: []*Question{}, TestCommand: in.TestCommand,
 	}
 	w, spec := s.newWorker(r, randomID("w-"), "Coordinator", in.Task, "", "coordinator", r.Client, "localhost", r.Path)
+	spec.DefaultModel = prepared.defaultModel
 	r.CoordinatorID = w.ID
 	s.agentsState().Runs = append(s.agentsState().Runs, r)
 	s.remember(key, intent, r.ID)
@@ -380,6 +388,7 @@ func (s *service) delegate(req *http.Request, actor string) (outcome, error) {
 		return outcome{}, err
 	}
 	w, spec := s.newWorker(r, prepared.id, in.Name, in.Task, p.ID, "worker", client, host, prepared.checkout)
+	spec.DefaultModel = prepared.defaultModel
 	if prepared.isolated != nil {
 		w.Branch, w.Coding, spec.CodingSource = prepared.isolated.Branch, prepared.isolated, prepared.source
 	}

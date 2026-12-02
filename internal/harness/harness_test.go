@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -127,6 +128,7 @@ func TestExitAndTextProbes(t *testing.T) {
 		t.Fatalf("codex = %+v", s.Auth)
 	}
 	f.codes["codex login status"] = 1
+	f.outputs["codex login status"] = "Not logged in\n"
 	if s := Check(context.Background(), f.env, entry(t, "codex"), Settings{}); s.Auth.State != SignedOut {
 		t.Fatalf("codex signed out = %+v", s.Auth)
 	}
@@ -147,13 +149,17 @@ func TestCodexUsesCommanderProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	canonical, err := filepath.EvalSymlinks(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var gotEnv []string
 	f.env.Run = func(_ context.Context, _ string, env []string, argv ...string) ([]byte, int, error) {
 		gotEnv = env
 		return nil, 0, nil
 	}
 	s := Check(context.Background(), f.env, entry(t, "codex"), Settings{})
-	if !strings.Contains(strings.Join(gotEnv, "\n"), "CODEX_HOME="+profile) || s.Auth.Detail == "" {
+	if !slices.Contains(gotEnv, "CODEX_HOME="+canonical) || s.Auth.Detail == "" {
 		t.Fatalf("env = %v, auth = %+v", gotEnv, s.Auth)
 	}
 	if paths := f.env.WatchPaths(entry(t, "codex")); paths[0] != filepath.Join(profile, "auth.json") {
@@ -181,7 +187,7 @@ func TestCredentialFileAndRunnerStates(t *testing.T) {
 	}
 }
 
-func TestMonitorPublishesCredentialChangeWithoutPolling(t *testing.T) {
+func TestMonitorFallbackPublishesCredentialChangeWithoutPollingTheCLI(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "qwen")
 	credentialDir := filepath.Join(f.home, ".qwen")
@@ -200,6 +206,7 @@ func TestMonitorPublishesCredentialChangeWithoutPolling(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.interval = 20 * time.Millisecond
+	m.newWatcher = func() (statusChangeWatcher, error) { return nil, nil }
 	defer m.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -249,6 +256,27 @@ func TestSettingsPersistAndValidateModel(t *testing.T) {
 	}
 }
 
+func TestHarnessEnabledChangesOnlyAfterDurableWrite(t *testing.T) {
+	f := newFixture(t)
+	m, err := newMonitor(t.TempDir(), f.env, []Entry{entry(t, "claude")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if !m.LaunchSettings("claude").Enabled || f.callCount() != 0 {
+		t.Fatal("missing settings must default to enabled without starting probes")
+	}
+	if err := os.Mkdir(m.settingsPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.UpdateSettings(t.Context(), "claude", Settings{Enabled: false}); err == nil {
+		t.Fatal("the directory at the settings path should prevent saving")
+	}
+	if !m.LaunchSettings("claude").Enabled {
+		t.Fatal("an unsuccessful write disabled the harness in memory")
+	}
+}
+
 // HARNESS_LIVE=1 go test -run TestLive -v ./internal/harness prints this Mac's real harness states.
 func TestLive(t *testing.T) {
 	if os.Getenv("HARNESS_LIVE") != "1" {
@@ -273,7 +301,7 @@ func TestLoginSessionRunsInTmuxAndReportsItsEnd(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	a, err := s.open(ctx, Entry{ID: "fixture", Name: "Fixture"}, "login", []string{"/bin/echo", "signed in"})
+	a, err := s.open(ctx, Entry{ID: "fixture", Name: "Fixture"}, "login", []string{"/bin/echo", "signed in"}, codexProfile{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +309,7 @@ func TestLoginSessionRunsInTmuxAndReportsItsEnd(t *testing.T) {
 	if a.HarnessID != "fixture" || a.Purpose != "login" || !filepath.IsAbs(a.SocketPath) || !tmuxSessionID.MatchString(a.SessionID) {
 		t.Fatalf("attachment = %+v", a)
 	}
-	again, err := s.open(ctx, Entry{ID: "fixture", Name: "Fixture"}, "login", []string{"/bin/echo"})
+	again, err := s.open(ctx, Entry{ID: "fixture", Name: "Fixture"}, "login", []string{"/bin/echo"}, codexProfile{})
 	if err != nil || again != a {
 		t.Fatalf("second open = %+v, %v; want the running session", again, err)
 	}
@@ -339,14 +367,14 @@ func TestLoginSessionIsAdoptedAfterAServiceRestart(t *testing.T) {
 	defer cancel()
 	defer exec.Command(tmux, "-N", "-L", first.label, "kill-server").Run()
 	e := Entry{ID: "fixture", Name: "Fixture"}
-	a, err := first.open(ctx, e, "login", []string{"/bin/echo"})
+	a, err := first.open(ctx, e, "login", []string{"/bin/echo"}, codexProfile{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(a.SocketPath); err != nil || info.Mode()&os.ModeSocket == 0 {
 		t.Fatal("login attachment did not preserve the Unicode socket path under LC_ALL=C")
 	}
-	b, err := newSessions(state, env, func(string) {}).open(ctx, e, "login", []string{"/bin/echo"})
+	b, err := newSessions(state, env, func(string) {}).open(ctx, e, "login", []string{"/bin/echo"}, codexProfile{})
 	if err != nil || b != a {
 		t.Fatalf("after restart = %+v, %v; want %+v", b, err, a)
 	}

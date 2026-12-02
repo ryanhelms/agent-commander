@@ -34,6 +34,7 @@ func claudeHarness() harnessContribution {
 			_, _, err := claudeRunner()
 			return err
 		},
+		checkFresh: checkFreshClaude,
 		checkCoding: func(client string) error {
 			if c := strings.ToLower(strings.TrimSpace(client)); c != "claude" && c != "claude code" {
 				return errCodingNeedsManagedACP

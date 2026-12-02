@@ -81,6 +81,63 @@ func TestManagedCodexPolicyReplacesAdapterToolAndTurnOverrides(t *testing.T) {
 	}
 }
 
+func TestManagedCodexPolicyUsesReservedModelOnFreshRuns(t *testing.T) {
+	f := newHarnessFixture(t)
+	f.configureCodex(t)
+	for _, tc := range []struct {
+		name, selected, wantStart, wantTurn string
+		resumed                             bool
+	}{
+		{"selected on fresh run", "gpt-5.5", "gpt-5.5", "gpt-5.5", false},
+		{"empty keeps existing policy", "", "adapter-default", "", false},
+		{"reattach keeps existing policy", "gpt-5.5", "adapter-default", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := f.spec("codex")
+			spec.DefaultModel = tc.selected
+			method, startThread := "thread/start", ""
+			if tc.resumed {
+				spec.Reattach = &service.ReattachSpec{}
+				method, startThread = "thread/resume", "assigned"
+			}
+			j, err := f.l.prepareLaunch(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := planningConfig(j)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var bridge codexBridgeConfig
+			if err := json.Unmarshal([]byte(cfg.Env[codexBridgeEnv]), &bridge); err != nil {
+				t.Fatal(err)
+			}
+			start := codexRPC{Method: method, Params: map[string]json.RawMessage{
+				"threadId": rpcValue("assigned"), "model": rpcValue("adapter-default"),
+			}}
+			if err := bridge.Policy.apply(&start, startThread); err != nil {
+				t.Fatal(err)
+			}
+			if got := start.Params["model"]; string(got) != string(rpcValue(tc.wantStart)) {
+				t.Fatalf("%s model = %s, want %q", method, got, tc.wantStart)
+			}
+			turn := codexRPC{Method: "turn/start", Params: map[string]json.RawMessage{
+				"threadId": rpcValue("assigned"), "model": rpcValue("adapter-override"),
+			}}
+			if err := bridge.Policy.apply(&turn, "assigned"); err != nil {
+				t.Fatal(err)
+			}
+			var want json.RawMessage
+			if tc.wantTurn != "" {
+				want = rpcValue(tc.wantTurn)
+			}
+			if got := turn.Params["model"]; string(got) != string(want) {
+				t.Fatalf("turn/start model = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestManagedCodexCodingPolicyPinsStartResumeAndTurn(t *testing.T) {
 	checkout, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -259,7 +316,9 @@ func TestManagedCodexAvailabilityUsesDedicatedProfileLogin(t *testing.T) {
 	}
 	binary := filepath.Join(t.TempDir(), "codex")
 	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo " + codexCodingVersion + "; exit 0; fi\n" +
-		"[ \"$1\" = login ] && [ \"$2\" = status ] && [ -f \"$CODEX_HOME/signed-in\" ]\n"
+		"[ \"$1\" = login ] && [ \"$2\" = status ] || exit 2\n" +
+		"[ -f \"$CODEX_HOME/signed-in\" ] && exit 0\n" +
+		"printf '%s\\n' 'Not logged in' >&2\nexit 1\n"
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -295,6 +354,33 @@ func TestManagedCodexAvailabilityUsesDedicatedProfileLogin(t *testing.T) {
 	launcher.acpProfiles = map[string]acpProfile{"codex": {Command: binary}}
 	if err := launcher.CheckCodingClient("codex"); err == nil || !strings.Contains(err.Error(), "registered ACP") {
 		t.Fatalf("registered Codex profile received coding admission: %v", err)
+	}
+}
+
+func TestManagedCodexAvailabilityDistinguishesStatusFailures(t *testing.T) {
+	f := newHarnessFixture(t)
+	profile := f.configureCodex(t)
+	for _, tc := range []struct {
+		name, command, want string
+	}{
+		{"explicit sign-out", "printf '%s\\n' 'fixture warning' 'Not logged in' >&2\nexit 1", "the managed Codex profile is signed out; sign in to that profile before launching"},
+		{"config error", "printf '%s\\n' 'Error loading configuration: Not logged in' >&2\nexit 1", "could not check managed Codex sign-in"},
+		{"empty error", "exit 1", "could not check managed Codex sign-in"},
+		{"wrong exit code", "printf '%s\\n' 'Not logged in' >&2\nexit 2", "could not check managed Codex sign-in"},
+		{"oversized output", "exec /usr/bin/yes 'fixture diagnostic'", "could not check managed Codex sign-in"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "#!/bin/sh\n[ \"$1 $2\" = 'login status' ] || exit 2\n" + tc.command + "\n"
+			if err := os.WriteFile(profile.Executable, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.l.CheckFreshClient("codex", false); err == nil || err.Error() != tc.want {
+				t.Fatalf("fresh run admission = %v, want %q", err, tc.want)
+			}
+			if err := f.l.CheckChatReplyClient("codex"); err == nil || err.Error() != tc.want {
+				t.Fatalf("chat reply admission = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 
@@ -443,7 +529,10 @@ func TestChatReplyAdmissionUsesTheDirectCodexCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(t.TempDir(), "codex")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\n[ \"$1\" = login ] && [ \"$2\" = status ] && [ -f \"$CODEX_HOME/signed-in\" ]\n"), 0700); err != nil {
+	script := "#!/bin/sh\n[ \"$1\" = login ] && [ \"$2\" = status ] || exit 2\n" +
+		"[ -f \"$CODEX_HOME/signed-in\" ] && exit 0\n" +
+		"printf '%s\\n' 'Not logged in' >&2\nexit 1\n"
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("AGENT_COMMANDER_RUNTIME", "acp")

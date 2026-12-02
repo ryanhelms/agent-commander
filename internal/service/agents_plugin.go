@@ -19,7 +19,8 @@ type agentsState struct {
 	Runs          []*Run
 	PromptParts   map[string][]PromptPart
 
-	launcher Launcher
+	launcher           Launcher
+	prepareHarnessGate func(id string) func() (string, error)
 
 	// Live state is outside state.json and the endpoint rollback.
 	process             sync.Mutex               // order launches and stops across their external effects
@@ -27,6 +28,7 @@ type agentsState struct {
 	liveOutputBatches   map[string]outputReceipt // disposable with the native console window
 	operationObservers  map[chan struct{}]string
 	workspace           *workspaceProjection // owner-only workspace cache, guarded by service.mu
+	credentialWarnings  map[string]credentialWarning
 	readingHistory      map[string]bool
 	stoppedHistoryReads map[string]int
 	frontendRounds      map[string][]*frontendRound

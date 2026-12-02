@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"agentcommander/internal/catalog"
+	"agentcommander/internal/harness"
 	"agentcommander/internal/provider"
 )
 
@@ -30,7 +31,10 @@ var catalogCommand = command{
   agentctl catalog updates                List verified, staged updates
   agentctl catalog update-source ID ENTRY_URL SIGNATURE_URL PUBLIC_KEY
                                          Configure the pinned publisher's HTTPS proof endpoints
-  agentctl catalog refresh ID             Check and stage a verified update`,
+  agentctl catalog refresh ID             Check and stage a verified update
+  agentctl catalog harnesses-source ENTRY_URL SIGNATURE_URL PUBLIC_KEY
+                                         Pin the publisher and proof endpoints for Harnesses
+  agentctl catalog harnesses-refresh      Refresh the verified Harnesses catalog`,
 	run: func(ctx context.Context, env commandEnv, args []string) error {
 		if len(args) > 1 && args[1] == "update-source" {
 			if len(args) != 6 {
@@ -53,6 +57,28 @@ var catalogCommand = command{
 			encoder := json.NewEncoder(os.Stdout)
 			encoder.SetIndent("", "  ")
 			return encoder.Encode(update)
+		}
+		if len(args) > 1 && args[1] == "harnesses-source" {
+			if len(args) != 5 {
+				return errors.New("usage: agentctl catalog harnesses-source ENTRY_URL SIGNATURE_URL PUBLIC_KEY")
+			}
+			key, err := readCatalogProof(args[4])
+			if err != nil {
+				return err
+			}
+			return harness.SetSignedCatalogSource(ctx, env.paths.State, args[2], args[3], key)
+		}
+		if len(args) > 1 && args[1] == "harnesses-refresh" {
+			if len(args) != 2 {
+				return errors.New("usage: agentctl catalog harnesses-refresh")
+			}
+			receipt, err := harness.RefreshSignedCatalog(ctx, env.paths.State)
+			if err != nil {
+				return err
+			}
+			encoder := json.NewEncoder(os.Stdout)
+			encoder.SetIndent("", "  ")
+			return encoder.Encode(receipt)
 		}
 		if len(args) == 9 && args[1] == "stage-package" {
 			if args[5] != "npm" && args[5] != "python" {
