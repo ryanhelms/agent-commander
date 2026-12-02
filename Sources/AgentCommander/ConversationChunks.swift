@@ -270,20 +270,44 @@ extension TranscriptOrigin {
         isHistoryGap = Self.marksHistoryGap(message: message, acp: acp)
     }
 
-    /// The kind the service gives the message it writes when a live provider reports a gap in
-    /// its observations (`showObservationGap` in the ACP runner).
+    /// The kind the service gives the message it writes for a gap in a provider's observations:
+    /// a live provider reporting one (`showObservationGap` in the ACP runner), or the native
+    /// history reader finding one while a stopped worker is replayed (`projectConsoleHistory`).
     static let historyGapKind = "agentacp.gap"
 
-    /// True only for that message: a kind of exactly `agentacp.gap` on a live reference, from a
-    /// role that is neither the developer nor the agent, with no tool call or result. The text is
-    /// never read to decide this. The message's text is Commander's own sentence, which the row
-    /// shows under its title; the provider's reason stays in the gap's source record, which
-    /// Pretty does not read.
+    /// The source the service names on a reference it writes while replaying native history.
+    static let historyReplaySource = "provider"
+
+    /// What a replayed gap's reference never names. A gap is the place where records are missing,
+    /// so it has no record, page or turn to open, and it is no one's message or tool call.
+    static let replayGapAddressFields = ["cursor", "pageCursor", "turnId", "messageId", "toolCallId"]
+
+    /// True only for that message: a kind of exactly `agentacp.gap`, from a role that is not the
+    /// developer, the agent or a tool, with no tool call or result, on one of two references.
+    ///
+    /// - Live: the source is `live`. The text is Commander's own sentence, which the row shows
+    ///   under its title; the provider's reason stays in the gap's source record, which Pretty
+    ///   does not read.
+    /// - Replayed: the source is `provider` and the reference names none of
+    ///   `replayGapAddressFields`. The text is the provider's reason, when it gave one, and the row
+    ///   shows it the same way, masked the same way. The entry reaches no Source but its own
+    ///   message. A `provider` reference that names an address is a record of provider history,
+    ///   never a gap, whatever kind it claims.
+    ///
+    /// The text is never read to decide this, so prose alone cannot mark a gap.
     static func marksHistoryGap(message: AGUIMessage, acp: [String: AGUIValue]) -> Bool {
-        message.role != "user" && message.role != "assistant" && message.role != "tool"
-            && message.toolCallID == nil && (message.toolCalls?.isEmpty ?? true)
-            && acp["kind"]?.stringValue == historyGapKind
-            && acp["source"]?.stringValue == ConversationChunks.liveSource
+        guard message.role != "user", message.role != "assistant", message.role != "tool",
+              message.toolCallID == nil, message.toolCalls?.isEmpty ?? true,
+              acp["kind"]?.stringValue == historyGapKind else { return false }
+        switch acp["source"]?.stringValue {
+        case ConversationChunks.liveSource:
+            return true
+        case historyReplaySource:
+            // Absent, or an empty string, names nothing. Any other value is a claim.
+            return replayGapAddressFields.allSatisfy { acp[$0] == nil || acp[$0]?.stringValue == "" }
+        default:
+            return false
+        }
     }
 
     /// The ACP session update that states a plan as it now is, and the one that removes a plan.

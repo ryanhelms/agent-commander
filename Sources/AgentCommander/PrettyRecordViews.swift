@@ -44,22 +44,18 @@ struct PrettyFormOutcomeLine: View {
     }
 }
 
-/// The place where a live provider reported that some of its output did not reach this console
-/// (spec section H, "ACP history gap"): the live line's hollow dot, then "Some history is missing
-/// here" in secondary ink. Under it, the service's own sentence about the gap, when the message
-/// holds one: what was preserved, or that turn delivery may be uncertain. It is text: it does not
-/// open and takes no Tab stop. Never folded.
+/// A boundary where provider output is missing (spec section H, "ACP history gap").
+/// The hollow dot and title are followed by the gap's own note, when available.
+/// The row stays open and takes no Tab stop.
 struct PrettyHistoryGapRow: View {
     static let title = "Some history is missing here"
 
-    /// The service's sentence, as `note(for:hidesSecrets:)` prepared it. Nil draws the title alone.
+    /// The gap's note. Nil draws the title alone.
     var note: String? = nil
     let metrics: PrettyMetrics
 
-    /// The sentence the service wrote in the gap's own message, as plain text: trimmed, and with
-    /// `hidesSecrets` (the transcript setting) masked as a notice's title is. Nil when the message
-    /// has no text. It is Commander's sentence, never the provider's reason, and nothing is read
-    /// for it: the provider's report stays in the gap's source record.
+    /// The gap's own text, trimmed and masked according to the transcript setting. Live gaps use
+    /// Commander's message. Replayed gaps can include the reason supplied by the provider.
     static func note(for entry: TranscriptEntry, hidesSecrets: Bool = false) -> String? {
         guard entry.origin?.isHistoryGap == true, case .other(_, let text) = entry.kind else { return nil }
         let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
