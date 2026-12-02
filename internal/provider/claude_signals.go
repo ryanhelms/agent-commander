@@ -67,6 +67,49 @@ func claudeHookSignal(raw []byte) (service.ConsoleEvent, bool) {
 	return service.ConsoleEvent{Kind: "output", Text: claudeSignalPreview(content, false), ProviderSignal: signal}, true
 }
 
+// claudeHookDenials reads the CLI's per-result sidecar from the same root user frame.
+// Neither the error prose nor detached hook responses prove which call the hook refused.
+func claudeHookDenials(raw json.RawMessage, blocks []contentBlock) map[string]bool {
+	var rows []json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &rows) != nil || len(rows) == 0 {
+		return nil
+	}
+	matches := make(map[string]bool, len(rows))
+	for _, rawRow := range rows {
+		var row struct {
+			ID               string `json:"id"`
+			NonExecutionKind string `json:"non_execution_kind"`
+			RefusedBy        string `json:"refused_by"`
+			Decision         struct {
+				Decision   string `json:"decision"`
+				Source     string `json:"source"`
+				ReasonType string `json:"reason_type"`
+			} `json:"permission_decision"`
+		}
+		err := json.Unmarshal(rawRow, &row)
+		if row.ID == "" {
+			continue
+		}
+		// Even a malformed second row naming the same ID makes the join ambiguous.
+		_, duplicate := matches[row.ID]
+		matches[row.ID] = !duplicate && err == nil && row.NonExecutionKind == "permission-rule" &&
+			row.RefusedBy == "hook" && row.Decision.Decision == "reject" &&
+			row.Decision.Source == "hook" && row.Decision.ReasonType == "hook"
+	}
+
+	denials := make(map[string]bool)
+	for _, block := range blocks {
+		if block.Type != "tool_result" {
+			continue
+		}
+		if hook, matched := matches[block.ToolUseID]; matched {
+			_, duplicate := denials[block.ToolUseID]
+			denials[block.ToolUseID] = !duplicate && hook && block.IsError
+		}
+	}
+	return denials
+}
+
 func claudeSignalPreview(text string, firstSentence bool) string {
 	text = strings.TrimSpace(consoleText(text))
 	if firstSentence {

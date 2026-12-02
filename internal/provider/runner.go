@@ -500,6 +500,7 @@ type streamEvent struct {
 	Parent         string          `json:"parent_tool_use_id"`
 	APIError       json.RawMessage `json:"isApiErrorMessage"`
 	AssistantError json.RawMessage `json:"error"`
+	ToolResultMeta json.RawMessage `json:"tool_result_meta"`
 }
 
 func messageBlocks(raw json.RawMessage) []contentBlock {
@@ -575,6 +576,8 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 	scan.Buffer(make([]byte, 32*1024), 32*1024*1024)
 	questionCalls := map[string]bool{}
 	statusCalls := map[string]bool{}
+	type hookCall struct{ session, toolID string }
+	reportedHookDenials := map[hookCall]bool{}
 	var final bool
 	// Text shown since the last tool boundary. A turn result that repeats it
 	// is not printed again.
@@ -724,7 +727,12 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 		case "user":
 			partials.finish(claudeTextScope{e.Session, e.Parent}, showText)
 			shownText = nil
-			for _, b := range messageBlocks(e.Message) {
+			blocks := messageBlocks(e.Message)
+			var hookDenials map[string]bool
+			if e.Session != "" && e.Parent == "" {
+				hookDenials = claudeHookDenials(e.ToolResultMeta, blocks)
+			}
+			for _, b := range blocks {
 				if b.Type != "tool_result" {
 					continue
 				}
@@ -742,6 +750,11 @@ func render(reader io.Reader, s *screen, verify ...func(streamEvent) error) erro
 					event := consoleTool(result)
 					s.line(previewText(event.TerminalText()))
 					s.recordDetailed(event, values)
+				}
+				call := hookCall{e.Session, b.ToolUseID}
+				if hookDenials[b.ToolUseID] && !reportedHookDenials[call] {
+					reportedHookDenials[call] = true
+					s.recordEvent(service.ConsoleEvent{Kind: "output", ProviderSignal: service.ProviderHookBlocked})
 				}
 			}
 		case "result":

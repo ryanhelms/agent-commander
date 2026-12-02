@@ -149,3 +149,72 @@ func TestClaudeProviderSignalBoundsWorkerFailureStatus(t *testing.T) {
 		})
 	}
 }
+
+// These are the sidecar fields emitted by the stock Claude CLI for a real
+// PreToolUse denial. The identifiers and provider result prose are synthetic.
+const legacyHookSidecar = `{"id":"toolu_blocked","non_execution_kind":"permission-rule","refused_by":"hook","permission_decision":{"decision":"reject","source":"hook","reason_type":"hook"}}`
+const legacyHookToolResult = `{"type":"tool_result","tool_use_id":"toolu_blocked","is_error":true,"content":"Read was rejected."}`
+
+func legacyHookUserFrame(blocks, rows string) string {
+	return `{"type":"user","session_id":"s","tool_result_meta":[` + rows +
+		`],"message":{"content":[` + blocks + `]}}`
+}
+
+func TestClaudeHookDenialUsesMatchingToolResultMetaOnce(t *testing.T) {
+	const ordinaryResult = `{"type":"tool_result","tool_use_id":"toolu_other","is_error":true,"content":"Ordinary failure."}`
+	const ordinarySidecar = `{"id":"toolu_other","non_execution_kind":"permission-rule","refused_by":"user","permission_decision":{"decision":"reject","source":"user","reason_type":"user"}}`
+	row := legacyHookUserFrame(ordinaryResult+","+legacyHookToolResult, legacyHookSidecar+","+ordinarySidecar)
+	s := renderAll(t,
+		`{"type":"assistant","session_id":"s","message":{"id":"claude-message","content":[{"type":"tool_use","id":"toolu_other","name":"Read","input":{}},{"type":"tool_use","id":"toolu_blocked","name":"Read","input":{}}]}}`,
+		row, row, `{"type":"result","subtype":"success"}`)
+	var notices int
+	for i, event := range s.events {
+		if event.ProviderSignal == "" {
+			continue
+		}
+		notices++
+		if event.ProviderSignal != service.ProviderHookBlocked || event.Kind != "output" || event.Text != "" || event.ToolID != "" {
+			t.Fatalf("invalid hook notice: %+v", event)
+		}
+		if i == 0 || s.events[i-1].ToolID != "toolu_blocked" || s.events[i-1].Phase != "failed" {
+			t.Fatalf("hook notice did not follow the exact failed call: %+v", s.events)
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("got %d hook notices, want one", notices)
+	}
+	for _, detail := range s.details {
+		if detail.Key == "toolu_blocked" && detail.Result == "Read was rejected." {
+			return
+		}
+	}
+	t.Fatalf("the original exact result was not kept: %+v", s.details)
+}
+
+func TestClaudeHookDenialIgnoresUnboundOrUnqualifiedMetadata(t *testing.T) {
+	frame := legacyHookUserFrame(legacyHookToolResult, legacyHookSidecar)
+	for _, tc := range []struct{ name, frame string }{
+		{"mismatched call", legacyHookUserFrame(legacyHookToolResult, strings.Replace(legacyHookSidecar, "toolu_blocked", "toolu_other", 1))},
+		{"duplicate metadata", legacyHookUserFrame(legacyHookToolResult, legacyHookSidecar+","+legacyHookSidecar)},
+		{"malformed duplicate", legacyHookUserFrame(legacyHookToolResult, legacyHookSidecar+`,{"id":"toolu_blocked","permission_decision":[] }`)},
+		{"duplicate result", legacyHookUserFrame(legacyHookToolResult+","+legacyHookToolResult, legacyHookSidecar)},
+		{"successful result", legacyHookUserFrame(strings.Replace(legacyHookToolResult, "true", "false", 1), legacyHookSidecar)},
+		{"allowed", strings.Replace(frame, `"decision":"reject"`, `"decision":"allow"`, 1)},
+		{"different source", strings.Replace(frame, `"source":"hook"`, `"source":"user"`, 1)},
+		{"different reason", strings.Replace(frame, `"reason_type":"hook"`, `"reason_type":"user"`, 1)},
+		{"different refuser", strings.Replace(frame, `"refused_by":"hook"`, `"refused_by":"user"`, 1)},
+		{"untyped permission", strings.Replace(frame, `"non_execution_kind":"permission-rule"`, `"non_execution_kind":"other"`, 1)},
+		{"missing session", strings.Replace(frame, `"session_id":"s"`, `"session_id":""`, 1)},
+		{"other job", strings.Replace(frame, `"session_id":"s"`, `"session_id":"s","parent_tool_use_id":"toolu_child"`, 1)},
+		{"prose only", legacyHookUserFrame(strings.Replace(legacyHookToolResult, "Read was rejected.", "PreToolUse:Read hook error: [sample]: rejected.", 1), "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := renderAll(t, tc.frame, `{"type":"result","subtype":"success"}`)
+			for _, event := range s.events {
+				if event.ProviderSignal != "" {
+					t.Fatalf("unexpected notice: %+v", event)
+				}
+			}
+		})
+	}
+}
