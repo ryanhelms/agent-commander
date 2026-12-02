@@ -1213,9 +1213,23 @@ struct ContributedSearchPanel: View {
                     .frame(minHeight: 34).contentShape(Rectangle())
                 }
                 .buttonStyle(ShellRowButtonStyle(isSelected: focus == .result(result.id)))
+                // A plain button takes the keyboard only while the system's keyboard navigation is
+                // on. This makes the row a focus target always, so Down from the query lands on it.
+                .focusable(true, interactions: [.activate, .edit])
                 .focused($focus, equals: .result(result.id))
-                .onKeyPress(.return) {
+                // The session opens one result at a time, so the button's own key handling and
+                // this one can both run.
+                .onKeyPress(keys: [.space, .return], phases: .down) { _ in
                     open(result, from: provider)
+                    return .handled
+                }
+                .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                    let next = index + (press.key == .downArrow ? 1 : -1)
+                    if session.results.indices.contains(next) {
+                        focus = .result(session.results[next].id)
+                    } else if next < 0 {
+                        focus = .query
+                    }
                     return .handled
                 }
                 .accessibilityLabel([result.title, result.detail].compactMap { $0 }.joined(separator: ", "))
