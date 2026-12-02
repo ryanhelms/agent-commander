@@ -1187,53 +1187,28 @@ struct CockpitScreen: View {
         guard var item = inbox.items.first(where: { $0.id == id }), item.isPending, !ui.needsYouRunning.contains(id) else { return }
         // A blocked operation's answers belong to the plugins' own model, which shows how each ended.
         if shell.sessions.plugins?.hooks.decide(id, decision) == true { return }
-        let network = shell.sessions.network, answers = shell.sessions.networkActions.answers
-        let work: @MainActor () async -> NetworkActionResult
-        switch (item.kind, decision) {
-        case (.networkApproval, .approved), (.networkApproval, .denied),
-             (.networkApproval, .startRequested), (.networkApproval, .declined):
-            // A workspace hand-off's Start and Decline take the same approve and deny calls, for this row alone.
-            guard let approval = network.approvals.first(where: { LiveShell.id($0) == id }) else { return }
-            let approve = decision == .approved || decision == .startRequested
-            work = { await answers.decide(approval.item, approval.server, approve) }
-        case (.accessRequest, .declined):
-            guard let request = network.access.first(where: { LiveShell.id($0) == id }) else { return }
-            work = { await answers.removeAccess(request.item, request.server, true) }
-        case (.accessRequest, .inReview):
-            // The grant sheet is the review. It opens beside the request in Approvals.
-            guard let request = network.access.first(where: { LiveShell.id($0) == id }) else { return }
-            if shell.sessions.networkActions.reviewAccess(request) { show(place: NetworkPlace.approvals) }
-            return
-        case (.friendRequest, .accepted), (.friendRequest, .declined):
-            guard let friend = network.friendRequests.first(where: { LiveShell.id($0) == id }) else { return }
-            if decision == .accepted {
-                work = { await answers.acceptFriend(friend.request, friend.server) }
-            } else {
-                guard let decline = answers.declineFriend else { return }
-                work = { await decline(friend.request, friend.server) }
+        guard let plan = shell.sessions.networkInboxDecision(id, kind: item.kind, decision: decision) else { return }
+        switch plan {
+        case .open(let place):
+            show(place: place)
+        case .submit(let hold, let work):
+            ui.needsYouRunning.insert(id)
+            ui.needsYouFailures[id] = nil
+            Task {
+                let result = await work()
+                ui.needsYouRunning.remove(id)
+                guard result.isDone else {
+                    ui.needsYouFailures[id] = result.reason
+                    return
+                }
+                // A friend request leaves at once; Network holds answered approval and access rows itself.
+                guard let hold else { return }
+                item.decision = decision
+                item.failure = nil
+                ui.needsYouDecided.append(item)
+                try? await Task.sleep(for: hold)
+                ui.needsYouDecided.removeAll { $0.id == id }
             }
-        default:
-            return
-        }
-        ui.needsYouRunning.insert(id)
-        ui.needsYouFailures[id] = nil
-        Task {
-            let result = await work()
-            ui.needsYouRunning.remove(id)
-            guard result.isDone else {
-                ui.needsYouFailures[id] = result.reason
-                return
-            }
-            // The network holds an answered approval or access request itself, with its outcome
-            // (`ShellNetwork.answers`), so the window keeps no copy and adds no time of its own.
-            guard item.kind == .friendRequest else { return }
-            // A friend request leaves the network's list at once. The window shows its outcome
-            // for as long as the network holds an answered row.
-            item.decision = decision
-            item.failure = nil
-            ui.needsYouDecided.append(item)
-            try? await Task.sleep(for: MultiplayerShareModel.answeredHold)
-            ui.needsYouDecided.removeAll { $0.id == id }
         }
     }
 

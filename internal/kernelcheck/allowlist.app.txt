@@ -138,23 +138,13 @@ Sources/AgentCommander/ShellLive.swift
     NeedsYouReviewContext
     QuestionToolCall.waitingLine
 
-[5.6] Network and the tray, app half: 14 entries in 2 files
-Sources/AgentCommander/CockpitView.swift
-    MultiplayerModel.acceptFriend
-    MultiplayerShareModel
-    NetworkActionResult
-    NetworkPlace
+[5.6] Network and the tray, app half: 5 entries in 1 files
 Sources/AgentCommander/ShellLive.swift
     MultiplayerAccessRequest
     MultiplayerAnswer
     MultiplayerApproval
-    MultiplayerApproval.isSuggestion
-    MultiplayerCapability
     MultiplayerIncoming
     MultiplayerPending
-    MultiplayerText
-    NetworkPageActions
-    String.multiplayerDisplay
 
 [5.8] People: 0 entries in 0 files
 

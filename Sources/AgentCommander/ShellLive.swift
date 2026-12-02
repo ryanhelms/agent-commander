@@ -7,7 +7,6 @@ import SwiftUI
 // the model that owns it.
 //
 //   ShellNetwork          the network model's state the shell shows, as values
-//   ShellNetworkActions   the network model's intents the shell can ask for
 //   ShellContext          the window's sessions, how the toolbar is drawn and the contribution
 //                         registry in force; given to CockpitScreen by the live page
 //   LiveShell             place IDs, navigation(…) assembled from the contribution registry, places(…)
@@ -58,35 +57,17 @@ struct ShellNetwork: Equatable {
 
     init() {}
 
-    /// The requests that still wait: the listed ones without an answer. Every count uses these.
-    var waitingApprovals: [MultiplayerPending<MultiplayerApproval>] { approvals.filter { answers[LiveShell.id($0)] == nil } }
-    var waitingAccess: [MultiplayerPending<MultiplayerAccessRequest>] { access.filter { answers[LiveShell.id($0)] == nil } }
-
     var health: CommanderServerHealth {
         CommanderServerHealth(online: servers.filter(\.isOnline).count, total: servers.count)
     }
 
     func serverName(_ id: String) -> String { servers.first { $0.id == id }?.displayName ?? id }
 
-    func resourceName(_ resource: String, on server: String) -> String {
-        (resourceNames["\(server)/\(resource)"] ?? resource).sanitizedForDisplay
-    }
-}
-
-/// The network model's intents the shell can ask for. Answers go through `answers`, the same
-/// boundary the network pages use, and each comes back for its own request.
-struct ShellNetworkActions {
-    var answers = NetworkPageActions()
-    /// Shows the network panel in its own window. Nil where there is no network helper.
-    var openNetworkPanel: (@MainActor () -> Void)? = nil
-    /// Fills the grant sheet from a friend's access request. False when the server can't take it.
-    var reviewAccess: @MainActor (MultiplayerPending<MultiplayerAccessRequest>) -> Bool = { _ in false }
 }
 
 extension WindowSessions {
     /// The network's state now. Empty in a window without a network session.
     var network: ShellNetwork { networkSession?.network ?? ShellNetwork() }
-    var networkActions: ShellNetworkActions { networkSession?.actions ?? ShellNetworkActions() }
 }
 
 /// What the live page hands the cockpit so it draws the redesigned shell. It names no feature:
@@ -144,10 +125,6 @@ enum LiveShell {
     static func projectKey(of placeID: String) -> String? {
         placeID.hasPrefix("project:") ? String(placeID.dropFirst("project:".count)) : nil
     }
-
-    static func id(_ approval: MultiplayerPending<MultiplayerApproval>) -> String { "approval:\(approval.id)" }
-    static func id(_ access: MultiplayerPending<MultiplayerAccessRequest>) -> String { "access:\(access.id)" }
-    static func id(_ friend: ShellNetwork.FriendRequest) -> String { "friend:\(friend.id)" }
 
     // MARK: Navigation
 
@@ -290,45 +267,7 @@ enum LiveShell {
                                                : "It was signed in and no longer is. Sign in again to keep using \(alert.name).",
                          waiting: max(0, now.timeIntervalSince(alert.since)))
         }
-        items += network.approvals.map { pending in
-            let approval = pending.item
-            let server = network.serverName(pending.server)
-            let name = "\(network.resourceName(approval.resource, on: pending.server)) on \(server)"
-            let detail = approval.isSuggestion
-                ? (approval.request.isEmpty ? "For \(name)." : "For \(name): \(approval.request)")
-                : (approval.request.isEmpty ? "\(name). Grant is set to Ask each time." : "\(name): \(approval.request)")
-            // An answered row keeps its place with its outcome, and its countdown stops.
-            let answer = network.answers[id(pending)]
-            var item = NeedsYouItem(id: id(pending), kind: .networkApproval,
-                                    origin: .friend(handle: handle(approval.peer), server: server, serverID: pending.server),
-                                    title: approval.headline, detail: detail,
-                                    waiting: answer == nil ? approval.arrived.map { max(0, now.timeIntervalSince($0)) } : nil,
-                                    expiresIn: answer == nil ? approval.expires.map { max(0, $0.timeIntervalSince(now)) } : nil)
-            // A queued workspace hand-off is started or declined, one item at a time.
-            if approval.workspaceHandoff { item.answers = [.decline, .start] }
-            item.decision = answer.map { Self.decision($0, handoff: approval.workspaceHandoff) }
-            return item
-        }
-        items += network.access.map { pending in
-            let request = pending.item
-            let server = network.serverName(pending.server)
-            let answer = network.answers[id(pending)]
-            var item = NeedsYouItem(id: id(pending), kind: .accessRequest,
-                                    origin: .friend(handle: handle(request.requester), server: server, serverID: pending.server),
-                                    title: "\(handle(request.requester)) asks for access",
-                                    detail: "\(network.resourceName(request.resource, on: pending.server)) on \(server). \(MultiplayerAccessRequestsPage.detail(request))",
-                                    waiting: answer == nil ? request.createdAt.map { max(0, now.timeIntervalSince($0)) } : nil)
-            item.decision = answer.map { Self.decision($0) }
-            return item
-        }
-        items += network.friendRequests.map { friend in
-            let server = network.serverName(friend.server)
-            return NeedsYouItem(id: id(friend), kind: .friendRequest,
-                                origin: .friend(handle: handle(friend.request.handle), server: server, serverID: friend.server),
-                                title: "\(handle(friend.request.handle)) sent a friend request",
-                                detail: "On \(server). Friends can see presence and ask for access.",
-                                waiting: friend.request.requestedAt.map { max(0, now.timeIntervalSince($0)) })
-        }
+        items += SystemPlugins.networkInboxItems(network, at: now)
         items += extra
         let answered = Dictionary(decided.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let live = Set(items.map(\.id))
@@ -381,60 +320,8 @@ enum LiveShell {
                                   sourceTitle: "Open in Harnesses",
                                   leavesNote: "Sign in opens \(alert.name)’s own sign-in in a sheet. This request stays selected until the harness is signed in.")
         }
-        if let pending = network.approvals.first(where: { self.id($0) == id }) {
-            let approval = pending.item, server = network.serverName(pending.server)
-            let resource = network.resourceName(approval.resource, on: pending.server)
-            return NeedsYouDetail(reference: approval.id,
-                                  prompt: approval.request.isEmpty ? "\(approval.headline) on \(resource)." : approval.request,
-                                  identity: [NeedsYouFact(label: "From", value: handle(approval.peer)),
-                                             NeedsYouFact(label: "Server", value: server),
-                                             NeedsYouFact(label: "Request ID", value: approval.id, isData: true)],
-                                  scope: [NeedsYouFact(label: "Resource", value: "\(resource) on \(server)"),
-                                          NeedsYouFact(label: "Action", value: MultiplayerCapability.title(approval.action)),
-                                          approval.workspaceHandoff
-                                              ? NeedsYouFact(label: "Start", value: "Asks for this hand-off to be scheduled. It runs when its turn comes, not necessarily now.")
-                                              : NeedsYouFact(label: "Grant", value: approval.isSuggestion ? "A suggestion always waits for you"
-                                                                                                          : "Ask each time")],
-                                  sourceTitle: "Open in Approvals")
-        }
-        if let pending = network.access.first(where: { self.id($0) == id }) {
-            let request = pending.item, server = network.serverName(pending.server)
-            let resource = network.resourceName(request.resource, on: pending.server)
-            let note = MultiplayerText.clean(request.note, limit: 2_000, redact: true)
-            return NeedsYouDetail(reference: request.id,
-                                  prompt: note.isEmpty ? "\(handle(request.requester)) asks for access to \(resource) and left no note." : note,
-                                  identity: [NeedsYouFact(label: "From", value: handle(request.requester)),
-                                             NeedsYouFact(label: "Server", value: server),
-                                             NeedsYouFact(label: "Request ID", value: request.id, isData: true)],
-                                  scope: [NeedsYouFact(label: "Resource", value: "\(resource) on \(server)"),
-                                          NeedsYouFact(label: "Asks for", value: request.actionsTitle)],
-                                  sourceTitle: "Open in Approvals",
-                                  leavesNote: "Review opens the grant sheet in Network › Approvals, where you choose what to share. Decline answers here. This request stays selected.")
-        }
-        if let friend = network.friendRequests.first(where: { self.id($0) == id }) {
-            let server = network.serverName(friend.server), who = handle(friend.request.handle)
-            return NeedsYouDetail(reference: friend.request.id,
-                                  prompt: "\(who) wants to be friends on \(server).",
-                                  identity: [NeedsYouFact(label: "From", value: who),
-                                             NeedsYouFact(label: "Server", value: server),
-                                             NeedsYouFact(label: "Request ID", value: friend.request.id, isData: true)],
-                                  scope: [NeedsYouFact(label: "Accepting gives", value: "Each other’s presence, and the right to ask for access. No access is given by itself.")],
-                                  sourceTitle: "Open in People")
-        }
-        return extra(id)
+        return SystemPlugins.networkInboxDetail(for: id, in: network) ?? extra(id)
     }
-
-    /// The network's word on an answered request, as the inbox's outcome.
-    /// A workspace hand-off's yes is a start asked for, and its no settles it as declined.
-    private static func decision(_ answer: MultiplayerAnswer, handoff: Bool = false) -> NeedsYouDecision {
-        switch answer {
-        case .approved: handoff ? .startRequested : .approved
-        case .denied: handoff ? .declined : .denied
-        case .declined, .withdrawn: .declined
-        }
-    }
-
-    private static func handle(_ raw: String) -> String { raw.isEmpty ? "A friend" : raw.multiplayerDisplay }
 
     private static func firstLine(_ text: String) -> String {
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text

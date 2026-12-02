@@ -185,6 +185,62 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         #expect(WindowSessions().openNetworkInboxSource(LiveShell.id(pending)) == NetworkPlace.approvals)
     }
 
+    @Test func inboxAnswersResolveTheExactServerAndRetainOnlyFriendOutcomes() async throws {
+        var snapshot = ShellLiveTests.network
+        let approval = try #require(snapshot.approvals.first)
+        let otherServer = "srv-lab"
+        let duplicate = MultiplayerPending(server: otherServer, item: approval.item)
+        snapshot.approvals.append(duplicate)
+        let access = try #require(snapshot.access.first)
+        let friend = try #require(snapshot.friendRequests.first)
+        var approvalCalls: [String] = []
+        var reviewCalls: [String] = []
+        var friendCalls: [String] = []
+        let sessions = WindowSessions.values(network: snapshot, actions: ShellNetworkActions(
+            answers: NetworkPageActions(
+                acceptFriend: { request, server in
+                    friendCalls.append("\(server)/\(request.id)")
+                    return .done(id: request.id, server: server, message: nil)
+                },
+                decide: { approval, server, approve in
+                    approvalCalls.append("\(server)/\(approval.id)/\(approve)")
+                    return .failed(id: approval.id, server: server, reason: "Approval refused.")
+                }),
+            reviewAccess: { pending in
+                reviewCalls.append(pending.id)
+                return true
+            }))
+
+        guard case let .submit(approvalHold, submitApproval) = sessions.networkInboxDecision(
+            LiveShell.id(duplicate), kind: .networkApproval, decision: .startRequested
+        ) else { Issue.record("Expected an approval submission"); return }
+        #expect(approvalHold == nil)
+        #expect(approvalCalls.isEmpty)
+        #expect(await submitApproval() == .failed(id: approval.item.id, server: otherServer, reason: "Approval refused."))
+        #expect(approvalCalls == ["\(duplicate.id)/true"])
+
+        guard case let .open(place) = sessions.networkInboxDecision(
+            LiveShell.id(access), kind: .accessRequest, decision: .inReview
+        ) else { Issue.record("Expected the grant review"); return }
+        #expect(place == NetworkPlace.approvals)
+        #expect(reviewCalls == [access.id])
+
+        guard case let .submit(friendHold, submitFriend) = sessions.networkInboxDecision(
+            LiveShell.id(friend), kind: .friendRequest, decision: .accepted
+        ) else { Issue.record("Expected a friend answer"); return }
+        #expect(friendHold == MultiplayerShareModel.answeredHold)
+        #expect(await submitFriend() == .done(id: friend.request.id, server: friend.server, message: nil))
+        #expect(friendCalls == [friend.id])
+
+        if case .some = sessions.networkInboxDecision(LiveShell.id(friend), kind: .friendRequest, decision: .declined) {
+            Issue.record("A fixture without a decline action must not submit")
+        }
+        if case .some = sessions.networkInboxDecision(LiveShell.id(duplicate), kind: .accessRequest, decision: .inReview) {
+            Issue.record("A different request kind must not open a grant")
+        }
+        #expect(reviewCalls == [access.id])
+    }
+
     @Test func aCommentIsPostedToTheThreadTheWindowHasOpen() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-comment")
         defer { model.close() }

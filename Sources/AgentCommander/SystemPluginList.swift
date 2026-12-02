@@ -26,6 +26,24 @@ extension SystemPlugins {
     static func showsMQTTPanel(at place: String) -> Bool { place == PluginPlace.mqtt }
 }
 
+extension SystemPlugins {
+    static func networkInboxItems(_ network: ShellNetwork, at now: Date) -> [NeedsYouItem] {
+        NetworkInbox.items(network, at: now)
+    }
+
+    static func networkInboxDetail(for id: String, in network: ShellNetwork) -> NeedsYouDetail? {
+        NetworkInbox.detail(for: id, in: network)
+    }
+}
+
+extension WindowSessions {
+    var openNetworkPanel: (@MainActor () -> Void)? { networkSession?.actions.openNetworkPanel }
+
+    func networkInboxDecision(_ id: String, kind: NeedsYouItem.Kind, decision: NeedsYouDecision) -> NetworkInboxDecision? {
+        networkSession?.inboxDecision(id, kind: kind, decision: decision)
+    }
+}
+
 extension ShellNetwork {
     /// The live Network snapshot used by the shell and its window session.
     @MainActor init(model: MultiplayerModel) { self.init(projecting: model) }

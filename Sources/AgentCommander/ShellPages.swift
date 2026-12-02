@@ -133,7 +133,7 @@ extension ContributionRegistry {
             return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title, note: note)))
         }
         let sessions = context.shell.sessions
-        let openPanel = sessions.networkActions.openNetworkPanel
+        let openPanel = sessions.openNetworkPanel
         return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title,
                                                   note: LiveShell.note(for: context.place, network: sessions.network),
                                                   actionTitle: openPanel == nil ? nil : "Open network panel",
