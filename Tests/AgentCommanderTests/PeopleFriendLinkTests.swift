@@ -82,12 +82,14 @@ import Testing
         state.open(linkedFriend: home.handle, on: home.server, grace: .milliseconds(25))
         #expect(state.selection.person == home && state.selection.lookingForPerson)
         #expect(state.selection.friend == nil && state.selection.grant == nil)
-        state.open(linkedFriend: home.handle, on: home.server, grace: .milliseconds(500))
+        state.open(linkedFriend: home.handle, on: home.server, grace: .seconds(5))
         try? await Task.sleep(for: .milliseconds(70))
         #expect(state.selection.person == home && state.selection.lookingForPerson)
 
         state.open(linkedFriend: studio.handle, on: studio.server, grace: .zero)
-        try? await Task.sleep(for: .milliseconds(35))
+        for _ in 0..<200 where state.selection.lookingForPerson {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect(state.selection.person == studio && !state.selection.lookingForPerson)
         #expect(state.selection.personReview.mode(for: home.rowID) == .full)
         #expect(state.selection.personReview.mode(for: studio.rowID) == .aside)

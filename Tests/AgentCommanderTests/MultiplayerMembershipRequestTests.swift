@@ -439,8 +439,11 @@ enum MembershipRequestFixture {
 
         // The admin's side of the same fixture: two people wait on ryan-mac, and none elsewhere.
         let home = "s-fixture-home"
+        let homeSession = try #require(model.session(home))
+        await homeSession.refresh()?.value
         model.refreshMe(home)
         await model.settle()
+        try #require(homeSession.status?.signedIn == true && model.isAdmin(home))
         await requests.readWaiting(on: home)?.value
         #expect(requests.waiting[home]?.map(\.email) == ["noor@lab.example", "jules@example.org"])
         await requests.readWaiting(on: "s-fixture-studio")?.value
