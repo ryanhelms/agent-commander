@@ -121,6 +121,7 @@ extension RunContent {
                     workerTelemetry: telemetry,
                     awaitingApprovalToolID: awaitingToolID,
                     exactApprovalToolID: exactToolID,
+                    providerPlanDigest: question.providerPlanDigest,
                     // Also from the full transcript: the window could cut off the request's Ask.
                     requestWorkflow: CommanderActivity.workflow(request: question.id, in: transcript,
                                                                 awaitingToolID: awaitingToolID))

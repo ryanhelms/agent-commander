@@ -226,6 +226,8 @@ struct PrettyACPMetrics {
 }
 
 struct PrettyACPConsole: View {
+    @Environment(ToolDetailStore.self) private var details: ToolDetailStore?
+
     let consoleID: String
     let name: String
     let client: AgentClient
@@ -310,7 +312,8 @@ struct PrettyACPConsole: View {
                 // surface offers. One viewport, so the two never keep competing scroll positions.
                 let area = VStack(alignment: .leading, spacing: 0) {
                     if let request, let reply {
-                        PrettyRequestForm(request: request, context: reply, density: density)
+                        PrettyRequestForm(request: request, context: reply, density: density,
+                                          planDecision: planDecision(for: request, reply: reply, status: status))
                             .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
                     }
                     if let inputRequests, let inputPanel {
@@ -354,6 +357,17 @@ struct PrettyACPConsole: View {
         case .derived: status.awaitingToolID(choiceRequestPending: choiceRequestPending)
         case .resolved(let id): id
         }
+    }
+
+    private func planDecision(for request: RequestPresentation, reply: ReplyContext,
+                              status: PrettyRunStatus) -> PrettyPlanDecision? {
+        // A clipped or recent plan is not the full document. Its original choices stay in place.
+        guard density == .regular, !showsRecent, conversationHeight == nil, waitingOwner == nil,
+              status.phase == .waiting, reply.isOnline, request.exactApprovalToolID == exactApprovalToolID else { return nil }
+        return PrettyPlanDecision.resolve(request: request, workerID: consoleID, session: session,
+                                          displayedToolID: awaitingToolID(status), entries: entries,
+                                          summary: { details?.summary(worker: consoleID, key: $0) },
+                                          record: { details?.record(worker: consoleID, key: $0) })
     }
 }
 
@@ -814,6 +828,7 @@ struct PrettyRequestForm: View {
     let context: ReplyContext
     /// `.regular` on the focused worker; `.pip` in the attention stack.
     var density: PrettyDensity = .regular
+    var planDecision: PrettyPlanDecision? = nil
 
     @State private var keyboardChoiceID: String?
     /// Page Up and Page Down can read a single choice taller than the list.
@@ -909,14 +924,28 @@ struct PrettyRequestForm: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
                         let current = isFocused && keyboardChoiceID == choice.id
+                        let decision = planDecision?.action(for: choice.id, requestID: request.id)
                         Button {
                             sendChoice(choice, blocked: blocked)
                         } label: {
-                            Text(verbatim: choice.label).multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Group {
+                                if let decision {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(decision.title).font(.system(size: metrics.detailSize, weight: .semibold))
+                                            .foregroundStyle(.inkSecondary)
+                                        Text(verbatim: choice.label)
+                                    }
+                                } else {
+                                    Text(verbatim: choice.label)
+                                }
+                            }
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(PrettyFormButtonStyle(isPrimary: index == 0, metrics: metrics, fillsWidth: true))
+                        .buttonStyle(PrettyFormButtonStyle(isPrimary: planDecision?.requestID == request.id
+                                                            ? decision == .approve : index == 0,
+                                                          metrics: metrics, fillsWidth: true))
                         .overlay {
                             RoundedRectangle(cornerRadius: metrics.listRadius)
                                 .strokeBorder(Palette.focus, lineWidth: current ? 2 : 0)
@@ -924,7 +953,7 @@ struct PrettyRequestForm: View {
                         }
                         .disabled(blocked)
                         .help(unavailable ?? "Reply with \(choice.id)")
-                        .accessibilityLabel(choice.label)
+                        .accessibilityLabel(decision.map { "\($0.title). \(choice.label)" } ?? choice.label)
                         .accessibilityValue(current ? "Keyboard focus" : "")
                         .accessibilityHint("Replies to request \(request.shortID) with \(choice.id)")
                         .id(choice.id)

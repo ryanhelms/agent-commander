@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // PRETTY RECORDS (DESIGN.md, "Pretty transcript"; spec sections G and H)
@@ -561,14 +562,69 @@ enum PrettyToolInput {
     static func pendingPlan(for step: ActivityStep, exactToolID: String?, summary: (String) -> ToolDetailSummary?,
                             record: (String) -> ToolDetailRecord?) -> String? {
         guard let exactToolID, step.state == .awaitingApproval, step.entries.count == 1,
-              let entry = step.entries.first, entry.id == exactToolID,
-              case .tool(let name, _, nil) = entry.kind, CommanderTool(name: name) == nil,
+              let entry = step.entries.first, entry.id == exactToolID else { return nil }
+        return openPlan(for: entry, summary: summary(entry.detailKey), record: record(entry.detailKey))
+    }
+
+    static func openPlan(for entry: TranscriptEntry, summary: ToolDetailSummary?, record: ToolDetailRecord?,
+                         requiresStoredInput: Bool = false) -> String? {
+        guard case .tool(let name, _, nil) = entry.kind, CommanderTool(name: name) == nil,
               PrettyToolCard.kind(name: name, result: nil, summary: nil) == .plan else { return nil }
-        let stored = record(entry.detailKey), brief = summary(entry.detailKey)
         // A record kept under this ID for a different tool is not this call's plan.
-        for kept in [stored?.name, brief?.name] {
+        for kept in [record?.name, summary?.name] {
             if let kept, kept.caseInsensitiveCompare(name) != .orderedSame { return nil }
         }
-        return plan(input: stored?.input, summary: brief)
+        return plan(input: record?.input, summary: requiresStoredInput ? nil : summary)
+    }
+}
+
+/// The two once-only options of an exact plan. This only describes the existing request form's
+/// choices. The buttons and keyboard both send through that form's existing reply action.
+struct PrettyPlanDecision: Equatable {
+    enum Action {
+        case approve, reject
+
+        var title: String {
+            switch self {
+            case .approve: "Approve plan once"
+            case .reject: "Reject plan once"
+            }
+        }
+    }
+
+    let requestID: String
+    private let approveID: String
+    private let rejectID: String
+
+    func action(for choiceID: String, requestID: String) -> Action? {
+        guard self.requestID == requestID else { return nil }
+        if choiceID == approveID { return .approve }
+        if choiceID == rejectID { return .reject }
+        return nil
+    }
+
+    static func resolve(request: RequestPresentation, workerID: String, session: NativeSession,
+                        displayedToolID: String?, entries: [TranscriptEntry],
+                        summary: (String) -> ToolDetailSummary?, record: (String) -> ToolDetailRecord?) -> Self? {
+        guard !request.id.isEmpty, request.workerID == workerID, request.workerSession == session, request.toolCall == nil,
+              !request.isWorkerDisconnected, let id = request.exactApprovalToolID, id == displayedToolID,
+              request.awaitingApprovalToolID == id, id.hasPrefix(workerID + ":"),
+              let digest = request.providerPlanDigest else { return nil }
+        let choices = request.choices
+        let allow = choices.filter { $0.kind == .allowOnce }
+        let reject = choices.filter { $0.kind == .rejectOnce }
+        guard Set(choices.map(\.id)).count == choices.count,
+              allow.count == 1, reject.count == 1, let approveID = allow.first?.id, let rejectID = reject.first?.id,
+              !approveID.isEmpty, !rejectID.isEmpty else { return nil }
+
+        let calls = entries.filter { $0.id == id }
+        guard calls.count == 1, let entry = calls.first, entry.isLivePermission,
+              let stored = record(entry.detailKey), stored.kind == "tool",
+              stored.key == ToolDetailStore.storedKey(worker: workerID, key: entry.detailKey),
+              stored.truncated?.contains("input") != true,
+              let plan = PrettyToolInput.openPlan(for: entry, summary: summary(entry.detailKey),
+                                                 record: stored, requiresStoredInput: true),
+              SHA256.hash(data: Data(plan.utf8)).map({ String(format: "%02x", $0) }).joined() == digest else { return nil }
+        return Self(requestID: request.id, approveID: approveID, rejectID: rejectID)
     }
 }

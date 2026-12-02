@@ -256,6 +256,8 @@ struct TranscriptEntry: Identifiable, Equatable {
     /// For a result whose call the service did not send: the tool call ID the result names, when
     /// it names one. Stored details are kept under it.
     var toolCallID: String? = nil
+    /// This tool is the only call in the projected message of a live ACP permission.
+    var isLivePermission = false
 
     /// The key the entry's stored details are kept under: the call's ID.
     var detailKey: String { toolCallID ?? id }
@@ -270,13 +272,22 @@ struct TranscriptEntry: Identifiable, Equatable {
 
 /// One choice offered with a request: the ID the reply must carry and the label to show.
 struct QuestionChoice: Decodable, Identifiable, Hashable, Sendable {
+    enum Kind: String, Hashable, Sendable {
+        case allowOnce = "allow_once", allowAlways = "allow_always"
+        case rejectOnce = "reject_once", rejectAlways = "reject_always"
+    }
+
     let id: String
     let label: String
+    let kind: Kind?
 
-    init(id: String, label: String) {
+    init(id: String, label: String, kind: Kind? = nil) {
         self.id = id
         self.label = label
+        self.kind = kind
     }
+
+    init(from decoder: Decoder) throws { try self.init(projection: AGUIValue(from: decoder)) }
 }
 
 /// The exact call a `tool_approval` request approves (Go: `service.ToolCallApproval`). The digest
@@ -365,6 +376,9 @@ struct RequestPresentation: Identifiable, Equatable {
     /// (`PrettyRunStatus.approvalToolID`). Never set from the one-open-call rule, so a proposed
     /// plan is shown only for the call its permission names.
     var exactApprovalToolID: String? = nil
+    /// SHA-256 of the plan this pending permission carried, as lowercase hex. Absent on older
+    /// services and when the permission supplied no complete, scoped plan.
+    var providerPlanDigest: String? = nil
     /// This request's Commander workflow (its ask, waits and linked result), linked over the
     /// asking worker's whole transcript before `contextEntries` is cut to a recent window, so the
     /// PiP reads the request as one story with its Ask. Nil when no Commander call names it.
@@ -864,12 +878,17 @@ extension TranscriptEntry {
             } else if !text.isEmpty || calls.isEmpty {
                 entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: text), origin: origin))
             }
-            for call in message.toolCalls ?? [] {
+            let acp = message.metadata?["acp"]
+            let livePermission = calls.count == 1 && acp?["kind"]?.stringValue == "acp.permission_request"
+                && acp?["source"]?.stringValue == ConversationChunks.liveSource
+                && acp?["cursor"]?.stringValue?.isEmpty == false
+            for call in calls {
                 entries.append(TranscriptEntry(
                     id: call.id,
                     kind: .tool(name: call.function.name, detail: detail(of: call.function.arguments),
                                 result: results[call.id]),
-                    commander: CommanderCallFacts(arguments: call.function.arguments)))
+                    commander: CommanderCallFacts(arguments: call.function.arguments),
+                    isLivePermission: livePermission))
             }
         }
         return entries
