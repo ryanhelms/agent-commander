@@ -302,6 +302,18 @@ Use `agentctl catalog stage-package URL ID VERSION npm|python ENTRY SIGNATURE PU
 
 Activate, view updates, and roll back package builds with the same catalog commands used for binaries. The required local runtime is npm and Node for npm packages or Python with venv and pip for wheels.
 
+The Harnesses list starts with the embedded entries. The owner can pin an independently verified Ed25519 publisher key and the publisher's two HTTPS endpoints. The entry is a version-1 JSON document with a positive revision and a `harnesses` array. The signature is the raw detached signature over the exact JSON bytes. Use the publisher's PEM **public** key file.
+
+```sh
+agentctl catalog harnesses-source \
+  https://publisher.example/harnesses/catalog.json \
+  https://publisher.example/harnesses/catalog.sig publisher.pem
+agentctl catalog harnesses-refresh
+agentctl api GET /v1/harnesses
+```
+
+A successful refresh returns the revision and SHA-256 fingerprints for the catalog and publisher key. The current service picks up the verified revision through its Harnesses status feed. Reapplying the same pin is safe. An older revision or an invalid signature leaves the last verified catalog in service.
+
 To read the local HTTP API directly, run `./dist/agentctl api GET /v1/runs`. For a mutation, pass a JSON body on stdin. All CLI, desktop and MCP domain operations call the same service. Each managed agent receives its own MCP connection bound to its run and worker identity.
 
 The run response lists each live managed worker’s control generation. Taking control and handing it back advance that generation. Coordinators can call `commander_send`, `commander_interrupt`, and `commander_stop_worker` on workers they direct.
