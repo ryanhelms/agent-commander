@@ -573,8 +573,8 @@ import Testing
     /// presence in force, with a check beside the choice in force.
     @Test func presenceIsAMenuButtonWithItsValue() throws {
         _ = NSApplication.shared
-        var picked: MultiplayerPresenceChoice?
-        let profile = CommanderProfile(name: "Ryan", handle: "ryan", presence: .busy, choice: .auto)
+        var picked: String?
+        let profile = PeoplePresence.profile(name: "Ryan", handle: "ryan", presence: .busy, choice: .auto)
         let host = NSHostingView(rootView: ShellToolbarReadouts(part: .presence, servers: CommanderServerHealth(online: 2, total: 3),
                                                                 profile: profile, openServers: {}, pickPresence: { picked = $0 })
             .environment(\.theme, .console))
@@ -597,7 +597,7 @@ import Testing
         #expect(choices.filter { $0.state == .on }.map(\.title) == [MultiplayerPresenceChoice.auto.title])
         let away = try #require(choices.first { $0.representedObject as? String == MultiplayerPresenceChoice.away.rawValue })
         _ = away.target?.perform(away.action, with: away)
-        #expect(picked == .away)
+        #expect(picked == MultiplayerPresenceChoice.away.rawValue)
         window.contentView = nil
     }
 
