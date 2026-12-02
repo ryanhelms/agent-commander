@@ -47,6 +47,7 @@ func systemCommands() []command {
 		apiCommand,
 		mcpCommand,
 		networkDiscoverCommand,
+		networkInboxCommand,
 		hostsCommand,
 		relayCommand,
 		serveCommand,
