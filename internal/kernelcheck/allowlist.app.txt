@@ -16,12 +16,9 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 54 entries in 6 files
+[5.2] Agents and Projects, app half: 51 entries in 6 files
 Sources/AgentCommander/CockpitView.swift
-    ConsoleDisclosureStore
-    FollowUpContextAccess
     WallLiveWork
-    WorkspaceSplitGeometry
 Sources/AgentCommander/CommanderWindowRouter.swift
     WallLiveWork
 Sources/AgentCommander/Components.swift

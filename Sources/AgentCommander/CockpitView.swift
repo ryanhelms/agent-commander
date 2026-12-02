@@ -624,8 +624,7 @@ struct CockpitScreen: View {
     /// The worker region is open: the run lists a worker, in any state, or a remote worker is
     /// zoomed. Without either the coordinator takes the whole width.
     private var showsWorkerPane: Bool {
-        WorkspaceSplitGeometry.showsWorkers(localWorkers: run?.wall.workers.count ?? 0,
-                                            zoomsRemoteWorker: ui.zoomedRemoteWorkerID != nil)
+        SystemPlugins.showsWorkerRegion(in: run, zoomedRemoteWorkerID: ui.zoomedRemoteWorkerID)
     }
 
     /// The presentation menu's binding. Choosing a presentation shows it, even if the panel was closed.
@@ -1345,55 +1344,21 @@ struct CockpitScreen: View {
         // inline form when it is the one shown there, otherwise Attention. Never Next request.
         let openFollowUpBlocker: (() -> Void)? = worker.followUpReceipts?.blockingRequest
             .map { request in { open(request) } }
-        // One mapping for every surface of a worker (wall tile, focused view, action list). Each
-        // action is offered only where it exists and the service says it applies to this worker
-        // now; every closure is bound to this worker's ID.
-        let held = worker.control == .held
-        // An exited or checking Claude adapter offers no take control, handback, interrupt or
-        // follow-up. One gate decides taking and returning control, read from the same policy as
-        // the model, so fixtures without model gates agree with the live app. Stop and passive
-        // source remain.
+        // Harness availability is supplied to the Agents operations, along with the window's
+        // current focus and existing confirmation route.
         let controlAllowed = ProviderAvailability.allowsControl(worker.providerAvailability)
-        let canControl = controlAllowed && (actions.canControlWorker?(worker.id) ?? true)
-        let canInterrupt = controlAllowed && (actions.canInterruptWorker?(worker.id) ?? true)
-        let canStop = actions.canStopWorker?(worker.id) ?? true
-        let handBack: (() -> Void)? = held && canControl
-            ? actions.handBack.map { handBack in { handBack(worker.id) } } : nil
-        let sendInput: ((String) async -> Bool)? = controlAllowed ? actions.sendFollowUp.map { send in
-            { text in await send(worker.id, text) }
-        } : nil
-        let followUpContext = sendInput == nil ? nil : followUpContextAccess(worker)
-        let takeControl: (() -> Void)? = !held && canControl
-            ? actions.takeControl.map { take in { take(worker.id) } } : nil
-        let interrupt: (() -> Void)? = canInterrupt
-            ? actions.interruptWorker.map { interrupt in { interrupt(worker.id) } } : nil
-        // Stopping asks first, naming this worker.
-        let stop: (() -> Void)? = canStop && actions.stopWorker != nil
-            ? { ui.stopWorkerCandidate = StopWorkerCandidate(id: worker.id, name: worker.name) } : nil
-        // The richer action list exists only where the service offers worker operations. Viewing the
-        // assignment and sending a follow-up open the worker, where both are shown.
+        var tileActions = SystemPlugins.workerConsoleActions(
+            for: worker, variant: variant, in: actions, allowsControl: controlAllowed,
+            openWorker: { toggleZoom(worker.id) },
+            focusWorker: { if ui.zoomedWorkerID != worker.id { toggleZoom(worker.id) } },
+            confirmStop: { ui.stopWorkerCandidate = StopWorkerCandidate(id: worker.id, name: worker.name) })
+        tileActions.toggleZoom = { toggleZoom(worker.id) }
+        tileActions.openRequest = openRequest
+        tileActions.openFurtherRequest = openFurtherRequest
+        tileActions.openFollowUpBlocker = openFollowUpBlocker
+        tileActions.copyID = { copy(worker.id) }
+        tileActions.share = MultiplayerShareLauncher.action(.agent(id: worker.id, name: worker.name))
         let rich = actions.offersWorkerOperations
-        let showWorker: (() -> Void)? = rich && variant == .wall ? { toggleZoom(worker.id) } : nil
-        // A follow-up is written in the focused worker. Taking control first when it is not held.
-        let followUp: (() -> Void)? = rich && sendInput != nil && (held || takeControl != nil)
-            ? { if !held { takeControl?() }; if ui.zoomedWorkerID != worker.id { toggleZoom(worker.id) } } : nil
-        let tileActions = WorkerTileActions(
-            toggleZoom: { toggleZoom(worker.id) },
-            openRequest: openRequest,
-            openFurtherRequest: openFurtherRequest,
-            openFollowUpBlocker: openFollowUpBlocker,
-            copyID: { copy(worker.id) },
-            handBack: handBack,
-            sendInput: sendInput,
-            followUpContext: followUpContext,
-            removeQueued: controlAllowed ? actions.cancelFollowUp.map { cancel in { message in cancel(worker.id, message) } } : nil,
-            isBusy: actions.workerIsBusy?(worker.id) ?? false,
-            viewAssignment: showWorker,
-            followUp: followUp,
-            takeControl: takeControl,
-            interrupt: interrupt,
-            stop: stop,
-            share: MultiplayerShareLauncher.action(.agent(id: worker.id, name: worker.name)))
         let menuPresented: Binding<Bool>? = rich ? Binding(
             get: { ui.actionMenuWorkerID == worker.id },
             set: { open in
@@ -1411,19 +1376,6 @@ struct CockpitScreen: View {
             .focused(focus.panes, equals: worker.id)
             .simultaneousGesture(TapGesture().onEnded { ui.returnFocusWorkerID = worker.id })
             .modifier(ConsoleVisibilityReport(key: ConsoleVisibility.key(variant, worker.id), ui: ui))
-    }
-
-    /// File context for a worker's focused follow-up, bound to that worker's checkout and the
-    /// prompt content its session accepts. Nil where the session or the service offers none.
-    private func followUpContextAccess(_ worker: WorkerPresentation) -> FollowUpContextAccess? {
-        guard let scope = worker.followUpContextScope, let sendContext = actions.sendFollowUpWithContext,
-              let prepare = actions.prepareFollowUpContext else { return nil }
-        let id = worker.id
-        return FollowUpContextAccess(
-            linkUnavailable: scope.linkUnavailableReason,
-            snapshotUnavailable: scope.snapshotUnavailableReason,
-            prepare: { url, kind in prepare(url, kind, scope) },
-            send: { text, context in await sendContext(id, text, context) })
     }
 
     /// Input-request access for a worker console: a wall tile or the focused worker. Nil for a
@@ -2018,8 +1970,8 @@ struct WorkspaceScreenProbe: NSViewRepresentable {
 /// The production cockpit. It maps the feature model to presentation values on every refresh and
 /// routes each intent back to the model by run or request ID.
 struct CockpitView: View {
-    @Environment(ConsoleDisclosureStore.self) private var disclosures
     let model: CommanderWindowServices
+    let companionContext: @MainActor (CockpitPresentationState) -> WindowCompanionContext
     /// The network tray's model. The main window reads it and calls its intents; it owns nothing
     /// of the network's.
     private let network = MultiplayerModel.shared
@@ -2035,17 +1987,6 @@ struct CockpitView: View {
     /// Where the developer's choice of attention presentation is kept on this Mac.
     private static let attentionPresentationKey = "attentionPresentation"
     private static let attentionPanelPinnedKey = "attentionPanelPinned"
-    /// Where the divider's position is kept on this Mac, once the developer has moved it.
-    static let coordinatorSplitKey = "coordinatorSplitFraction"
-
-    /// The kept divider position, when there is a usable one. A value outside the divider's own
-    /// limits is not a position the developer could have set, so the default applies.
-    static func storedSplitFraction(in defaults: UserDefaults = .standard) -> Double? {
-        guard let stored = defaults.object(forKey: coordinatorSplitKey) as? Double,
-              WorkspaceSplitGeometry.fractionLimits.contains(stored) else { return nil }
-        return stored
-    }
-
     /// Starts from the stored choice when there is one. Without one the side-panel default applies
     /// and nothing is written, so a default never replaces a choice.
     private static func initialState() -> CockpitPresentationState {
@@ -2060,7 +2001,7 @@ struct CockpitView: View {
         if let pinned = UserDefaults.standard.object(forKey: attentionPanelPinnedKey) as? Bool {
             ui.drawerPinned = pinned
         }
-        if let fraction = storedSplitFraction() { ui.splitFraction = fraction }
+        SystemPlugins.restoreWorkerRegionSplit(in: ui)
         return ui
     }
 
@@ -2156,7 +2097,7 @@ struct CockpitView: View {
             .onAppear {
                 // Each plugin's companion is started once, however often the window appears.
                 companions.start(model.contributions.registry.windowCompanions(
-                    in: .window(model: model, ui: ui, actions: actions, disclosures: disclosures)))
+                    in: companionContext(ui)))
             }
             // Written only when the developer changes it from the menu.
             .onChange(of: ui.attentionPresentation) { _, mode in
@@ -2167,7 +2108,7 @@ struct CockpitView: View {
             }
             // Written only when the developer moves the divider: nothing else sets the share.
             .onChange(of: ui.splitFraction) { _, fraction in
-                UserDefaults.standard.set(fraction, forKey: Self.coordinatorSplitKey)
+                SystemPlugins.saveWorkerRegionSplit(fraction)
             }
     }
 

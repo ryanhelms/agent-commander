@@ -296,6 +296,30 @@ extension WindowFocus {
     var remoteTiles: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "remote-worker") }
 }
 
+extension SystemPlugins {
+    @MainActor static func workerConsoleActions(
+        for worker: WorkerPresentation, variant: WorkerTile.Variant, in intents: WorkspaceIntents,
+        allowsControl: Bool, openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
+        confirmStop: @escaping () -> Void
+    ) -> WorkerTileActions {
+        WorkerTileActions(agentsWorker: worker, variant: variant, intents: intents, allowsControl: allowsControl,
+                          openWorker: openWorker, focusWorker: focusWorker, confirmStop: confirmStop)
+    }
+
+    static func showsWorkerRegion(in run: RunContent?, zoomedRemoteWorkerID: String?) -> Bool {
+        WorkspaceSplitGeometry.showsWorkers(localWorkers: run?.wall.workers.count ?? 0,
+                                            zoomsRemoteWorker: zoomedRemoteWorkerID != nil)
+    }
+
+    @MainActor static func restoreWorkerRegionSplit(in ui: CockpitPresentationState) {
+        if let fraction = WorkspaceSplitGeometry.storedFraction() { ui.splitFraction = fraction }
+    }
+
+    static func saveWorkerRegionSplit(_ fraction: Double) {
+        WorkspaceSplitGeometry.saveFraction(fraction)
+    }
+}
+
 extension WindowCompanionContext {
     /// What a live window hands the plugins that keep a window beside it (ShellWindowOverlays.swift),
     /// with the values it keeps for one plugin filed under that plugin's ID. `disclosures` is the
