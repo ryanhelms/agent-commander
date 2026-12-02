@@ -163,12 +163,6 @@ extension ContributionRegistry {
 
 // MARK: The system plugins' pages
 
-extension NeedsYouSystemPlugin {
-    var pages: [PageContribution] {
-        [PageContribution(Self.inboxPage, places: [LiveShell.needsYou]) { $0.cockpit.page(Self.inboxPage) }]
-    }
-}
-
 extension NetworkSystemPlugin {
     /// Every network place but People. Without a network page the places keep the placeholder.
     var pages: [PageContribution] {

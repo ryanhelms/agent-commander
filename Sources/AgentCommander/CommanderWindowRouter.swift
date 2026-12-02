@@ -200,16 +200,6 @@ extension CommanderOpenRequest {
     }
 }
 
-// MARK: - A linked Needs you request
-
-extension CommanderOpenRequest {
-    /// The request an `agentcommander://needs-you?request=<ID>` link opens: Needs you, with that
-    /// request in its review.
-    init(needsYou link: NeedsYouRequestLink) {
-        self.init(place: LiveShell.needsYou, item: .needsYou(request: link.id))
-    }
-}
-
 // MARK: - The tray's moved pages
 
 extension CommanderOpenRequest {

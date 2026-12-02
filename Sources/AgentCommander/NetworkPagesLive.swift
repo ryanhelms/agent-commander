@@ -333,7 +333,7 @@ final class NetworkPagesLiveState {
     /// approval from the live lists, and says it is looking until they have had time to arrive.
     /// As choosing a row does, it leaves one thing in the aside: an open access request or grant
     /// sheet gives way.
-    func open(linkedApproval id: String, on server: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+    func open(linkedApproval id: String, on server: String, grace: Duration = CommanderOpenRequest.linkGrace) {
         open(.share(server, .approval(id)))
         selection.access = nil
         selection.grant = nil
@@ -357,7 +357,7 @@ final class NetworkPagesLiveState {
     /// Opens a hand-off from a link. Only the window's route moves. Nothing is checked, read,
     /// applied or sent here: the page reads the hand-off from the person's own sent list, and says
     /// it is looking until that list has had time to arrive.
-    func open(linkedHandoff id: String, on server: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+    func open(linkedHandoff id: String, on server: String, grace: Duration = CommanderOpenRequest.linkGrace) {
         open(.share(server, .handoffDetail(request: id)))
         linkedHandoff = NetworkLinkedHandoff(server: server, handoff: id)
         linkedHandoffOpens += 1
@@ -451,7 +451,7 @@ final class NetworkPagesLiveState {
 
     /// The People page resolves the friend against its own visible lists. Opening a link only
     /// changes the window’s selection and gives the existing reads time to reach the page.
-    func open(linkedFriend handle: String, on server: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+    func open(linkedFriend handle: String, on server: String, grace: Duration = CommanderOpenRequest.linkGrace) {
         let target = NetworkFriendTarget(server: server, handle: handle)
         open(.home)
         selection.friend = nil

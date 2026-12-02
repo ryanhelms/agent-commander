@@ -1317,7 +1317,7 @@ final class TeamsPagesState {
     /// Opens a knowledge item from a link, on the version it names. Nothing is checked, read or
     /// installed here: the page looks for the item in the libraries, and says it is looking until
     /// they have had time to arrive.
-    func open(linkedKnowledge key: String, version: Int?, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+    func open(linkedKnowledge key: String, version: Int?, grace: Duration = CommanderOpenRequest.linkGrace) {
         selection = selection.opening(knowledge: key, version: version)
         selection.knowledgeLinked = TeamsLinkedKnowledge(key: key)
         linkedOpens += 1
