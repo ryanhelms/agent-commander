@@ -76,7 +76,7 @@ extension EnvironmentValues {
 extension View {
     /// Lets every console beneath this view read its entries' fields through the cockpit's
     /// action. Without that action the consoles show the fields their entries hold.
-    func consoleRecordAccess(_ actions: CockpitActions,
+    func consoleRecordAccess(_ actions: WorkspaceIntents,
                              openSource: (@MainActor (_ workerID: String) -> Void)? = nil) -> some View {
         environment(\.consoleRecordAccess, actions.recordDetail.map {
             ConsoleRecordAccess(detail: $0, attachments: actions.promptAttachments, openSource: openSource,
@@ -324,7 +324,7 @@ extension ConsoleRecordDetail {
     }
 }
 
-extension CockpitModel {
+extension AgentsStore {
     /// The fields behind one transcript entry of one worker, from the state the app already holds.
     func recordDetail(workerID: String, entryID: String) -> ConsoleRecordDetail? {
         for run in runs {

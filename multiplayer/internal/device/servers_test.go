@@ -50,7 +50,28 @@ func testManager(t *testing.T) *Manager {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
+	t.Cleanup(func() {
+		m.Close()
+		// Canceled activations can still use the fixture's scratch store.
+		// Let them finish before TempDir removes it.
+		m.mu.Lock()
+		settled := make([]<-chan struct{}, 0, len(m.activations))
+		for _, attempt := range m.activations {
+			settled = append(settled, attempt.done)
+		}
+		m.mu.Unlock()
+
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		for _, done := range settled {
+			select {
+			case <-done:
+			case <-deadline.C:
+				t.Error("fixture relay activation did not settle during cleanup")
+				return
+			}
+		}
+	})
 	return m
 }
 

@@ -99,7 +99,7 @@ extension WindowCompanionContext {
     /// What a live window hands the plugins that keep a window beside it (ShellWindowOverlays.swift),
     /// with the values it keeps for one plugin filed under that plugin's ID. `disclosures` is the
     /// window's console store: the floating request panel draws its conversation with it.
-    static func window(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions,
+    static func window(model: CommanderWindowServices, ui: CockpitPresentationState, actions: WorkspaceIntents,
                        disclosures: ConsoleDisclosureStore) -> WindowCompanionContext {
         var context = WindowCompanionContext(model: model, ui: ui, actions: actions)
         context[NeedsYouSystemPlugin.pluginID, as: ConsoleDisclosureStore.self] = disclosures

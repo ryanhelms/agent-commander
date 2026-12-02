@@ -82,7 +82,7 @@ struct ShellBrand: Equatable, Sendable {
     var tone = Tone.working
 
     /// The service's state in the words the toolbar uses for it.
-    init(connection: CockpitModel.Connection, host: String? = nil) {
+    init(connection: ServiceConnection.State, host: String? = nil) {
         switch connection {
         case .online: (state, tone) = (host.map { "\($0) online" } ?? "Local service", .working)
         case .connecting: (state, tone) = ("Connecting…", .neutral)

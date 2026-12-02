@@ -67,10 +67,34 @@ struct WindowSheet: Identifiable {
     /// Changes when the slot shows another item, so the sheet is presented again.
     let id: String
     let content: @MainActor () -> AnyView
+    /// Ends the item this sheet was built for. A sheet whose item can change while it shows sets
+    /// it; the sheet is then scoped. Its presentation runs `ended` once it leaves the window, so
+    /// each presentation ends its own item and never the slot's current one. The slot's
+    /// `dismiss` doesn't run it. Nil leaves putting the sheet away to the slot's `dismiss`.
+    let ended: (@MainActor () -> Void)?
+
+    init(id: String, ended: (@MainActor () -> Void)? = nil, content: @escaping @MainActor () -> AnyView) {
+        self.id = id
+        self.ended = ended
+        self.content = content
+    }
+
+    /// The content the window presents. A scoped sheet's content is keyed by its ID and ends
+    /// its own item when it disappears, so a later item never inherits the action.
+    @MainActor func presentation() -> AnyView {
+        guard ended != nil else { return content() }
+        return AnyView(content().id(id).onDisappear { [self] in disappeared() })
+    }
+
+    /// The presentation of this sheet left the window: a scoped sheet ends its item.
+    @MainActor func disappeared() {
+        ended?()
+    }
 }
 
 /// One sheet a plugin may present. `item` is nil while nothing shows. `dismiss` runs when the
-/// person puts the sheet away.
+/// person puts the sheet away. It names no item, so a scoped sheet ends through its own
+/// presentation instead (`WindowSheet.ended`).
 struct WindowSheetSlot: Identifiable {
     let id: String
     /// Where the sheet is attached among every plugin's sheets: the lowest goes nearest the
@@ -80,6 +104,12 @@ struct WindowSheetSlot: Identifiable {
     var order = 0
     let item: @MainActor () -> WindowSheet?
     let dismiss: @MainActor () -> Void
+
+    /// The sheet's binding was set to nil. The binding names no item, so this runs only the
+    /// slot's `dismiss` and never a scoped sheet's `ended`.
+    @MainActor func putAway() {
+        dismiss()
+    }
 }
 
 /// One environment value for the views in the window's frame. Sheets are attached outside it.
@@ -133,8 +163,11 @@ private struct WindowSheetHost: ViewModifier {
     let slot: WindowSheetSlot
 
     func body(content: Content) -> some View {
-        content.sheet(item: Binding(get: { slot.item() }, set: { if $0 == nil { slot.dismiss() } })) { sheet in
-            sheet.content()
+        // The nil setter names no item, so it runs only the slot's dismissal. A scoped sheet's
+        // own presentation ends the item it was built for (`WindowSheet.presentation()`).
+        content.sheet(item: Binding(get: { slot.item() },
+                                    set: { if $0 == nil { slot.putAway() } })) { sheet in
+            sheet.presentation()
         }
     }
 }

@@ -590,8 +590,13 @@ struct ShellPreviewCanvas: View {
             HarnessesPage(place: place, crumbs: navigation.crumbs, context: harnesses,
                           shown: Binding(get: { state.harnessShown }, set: { state.harnessShown = $0 }))
                 // The sample sign-in: the same sheet over sample text, with no terminal behind it.
-                .sheet(item: Binding(get: { harnesses.session }, set: { if $0 == nil { harnesses.actions.endSession(nil, nil) } })) { session in
-                    HarnessSessionSheet(session: session) { code, line in harnesses.actions.endSession(code, line) }
+                // As in the window: each callback names the session it was built for.
+                .sheet(item: Binding(get: { harnesses.session },
+                                     set: { item in
+                                         guard item == nil, let session = harnesses.session else { return }
+                                         harnesses.actions.endSession(session.id, nil, nil)
+                                     })) { session in
+                    HarnessSessionSheet(session: session) { code, line in harnesses.actions.endSession(session.id, code, line) }
                 }
         case ChatPlace.inbox:
             ChatInboxPreviewHost(crumbs: navigation.crumbs, model: state.chat, opensLead: state.chatOpensLead)

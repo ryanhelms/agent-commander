@@ -194,9 +194,9 @@ extension ServiceClient {
     }
 
     /// Records a folder as a project, or returns the project already recorded for it.
-    func openProject(path: String) throws -> Project {
+    func openProject(path: String, expecting expected: ServiceEndpoint.Selection) throws -> Project {
         let body = try JSONEncoder().encode(["path": path])
-        let data = try Self.send(socket: socket, path: "/v1/projects", body: body, operationID: nil, reportsStatus: true)
+        let data = try request("/v1/projects", body: body, reportsStatus: true, expecting: expected)
         return try JSONDecoder().decode(Project.self, from: data)
     }
 }

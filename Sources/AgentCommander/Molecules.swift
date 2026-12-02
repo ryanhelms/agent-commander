@@ -1032,7 +1032,7 @@ struct AttentionPresentationMenu: View {
 
 /// Local service state in the title bar.
 struct ConnectionIndicator: View {
-    let connection: CockpitModel.Connection
+    let connection: ServiceConnection.State
     /// The headless host whose service this is. Nil for this Mac's own service.
     var host: String? = nil
 
