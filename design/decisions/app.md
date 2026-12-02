@@ -60,6 +60,8 @@ The live Network session builds its page, actions, snapshot and wall in `Network
 
 The Network session supplies its observed hosting summary and saved-server state to Network's toolbar. The generic shell keeps the shared chrome contract. The host menu appears only when the service supplies hosting controls. The toolbar tests cover host visibility and the profile separator under both sidebar placements.
 
+The Network snapshot projects the server facts the shell reads: identity, display name, online status, and the handle used for the fixed profile. The full server summaries stay in Network. The server projection test checks name and health parity with the live model and verifies that the fixed profile still uses the first signed-in handle.
+
 ## Phase 5 Plugins inventory ownership
 
 The Plugins window session reads its inventory from the plugin store and builds both the inventory page and the grant context. The shell passes checkout paths and names with its existing selected item binding. The plugin owns the checkout ordering and duplicate handling. The composition root registers the session's tally as the Plugins navigation input and connects the window to the existing place rules. Blocked hooks open their plugin in Installed, a withdrawn third-party place returns to Installed, and the MQTT feed follows its panel's visibility, topic, and address. See `SystemPluginList.swift`, `PluginsSystemPlugin.swift`, `PluginsTests`, `PluginPlaceTests` and `WindowSurfaceTests`.

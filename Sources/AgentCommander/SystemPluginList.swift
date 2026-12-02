@@ -68,7 +68,8 @@ extension WindowSessions {
         sessions.install(NetworkWindowSession(network: { network }, actions: actions, page: networkPage,
                                               wall: { wall }, wallActions: wallActions),
                          for: NetworkSystemPlugin.pluginID)
-        let person = profile ?? PeoplePresence.profile(servers: network.servers, presence: nil, choice: nil)
+        let handle = network.servers.lazy.compactMap(\.signedInHandle).first ?? ""
+        let person = profile ?? PeoplePresence.profile(name: handle, handle: handle, presence: nil, choice: nil)
         sessions.install(PeopleWindowSession(input: PeopleNavigationInput(profile: person, isAdmin: network.isAdmin)),
                          for: PeopleSystemPlugin.pluginID)
         if let teamsPage { sessions.install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID) }

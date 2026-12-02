@@ -16,6 +16,14 @@ import SwiftUI
 
 /// The network model's state as the main window shows it.
 struct ShellNetwork: Equatable {
+    /// The server facts the shell uses for names, health, and the fixed preview profile.
+    struct Server: Equatable {
+        let id: String
+        let displayName: String
+        let isOnline: Bool
+        let signedInHandle: String?
+    }
+
     /// A friend request waiting on the person, with the server it came through.
     struct FriendRequest: Equatable, Identifiable {
         let server: String
@@ -24,7 +32,7 @@ struct ShellNetwork: Equatable {
         var id: String { "\(server)/\(request.id)" }
     }
 
-    var servers: [MultiplayerServerSummary] = []
+    var servers: [Server] = []
     /// Every approval and access request the network lists. One just answered stays listed for
     /// the network's hold, and `answers` says how it came out.
     var approvals: [MultiplayerPending<MultiplayerApproval>] = []
@@ -55,7 +63,7 @@ struct ShellNetwork: Equatable {
     var waitingAccess: [MultiplayerPending<MultiplayerAccessRequest>] { access.filter { answers[LiveShell.id($0)] == nil } }
 
     var health: CommanderServerHealth {
-        CommanderServerHealth(online: servers.filter { $0.state == .online }.count, total: servers.count)
+        CommanderServerHealth(online: servers.filter(\.isOnline).count, total: servers.count)
     }
 
     func serverName(_ id: String) -> String { servers.first { $0.id == id }?.displayName ?? id }

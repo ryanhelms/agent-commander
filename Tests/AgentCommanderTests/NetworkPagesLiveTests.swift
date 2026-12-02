@@ -239,6 +239,22 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("live-directory-consult-console.png").path))
     }
 
+    @Test func theServerProjectionPreservesNamesHealthAndTheFixtureProfile() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-server-projection")
+        defer { model.close() }
+        let network = ShellNetwork(model: model)
+        let servers = model.servers
+
+        #expect(!servers.isEmpty)
+        #expect(network.servers.map(\.id) == servers.map(\.id))
+        #expect(network.servers.map(\.displayName) == servers.map(\.displayName))
+        #expect(network.health == CommanderServerHealth(online: servers.filter { $0.state == .online }.count,
+                                                        total: servers.count))
+        #expect(network.serverName("missing-server") == "missing-server")
+        #expect(WindowSessions.values(network: network).peopleSession?.profile
+                == PeoplePresence.profile(servers: servers, presence: nil, choice: nil))
+    }
+
     @Test func theNavigationCountsWhatTheHandOffsPageHeads() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-sent")
         defer { model.close() }

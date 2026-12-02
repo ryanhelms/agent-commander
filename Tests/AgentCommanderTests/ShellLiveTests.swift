@@ -16,9 +16,8 @@ import Testing
     static let network: ShellNetwork = {
         var network = ShellNetwork()
         network.servers = [
-            MultiplayerServerSummary(id: "srv-studio", url: "https://studio.example", name: "studio", state: .online,
-                                     signedIn: true, handle: "ryan", presence: .online),
-            MultiplayerServerSummary(id: "srv-lab", url: "https://lab.example", name: "lab", state: .offline)
+            .init(id: "srv-studio", displayName: "studio", isOnline: true, signedInHandle: "ryan"),
+            .init(id: "srv-lab", displayName: "lab", isOnline: false, signedInHandle: nil)
         ]
         network.approvals = [
             MultiplayerPending(server: "srv-studio", item: MultiplayerApproval(

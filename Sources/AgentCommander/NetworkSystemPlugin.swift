@@ -51,7 +51,10 @@ extension ShellNetwork {
     /// Reads the tray's model. Every property read here is observed by the view that calls it.
     @MainActor init(projecting model: MultiplayerModel) {
         self.init()
-        servers = model.servers
+        servers = model.servers.map { server in
+            Server(id: server.id, displayName: server.displayName, isOnline: server.state == .online,
+                   signedInHandle: server.signedIn && !server.handle.isEmpty ? server.handle.sanitizedForDisplay : nil)
+        }
         // Every listed row, with the network's own word on the answered ones. The network holds an
         // answered row for a moment so its outcome can be read; the window filters nothing out.
         approvals = model.share.pendingApprovals
