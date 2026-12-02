@@ -44,6 +44,16 @@ extension MultiplayerModel {
         return NetworkThreadViewer(session: ObjectIdentifier(session), handle: handle)
     }
 
+    func listsAuditResource(_ link: NetworkAuditLink) -> Bool {
+        guard threadViewer(on: link.server) != nil, let status = session(link.server)?.status else { return false }
+        return status.resources.contains { $0.id == link.resource } || status.directoryEntries.contains { $0.id == link.resource }
+    }
+
+    func canReadLinkedAudit(_ linked: NetworkLinkedAudit) -> Bool {
+        guard let viewer = linked.viewer, viewer == threadViewer(on: linked.link.server) else { return false }
+        return listsAuditResource(linked.link)
+    }
+
     var threadViewers: [String: NetworkThreadViewer] {
         Dictionary(uniqueKeysWithValues: friendServers.compactMap { server in
             threadViewer(on: server.id).map { (server.id, $0) }
@@ -64,6 +74,7 @@ extension NetworkPagesContent {
         linkedHandoff = state.linkedHandoff
         linkedThread = state.linkedThread
         linkedFanout = state.linkedFanout
+        linkedAudit = state.linkedAudit
         servers = model.servers.map { summary in
             var server = Server(summary: summary)
             let session = model.session(summary.id)
@@ -99,7 +110,11 @@ extension NetworkPagesContent {
         if case .share(let server, .review(let request)) = state.route {
             postProblem = live.postProblem(request, on: server, link: state.reviewLink)
         }
-        audit = state.audit
+        if let linkedAudit, !model.canReadLinkedAudit(linkedAudit) {
+            route = .home
+        } else {
+            audit = state.audit
+        }
         if case .server(let id) = state.route, let server = model.server(id) {
             probe = state.probe.address == server.url ? state.probe : .idle
             canTrust = !model.isBusy && state.trustablePin(for: server) != nil
@@ -380,6 +395,23 @@ final class NetworkPagesLiveState {
         }
     }
 
+    var linkedAudit: NetworkLinkedAudit?
+    private var auditLinkOpen = 0
+
+    func open(linkedAudit link: NetworkAuditLink, viewer: NetworkThreadViewer?,
+              grace: Duration = CommanderOpenRequest.linkGrace) {
+        open(.home)
+        linkedAudit = NetworkLinkedAudit(link: link, viewer: viewer)
+        audit = .loading
+        auditLinkOpen += 1
+        let opened = auditLinkOpen
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.auditLinkOpen == opened, self.linkedAudit?.link == link else { return }
+            self.linkedAudit?.isSettled = true
+        }
+    }
+
     private var friendLinkOpen = 0
 
     /// The People page resolves the friend against its own visible lists. Opening a link only
@@ -419,6 +451,7 @@ final class NetworkPagesLiveState {
         linkedHandoff = nil
         linkedThread = nil
         linkedFanout = nil
+        linkedAudit = nil
         confirmingTrust = nil
         confirmingPost = false
         selection.apply = nil
@@ -475,6 +508,12 @@ struct LiveNetworkPage: View {
         .onChange(of: linkedFanoutIsListed) { _, listed in
             if listed { LiveNetworkIntents(model: model, state: state, go: go).resolveLinkedFanout() }
         }
+        .onChange(of: auditLinkViewer) {
+            LiveNetworkIntents(model: model, state: state, go: go).resolveLinkedAudit()
+        }
+        .onChange(of: linkedAuditIsListed) {
+            LiveNetworkIntents(model: model, state: state, go: go).resolveLinkedAudit()
+        }
         // The band says how the last action on this page ended. It does not follow to another page,
         // and what an action on a Teams page or in the tray said does not arrive with the window.
         .onAppear {
@@ -483,6 +522,7 @@ struct LiveNetworkPage: View {
         }
         .onChange(of: place) { previous, _ in
             if previous == NetworkPlace.fanout { state.linkedFanout = nil }
+            if previous == NetworkPlace.audit, state.linkedAudit != nil { state.open(.home) }
             if previous == NetworkPlace.threads {
                 state.threadToOpen = nil
                 state.linkedThread = nil
@@ -492,6 +532,7 @@ struct LiveNetworkPage: View {
         }
         .onDisappear {
             if place == NetworkPlace.fanout { state.linkedFanout = nil }
+            if place == NetworkPlace.audit, state.linkedAudit != nil { state.open(.home) }
             if place == NetworkPlace.threads {
                 state.threadToOpen = nil
                 state.linkedThread = nil
@@ -506,6 +547,16 @@ struct LiveNetworkPage: View {
         return model.share.live.visibleFanouts(on: target.server).contains { $0.request == target.request }
     }
 
+    private var auditLinkViewer: NetworkThreadViewer? {
+        guard place == NetworkPlace.audit, let link = state.linkedAudit?.link else { return nil }
+        return model.threadViewer(on: link.server)
+    }
+
+    private var linkedAuditIsListed: Bool {
+        guard place == NetworkPlace.audit, let link = state.linkedAudit?.link else { return false }
+        return model.listsAuditResource(link)
+    }
+
     /// Opens what a place shows first: the audit log of the first server you're signed in to.
     /// Servers opens nothing by itself; its aside opens when a row is chosen or a route names a
     /// server, and the table's state column already marks a blocked server.
@@ -513,6 +564,10 @@ struct LiveNetworkPage: View {
         let live = LiveNetworkIntents(model: model, state: state, go: go)
         switch place {
         case NetworkPlace.audit:
+            if state.linkedAudit != nil {
+                live.resolveLinkedAudit()
+                return
+            }
             if case .share(_, .audit) = state.route { return }
             if let first = model.friendServers.first { live.openAudit("", on: first.id) }
         default:
@@ -686,13 +741,54 @@ struct LiveNetworkIntents {
         }
     }
 
+    func openLinkedAudit(_ resource: String, on server: String) {
+        guard let link = NetworkAuditLink(server: server, resource: resource) else { return }
+        state.open(linkedAudit: link, viewer: model.threadViewer(on: server))
+        resolveLinkedAudit()
+    }
+
+    func resolveLinkedAudit() {
+        guard let pending = state.linkedAudit else { return }
+        if pending.viewer == nil { state.linkedAudit?.viewer = model.threadViewer(on: pending.link.server) }
+        guard let linked = state.linkedAudit else { return }
+        let link = linked.link
+        let route = MultiplayerTrayRoute.share(link.server, .audit(resource: link.resource))
+        if !model.canReadLinkedAudit(linked) {
+            if state.route == route {
+                state.open(.home)
+                state.linkedAudit = linked
+                state.audit = .loading
+            }
+            return
+        }
+        guard state.route != route else { return }
+        state.open(route)
+        state.linkedAudit = linked
+        readAudit(link.resource, on: link.server)
+    }
+
     func openAudit(_ resource: String, on server: String) {
         state.open(.share(server, .audit(resource: resource)))
+        readAudit(resource, on: server)
+    }
+
+    private func readAudit(_ resource: String, on server: String) {
+        let linked = state.linkedAudit
         let read = state.beginRead()
+        let route = state.route
+        let isCurrent = {
+            state.isCurrent(read) && state.route == route && (linked.map(model.canReadLinkedAudit) ?? true)
+        }
         state.audit = .loading
         Task {
+            guard isCurrent() else { return }
             let audit = await share.loadAudit(resource, on: server)
-            if state.isCurrent(read) { state.audit = audit }
+            guard isCurrent() else { return }
+            if linked != nil, case .loaded(let entries) = audit {
+                state.audit = .loaded(entries.filter { $0.resource == resource })
+            } else {
+                state.audit = audit
+            }
         }
     }
 
@@ -701,7 +797,12 @@ struct LiveNetworkIntents {
         guard case .share(let server, let page) = state.route else { return }
         switch page {
         case .thread(let request, _): refreshThread(NetworkThreadTarget(server: server, request: request))
-        case .audit(let resource): openAudit(resource, on: server)
+        case .audit(let resource):
+            if let linked = state.linkedAudit {
+                if model.canReadLinkedAudit(linked) { readAudit(resource, on: server) }
+            } else {
+                openAudit(resource, on: server)
+            }
         default: break
         }
     }

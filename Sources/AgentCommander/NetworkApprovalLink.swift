@@ -164,6 +164,7 @@ extension NetworkSystemPlugin {
                 ?? NetworkHandoffLink(url: url)?.request
                 ?? NetworkThreadLink(address: url.absoluteString)?.request
                 ?? NetworkFanoutLink(address: url.absoluteString)?.request
+                ?? NetworkAuditLink(address: url.absoluteString)?.request
         }.last
     }
 }

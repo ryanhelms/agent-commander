@@ -608,6 +608,7 @@ struct NetworkAuditTable: View {
     let entries: [MultiplayerAuditEntry]
     let resourceName: (String) -> String
     let now: Date
+    var link: (String) -> NetworkAuditLink? = { _ in nil }
 
     private static let when = ShellColumn(title: "when", width: NetworkLayout.timeColumn)
     private static let who = ShellColumn(title: "who", width: NetworkLayout.personColumn)
@@ -641,6 +642,11 @@ struct NetworkAuditTable: View {
                     .foregroundStyle(.theme(entry.outcomeTone == .neutral ? \.color.secondary : entry.outcomeTone.role))
                     .shellCell(Self.outcome)
             }
+            .contextMenu {
+                if let link = link(entry.resource) {
+                    Button("Copy Link to Audit Resource") { link.copy() }
+                }
+            }
         }
     }
 
@@ -667,6 +673,9 @@ struct NetworkAuditPage: View {
         let state = pages.content, actions = pages.actions
         let open = openAudit
         NetworkPageScaffold(place: NetworkPlace.audit, pages: pages) {
+            if let open, let link = state.auditLink(resource: open.resource, on: open.server) {
+                Button("Copy link") { link.copy() }.buttonStyle(ThemeButtonStyle())
+            }
             Button("Refresh", action: actions.reload).buttonStyle(ThemeButtonStyle()).disabled(open == nil)
         } content: {
             VStack(alignment: .leading, spacing: Space.s) {
@@ -706,7 +715,18 @@ struct NetworkAuditPage: View {
                         }
                         .themePanel()
                     case .loaded(let entries):
-                        NetworkAuditTable(entries: entries, resourceName: { state.resourceName($0, on: open.server) }, now: state.now)
+                        NetworkAuditTable(entries: entries, resourceName: { state.resourceName($0, on: open.server) },
+                                          now: state.now, link: { state.auditLink(resource: $0, on: open.server) })
+                    }
+                } else if let linked = state.linkedAudit {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        NetworkInspectorNote(text: linked.isSettled
+                            ? "No resource with this ID is listed for you on the server this link names."
+                            : "Looking for this audit resource…")
+                        NeedsYouFactList(facts: [
+                            NeedsYouFact(label: "Resource", value: linked.link.resource, isData: true),
+                            NeedsYouFact(label: "Server", value: linked.link.server, isData: true)
+                        ])
                     }
                 } else {
                     ShellNote(text: state.online.isEmpty ? "Sign in to a server to read its audit log." : "Choose a server to read its audit log.")

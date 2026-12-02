@@ -41,6 +41,65 @@ private actor AuditReadFixture: MultiplayerHelper {
 }
 
 @MainActor @Suite struct NetworkAuditScopeTests {
+    @Test func aLinkedAuditUsesOnlyTheExactVisibleResourceAndViewer() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("audit-link-\(UUID())")
+        let model = try await MultiplayerRemoteTests.fixtureModel("network-audit-link", in: directory)
+        defer {
+            model.close()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let state = NetworkPagesLiveState()
+        let (intents, actions) = NetworkPagesLiveTests.pages(model, state)
+        let server = MultiplayerRemoteTests.home
+        let resource = "res-2"
+        let link = try #require(NetworkAuditLink(server: server, resource: resource))
+        let elsewhere = try #require(NetworkAuditLink(server: "unknown-relay", resource: resource))
+        let viewer = try #require(model.threadViewer(on: server))
+        let tray = model.route
+
+        state.open(linkedAudit: elsewhere, viewer: nil, grace: .zero)
+        intents.resolveLinkedAudit()
+        await NetworkPagesLiveTests.settle(model) { state.linkedAudit?.isSettled == true }
+        #expect(state.linkedAudit?.link == elsewhere)
+        #expect(state.route == .home && state.audit == .loading)
+        actions.reload()
+        #expect(state.route == .home && state.audit == .loading)
+
+        let previous = NetworkThreadViewer(session: viewer.session, handle: "previous-account")
+        state.open(linkedAudit: link, viewer: previous)
+        intents.resolveLinkedAudit()
+        #expect(state.route == .home && state.audit == .loading)
+
+        state.open(linkedAudit: link, viewer: nil)
+        intents.resolveLinkedAudit()
+        await NetworkPagesLiveTests.settle(model) { state.audit != .loading }
+        #expect(state.linkedAudit?.viewer == viewer)
+        #expect(state.route == .share(server, .audit(resource: resource)))
+        #expect(state.audit.value?.map(\.request) == ["rq-in-9", "rq-in-8", "rq-in-6"])
+
+        intents.openLinkedAudit("res-1", on: server)
+        await NetworkPagesLiveTests.settle(model) { state.audit != .loading }
+        #expect(state.route == .share(server, .audit(resource: "res-1")))
+        #expect(state.audit.value?.map(\.request) == ["rq-in-7"])
+        #expect(model.route == tray)
+
+        let file = directory.appendingPathComponent("state.json")
+        var fixture = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var profiles = fixture["profiles"] as? [String: [String: Any]] ?? [:]
+        profiles[server, default: [:]]["handle"] = "next-audit-viewer"
+        fixture["profiles"] = profiles
+        try JSONSerialization.data(withJSONObject: fixture).write(to: file, options: .atomic)
+        await model.session(server)?.refresh()?.value
+        try #require(model.threadViewer(on: server)?.handle == "next-audit-viewer")
+        let afterChange = NetworkPagesContent(model: model, state: state)
+        #expect(afterChange.route == .home && afterChange.audit.value == nil)
+        intents.resolveLinkedAudit()
+        actions.reload()
+        #expect(state.route == .home && state.audit == .loading)
+        #expect(state.linkedAudit?.viewer == viewer)
+        #expect(model.route == tray)
+    }
+
     @Test func selectingTheSameResourceOnAnotherServerKeepsOnlyThatServersReply() async throws {
         let helper = AuditReadFixture()
         let model = MultiplayerModel(client: MultiplayerClient(helper: helper))

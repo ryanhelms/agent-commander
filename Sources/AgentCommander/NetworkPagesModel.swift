@@ -120,6 +120,7 @@ struct NetworkPagesContent {
     var linkedHandoff: NetworkLinkedHandoff? = nil
     var linkedThread: NetworkLinkedThread? = nil
     var linkedFanout: NetworkLinkedFanout? = nil
+    var linkedAudit: NetworkLinkedAudit? = nil
     var servers: [Server] = []
     /// The latest status or result of a hand-off, by request.
     var reports: [String: MultiplayerHandoffReport] = [:]
@@ -206,6 +207,13 @@ struct NetworkPagesContent {
 
     func entry(_ resource: String, on server: String) -> MultiplayerDirectoryEntry? {
         self.server(server)?.directory.first { $0.id == resource }
+    }
+
+    func auditLink(resource: String, on server: String) -> NetworkAuditLink? {
+        guard let listed = self.server(server), listed.isOnline,
+              listed.resources.contains(where: { $0.id == resource }) ||
+                listed.directory.contains(where: { $0.id == resource }) else { return nil }
+        return NetworkAuditLink(server: server, resource: resource)
     }
 
     /// A resource's name on a server, yours or a friend's; its ID when neither list names it.
