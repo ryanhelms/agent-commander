@@ -154,6 +154,9 @@ final class CockpitPresentationState {
     /// A deliberate request to type a reply in the floating window. The window's own view moves
     /// its keyboard focus there and clears this. Arrival of a request never sets it.
     var floatingReplyFocus: String?
+    /// Back left the plugin place a PiP row opened: the row the PiP returns the keyboard to. The
+    /// PiP that shows that request takes it and clears this. Only Back sets it.
+    var contributedRowReturn: ContributedRowReturn?
     /// Brings the floating window forward so it can take the keyboard. Set by its controller.
     var bringFloatingPanelForward: (() -> Void)?
     /// Where the cockpit's workspace is on screen, for the floating window to sit over it. A
@@ -367,6 +370,8 @@ struct WorkspaceToolbar: ToolbarContent {
     var serviceHost: String? = nil
     /// Workspace search is offered only where a search action exists.
     var search: (@MainActor () -> Void)? = nil
+    /// The hosted shell's contributed search, anchored to the same toolbar position as the gallery.
+    var contributedSearch: WorkspaceSearchControl? = nil
     var accessory: AnyView? = nil
     /// What plugins place in the title bar beside the service state (ShellWindowSurfaces.swift).
     /// Each is absent while it has nothing to show.
@@ -426,17 +431,12 @@ struct WorkspaceToolbar: ToolbarContent {
         if let accessory {
             ToolbarItem(placement: .primaryAction) { accessory }
         }
-        if let search {
+        if let contributedSearch {
+            ToolbarItem(placement: .primaryAction) { contributedSearch }
+                .sharedBackgroundVisibility(capsule)
+        } else if let search {
             ToolbarItem(placement: .primaryAction) {
-                Button { search() } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11))
-                        Text("Search workspace").font(.system(size: 12))
-                        KeyCap(keys: "⌘K")
-                    }
-                    .foregroundStyle(Color(hex: 0xE0E1EA))
-                    .padding(.horizontal, 6)
-                }
+                Button(action: search) { WorkspaceSearchLabel() }
                 .keyboardShortcut(KeyEquivalent(CockpitShortcuts.search.key), modifiers: CockpitShortcuts.search.modifiers)
                 .accessibilityLabel("Search workspace")
             }
@@ -529,9 +529,10 @@ struct CockpitScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.navigationLayout) private var navigationLayout
     @Environment(\.openSettings) private var openSettings
-    /// The registry and its host, handed on to the toolbar's plugin readouts.
+    /// The registry and its host, handed on to the toolbar's contributed surfaces.
     @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
     @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
+    @State private var workspaceSearchRequest = 0
     /// The window's keyboard focus: its one holder (ShellWindowFocus.swift). This is the only
     /// focus state for the workspace, what is drawn over it and the Needs you page, and its value
     /// is the leaf that has the keyboard: a pane, a reply, a remote tile, or a Needs you row or
@@ -698,7 +699,8 @@ struct CockpitScreen: View {
                                                               set: { ui.contextListHidden = !$0 }),
                                      crumbs: [], connection: content.connection,
                                      serviceHost: shell.sessions.hosts?.serviceName,
-                                     search: actions.searchWorkspace, accessory: toolbarAccessory,
+                                     search: actions.searchWorkspace, contributedSearch: contributedSearch,
+                                     accessory: toolbarAccessory,
                                      // The plugins' own items, each built from its window session.
                                      pluginItems: added.toolbar,
                                      // Toolbar items don't inherit the window's theme, so it is handed on.
@@ -754,7 +756,6 @@ struct CockpitScreen: View {
                                     place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.sessions.network,
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
                                     serviceHost: shell.sessions.hosts?.serviceName,
-                                    harnesses: shell.sessions.harnesses?.tally ?? HarnessTally(),
                                     openRunID: run?.id, canOpenFolder: canOpenProject,
                                     inputs: shell.sessions.navigationInputs(for: content),
                                     registry: shell.registry)
@@ -805,6 +806,17 @@ struct CockpitScreen: View {
             .environment(contributions)
             .environment(contributionHost)
             .environment(\.theme, theme))
+    }
+
+    private var liveSearchHost: ContributionHost? {
+        shell?.chrome == .hosted && actions.searchWorkspace == nil ? contributionHost : nil
+    }
+
+    private var contributedSearch: WorkspaceSearchControl? {
+        guard let liveSearchHost else { return nil }
+        let providers = contributions.map { ContributedSearchProvider.list(in: $0.registry) } ?? []
+        return WorkspaceSearchControl(providers: providers, host: liveSearchHost,
+                                      openRequest: workspaceSearchRequest, theme: theme)
     }
 
     private func shellFrame(_ shell: ShellContext, _ navigation: CommanderNavigation,
@@ -883,7 +895,17 @@ struct CockpitScreen: View {
         // The run in front, for the page that composes its workspace.
         cockpit.run = runWorkspace
         return ShellPageContext(place: selection, crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
-                                shell: shell, show: { place in show(place: place) }, cockpit: cockpit)
+                                shell: shell, show: { place in show(place: place) }, cockpit: cockpit,
+                                back: contributedPlaceBack(from: selection))
+    }
+
+    /// The Back button of a plugin place that a wall tile, a work list row or a PiP row opened:
+    /// it names the run whose wall it returns to and does what Return to wall (⌘[) does there.
+    /// Nil on any other visit to the place.
+    private func contributedPlaceBack(from place: String) -> PageBack? {
+        guard place == ui.shellPlace, let run, SystemPlugins.contributedWayBack(in: ui) == run.id else { return nil }
+        return PageBack(title: "Back to \(run.title)", help: "Return to the wall of \(run.title) (⌘[)",
+                        action: { returnToWall() })
     }
 
     private var pluginCheckouts: [(path: String, name: String)] {
@@ -965,10 +987,10 @@ struct CockpitScreen: View {
     /// its page: an approval in Approvals with its review beside it, an access request in
     /// Approvals, a friend request in People.
     private func openFromInbox(_ id: String, _ shell: ShellContext) {
-        if let harness = HarnessAlert.harnessID(inboxID: id) {
+        if let destination = SystemPlugins.harnessSignInDestination(for: id) {
             // A signed-out harness opens in the Harnesses mode, shown in the inspector.
-            ui.harnessShown = harness
-            show(place: HarnessPlace.signIn)
+            ui.harnessShown = destination.harness
+            show(place: destination.place)
             return
         }
         if let place = shell.sessions.openNetworkInboxSource(id) {
@@ -1054,6 +1076,10 @@ struct CockpitScreen: View {
     /// shortcut never acts on values captured when the window opened.
     private var shortcuts: some View {
         Group {
+            if liveSearchHost != nil {
+                Button("Search workspace") { workspaceSearchRequest += 1 }
+                    .keyboardShortcut(KeyEquivalent(CockpitShortcuts.search.key), modifiers: CockpitShortcuts.search.modifiers)
+            }
             // The shell's modes come before ⌘1.
             if shell != nil {
                 ForEach(CockpitShortcuts.modes) { key in
@@ -1186,7 +1212,7 @@ struct CockpitScreen: View {
             .map { request in { open(request) } }
         // Harness availability is supplied to the Agents operations, along with the window's
         // current focus and existing confirmation route.
-        let controlAllowed = ProviderAvailability.allowsControl(worker.providerAvailability)
+        let controlAllowed = SystemPlugins.providerAllowsControl(for: worker)
         var tileActions = SystemPlugins.workerConsoleActions(
             for: worker, variant: variant, in: actions, ui: ui, allowsControl: controlAllowed,
             openWorker: { toggleZoom(worker.id) },
@@ -1417,6 +1443,9 @@ struct CockpitScreen: View {
     /// remote worker's way back returns to its own tile (`returnFromRemote`). From the wall itself,
     /// with nothing zoomed and no group open, back is the run's project.
     func returnToWall() {
+        // The plugin place a wall tile, a work list row or a PiP row opened goes back to the wall
+        // as it was left, with any zoom or group still as it was (rule 6, WallContributions.swift).
+        if backFromContributedPlace(runID: run?.id) { return }
         if let remoteID = ui.zoomedRemoteWorkerID {
             ui.zoomedRemoteWorkerID = nil
             returnFromRemote(remoteID)
@@ -1934,7 +1963,7 @@ struct CockpitView: View {
             agents: model.agentsSession,
             ui: ui,
             hosts: { model.hostsContext },
-            harnesses: { HarnessesContext(feed: model.harnesses) },
+            harnesses: model.harnesses,
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
             // Staged adapter updates, for the Harnesses plugin's title-bar notice.
             adapterUpdates: model.adapterUpdates,

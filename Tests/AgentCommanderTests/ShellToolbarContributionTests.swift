@@ -32,13 +32,27 @@ import Testing
         ]
     }
 
-    final class Reads: @unchecked Sendable { var pages: [ContributionHost.Page] = [] }
+    final class Activity: @unchecked Sendable {
+        var pages: [ContributionHost.Page] = []
+        var commands = 0
+    }
+
+    enum SearchFixture {
+        case gallery, live, unavailable
+    }
+
+    struct ToolbarState {
+        let read: [ContributionHost.Page]
+        let toolbarViews: Int
+        let commandCount: Int
+    }
 
     /// Shows the live shell in a window and returns the pages its surfaces read and the number
     /// of views in the window's toolbar.
-    static func show(_ entries: [ContractContribution]) async throws -> (read: [ContributionHost.Page], toolbarViews: Int) {
+    static func show(_ entries: [ContractContribution], size: CGSize = CGSize(width: 1280, height: 800),
+                     search: SearchFixture = .gallery) async throws -> ToolbarState {
         _ = NSApplication.shared
-        let reads = Reads()
+        let activity = Activity()
         let (events, _) = AsyncThrowingStream<PluginPageStream.Snapshot, Error>.makeStream()
         let view = ContractPageView(page: Points.page, plugin: Points.plugin, revision: 1,
                                     sources: [ContractPageSource(dropped: 0, revision: 1, source: source,
@@ -46,28 +60,33 @@ import Testing
                                     title: "Board", tree: ContractPageTree(nodes: []), version: "1.0.0")
         let host = ContributionHost(api: ContributionHost.API(
             read: { page in
-                await MainActor.run { reads.pages.append(page) }
+                await MainActor.run { activity.pages.append(page) }
                 return view
             },
             events: { _ in events },
-            command: { _, _, _ in .object([:]) }),
+            command: { _, _, _ in
+                await MainActor.run { activity.commands += 1 }
+                return .object([:])
+            }),
             pause: { _ in try await Task.sleep(for: .seconds(60)) }, open: { _ in })
 
         let store = PreviewStore(scenario: .coordinatorWall)
         store.ui.shellPlace = LiveShell.wall
+        var actions = DesignFixture.actions(for: store)
+        if search != .gallery { actions.searchWorkspace = nil }
         let screen = CockpitScreen(content: DesignFixture.content(for: store), ui: store.ui,
-                                   actions: DesignFixture.actions(for: store),
+                                   actions: actions,
                                    shell: ShellContext(sessions: .values(network: ShellLiveTests.network,
                                                                          actions: ShellNetworkActions(openNetworkPanel: {})),
                                                        chrome: .hosted, now: ShellLiveTests.now))
             // As the app's scene hands them on (AgentCommander.swift).
             .environment(Points.mirror(entries))
-            .environment(host)
+            .environment(search == .unavailable ? nil : host)
             .environment(\.theme, .console)
-            .frame(width: 1280, height: 800)
+            .frame(width: size.width, height: size.height)
         let controller = NSHostingController(rootView: screen)
         controller.sceneBridgingOptions = [.toolbars]
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1280, height: 800),
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size),
                               styleMask: [.titled, .resizable, .unifiedTitleAndToolbar], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
@@ -78,7 +97,8 @@ import Testing
             try await Task.sleep(for: .milliseconds(120))
         }
         let items = try #require(window.toolbar?.items, "SwiftUI installed no toolbar in the window")
-        return (reads.pages, items.filter { $0.view != nil }.count)
+        return ToolbarState(read: activity.pages, toolbarViews: items.filter { $0.view != nil }.count,
+                            commandCount: activity.commands)
     }
 
     @Test func theWindowsToolbarShowsAPluginsReadouts() async throws {
@@ -89,5 +109,21 @@ import Testing
         // The readout is one more item, and it follows its source.
         #expect(with.toolbarViews == without.toolbarViews + 1)
         #expect(with.read == [Points.board])
+    }
+
+    @Test(arguments: [CGSize(width: 1280, height: 800), CGSize(width: 800, height: 540)])
+    func theHostedToolbarMountsLiveSearchAlongsideReadoutsWithoutDispatch(size: CGSize) async throws {
+        let entries = Self.readoutOnly + Points.jira.filter {
+            $0.point == ContributedSearchProvider.point || $0.point == ContributedOpenHandler.point
+        }
+        try #require(ContributedSearchProvider.list(in: Points.registry(entries)).count == 1)
+        let unavailable = try await Self.show(entries, size: size, search: .unavailable)
+        let mounted = try await Self.show(entries, size: size, search: .live)
+        // AppKit exposes installed toolbar hosting views even for a window that is never ordered in.
+        // The actual overflow layout and keyboard behavior are checked in the signed app.
+        #expect(unavailable.toolbarViews >= 5 && unavailable.read.isEmpty)
+        #expect(mounted.toolbarViews == unavailable.toolbarViews + 1)
+        #expect(mounted.read == [Points.board])
+        #expect(mounted.commandCount == 0)
     }
 }

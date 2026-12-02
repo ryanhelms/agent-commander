@@ -84,7 +84,8 @@ struct NeedsYouAttention {
             ? actions.takeControl.map { take in { take(current.workerID); expand(current) } } : nil
         return AttentionDrawer(current: current,
                                others: queue.filter { $0.id != current.id },
-                               reply: workspace.reply,
+                               // A write approval shows its exact call in place of its text.
+                               reply: workspace.reply.showing(detail: NeedsYouToolCallCard.slot),
                                takeControl: takeControl,
                                isPinned: ui.drawerPinned,
                                togglePin: { ui.drawerPinned.toggle() },
@@ -95,16 +96,21 @@ struct NeedsYouAttention {
 
     /// The PiP stack inside the window.
     func stack(_ current: RequestPresentation) -> AttentionStack {
-        let queue = queue
+        let queue = queue, content = content, ui = ui
         let index = queue.firstIndex { $0.id == current.id } ?? 0
         return AttentionStack(current: current,
                               next: queue.count > 1 ? queue[(index + 1) % queue.count] : nil,
                               position: index + 1, count: queue.count,
-                              reply: workspace.reply,
+                              reply: workspace.reply.showing(detail: NeedsYouToolCallCard.slot),
                               showNext: { showNext(after: current) },
                               expand: { expand(current) },
                               close: { close(current) },
-                              source: ui.sourcePointer(for: current, reveal: { expand(current) }))
+                              source: ui.sourcePointer(for: current, reveal: { expand(current) }),
+                              // The request in front, by the presentation state as it is when asked.
+                              rowWay: SystemPlugins.pipRowWay(for: current.id, runID: content.selected?.id, in: ui, shown: {
+                                  let queue = content.attentionQueue(ui)
+                                  return (queue.first { $0.id == ui.activeRequestID } ?? queue.first)?.id
+                              }))
     }
 
     /// Shows the worker that raised the request, in its run.

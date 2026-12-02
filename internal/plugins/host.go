@@ -67,9 +67,28 @@ type Set struct {
 	Disabled []Record
 	Tools    []toolregistry.Tool
 	// Problems lists the plugins this read refused.
-	Problems []error
-	refused  map[string]error
-	uses     map[string]bool // supervisor keys the tools call
+	Problems   []error
+	refused    map[string]error
+	uses       map[string]bool // supervisor keys the tools call
+	writeTools map[string]boundWriteTool
+}
+
+type boundWriteTool struct {
+	version int
+	owner   *Record
+}
+
+// WriteToolEntries returns the named point's entries from the plugin that
+// supplied the set's available write tool at that exact version.
+func (s *Set) WriteToolEntries(id string, version int, point string) []json.RawMessage {
+	if s == nil {
+		return nil
+	}
+	tool, ok := s.writeTools[id]
+	if !ok || tool.version != version || tool.owner.Contributes == nil {
+		return nil
+	}
+	return tool.owner.Contributes.Extensions[point]
 }
 
 // Refused reports whether this read refused the plugin with this ID.
@@ -133,6 +152,7 @@ func (h *Host) Read() (*Set, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	callees := map[string]callee{}
+	set.writeTools = make(map[string]boundWriteTool)
 	defer func() { h.callees = callees }()
 	for _, record := range set.Records {
 		if !record.needsProcess() {
@@ -163,6 +183,9 @@ func (h *Host) Read() (*Set, error) {
 		}
 		for _, tool := range record.Tools {
 			set.Tools = append(set.Tools, h.registryTool(record, tool, sup, refused))
+			if refused == nil && tool.toolAction() == toolregistry.Write && record.writeConsented(tool.ID) {
+				set.writeTools[tool.ID] = boundWriteTool{version: tool.Version, owner: &record}
+			}
 		}
 	}
 	return set, nil

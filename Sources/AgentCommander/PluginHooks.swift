@@ -714,11 +714,11 @@ enum PluginHookFixture {
 extension ServiceClient {
     /// One call to a hook route. A refusal carries its HTTP status, so a service without the
     /// routes (404) is told apart from one that refused.
-    private nonisolated func hookCall(_ method: String, _ rest: String) async throws -> Data {
+    private nonisolated func hookCall(_ route: ServiceRoute) async throws -> Data {
         let socket = socket
         return try await Task.detached(priority: .userInitiated) {
-            let data = try Self.send(socket: socket, path: "/v1/hooks\(rest)", body: nil, operationID: nil, timeout: 10,
-                                     reportsStatus: true, method: method)
+            let data = try Self.send(socket: socket, route: route, body: nil, operationID: nil, timeout: 10,
+                                     reportsStatus: true)
             try Task.checkCancellation()
             return data
         }.value
@@ -726,21 +726,23 @@ extension ServiceClient {
 
     /// The bound plugins' consented hooks, with whether the person disabled each.
     nonisolated func pluginHooks() async throws -> [PluginHook] {
-        try PluginHookSnapshot.decodeHooks(try await hookCall("GET", ""))
+        try PluginHookSnapshot.decodeHooks(try await hookCall(ServiceRoutes.getHooks))
     }
 
     /// The last blocked operations, newest first.
     nonisolated func pluginHookBlocks() async throws -> [PluginHookBlock] {
-        try PluginHookSnapshot.decodeBlocks(try await hookCall("GET", "/blocks"))
+        try PluginHookSnapshot.decodeBlocks(try await hookCall(ServiceRoutes.getHooksBlocks))
     }
 
     /// Lets the next identical operation pass a hook that gave no answer, once.
     nonisolated func allowPluginHookOnce(_ block: String) async throws -> PluginHookBlock {
-        try PluginHookSnapshot.decodeBlock(try await hookCall("POST", "/blocks/\(Self.percentEncoded(block))/allow-once"))
+        try PluginHookSnapshot.decodeBlock(try await hookCall(ServiceRoutes.postHooksBlocksBlockAllowOnce(block: block)))
     }
 
     /// Enables or disables a hook by ID. The answer is the whole hook list.
     nonisolated func setPluginHookEnabled(_ hook: String, _ enabled: Bool) async throws -> [PluginHook] {
-        try PluginHookSnapshot.decodeHooks(try await hookCall("POST", "/\(Self.percentEncoded(hook))/\(enabled ? "enable" : "disable")"))
+        let route = enabled ? ServiceRoutes.postHooksHookEnable(hook: hook)
+                            : ServiceRoutes.postHooksHookDisable(hook: hook)
+        return try PluginHookSnapshot.decodeHooks(try await hookCall(route))
     }
 }

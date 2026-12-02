@@ -91,7 +91,7 @@ struct CoordinatorConsole: View {
                                  })
             }
         }
-        .harnessConsoleSurface(coordinator.client, attention: coordinator.request != nil)
+        .clientConsoleSurface(coordinator.client, attention: coordinator.request != nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Coordinator \(coordinator.name), \(coordinator.state.label)"
                             + (coordinator.hostIsReconnecting ? ", host reconnecting" : ""))

@@ -1073,7 +1073,7 @@ extension ServiceClient {
     /// What the service knows about the worker's provider session. Not queued behind this
     /// client's other requests, and cancellable.
     nonisolated func providerSessionStatus(_ workerID: String) async throws -> ProviderSessionStatus {
-        try ProviderSessionStatus(json: await read(Self.providerSessionPath(workerID), timeout: 6))
+        try ProviderSessionStatus(json: await read(ServiceRoutes.getWorkersWorkerSession(worker: workerID), timeout: 6))
     }
 
     /// One page of the sessions the worker's provider lists in its scope. `cursor` is the
@@ -1081,8 +1081,8 @@ extension ServiceClient {
     /// seconds to answer.
     nonisolated func providerSessions(_ workerID: String, cursor: String? = nil,
                                       limit: Int = ProviderSessionPage.limit) async throws -> ProviderSessionPage {
-        try ProviderSessionPage(json: await read(Self.providerSessionsPath(workerID, cursor: cursor, limit: limit),
-                                                 timeout: 25))
+        let route = Self.providerSessionsRoute(workerID, cursor: cursor, limit: limit)
+        return try ProviderSessionPage(json: await read(route, timeout: 25))
     }
 
     /// Reattaches the worker to its own bound provider session under `request.generation`. The
@@ -1094,19 +1094,25 @@ extension ServiceClient {
 
     private func sendReattach(_ workerID: String, request body: ProviderReattachRequest, operationID: String,
                               expecting expected: ServiceEndpoint.Selection) throws {
-        _ = try request("/v1/workers/\(Self.percentEncoded(workerID))/reattach", fields: body,
+        _ = try request(ServiceRoutes.postWorkersWorkerReattach(worker: workerID), fields: body,
                         operationID: operationID, expecting: expected)
     }
 
     nonisolated static func providerSessionPath(_ workerID: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/session"
+        ServiceRoutes.getWorkersWorkerSession(worker: workerID).path
     }
 
     /// The path and query of one page of provider sessions. Every value is percent-encoded.
     nonisolated static func providerSessionsPath(_ workerID: String, cursor: String? = nil,
                                                  limit: Int = ProviderSessionPage.limit) -> String {
-        var query = "limit=\(min(max(limit, 1), 128))"
-        if let cursor, !cursor.isEmpty { query += "&cursor=\(percentEncoded(cursor))" }
-        return "/v1/workers/\(percentEncoded(workerID))/provider-sessions?\(query)"
+        providerSessionsRoute(workerID, cursor: cursor, limit: limit).path
+    }
+
+    private nonisolated static func providerSessionsRoute(_ workerID: String, cursor: String?, limit: Int) -> ServiceRoute {
+        ServiceRoutes.getWorkersWorkerProviderSessions(worker: workerID)
+            .appendingQuery([
+                ("limit", String(min(max(limit, 1), 128))),
+                ("cursor", cursor.flatMap { $0.isEmpty ? nil : $0 }),
+            ])
     }
 }

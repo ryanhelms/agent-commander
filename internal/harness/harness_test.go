@@ -161,6 +161,73 @@ func TestCodexUsesCommanderProfile(t *testing.T) {
 	}
 }
 
+func TestCodexProbesTheManagedExecutable(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "codex")
+	profile := filepath.Join(f.home, "profile")
+	bundle := filepath.Join(f.home, "managed")
+	bundledCodex := filepath.Join(bundle, "node_modules", ".bin", "codex")
+	override := filepath.Join(f.home, "alternate-codex")
+	for _, dir := range []string{profile, filepath.Dir(bundledCodex)} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{bundledCodex, override} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.vars["AGENT_COMMANDER_CODEX_PROFILE"] = profile
+	codex := entry(t, "codex")
+	for _, tc := range []struct {
+		name, bundle, override, want string
+	}{
+		{name: "PATH fallback", want: filepath.Join(f.bin, "codex")},
+		{name: "managed bundle supersedes PATH", bundle: bundle, want: bundledCodex},
+		{name: "explicit executable supersedes bundle", bundle: bundle, override: override, want: override},
+		{name: "relative override does not fall back", bundle: bundle, override: "relative/codex"},
+		{name: "missing bundle does not fall back", bundle: filepath.Join(f.home, "missing")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.vars["AGENT_ACP_HARNESS_DIR"] = tc.bundle
+			f.vars["AGENT_COMMANDER_CODEX"] = tc.override
+			var commands []string
+			f.env.Run = func(_ context.Context, _ string, env []string, argv ...string) ([]byte, int, error) {
+				if argv[0] != tc.want || !strings.Contains(strings.Join(env, "\n"), "CODEX_HOME="+profile) {
+					t.Fatalf("probe executable = %q, want %q with its dedicated profile", argv[0], tc.want)
+				}
+				commands = append(commands, strings.Join(argv[1:], " "))
+				return []byte("codex 1.2.3"), 0, nil
+			}
+			status := Check(context.Background(), f.env, codex, Settings{})
+			if tc.want == "" {
+				if status.Installed || status.Auth.State != NotInstalled || len(commands) != 0 {
+					t.Fatalf("invalid explicit configuration returned %+v and ran %v", status, commands)
+				}
+				return
+			}
+			if !status.Installed || status.Executable != tc.want || status.Auth.State != SignedIn || !status.Login.Available || status.Version != "1.2.3" {
+				t.Fatalf("status = %+v, want login and installed version from %q", status, tc.want)
+			}
+			if actual := strings.Join(commands, ", "); actual != "--version, login status" {
+				t.Fatalf("commands = %q", actual)
+			}
+		})
+	}
+
+	f.vars["AGENT_ACP_HARNESS_DIR"] = bundle
+	f.vars["AGENT_COMMANDER_CODEX"] = override
+	monitor := Monitor{env: f.env}
+	before := monitor.fingerprint(codex)
+	if err := os.Chmod(override, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if monitor.fingerprint(codex) == before {
+		t.Fatal("monitor did not observe the managed executable becoming unavailable")
+	}
+}
+
 func TestCredentialFileAndRunnerStates(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "qwen")

@@ -74,10 +74,20 @@ struct AttentionDrawer: View {
                     WorkerIdentity(name: current.workerName, client: current.client,
                                    details: [.init(text: current.runTitle), .init(text: current.host)], density: .pip)
                         .padding(.bottom, 16)
-                    section("Question") {
-                        // Its choices are the buttons below, so their appended text list is left out.
-                        Text(current.promptWithoutChoiceList).font(.system(size: 13)).lineSpacing(4)
-                            .foregroundStyle(Color(hex: 0xE6E8F0)).textSelection(.enabled)
+                    if let detail = reply.detail?(current, .drawer) {
+                        // What the request's owning feature draws in place of the question's
+                        // text, under its own heading.
+                        VStack(alignment: .leading, spacing: 9) {
+                            Hairline()
+                            detail.padding(.top, 5)
+                        }
+                        .padding(.bottom, 14)
+                    } else {
+                        section("Question") {
+                            // Its choices are the buttons below, so their appended text list is left out.
+                            Text(current.promptWithoutChoiceList).font(.system(size: 13)).lineSpacing(4)
+                                .foregroundStyle(Color(hex: 0xE6E8F0)).textSelection(.enabled)
+                        }
                     }
                     if !current.contextTail.isEmpty {
                         section("Worker context") {

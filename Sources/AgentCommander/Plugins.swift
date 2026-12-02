@@ -1116,35 +1116,36 @@ enum PluginFixture {
 extension ServiceClient {
     /// The installed plugins, their tools and each tool's grants.
     nonisolated func plugins() async throws -> PluginInventory {
-        try PluginSnapshot.decode(try await pluginCall("GET", "", timeout: 10))
+        try PluginSnapshot.decode(try await pluginCall(ServiceRoutes.getPlugins, timeout: 10))
     }
 
     /// Grants a tool to a checkout, or replaces that grant's settings. A refusal carries the
     /// service's own sentence.
     nonisolated func grantPluginTool(_ tool: String, version: Int, project: String, settings: AGUIValue?) async throws -> PluginInventory {
         let body = PluginSnapshot.grantBody(tool: tool, version: version, project: project, settings: settings)
-        return try PluginSnapshot.decode(try await pluginCall("POST", "/grants", body: body, timeout: 10))
+        return try PluginSnapshot.decode(try await pluginCall(ServiceRoutes.postPluginsGrants, body: body, timeout: 10))
     }
 
     nonisolated func revokePluginTool(_ tool: String, project: String) async throws -> PluginInventory {
         let body = PluginSnapshot.revokeBody(tool: tool, project: project)
-        return try PluginSnapshot.decode(try await pluginCall("POST", "/grants/revoke", body: body, timeout: 10))
+        return try PluginSnapshot.decode(try await pluginCall(ServiceRoutes.postPluginsGrantsRevoke, body: body, timeout: 10))
     }
 
     /// The end of a plugin's log.
     nonisolated func pluginLog(_ id: String) async throws -> PluginLog {
-        try PluginSnapshot.decodeLog(try await pluginCall("GET", "/\(Self.percentEncoded(id))/log", timeout: 10))
+        try PluginSnapshot.decodeLog(try await pluginCall(ServiceRoutes.getPluginsIDLog(id: id), timeout: 10))
     }
 
     /// Turns sharing a plugin's declarative pages with people on or off. The answer is the whole list.
     nonisolated func setPluginSharing(_ id: String, _ share: Bool) async throws -> PluginInventory {
-        try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/sharing",
+        try PluginSnapshot.decode(try await pluginCall(ServiceRoutes.postPluginsIDSharing(id: id),
                                                        body: PluginSnapshot.sharingBody(share), timeout: 10))
     }
 
     /// Enables or disables a plugin. The body is empty; the answer is the whole list.
     nonisolated func setPluginEnabled(_ id: String, _ enabled: Bool) async throws -> PluginInventory {
-        try PluginSnapshot.decode(try await pluginCall("POST", "/\(Self.percentEncoded(id))/\(enabled ? "enable" : "disable")", timeout: 10))
+        let route = enabled ? ServiceRoutes.postPluginsIDEnable(id: id) : ServiceRoutes.postPluginsIDDisable(id: id)
+        return try PluginSnapshot.decode(try await pluginCall(route, timeout: 10))
     }
 }
 

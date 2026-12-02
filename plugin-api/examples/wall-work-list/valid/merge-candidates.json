@@ -1,0 +1,7 @@
+{
+  "id": "qa.surfaces.build_checks_list",
+  "title": "Merge candidates",
+  "page": "qa.surfaces.board",
+  "source": "qa.surfaces.build_checks_snapshot",
+  "order": 1
+}

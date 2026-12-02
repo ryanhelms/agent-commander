@@ -28,6 +28,16 @@ extension SystemPlugins {
         AgentsSystemPlugin.followWindowLink(url, in: ui, model: model)
     }
 
+    /// Opens an inbox sign-in item at the place and harness the feature owns.
+    static func harnessSignInDestination(for inboxID: String) -> (harness: String, place: String)? {
+        HarnessAlert.harnessID(inboxID: inboxID).map { ($0, HarnessPlace.signIn) }
+    }
+
+    /// Whether the projected console restriction blocks the ordinary worker controls.
+    static func providerAllowsControl(for worker: WorkerPresentation) -> Bool {
+        worker.consoleRestriction == nil
+    }
+
     static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
         PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
     }
@@ -104,6 +114,35 @@ extension SystemPlugins {
         agentsPresentation(for: ui).wall
     }
 
+    /// The run whose wall Back returns to from the plugin place the window shows, while a wall
+    /// tile, a work list row or a PiP row's press is how the window got there. Nil on any other
+    /// visit: the place then has no Back button and ⌘[ is as it was.
+    @MainActor static func contributedWayBack(in ui: CockpitPresentationState) -> String? {
+        wallNavigation(for: ui).wayBack(from: ui.shellPlace, composing: ui.composingRun)
+    }
+
+    /// The way back to a row of `request`'s PiP, for the surface that draws that PiP. A press is
+    /// kept with the run whose wall the window shows; with no run there is no wall to return to
+    /// and nothing is kept. The return Back sets is handed over only to the PiP of its own
+    /// request. `shown` reads the request the PiP shows now, so a return that is still
+    /// asking ends when the PiP moves to another request. `claimKeyboard` makes that PiP's
+    /// window ready for the keyboard.
+    @MainActor static func pipRowWay(for request: String, runID: String?, in ui: CockpitPresentationState,
+                                     shown: (@MainActor () -> String?)? = nil,
+                                     claimKeyboard: @escaping @MainActor () -> Bool = { true }) -> ContributedRowWay {
+        ContributedRowWay(
+            subject: request,
+            // Without a reader the way is only for leaving and for the hand-over of a return.
+            isCurrent: { shown.map { $0() == request } ?? true },
+            returning: ui.contributedRowReturn.flatMap { $0.request == request ? $0 : nil },
+            leave: { row, place in
+                guard let runID else { return }
+                wallNavigation(for: ui).leavesWall(from: row, runID: runID, to: place, request: request)
+            },
+            taken: { ui.contributedRowReturn = nil },
+            claimKeyboard: claimKeyboard)
+    }
+
     @MainActor static func remoteWallReturnTarget(_ id: String, listed: [String]) -> String? {
         WallFocus.remoteReturnTarget(id, listed: listed)
     }
@@ -142,6 +181,11 @@ extension CockpitScreen {
 
     func openWallGroup(_ id: String, in run: RunContent, from pane: String?) {
         wallNavigation.open(id, in: run, ui: ui, from: pane)
+    }
+
+    /// Back from the plugin place a contributed control opened. True when the wall came back.
+    func backFromContributedPlace(runID: String?) -> Bool {
+        wallNavigation.backFromContributedPlace(runID: runID, ui: ui)
     }
 
     func backOnLocalWall(in run: RunContent, refocus: (String) -> Void, reveal: (String) -> Void) -> Bool {
@@ -196,11 +240,13 @@ extension CockpitScreen {
 
 extension WindowSessions {
     func inboxContributions(at now: Date) -> [NeedsYouItem] {
+        let harnessItems = harnessesSession?.inboxItems(at: now) ?? []
         let networkItems = networkSession.map { NetworkInbox.items($0.inbox, at: now) } ?? []
-        return networkItems + (plugins?.hooks.inboxItems(now: now) ?? [])
+        return harnessItems + networkItems + (plugins?.hooks.inboxItems(now: now) ?? [])
     }
 
     func inboxContributionDetail(for id: String) -> NeedsYouDetail? {
+        if let detail = harnessesSession?.inboxDetail(for: id) { return detail }
         let detail = networkSession.flatMap { NetworkInbox.detail(for: id, in: $0.inbox) }
         return detail ?? plugins?.hooks.detail(for: id)
     }
@@ -343,7 +389,7 @@ extension WindowSessions {
     /// reads its models: a session it already holds, or the closures a plugin's session reads.
     func installLive(agents: AgentsWindowSession, ui: CockpitPresentationState,
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
-                     harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
+                     harnesses: HarnessFeed, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
                      pluginSource: CommanderWindowServices,
                      mqtt: @escaping @MainActor () -> MQTTContext?) {
@@ -363,16 +409,18 @@ extension WindowSessions {
                                   recommendations: pluginSource.pluginReleases.recommendationsContext(plugins: pluginSource.plugins)))
         }, for: TeamsSystemPlugin.pluginID)
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
-        install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
+        install(HarnessesWindowSession(harnesses: { HarnessesContext(feed: harnesses) },
+                                       shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
         install(PluginsWindowSession(store: pluginSource.pluginStore, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
     }
 
-    /// The profile and installed plugin tally each go under the ID of the plugin that reads them.
-    /// The shell passes those inputs through to the registry (`LiveShell.navigation`).
+    /// What the window's sessions give its navigation themselves, each filed under the ID of the
+    /// plugin that reads it. The shell passes it on unread (`LiveShell.navigation`).
     var navigationInputs: ShellNavigationState {
         var state = ShellNavigationState()
         state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
+        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses?.tally
         state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins?.tally
         return state
     }
@@ -484,7 +532,6 @@ extension ShellNavigationState {
     /// input, where Teams reads it.
     static func system(isOnline: Bool, runs: [RunSummary], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
-                       harnesses: HarnessTally,
                        inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
         var state = inputs
         state.isOnline = isOnline
@@ -498,7 +545,6 @@ extension ShellNavigationState {
         state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] = network
         state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
             HostsNavigationInput(showsHosts: showsHosts, serviceHost: serviceHost)
-        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
         return state
     }
 

@@ -104,6 +104,8 @@ struct WorkerWall<Tile: View, Footer: View>: View {
     var scrollOffset: Binding<CGFloat>? = nil
     /// The worker whose tile is brought into view when this changes.
     var reveal: WallReveal? = nil
+    /// The part of the footer that is brought into view when this changes.
+    var footerReveal: WallFooterReveal? = nil
     let toggleGroup: (String) -> Void
     /// Opens a group in the worker pane, by its parent's ID. Nil offers no Open group.
     var openGroup: ((String) -> Void)? = nil
@@ -160,6 +162,13 @@ struct WorkerWall<Tile: View, Footer: View>: View {
                 }
                 .onChange(of: reveal) { _, reveal in
                     guard let reveal, let offset = plan.offset(revealing: reveal.workerID, from: tracker.offset) else { return }
+                    scroll(to: offset)
+                }
+                .onChange(of: footerReveal) { _, reveal in
+                    // The frame was measured in the viewport, so the offset places it in the content.
+                    guard let reveal else { return }
+                    let frame = reveal.frame.offsetBy(dx: 0, dy: tracker.offset)
+                    guard let offset = plan.offset(revealing: frame, from: tracker.offset) else { return }
                     scroll(to: offset)
                 }
             }

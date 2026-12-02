@@ -228,7 +228,8 @@ enum PluginNoticeSnapshot {
 }
 
 enum PluginNoticeStream {
-    static let path = "/v1/notices/events"
+    private static let route = ServiceRoutes.getNoticesEvents
+    static var path: String { route.path }
     static let lineLimit = 1 << 20
     static let eventLimit = 1 << 20
 
@@ -265,7 +266,7 @@ enum PluginNoticeStream {
             let producer = Task.detached(priority: .utility) {
                 do {
                     var reader = Reader()
-                    try await ServiceEventStream.read(socket: socket, path: path) { byte in
+                    try await ServiceEventStream.read(socket: socket, route: route) { byte in
                         guard let next = try reader.consume(byte) else { return }
                         try Task.checkCancellation()
                         switch next {
@@ -582,12 +583,13 @@ extension ServiceClient {
 
     /// The last update check of each plugin installed from a release.
     nonisolated func pluginUpdateChecks() async throws -> [PluginUpdateCheck] {
-        try PluginNoticeSnapshot.decodeChecks(try await pluginCall("GET", "/updates", timeout: 10, reportsStatus: true))
+        try PluginNoticeSnapshot.decodeChecks(try await pluginCall(ServiceRoutes.getPluginsUpdates, timeout: 10, reportsStatus: true))
     }
 
     /// Asks GitHub, through the service's gh, for each plugin's newest release. It stages and
     /// installs nothing. A whole run is bounded at two minutes by the service.
     nonisolated func checkPluginUpdates() async throws -> [PluginUpdateCheck] {
-        try PluginNoticeSnapshot.decodeChecks(try await pluginCall("POST", "/updates/check", timeout: 150, reportsStatus: true))
+        try PluginNoticeSnapshot.decodeChecks(try await pluginCall(ServiceRoutes.postPluginsUpdatesCheck, timeout: 150,
+                                                                   reportsStatus: true))
     }
 }
