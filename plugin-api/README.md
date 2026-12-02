@@ -62,6 +62,19 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `search-provider`, `onboarding-step`, `open-handler`, `url-handler` | One entry of `search.providers`, `onboarding.steps`, `open.handlers` and `url.handlers` |
 | `page-view`, `page-source` | The page and data frames the owner routes send the app |
 | `service-routes.schema.json`, `catalog/service-routes.json` | Every service route: shapes, the auth classes the service enforces at registration, what its handler checks after that (`today`), and where that is still looser than the class (`gap`) |
+| `operation-entry.schema.json` | Versioned operation metadata contributed to the `operations.entries` system extension point |
+
+The `commander.operations` system owner declares `operations.entries`. A system
+or third-party plugin can contribute a descriptor there. The entry names an
+operation version, input, result and error object schemas, an authority action,
+and retry and progress behavior. Defaults belong in the input schema. These
+entries are descriptive: registration does not install a handler or authorize a
+call. `plugins.Operations` treats registry snapshots as untrusted and validates
+the descriptor, owner namespace, nested schemas, and duplicate ID and version.
+The installed-plugin report includes problems from that validation alongside
+other contribution problems. A future consumer must validate the handler
+binding, and the handler must enforce the caller's actual authority. CLI and MCP
+generation from these entries is not implemented yet.
 
 ## Changing the contract
 

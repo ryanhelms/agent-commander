@@ -86,7 +86,7 @@ const (
 var features = map[string]bool{
 	"agents": true, "needs-you": true, "hosts": true, "network": true, "people": true,
 	"teams": true, "harnesses": true, "plugins": true, "appearance": true, "settings": true, "inbox": true,
-	"linear": true, "companions": true, "core-tools": true, "mqtt": true,
+	"linear": true, "companions": true, "core-tools": true, "operations": true, "mqtt": true,
 }
 
 // sections are the allow-list's groups in file order: the phase 5 item that
@@ -126,6 +126,7 @@ var featureItems = map[string][2]string{
 	"linear":     {"5.14", "5.14"},
 	"companions": {"5.14", "5.14"},
 	"core-tools": {"5.14", "5.14"},
+	"operations": {"5.14", "5.14"},
 	"harnesses":  {"harnesses", "harnesses"},
 	"inbox":      {"inbox", "inbox"},
 	"mqtt":       {"3.14", "3.14"},
