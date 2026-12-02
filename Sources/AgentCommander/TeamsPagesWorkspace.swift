@@ -324,15 +324,26 @@ struct TeamsCombinedBand: View {
 
     @ViewBuilder private func claimCell(_ row: TeamsCombinedRow) -> some View {
         if let claim = row.claim {
-            HStack(spacing: Space.xs + 2) {
-                ThemeBadge(text: claim.kindTitle, symbol: claim.symbol, tone: row.isMine ? .focus : .neutral)
-                Text(title(of: claim)).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
-                    .lineLimit(1).truncationMode(.middle)
-                if row.moreClaims > 0 {
-                    Text("+\(row.moreClaims)").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-                        .help("\(MultiplayerPlural.count(row.moreClaims, "more claim")) held by this worker. See Claims.")
+            let card = claim.kind == MultiplayerClaim.Kind.card.rawValue
+                && context.pages.content.card(claim.key, in: context.key) != nil
+            let hint = card ? "Opens this card on the Board" : "Shows this claim in Claims"
+            Button { context.pages.send(.openCombinedClaim(claim.id, workspace: context.key)) } label: {
+                HStack(spacing: Space.xs + 2) {
+                    ThemeBadge(text: claim.kindTitle, symbol: claim.symbol, tone: row.isMine ? .focus : .neutral)
+                    Text(title(of: claim)).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
+                        .lineLimit(1).truncationMode(.middle)
+                    if row.moreClaims > 0 {
+                        Text("+\(row.moreClaims)").themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                            .help("\(MultiplayerPlural.count(row.moreClaims, "more claim")) held by this worker. See Claims.")
+                    }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(hint)
+            .accessibilityLabel("\(claim.kindTitle) claim \(title(of: claim))")
+            .accessibilityHint(hint)
+            .accessibilityIdentifier("teams-combined-claim-\(claim.id)")
         } else {
             ShellCellFigure(text: "–")
         }
@@ -507,6 +518,8 @@ struct TeamsClaimsBand: View {
                 }
                 TeamsRowPanel(items: claims, empty: "Nothing is claimed.") { claim in
                     let mine = claim.isHeld(by: context.handle)
+                    let opened = pages.selection.combinedClaim == TeamsKey.make(claim.id, on: key)
+                    let marked = opened || pages.selection.conflict == claim.id
                     MultiplayerClaimRow(claim: claim,
                                         title: claim.kind == MultiplayerClaim.Kind.card.rawValue ? state.card(claim.key, in: key)?.title : nil,
                                         isMine: mine, now: state.now,
@@ -514,13 +527,14 @@ struct TeamsClaimsBand: View {
                                         isConfirming: pages.selection.confirming == .releaseClaim(claim: claim.id, workspace: key),
                                         onRelease: { pages.send(.askRelease(claim, workspace: key)) },
                                         onCancel: { pages.send(.cancelConfirmation) }, onConfirm: { pages.send(.confirm) })
-                        // The claim that stopped the last attempt is marked.
                         .overlay(alignment: .leading) {
-                            if pages.selection.conflict == claim.id {
+                            if marked {
                                 Rectangle().fill(.theme(\.color.attention)).frame(width: theme.line.selectedMarker)
                                     .padding(.leading, -Space.m)
                             }
                         }
+                        .modifier(NeedsYouRowReveal(id: marked ? "teams-claim-marked-\(key)-\(claim.id)" : nil))
+                        .accessibilityAddTraits(opened ? .isSelected : [])
                         .accessibilityIdentifier("teams-claim-\(claim.id)")
                 }
         }

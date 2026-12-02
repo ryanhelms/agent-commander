@@ -86,6 +86,10 @@ Threads opens the exact relay and request from the authenticated account’s Thr
 
 Open a Board card to review it beside the compact list when both fit, or in Full when space is tight. The Board remembers the layout for each card. Back or Escape returns keyboard focus to that card, or to the first card if it has left the Board. During Release confirmation, the first Back or Escape keeps the claim and leaves the review open. Card changes use the existing Teams host.
 
+## Claims from Teams Combined view
+
+Selecting a claim in Combined view uses the workspace’s current listed claim. A card claim opens the listed card on the Board. Other claims, and claims whose card has left the Board, open the same workspace’s Claims band and reveal the exact row. The action only changes the review selection.
+
 ## Teams Groups review
 
 Teams Groups reviews the exact group and relay beside its compact list or in Full. The window remembers the mode per group and returns focus to its listed row when closed. An unavailable group shows the reviewed IDs while the detail is open. Group creation and membership actions use the existing form and confirmations.

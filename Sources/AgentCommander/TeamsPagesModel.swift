@@ -874,6 +874,8 @@ struct TeamsPagesSelection: Equatable {
     var confirming: TeamsConfirmation? = nil
     /// The claim that stopped the last claim, so its row can be found.
     var conflict: String? = nil
+    /// The claim opened from Combined view, keyed by workspace and claim ID.
+    var combinedClaim: String? = nil
     var group: String? = nil
     var groupReview = NetworkApprovalReviewState()
     /// Your host, or a friend's, by resource key.
@@ -949,6 +951,7 @@ enum TeamsIntent {
     case askRemoveQueued(MultiplayerQueueEntry, workspace: String)
     case askMerge(workspace: String)
     case openWorker(TeamsCombinedRow, workspace: String)
+    case openCombinedClaim(String, workspace: String)
     case openLink(URL)
 
     // Groups
@@ -1357,6 +1360,7 @@ final class TeamsPagesState {
             selection.confirming = .leaveWorkspace(workspace: workspace)
         case .showBand(let band, let workspace):
             selection.band[workspace] = band
+            selection.combinedClaim = nil
             selection.composer = nil
             selection.confirming = nil
             refusal = nil
@@ -1459,6 +1463,24 @@ final class TeamsPagesState {
         case .openWorker(let row, _):
             // Your own worker is on the wall; a friend's is reached through its hand-off.
             go(row.isMine ? LiveShell.wall : NetworkPlace.handoffs)
+        case .openCombinedClaim(let id, let workspace):
+            guard place.flatMap(TeamsPlace.workspaceKey(of:)) == workspace, selection.band(of: workspace) == .combined,
+                  content.combinedRows(in: workspace).contains(where: { $0.claim?.id == id }),
+                  let found = content.workspace(workspace),
+                  let claim = found.workspace.claims.first(where: { $0.id == id }) else { return }
+            selection.composer = nil
+            selection.confirming = nil
+            selection.conflict = nil
+            refusal = nil
+            if claim.kind == MultiplayerClaim.Kind.card.rawValue, content.card(claim.key, in: workspace) != nil {
+                selection.band[workspace] = .board
+                selection.card = TeamsKey.make(claim.key, on: workspace)
+                selection.combinedClaim = nil
+                drafts.cardResult = ""
+            } else {
+                selection.band[workspace] = .claims
+                selection.combinedClaim = TeamsKey.make(claim.id, on: workspace)
+            }
         case .openLink(let url):
             NSWorkspace.shared.open(url)
 
