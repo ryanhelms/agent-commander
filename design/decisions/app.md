@@ -4,6 +4,10 @@ This chapter is part of the [canonical pattern decision record](../PATTERN-DECIS
 
 Follow the [shared pattern rules](../../.codex/rules/DESIGN-PATTERNS.md) when adding or changing a decision. The app owns its [kernel owner map](../../internal/kernelcheck/owners.app.txt) and [allow-list](../../internal/kernelcheck/allowlist.app.txt). The service owns the generated Swift exemption.
 
+## Phase 5 owner service client
+
+The Swift generator reads the service route catalog and emits typed descriptors for routes declared for the owner. The shared client uses each descriptor's HTTP method and encoded path with the existing socket selection, cancellation, status and idempotency handling. Feature owners keep request bodies, response decoding, optional query values and compatibility decisions. Owner event feeds use those same descriptors and the existing stream reader. Each feature keeps its own reconnect policy. The MQTT bridge continues to share the stream reader with its own network address. [Route generator](../../plugin-api/gen/service_routes.go) · [Owner client](../../Sources/AgentCommander/ServiceClient.swift) · [Route tests](../../Tests/AgentCommanderTests/ServiceRoutesTests.swift) · [Reconnect tests](../../Tests/AgentCommanderTests/ServiceEventStreamReconnectTests.swift)
+
 ## Phase 5 shared vocabulary
 
 The native shell and declarative page renderer share direct, theme-resolved components for status lamps, avatars, bands, fields, and output wells. The `Theme` prefix distinguishes this vocabulary from existing cockpit components that draw differently. Each component retains its dimensions, accessibility labels, and focus behavior. Network-specific row actions stay in the Network feature.

@@ -634,6 +634,9 @@ func generateFor(repository string, registered map[string][]string) (map[string]
 	if err := catalogs(repository, registered, files); err != nil {
 		return nil, err
 	}
+	if err := generateServiceRoutes(repository, files); err != nil {
+		return nil, err
+	}
 	return files, nil
 }
 

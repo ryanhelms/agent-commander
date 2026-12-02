@@ -211,7 +211,8 @@ enum AGUIStream {
     static let resyncLimit = 3
 
     /// The workspace route, asked for its incremental projection.
-    static let path = "/v1/ag-ui/events?projection=incremental"
+    private static let route = ServiceRoutes.getAgUIEvents.appendingQuery([("projection", "incremental")])
+    static var path: String { route.path }
     /// The service heartbeats this feed more often than the others, so it is treated as gone
     /// after this many silent seconds.
     static let silence = 15
@@ -262,7 +263,7 @@ enum AGUIStream {
         var reducer = AGUIWorkspaceReducer()
         var toldSections = false
         var lastSections: AGUIValue?
-        try await ServiceEventStream.read(socket: socket, path: path, silence: silence) { byte in
+        try await ServiceEventStream.read(socket: socket, route: route, silence: silence) { byte in
             guard let output = try parser.consume(byte) else { return }
             try Task.checkCancellation()
             switch output {

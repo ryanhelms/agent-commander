@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Event-stream fixture for the app's stream client tests (ServiceEventStreamTests.swift).
 
-Answers every HTTP request on a unix socket or a loopback port with one fixed response, one
-connection at a time, and records what happened so a test can read it back.
+Answers HTTP requests on a unix socket or a loopback port one connection at a time, and
+records what happened so a test can read it back.
 
   --socket PATH     listen on a unix socket
   --port-file PATH  listen on 127.0.0.1 at a free port, and write the port to PATH
   --status CODE     the HTTP status (default 200)
   --body FILE       the bytes sent after the headers
-  --hold            after the body, keep the connection open with a heartbeat comment every
-                    0.1 s until the client leaves
+  --second-body FILE  close after the first body, then serve FILE on each later connection
+  --hold            keep the final response open with a heartbeat comment every 0.1 s
+                    until the client leaves (every connection when using a single body)
   --log FILE        one line per event: "open <request target>", then "closed" when the client
                     left a held connection
 
@@ -17,6 +18,7 @@ Reaches no network: it only listens.
 """
 import argparse
 import os
+from pathlib import Path
 import socket
 import time
 
@@ -25,6 +27,7 @@ parser.add_argument("--socket")
 parser.add_argument("--port-file")
 parser.add_argument("--status", type=int, default=200)
 parser.add_argument("--body")
+parser.add_argument("--second-body")
 parser.add_argument("--hold", action="store_true")
 parser.add_argument("--log", required=True)
 args = parser.parse_args()
@@ -35,10 +38,8 @@ def note(line):
         log.write(line + "\n")
 
 
-body = b""
-if args.body:
-    with open(args.body, "rb") as source:
-        body = source.read()
+body = Path(args.body).read_bytes() if args.body else b""
+next_body = Path(args.second_body).read_bytes() if args.second_body else None
 
 if args.socket:
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -73,7 +74,7 @@ while True:
         else:
             head += "Content-Length: 0\r\n\r\n"
         connection.sendall(head.encode() + (body if args.status == 200 else b""))
-        if args.hold:
+        if args.hold and next_body is None:
             try:
                 while True:
                     time.sleep(0.1)
@@ -84,3 +85,6 @@ while True:
         pass
     finally:
         connection.close()
+    if next_body is not None:
+        body = next_body
+        next_body = None

@@ -467,7 +467,8 @@ enum HarnessSnapshot {
 }
 
 enum HarnessStream {
-    static let path = "/v1/harnesses/events"
+    private static let route = ServiceRoutes.getHarnessesEvents
+    static var path: String { route.path }
     static let lineLimit = 1 << 20
     static let eventLimit = 1 << 20
     /// The seconds of silence after which the feed is treated as gone.
@@ -521,7 +522,7 @@ enum HarnessStream {
     /// and reopened.
     private static func read(socket: String, yield: ([Harness]) -> Void) async throws {
         var reader = Reader()
-        try await ServiceEventStream.read(socket: socket, path: path, silence: silence) { byte in
+        try await ServiceEventStream.read(socket: socket, route: route, silence: silence) { byte in
             guard let output = try reader.consume(byte) else { return }
             try Task.checkCancellation()
             switch output {
@@ -1068,14 +1069,18 @@ extension ServiceClient {
 
     /// Probes one harness again and returns it.
     nonisolated func checkHarness(_ id: String, expecting selection: ServiceEndpoint.Selection) async throws -> Harness {
-        try HarnessSnapshot.decodeOne(try await harnessCall("POST", "\(Self.percentEncoded(id))/check",
+        try HarnessSnapshot.decodeOne(try await harnessCall(ServiceRoutes.postHarnessesIDCheck(id: id),
                                                             timeout: 30, expecting: selection))
     }
 
     /// Starts the harness's own sign-in or install command in its tmux session.
     nonisolated func startHarnessSession(_ id: String, purpose: HarnessSession.Purpose,
                                           expecting selection: ServiceEndpoint.Selection) async throws -> HarnessAttachment {
-        try HarnessSnapshot.decodeAttachment(try await harnessCall("POST", "\(Self.percentEncoded(id))/\(purpose.rawValue)",
+        let route = switch purpose {
+        case .login: ServiceRoutes.postHarnessesIDLogin(id: id)
+        case .install: ServiceRoutes.postHarnessesIDInstall(id: id)
+        }
+        return try HarnessSnapshot.decodeAttachment(try await harnessCall(route,
                                                                    timeout: 20, expecting: selection))
     }
 
@@ -1083,20 +1088,20 @@ extension ServiceClient {
                                           expecting selection: ServiceEndpoint.Selection) async throws -> Harness {
         struct Body: Encodable { let enabled: Bool; let default_model: String }
         let body = try JSONEncoder().encode(Body(enabled: settings.enabled, default_model: settings.defaultModel))
-        return try HarnessSnapshot.decodeOne(try await harnessCall("PUT", "\(Self.percentEncoded(id))/settings",
+        return try HarnessSnapshot.decodeOne(try await harnessCall(ServiceRoutes.putHarnessesIDSettings(id: id),
                                                                    body: body, timeout: 10, expecting: selection))
     }
 
     /// One harness request, off the request queue and cancellable. No bearer credential is sent:
     /// the routes refuse an Authorization header.
-    private nonisolated func harnessCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int,
+    private nonisolated func harnessCall(_ route: ServiceRoute, body: Data? = nil, timeout: Int,
                                           expecting selection: ServiceEndpoint.Selection) async throws -> Data {
         let transfer = Transfer()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
                 guard self.endpointSelection == selection else { throw CancellationError() }
-                let data = try Self.send(socket: selection.socket, path: "/v1/harnesses/\(rest)", body: body ?? Data("{}".utf8),
-                                         operationID: nil, timeout: timeout, transfer: transfer, method: method)
+                let data = try Self.send(socket: selection.socket, route: route, body: body ?? Data("{}".utf8),
+                                         operationID: nil, timeout: timeout, transfer: transfer)
                 try Task.checkCancellation()
                 return data
             }.value

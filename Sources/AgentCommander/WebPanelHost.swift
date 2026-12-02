@@ -592,8 +592,8 @@ extension ServiceClient {
     /// only for an enabled plugin's panel page. A service without the route answers 404.
     nonisolated func pluginPanelFile(_ plugin: String, page: String, path: String) async throws -> Data {
         guard let path = WebPanelPolicy.packagePath(path) else { throw ServiceError.rejected("That isn’t a file inside the package.") }
-        let segments = path.split(separator: "/").map { Self.percentEncoded(String($0)) }.joined(separator: "/")
-        return try await pluginCall("GET", "/\(Self.percentEncoded(plugin))/pages/\(Self.percentEncoded(page))/files/\(segments)",
+        let segments = path.split(separator: "/").map(String.init)
+        return try await pluginCall(ServiceRoutes.getPluginsIDPagesPageFilesPath(id: plugin, page: page, path: segments),
                                     timeout: 10, reportsStatus: true)
     }
 
