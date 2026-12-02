@@ -61,6 +61,7 @@ extension CommanderWindowServices {
     var harnesses: HarnessFeed { harnessStore.harnesses }
     var adapterUpdates: AdapterUpdateFeed { harnessStore.adapterUpdates }
     var plugins: PluginFeed { pluginStore.plugins }
+    var pluginNames: [String: String] { pluginStore.pluginNames }
     var pluginReleases: PluginReleaseFeed { pluginStore.pluginReleases }
     var pluginPages: PluginPageFeeds { pluginStore.pluginPages }
     var pluginPanels: WebPanelService { pluginStore.pluginPanels }
