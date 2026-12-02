@@ -156,7 +156,10 @@ struct AttentionStack: View {
                 ContributedRows(topGap: 6, focus: reply.focus.sibling(kind: Self.rowFocus), lostFocus: {
                     reply.focus.settle(on: [reply.focus.target(current.id),
                                             reply.focus.sibling(kind: Self.controlFocus).target(Self.hideKey)])
-                }, way: rowWay)
+                }, way: rowWay,
+                // Back's row comes before a pane or Hide that the window gave the keyboard to by
+                // itself. This request's reply, with its draft, keeps the keyboard.
+                landsByItself: { reply.focus.key(of: $0) == nil })
             }
             .padding(.horizontal, 11).padding(.top, 10).padding(.bottom, 11)
         }

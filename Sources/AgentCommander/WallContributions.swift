@@ -234,7 +234,7 @@ struct WallContributedBand: View {
         .focusSuccession(keys, in: scope) { successor in
             guard let focus, let scope else { return }
             let next = successor.map { scope.target($0) } ?? coordinatorID.map { focus.panes.target($0) }
-            if let next { scope.settle(on: [next], unless: { Self.textHasKeyboard }) }
+            if let next { scope.settle(on: [next], unless: { WindowFocusReturn.textHasKeyboard }) }
         }
         // The wall is on screen: a press kept from before did not come back by Back, so it is over.
         .onAppear { navigation?.wallShown(); comeBack() }
@@ -244,9 +244,6 @@ struct WallContributedBand: View {
         .onChange(of: runID) { _, _ in endReturn() }
         .onDisappear { endReturn() }
     }
-
-    /// A text field has the keyboard in the wall's window: a draft is being typed.
-    private static var textHasKeyboard: Bool { NSApp.keyWindow?.firstResponder is NSText }
 
     /// Opens a place of the control's own plugin in the main window. The wall's navigation keeps
     /// the control, so Back from that place returns the keyboard to it. Without a host nothing
@@ -263,23 +260,40 @@ struct WallContributedBand: View {
     /// After the wall is back at the offset it kept, the wall scrolls by the least that shows the
     /// control, or not at all, and the control takes the keyboard. A tile has 0.4 seconds to be
     /// drawn and a row, whose data is read again, has two. A control that is gone, and a press
-    /// that was on a PiP row, leave the keyboard to the coordinator. Another leaf or a text field
-    /// that has the keyboard keeps it.
+    /// that was on a PiP row, leave the keyboard to the coordinator.
+    ///
+    /// The person asked for this, so it comes before the pane the returning wall gives the
+    /// keyboard to by itself (`WindowFocusReturn`): a pane, a remote tile or another contributed
+    /// control gives the keyboard up. It never comes before the person. A key or mouse press
+    /// since Back, a text field with the keyboard, a reply, another window with the keyboard,
+    /// another app and another run all end the return. Then the keyboard stays where it is and
+    /// the wall does not scroll.
     private func comeBack() {
         guard let back = navigation?.takeContributionReturn(runID: runID), let focus else { return }
         let scope = focus.scope(plugin: AgentsSystemPlugin.pluginID, kind: WallContributionFocus.kind)
         let coordinator = coordinatorID.map { focus.panes.target($0) }
         let located = frames, wall = navigation
+        // The leaves the wall's own focus lands on. A reply, and another plugin's leaf, is kept.
+        let automatic: @MainActor (WindowFocusTarget) -> Bool = { leaf in
+            focus.panes.key(of: leaf) != nil || focus.remoteTiles.key(of: leaf) != nil || scope.key(of: leaf) != nil
+        }
         comingBack?.cancel()
+        // From here on, what the person presses is theirs.
+        let watch = WindowFocusPressWatch()
         comingBack = Task { @MainActor in
+            defer { watch.stop() }
             // As long as a worker's tile waits after a zoom (`revealAfterReturn`).
             try? await Task.sleep(for: .milliseconds(160))
             if let key = back.key {
                 let deadline = Date().addingTimeInterval(WallContributionFocus.isRow(key) ? 2 : 0.4)
-                while !Task.isCancelled {
+                while !Task.isCancelled, !watch.personActed {
                     if let frame = located.viewportFrame(of: key) {
+                        // The scroll is part of the return: asked for only when the control may
+                        // take the keyboard now, by the rule the attempts use.
+                        let target = scope.target(key)
+                        guard scope.claim(target, watch: watch, automatic: automatic).goesOn else { return }
                         wall?.revealFooter(frame)
-                        scope.settle(on: [scope.target(key)], unless: { Self.textHasKeyboard })
+                        await scope.comeBack(to: target, else: coordinator, watch: watch, automatic: automatic)
                         return
                     }
                     guard Date() < deadline else { break }
@@ -290,7 +304,7 @@ struct WallContributedBand: View {
                 try? await Task.sleep(for: .milliseconds(160))
             }
             guard !Task.isCancelled, let coordinator else { return }
-            scope.settle(on: [coordinator], unless: { Self.textHasKeyboard })
+            await scope.comeBack(to: coordinator, watch: watch, automatic: automatic)
         }
     }
 

@@ -412,6 +412,185 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
         #expect(WallContributionFocus.row("acme.jira.x") != WallContributionFocus.tile("acme.jira.x"))
     }
 
+    /// One window's leaf and what a return did to it, for `WindowFocusReturn.run`.
+    @MainActor final class FocusLeaf {
+        var leaf: WindowFocusTarget?
+        var sets: [WindowFocusTarget] = []
+        var pressed = false
+        var typing = false
+        /// What the window does by itself before each attempt reads the leaf.
+        var before: [@MainActor () -> Void] = []
+
+        static let tile = WindowFocusTarget(plugin: "agents", key: "wall-contribution:tile:qa.build_checks")
+        static let reviewer = WindowFocusTarget(plugin: "agents", key: "pane:reviewer")
+        static let coordinator = WindowFocusTarget(plugin: "agents", key: "pane:coordinator")
+        static let reply = WindowFocusTarget(plugin: "needs-you", key: "reply:Q-018")
+
+        /// Runs one return to the tile with the wall's rule: a pane lands by itself, a reply does not.
+        func comeBack(else fallback: WindowFocusTarget? = FocusLeaf.coordinator) async {
+            await WindowFocusReturn.run(
+                to: Self.tile, else: fallback,
+                leaf: {
+                    if !self.before.isEmpty { self.before.removeFirst()() }
+                    return self.leaf
+                },
+                set: { self.leaf = $0; self.sets.append($0) },
+                automatic: { $0.key.hasPrefix("pane:") },
+                personActed: { self.pressed }, blocked: { self.typing }, delays: [1, 1, 1])
+        }
+    }
+
+    /// The defect of the native run on 30171f4e: Back returned to the wall, the window gave the
+    /// keyboard to the reviewer's pane by itself, and the tile the person came back to never got it.
+    @Test func backsControlTakesTheKeyboardFromThePaneTheWallFocusedByItself() async {
+        let tile = FocusLeaf.tile, reviewer = FocusLeaf.reviewer
+        let pane: @MainActor (WindowFocusTarget) -> Bool = { $0.key.hasPrefix("pane:") }
+        #expect(WindowFocusReturn.claim(tile, over: reviewer, automatic: pane, personActed: false, blocked: false) == .take)
+        #expect(WindowFocusReturn.claim(tile, over: nil, automatic: pane, personActed: false, blocked: false) == .take)
+        #expect(WindowFocusReturn.claim(tile, over: tile, automatic: pane, personActed: false, blocked: false) == .holds)
+
+        // The pane had the keyboard before the first attempt.
+        let early = FocusLeaf()
+        early.leaf = reviewer
+        await early.comeBack()
+        #expect(early.leaf == tile && early.sets == [tile])
+
+        // The pane took the keyboard after the tile had it: the tile is asked for again.
+        let late = FocusLeaf()
+        late.before = [{}, { late.leaf = reviewer }]
+        await late.comeBack()
+        #expect(late.leaf == tile && late.sets == [tile, tile])
+
+        // A tile that never holds the keyboard leaves it to the coordinator, and only then.
+        let refused = FocusLeaf()
+        refused.before = [{}, { refused.leaf = nil }, { refused.leaf = nil }, { refused.leaf = nil }]
+        await refused.comeBack()
+        #expect(refused.leaf == FocusLeaf.coordinator)
+        #expect(early.sets.contains(FocusLeaf.coordinator) == false)
+    }
+
+    @Test func backsControlNeverTakesTheKeyboardFromThePerson() async {
+        let tile = FocusLeaf.tile, reviewer = FocusLeaf.reviewer
+        let pane: @MainActor (WindowFocusTarget) -> Bool = { $0.key.hasPrefix("pane:") }
+        // A press since Back, a text field and a reply keep the keyboard, whatever leaf has it.
+        for leaf in [nil, reviewer, tile] {
+            #expect(WindowFocusReturn.claim(tile, over: leaf, automatic: pane, personActed: true, blocked: false) == .yield)
+            #expect(WindowFocusReturn.claim(tile, over: leaf, automatic: pane, personActed: false, blocked: true) == .yield)
+        }
+        #expect(WindowFocusReturn.claim(tile, over: FocusLeaf.reply, automatic: pane, personActed: false, blocked: false) == .yield)
+
+        // The person moved to the reviewer's pane after Back: nothing is set, then or later.
+        let moved = FocusLeaf()
+        moved.before = [{ moved.leaf = reviewer; moved.pressed = true }]
+        await moved.comeBack()
+        #expect(moved.leaf == reviewer && moved.sets.isEmpty)
+
+        // The tile had the keyboard and the person then tabbed on: it is not taken back.
+        let tabbed = FocusLeaf()
+        tabbed.before = [{}, { tabbed.leaf = reviewer; tabbed.pressed = true }]
+        await tabbed.comeBack()
+        #expect(tabbed.leaf == reviewer && tabbed.sets == [tile])
+
+        // A request's reply got the keyboard with no press (an agent opened it): it keeps it.
+        let reply = FocusLeaf()
+        reply.leaf = FocusLeaf.reply
+        await reply.comeBack()
+        #expect(reply.leaf == FocusLeaf.reply && reply.sets.isEmpty)
+
+        // A draft is being typed: the keyboard stays, and the coordinator is not given it either.
+        let typing = FocusLeaf()
+        typing.typing = true
+        await typing.comeBack()
+        #expect(typing.leaf == nil && typing.sets.isEmpty)
+
+        // The run changed: the wall cancels the return, and a cancelled return sets nothing.
+        let other = FocusLeaf()
+        let task = Task { @MainActor in
+            await WindowFocusReturn.run(to: tile, else: FocusLeaf.coordinator, leaf: { other.leaf }, set: { other.sets.append($0) },
+                                        automatic: pane, personActed: { false }, blocked: { false }, delays: [200])
+        }
+        task.cancel()
+        await task.value
+        #expect(other.sets.isEmpty)
+    }
+
+    /// A return to a PiP row belongs to that row of that request. The stack can stay drawn while
+    /// the request in front changes, the plugins go offline or the row leaves: the return ends,
+    /// and a row with the same ID under the next request gets nothing from it.
+    @Test func aRowsReturnEndsWhenItsRequestOrRowNoLongerStands() async {
+        let back = ContributedRowReturn(request: "Q-018", row: "acme.jira.row")
+        let scope = WindowFocusTarget(plugin: "needs-you", key: "row:")
+        let drawn = ContributedRowStanding(subject: "Q-018", scope: scope, rows: ["acme.jira.row", "acme.jira.other"])
+        #expect(drawn.holds(back))
+        // The same row ID under another request, no rows (offline), the row gone, no focus scope.
+        #expect(!ContributedRowStanding(subject: "Q-019", scope: scope, rows: ["acme.jira.row"]).holds(back))
+        #expect(!ContributedRowStanding(subject: nil, scope: scope, rows: ["acme.jira.row"]).holds(back))
+        #expect(!ContributedRowStanding(subject: "Q-018", scope: scope, rows: []).holds(back))
+        #expect(!ContributedRowStanding(subject: "Q-018", scope: scope, rows: ["acme.jira.other"]).holds(back))
+        #expect(!ContributedRowStanding(subject: "Q-018", scope: nil, rows: ["acme.jira.row"]).holds(back))
+        // Another row that arrives, or leaves, is a passive update: the return's row still stands.
+        #expect(ContributedRowStanding(subject: "Q-018", scope: scope, rows: ["acme.jira.row"]).holds(back))
+        #expect(ContributedRows.opening(ContributedFigure.pipRows, limit: ContributedLimits.rows, in: nil).isEmpty)
+
+        // The way asks which request the PiP shows when it is asked, not when it was built.
+        let ui = CockpitPresentationState()
+        var shown: String? = "Q-018"
+        let way = SystemPlugins.pipRowWay(for: "Q-018", runID: "R-1", in: ui, shown: { shown })
+        #expect(way.subject == "Q-018" && way.isCurrent())
+        shown = "Q-019"
+        #expect(!way.isCurrent())
+        shown = nil
+        #expect(!way.isCurrent())
+
+        // The request changed between two attempts: the row had the keyboard once and is not
+        // asked for again, though the window gave the keyboard to another leaf since.
+        let stale = FocusLeaf()
+        var stands = true
+        stale.before = [{}, { stands = false; stale.leaf = FocusLeaf.reviewer }]
+        await WindowFocusReturn.run(
+            to: FocusLeaf.tile, leaf: { if !stale.before.isEmpty { stale.before.removeFirst()() }; return stale.leaf },
+            set: { stale.leaf = $0; stale.sets.append($0) }, automatic: { $0.key.hasPrefix("pane:") },
+            personActed: { false }, blocked: { !stands }, delays: [1, 1, 1])
+        #expect(stale.leaf == FocusLeaf.reviewer && stale.sets == [FocusLeaf.tile])
+
+        // It changed before the first attempt: nothing is set at all.
+        let early = FocusLeaf()
+        await WindowFocusReturn.run(to: FocusLeaf.tile, leaf: { early.leaf }, set: { early.sets.append($0) },
+                                    automatic: { _ in true }, personActed: { false }, blocked: { true }, delays: [1, 1, 1])
+        #expect(early.sets.isEmpty)
+    }
+
+    /// The wall scrolls to Back's control only when the control may take the keyboard: the same
+    /// claim decides both. A return that yields moves neither the keyboard nor the wall.
+    @Test func theWallScrollsToBacksControlOnlyWhenItMayTakeTheKeyboard() {
+        let tile = FocusLeaf.tile
+        let pane: @MainActor (WindowFocusTarget) -> Bool = { $0.key.hasPrefix("pane:") }
+        func goesOn(over leaf: WindowFocusTarget?, personActed: Bool = false, blocked: Bool = false) -> Bool {
+            WindowFocusReturn.claim(tile, over: leaf, automatic: pane, personActed: personActed, blocked: blocked).goesOn
+        }
+        // No leaf, a pane the wall focused by itself, and the control itself: the wall may scroll.
+        #expect(goesOn(over: nil) && goesOn(over: FocusLeaf.reviewer) && goesOn(over: tile))
+        // A reply, a draft being typed and a press or a move away since Back: it does not.
+        #expect(!goesOn(over: FocusLeaf.reply))
+        #expect(!goesOn(over: FocusLeaf.reviewer, blocked: true))
+        #expect(!goesOn(over: nil, personActed: true))
+    }
+
+    /// Leaving the app after Back ends the return. An app that never was active has nothing to
+    /// leave, so a return that runs in the background is not stopped.
+    @Test func leavingTheAppAfterBackEndsTheReturn() {
+        let watch = WindowFocusPressWatch()
+        defer { watch.stop() }
+        #expect(!watch.personActed)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        #expect(watch.personActed)
+
+        let stopped = WindowFocusPressWatch()
+        stopped.stop()
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        #expect(!stopped.personActed)
+    }
+
     // MARK: 3. Result renderers
 
     static func source(tool: String?, result: String, failed: Bool = false) -> ActivityResultSource {

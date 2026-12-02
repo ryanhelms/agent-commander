@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // ATOMIC LEVEL: Values (main-window shell, keyboard focus).
@@ -14,6 +15,10 @@ import SwiftUI
 //   View.focused        binds a view to a scope's key
 //   WindowFocusSuccessor, View.focusSuccession   the key that takes the keyboard when the one
 //                       that held it leaves a surface, and the report of that to the surface
+//   WindowFocusReturn   whether a control the person asked to come back to takes the keyboard
+//                       from a leaf that focus landed on by itself, and the attempts that do it
+//   WindowFocusPressWatch   whether the person has pressed a key or the mouse, or moved to
+//                       another window, since they asked
 //   WindowFocusHolder   a holder for a view drawn alone, outside any window shell (a preview, a
 //                       render or a test); never made inside a window that has a holder
 //
@@ -83,6 +88,9 @@ struct WindowFocusScope {
 
     private var prefix: String { kind + ":" }
 
+    /// The window's leaf that has the keyboard, whichever scope it belongs to.
+    var leaf: WindowFocusTarget? { state.wrappedValue }
+
     /// The window's leaf for one of this scope's keys.
     func target(_ key: String) -> WindowFocusTarget {
         WindowFocusTarget(plugin: plugin, key: prefix + key)
@@ -113,12 +121,6 @@ extension WindowFocusScope {
         WindowFocusScope(state: state, plugin: plugin, kind: kind)
     }
 
-    /// True when no leaf of the window has the keyboard, or this scope's `key` already does: the
-    /// key can take the keyboard without taking it from another leaf.
-    func isFree(for key: String) -> Bool {
-        state.wrappedValue == nil || state.wrappedValue == target(key)
-    }
-
     /// Moves the keyboard to the first of `targets` that takes it, after the views settle. A leaf
     /// that is not drawn, or is off, does not hold the keyboard, so the next one is tried. The
     /// keyboard is never taken from another leaf, and `blocked` stops the move while it is true.
@@ -132,6 +134,144 @@ extension WindowFocusScope {
                 state.wrappedValue = target
             }
         }
+    }
+
+    /// Returns the keyboard to `target` after the person asked to come back to it (Back from the
+    /// place it opened). Unlike `settle`, this takes the keyboard from a leaf that focus landed on
+    /// by itself, and never from one the person chose (`WindowFocusReturn`). `fallback` gets the
+    /// keyboard when `target` does not hold it. It runs in the caller's task and ends when that
+    /// task is cancelled.
+    func comeBack(to target: WindowFocusTarget, else fallback: WindowFocusTarget? = nil, watch: WindowFocusPressWatch,
+                  automatic: @escaping @MainActor (WindowFocusTarget) -> Bool,
+                  unless blocked: @escaping @MainActor () -> Bool = { false }) async {
+        let state = state
+        await WindowFocusReturn.run(to: target, else: fallback, leaf: { state.wrappedValue }, set: { state.wrappedValue = $0 },
+                                    automatic: automatic, personActed: { watch.personActed },
+                                    blocked: { blocked() || WindowFocusReturn.textHasKeyboard })
+    }
+
+    /// What `comeBack` would decide for `target` now, by the same rule and without moving the
+    /// keyboard. A surface asks before it does anything else for the return, such as a scroll.
+    func claim(_ target: WindowFocusTarget, watch: WindowFocusPressWatch,
+               automatic: @MainActor (WindowFocusTarget) -> Bool) -> WindowFocusReturn.Claim {
+        WindowFocusReturn.claim(target, over: state.wrappedValue, automatic: automatic, personActed: watch.personActed,
+                                blocked: WindowFocusReturn.textHasKeyboard)
+    }
+}
+
+/// Whether a control takes the keyboard when the person asked to come back to it.
+///
+/// A window that shows the wall again gives the keyboard to a control of its own choosing, with
+/// no word from the person: on the wall, a worker's pane. The control the person asked for comes
+/// before that. It never comes before the person: a key or mouse press since they asked, a text
+/// field with the keyboard, another window with the keyboard, and a leaf the surface does not
+/// name as one focus lands on by itself (a request's reply) all keep the keyboard.
+enum WindowFocusReturn {
+    enum Claim: Equatable {
+        /// The control takes the keyboard.
+        case take
+        /// The control has the keyboard already.
+        case holds
+        /// The keyboard stays where it is, and the return is over.
+        case yield
+
+        /// False when the return is over. Then nothing else is done for it either: the surface
+        /// does not scroll to the control.
+        var goesOn: Bool { self != .yield }
+    }
+
+    /// `leaf` has the keyboard now. `automatic` is true for a leaf that focus can land on by
+    /// itself on this surface. `personActed` is true once the person pressed a key or the mouse,
+    /// or moved to another window, after asking. `blocked` is true while the keyboard must stay.
+    @MainActor
+    static func claim(_ target: WindowFocusTarget, over leaf: WindowFocusTarget?,
+                      automatic: @MainActor (WindowFocusTarget) -> Bool, personActed: Bool, blocked: Bool) -> Claim {
+        if blocked || personActed { return .yield }
+        guard let leaf else { return .take }
+        if leaf == target { return .holds }
+        return automatic(leaf) ? .take : .yield
+    }
+
+    /// When the keyboard is asked for, in milliseconds after the attempt before. AppKit clears the
+    /// first responder as the views of the place leave, and gives the returning wall a default
+    /// one, either side of the first attempt. So the control is asked for again while it does not
+    /// hold the keyboard.
+    static let delays = [90, 130, 260]
+
+    /// The attempts of one return. Each reads the leaf again, and `.yield` ends the return.
+    /// After the last, `fallback` takes the keyboard only when no leaf has it: the control is not
+    /// drawn, or it is a button and macOS gives buttons no keyboard (Keyboard navigation is off).
+    @MainActor
+    static func run(to target: WindowFocusTarget, else fallback: WindowFocusTarget? = nil,
+                    leaf: @MainActor () -> WindowFocusTarget?, set: @MainActor (WindowFocusTarget) -> Void,
+                    automatic: @MainActor (WindowFocusTarget) -> Bool, personActed: @MainActor () -> Bool,
+                    blocked: @MainActor () -> Bool, delays: [Int] = delays) async {
+        for delay in delays {
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard !Task.isCancelled else { return }
+            switch claim(target, over: leaf(), automatic: automatic, personActed: personActed(), blocked: blocked()) {
+            case .yield: return
+            case .holds: continue
+            case .take: set(target)
+            }
+        }
+        guard let fallback, let last = delays.last else { return }
+        try? await Task.sleep(for: .milliseconds(last))
+        guard !Task.isCancelled, leaf() == nil, !personActed(), !blocked() else { return }
+        set(fallback)
+    }
+
+    /// A text field has the keyboard in the key window: a draft is being typed.
+    @MainActor static var textHasKeyboard: Bool { NSApp?.keyWindow?.firstResponder is NSText }
+}
+
+/// Whether the person has acted since they asked for a return: a key or mouse press anywhere in
+/// the app, the keyboard in another window than the one that had it, or a move to another app. A
+/// release or a movement is not a press, so the click or key that asked is never counted. An app
+/// that is in the background when the return begins has nothing to leave, so a return driven
+/// there (a native check, an agent) runs as before. Made when the return is asked for and stopped
+/// when it ends.
+@MainActor
+final class WindowFocusPressWatch {
+    private var monitor: Any?
+    private var resigned: NSObjectProtocol?
+    private var pressed = false
+    private weak var keyWindow: NSWindow?
+    private let hadKeyWindow: Bool
+
+    init() {
+        let key = NSApp?.keyWindow
+        keyWindow = key
+        hadKeyWindow = key != nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            // Local monitors run on the main thread.
+            MainActor.assumeIsolated { self.pressed = true }
+            return event
+        }
+        // The app was active and no longer is: the person went to another app. With no queue the
+        // block runs where the notification is posted, and AppKit posts it on the main thread.
+        resigned = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                          object: nil, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            MainActor.assumeIsolated { self.pressed = true }
+        }
+    }
+
+    /// True once the person pressed or left the app, or the keyboard is in another window of the
+    /// app. A window that becomes key when none was (the app comes forward) is not a move to
+    /// another window.
+    var personActed: Bool {
+        if pressed { return true }
+        guard hadKeyWindow, let now = NSApp?.keyWindow else { return false }
+        return now !== keyWindow
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let resigned { NotificationCenter.default.removeObserver(resigned) }
+        resigned = nil
     }
 }
 

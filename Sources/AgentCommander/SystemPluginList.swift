@@ -114,10 +114,16 @@ extension SystemPlugins {
     /// The way back to a row of `request`'s PiP, for the surface that draws that PiP. A press is
     /// kept with the run whose wall the window shows; with no run there is no wall to return to
     /// and nothing is kept. The return Back sets is handed over only to the PiP of its own
-    /// request. `claimKeyboard` makes that PiP's window ready for the keyboard.
+    /// request. `shown` reads the request the PiP shows now, so a return that is still
+    /// asking ends when the PiP moves to another request. `claimKeyboard` makes that PiP's
+    /// window ready for the keyboard.
     @MainActor static func pipRowWay(for request: String, runID: String?, in ui: CockpitPresentationState,
+                                     shown: (@MainActor () -> String?)? = nil,
                                      claimKeyboard: @escaping @MainActor () -> Bool = { true }) -> ContributedRowWay {
         ContributedRowWay(
+            subject: request,
+            // Without a reader the way is only for leaving and for the hand-over of a return.
+            isCurrent: { shown.map { $0() == request } ?? true },
             returning: ui.contributedRowReturn.flatMap { $0.request == request ? $0 : nil },
             leave: { row, place in
                 guard let runID else { return }

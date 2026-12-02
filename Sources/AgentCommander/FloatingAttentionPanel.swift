@@ -867,7 +867,7 @@ struct FloatingAttentionRoot: View {
                               // Back in the cockpit window returns the keyboard to the row here,
                               // when the controller lets this window have it.
                               rowWay: SystemPlugins.pipRowWay(for: current.id, runID: content.selected?.id, in: ui,
-                                                              claimKeyboard: takeKeyboardBack))
+                                                              shown: visibleRequestID, claimKeyboard: takeKeyboardBack))
             // The stack's laid-out height less its exact conversation height is the rest of the
             // stack. Rounded up, so a stack sized from it always fits; changed only when it moves
             // by a whole point. This sets view state only, never the window.
