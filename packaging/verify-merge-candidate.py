@@ -4,6 +4,7 @@
 All three inputs must be full object IDs in the repository's object format.
 All three commits must be available, and Git's parsed parent list must agree
 with the stored header. The candidate commit object may be at most 1 MiB.
+Object reads require a Git version that supports --no-lazy-fetch.
 This check does not establish that the supplied base is current, that any CI
 ran on the candidate, or that branch protection prevents a later change.
 """
@@ -23,15 +24,17 @@ def verify(repo, candidate, base, head):
     if not os.fspath(repo):
         raise VerificationError("repository path is required")
     # Do not let inherited Git variables redirect object lookup or enable
-    # replacement objects. Repository configuration is still Git's own.
+    # replacement objects. Missing promisor objects must not trigger a fetch.
+    # Repository configuration is still Git's own.
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_NO_LAZY_FETCH"] = "1"
 
     def git(*args):
         try:
             result = subprocess.run(
-                ["git", "--no-replace-objects", "-C", os.fspath(repo), *args],
+                ["git", "--no-lazy-fetch", "--no-replace-objects", "-C", os.fspath(repo), *args],
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 check=True, timeout=10,
             )

@@ -86,6 +86,53 @@ class MergeCandidateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(self.check(head=self.other, env=env).returncode, 0)
 
+    def test_missing_promisor_object_does_not_trigger_lazy_fetch(self):
+        marker = self.repo / "ssh-attempted"
+        fake_ssh = self.repo / "fake-ssh"
+        fake_ssh.write_text('#!/bin/sh\nprintf attempted >> "$AC_FAKE_SSH_MARKER"\nexit 1\n')
+        fake_ssh.chmod(0o755)
+        self.git("config", "extensions.partialClone", "origin")
+        self.git("config", "remote.origin.promisor", "true")
+        self.git("config", "remote.origin.partialclonefilter", "blob:none")
+        self.git("config", "remote.origin.url", "ssh://fixture.invalid/repo")
+        self.git("config", "core.sshCommand", str(fake_ssh))
+        env = dict(self.env, AC_FAKE_SSH_MARKER=str(marker))
+        missing = "f" * len(self.base)
+
+        # Establish that this repository would try the local fake transport
+        # on a missing object; it never reaches a real network endpoint.
+        control = subprocess.run(["git", "-C", str(self.repo), "cat-file", "-t", missing],
+                                 env=env, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(control.returncode, 0)
+        self.assertTrue(marker.exists(), "fixture did not attempt lazy fetching")
+        marker.unlink()
+
+        # Even an inherited value requesting lazy fetching cannot override
+        # the verifier's fail-closed Git subprocess environment.
+        result = self.check(candidate=missing, env=dict(env, GIT_NO_LAZY_FETCH="0"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(marker.exists(), "verifier attempted a lazy fetch")
+
+    def test_unsupported_no_lazy_fetch_option_fails_closed(self):
+        fake_dir = self.repo / "fake-bin"
+        fake_dir.mkdir()
+        arguments = self.repo / "fake-git-arguments"
+        fetch_setting = self.repo / "fake-git-setting"
+        fake_git = fake_dir / "git"
+        fake_git.write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$@" > "$AC_FAKE_GIT_ARGS"\n'
+            'printf "%s\\n" "$GIT_NO_LAZY_FETCH" > "$AC_FAKE_GIT_SETTING"\nexit 129\n'
+        )
+        fake_git.chmod(0o755)
+        env = dict(self.env, PATH=str(fake_dir) + os.pathsep + self.env.get("PATH", ""),
+                   AC_FAKE_GIT_ARGS=str(arguments), AC_FAKE_GIT_SETTING=str(fetch_setting),
+                   GIT_NO_LAZY_FETCH="0")
+        result = self.check(env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Git could not read", result.stderr)
+        self.assertEqual(arguments.read_text().splitlines()[0], "--no-lazy-fetch")
+        self.assertEqual(fetch_setting.read_text().strip(), "1")
+
     def test_rejects_malformed_parent_header_and_oversized_commit(self):
         for raw in (
             f"tree {self.tree}\nparent {self.base}\nparent {self.head}\nparent\n\nmessage\n",
