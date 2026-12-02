@@ -245,6 +245,8 @@ Each plugin runs as its own process with a stripped environment, and never recei
 ./dist/agentctl stop RUN_ID
 ```
 
+From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. Use `--` before question text that begins with `--`.
+
 ### Link a Go session adapter
 
 A Go package compiled into Commander can supply the portable SDK runtime directly. Register a `harness.Adapter` from the package's `init`, and import that package in the `agentctl` build so both the service and its worker process register the same constructor. The ID and version identify the implementation. `Open` receives the working directory, the worker-scoped MCP configuration and the optional ACP source callback. Each call returns a fresh SDK runtime with a `Close` method.
