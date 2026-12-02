@@ -18,7 +18,7 @@ The Agents session owns selected-run restoration and the active run or project l
 
 ## Phase 5 scene and surface composition
 
-The static scene list gathers the cockpit, Settings, and menu bar scenes in their existing order. The system plugins receive application launch and external links through the shared registry. Single-instance admission remains a shell startup policy.
+The static scene list gathers the cockpit, Settings, and menu bar scenes in their existing order. The system plugins receive application launch and external links through the shared registry. Single-instance admission remains a shell startup policy for the regular app. A build stamped for native QA registers each launch without handing it off, so QA apps with the shared bundle identifier can connect to their own worktree's socket.
 
 Window sessions supply their toolbar items, readouts, environment values, and sheet slots. The shared window places them using its existing chrome. A sheet slot specifies its attach order because plugin registration order differs from the established order for competing sheets. Readouts preserve their separate positions in the native title bar and the combined strip in drawn chrome. The Network session retains the server, hosting, and presence controls and their existing visibility rules.
 
