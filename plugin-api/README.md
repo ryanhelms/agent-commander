@@ -55,6 +55,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `hook-check`, `hook-decision`, `hook-observation` | The `agentcommander/hook/check` request and its answer, and the `agentcommander/hook/observed` notification |
 | `figure-entry` | One entry of `wall.tiles`, `pip.rows` and `toolbar.readouts`: a titled figure, an optional data source and the place a press opens |
 | `result-renderer`, `tool-kind` | One entry of `transcript.result_renderers` and `transcript.tool_kinds`: how Pretty draws and words a call of one of the plugin's own tools |
+| `request-kind` | One entry of `needs_you.request_kinds`: optional urgency and labels for the approval choices of a plugin's own write tool |
 | `composer-attachment`, `composer-command`, `context-action` | One entry of `composer.attachments`, `composer.commands` and `context.actions` |
 | `search-provider`, `onboarding-step`, `open-handler`, `url-handler` | One entry of `search.providers`, `onboarding.steps`, `open.handlers` and `url.handlers` |
 | `page-view`, `page-source` | The page and data frames the owner routes send the app |

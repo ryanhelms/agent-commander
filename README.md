@@ -165,11 +165,15 @@ agentctl run --cwd "Plan the onboarding guide"
 
 Add `--open` after `project open` or `run` to open the exact result in the macOS cockpit. The commands still print the service receipt as JSON. A caller can also open `agentcommander://project/PROJECT_ID` or `agentcommander://run/RUN_ID` using the returned ID on the Mac connected to that service. To watch a new run in the calling terminal, pass its `coordinator_id` to `agentctl terminal observe WORKER_ID`. The same command accepts any worker ID listed by `agentctl show RUN_ID`.
 
+From a Commander-managed session, `agentctl status` reads run status. Add `--wait-seconds N` to wait up to 30 seconds for a status change, and `--wait-for-workers` to return immediately when direct delegated workers have finished their current turns.
+
 Choose **New run**, select a project directory and enter a planning task. For a quick first run, enter the following task in a small project.
 
 > Plan an onboarding note for this project. Delegate a reader-profile worker and a structure-review worker. Have the first worker ask me which audience I’m writing for and wait for my answer. Have the second suggest three headings while I decide. Bring their findings back together.
 
 The coordinator launches its workers through Commander’s MCP tools. Select a worker to inspect its output. A pending question identifies its originating worker and run. Type the answer into that card and select **Send reply**. The worker receives it through its original request. Prompts and answers travel as data, including whitespace, quotes and dollar signs. Each managed console prints its own tmux attach command. **Stop run** closes delegation for that run and requests cancellation of its managed sessions.
+
+From a Commander-managed worker, `agentctl withdraw-question REQUEST_ID` withdraws its own pending ordinary question. The cancelled question stays in history; provider permissions and answered questions follow their existing lifecycle.
 
 On a managed local Claude worker, open its action menu and choose **Send follow-up…**. Commander takes control, opens the focused console, and sends the message to the same Claude conversation when the current turn ends. Use **Option–Return** to add a line. While you hold control, the coordinator yields replies and control commands for this worker. **Hand back control** returns control and cancels any follow-up that has yet to start. **Interrupt turn** cancels an active turn and keeps its conversation available. **Stop worker…** closes just that worker’s tmux session.
 
@@ -246,6 +250,8 @@ Each plugin runs as its own process with a stripped environment, and never recei
 ```
 
 From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. An empty key opts out of retry receipts; other keys are used exactly as supplied. Use `--` before question text that begins with `--`.
+
+From a Commander-managed worker, `agentctl wait --timeout-seconds 30 REQUEST_ID` waits for its question. Omit the timeout for 15 seconds; waits are capped at 45 seconds. A pending result is the last observed state, and the same request ID can be used to check again. During a persistent SSH interruption, a pending result may be an earlier authorized observation; it is not a fresh policy decision.
 
 From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key. An empty key opts out of retry receipts; other keys are used exactly as supplied.
 

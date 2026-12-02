@@ -33,7 +33,7 @@ import Observation
 //      clears the mark.
 
 enum ContributionStream {
-    static let path = "/v1/plugins/contributions/events"
+    private static let route = ServiceRoutes.getPluginsContributionsEvents
     /// A snapshot holds every plugin's manifest contributions, theme token files among them.
     /// These bounds keep a misbehaving service from growing the buffer without limit.
     static let lineLimit = 8 << 20
@@ -88,7 +88,7 @@ enum ContributionStream {
             let producer = Task.detached(priority: .utility) {
                 do {
                     var reader = Reader()
-                    try await ServiceEventStream.read(socket: socket, path: path) { byte in
+                    try await ServiceEventStream.read(socket: socket, route: route) { byte in
                         guard let event = try reader.consume(byte) else { return }
                         try Task.checkCancellation()
                         switch event {

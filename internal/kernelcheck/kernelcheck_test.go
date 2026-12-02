@@ -131,8 +131,7 @@ var featureItems = map[string][2]string{
 	"mqtt":       {"3.14", "3.14"},
 }
 
-// serviceClientFiles are the app's hand-written service and stream clients,
-// which item 5.16 replaces with generated ones.
+// serviceClientFiles assigns the app's shared owner transports to plan item 5.16.
 var serviceClientFiles = map[string]bool{
 	"Sources/AgentCommander/ServiceClient.swift":      true,
 	"Sources/AgentCommander/ServiceEventStream.swift": true,
