@@ -237,11 +237,14 @@ Each plugin runs as its own process with a stripped environment, and never recei
 
 ## Use the CLI
 
+Place delegation options before the run ID. Use `delegate-coding` for an isolated coding worktree. Reuse the same idempotency key with the same arguments when retrying a delegation.
+
 ```sh
 ./dist/agentctl start
 ./dist/agentctl run "$PWD" "Plan the documentation for this project."
 ./dist/agentctl list
 ./dist/agentctl show RUN_ID
+./dist/agentctl delegate --client codex --host localhost --kind review --idempotency-key review-1 RUN_ID COORDINATOR_ID reviewer 'Review the change.'
 ./dist/agentctl reply REQUEST_ID 'Use the SDK developer audience.'
 ./dist/agentctl take WORKER_ID CURRENT_GENERATION
 ./dist/agentctl follow-up WORKER_ID HELD_GENERATION 'Check the retry budget too.'

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -35,7 +37,6 @@ func openAgentLauncher(ctx context.Context, paths localapi.Paths, binary string,
 	return buildHandler, closeLauncher, nil
 }
 
-// runCommand is the only command that takes --client.
 var runCommand = command{
 	name: "run",
 	usage: `  agentctl run [--open] [--client ID] DIRECTORY TASK
@@ -179,29 +180,55 @@ var integrateCommand = command{
 }
 
 func delegateCall(args []string) (apiCall, error) {
-	id, err := runID(args)
+	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	options.SetOutput(io.Discard)
+	client := options.String("client", "", "")
+	host := options.String("host", "", "")
+	kind := options.String("kind", "", "")
+	key := options.String("idempotency-key", "", "")
+	if err := options.Parse(args[1:]); err != nil {
+		return apiCall{}, errInvalidArgs
+	}
+	positional := append([]string{args[0]}, options.Args()...)
+	id, err := runID(positional)
 	if err != nil {
 		return apiCall{}, err
 	}
-	if len(args) < 5 {
+	if len(positional) < 5 {
 		return apiCall{}, errInvalidArgs
 	}
-	input := map[string]string{"parent_id": args[2], "name": args[3], "task": strings.Join(args[4:], " ")}
+	input := map[string]string{"parent_id": positional[2], "name": positional[3], "task": strings.Join(positional[4:], " ")}
+	if *client != "" {
+		input["client"] = *client
+	}
+	if *host != "" {
+		input["host"] = *host
+	}
+	if *kind != "" {
+		input["kind"] = *kind
+	}
+	if *key != "" {
+		input["idempotency_key"] = *key
+	}
 	if args[0] == "delegate-coding" {
+		if *kind != "" && *kind != "coding" {
+			return apiCall{}, errors.New("delegate-coding requires kind coding")
+		}
 		input["kind"] = "coding"
 	}
 	return apiCall{method: "POST", path: "/v1/runs/" + id + "/workers", input: input}, nil
 }
 
 var delegateCommand = command{
-	name:  "delegate",
-	usage: "  agentctl delegate RUN PARENT NAME TASK Create a worker under PARENT",
-	call:  delegateCall,
+	name: "delegate",
+	usage: `  agentctl delegate [--client ID] [--host HOST] [--kind KIND] [--idempotency-key KEY] RUN PARENT NAME TASK
+                                         Create a worker under PARENT`,
+	call: delegateCall,
 }
 
 var delegateCodingCommand = command{
 	name: "delegate-coding",
-	usage: `  agentctl delegate-coding RUN PARENT NAME TASK
+	usage: `  agentctl delegate-coding [--client ID] [--host HOST] [--kind coding] [--idempotency-key KEY] RUN PARENT NAME TASK
                                          Create an isolated coding worker`,
 	call: delegateCall,
 }
