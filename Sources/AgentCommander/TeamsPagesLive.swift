@@ -68,6 +68,46 @@ enum TeamsLiveMapper {
         roster.devices.map { TeamsDevice(id: $0.id, name: $0.title, owner: $0.owner, lastSeen: $0.lastSeen, isOnline: $0.online) }
     }
 
+    /// What an install confirmation comes to once the item is read again.
+    enum ConfirmedInstall: Equatable {
+        case install(MultiplayerKnowledgeItem)
+        /// Why nothing is installed, as the item's own result.
+        case refuse(String)
+    }
+
+    /// The version an install confirmation named, found in the versions read again just before
+    /// the action. `listed` is the library's own row for the item.
+    ///
+    /// The action installs the named version or nothing: the latest is never installed in its
+    /// place. A version that is gone, or whose content is no longer what was read, is refused.
+    /// When the versions can't be read, the library's row is installed only while it still is the
+    /// version and the content confirmed.
+    static func confirmed(_ draft: TeamsInstallDraft, versions: MultiplayerLoad<[MultiplayerKnowledgeItem]>,
+                          listed: MultiplayerKnowledgeItem?, serverName: String) -> ConfirmedInstall {
+        func same(_ a: MultiplayerKnowledgeItem, _ b: MultiplayerKnowledgeItem) -> Bool {
+            a.version == b.version && a.kind == b.kind && a.name == b.name && a.content == b.content
+        }
+        let nothing = "Nothing was installed."
+        guard let asked = draft.reading else {
+            // A caller that named no version acts on the library's row, as before.
+            return listed.map { .install($0) } ?? .refuse("Commander can’t find this item any more. It may have changed on the relay.")
+        }
+        let subject = "version \(asked.version) of \(draft.name)"
+        switch versions {
+        case .loaded(let all):
+            guard let found = all.first(where: { $0.version == asked.version }) else {
+                return .refuse("Couldn’t find \(subject) on \(serverName) any more. \(nothing)")
+            }
+            return same(found, asked) ? .install(found)
+                : .refuse("Version \(asked.version) of \(draft.name) changed on \(serverName) after you read it. \(nothing) Read it again, then install it.")
+        case .failed(let reason):
+            if let listed, same(listed, asked) { return .install(listed) }
+            return .refuse("Couldn’t read \(subject) again before installing it. \(reason) \(nothing)")
+        case .loading:
+            return .refuse("Couldn’t read \(subject) again before installing it. \(nothing)")
+        }
+    }
+
     /// How a run of the merge queue ended, as one result: how many merged, and what stopped the rest.
     static func merge(_ load: MultiplayerLoad<[MultiplayerQueueEntry]>, workspace: String, base: String, on server: String) -> NetworkActionResult {
         switch load {
@@ -166,10 +206,22 @@ final class TeamsPagesLiveState {
         // The lists the model keeps per server, for a window opened before the tray.
         model.share.teams.refresh()
         if let key = TeamsPlace.workspaceKey(of: place) { await readWorkspace(key, model) }
-        if place == TeamsPlace.knowledge, let key = pages.selection.knowledge { await readVersions(key, model) }
+        // Only an item a library lists has its versions read. A link that arrived first waits:
+        // when the item is listed, the page reads again.
+        if place == TeamsPlace.knowledge, let key = pages.selection.knowledge,
+           Self.readsVersions(of: key, listed: { model.share.teams.item($0, on: $1) != nil }) {
+            await readVersions(key, model)
+        }
         if place == TeamsPlace.directory, let key = pages.selection.hit { await readReputation(key, model) }
         if place == TeamsPlace.knowledge { await readMe(model) }
         if place == TeamsPlace.admin, let server = adminServer(model) { await readAdmin(server, model) }
+    }
+
+    /// Whether an open knowledge item's versions are read: only when a saved server's library
+    /// lists it. Nothing is read for an ID a link named on its own, or on a server not saved.
+    nonisolated static func readsVersions(of key: String, listed: (_ id: String, _ server: String) -> Bool) -> Bool {
+        guard let parts = TeamsKey.split(key) else { return false }
+        return listed(parts.id, parts.server)
     }
 
     /// The server the Admin page shows: the one chosen, or the first the person administers.
@@ -225,10 +277,14 @@ final class TeamsPagesLiveState {
         if case .loaded(let view) = await model.share.teams.loadCombinedView(of: parts.id, on: parts.server) { combined[key] = view }
     }
 
-    func readVersions(_ key: String, _ model: MultiplayerModel) async {
-        guard let parts = TeamsKey.split(key) else { return }
+    /// Reads an item's versions and returns what was read. A failed read keeps the versions shown.
+    @discardableResult
+    func readVersions(_ key: String, _ model: MultiplayerModel) async -> MultiplayerLoad<[MultiplayerKnowledgeItem]> {
+        guard let parts = TeamsKey.split(key) else { return .failed("Commander can’t find this item any more.") }
         if versions[key]?.value == nil { versions[key] = .loading }
-        versions[key] = await model.share.teams.loadVersions(of: parts.id, on: parts.server)
+        let next = await model.share.teams.loadVersions(of: parts.id, on: parts.server)
+        if next.value != nil || versions[key]?.value == nil { versions[key] = next }
+        return next
     }
 
     func readReputation(_ key: String, _ model: MultiplayerModel) async {
@@ -333,11 +389,24 @@ final class TeamsPagesLiveState {
         // Knowledge
         actions.shareKnowledge = { [self] draft, server in
             let result = NetworkActionResult(await model.shareKnowledge(draft, on: server))
-            if result.isDone, !result.id.isEmpty { pages.selection.knowledge = TeamsKey.make(result.id, on: server) }
+            if result.isDone, !result.id.isEmpty {
+                // The new item opens on its latest version, as choosing its row does.
+                pages.selection.knowledge = TeamsKey.make(result.id, on: server)
+                pages.selection.knowledgeVersion = nil
+                pages.selection.knowledgeLinked = nil
+            }
             return result
         }
-        actions.installKnowledge = { draft in
-            guard let item = teams.item(draft.item, on: draft.server) else { return gone(draft.item, draft.server, "item") }
+        // The item may have changed since the confirmation was drawn. Its versions are read again
+        // first, and the version the confirmation named is the one installed, or nothing is.
+        actions.installKnowledge = { [self] draft in
+            let fresh = await readVersions(TeamsKey.make(draft.item, on: draft.server), model)
+            let item: MultiplayerKnowledgeItem
+            switch TeamsLiveMapper.confirmed(draft, versions: fresh, listed: teams.item(draft.item, on: draft.server),
+                                             serverName: model.server(draft.server)?.displayName ?? draft.server) {
+            case .install(let found): item = found
+            case .refuse(let reason): return .failed(id: draft.item, server: draft.server, reason: reason)
+            }
             var destination = ""
             if case .file(let path) = draft.destination { destination = path }
             return NetworkActionResult(await model.installKnowledge(item, on: draft.server, destination: destination))
@@ -437,11 +506,19 @@ struct LiveTeamsPage: View {
     var share: @MainActor (_ resource: String, _ server: String) -> Void = { _, _ in }
     /// The plugins each workspace recommends. Nil where nothing stages a release.
     var recommendations: PluginRecommendationsContext? = nil
+    /// The keyboard focus of the window that draws the page, handed down by its shell. Nil where
+    /// the page is drawn alone.
+    @Environment(\.windowFocus) private var focus
 
     var body: some View {
         let actions = state.actions(model, share: share, requestAccess: { _, _ in go(NetworkPlace.directory) })
         var pages = state.pages.pages(state.content(model), place: place, through: actions, go: go, host: state.host(model, place: place))
         let _ = pages.recommendations = recommendations
+        let _ = pages.focus = focus
+        // Whether a library lists the open knowledge item: its versions are read once it does.
+        let listed = state.pages.selection.knowledge.map { key in
+            TeamsPagesLiveState.readsVersions(of: key, listed: { model.share.teams.item($0, on: $1) != nil })
+        } ?? false
         TeamsPageView(place: place, pages: pages)
             // A workspace's recommended plugins are read when its page opens. Reading installs nothing.
             .task(id: place) {
@@ -450,7 +527,7 @@ struct LiveTeamsPage: View {
                 await recommendations.read(model.client, parts.server, parts.id)
             }
             // Reads again when the place or the open row changes.
-            .task(id: [place, state.pages.selection.knowledge ?? "", state.pages.selection.hit ?? "",
+            .task(id: [place, state.pages.selection.knowledge ?? "", listed ? "listed" : "", state.pages.selection.hit ?? "",
                        state.pages.selection.adminServer ?? ""]) {
                 await state.read(place: place, model: model)
             }

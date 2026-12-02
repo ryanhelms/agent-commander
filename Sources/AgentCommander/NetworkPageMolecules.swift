@@ -259,8 +259,9 @@ struct ShellTableRow<Cells: View, Verbs: View>: View {
 
 extension ShellTableRow where Verbs == EmptyView {
     init(isSelected: Bool = false, spoken: String, hint: String = "Opens the detail", select: (() -> Void)? = nil,
+         focus: (scope: WindowFocusScope, voiceOver: AccessibilityFocusState<String?>.Binding, key: String)? = nil,
          @ViewBuilder cells: () -> Cells) {
-        self.init(isSelected: isSelected, spoken: spoken, hint: hint, select: select, trailing: 0, cells: cells) { EmptyView() }
+        self.init(isSelected: isSelected, spoken: spoken, hint: hint, select: select, trailing: 0, focus: focus, cells: cells) { EmptyView() }
     }
 }
 

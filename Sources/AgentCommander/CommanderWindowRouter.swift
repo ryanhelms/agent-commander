@@ -13,7 +13,8 @@ import SwiftUI
 //                              (`CommanderLink`, Projects.swift) the same way
 //   CommanderOpenRequest.init(page:server:)   the tray's moved pages as requests
 //   CommanderOpenRequest.landingCrumbs        the breadcrumb to where a request lands, for a link's label
-//   CommanderOpenRequest.isLink               the request came from an address (NetworkApprovalLink.swift)
+//   CommanderOpenRequest.isLink               the request came from an address (NetworkApprovalLink.swift,
+//                                             TeamsKnowledgeLink.swift)
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
 struct CommanderOpenRequest: Equatable, Sendable {
@@ -30,7 +31,8 @@ struct CommanderOpenRequest: Equatable, Sendable {
         /// A workspace, on one of its bands, with a card open. Board when no band is named.
         case workspace(String, band: TeamsBand? = nil, card: String? = nil)
         case host(resource: String)
-        case knowledge(String)
+        /// A knowledge item, on the version named. Nil reads the latest.
+        case knowledge(String, version: Int? = nil)
         case reputation(resource: String)
         /// A server's own settings on a page that has one per server: Admin's policy.
         case server
@@ -89,7 +91,8 @@ extension CommanderOpenRequest {
     static func pageAwaits(_ item: Item) -> Bool {
         switch item {
         // Approvals says "Looking", then "Not found", for an approval no list holds.
-        case .approval: return true
+        // Knowledge does the same for an item, and its version, that no library lists yet.
+        case .approval, .knowledge: return true
         default: return false
         }
     }
@@ -326,7 +329,7 @@ extension CommanderOpenCatalog {
             case .workspace(let id, _, _): return teams.workspace(id, on: server) != nil
             case .host(let resource):
                 return teams.myHosts(on: server).contains { $0.id == resource } || teams.friendHosts(on: server).contains { $0.id == resource }
-            case .knowledge(let id): return teams.item(id, on: server) != nil
+            case .knowledge(let id, _): return teams.item(id, on: server) != nil
             case .remoteWorker(let resource):
                 return CommanderOpenDestination.remoteWorker(resource, on: server, among: share.remoteWorkers) != nil
             case .review(let request): return share.live.review(request, on: server) != nil
@@ -378,7 +381,14 @@ extension CommanderOpenDestination {
             if let band { teams.selection.band[key] = band }
             if let card { teams.selection.card = TeamsKey.make(card, on: key) }
         case .host(let resource): teams.selection.host = TeamsKey.make(resource, on: server)
-        case .knowledge(let id): teams.selection.knowledge = TeamsKey.make(id, on: server)
+        case .knowledge(let id, let version):
+            // A link is looked for by the page. A tray request was checked, so it opens as its row does.
+            let key = TeamsKey.make(id, on: server)
+            if isAwaited {
+                teams.open(linkedKnowledge: key, version: version)
+            } else {
+                teams.selection = teams.selection.opening(knowledge: key, version: version)
+            }
         case .reputation(let resource):
             teams.selection.searchServer = server
             teams.selection.hit = TeamsKey.make(resource, on: server)

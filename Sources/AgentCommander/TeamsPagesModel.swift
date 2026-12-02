@@ -271,6 +271,31 @@ struct TeamsPagesContent {
         return (server, item)
     }
 
+    /// The version of a knowledge item being read: the one chosen when the versions that were
+    /// read hold it, the listed item otherwise. Every action on the item takes this value.
+    func reading(_ item: MultiplayerKnowledgeItem, version: Int?, on server: String) -> MultiplayerKnowledgeItem {
+        guard let version, version != item.version else { return item }
+        return versions[TeamsKey.make(item.id, on: server)]?.value?.first { $0.version == version } ?? item
+    }
+
+    /// Whether the version named for an item can be read. A link can name a version before the
+    /// versions are read, or one the item doesn't have. `reading` gives the latest then, so no
+    /// action may take its value: the page says what is missing and Install is off.
+    enum NamedVersion: Equatable {
+        /// The latest, or a named version the versions read hold.
+        case shown
+        /// The versions are still being read, or failed to read, so the named one isn't known yet.
+        case looking(Int)
+        /// The versions were read and none is the named one.
+        case missing(Int)
+    }
+
+    func named(_ item: MultiplayerKnowledgeItem, version: Int?, on server: String) -> NamedVersion {
+        guard let version, version != item.version else { return .shown }
+        guard let all = versions[TeamsKey.make(item.id, on: server)]?.value else { return .looking(version) }
+        return all.contains { $0.version == version } ? .shown : .missing(version)
+    }
+
     func host(_ key: String) -> (server: Server, host: TeamsHost)? {
         guard let parts = TeamsKey.split(key), let server = server(parts.server),
               let host = server.hosts.first(where: { $0.id == parts.id }) else { return nil }
@@ -623,6 +648,9 @@ struct TeamsInstallDraft: Equatable {
     let destination: Destination
     /// The `${NAME}` placeholders the item holds.
     var placeholders: [String] = []
+    /// The exact version the confirmation was drawn from: the one being read when Install was
+    /// pressed. The action installs this version and no other. Nil for a caller that names none.
+    var reading: MultiplayerKnowledgeItem? = nil
 
     /// A skill's file name: letters, digits, dashes, dots and underscores of the item's name.
     static func skillFolder(_ name: String) -> String {
@@ -718,12 +746,32 @@ struct TeamsPagesSelection: Equatable {
     /// Your host, or a friend's, by resource key.
     var host: String? = nil
     var knowledge: String? = nil
+    /// The version of the open item being read. Nil reads the latest.
+    var knowledgeVersion: Int? = nil
+    /// The item a link named, while it is still the open one (TeamsKnowledgeLink.swift).
+    var knowledgeLinked: TeamsLinkedKnowledge? = nil
+    /// How each item's review is shown, and the row a closed review hands the keyboard to. The
+    /// value is the Approvals review's own (NetworkApprovalReview.swift), keyed by item key.
+    var knowledgeReview = NetworkApprovalReviewState()
     /// The search result whose reputation is open, by resource key.
     var hit: String? = nil
     var searchServer: String? = nil
     var adminServer: String? = nil
 
     func band(of workspace: String) -> TeamsBand { band[workspace] ?? .board }
+
+    /// The selection once a knowledge item is opened on a version, or on the latest when none is
+    /// named. A composer and any confirmation, drawn for something else, are put away. Nothing
+    /// is installed or shared.
+    func opening(knowledge key: String, version: Int?) -> TeamsPagesSelection {
+        var next = self
+        next.knowledge = key
+        next.knowledgeVersion = version
+        next.knowledgeLinked = nil
+        next.composer = nil
+        next.confirming = nil
+        return next
+    }
 }
 
 struct TeamsPagesDrafts: Equatable {
@@ -781,6 +829,10 @@ enum TeamsIntent {
 
     // Knowledge
     case openKnowledge(String?)
+    /// Reads a version of the open item. Nil reads the latest.
+    case readVersion(Int?)
+    /// Shows one item's review beside the library or as a full view. The item is named by its key.
+    case showKnowledge(NeedsYouReviewMode, item: String)
     case startShare(server: String), sendShare
     case askInstall(MultiplayerKnowledgeItem, server: String)
 
@@ -980,6 +1032,25 @@ final class TeamsPagesState {
         shown.refusal = refusal
         shown.working = working
         return shown
+    }
+
+    /// Counts the links opened, so the wait of an earlier one never settles a later one.
+    private var linkedOpens = 0
+
+    /// Opens a knowledge item from a link, on the version it names. Nothing is checked, read or
+    /// installed here: the page looks for the item in the libraries, and says it is looking until
+    /// they have had time to arrive.
+    func open(linkedKnowledge key: String, version: Int?, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+        selection = selection.opening(knowledge: key, version: version)
+        selection.knowledgeLinked = TeamsLinkedKnowledge(key: key)
+        linkedOpens += 1
+        let opened = linkedOpens
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            // Only the latest link's own wait settles it, and only while its item is still open.
+            guard let self, self.linkedOpens == opened, self.selection.knowledgeLinked?.key == key else { return }
+            self.selection.knowledgeLinked?.isSettled = true
+        }
     }
 
     /// `place` is the page these values are for. Every action sent through them reports to that
@@ -1251,14 +1322,26 @@ final class TeamsPagesState {
 
         // Knowledge
         case .openKnowledge(let key):
+            // Close, the named Back and Escape: the keyboard goes back to the row of the item that was open.
+            if key == nil, let closed = selection.knowledge { selection.knowledgeReview.close(closed) }
             selection.knowledge = key
+            selection.knowledgeVersion = nil
+            selection.knowledgeLinked = nil
             selection.composer = nil
             selection.confirming = nil
+        case .readVersion(let version):
+            // A confirmation names the version it was asked for, so it goes when another is read.
+            if case .install? = selection.confirming { selection.confirming = nil }
+            selection.knowledgeVersion = version
+        case .showKnowledge(let mode, let item):
+            selection.knowledgeReview.setMode(mode, for: item)
         case .startShare(let server):
             var draft = MultiplayerKnowledgeDraft()
             draft.scope = content.server(server)?.policy.flatMap { MultiplayerKnowledgeScope(rawValue: $0.knowledgeDefault) } ?? .private
             drafts.knowledge = draft
             selection.knowledge = nil
+            selection.knowledgeVersion = nil
+            selection.knowledgeLinked = nil
             open(.knowledge(server: server))
         case .sendShare:
             guard case .knowledge(let server)? = selection.composer, drafts.knowledge.canSend else { return }
@@ -1273,9 +1356,12 @@ final class TeamsPagesState {
             let file = MultiplayerKnowledgeKind(rawValue: item.kind) == .mcp ? actions.chooseInstallFile?(item.name.multiplayerDisplay) : nil
             // An MCP item with no file chosen installs nothing.
             guard let destination = TeamsInstallDraft.destination(for: item, file: file) else { return }
+            // `item` is the version being read. The page keeps reading it while the confirmation
+            // waits, so a newer version that arrives meanwhile doesn't change what is confirmed.
+            if selection.knowledge == TeamsKey.make(item.id, on: server) { selection.knowledgeVersion = item.version }
             selection.confirming = .install(TeamsInstallDraft(server: server, item: item.id, name: item.name.multiplayerDisplay,
                                                               kind: item.kind, destination: destination,
-                                                              placeholders: item.placeholders))
+                                                              placeholders: item.placeholders, reading: item))
 
         // Directory
         case .chooseSearchServer(let server):
@@ -1401,6 +1487,10 @@ struct TeamsPages {
     var host: ((TeamsHosted) -> AnyView)? = nil
     /// The plugins each workspace recommends, where something reads them (PluginRecommendations.swift).
     var recommendations: PluginRecommendationsContext? = nil
+    /// The keyboard focus of the window that draws the pages: the live shell hands its own down.
+    /// Nil where a page is drawn alone (a preview, a render or a test); a page that binds leaves
+    /// then keeps a holder of its own (`WindowFocusHolder`).
+    var focus: WindowFocus? = nil
 
     /// A page's result for a key, and whether it still runs.
     func result(_ subject: String, _ key: String) -> NetworkActionResult? { content.results[TeamsKey.result(subject, key)] }

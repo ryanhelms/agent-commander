@@ -8,6 +8,7 @@ import SwiftUI
 // moderation fields with it.
 //
 //   TeamsGroupsPage, TeamsHostsPage, TeamsKnowledgePage, TeamsDirectoryPage, TeamsAdminPage   pages
+//   WindowFocus.knowledgeRows   the library rows' leaves in the window's keyboard focus
 //   TeamsPolicyForm     the relay policy at page scale (organism)
 //   TeamsPolicyChange   what a policy draft changes, in words (values)
 //   TeamsPageView       the page for a Teams place
@@ -292,8 +293,22 @@ struct TeamsHostsPage: View {
 
 // MARK: - Knowledge
 
+extension WindowFocus {
+    /// Teams › Knowledge's keyboard leaves in the window that draws the page
+    /// (ShellWindowFocus.swift): a library row, by its item key `server/item`.
+    var knowledgeRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "knowledge-row") }
+}
+
+/// Teams, Knowledge. An item opens in its review: beside the library in the page's aside, or as a
+/// full view over the page, chosen per item, with the parts of the Approvals review
+/// (NetworkApprovalReview.swift). In a window too narrow for both, it is the full view. The
+/// version being read is the window's selection, so it is the same in either view, and Install
+/// names and acts on that version only. Share… stays a form in the aside.
 struct TeamsKnowledgePage: View {
+    @Environment(\.theme) private var theme
     let pages: TeamsPages
+    /// The library row VoiceOver is on. The keyboard's row is the window's (`knowledgeRows`).
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let item = ShellColumn(title: "item")
     private static let visible = ShellColumn(title: "visible to")
@@ -301,21 +316,72 @@ struct TeamsKnowledgePage: View {
     private static let updated = ShellColumn(title: "shared", width: 124, alignment: .trailing)
 
     var body: some View {
-        let state = pages.content
-        TeamsPageScaffold(place: TeamsPlace.knowledge, pages: pages) {
+        if let focus = pages.focus {
+            page(focus)
+        } else {
+            WindowFocusHolder { page($0) }
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus) }
+    }
+
+    /// The item in review, by its key: the one the selection names, unless the Share form has the aside.
+    private var openKey: String? { sharing ? nil : pages.selection.knowledge }
+
+    /// The page with the open item beside it, or under its full view. The page stays in place
+    /// under a full view, so closing it returns to the same row at the same scroll position.
+    private func reviewed(width: CGFloat, _ focus: WindowFocus) -> some View {
+        let state = pages.content, rows = state.knowledgeRows
+        let key = openKey
+        let review = pages.selection.knowledgeReview
+        let shown = key.map { NeedsYouReviewLayout.shown(review.mode(for: $0), width: width) }
+        let covered = sharing || key != nil
+        return TeamsPageScaffold(place: TeamsPlace.knowledge, pages: pages) {
             if let server = state.servers.first {
                 Button("Share…") { pages.send(.startShare(server: server.id)) }.buttonStyle(ThemeButtonStyle())
                     .accessibilityIdentifier("teams-share-knowledge")
             }
         } content: {
             VStack(alignment: .leading, spacing: Space.s) {
-                ShellBandHeading(title: "Library", count: "\(state.knowledgeRows.count)")
-                ShellTable(columns: [Self.item, Self.visible, Self.version, Self.updated], items: state.knowledgeRows,
-                           empty: "Nothing is shared yet. Share a prompt, a skill or an MCP configuration.") { row in
+                ShellBandHeading(title: "Library", count: "\(rows.count)")
+                table(rows, focus: focus.knowledgeRows)
+                    .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.id), isCovered: covered,
+                                                       rows: focus.knowledgeRows, voiceOver: $spokenRow))
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: covered && shown != .full,
+                       label: sharing ? "Share knowledge" : "Knowledge item") {
+                aside(width: width)
+            }
+        }
+        .disabled(shown == .full)
+        .accessibilityHidden(shown == .full)
+        .overlay {
+            if shown == .full, let key {
+                fullReview(key, width: width).transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
+    }
+
+    /// A row was pressed. The open item's own row changes nothing: opening it again would read
+    /// the latest in place of the version being read.
+    private func press(_ row: TeamsKnowledgeRow) {
+        guard row.id != openKey else { return }
+        pages.send(.openKnowledge(row.id))
+    }
+
+    private func table(_ rows: [TeamsKnowledgeRow], focus: WindowFocusScope) -> some View {
+        let state = pages.content
+        return ShellTable(columns: [Self.item, Self.visible, Self.version, Self.updated], items: rows,
+                          empty: "Nothing is shared yet. Share a prompt, a skill or an MCP configuration.") { row in
                     let kind = MultiplayerKnowledgeKind.title(for: row.item.kind)
                     ShellTableRow(isSelected: pages.selection.knowledge == row.id,
                                   spoken: "\(row.item.name.multiplayerDisplay), \(kind), visible to \(row.visibility.lowercased()), version \(row.item.version)",
-                                  hint: "Shows its content and versions", select: { pages.send(.openKnowledge(row.id)) }) {
+                                  hint: "Shows its content and versions", select: { press(row) },
+                                  focus: (scope: focus, voiceOver: $spokenRow, key: row.id)) {
                         HStack(spacing: Space.s) {
                             MultiplayerMark(symbol: MultiplayerKnowledgeKind.symbol(for: row.item.kind), tone: row.isMine ? .focus : .neutral,
                                             size: 22)
@@ -331,13 +397,12 @@ struct TeamsKnowledgePage: View {
                     }
                     .padding(.vertical, Space.xs)
                     .accessibilityIdentifier("teams-knowledge-\(row.item.id)")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .pageAside(widthKey: Self.asideKey, isPresented: sharing || pages.selection.knowledge != nil,
-                       label: sharing ? "Share knowledge" : "Knowledge item") {
-                aside
-            }
+                    // The link opens this item here, on the version the row shows, and nothing more.
+                    .contextMenu {
+                        Button("Copy Link to Knowledge Item") {
+                            TeamsKnowledgeLink(server: row.server, item: row.item.id, version: row.item.version)?.copy()
+                        }
+                    }
         }
     }
 
@@ -350,8 +415,59 @@ struct TeamsKnowledgePage: View {
         return false
     }
 
-    /// The Share knowledge form, otherwise the chosen item, in the page's aside.
-    @ViewBuilder private var aside: some View {
+    // MARK: The review
+
+    /// The link to the open item: the version asked for, otherwise the one on screen, never "the
+    /// latest". Nil while no library lists the item, so nothing unlisted is ever copied.
+    private func link(to key: String) -> TeamsKnowledgeLink? {
+        let state = pages.content
+        guard let found = state.item(key) else { return nil }
+        let shown = state.reading(found.item, version: pages.selection.knowledgeVersion, on: found.server.id)
+        return TeamsKnowledgeLink(server: found.server.id, item: found.item.id, version: pages.selection.knowledgeVersion ?? shown.version)
+    }
+
+    /// The review's first row, the Needs you review's own: the named way back or the title, the
+    /// mode, the link and close. It installs nothing.
+    private func bar(_ key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        let target = link(to: key)
+        return NeedsYouReviewBar(shown: shown, mode: pages.selection.knowledgeReview.mode(for: key),
+                                 offersAside: NeedsYouReviewLayout.fitsAside(width: width),
+                                 link: target?.url?.absoluteString,
+                                 origin: TeamsPlace.title(TeamsPlace.knowledge), identifier: "teams-knowledge-review") { action in
+            switch action {
+            // Close, the named Back and Escape: the keyboard goes back to the item's own row.
+            case .close: pages.send(.openKnowledge(nil))
+            case .setMode(let mode): pages.send(.showKnowledge(mode, item: key))
+            case .copy: target?.copy()
+            case .answer, .choose, .openSource:
+                // The bar sends none of these: Install is the inspector's own button.
+                break
+            }
+        }
+    }
+
+    /// The item as a full view: the bar, then the same inspector at a reading measure.
+    private func fullReview(_ key: String, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            bar(key, shown: .full, width: width)
+            ThemeRule()
+            ScrollView(.vertical) {
+                inspector(key)
+                    .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Review of \(pages.content.item(key)?.item.name.multiplayerDisplay ?? "a linked knowledge item")")
+        .accessibilityIdentifier("teams-knowledge-review")
+    }
+
+    /// The Share knowledge form, otherwise the open item's review, in the page's aside.
+    @ViewBuilder private func aside(width: CGFloat) -> some View {
         let state = pages.content
         if case .knowledge(let server)? = pages.selection.composer, let found = state.server(server), let host = pages.host {
             // The form is the network model's own. The window adds what it knows of the server's
@@ -374,8 +490,33 @@ struct TeamsKnowledgePage: View {
                 Button("Share") { pages.send(.sendShare) }.buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                     .disabled(!pages.drafts.wrappedValue.knowledge.canSend || pages.isRunning("composer", server))
             }
-        } else if let key = pages.selection.knowledge, let found = state.item(key) {
-            let item = found.item
+        } else if case .knowledge? = pages.selection.composer {
+            // The server the form was opened on is gone.
+            NetworkInspector(title: "Share knowledge", close: { pages.send(.closeComposer) }) {
+                ShellNote(text: "This server is no longer available.", lamp: .off)
+            }
+        } else if let key = pages.selection.knowledge {
+            // An item is its review: the bar, then its inspector.
+            VStack(alignment: .leading, spacing: Space.s) {
+                bar(key, shown: .aside, width: width).themePanel()
+                inspector(key)
+            }
+        }
+    }
+
+    /// The open item on the version being read, or what is said while no library lists it. The
+    /// review's bar closes it, so the inspector has no close of its own.
+    @ViewBuilder private func inspector(_ key: String) -> some View {
+        let state = pages.content
+        if let found = state.item(key) {
+            let item = found.item, version = pages.selection.knowledgeVersion
+            let versions = state.versions[key] ?? .loading
+            // The version being read. Install names it and acts on it, never on another.
+            let shown = state.reading(item, version: version, on: found.server.id)
+            // A named version not read yet, or one the item doesn't have: `shown` is the latest
+            // then, so nothing acts on it.
+            let named = state.named(item, version: version, on: found.server.id)
+            let kind = MultiplayerKnowledgeKind(rawValue: item.kind)
             let installing: TeamsInstallDraft? = {
                 if case .install(let draft)? = pages.selection.confirming, draft.item == item.id, draft.server == found.server.id { return draft }
                 return nil
@@ -383,37 +524,93 @@ struct TeamsKnowledgePage: View {
             let result = pages.result("install", key), running = pages.isRunning("install", key)
             NetworkInspector(title: item.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
                              state: running ? (.waiting, "Installing", .neutral) : result.map { $0.isDone ? (.on, "Done", .working) : (.error, "Not installed", .failure) },
-                             note: result?.rowText, close: { pages.send(.openKnowledge(nil)) }) {
+                             note: result?.rowText) {
+                if let text = Self.namedNote(named, versions: versions, latest: item.version) {
+                    ThemeBand {
+                        ShellNote(text: text, lamp: Self.namedLamp(named, versions: versions))
+                    }
+                    .accessibilityIdentifier("teams-knowledge-named-version")
+                }
                 if let installing {
                     ThemeBand{
                         TeamsConfirmWell(question: installing.question, target: installing.shownDestination,
+                                         changes: Self.versionChange(installing, latest: item.version),
                                          consequence: installing.consequence, keepTitle: installing.keepTitle,
                                          confirmTitle: installing.confirmTitle,
                                          cancel: { pages.send(.cancelConfirmation) }, confirm: { pages.send(.confirm) })
                     }
                 }
-                MultiplayerKnowledgeItemPage(item: item, versions: state.versions[key] ?? .loading,
-                                             groupName: { state.groupName($0, on: found.server.id) }, now: state.now, onRetry: {})
+                MultiplayerKnowledgeItemPage(item: item, versions: versions,
+                                             groupName: { state.groupName($0, on: found.server.id) }, now: state.now, onRetry: {},
+                                             selected: Binding(get: { pages.selection.knowledgeVersion },
+                                                               set: { pages.send(.readVersion($0)) }))
             } footer: {
-                Button("\(MultiplayerKnowledgeKind(rawValue: item.kind)?.installTitle ?? "Copy")\(MultiplayerKnowledgeKind(rawValue: item.kind) == .mcp ? "" : "…")") {
-                    pages.send(.askInstall(item, server: found.server.id))
+                Button("\(kind?.installTitle ?? "Copy")\(kind == .mcp ? "" : "…")") {
+                    // Never the latest in place of a version that was named and can't be read.
+                    guard named == .shown else { return }
+                    pages.send(.askInstall(shown, server: found.server.id))
                 }
                 .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                .disabled(running || installing != nil)
+                .disabled(running || installing != nil || named != .shown)
+                .accessibilityLabel("\(kind?.installTitle ?? "Copy"), version \(shown.version)")
                 .accessibilityIdentifier("teams-install")
             }
             .id(key)
-        } else if case .knowledge? = pages.selection.composer {
-            // The server the form was opened on is gone.
-            NetworkInspector(title: "Share knowledge", close: { pages.send(.closeComposer) }) {
-                ShellNote(text: "This server is no longer available.", lamp: .off)
-            }
         } else {
-            // The item left the library while it was open.
-            NetworkInspector(title: "Knowledge item", close: { pages.send(.openKnowledge(nil)) }) {
-                ShellNote(text: "This item is no longer shared with you.", lamp: .off)
+            // Nothing lists the open item. One a link named is looked for, then said to be not
+            // found, with the link's own IDs and no action: never another server's item, and
+            // never the latest of something else. One opened from the library has left it.
+            let saved = TeamsKey.split(key).flatMap { state.server($0.server) }
+            let unlisted = TeamsUnlistedKnowledge.make(key: key, version: pages.selection.knowledgeVersion,
+                                                       linked: pages.selection.knowledgeLinked, serverName: saved?.name)
+            let lamp: ThemeLamp.Kind = unlisted.phase == .looking ? .waiting : .off
+            let label: (lamp: ThemeLamp.Kind, text: String, tone: Tone)? = unlisted.stateText.map { (lamp: lamp, text: $0, tone: Tone.neutral) }
+            NetworkInspector(title: "Knowledge item", serverID: unlisted.facts.isEmpty ? nil : saved?.id,
+                             serverName: unlisted.facts.isEmpty ? nil : saved?.name, state: label) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellNote(text: unlisted.text, lamp: lamp)
+                    if !unlisted.facts.isEmpty {
+                        ThemeBand {
+                            VStack(alignment: .leading, spacing: Space.s) {
+                                ForEach(Array(unlisted.facts.enumerated()), id: \.offset) { _, fact in
+                                    ThemeSummaryLine(label: fact.label, value: fact.value, monospaced: true)
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            .accessibilityIdentifier(unlisted.phase == .gone ? "teams-knowledge-gone" : "teams-knowledge-unlisted")
+            .id("\(key)#\(unlisted.phase)")
         }
+    }
+
+    /// What is said above the content while a named version can't be read. Nil when it can.
+    static func namedNote(_ named: TeamsPagesContent.NamedVersion, versions: MultiplayerLoad<[MultiplayerKnowledgeItem]>,
+                          latest: Int) -> String? {
+        switch named {
+        case .shown: return nil
+        case .looking(let version):
+            if versions.failure != nil {
+                return "Couldn’t read this item’s versions, so version \(version) can’t be shown or installed. Version \(latest), the latest, is shown."
+            }
+            return "Looking for version \(version). Version \(latest), the latest, is shown until it arrives, and can’t be installed in its place."
+        case .missing(let version):
+            return "This item has no version \(version). Version \(latest), the latest, is shown. Choose a version below to install it."
+        }
+    }
+
+    static func namedLamp(_ named: TeamsPagesContent.NamedVersion, versions: MultiplayerLoad<[MultiplayerKnowledgeItem]>) -> ThemeLamp.Kind {
+        switch named {
+        case .shown, .missing: .off
+        case .looking: versions.failure != nil ? .error : .waiting
+        }
+    }
+
+    /// The line an install confirmation adds when it is for a version that isn't the latest.
+    static func versionChange(_ draft: TeamsInstallDraft, latest: Int) -> [(label: String, value: String)] {
+        guard let version = draft.reading?.version, version != latest else { return [] }
+        return [(label: "Version", value: "\(version). The latest is \(latest).")]
     }
 
     /// The widest scope a server allows, as "… at most".

@@ -748,8 +748,18 @@ struct MultiplayerKnowledgeItemPage: View {
     let groupName: (String) -> String?
     let now: Date
     let onRetry: () -> Void
+    /// The version being read, when the caller keeps it, so the caller's actions can name and act
+    /// on the version shown and it stays the same wherever the page is drawn. The page keeps its
+    /// own when this is nil.
+    var selected: Binding<Int?>? = nil
     /// The version being read; the latest when nil.
-    @State private var reading: Int?
+    @State private var own: Int?
+
+    private var reading: Int? { selected.map(\.wrappedValue) ?? own }
+
+    private func read(_ version: Int?) {
+        if let selected { selected.wrappedValue = version } else { own = version }
+    }
 
     var body: some View {
         let shown = versions.value?.first { $0.version == reading } ?? item
@@ -799,7 +809,7 @@ struct MultiplayerKnowledgeItemPage: View {
                     ForEach(Array(rows.sorted { $0.version > $1.version }.enumerated()), id: \.element.version) { index, row in
                         if index > 0 { Rectangle().fill(ThemeRole.hair).frame(height: 1) }
                         let isOn = row.version == shown.version
-                        Button { reading = row.version == item.version ? nil : row.version } label: {
+                        Button { read(row.version == item.version ? nil : row.version) } label: {
                             HStack(spacing: Space.s) {
                                 Text("v\(row.version)").font(ThemeRole.data)
                                     .foregroundStyle(isOn ? ThemeRole.focus : ThemeRole.foreground)
