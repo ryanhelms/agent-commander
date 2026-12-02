@@ -118,7 +118,7 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
-[5.4] Needs you, app half: 18 entries in 5 files
+[5.4] Needs you, app half: 17 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
     ElicitationAccess
     NeedsYouDecision
@@ -132,7 +132,6 @@ Sources/AgentCommander/Components.swift
     ElicitationIntents
 Sources/AgentCommander/Organisms.swift
     ElicitationAccess
-    ElicitationPresentation
 Sources/AgentCommander/ShellLive.swift
     NeedsYouDecision
     NeedsYouDetail

@@ -982,6 +982,17 @@ struct ElicitationAccess {
         guard let open, open == focused else { return nil }
         return open
     }
+
+    /// The request area for a focused worker whose session Pretty does not draw: this worker's
+    /// own open panel at its own height, directly after the request form. Nothing while the
+    /// panel is closed or the reading is another worker's (`ElicitationRequestArea.shown`).
+    @MainActor @ViewBuilder
+    func fallbackArea(inset: CGFloat) -> some View {
+        if let panel = ElicitationRequestArea.shown(self) {
+            ElicitationRequestArea(access: self, panel: panel, inset: inset)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
 }
 
 // MARK: - Molecules

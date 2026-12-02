@@ -235,9 +235,8 @@ struct WorkerTile: View {
                 }
                 // A bound worker whose session Pretty does not draw: the same area after its
                 // request, at its own height as the request above it.
-                if let elicitations, let panel = ElicitationRequestArea.shown(elicitations) {
-                    ElicitationRequestArea(access: elicitations, panel: panel, inset: 21)
-                        .fixedSize(horizontal: false, vertical: true)
+                if let elicitations {
+                    elicitations.fallbackArea(inset: 21)
                 }
             }
             // Takes only the room left over. It never sets the transcript's or the request's size.
