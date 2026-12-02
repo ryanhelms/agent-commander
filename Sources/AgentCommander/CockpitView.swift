@@ -1779,7 +1779,7 @@ struct CockpitScreen: View {
         // follow-up. One gate decides taking and returning control, read from the same policy as
         // the model, so fixtures without model gates agree with the live app. Stop and passive
         // source remain.
-        let controlAllowed = ProviderAvailability.allowsControl(worker.providerAvailability)
+        let controlAllowed = SystemPlugins.providerAllowsControl(for: worker)
         let canControl = controlAllowed && (actions.canControlWorker?(worker.id) ?? true)
         let canInterrupt = controlAllowed && (actions.canInterruptWorker?(worker.id) ?? true)
         let canStop = actions.canStopWorker?(worker.id) ?? true
@@ -2860,7 +2860,7 @@ struct CockpitView: View {
                                       recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
             },
             hosts: { model.hostsContext },
-            harnesses: { HarnessesContext(feed: model.harnesses) },
+            harnesses: model.harnesses,
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
             // Staged adapter updates, for the Harnesses plugin's title-bar notice.
             adapterUpdates: model.adapterUpdates,

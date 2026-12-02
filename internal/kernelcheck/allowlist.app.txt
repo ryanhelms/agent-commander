@@ -231,10 +231,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 10 entries in 4 files
-Sources/AgentCommander/CockpitView.swift
-    HarnessesContext
-    ProviderAvailability
+[harnesses] Harnesses: no phase 5 item owns these yet: 8 entries in 3 files
 Sources/AgentCommander/Components.swift
     ProviderAvailability
     ProviderAvailabilityStatement

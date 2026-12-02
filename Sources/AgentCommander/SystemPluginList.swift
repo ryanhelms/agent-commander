@@ -23,6 +23,11 @@ extension SystemPlugins {
     static func harnessSignInDestination(for inboxID: String) -> (harness: String, place: String)? {
         HarnessAlert.harnessID(inboxID: inboxID).map { ($0, HarnessPlace.signIn) }
     }
+
+    /// The provider availability gate shared with the service-backed worker controls.
+    static func providerAllowsControl(for worker: WorkerPresentation) -> Bool {
+        ProviderAvailability.allowsControl(worker.providerAvailability)
+    }
 }
 
 extension WindowSessions {
@@ -65,7 +70,7 @@ extension WindowSessions {
     func installLive(agents: AgentsWindowSession, network: NetworkWindowSession,
                      teamsPage: @escaping NetworkWindowSession.Page,
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
-                     harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
+                     harnesses: HarnessFeed, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
                      plugins: @escaping @MainActor () -> PluginsContext?,
                      mqtt: @escaping @MainActor () -> MQTTContext?) {
@@ -75,7 +80,8 @@ extension WindowSessions {
         install(PeopleWindowSession(model: .shared), for: PeopleSystemPlugin.pluginID)
         install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID)
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
-        install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
+        install(HarnessesWindowSession(harnesses: { HarnessesContext(feed: harnesses) },
+                                       shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
         install(PluginsWindowSession(plugins: plugins, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
     }

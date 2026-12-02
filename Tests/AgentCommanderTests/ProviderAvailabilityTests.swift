@@ -72,18 +72,22 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
 
         let exited = try #require(byID["exited"])
         #expect(exited.providerAvailability == .exited)
+        #expect(!SystemPlugins.providerAllowsControl(for: exited))
         #expect(exited.state == .completed)
         #expect(byID["idleExited"]?.state == .idle)
         #expect(byID["idleExited"]?.providerAvailability == .exited)
 
         let checking = try #require(byID["checking"])
         #expect(checking.providerAvailability == .checking)
+        #expect(!SystemPlugins.providerAllowsControl(for: checking))
         if case .unknown = checking.state {} else { Issue.record("checking keeps Unknown, got \(checking.state)") }
         #expect(byID["checkingIdle"]?.state == .idle)
 
         for id in normalWorkers {
-            #expect(byID[id]?.providerAvailability == nil, "\(id)")
-            #expect(byID[id]?.availabilityStatement == nil, "\(id)")
+            let worker = try #require(byID[id])
+            #expect(worker.providerAvailability == nil, "\(id)")
+            #expect(worker.availabilityStatement == nil, "\(id)")
+            #expect(SystemPlugins.providerAllowsControl(for: worker), "\(id)")
         }
     }
 
