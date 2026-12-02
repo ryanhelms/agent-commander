@@ -294,6 +294,7 @@ struct PrettyConsoleView: View {
         let jobs = background + ProviderJobs.jobs(summaries: records, record: { key in store?.record(worker: worker, key: key) },
                                                   entries: entries, worker: worker,
                                                   hidesSecrets: store?.hidesSecrets ?? false)
+            + ACPChildJobs.jobs(entries: entries)
         guard let live, live.isActive || live.isDisconnected, let thought = ActivityConversation.liveThought(in: items) else {
             return Layout(items: chosen, jobs: jobs)
         }

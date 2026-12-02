@@ -4,6 +4,10 @@ This chapter is part of the [canonical pattern decision record](../PATTERN-DECIS
 
 Follow the [shared pattern rules](../../.codex/rules/DESIGN-PATTERNS.md) when adding or changing a decision. The app owns its [kernel owner map](../../internal/kernelcheck/owners.app.txt) and [allow-list](../../internal/kernelcheck/allowlist.app.txt). The service owns the generated Swift exemption.
 
+## ACP child activity in Pretty
+
+Pretty groups typed child updates by the service’s opaque child identifier and displays the latest stated activity. Only a running state observed live spins. A declined child permission appears as a separate Blocked line at its own event and leaves the child’s state as reported. The row displays no child identifier or child transcript.
+
 ## Pretty provider failures and hooks
 
 Pretty shows model failures and hook messages when the service marks their exact type on a system message. A model failure shows the bounded reason and stays visible. Routine hook messages can fold into nearby activity. Hook errors and blocks stay visible. The transcript’s masking setting applies to the provider text in both the displayed and accessible rows.

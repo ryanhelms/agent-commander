@@ -30,6 +30,12 @@ struct BackgroundJob: Identifiable, Equatable {
         case providerChild
         /// A background shell command: a `job` record of kind `command`. As `providerChild`.
         case command
+        /// An ACP provider child session: the state its `subagent_update` events state, by the
+        /// service's opaque child ID (`ACPChildJobs`). No title, text or error of the child's.
+        case acpChild
+        /// A child session's request Commander's policy declined: one `child_permission` event,
+        /// by its cursor. Always a failure line; it never changes the child's own line.
+        case childPermission
     }
 
     /// Where the state came from. Only `record` may draw a spinner.
@@ -114,6 +120,8 @@ struct BackgroundJob: Identifiable, Equatable {
             let title = text ?? ""
             if title.isEmpty { return [.text(kind == .command ? "A background command" : "A child agent")] }
             return [.text(ActivityWords.quote(title))]
+        case .acpChild: return [.text("A child agent")]
+        case .childPermission: return [.text(ACPChildJobs.declinedSentence)]
         }
     }
 
@@ -143,7 +151,8 @@ struct BackgroundJob: Identifiable, Equatable {
             state.lowercased() == "pending"
                 ? (questionOwner.map { "waiting for \($0.phrase)'s answer" } ?? "waiting for your answer")
                 : Self.plain(state)
-        case .followUp, .integration, .providerChild, .command: Self.plain(state)
+        case .followUp, .integration, .providerChild, .command, .childPermission: Self.plain(state)
+        case .acpChild: state.isEmpty ? "state not reported" : Self.plain(state)
         }
     }
 
@@ -259,6 +268,34 @@ struct BackgroundJob: Identifiable, Equatable {
             default:
                 return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": " + Self.plain(state)))
             }
+        case .acpChild:
+            // Only what the child's updates stated. No state, `unknown` and `idle` claim nothing
+            // about whether it ran or ended.
+            switch word {
+            case "running":
+                // A spinner needs a state this console observed live (`ACPChildJobs`).
+                guard evidence == .record else {
+                    return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": last known running"))
+                }
+                return Line(rank: .running, mark: .spinner, sentence: sentence(" is working"))
+            case "needs_action":
+                // The child waits on its provider, not on a request the reader can answer here.
+                return Line(rank: .running, mark: .attention, sentence: sentence(" is waiting for action"))
+            case "completed":
+                return Line(rank: .finished, mark: .solid, sentence: sentence(" finished"))
+            case "failed":
+                return Line(rank: .failed, mark: .solid, sentence: sentence(" failed"), tag: .failed)
+            case "stopped":
+                return Line(rank: .finished, mark: .solid, sentence: sentence(" was stopped"), tag: ActivityTag(word: "cancelled"))
+            case "idle":
+                return Line(rank: .lostContact, mark: .hollow, sentence: sentence(" is idle"))
+            case "":
+                return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": state not reported"))
+            default:
+                return Line(rank: .lostContact, mark: .hollow, sentence: sentence(": state unknown"))
+            }
+        case .childPermission:
+            return Line(rank: .failed, mark: .solid, sentence: ActivitySentence(parts: subject), tag: .blocked)
         }
     }
 
@@ -269,6 +306,12 @@ struct BackgroundJob: Identifiable, Equatable {
             let word = state.lowercased()
             if word == "pending" { return true }
             return evidence == .record && Self.deliveryUnknown.contains((text ?? "").lowercased()) && isSinceLastPrompt
+        }
+        if kind == .acpChild && line(connected: true).rank == .lostContact {
+            // A child with no live state claims nothing: it stays until the console's next
+            // prompt, so old ones do not pile up. A declined child permission is a failure and,
+            // like a failed child, stays uncollapsed (spec section G).
+            return isSinceLastPrompt
         }
         return line(connected: true).rank == .finished ? isSinceLastPrompt : true
     }

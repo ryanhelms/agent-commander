@@ -84,6 +84,8 @@ struct TranscriptOrigin: Equatable, Sendable {
     /// identity, exactly (`PlanEventBinding`). Never drawn, spoken or copied.
     var planCursor: String? = nil
     var planTurnID: String? = nil
+    /// Exact, typed evidence for a provider child. Its opaque identity is never presented.
+    var child: ChildActivityMark? = nil
     /// Set on the service's own message for a provider observation gap: output this console did
     /// not receive. Pretty draws it as the history gap row; see `historyGapKind`.
     var isHistoryGap = false
@@ -264,6 +266,7 @@ extension TranscriptOrigin {
             planCursor = acp["cursor"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             planTurnID = acp["turnId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         }
+        child = message.role == "system" ? ChildActivityMark(kind: kind, acp: acp) : nil
         isHistoryGap = Self.marksHistoryGap(message: message, acp: acp)
     }
 
