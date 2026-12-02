@@ -737,6 +737,10 @@ struct ResultRecordTable: View {
     var limit = 12
     /// The strings the service shortened in `items`, as paths from the list.
     var shortened = ShortenedPaths.none
+    /// Only rosters supply an exact ID for the rows that can open a card.
+    var rowIDs: [String?]? = nil
+    var opened: String? = nil
+    var toggle: ((String) -> Void)? = nil
     @State private var showsAll = false
 
     static func columns(of items: [OrderedJSON]) -> [String] { ResultShape.columns(of: items) }
@@ -756,15 +760,11 @@ struct ResultRecordTable: View {
                     Rectangle().fill(Palette.hairline).frame(height: 1).gridCellUnsizedAxes(.horizontal)
                     GridRow {
                         ForEach(keys, id: \.self) { key in
-                            if shortened.under(index).under(key).isHere, let text = item[key]?.string {
-                                // The cell's own value was shortened: the tag sits in the cell.
-                                VStack(alignment: .leading, spacing: 4) {
-                                    cell(key, .string(ShortenedPaths.unmarked(text)))
-                                    ResultShortenedTag(metrics: metrics)
-                                }
-                                .accessibilityElement(children: .combine)
+                            if key == keys.first, let toggle, let rowIDs, rowIDs.indices.contains(index),
+                               let id = rowIDs[index] {
+                                rowButton(id, item: item, key: key, index: index, toggle: toggle)
                             } else {
-                                cell(key, item[key])
+                                markedCell(key, item: item, index: index)
                             }
                         }
                     }
@@ -778,13 +778,46 @@ struct ResultRecordTable: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func cell(_ key: String, _ value: OrderedJSON?) -> some View {
+    private func rowButton(_ id: String, item: OrderedJSON, key: String, index: Int,
+                           toggle: @escaping (String) -> Void) -> some View {
+        let isOpen = opened == id
+        let name = RosterDrillDown.displayName(item, hidesSecrets: hidesSecrets)
+        return Button { toggle(id) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                ActivityChevron(isExpanded: isOpen, size: metrics.detailSize)
+                markedCell(key, item: item, index: index)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ActivityRowButtonStyle())
+        .textSelection(.disabled)
+        .help(isOpen ? "Close the worker card for \(name)" : "Open the worker card for \(name)")
+        .accessibilityLabel("Worker \(name)")
+        .accessibilityValue(isOpen ? "Card open" : "Card closed")
+        .accessibilityHint("Shows this worker’s card under the table")
+    }
+
+    @ViewBuilder private func markedCell(_ key: String, item: OrderedJSON, index: Int) -> some View {
+        let value = item[key]
+        if shortened.under(index).under(key).isHere, value?.string != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                cell(key, value, isShortened: true)
+                ResultShortenedTag(metrics: metrics)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            cell(key, value)
+        }
+    }
+
+    @ViewBuilder private func cell(_ key: String, _ value: OrderedJSON?, isShortened: Bool = false) -> some View {
         let size = metrics.detailSize
-        if let value, !value.isEmpty, let text = value.scalarText {
-            if ResultField.statusKeys.contains(key.lowercased()) {
-                StatusLamp(word: text, size: size)
-            } else if hidesSecrets, SecretValues.looksSecret(key: key, value: value) {
+        if let value, !value.isEmpty, let raw = value.scalarText {
+            let text = isShortened ? ShortenedPaths.unmarked(raw) : raw
+            if hidesSecrets, SecretValues.looksSecret(key: key, value: value) {
                 Text(verbatim: SecretValues.hidden(text)).font(.system(size: size)).foregroundStyle(.inkSecondary)
+            } else if ResultField.statusKeys.contains(key.lowercased()) {
+                StatusLamp(word: text, size: size)
             } else {
                 Text(verbatim: CommanderCall.firstLine(text)).font(.system(size: size)).foregroundStyle(Palette.foreground)
                     .lineLimit(2).truncationMode(.tail)
@@ -792,6 +825,35 @@ struct ResultRecordTable: View {
             }
         } else {
             Text(value == nil || value?.isEmpty == true ? "none" : "…").font(.system(size: size)).foregroundStyle(.inkSecondary)
+        }
+    }
+}
+
+/// One read-only worker card beneath the roster that supplied its data.
+struct ResultRosterWorkers: View {
+    let workers: [OrderedJSON]
+    let metrics: PrettyMetrics
+    var hidesSecrets = false
+    var shortened = ShortenedPaths.none
+    @State private var opened: String?
+
+    var body: some View {
+        let ids = RosterDrillDown.rowIDs(workers, shortened: shortened)
+        VStack(alignment: .leading, spacing: 8) {
+            ResultRecordTable(items: workers, metrics: metrics, hidesSecrets: hidesSecrets,
+                              columns: RosterDrillDown.columns(workers), shortened: shortened,
+                              rowIDs: ids, opened: opened, toggle: { id in opened = opened == id ? nil : id })
+            if let opened, let index = RosterDrillDown.row(opened, in: workers, shortened: shortened) {
+                ResultFieldList(rows: RosterDrillDown.card(index, in: workers, shortened: shortened), metrics: metrics,
+                                hidesSecrets: hidesSecrets, labels: RosterDrillDown.labels)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Rectangle().fill(Palette.hairline).frame(width: 1) }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Worker card for \(RosterDrillDown.displayName(workers[index], hidesSecrets: hidesSecrets))")
+            }
+        }
+        .onChange(of: ids) { _, ids in
+            if let opened, !ids.contains(opened) { self.opened = nil }
         }
     }
 }
@@ -1005,7 +1067,7 @@ struct ActivityResultView: View {
         case .messageList(let key):
             messages((key.flatMap { value[$0] } ?? value).items ?? [], truncated: value["truncated"]?.bool == true)
         case .runRoster:
-            roster(value)
+            roster(value, shortened: payload.shortened)
         case .report:
             ResultFieldList(rows: ResultField.rows(value, keys: ["id"]), metrics: metrics, labels: ["id": "Reported by"])
         case .workerCard, .questionCard, .acknowledgement, .operationReceipt, .followUp, .controlState:
@@ -1038,7 +1100,7 @@ struct ActivityResultView: View {
 
     static func labels(_ shape: ResultShape) -> [String: String] {
         switch shape {
-        case .workerCard: ["name": "Worker", "host": "Runs on", "client": "With", "created_at": "Created"]
+        case .workerCard: RosterDrillDown.workerLabels
         case .questionCard: ["worker_id": "Asked by"]
         case .operationReceipt: ["id": "Operation"]
         case .controlState: ["held": "Developer holds input", "messages": "Queued follow-ups"]
@@ -1120,7 +1182,7 @@ struct ActivityResultView: View {
         }
     }
 
-    private func roster(_ value: OrderedJSON) -> some View {
+    private func roster(_ value: OrderedJSON, shortened: ShortenedPaths) -> some View {
         let workers = value["workers"]?.items ?? []
         let requests = value["requests"]?.items ?? []
         return VStack(alignment: .leading, spacing: 10) {
@@ -1128,24 +1190,22 @@ struct ActivityResultView: View {
                 ResultEmptyState(sentence: "It reads as a run status.", metrics: metrics)
             }
             ResultFieldList(rows: ResultField.rows(value, keys: ["project", "status", "path", "task"].filter { value[$0] != nil }),
-                            metrics: metrics, labels: ["project": "Run", "path": "Folder"])
+                            metrics: metrics, hidesSecrets: hidesSecrets, labels: ["project": "Run", "path": "Folder"])
             if workers.isEmpty {
                 ResultEmptyState(sentence: "No workers.", metrics: metrics)
             } else {
-                ResultRecordTable(items: workers, metrics: metrics,
-                                  columns: ["name", "role", "state", "host", "result"].filter { key in
-                                      key != "result" || workers.contains { $0[key] != nil }
-                                  })
+                ResultRosterWorkers(workers: workers, metrics: metrics, hidesSecrets: hidesSecrets,
+                                    shortened: shortened.under("workers"))
             }
             if value["requests"] != nil {
                 if requests.isEmpty {
                     ResultEmptyState(sentence: "No open requests.", metrics: metrics)
                 } else {
-                    ResultRecordTable(items: requests, metrics: metrics, columns: ["question", "status", "answer"])
+                    ResultRecordTable(items: requests, metrics: metrics, hidesSecrets: hidesSecrets, columns: ["question", "status", "answer"])
                 }
             }
             if let integrations = value["integrations"]?.items, !integrations.isEmpty {
-                ResultFieldList(rows: [ResultField(key: "integrations", value: .array(integrations))], metrics: metrics)
+                ResultFieldList(rows: [ResultField(key: "integrations", value: .array(integrations))], metrics: metrics, hidesSecrets: hidesSecrets)
             }
         }
     }
