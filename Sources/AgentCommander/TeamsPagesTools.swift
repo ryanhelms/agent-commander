@@ -20,6 +20,23 @@ extension WindowFocus {
     var groupCompactRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "group-compact-row") }
 }
 
+private struct TeamsLinkedReviewNote: View {
+    let linked: TeamsLinkedReview
+
+    var body: some View {
+        let subject = linked.link.subject.rawValue
+        VStack(alignment: .leading, spacing: Space.s) {
+            NetworkInspectorNote(text: linked.isSettled
+                ? "No \(subject) with this ID is listed for you on the server this link names."
+                : "Looking for this \(subject)…")
+            NeedsYouFactList(facts: [
+                .init(label: "\(subject.capitalized) ID", value: linked.link.id, isData: true),
+                .init(label: "Server ID", value: linked.link.server, isData: true)
+            ])
+        }
+    }
+}
+
 struct TeamsGroupsPage: View {
     @Environment(\.theme) private var theme
     @AccessibilityFocusState private var spokenGroup: String?
@@ -39,7 +56,7 @@ struct TeamsGroupsPage: View {
     }
 
     private var reviewedGroup: String? {
-        guard !pages.content.isUnavailable else { return nil }
+        guard !pages.content.isUnavailable || pages.selection.linkedReview?.link.subject == .group else { return nil }
         switch pages.selection.composer {
         case .group?, .workspace?: return nil
         default: return pages.selection.group
@@ -141,20 +158,28 @@ struct TeamsGroupsPage: View {
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("teams-group-\(row.group.id)")
+            .contextMenu {
+                if let link = TeamsReviewLink(subject: .group, key: row.id) {
+                    Button("Copy Link to Group") { link.copy() }
+                }
+            }
             .modifier(NeedsYouRowReveal(id: reveal))
         }
     }
 
     private func detail(_ key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
         let state = pages.content
+        let link = pages.selection.canShowReview(.group, key: key, in: state) && state.group(key) != nil
+            ? TeamsReviewLink(subject: .group, key: key) : nil
         return VStack(alignment: .leading, spacing: 0) {
             NeedsYouReviewBar(shown: shown, mode: pages.selection.groupReview.mode(for: key),
-                              offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                              offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link?.url?.absoluteString,
                               origin: TeamsPlace.title(TeamsPlace.groups), identifier: "teams-group-review", subject: "group") { action in
                 switch action {
                 case .close: pages.send(.openGroup(nil))
                 case .setMode(let mode): pages.send(.showGroup(mode, group: key))
-                case .copy, .answer, .choose, .openSource: break
+                case .copy: link?.copy()
+                case .answer, .choose, .openSource: break
                 }
             }
             ThemeRule()
@@ -174,7 +199,7 @@ struct TeamsGroupsPage: View {
 
     @ViewBuilder private func reviewInspector(_ key: String) -> some View {
         let state = pages.content
-        if let found = state.group(key) {
+        if let found = state.group(key), pages.selection.canShowReview(.group, key: key, in: state) {
             let owner = found.group.isOwned(by: found.server.handle)
             let busy = pages.isRunning("group", key)
             let removing: String? = {
@@ -198,6 +223,8 @@ struct TeamsGroupsPage: View {
                         .disabled(busy || pages.selection.confirming == .deleteGroup(key))
                 }
             }
+        } else if let linked = pages.selection.linkedReview, linked.link.subject == .group, linked.link.key == key {
+            TeamsLinkedReviewNote(linked: linked)
         } else if let parts = TeamsKey.split(key) {
             let server = state.server(parts.server)
             NetworkInspector(title: "Group", serverID: server?.id, serverName: server?.name,
@@ -316,6 +343,8 @@ struct TeamsHostsPage: View {
         let key: String?
         if case .workspace? = pages.selection.composer {
             key = nil
+        } else if let linked = pages.selection.linkedReview, linked.link.subject == .host {
+            key = linked.link.key
         } else {
             key = pages.selection.host.flatMap { rows.contains($0) && !state.isUnavailable ? $0 : nil }
         }
@@ -407,6 +436,11 @@ struct TeamsHostsPage: View {
         }
         .padding(.vertical, Space.xs)
         .accessibilityIdentifier("teams-lent-host-\(row.host.id)")
+            .contextMenu {
+                if let link = TeamsReviewLink(subject: .host, key: row.id) {
+                    Button("Copy Link to Host") { link.copy() }
+                }
+            }
         .modifier(NeedsYouRowReveal(id: reveal(row.id, compact: compact, returnTo: returnTo)))
     }
 
@@ -451,6 +485,11 @@ struct TeamsHostsPage: View {
         }
         .padding(.vertical, Space.xs)
         .accessibilityIdentifier("teams-host-\(entry.id)")
+            .contextMenu {
+                if let link = TeamsReviewLink(subject: .host, key: row.id) {
+                    Button("Copy Link to Host") { link.copy() }
+                }
+            }
         .modifier(NeedsYouRowReveal(id: reveal(row.id, compact: compact, returnTo: returnTo)))
     }
 
@@ -462,14 +501,17 @@ struct TeamsHostsPage: View {
 
     private func detail(_ key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
         let state = pages.content
+        let link = pages.selection.canShowReview(.host, key: key, in: state) &&
+            (state.host(key) != nil || state.offeredHost(key) != nil) ? TeamsReviewLink(subject: .host, key: key) : nil
         return VStack(alignment: .leading, spacing: 0) {
             NeedsYouReviewBar(shown: shown, mode: pages.selection.hostReview.mode(for: key),
-                              offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                              offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link?.url?.absoluteString,
                               origin: TeamsPlace.title(TeamsPlace.hosts), identifier: "teams-host-review", subject: "host") { action in
                 switch action {
                 case .close: pages.send(.openHost(nil))
                 case .setMode(let mode): pages.send(.showHost(mode, host: key))
-                case .copy, .answer, .choose, .openSource: break
+                case .copy: link?.copy()
+                case .answer, .choose, .openSource: break
                 }
             }
             ThemeRule()
@@ -498,7 +540,10 @@ struct TeamsHostsPage: View {
 
     @ViewBuilder private func inspector(_ key: String) -> some View {
         let state = pages.content
-        if let found = state.offeredHost(key), let host = pages.host {
+        if let linked = pages.selection.linkedReview, linked.link.subject == .host, linked.link.key == key,
+           !pages.selection.canShowReview(.host, key: key, in: state) {
+            TeamsLinkedReviewNote(linked: linked)
+        } else if let found = state.offeredHost(key), let host = pages.host {
             // The network model's own host: it keeps the draft and shows the run's exit code and output.
             NetworkInspector(title: "Run on \(found.entry.name.multiplayerDisplay)", serverID: found.server.id, serverName: found.server.name,
                              state: found.entry.canRunOnHost ? (.on, "Granted", .working) : (.off, "Offered", .neutral)) {

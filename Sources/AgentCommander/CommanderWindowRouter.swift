@@ -130,7 +130,7 @@ extension CommanderOpenRequest {
         // Approvals says "Looking", then "Not found", for an approval no list holds.
         // Knowledge does the same for an item, and its version, that no library lists yet.
         // Hand-offs does the same for a hand-off the person's own sent list does not hold.
-        case .approval, .knowledge, .handoff, .person, .thread, .fanout, .audit, .grant: return true
+        case .approval, .knowledge, .handoff, .person, .thread, .fanout, .audit, .grant, .group, .host: return true
         default: return false
         }
     }
@@ -441,12 +441,12 @@ extension CommanderOpenDestination {
             } else {
                 network.openWork(.fanout, request: request, on: server)
             }
-        case .group(let id): teams.selection.group = TeamsKey.make(id, on: server)
+        case .group(let id): teams.selectReview(.group, id: id, on: server, linked: isAwaited)
         case .workspace(let id, let band, let card):
             let key = TeamsKey.make(id, on: server)
             if let band { teams.selection.band[key] = band }
             if let card { teams.selection.card = TeamsKey.make(card, on: key) }
-        case .host(let resource): teams.selection.host = TeamsKey.make(resource, on: server)
+        case .host(let resource): teams.selectReview(.host, id: resource, on: server, linked: isAwaited)
         case .knowledge(let id, let version):
             // A link is looked for by the page. A tray request was checked, so it opens as its row does.
             let key = TeamsKey.make(id, on: server)

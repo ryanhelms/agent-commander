@@ -220,6 +220,8 @@ struct TeamsPagesContent {
         var isAdmin = false
         var friends: [MultiplayerFriend] = []
         var groups: [MultiplayerGroup] = []
+        var reviewViewer: NetworkThreadViewer? = nil
+        var scopedGroups: [MultiplayerGroup] = []
         var workspaces: [MultiplayerWorkspace] = []
         var knowledge: [MultiplayerKnowledgeItem] = []
         /// Hosts you lend here, and hosts friends lend.
@@ -881,6 +883,7 @@ struct TeamsPagesSelection: Equatable {
     /// Your host, or a friend's, by resource key.
     var host: String? = nil
     var hostReview = NetworkApprovalReviewState()
+    var linkedReview: TeamsLinkedReview? = nil
     var knowledge: String? = nil
     /// The version of the open item being read. Nil reads the latest.
     var knowledgeVersion: Int? = nil
@@ -894,6 +897,16 @@ struct TeamsPagesSelection: Equatable {
     var directoryReview = NetworkApprovalReviewState()
     var searchServer: String? = nil
     var adminServer: String? = nil
+
+    func canShowReview(_ subject: TeamsReviewLink.Subject, key: String, in content: TeamsPagesContent) -> Bool {
+        guard let linkedReview, linkedReview.link.subject == subject, linkedReview.link.key == key else { return true }
+        guard !content.isUnavailable, let viewer = linkedReview.viewer,
+              let server = content.server(linkedReview.link.server), server.reviewViewer == viewer else { return false }
+        switch subject {
+        case .group: return server.scopedGroups.contains { $0.id == linkedReview.link.id }
+        case .host: return content.host(key) != nil || content.offeredHost(key) != nil
+        }
+    }
 
     func band(of workspace: String) -> TeamsBand { band[workspace] ?? .board }
 
@@ -1197,6 +1210,45 @@ final class TeamsPagesState {
         return shown
     }
 
+    private var linkedReviewOpens = 0
+
+    func selectReview(_ subject: TeamsReviewLink.Subject, id: String, on server: String,
+                      linked: Bool, grace: Duration = CommanderOpenRequest.linkGrace) {
+        clearLinkedReview()
+        let key = TeamsKey.make(id, on: server)
+        switch subject {
+        case .group: selection.group = key
+        case .host: selection.host = key
+        }
+        guard linked, let link = TeamsReviewLink(subject: subject, server: server, id: id) else { return }
+        selection.composer = nil
+        selection.confirming = nil
+        if subject == .host { drafts.hostRun = MultiplayerHostRunDraft() }
+        linkedReviewOpens += 1
+        let opened = linkedReviewOpens
+        selection.linkedReview = TeamsLinkedReview(link: link, generation: opened)
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.selection.linkedReview?.generation == opened else { return }
+            self.selection.linkedReview?.isSettled = true
+        }
+    }
+
+    func bindReviewViewer(_ viewer: NetworkThreadViewer, generation: Int) {
+        guard selection.linkedReview?.generation == generation, selection.linkedReview?.viewer == nil else { return }
+        selection.linkedReview?.viewer = viewer
+    }
+
+    private func clearLinkedReview() {
+        guard let linked = selection.linkedReview else { return }
+        switch linked.link.subject {
+        case .group: selection.group = nil
+        case .host: selection.host = nil
+        }
+        selection.linkedReview = nil
+        selection.confirming = nil
+    }
+
     /// Counts the links opened, so the wait of an earlier one never settles a later one.
     private var linkedOpens = 0
 
@@ -1230,6 +1282,7 @@ final class TeamsPagesState {
     /// The window left a page: what that page last said goes with it, and so does a second press
     /// that was waiting there.
     func left(_ place: String) {
+        if selection.linkedReview?.link.subject.place == place { clearLinkedReview() }
         if messagePlace == nil || messagePlace == place {
             notice = nil
             failure = nil
@@ -1255,6 +1308,7 @@ final class TeamsPagesState {
         guard let key = selection.host else { return }
         selection.hostReview.close(key)
         selection.host = nil
+        if selection.linkedReview?.link.subject == .host { selection.linkedReview = nil }
         selection.confirming = nil
     }
 
@@ -1487,11 +1541,13 @@ final class TeamsPagesState {
         // Groups
         case .openGroup(let key):
             if let key {
-                guard content.group(key) != nil, selection.group != key || selection.composer != nil else { return }
+                guard content.group(key) != nil,
+                      selection.group != key || selection.composer != nil || selection.linkedReview?.link.subject == .group else { return }
             } else if let closed = selection.group {
                 selection.groupReview.close(closed)
             }
             selection.group = key
+            if selection.linkedReview?.link.subject == .group { selection.linkedReview = nil }
             selection.composer = nil
             selection.confirming = nil
         case .showGroup(let mode, let key):
@@ -1506,11 +1562,13 @@ final class TeamsPagesState {
             guard !name.isEmpty else { return }
             submit(TeamsKey.result("composer", server), from: place) { await actions.createGroup(name, server) }
         case .addMember(let handle, let group):
-            guard let parts = TeamsKey.split(group) else { return }
+            guard selection.canShowReview(.group, key: group, in: content), let parts = TeamsKey.split(group) else { return }
             run(TeamsKey.result("group", group), from: place) { await actions.setMember(handle, parts.id, parts.server, true) }
         case .askRemoveMember(let handle, let group):
+            guard selection.canShowReview(.group, key: group, in: content) else { return }
             selection.confirming = .removeMember(handle: handle, group: group)
         case .askDeleteGroup(let group):
+            guard selection.canShowReview(.group, key: group, in: content) else { return }
             selection.confirming = .deleteGroup(group)
 
         // Hosts
@@ -1519,18 +1577,22 @@ final class TeamsPagesState {
                 closeHost()
                 return
             }
-            guard selection.host != key, content.host(key) != nil || content.offeredHost(key) != nil else { return }
+            guard selection.host != key || selection.linkedReview?.link.subject == .host,
+                  content.host(key) != nil || content.offeredHost(key) != nil else { return }
+            if selection.linkedReview?.link.subject == .host { selection.linkedReview = nil }
             selection.host = key
             selection.confirming = nil
             if let found = content.offeredHost(key) {
                 drafts.hostRun = MultiplayerHostRunDraft(command: found.entry.capabilities?.commands?.first?.name ?? "")
             }
         case .showHost(let mode, let key):
-            guard selection.host == key, content.host(key) != nil || content.offeredHost(key) != nil else { return }
+            guard selection.host == key,
+                  content.host(key) != nil || content.offeredHost(key) != nil || selection.linkedReview?.link.key == key else { return }
             selection.hostReview.setMode(mode, for: key)
         case .runHost(let resource, let server):
-            guard drafts.hostRun.canSend else { return }
-            let draft = drafts.hostRun, key = TeamsKey.make(resource, on: server)
+            let key = TeamsKey.make(resource, on: server)
+            guard drafts.hostRun.canSend, selection.canShowReview(.host, key: key, in: content) else { return }
+            let draft = drafts.hostRun
             results.run(TeamsKey.result("host", key), { [self] in
                 let answer = await actions.runHost(draft, resource, server)
                 if let reply = answer.1 { hostRuns[key] = reply }
@@ -1795,10 +1857,12 @@ final class TeamsPagesState {
                 report(result, from: nil)
             }
         case .deleteGroup(let group):
+            guard selection.canShowReview(.group, key: group, in: content) else { return }
             guard let parts = TeamsKey.split(group) else { return }
             run(TeamsKey.result("group", group), from: place, { await actions.deleteGroup(parts.id, parts.server) },
                 done: { [self] in if selection.group == group { selection.group = nil } })
         case .removeMember(let handle, let group):
+            guard selection.canShowReview(.group, key: group, in: content) else { return }
             guard let parts = TeamsKey.split(group) else { return }
             run(TeamsKey.result("group", group), from: place) { await actions.setMember(handle, parts.id, parts.server, false) }
         case .install(let draft):

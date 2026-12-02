@@ -173,7 +173,13 @@ extension TeamsSystemPlugin {
     /// so a link that arrives at a cold launch waits for the cockpit. Nothing is installed, shared
     /// or copied, and any other address is left alone.
     @MainActor func open(urls: [URL]) {
-        guard let link = TeamsKnowledgeLink.last(in: urls) else { return }
-        CommanderWindowRouter.shared.open(link.request)
+        guard let request = Self.request(in: urls) else { return }
+        CommanderWindowRouter.shared.open(request)
+    }
+
+    static func request(in urls: [URL]) -> CommanderOpenRequest? {
+        urls.compactMap { url in
+            TeamsKnowledgeLink(url: url)?.request ?? TeamsReviewLink(address: url.absoluteString)?.request
+        }.last
     }
 }

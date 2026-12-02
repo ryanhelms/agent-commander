@@ -201,6 +201,8 @@ final class TeamsPagesLiveState {
             var server = TeamsPagesContent.Server(id: id, name: summary.displayName, handle: teams.handle(on: id), isAdmin: scope != nil)
             server.friends = status?.friends ?? []
             server.groups = teams.groups[id] ?? []
+            server.reviewViewer = model.threadViewer(on: id)
+            server.scopedGroups = teams.scopedGroups(on: id)
             server.workspaces = teams.workspaces[id] ?? []
             server.knowledge = teams.knowledge[id] ?? []
             server.hosts = teams.myHosts(on: id).map { TeamsLiveMapper.host($0, grants: status?.grants ?? []) }
@@ -451,12 +453,16 @@ final class TeamsPagesLiveState {
             return result
         }
         actions.setMember = { handle, id, server, isMember in
-            guard let group = teams.group(id, on: server) else { return gone(id, server, "group") }
+            let key = TeamsKey.make(id, on: server)
+            guard self.pages.selection.canShowReview(.group, key: key, in: self.content(model)),
+                  let group = teams.group(id, on: server) else { return gone(id, server, "group") }
             return NetworkActionResult(isMember ? await model.addMember(handle, to: group, on: server)
                                                 : await model.removeMember(handle, from: group, on: server))
         }
         actions.deleteGroup = { id, server in
-            guard let group = teams.group(id, on: server) else { return gone(id, server, "group") }
+            let key = TeamsKey.make(id, on: server)
+            guard self.pages.selection.canShowReview(.group, key: key, in: self.content(model)),
+                  let group = teams.group(id, on: server) else { return gone(id, server, "group") }
             return NetworkActionResult(await model.deleteGroup(group, on: server))
         }
 
@@ -609,8 +615,15 @@ final class TeamsPagesLiveState {
                 return AnyView(MultiplayerKnowledgeHost(model: model, server: server, scrolls: false, onCancel: cancel, onFinish: finish))
             case .hostRun(let key):
                 let parts = TeamsKey.split(key) ?? ("", "")
+                let linked = pages.selection.linkedReview.flatMap { $0.link.subject == .host && $0.link.key == key ? $0 : nil }
                 return AnyView(MultiplayerHostRunHost(model: model, server: parts.server, resource: parts.id, scrolls: false,
-                                                      onCancel: cancel, onFinish: { _ in }))
+                                                      onCancel: cancel, onFinish: { _ in }, linkGeneration: linked?.generation,
+                                                      whileCurrent: linked.map { review in
+                    { [self] in
+                        pages.selection.linkedReview?.generation == review.generation &&
+                            pages.selection.canShowReview(.host, key: key, in: content(model))
+                    }
+                }))
             case .policy(let server):
                 return AnyView(MultiplayerPolicyHost(model: model, server: server, scrolls: false, onCancel: cancel, onFinish: { _ in }))
             }
@@ -641,8 +654,18 @@ struct LiveTeamsPage: View {
         let listed = state.pages.selection.knowledge.map { key in
             TeamsPagesLiveState.readsVersions(of: key, listed: { model.share.teams.item($0, on: $1) != nil })
         } ?? false
+        let review = state.pages.selection.linkedReview.flatMap { $0.link.subject.place == place ? $0 : nil }
+        let viewer = review.flatMap { model.threadViewer(on: $0.link.server) }
+        let lookup = [review.map { String($0.generation) } ?? "", viewer?.handle ?? "", viewer.map { String(describing: $0.session) } ?? ""]
         let admin = place == TeamsPlace.admin ? state.adminServer(model).flatMap { state.adminScope($0, model) } : nil
         TeamsPageView(place: place, pages: pages)
+            .task(id: lookup) {
+                guard let review, let viewer else { return }
+                state.pages.bindReviewViewer(viewer, generation: review.generation)
+                if review.link.subject == .group, state.pages.selection.linkedReview?.viewer == viewer {
+                    await model.share.teams.readGroupsForReview(on: review.link.server)
+                }
+            }
             // A workspace's recommended plugins are read when its page opens. Reading installs nothing.
             .task(id: place) {
                 guard let recommendations, recommendations.canStage, let key = TeamsPlace.workspaceKey(of: place),

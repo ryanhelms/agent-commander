@@ -40,6 +40,29 @@ final class MultiplayerTeamsModel {
     @ObservationIgnored weak var share: MultiplayerShareModel?
 
     private(set) var groups: [String: [MultiplayerGroup]] = [:]
+    private var groupViewers: [String: NetworkThreadViewer] = [:]
+    @ObservationIgnored private var groupReads: [String: Int] = [:]
+
+    func scopedGroups(on server: String) -> [MultiplayerGroup] {
+        guard let viewer = groupViewers[server], viewer == tray?.threadViewer(on: server) else { return [] }
+        return groups[server] ?? []
+    }
+
+    /// A linked review refreshes only the addressed relay's list for its current viewer.
+    func readGroupsForReview(on server: String) async {
+        guard let client, tray?.threadViewer(on: server) != nil else { return }
+        try? await readGroups(on: server, using: client.scoped(to: server))
+    }
+
+    private func readGroups(on server: String, using scoped: MultiplayerClient) async throws {
+        let viewer = tray?.threadViewer(on: server)
+        let read = groupReads[server, default: 0] + 1
+        groupReads[server] = read
+        let rows = try await scoped.groups()
+        guard !Task.isCancelled, groupReads[server] == read, tray?.threadViewer(on: server) == viewer else { return }
+        groups[server] = rows
+        groupViewers[server] = viewer
+    }
     private(set) var workspaces: [String: [MultiplayerWorkspace]] = [:]
     private(set) var knowledge: [String: [MultiplayerKnowledgeItem]] = [:]
     /// The merge queue on this Mac, for every workspace.
@@ -103,13 +126,14 @@ final class MultiplayerTeamsModel {
         let ids = tray.servers.filter { $0.state == .online && $0.signedIn }.map(\.id)
         let online = Set(ids)
         groups = groups.filter { online.contains($0.key) }
+        groupViewers = groupViewers.filter { online.contains($0.key) }
         workspaces = workspaces.filter { online.contains($0.key) }
         knowledge = knowledge.filter { online.contains($0.key) }
         guard !ids.isEmpty else { return }
         quietTask = Task {
             for id in ids where !Task.isCancelled {
                 let scoped = client.scoped(to: id)
-                if let next = try? await scoped.groups() { self.groups[id] = next }
+                try? await readGroups(on: id, using: scoped)
                 if let next = try? await scoped.workspaces() { self.workspaces[id] = next }
                 if let next = try? await scoped.knowledge() { self.knowledge[id] = next }
             }
@@ -267,7 +291,7 @@ final class MultiplayerTeamsModel {
         return tray?.act("Creating \(name.multiplayerDisplay)…", failing: "Couldn’t create the group.", report: report) { client in
             let scoped = client.scoped(to: server)
             let id = try await scoped.createGroup(name: name)
-            self.groups[server] = try await scoped.groups()
+            try await self.readGroups(on: server, using: scoped)
             then?(id)
             self.tray?.post(notice: "Created \(name.multiplayerDisplay). Add friends to it next.")
         }
@@ -295,7 +319,7 @@ final class MultiplayerTeamsModel {
                                                 : "\(who) left \(name) and lost the group’s grants.", report: report) { client in
             let scoped = client.scoped(to: server)
             try await scoped.setGroupMember(handle, in: group.id, isMember: isMember)
-            self.groups[server] = try await scoped.groups()
+            try await self.readGroups(on: server, using: scoped)
         }
     }
 
@@ -314,6 +338,7 @@ final class MultiplayerTeamsModel {
         tray?.act("Deleting \(group.name.multiplayerDisplay)…", failing: "Couldn’t delete the group.", report: report) { client in
             let scoped = client.scoped(to: server)
             try await scoped.deleteGroup(group.id)
+            self.groupReads[server, default: 0] += 1
             self.groups[server]?.removeAll { $0.id == group.id }
             then?()
             self.tray?.post(notice: "Deleted \(group.name.multiplayerDisplay). Its members lost the group’s grants.")

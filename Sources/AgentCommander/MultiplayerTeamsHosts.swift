@@ -415,6 +415,8 @@ struct MultiplayerHostRunHost: View {
     var scrolls = true
     var onCancel: (() -> Void)? = nil
     let onFinish: (MultiplayerActionResult) -> Void
+    var linkGeneration: Int? = nil
+    var whileCurrent: (@MainActor () -> Bool)? = nil
     @State private var draft = MultiplayerHostRunDraft()
     @State private var reply: MultiplayerSentRequest?
     @State private var refusal: String?
@@ -438,13 +440,13 @@ struct MultiplayerHostRunHost: View {
             Button("Run command") { run() }
                 .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(model.isBusy || !draft.canSend || !place.isOnline)
+                .disabled(model.isBusy || !draft.canSend || !place.isOnline || !(whileCurrent?() ?? true))
                 .help("Run (⌘Return)")
         }
-        .task(id: "\(server)/\(resource)") {
-            // A host with one enrolled command has nothing to choose.
+        .task(id: "\(server)/\(resource)/\(linkGeneration ?? 0)") {
+            // A linked review waits for the person to choose, even on a one-command host.
             let commands = entry?.capabilities?.commandNames ?? []
-            draft = MultiplayerHostRunDraft(command: commands.count == 1 ? commands[0] : "")
+            draft = MultiplayerHostRunDraft(command: linkGeneration == nil && commands.count == 1 ? commands[0] : "")
             reply = nil
         }
     }
@@ -453,6 +455,7 @@ struct MultiplayerHostRunHost: View {
         refusal = nil
         let asked = draft
         Task {
+            guard whileCurrent?() ?? true else { return }
             let answer = await model.runOnHost(asked, resource: resource, on: server)
             if let value = answer.value { reply = value }
             refusal = answer.failure
