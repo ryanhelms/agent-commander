@@ -72,7 +72,7 @@ import Testing
 
         preview.content.servers[index].grants.removeAll { $0.id == grant.id }
         _ = try await MultiplayerAX.nodes(of: page, width: 720) { nodes in
-            #expect(nodes.contains { $0.label.contains("No grant with this ID") })
+            #expect(nodes.contains { ($0.label + $0.value).contains("No grant with this ID") })
             #expect(!nodes.contains { $0.label == "Copy link to this grant" || $0.label.hasPrefix("Revoke ") })
         }
     }
