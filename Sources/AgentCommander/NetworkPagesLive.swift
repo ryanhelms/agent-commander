@@ -27,6 +27,7 @@ extension NetworkPagesContent {
         let share = model.share, live = model.share.live
         self.init(now: now ?? model.currentDate())
         route = state.route
+        linkedApproval = state.linkedApproval
         servers = model.servers.map { summary in
             var server = Server(summary: summary)
             let session = model.session(summary.id)
@@ -230,9 +231,30 @@ final class NetworkPagesLiveState {
         return pin
     }
 
-    /// Shows a page of the window. Confirmations of the page left behind are put away.
+    /// The approval a link named, while the route still names it (NetworkApprovalLink.swift).
+    private(set) var linkedApproval: NetworkLinkedApproval?
+
+    /// Opens an approval from a link. Nothing is checked or answered here: the page reads the
+    /// approval from the live lists, and says it is looking until they have had time to arrive.
+    /// As choosing a row does, it leaves one thing in the aside: an open access request or grant
+    /// sheet gives way.
+    func open(linkedApproval id: String, on server: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+        open(.share(server, .approval(id)))
+        selection.access = nil
+        selection.grant = nil
+        linkedApproval = NetworkLinkedApproval(server: server, approval: id)
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.linkedApproval?.names(id, on: server) == true else { return }
+            self.linkedApproval?.isSettled = true
+        }
+    }
+
+    /// Shows a page of the window. Confirmations of the page left behind are put away, and so is
+    /// a link's approval once the route names anything else.
     func open(_ next: MultiplayerTrayRoute) {
         route = next
+        linkedApproval = nil
         confirmingTrust = nil
         confirmingPost = false
         selection.apply = nil

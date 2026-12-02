@@ -113,6 +113,8 @@ struct NetworkPagesContent {
     var now = Date()
     /// The network model's route. The open server, approval, hand-off, thread, audit and fan-out are read from it.
     var route = MultiplayerTrayRoute.home
+    /// The approval a link named, while the window still looks for it or has found nothing.
+    var linkedApproval: NetworkLinkedApproval? = nil
     var servers: [Server] = []
     /// The latest status or result of a hand-off, by request.
     var reports: [String: MultiplayerHandoffReport] = [:]

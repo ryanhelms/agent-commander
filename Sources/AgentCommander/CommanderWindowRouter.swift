@@ -13,6 +13,7 @@ import SwiftUI
 //                              (`CommanderLink`, Projects.swift) the same way
 //   CommanderOpenRequest.init(page:server:)   the tray's moved pages as requests
 //   CommanderOpenRequest.landingCrumbs        the breadcrumb to where a request lands, for a link's label
+//   CommanderOpenRequest.isLink               the request came from an address (NetworkApprovalLink.swift)
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
 struct CommanderOpenRequest: Equatable, Sendable {
@@ -46,11 +47,16 @@ struct CommanderOpenRequest: Equatable, Sendable {
     /// The server the item is on. An item without one can't be found, so its place opens alone.
     var server: String? = nil
     var item: Item? = nil
+    /// The request came from an `agentcommander://` address. An address can arrive on a cold
+    /// start, before any list is read. Where the item's page can look for it, the item is kept
+    /// whatever the catalog lists and the page says when nothing lists it.
+    var isLink = false
 
-    init(place: String, server: String? = nil, item: Item? = nil) {
+    init(place: String, server: String? = nil, item: Item? = nil, isLink: Bool = false) {
         self.place = place
         self.server = server
         self.item = item
+        self.isLink = isLink
     }
 }
 
@@ -72,9 +78,22 @@ struct CommanderOpenDestination: Equatable {
     var place: String
     var server: String? = nil
     var item: CommanderOpenRequest.Item? = nil
+    /// The item came from an address and is not checked against a catalog: its page looks for it
+    /// in the live lists, and says "Looking", then "Not found", while nothing lists it.
+    var isAwaited = false
 }
 
 extension CommanderOpenRequest {
+    /// The items whose page looks for a linked target itself. A link to one keeps its item on a
+    /// cold start. Every other linked item is checked against the catalog, as a tray request is.
+    static func pageAwaits(_ item: Item) -> Bool {
+        switch item {
+        // Approvals says "Looking", then "Not found", for an approval no list holds.
+        case .approval: return true
+        default: return false
+        }
+    }
+
     /// The place and item this request opens, given what exists. An item that is unknown, or has
     /// no server, is dropped and its place opens alone. A workspace is its own place, so an unknown
     /// one opens Teams where the workspaces are listed. A review opens on the page the wall's
@@ -83,6 +102,11 @@ extension CommanderOpenRequest {
         // A Needs you request keeps its item whatever the catalog lists. A link can arrive on a
         // cold start, before any list is read, and the page itself says when nothing lists it.
         if case .needsYou = item { return CommanderOpenDestination(place: LiveShell.needsYou, item: item) }
+        // A linked item its page can look for is kept the same way. Nothing about it is read here,
+        // so a target this person can't see opens exactly as one that doesn't exist.
+        if isLink, let item, let server, Self.pageAwaits(item), catalog.places.contains(place) {
+            return CommanderOpenDestination(place: place, server: server, item: item, isAwaited: true)
+        }
         guard let item, let server, catalog.has(item, server) else { return CommanderOpenDestination(place: place) }
         return destination(of: item, on: server, places: catalog.places)
     }
@@ -342,7 +366,8 @@ extension CommanderOpenDestination {
         let network = LiveNetworkIntents(model: model, state: ui.networkPages, go: { ui.shellPlace = $0 })
         let teams = ui.teamsPages.pages
         switch item {
-        case .approval(let id): ui.networkPages.open(.share(server, .approval(id)))
+        case .approval(let id):
+            if isAwaited { ui.networkPages.open(linkedApproval: id, on: server) } else { ui.networkPages.open(.share(server, .approval(id))) }
         case .handoff(let request): network.openWork(.handoff, request: request, on: server)
         case .thread(let request, let title): network.openThread(request, title: title, on: server)
         case .audit(let resource): network.openAudit(resource, on: server)

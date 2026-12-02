@@ -270,6 +270,10 @@ struct NetworkApprovalTable: View {
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("network-approval-\(row.id)")
+            // The link opens this approval here and nothing more: no answer travels with it.
+            .contextMenu {
+                Button("Copy Link to Approval") { NetworkApprovalLink.copy(approval: row.approval.id, on: row.server) }
+            }
         }
     }
 }
@@ -504,11 +508,33 @@ struct NetworkApprovalsPage: View {
                     .accessibilityIdentifier("network-approval-approve")
             }
             .id(row.id)
-        } else {
-            // Answered elsewhere or expired while open: say so until the person closes it.
-            NetworkInspector(title: "Request", close: actions.close) {
-                ShellNote(text: "This request was answered or expired.", lamp: .off)
+        } else if let page = state.sharePage, case .approval(let id) = page.page {
+            // Nothing lists the open approval. One a link named is looked for, then said to be not
+            // found, with the link's own IDs and no action. One opened from a list was answered
+            // elsewhere or expired while open: that is said until the person closes it.
+            let saved = state.server(page.server)
+            let unlisted = NetworkUnlistedApproval.make(approval: id, server: page.server, linked: state.linkedApproval,
+                                                        serverName: saved?.name, hasRead: state.hasLoaded || state.isUnavailable)
+            let lamp: ThemeLamp.Kind = unlisted.phase == .looking ? .waiting : .off
+            let label: (lamp: ThemeLamp.Kind, text: String, tone: Tone)? = unlisted.stateText.map { (lamp: lamp, text: $0, tone: Tone.neutral) }
+            NetworkInspector(title: unlisted.title, serverID: unlisted.facts.isEmpty ? nil : saved?.id,
+                             serverName: unlisted.facts.isEmpty ? nil : saved?.name,
+                             state: label, close: actions.close) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellNote(text: unlisted.text, lamp: lamp)
+                    if !unlisted.facts.isEmpty {
+                        ThemeBand {
+                            VStack(alignment: .leading, spacing: Space.s) {
+                                ForEach(Array(unlisted.facts.enumerated()), id: \.offset) { _, fact in
+                                    ThemeSummaryLine(label: fact.label, value: fact.value, monospaced: true)
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            .accessibilityIdentifier(unlisted.phase == .gone ? "network-approval-gone" : "network-approval-unlisted")
+            .id("\(page.server)/\(id)#\(unlisted.phase)")
         }
     }
 }
