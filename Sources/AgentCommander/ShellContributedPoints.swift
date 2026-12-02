@@ -1098,7 +1098,9 @@ struct ContributedSearchPanel: View {
     let host: ContributionHost?
     let session: WorkspaceSearchSession
     var focusRequest = 0
-    var dismiss: () -> Void = {}
+    /// Closes the panel and returns the keyboard to what opened it. Nil where nothing opened the
+    /// panel (the component render), so Escape is left alone there.
+    var dismiss: (() -> Void)?
     var openResult: () -> Void = {}
 
     init(providers: [ContributedSearchProvider], host: ContributionHost?, session: WorkspaceSearchSession,
@@ -1149,11 +1151,11 @@ struct ContributedSearchPanel: View {
                     .disabled(session.provider == nil)
                     .onSubmit { session.search(using: host) }
                     .background {
-                        SearchQueryDownKey { field in
+                        SearchPanelKeys(down: { field in
                             guard let first = session.results.first, keys.focus(first.id) else { return false }
                             keys.query = field
                             return true
-                        }
+                        }, escape: { cancel(from: "key monitor") })
                     }
                 Button("Search") { session.search(using: host) }
                     .buttonStyle(ThemeButtonStyle(compact: true))
@@ -1190,13 +1192,22 @@ struct ContributedSearchPanel: View {
             self.focusedResult = nil
             returnToQuery()
         }
-        .onExitCommand(perform: dismiss)
+        .onExitCommand { cancel(from: "exit command") }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Search workspace")
     }
 
     private func focusQuery() {
         queryFocused = session.provider != nil
+    }
+
+    /// Escape closes the panel through `dismiss`, whichever control has the keyboard. False when
+    /// nothing opened the panel.
+    @discardableResult private func cancel(from source: String) -> Bool {
+        guard let dismiss else { return false }
+        WorkspaceSearchKeyboard.log.debug("escape: \(source, privacy: .public)")
+        dismiss()
+        return true
     }
 
     /// Hands the keyboard from a result row back to the query. The row is a native view, so the
@@ -1223,7 +1234,7 @@ struct ContributedSearchPanel: View {
                 returnToQuery()
             }
         case .cancel:
-            dismiss()
+            cancel(from: "result row")
         }
     }
 
@@ -1271,18 +1282,26 @@ struct ContributedSearchPanel: View {
     }
 }
 
-/// Hears Down for the search query before the field's text editor does. The editor takes the
-/// arrows as caret moves, so a SwiftUI key handler on the field never hears the press. The monitor
-/// follows `CockpitModeKeys`, and takes only a plain Down while its own window has the keyboard and
-/// text is being edited there: the query is the panel's one text field. Every other key reaches
-/// the field as before.
-private struct SearchQueryDownKey: NSViewRepresentable {
+/// Hears the search panel's two keys before the control that has the keyboard does. The monitor
+/// follows `CockpitModeKeys`. It takes a press only while its own window has the keyboard, with no
+/// modifier, and while no input method is composing. Every other key reaches the control as before.
+///
+/// - Down, while the query is being edited. The field's text editor takes the arrows as caret
+///   moves, so a SwiftUI key handler on the field never hears the press. The query is the panel's
+///   one text field.
+/// - Escape, from any control in the panel. A control or the popover that took Escape first could
+///   close the panel without the request to return the keyboard to what opened it. A click outside
+///   is not a key press, so it closes the panel as before and moves no keyboard.
+private struct SearchPanelKeys: NSViewRepresentable {
     /// Receives the field being edited. True when the press moved the keyboard. False leaves the
     /// press to the field.
-    let press: (NSView?) -> Bool
+    let down: (NSView?) -> Bool
+    /// True when the panel closed. False leaves the press to the control that has the keyboard.
+    let escape: () -> Bool
 
     final class Listener: NSView {
-        var press: (NSView?) -> Bool = { _ in false }
+        var down: (NSView?) -> Bool = { _ in false }
+        var escape: () -> Bool = { false }
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -1303,12 +1322,19 @@ private struct SearchQueryDownKey: NSViewRepresentable {
             let chord: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
             // AppKit sends a key press to the key window whatever window the event names, and a
             // press posted straight to the process names none. So ask which window has the keyboard.
-            guard let window, window.isKeyWindow, event.keyCode == 125,
-                  event.modifierFlags.intersection(chord).isEmpty,
-                  let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-                  // Down belongs to the input method while it is composing.
-                  !editor.hasMarkedText() else { return false }
-            return press(editor.delegate as? NSView)
+            guard let window, window.isKeyWindow, event.modifierFlags.intersection(chord).isEmpty else { return false }
+            let text = window.firstResponder as? NSTextView
+            // Both keys belong to the input method while it is composing.
+            if text?.hasMarkedText() == true { return false }
+            switch event.keyCode {
+            case 125:
+                guard let text, text.isFieldEditor else { return false }
+                return down(text.delegate as? NSView)
+            case 53:
+                return escape()
+            default:
+                return false
+            }
         }
 
         private func remove() {
@@ -1319,11 +1345,14 @@ private struct SearchQueryDownKey: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Listener {
         let view = Listener()
-        view.press = press
+        updateNSView(view, context: context)
         return view
     }
 
-    func updateNSView(_ view: Listener, context: Context) { view.press = press }
+    func updateNSView(_ view: Listener, context: Context) {
+        view.down = down
+        view.escape = escape
+    }
 }
 
 /// Finds the search panel's native focus targets: each result row, and the field that Down left.
