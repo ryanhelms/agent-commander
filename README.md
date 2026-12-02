@@ -171,6 +171,8 @@ Choose **New run**, select a project directory and enter a planning task. For a 
 
 The coordinator launches its workers through Commander’s MCP tools. Select a worker to inspect its output. A pending question identifies its originating worker and run. Type the answer into that card and select **Send reply**. The worker receives it through its original request. Prompts and answers travel as data, including whitespace, quotes and dollar signs. Each managed console prints its own tmux attach command. **Stop run** closes delegation for that run and requests cancellation of its managed sessions.
 
+From a Commander-managed worker, `agentctl withdraw-question REQUEST_ID` withdraws its own pending ordinary question. The cancelled question stays in history; provider permissions and answered questions follow their existing lifecycle.
+
 On a managed local Claude worker, open its action menu and choose **Send follow-up…**. Commander takes control, opens the focused console, and sends the message to the same Claude conversation when the current turn ends. Use **Option–Return** to add a line. While you hold control, the coordinator yields replies and control commands for this worker. **Hand back control** returns control and cancels any follow-up that has yet to start. **Interrupt turn** cancels an active turn and keeps its conversation available. **Stop worker…** closes just that worker’s tmux session.
 
 **Needs Attention** uses the right sidebar by default. Choose **Picture-in-picture** from the worker area's attention menu to use a floating, draggable panel that remembers its location. A waiting console adds an amber line inside its harness border. **View request** opens its reply on demand.
