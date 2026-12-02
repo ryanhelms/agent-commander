@@ -89,8 +89,13 @@ func (s *service) beginIntegration(req *http.Request, actor string) (outcome, er
 	if run == nil {
 		return outcome{}, missing("run")
 	}
-	if actor != "" && actor != run.CoordinatorID {
-		return outcome{}, denied()
+	if actor != "" {
+		actorRun, coordinator := s.worker(actor)
+		if actor != run.CoordinatorID || actorRun != run || coordinator == nil ||
+			run.Status == "stopping" || run.Status == "stopped" ||
+			coordinator.State == "stopping" || coordinator.State == "stopped" {
+			return outcome{}, denied()
+		}
 	}
 	var input struct {
 		Workers []string `json:"worker_ids"`
