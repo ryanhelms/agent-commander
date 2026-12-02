@@ -52,6 +52,10 @@ plugin-api/gen/*.go                         root        # build tool: writes the
 plugin-api/*.go                             kernel      # the contract ("Contract and SDKs")
 
 # --- Go: kernel packages ---
+internal/authorization/*.go                kernel      # generic authorization contract
+internal/privatestore/*.go                  kernel      # private directory and atomic file primitives
+internal/toolgrantmigration/*.go            kernel      # staged scoped-tool grant migration
+internal/workspacepolicy/*.go              workspaces  # workspace policy evaluation
 internal/contributions/*.go                 kernel      # the registry
 internal/argumentdigest/*.go                 kernel      # versioned canonical argument authentication primitive
 internal/events/*.go                        kernel      # the event bus
@@ -68,10 +72,12 @@ internal/plugins/system_extensions.go       root        # compiled-in manifest v
 internal/plugins/harnesses.go               harnesses   # the harnesses.entries point
 internal/plugins/operations.go              operations  # the operations.entries reader
 internal/plugins/integrations.go            agents      # the integrations.tasks and integrations.vcs points (item 6.14)
+internal/plugins/repository_providers.go    repositories # repository provider discovery
 internal/plugins/agent_packs.go             teams       # the agent.packs point (item 6.14)
 internal/plugins/*.go                       kernel      # the plugin host
 
 # --- Go: feature packages ---
+internal/repositories/*.go                 repositories # source control identity providers
 internal/catalog/testfixture/*.go           exempt      # test fixture
 internal/catalog/*.go                       harnesses   # the ACP adapter catalog
 internal/acpprocessor/*.go                  harnesses   # acp.updates
@@ -100,6 +106,7 @@ internal/service/system_plugins.go          root        # the composition root: 
 internal/service/api.go                     kernel      # the service API core
 internal/service/routes.go                  kernel      # the route table and auth classes
 internal/service/store.go                   kernel      # the state store
+internal/service/credential_migration.go    kernel      # staged legacy worker credential migration
 internal/service/workspace_projection.go    kernel      # the projection, with a section per plugin
 internal/service/contributions.go           kernel      # the registry's service half
 internal/service/plugins.go                 kernel      # the plugin host's owner routes
@@ -120,6 +127,7 @@ internal/service/network_coordinator.go     network
 internal/service/network_plugin.go          network     # the Network plugin's route
 internal/service/workspace_handoff.go       teams
 internal/service/teams_plugin.go            teams       # the Teams plugin's hand-off routes
+internal/service/workspaces_plugin.go       workspaces  # local workspace state and routes
 internal/service/teams_points.go            teams       # agent.packs (item 6.14)
 internal/service/linear_plugin.go           linear      # Linear as an integrations.tasks entry (item 6.14)
 internal/service/operation_points.go         operations  # shared operation contribution point
@@ -130,6 +138,7 @@ internal/service/hosts_plugin.go            hosts       # the Hosts plugin's rou
 # kernel package must get its own line.
 internal/service/agents_plugin.go           agents      # the Agents plugin's restart recovery and routes
 internal/service/agents_points.go           agents      # integrations.tasks and integrations.vcs (item 6.14)
+internal/service/repository_points.go       repositories # repository provider contribution point
 internal/service/agents_surface_points.go   agents      # the transcript, wall, PiP and composer points (items 6.9 to 6.11)
 internal/service/agui*.go                   agents
 internal/service/claude_progress.go         agents

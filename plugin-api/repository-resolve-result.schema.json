@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/repository-resolve-result.schema.json",
+  "title": "Repository identity resolution result version 1",
+  "description": "A provider's resolved identity and canonical repository locator. Before persistence the host must verify the selected provider and instance, tool binding, current authorization and policy revision, origin and provider-specific locator semantics. The schema checks structure and cannot itself verify the provider's claims or an immutable identity.",
+  "type": "object",
+  "required": ["contract_version", "identity", "canonical_locator"],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {"type": "integer", "const": 1},
+    "identity": {"$ref": "repository-identity.schema.json"},
+    "canonical_locator": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^[^/@:?#\\\\\\s][^@:?#\\\\\\s]*$",
+      "description": "The provider-resolved canonical repository locator, with no credential, URL or local path."
+    }
+  }
+}

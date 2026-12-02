@@ -31,6 +31,12 @@ func TestProjectCLI(t *testing.T) {
 		{"explicit directory and literal task option", "POST", "/v1/runs", "", []string{"run", "--client", "codex", checkout, "Explain", "--open"}, map[string]string{
 			"path": checkout, "project": "nested checkout", "task": "Explain --open", "client": "codex",
 		}},
+		{"registered project", "POST", "/v1/runs", "", []string{"run", "--project", "p-123", "Inspect", "--open"}, map[string]string{
+			"project_id": "p-123", "task": "Inspect --open", "client": "claude",
+		}},
+		{"registered project with client and open", "POST", "/v1/runs", "run", []string{"run", "--client", "codex", "--open", "--project", "p-123", "Inspect"}, map[string]string{
+			"project_id": "p-123", "task": "Inspect", "client": "codex",
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,6 +54,18 @@ func TestProjectCLI(t *testing.T) {
 				t.Fatalf("got %#v, want %#v", input, tc.want)
 			}
 		})
+	}
+}
+
+func TestRunProjectRejectsInvalidIdentifiersAndMissingTask(t *testing.T) {
+	for _, args := range [][]string{
+		{"run", "--project"}, {"run", "--project", "p-123"},
+		{"run", "--project", "", "task"}, {"run", "--project", "../other", "task"},
+		{"run", "--project", "p-123\n", "task"}, {"run", "--project", " p-123", "task"},
+	} {
+		if _, err := runCommand.call(args); err == nil {
+			t.Errorf("accepted invalid project launch arguments %q", args)
+		}
 	}
 }
 

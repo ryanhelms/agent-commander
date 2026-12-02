@@ -1,0 +1,6 @@
+{
+  "contract_version": 1,
+  "provider_id": "example.provider",
+  "instance_id": "instance-456",
+  "repository_id": "abc/def+123="
+}

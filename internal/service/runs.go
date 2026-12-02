@@ -168,7 +168,13 @@ func (s *service) canRead(actor string, target *Run) bool {
 		return true
 	}
 	own, _ := s.worker(actor)
-	return own != nil && own.Path == target.Path
+	if own == nil {
+		return false
+	}
+	if own == target {
+		return true
+	}
+	return own.ProjectID != "" && own.ProjectID == target.ProjectID && own.Path == target.Path
 }
 
 func (s *service) own(req *http.Request, actor string) (*Run, *Worker, error) {
@@ -291,7 +297,11 @@ func (s *service) createRun(req *http.Request, actor string) (outcome, error) {
 		return read(s.run(target)), nil
 	}
 	if in.Project == "" {
-		in.Project = filepath.Base(in.Path)
+		if selected != nil && selected.Name != "" {
+			in.Project = selected.Name
+		} else {
+			in.Project = filepath.Base(in.Path)
+		}
 	}
 	if in.Client == "" {
 		in.Client = "claude"

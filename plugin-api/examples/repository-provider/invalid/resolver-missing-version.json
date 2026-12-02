@@ -1,0 +1,7 @@
+{
+  "contract_version": 1,
+  "id": "example.gitlab",
+  "name": "GitLab",
+  "capabilities": ["resolve_identity"],
+  "tools": {"resolve_identity": {"id": "example.gitlab.resolve"}}
+}

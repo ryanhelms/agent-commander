@@ -9,9 +9,10 @@ import (
 // Project represents one directory on the service's host. Runs retain their
 // launch paths even when several path spellings resolve to this directory.
 type Project struct {
-	ID   string `json:"id"`
-	Path string `json:"path"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Path        string `json:"path"`
+	Name        string `json:"name"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 func existingProjectDirectory(path string) (string, error) {
@@ -45,7 +46,7 @@ func (s *service) ensureProject(path, name string) (*Project, bool) {
 	if name == "" {
 		name = filepath.Base(path)
 	}
-	p := &Project{ID: randomID("p-"), Path: path, Name: name}
+	p := &Project{ID: randomID("p-"), Path: path, Name: name, WorkspaceID: s.ensurePersonalWorkspace().ID}
 	s.agentsState().Projects = append(s.agentsState().Projects, p)
 	return p, true
 }
@@ -63,6 +64,12 @@ func (s *service) recoverProjects() bool {
 		p, _ := s.ensureProject(path, run.Project)
 		run.ProjectID = p.ID
 		dirty = true
+	}
+	for _, project := range s.agentsState().Projects {
+		if project.WorkspaceID == "" {
+			project.WorkspaceID = s.ensurePersonalWorkspace().ID
+			dirty = true
+		}
 	}
 	return dirty
 }

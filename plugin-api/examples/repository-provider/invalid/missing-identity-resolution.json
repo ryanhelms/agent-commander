@@ -1,0 +1,6 @@
+{
+  "contract_version": 1,
+  "id": "example.gitlab",
+  "name": "GitLab",
+  "capabilities": ["read_metadata"]
+}

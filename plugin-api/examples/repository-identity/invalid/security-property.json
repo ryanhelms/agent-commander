@@ -1,0 +1,7 @@
+{
+  "contract_version": 1,
+  "provider_id": "example.gitlab",
+  "instance_id": "instance-123",
+  "repository_id": "12345",
+  "grant": "write"
+}

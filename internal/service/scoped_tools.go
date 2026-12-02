@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,16 +44,42 @@ func (s *service) listScopedTools(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	project := s.tools.forWorker(scope.WorkerID).Project(scope.ProjectPath)
+	generation := s.tools.generationForWorker(scope.WorkerID)
+	if generation == nil || generation.registry == nil {
+		respondError(w, denied())
+		return
+	}
+	project := generation.registry.Project(scope.ProjectPath)
+	descriptors := []toolregistry.Descriptor{}
+	for _, descriptor := range project.Descriptors() {
+		if s.tools.permitsPinned(scope.WorkerID, scope.ProjectPath, descriptor.ID, descriptor.Version) {
+			descriptors = append(descriptors, descriptor)
+		}
+	}
+	if current, err := s.scopedToolScope(r); err != nil || current != scope {
+		respondError(w, denied())
+		return
+	}
+	for _, descriptor := range descriptors {
+		if !s.tools.permitsPinned(scope.WorkerID, scope.ProjectPath, descriptor.ID, descriptor.Version) {
+			descriptors = []toolregistry.Descriptor{}
+			break
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(struct {
 		Tools []toolregistry.Descriptor `json:"tools"`
-	}{Tools: project.Descriptors()})
+	}{Tools: descriptors})
 }
 
 func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 	body := http.MaxBytesReader(w, r.Body, scopedToolInput)
-	decoder := json.NewDecoder(body)
+	raw, err := io.ReadAll(body)
+	if err != nil || !uniqueInvocationFields(raw) {
+		respondError(w, bad("expected a tool ID, version and arguments within the request size limit"))
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var invocation toolregistry.Invocation
 	if err := decoder.Decode(&invocation); err != nil || invocation.ID == "" || invocation.Version < 1 {
@@ -68,10 +95,10 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	// The coordinator keeps the tools bound when it was created, including
-	// for the recheck after the call.
+	// The implementation remains pinned; current grants and settings must
+	// still authorize it at each sensitive boundary.
 	generation := s.tools.generationForWorker(scope.WorkerID)
-	if generation == nil {
+	if generation == nil || generation.registry == nil {
 		respondError(w, denied())
 		return
 	}
@@ -79,6 +106,10 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 	tool, ok := project.Lookup(invocation.ID, invocation.Version)
 	if !ok {
 		respondError(w, denied())
+		return
+	}
+	if !s.tools.permitsPinned(scope.WorkerID, scope.ProjectPath, invocation.ID, invocation.Version) {
+		respondError(w, staleToolGrant())
 		return
 	}
 	args, err := tool.Arguments(invocation.Arguments)
@@ -105,6 +136,14 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 		s.hooks.observe(hookToolCall, subject, hookBlocked, block)
 		return
 	}
+	if current, err := s.scopedToolScope(r); err != nil || current != scope {
+		respondError(w, denied())
+		return
+	}
+	if !s.tools.permitsPinned(scope.WorkerID, scope.ProjectPath, invocation.ID, invocation.Version) {
+		respondError(w, staleToolGrant())
+		return
+	}
 	if descriptor.Action == toolregistry.Write {
 		approve := s.approveWrite
 		if approve == nil {
@@ -124,6 +163,10 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !s.tools.permitsPinned(scope.WorkerID, scope.ProjectPath, invocation.ID, invocation.Version) {
+		respondError(w, staleToolGrant())
+		return
+	}
 	// Connector I/O runs outside the service mutex. Recheck the same scope after
 	// it returns so a run that stopped while waiting cannot receive the result.
 	ctx, cancel := context.WithTimeout(r.Context(), scopedToolTimeout)
@@ -133,7 +176,19 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 	defer func() { s.hooks.observe(hookToolCall, subject, outcome, nil) }()
 	current, err := s.scopedToolScope(r)
 	if err != nil || current != scope || generation.registry.Project(scope.ProjectPath).Path != project.Path {
-		respondError(w, denied())
+		if descriptor.Action == toolregistry.Write {
+			respondError(w, &apiError{http.StatusForbidden, "tool result withheld because authorization changed; the external write may already have occurred"})
+		} else {
+			respondError(w, denied())
+		}
+		return
+	}
+	if !s.tools.permitsPinned(scope.WorkerID, scope.ProjectPath, invocation.ID, invocation.Version) {
+		message := "tool result withheld because its grant changed or is unavailable"
+		if descriptor.Action == toolregistry.Write {
+			message += "; the external write may already have occurred"
+		}
+		respondError(w, &apiError{http.StatusForbidden, message})
 		return
 	}
 	switch {
@@ -154,6 +209,45 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(result)
 	}
+}
+
+func staleToolGrant() error {
+	return &apiError{http.StatusForbidden, "tool grant changed or is unavailable; check grants and start a new coordinator"}
+}
+
+// Go's JSON decoder accepts case-insensitive field names and duplicate keys.
+// Reject ambiguous invocation envelopes before using the ordinary typed decode.
+// The future argument adapter is responsible for canonical nested arguments.
+func uniqueInvocationFields(raw []byte) bool {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
+		return false
+	}
+	fields := []string{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		field, ok := token.(string)
+		if err != nil || !ok || len(fields) >= 3 {
+			return false
+		}
+		for _, existing := range fields {
+			if strings.EqualFold(existing, field) {
+				return false
+			}
+		}
+		fields = append(fields, field)
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return false
+		}
+	}
+	end, err := decoder.Token()
+	if err != nil || end != json.Delim('}') {
+		return false
+	}
+	_, err = decoder.Token()
+	return errors.Is(err, io.EOF)
 }
 
 // writeApprover asks the local owner to approve one write tool call and

@@ -227,7 +227,7 @@ func TestBuiltInStatePreservesEmptyFields(t *testing.T) {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if len(fields) != 4 || len(fields["projects"]) == 0 ||
+	if len(fields) != 5 || len(fields["projects"]) == 0 || len(fields["personal_workspace"]) == 0 ||
 		string(fields["runs"]) != "[]" || string(fields["tokens"]) != "{}" || string(fields["receipts"]) != "{}" {
 		t.Fatalf("required empties or omitted fields changed: %s", raw)
 	}

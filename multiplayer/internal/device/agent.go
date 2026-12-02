@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"agentcommander.network/hostkit/repocredentials"
 	"agentcommander.network/pilot/internal/actions"
 	"agentcommander.network/pilot/internal/control"
 	"agentcommander.network/pilot/internal/devicekeys"
@@ -547,8 +548,8 @@ func (a *Agent) localConfig(s identity.Session) actions.Config {
 	cfg := actions.Config{StateDir: filepath.Join(a.cfg.Dir, key(s.User)), CommanderSocket: a.cfg.CommanderSocket, Resources: slices.Clone(a.policy.Resources), Grants: slices.Clone(a.policy.Grants), GitHubToken: func(ctx context.Context, id, capability string) (string, error) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		t := a.creds.Tokens[key(s.User+"|"+id)]
-		if t == "" || a.creds.Session.User != s.User {
+		t, ok := repocredentials.LookupLegacyResourceToken(a.creds.Tokens, a.creds.Session.User, s.User, id)
+		if !ok {
 			return "", actions.ErrUnavailable
 		}
 		return t, nil

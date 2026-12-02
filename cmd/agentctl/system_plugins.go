@@ -18,6 +18,7 @@ func systemCommands() []command {
 	return []command{
 		startCommand,
 		runCommand,
+		workspaceCommand,
 		projectCommand,
 		catalogCommand,
 		pluginsCommand,

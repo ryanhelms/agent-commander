@@ -87,6 +87,40 @@ func TestDirectoryProjects(t *testing.T) {
 	}
 }
 
+func TestRunProjectDisplayName(t *testing.T) {
+	stateDir := t.TempDir()
+	checkout, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := legacyDatabase{Projects: []*Project{{ID: "p-named", Name: "Named project", Path: checkout}}}
+	if err := writeStateJSON(filepath.Join(stateDir, "state.json"), old); err != nil {
+		t.Fatal(err)
+	}
+	api, err := New(stateDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fixture{t: t, api: api}
+	for _, tc := range []struct {
+		name  string
+		input map[string]string
+		want  string
+	}{
+		{"registered project", map[string]string{"project_id": "p-named", "task": "Plan"}, "Named project"},
+		{"explicit label", map[string]string{"project_id": "p-named", "project": "Custom run label", "task": "Plan"}, "Custom run label"},
+		{"legacy path", map[string]string{"path": checkout, "task": "Plan"}, filepath.Base(checkout)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var run Run
+			body := f.call("POST", "/v1/runs", "", tc.input, http.StatusCreated, "")
+			if err := json.Unmarshal(body, &run); err != nil || run.Project != tc.want || run.ProjectID != "p-named" {
+				t.Fatalf("unexpected run: %s (%v); want project name %q", body, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestDirectoryProjectsRecoverLegacyHistory(t *testing.T) {
 	stateDir := t.TempDir()
 	missingPath := filepath.Join(stateDir, "unavailable")
@@ -121,4 +155,70 @@ func TestDirectoryProjectsRecoverLegacyHistory(t *testing.T) {
 	}
 	f := fixture{t: t, api: api}
 	f.call("POST", "/v1/runs", "", map[string]string{"project_id": p.ID, "task": "Plan"}, http.StatusBadRequest, "")
+}
+
+func TestLegacyProjectsKeepIdentityInPersonalWorkspace(t *testing.T) {
+	stateDir := t.TempDir()
+	checkout := t.TempDir()
+	statePath := filepath.Join(stateDir, "state.json")
+	old := legacyDatabase{Projects: []*Project{{ID: "p-existing", Name: "Existing", Path: checkout}}, Runs: []*Run{}}
+	if err := writeStateJSON(statePath, old); err != nil {
+		t.Fatal(err)
+	}
+	var workspaceID string
+	for range 2 {
+		api, err := New(stateDir, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := fixture{t: t, api: api}
+		var response struct {
+			Workspaces []LocalWorkspace `json:"workspaces"`
+		}
+		body := f.call("GET", "/v1/workspaces", "", nil, http.StatusOK, "")
+		if err := json.Unmarshal(body, &response); err != nil || len(response.Workspaces) != 1 {
+			t.Fatalf("invalid workspaces %s: %v", body, err)
+		}
+		if response.Workspaces[0].ID == "" {
+			t.Fatal("personal workspace has no stable ID")
+		}
+		if workspaceID == "" {
+			workspaceID = response.Workspaces[0].ID
+		}
+		if response.Workspaces[0].ID != workspaceID {
+			t.Fatal("workspace identity changed on restart")
+		}
+		var projects struct {
+			Projects []Project `json:"projects"`
+		}
+		body = f.call("GET", "/v1/projects", "", nil, http.StatusOK, "")
+		if err := json.Unmarshal(body, &projects); err != nil || len(projects.Projects) != 1 || projects.Projects[0].ID != "p-existing" || projects.Projects[0].WorkspaceID != workspaceID {
+			t.Fatalf("project identity or workspace changed: %s (%v)", body, err)
+		}
+		f.call("GET", "/v1/workspaces", "invalid-token", nil, http.StatusForbidden, "")
+	}
+	if _, err := os.Stat(filepath.Join(checkout, ".agent-commander")); !os.IsNotExist(err) {
+		t.Fatalf("migration wrote to checkout: %v", err)
+	}
+}
+
+func TestPersonalWorkspaceExistsBeforeOpeningProject(t *testing.T) {
+	f := newFixture(t)
+	var first struct {
+		Workspaces []LocalWorkspace `json:"workspaces"`
+	}
+	if err := json.Unmarshal(f.call("GET", "/v1/workspaces", "", nil, http.StatusOK, ""), &first); err != nil || len(first.Workspaces) != 1 || first.Workspaces[0].ID == "" {
+		t.Fatalf("expected a personal workspace on first start: %+v (%v)", first, err)
+	}
+	api, err := New(f.dir, f.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.api = api
+	var restarted struct {
+		Workspaces []LocalWorkspace `json:"workspaces"`
+	}
+	if err := json.Unmarshal(f.call("GET", "/v1/workspaces", "", nil, http.StatusOK, ""), &restarted); err != nil || len(restarted.Workspaces) != 1 || restarted.Workspaces[0].ID != first.Workspaces[0].ID {
+		t.Fatalf("workspace identity changed on restart: %+v (%v)", restarted, err)
+	}
 }

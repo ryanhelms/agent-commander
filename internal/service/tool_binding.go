@@ -213,6 +213,28 @@ func (b *toolBinding) generationForWorker(worker string) *toolGeneration {
 	return generation
 }
 
+// permitsPinned requires the worker's frozen implementation and grant to
+// match the latest successfully loaded generation. Any generation change
+// retires the old binding, including revoke-and-regrant of the same settings.
+func (b *toolBinding) permitsPinned(worker, path, id string, version int) bool {
+	if b == nil {
+		return false
+	}
+	b.refresh()
+	b.mu.Lock()
+	pinned, current, loadErr := b.pins[worker], b.current, b.loadErr
+	b.mu.Unlock()
+	if pinned == nil || current == nil || loadErr != nil || pinned != current {
+		return false
+	}
+	project := pinned.registry.Project(path)
+	if project.Path == "" {
+		return false
+	}
+	_, ok := project.Lookup(id, version)
+	return ok
+}
+
 // state returns the current generation and the error of the last load, if
 // it failed.
 func (b *toolBinding) state() (*toolGeneration, error) {

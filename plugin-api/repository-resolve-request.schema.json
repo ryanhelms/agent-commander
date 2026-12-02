@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/repository-resolve-request.schema.json",
+  "title": "Repository identity resolution request version 1",
+  "description": "Arguments to a provider's resolve_identity read tool. The host selects the instance and derives the locator from an approved repository origin. The locator is a provider-specific repository name, never a local path, URL, credential or authorization decision. The host verifies its semantics against the configured instance and origin before dispatch. Schema validation alone cannot establish authorization or repository identity.",
+  "type": "object",
+  "required": ["contract_version", "instance_id", "repository_locator"],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {"type": "integer", "const": 1},
+    "instance_id": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+      "description": "The host-selected configured provider instance's stable ID."
+    },
+    "repository_locator": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^[^/@:?#\\\\\\s][^@:?#\\\\\\s]*$",
+      "description": "A sanitized provider-specific repository locator. The provider and host must reject invalid segments and verify its meaning for the selected instance."
+    }
+  }
+}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -80,7 +81,7 @@ func (f *fixture) callEcho(w LaunchSpec, code int) {
 
 // The plan's acceptance check for item 1.3: a grant written by another
 // process while the service runs reaches the next coordinator, and a running
-// coordinator keeps the tools it started with.
+// coordinator keeps its implementation but current grants can narrow access.
 func TestGrantBindsForTheNextCoordinator(t *testing.T) {
 	f := newToolFixture(t, echoTool())
 	before := f.run()
@@ -104,14 +105,13 @@ func TestGrantBindsForTheNextCoordinator(t *testing.T) {
 	if ids := f.scopedTools(after); len(ids) != 0 {
 		t.Fatalf("coordinator started after the revoke lists %v", ids)
 	}
-	if ids := f.scopedTools(granted); !slices.Equal(ids, []string{"acme.test.echo"}) {
-		t.Fatalf("a revoke took the tool from a running coordinator: %v", ids)
+	if ids := f.scopedTools(granted); len(ids) != 0 {
+		t.Fatalf("revoked tool remained visible to a running coordinator: %v", ids)
 	}
-	f.callEcho(granted, http.StatusOK)
+	f.callEcho(granted, http.StatusForbidden)
 }
 
-// A file that does not parse, or names a checkout that is gone, keeps the
-// tools already bound. The next good file binds.
+// Invalid or unavailable current grants deny calls until a good file binds.
 func TestBadGrantFileKeepsBoundTools(t *testing.T) {
 	f := newToolFixture(t, echoTool())
 	grantEcho(t, f.dir, f.dir)
@@ -127,10 +127,10 @@ func TestBadGrantFileKeepsBoundTools(t *testing.T) {
 	} {
 		replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), bad.file)
 		next := f.run()
-		if ids := f.scopedTools(next); !slices.Equal(ids, []string{"acme.test.echo"}) {
+		if ids := f.scopedTools(next); len(ids) != 0 {
 			t.Fatalf("after %q, a new coordinator lists %v", bad.file, ids)
 		}
-		f.callEcho(granted, http.StatusOK)
+		f.callEcho(granted, http.StatusForbidden)
 		body := f.call(http.MethodGet, "/v1/plugins", "", nil, bad.page, "")
 		if list := decodePlugins(t, body); bad.page == http.StatusOK && (list.LoadError == "" || list.RestartRequired) {
 			t.Fatalf("after %q, the Plugins page shows %s", bad.file, body)
@@ -143,6 +143,110 @@ func TestBadGrantFileKeepsBoundTools(t *testing.T) {
 	if list := decodePlugins(t, f.call(http.MethodGet, "/v1/plugins", "", nil, http.StatusOK, "")); list.LoadError != "" {
 		t.Fatalf("load error kept after a good file: %q", list.LoadError)
 	}
+}
+
+func TestScopedToolRevocationAndRegrantRetireRunningBinding(t *testing.T) {
+	f := newToolFixture(t, echoTool())
+	grantEcho(t, f.dir, f.dir)
+	worker := f.run()
+	f.callEcho(worker, http.StatusOK)
+	replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), `{"projects":[]}`)
+	grantEcho(t, f.dir, f.dir)
+	// The final grant has the same values, but the old binding is retired.
+	body := f.call(http.MethodPost, "/v1/runs/"+worker.RunID+"/workers/"+worker.ID+"/tools/calls", worker.Token,
+		toolregistry.Invocation{ID: "acme.test.echo", Version: 1, Arguments: json.RawMessage(`{}`)}, http.StatusForbidden, "")
+	if !strings.Contains(string(body), "start a new coordinator") {
+		t.Fatalf("missing recovery guidance: %s", body)
+	}
+	f.callEcho(f.run(), http.StatusOK)
+}
+
+func TestScopedToolSettingsChangeRetiresRunningBinding(t *testing.T) {
+	tool := echoTool()
+	tool.Run = nil
+	tool.Bind = func(raw json.RawMessage) (toolregistry.Handler, error) {
+		var settings struct {
+			Value string `json:"value"`
+		}
+		if err := json.Unmarshal(raw, &settings); err != nil {
+			return nil, err
+		}
+		return func(context.Context, toolregistry.Scope, map[string]any) (json.RawMessage, error) {
+			return json.Marshal(settings)
+		}, nil
+	}
+	f := newToolFixture(t, tool)
+	grant := func(value string) {
+		replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), `{"projects":[{"path":"`+f.dir+`","tools":{"acme.test.echo":{"version":1,"settings":{"value":"`+value+`"}}}}]}`)
+	}
+	grant("one")
+	worker := f.run()
+	f.callEcho(worker, http.StatusOK)
+	grant("two")
+	f.callEcho(worker, http.StatusForbidden)
+	f.callEcho(f.run(), http.StatusOK)
+}
+
+func TestScopedToolRevocationDuringIOHidesResult(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	tool := echoTool()
+	tool.Run = func(context.Context, toolregistry.Scope, map[string]any) (json.RawMessage, error) {
+		close(started)
+		<-release
+		return json.RawMessage(`{"private":"result"}`), nil
+	}
+	f := newToolFixture(t, tool)
+	grantEcho(t, f.dir, f.dir)
+	worker := f.run()
+	request := httptest.NewRequest(http.MethodPost, "/v1/runs/"+worker.RunID+"/workers/"+worker.ID+"/tools/calls", strings.NewReader(`{"id":"acme.test.echo","version":1,"arguments":{}}`))
+	request.Header.Set("Authorization", "Bearer "+worker.Token)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { response := httptest.NewRecorder(); f.api.ServeHTTP(response, request); done <- response }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool did not start")
+	}
+	replaceFile(t, filepath.Join(f.dir, "tool-grants.json"), `{"projects":[]}`)
+	close(release)
+	select {
+	case response := <-done:
+		if response.Code != http.StatusForbidden || strings.Contains(response.Body.String(), "private") || !strings.Contains(response.Body.String(), "withheld") {
+			t.Fatalf("revoked result returned %d %s", response.Code, response.Body.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool call did not finish")
+	}
+}
+
+func TestScopedToolRejectsAmbiguousInvocationEnvelope(t *testing.T) {
+	var calls atomic.Int32
+	tool := echoTool()
+	tool.Run = func(context.Context, toolregistry.Scope, map[string]any) (json.RawMessage, error) {
+		calls.Add(1)
+		return json.RawMessage(`{"ok":true}`), nil
+	}
+	f := newToolFixture(t, tool)
+	grantEcho(t, f.dir, f.dir)
+	worker := f.run()
+	for _, body := range []string{
+		`{"id":"acme.test.echo","ID":"acme.test.echo","version":1,"arguments":{}}`,
+		`{"id":"acme.test.echo","\u0069d":"acme.test.echo","version":1,"arguments":{}}`,
+		`{"id":"acme.test.echo","version":1,"Version":1,"arguments":{}}`,
+		`{"id":"acme.test.echo","version":1,"arguments":{},"Arguments":{}}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/v1/runs/"+worker.RunID+"/workers/"+worker.ID+"/tools/calls", strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+worker.Token)
+		response := httptest.NewRecorder()
+		f.api.ServeHTTP(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("ambiguous envelope answered %d", response.Code)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("ambiguous envelope executed a tool")
+	}
+	f.callEcho(worker, http.StatusOK)
 }
 
 func TestEndedCoordinatorReleasesItsTools(t *testing.T) {

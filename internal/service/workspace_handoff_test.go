@@ -78,11 +78,26 @@ func TestWorkspaceHandoffAutoStartAndReplay(t *testing.T) {
 		queued.State != "queued" || queued.AcceptedAt != "" || queued.VerifiedAt != "" {
 		t.Fatalf("incorrect startup receipt: %+v", queued)
 	}
+	checkProject := func() {
+		t.Helper()
+		var original, handoff Run
+		if err := json.Unmarshal(f.call("GET", "/v1/runs/"+anchor.RunID, "", nil, 200, ""), &original); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(f.call("GET", "/v1/runs/"+worker.RunID, "", nil, 200, ""), &handoff); err != nil {
+			t.Fatal(err)
+		}
+		if original.ProjectID == "" || handoff.ProjectID != original.ProjectID {
+			t.Fatalf("handoff project %q differs from anchor project %q", handoff.ProjectID, original.ProjectID)
+		}
+	}
+	checkProject()
 	restarted, err := New(f.dir, f.p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.api = restarted
+	checkProject()
 	in.AutoStart = false
 	replay := workspaceHandoffOutput(t, f.call("POST", route, "", in, 200, ""))
 	if replay != queued {

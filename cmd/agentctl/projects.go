@@ -14,6 +14,9 @@ import (
 
 func projectOperation(args []string) (string, string, any, error) {
 	switch {
+	case len(args) > 0 && args[0] == "root":
+		call, err := workingRootCall("projects", args)
+		return call.method, call.path, call.input, err
 	case len(args) == 1 && args[0] == "list":
 		return "GET", "/v1/projects", nil, nil
 	case len(args) >= 1 && len(args) <= 2 && args[0] == "open":
@@ -27,7 +30,7 @@ func projectOperation(args []string) (string, string, any, error) {
 		}
 		return "POST", "/v1/projects", map[string]string{"path": absolute}, nil
 	default:
-		return "", "", nil, errors.New("usage: agentctl project list | project open [--open] [DIRECTORY]")
+		return "", "", nil, errors.New("usage: agentctl project list | project open [--open] [DIRECTORY] | project root get PROJECT HOST | project root set PROJECT HOST ROOT")
 	}
 }
 

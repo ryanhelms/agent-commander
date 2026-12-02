@@ -258,6 +258,9 @@
         },
         "name": {
           "type": "string"
+        },
+        "workspace_id": {
+          "type": "string"
         }
       },
       "required": [
@@ -2425,6 +2428,232 @@
           "type": "object"
         },
         "description": "The plugin's result object with status 200, at most 256 KiB and checked against the route's response_schema. 404 when the plugin is not enabled or contributes no route for the method and path; 400 for a body that is not a JSON object or does not match request_schema; 413 over the size limit; 502 when the plugin answers with an error or an invalid result; 504 after five seconds."
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces",
+      "classes": ["owner"],
+      "today": {
+        "accepts": ["owner"],
+        "check": "The owner can list local workspaces."
+      },
+      "request": {"none": true},
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "workspaces": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "name": {"type": "string"}},
+                "required": ["id", "name"]
+              }
+            }
+          },
+          "required": ["workspaces"]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/{workspace}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "The owner configures and reads per-host working roots."
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "configured_root": {
+              "type": "string"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/{workspace}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "The owner configures and reads per-host working roots."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "root": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "root"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "configured_root": {
+              "type": "string"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ]
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/{project}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "The owner configures and reads per-host working roots."
+      },
+      "request": {
+        "none": true
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "configured_root": {
+              "type": "string"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ]
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/{project}/roots/{host}",
+      "classes": [
+        "owner"
+      ],
+      "today": {
+        "accepts": [
+          "owner"
+        ],
+        "check": "The owner configures and reads per-host working roots."
+      },
+      "request": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "root": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "root"
+          ]
+        }
+      },
+      "response": {
+        "json": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "configured_root": {
+              "type": "string"
+            },
+            "resolved_root": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "resolved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "host",
+            "configured_root",
+            "resolved_root",
+            "source",
+            "resolved"
+          ]
+        }
       }
     },
     {

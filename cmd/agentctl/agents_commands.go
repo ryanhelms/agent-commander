@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/localapi"
@@ -43,7 +44,9 @@ var runCommand = command{
 	usage: `  agentctl run [--open] [--client ID] DIRECTORY TASK
                                          Start a managed coordinator
   agentctl run [--open] [--client ID] --cwd TASK
-                                         Start in the calling directory`,
+                                         Start in the calling directory
+  agentctl run [--open] [--client ID] --project PROJECT_ID TASK
+                                         Start in a registered project`,
 	call: func(args []string) (apiCall, error) {
 		args, destination := cockpitLaunchArgs(args)
 		client := "claude"
@@ -56,6 +59,15 @@ var runCommand = command{
 		}
 		if len(runArgs) < 2 {
 			return apiCall{}, errInvalidArgs
+		}
+		if runArgs[0] == "--project" {
+			if len(runArgs) < 3 || strings.TrimSpace(runArgs[1]) != runArgs[1] || strings.ContainsFunc(runArgs[1], unicode.IsControl) {
+				return apiCall{}, errInvalidArgs
+			}
+			if _, err := localapi.Segment(runArgs[1]); err != nil {
+				return apiCall{}, err
+			}
+			return withCockpit(apiCall{method: "POST", path: "/v1/runs", input: map[string]string{"project_id": runArgs[1], "task": strings.Join(runArgs[2:], " "), "client": client}}, destination), nil
 		}
 		directory := runArgs[0]
 		if directory == "--cwd" {
