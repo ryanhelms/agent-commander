@@ -88,6 +88,14 @@ extension WindowSessions {
     /// (ShellLive.swift) go through it, so they name no plugin.
     var networkSession: NetworkWindowSession? { session(NetworkWindowSession.self, for: NetworkSystemPlugin.pluginID) }
 
+    func openNetworkInboxSource(_ id: String) -> String? {
+        NetworkWindowSession.openInboxSource(id, in: networkSession)
+    }
+
+    func openNetworkApproval(_ id: String, on server: String) -> String {
+        NetworkWindowSession.openApproval(id, on: server, in: networkSession)
+    }
+
     /// True once the live window filed its sessions, so it files them once.
     var holdsLiveSessions: Bool { agents != nil }
 

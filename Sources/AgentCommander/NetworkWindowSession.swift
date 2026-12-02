@@ -13,6 +13,7 @@ struct NetworkToolbarHost {
 @MainActor final class NetworkWindowSession: WindowSession {
     typealias Page = @MainActor (_ place: String, _ go: @escaping (String) -> Void) -> AnyView
 
+    private let pages: NetworkPagesLiveState?
     private let readNetwork: @MainActor () -> ShellNetwork
     private let readToolbarHost: @MainActor () -> NetworkToolbarHost?
     private let readWall: @MainActor () -> WallLiveWork
@@ -23,14 +24,30 @@ struct NetworkToolbarHost {
 
     init(network: @escaping @MainActor () -> ShellNetwork, actions: ShellNetworkActions = ShellNetworkActions(),
          toolbarHost: @escaping @MainActor () -> NetworkToolbarHost? = { nil },
-         page: Page? = nil, wall: @escaping @MainActor () -> WallLiveWork = { WallLiveWork() },
+         page: Page? = nil, pages: NetworkPagesLiveState? = nil, wall: @escaping @MainActor () -> WallLiveWork = { WallLiveWork() },
          wallActions: WallLiveWorkActions = WallLiveWorkActions()) {
         readNetwork = network
         readToolbarHost = toolbarHost
         readWall = wall
         self.actions = actions
         self.page = page
+        self.pages = pages
         self.wallActions = wallActions
+    }
+
+    /// Resolves the inbox source even in a window without live Network data.
+    static func openInboxSource(_ id: String, in session: NetworkWindowSession?) -> String? {
+        guard let link = NetworkDeepLink(inboxID: id) else { return nil }
+        if case .approval(let id, let server) = link {
+            return openApproval(id, on: server, in: session)
+        }
+        return link.place
+    }
+
+    /// Opens the approval in the window's own page state and leaves the tray on its route.
+    static func openApproval(_ id: String, on server: String, in session: NetworkWindowSession?) -> String {
+        session?.pages?.open(.share(server, .approval(id)))
+        return NetworkPlace.approvals
     }
 
     var network: ShellNetwork { readNetwork() }
@@ -49,10 +66,6 @@ extension NetworkWindowSession {
         let actions = ShellNetworkActions(
             answers: .live(model),
             openNetworkPanel: model.client == nil ? nil : showPanel,
-            // The window opens the approval on its own page. The tray stays where it is.
-            openLink: { link in
-                if case .approval(let id, let server) = link { pages.open(.share(server, .approval(id))) }
-            },
             reviewAccess: { pending in
                 // Fills the grant sheet from the request; Approvals then hosts it beside the request.
                 guard model.share.prepareGrant(on: pending.server, handle: pending.item.requester,
@@ -87,6 +100,7 @@ extension NetworkWindowSession {
                 AnyView(LiveNetworkPage(place: place, model: model, state: pages, go: go,
                                         openPanel: actions.openNetworkPanel))
             },
+            pages: pages,
             wall: { WallLiveWork(model: model, workers: workerIDs()) },
             wallActions: .live(model, pages: pages))
     }

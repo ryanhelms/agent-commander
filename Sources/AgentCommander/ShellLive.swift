@@ -79,8 +79,6 @@ struct ShellNetworkActions {
     var answers = NetworkPageActions()
     /// Shows the network panel in its own window. Nil where there is no network helper.
     var openNetworkPanel: (@MainActor () -> Void)? = nil
-    /// Opens a network request in the model, so its page shows it: an approval's review.
-    var openLink: @MainActor (NetworkDeepLink) -> Void = { _ in }
     /// Fills the grant sheet from a friend's access request. False when the server can't take it.
     var reviewAccess: @MainActor (MultiplayerPending<MultiplayerAccessRequest>) -> Bool = { _ in false }
 }

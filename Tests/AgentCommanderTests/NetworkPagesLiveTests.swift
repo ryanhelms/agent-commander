@@ -65,6 +65,39 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         #expect(model.route == tray)
     }
 
+    @Test func inboxAndWallApprovalLinksOpenTheWindowsExactReview() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-inbox")
+        defer { model.close() }
+        let pages = NetworkPagesLiveState()
+        let sessions = WindowSessions()
+        sessions.install(NetworkWindowSession.live(model: model, pages: pages, workerIDs: { [] }, showPanel: {}),
+                         for: NetworkSystemPlugin.pluginID)
+
+        model.startAddServer()
+        let tray = model.route
+        let waiting = model.share.waitingApprovals
+        let pending = try #require(waiting.first)
+        #expect(sessions.openNetworkInboxSource(LiveShell.id(pending)) == NetworkPlace.approvals)
+        #expect(pages.route == .share(pending.server, .approval(pending.item.id)))
+
+        // The same approval ID can occur on a different server. The wall supplies its own server.
+        let other = "other-server"
+        #expect(sessions.openNetworkApproval(pending.item.id, on: other) == NetworkPlace.approvals)
+        let review = MultiplayerTrayRoute.share(other, .approval(pending.item.id))
+        #expect(pages.route == review)
+
+        #expect(sessions.openNetworkInboxSource("access:\(pending.server)/request") == NetworkPlace.approvals)
+        #expect(sessions.openNetworkInboxSource("friend:\(pending.server)/request") == NetworkPlace.people)
+        #expect(sessions.openNetworkInboxSource("approval:\(pending.server)/") == nil)
+        #expect(sessions.openNetworkInboxSource("Q-021") == nil)
+        #expect(pages.route == review)
+        #expect(model.share.waitingApprovals == waiting)
+        #expect(model.route == tray)
+
+        // The shell can still navigate to the source place without a live Network session.
+        #expect(WindowSessions().openNetworkInboxSource(LiveShell.id(pending)) == NetworkPlace.approvals)
+    }
+
     @Test func aCommentIsPostedToTheThreadTheWindowHasOpen() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-comment")
         defer { model.close() }

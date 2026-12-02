@@ -1122,9 +1122,8 @@ struct CockpitScreen: View {
             show(place: HarnessPlace.signIn)
             return
         }
-        if let link = NetworkDeepLink(inboxID: id) {
-            shell.sessions.networkActions.openLink(link)
-            show(place: link.place)
+        if let place = shell.sessions.openNetworkInboxSource(id) {
+            show(place: place)
             return
         }
         if let destination = shell.sessions.blockedPluginDestination(inboxID: id) {
@@ -1737,8 +1736,7 @@ struct CockpitScreen: View {
                             takeBack: { control in shell.sessions.wallActions.takeBack(control) },
                             openShared: { show(place: NetworkPlace.shared) },
                             review: { suggestion in
-                                shell.sessions.networkActions.openLink(.approval(id: suggestion.approval, server: suggestion.server))
-                                show(place: NetworkPlace.approvals)
+                                show(place: shell.sessions.openNetworkApproval(suggestion.approval, on: suggestion.server))
                             })
         }
     }
