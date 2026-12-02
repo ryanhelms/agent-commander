@@ -1,0 +1,451 @@
+package provider
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"reflect"
+	"sync"
+	"time"
+)
+
+// StdioWorkerGatewayCertificate is the public, ephemeral certificate the
+// container-side bridge must pin. It contains no worker credential.
+const StdioWorkerGatewayCertificate = "AGENT_COMMANDER_STDIO_GATEWAY_CERT"
+
+// StdioWorkerGateway exposes one worker's existing authenticated forward over
+// a caller-owned full-duplex stream. It does not establish process isolation.
+type StdioWorkerGateway struct {
+	certificate  tls.Certificate
+	publicCert   string
+	forward      string
+	closeForward func()
+	mu           sync.Mutex
+	used         bool
+	closed       bool
+	stream       io.ReadWriteCloser
+	workerToken  string
+	admission    WorkerGatewayAdmission
+}
+
+// WorkerGatewayStage identifies when a trusted host checks current authority.
+type WorkerGatewayStage string
+
+const (
+	WorkerGatewayRequestStage WorkerGatewayStage = "request"
+	WorkerGatewayHeadersStage WorkerGatewayStage = "response_headers"
+	WorkerGatewayBodyStage    WorkerGatewayStage = "response_body"
+)
+
+var errWorkerGatewayDenied = errors.New("worker gateway authorization denied")
+
+// WorkerGatewayRequest contains observations about one forwarded request.
+// URI and status do not establish identity, target, or authority. The trusted
+// host must resolve the operation and target using service-owned records and
+// bind the independently authenticated principal and worker in the admission
+// implementation. Authorization headers and request bodies are omitted;
+// the untrusted URI may contain sensitive query data and must not be logged.
+type WorkerGatewayRequest struct {
+	Method     string
+	RequestURI string
+	Stage      WorkerGatewayStage
+	StatusCode int
+}
+
+// WorkerGatewayAdmission checks current service authority. Implementations
+// must be safe for concurrent calls and honor context cancellation. It is a
+// supplementary transport gate, not a substitute for operation/argument
+// authorization inside the service.
+type WorkerGatewayAdmission interface {
+	Authorize(context.Context, WorkerGatewayRequest) error
+}
+
+const (
+	workerGatewayRequestLimit  = 1 << 20
+	workerGatewayResponseLimit = 4 << 20
+	workerGatewayConcurrency   = 16
+	workerGatewayRequestTime   = 2 * time.Minute
+)
+
+// NewAuthorizedStdioWorkerGateway requires a host-owned admission evaluator.
+// It permits 16 concurrent requests, at most 1 MiB per request and 4 MiB per
+// response, and a two-minute request duration. It rejects redirects. This
+// transport does not itself establish production isolation.
+func NewAuthorizedStdioWorkerGateway(ownerSocket, workerToken string, admission WorkerGatewayAdmission) (*StdioWorkerGateway, error) {
+	if admission == nil {
+		return nil, errors.New("worker gateway admission is required")
+	}
+	switch value := reflect.ValueOf(admission); value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		if value.IsNil() {
+			return nil, errors.New("worker gateway admission is required")
+		}
+	}
+	return newStdioWorkerGateway(ownerSocket, workerToken, admission)
+}
+
+func newStdioWorkerGateway(ownerSocket, workerToken string, admission WorkerGatewayAdmission) (*StdioWorkerGateway, error) {
+	forward, closeForward, err := startWorkerForward(ownerSocket, workerToken)
+	if err != nil {
+		return nil, err
+	}
+	cert, public, err := newGatewayCertificate()
+	if err != nil {
+		closeForward()
+		return nil, err
+	}
+	return &StdioWorkerGateway{certificate: cert, publicCert: base64.StdEncoding.EncodeToString(public), forward: forward, closeForward: closeForward, workerToken: workerToken, admission: admission}, nil
+}
+
+func (g *StdioWorkerGateway) Certificate() string { return g.publicCert }
+
+func (g *StdioWorkerGateway) Close() {
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return
+	}
+	g.closed = true
+	stream := g.stream
+	g.mu.Unlock()
+	if stream != nil {
+		_ = stream.Close()
+	}
+	g.closeForward()
+}
+
+// Serve owns stream and the worker forward until ctx ends or the peer disconnects.
+func (g *StdioWorkerGateway) Serve(ctx context.Context, stream io.ReadWriteCloser) error {
+	g.mu.Lock()
+	if g.closed || g.used {
+		g.mu.Unlock()
+		return errors.New("worker gateway stream has already been used")
+	}
+	g.used = true
+	g.stream = stream
+	g.mu.Unlock()
+	defer g.Close()
+	conn := newGatewayStreamConn(stream)
+	listener := &gatewayListener{conn: conn, done: make(chan struct{})}
+	go func() { <-conn.done; _ = listener.Close() }()
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, "unix", g.forward)
+	}, ResponseHeaderTimeout: 30 * time.Second}
+	if g.admission != nil {
+		// Avoid an implicit retry on a stale reused connection. The service owns
+		// mutation receipts and any deliberate retry after an uncertain outcome.
+		transport.DisableKeepAlives = true
+	}
+	defer transport.CloseIdleConnections()
+	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(&url.URL{Scheme: "http", Host: "worker-forward"})
+	}}
+	if g.admission != nil {
+		proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+			if errors.Is(err, errWorkerGatewayDenied) {
+				http.Error(w, "worker response not authorized", http.StatusForbidden)
+				return
+			}
+			http.Error(w, "worker gateway unavailable", http.StatusBadGateway)
+		}
+		proxy.ModifyResponse = func(response *http.Response) error {
+			request := response.Request
+			observation := WorkerGatewayRequest{Method: request.Method, RequestURI: request.URL.RequestURI(), Stage: WorkerGatewayHeadersStage, StatusCode: response.StatusCode}
+			if response.StatusCode >= 300 && response.StatusCode < 400 {
+				return errors.New("worker gateway does not forward redirects")
+			}
+			if response.ContentLength > workerGatewayResponseLimit {
+				return errors.New("worker gateway response exceeds size limit")
+			}
+			if err := g.authorize(request.Context(), observation); err != nil {
+				return err
+			}
+			observation.Stage = WorkerGatewayBodyStage
+			response.Body = &authorizedGatewayBody{ReadCloser: response.Body, context: request.Context(), admission: g, observation: observation, remaining: workerGatewayResponseLimit}
+			return nil
+		}
+	}
+	slots := make(chan struct{}, workerGatewayConcurrency)
+	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{g.certificate}, MinVersion: tls.VersionTLS12}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			http.Error(w, "HTTP/2 required", http.StatusHTTPVersionNotSupported)
+			return
+		}
+		if g.admission != nil {
+			values := r.Header.Values("Authorization")
+			if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte("Bearer "+g.workerToken)) != 1 {
+				http.Error(w, "worker credential required", http.StatusUnauthorized)
+				return
+			}
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			default:
+				http.Error(w, "worker gateway is busy", http.StatusTooManyRequests)
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), workerGatewayRequestTime)
+			defer cancel()
+			r = r.WithContext(ctx)
+			controller := http.NewResponseController(w)
+			if err := controller.SetReadDeadline(time.Now().Add(workerGatewayRequestTime)); err != nil {
+				http.Error(w, "worker request deadline unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if r.ContentLength > workerGatewayRequestLimit {
+				http.Error(w, "worker request exceeds size limit", http.StatusRequestEntityTooLarge)
+				return
+			}
+			body, err := io.ReadAll(io.LimitReader(r.Body, workerGatewayRequestLimit+1))
+			_ = controller.SetReadDeadline(time.Time{})
+			if err != nil || len(body) > workerGatewayRequestLimit {
+				http.Error(w, "worker request exceeds size limit", http.StatusRequestEntityTooLarge)
+				return
+			}
+			_ = r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.ContentLength = int64(len(body))
+			if err := g.authorize(ctx, WorkerGatewayRequest{Method: r.Method, RequestURI: r.URL.RequestURI(), Stage: WorkerGatewayRequestStage}); err != nil {
+				http.Error(w, "worker request not authorized", http.StatusForbidden)
+				return
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	})}
+	stop := context.AfterFunc(ctx, func() { _ = server.Close(); _ = listener.Close(); _ = conn.Close() })
+	defer stop()
+	defer listener.Close()
+	defer conn.Close()
+	err := server.ServeTLS(listener, "", "")
+	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, io.EOF) || ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func (g *StdioWorkerGateway) authorize(ctx context.Context, observation WorkerGatewayRequest) error {
+	if err := ctx.Err(); err != nil {
+		return errWorkerGatewayDenied
+	}
+	if err := g.admission.Authorize(ctx, observation); err != nil {
+		return errWorkerGatewayDenied
+	}
+	if err := ctx.Err(); err != nil {
+		return errWorkerGatewayDenied
+	}
+	return nil
+}
+
+// authorizedGatewayBody checks authority before and after every blocking read.
+// A denial stops subsequent bytes; it cannot retract bytes already delivered.
+type authorizedGatewayBody struct {
+	io.ReadCloser
+	context     context.Context
+	admission   *StdioWorkerGateway
+	observation WorkerGatewayRequest
+	remaining   int64
+}
+
+func (b *authorizedGatewayBody) Read(p []byte) (int, error) {
+	if err := b.admission.authorize(b.context, b.observation); err != nil {
+		return 0, err
+	}
+	if int64(len(p)) > b.remaining+1 {
+		p = p[:b.remaining+1]
+	}
+	n, err := b.ReadCloser.Read(p)
+	if authErr := b.admission.authorize(b.context, b.observation); authErr != nil {
+		return 0, authErr
+	}
+	if int64(n) > b.remaining {
+		return 0, errors.New("worker gateway response exceeds size limit")
+	}
+	b.remaining -= int64(n)
+	return n, err
+}
+
+func newGatewayCertificate() (tls.Certificate, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	now := time.Now()
+	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "worker-gateway"}, DNSNames: []string{"worker-gateway"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, IsCA: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, der, nil
+}
+
+// RunStdioWorkerGateway exposes a private local Unix socket over the pinned
+// host stream. The peer's bearer credential is preserved unchanged.
+func RunStdioWorkerGateway(ctx context.Context, socket, encodedCert string, stream io.ReadWriteCloser) error {
+	defer stream.Close()
+	dir, anchoredSocket, err := openGatewaySocketDir(socket)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if _, err := os.Lstat(anchoredSocket); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("gateway socket path already exists or is inaccessible")
+	}
+	transport, conn, err := connectStdioWorkerGateway(ctx, encodedCert, stream)
+	if err != nil {
+		return err
+	}
+	defer transport.CloseIdleConnections()
+	listener, err := net.Listen("unix", anchoredSocket)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	if err := os.Chmod(anchoredSocket, 0600); err != nil {
+		return err
+	}
+	proxy := &httputil.ReverseProxy{Transport: transport, Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(&url.URL{Scheme: "https", Host: "worker-gateway"}) }}
+	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second}
+	go func() { <-conn.done; _ = server.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = server.Close(); _ = listener.Close(); _ = conn.Close() })
+	defer stop()
+	err = server.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+func connectStdioWorkerGateway(ctx context.Context, encodedCert string, stream io.ReadWriteCloser) (*http.Transport, *gatewayStreamConn, error) {
+	der, err := base64.StdEncoding.DecodeString(encodedCert)
+	if err != nil {
+		return nil, nil, errors.New("invalid gateway certificate")
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, nil, errors.New("invalid gateway certificate")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	conn := newGatewayStreamConn(stream)
+	var once sync.Once
+	transport := &http.Transport{ForceAttemptHTTP2: true, MaxConnsPerHost: 1, TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "worker-gateway", MinVersion: tls.VersionTLS12}, DialContext: func(context.Context, string, string) (net.Conn, error) {
+		var result net.Conn
+		once.Do(func() { result = conn })
+		if result == nil {
+			return nil, errors.New("worker gateway stream is closed")
+		}
+		return result, nil
+	}}
+	// Establish and verify the single HTTP/2 connection before accepting local
+	// clients. The worker forward must reject this credential-free request.
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://worker-gateway/", nil)
+	response, err := client.Do(req)
+	if err != nil {
+		transport.CloseIdleConnections()
+		return nil, nil, fmt.Errorf("connect worker gateway: %w", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized || response.ProtoMajor != 2 {
+		transport.CloseIdleConnections()
+		return nil, nil, errors.New("worker gateway failed peer or authorization check")
+	}
+	return transport, conn, nil
+}
+
+type gatewayAddr string
+
+func (a gatewayAddr) Network() string { return "stdio" }
+func (a gatewayAddr) String() string  { return string(a) }
+
+type gatewayStreamConn struct {
+	stream io.ReadWriteCloser
+	done   chan struct{}
+	once   sync.Once
+}
+
+func newGatewayStreamConn(stream io.ReadWriteCloser) *gatewayStreamConn {
+	return &gatewayStreamConn{stream: stream, done: make(chan struct{})}
+}
+
+func (c *gatewayStreamConn) Read(p []byte) (int, error) {
+	n, err := c.stream.Read(p)
+	if err != nil {
+		c.once.Do(func() { close(c.done) })
+	}
+	return n, err
+}
+
+func (c *gatewayStreamConn) Write(p []byte) (int, error) {
+	n, err := c.stream.Write(p)
+	if err != nil {
+		c.once.Do(func() { close(c.done) })
+	}
+	return n, err
+}
+
+func (c *gatewayStreamConn) Close() error {
+	c.once.Do(func() { close(c.done) })
+	return c.stream.Close()
+}
+
+func (*gatewayStreamConn) LocalAddr() net.Addr  { return gatewayAddr("local") }
+func (*gatewayStreamConn) RemoteAddr() net.Addr { return gatewayAddr("peer") }
+func (c *gatewayStreamConn) SetDeadline(t time.Time) error {
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.SetWriteDeadline(t)
+}
+func (c *gatewayStreamConn) SetReadDeadline(t time.Time) error {
+	if stream, ok := c.stream.(interface{ SetReadDeadline(time.Time) error }); ok {
+		return stream.SetReadDeadline(t)
+	}
+	return os.ErrNoDeadline
+}
+func (c *gatewayStreamConn) SetWriteDeadline(t time.Time) error {
+	if stream, ok := c.stream.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		return stream.SetWriteDeadline(t)
+	}
+	return os.ErrNoDeadline
+}
+
+type gatewayListener struct {
+	conn   net.Conn
+	once   sync.Once
+	closed sync.Once
+	done   chan struct{}
+}
+
+func (l *gatewayListener) Accept() (net.Conn, error) {
+	var first bool
+	l.once.Do(func() { first = true })
+	if first {
+		return l.conn, nil
+	}
+	<-l.done
+	return nil, io.EOF
+}
+func (l *gatewayListener) Close() error { l.closed.Do(func() { close(l.done) }); return nil }
+func (*gatewayListener) Addr() net.Addr { return gatewayAddr("host") }

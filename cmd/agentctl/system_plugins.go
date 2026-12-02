@@ -59,6 +59,7 @@ func systemCommands() []command {
 		serveCommand,
 		appServerCommand,
 		runnerCommand,
+		workerGatewayStdioCommand,
 		runnerHistoryCommand,
 		persistentACPCommand,
 		acpBrokerProxyCommand,
