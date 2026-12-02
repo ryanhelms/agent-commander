@@ -326,6 +326,9 @@ private final class DirectorySearchHarness {
 @MainActor private func eventually(_ condition: () -> Bool) async -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now + .seconds(2)
-    while !condition(), clock.now < deadline { await Task.yield() }
+    while !condition(), !Task.isCancelled, clock.now < deadline {
+        // Give the main-actor reply a turn even while other tests are ready to run.
+        try? await clock.sleep(for: .milliseconds(10))
+    }
     return condition()
 }
