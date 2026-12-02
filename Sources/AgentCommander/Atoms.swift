@@ -436,6 +436,16 @@ struct ClientMarkStyle {
     }
 }
 
+/// The fill and bottom rule of a client's console title bar.
+struct ClientHeaderStyle {
+    let fill: Color
+    let rule: Color
+
+    static func neutral(strongContrast: Bool) -> ClientHeaderStyle {
+        ClientHeaderStyle(fill: Palette.chrome, rule: strongContrast ? Palette.strongBorder : Palette.border)
+    }
+}
+
 /// Supplies how a client is shown. The component vocabulary names no product: the system plugin
 /// that owns client identity conforms, and the atoms reach it through the contribution registry.
 protocol ClientIdentitySource: Sendable {
@@ -444,6 +454,7 @@ protocol ClientIdentitySource: Sendable {
     /// The mark for `client`. `onHeader` asks for the treatment that reads on the client-coloured
     /// title bar of a console; the other two flags carry Increase Contrast and Reduce Transparency.
     @MainActor func markStyle(for client: AgentClient, onHeader: Bool, strongContrast: Bool, opaque: Bool) -> ClientMarkStyle
+    @MainActor func headerStyle(for client: AgentClient, strongContrast: Bool) -> ClientHeaderStyle
     /// A view that shows `client` appeared, so its identity stays the same from here on.
     @MainActor func register(_ client: AgentClient)
 }

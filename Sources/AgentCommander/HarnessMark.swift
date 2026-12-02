@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // ATOMIC LEVEL: Values (Harnesses: client identity).
-// The name, product mark and accent that Harnesses supplies to the component vocabulary.
+// The name, product mark and console colours that Harnesses supplies to the component vocabulary.
 
 extension HarnessesSystemPlugin: ClientIdentitySource {
     nonisolated func displayName(forCustomID id: String) -> String? {
@@ -20,6 +20,12 @@ extension HarnessesSystemPlugin: ClientIdentitySource {
         return ClientMarkStyle(image: image, ink: accent.headerGlyph(strong: strongContrast),
                                fill: accent.headerWell(opaque: opaque),
                                edge: accent.headerAvatarEdge(strong: strongContrast))
+    }
+
+    @MainActor func headerStyle(for client: AgentClient, strongContrast: Bool) -> ClientHeaderStyle {
+        let accent = HarnessAccentStore.shared.accent(for: client)
+        return ClientHeaderStyle(fill: accent.headerFill(strongContrast: strongContrast),
+                                 rule: accent.headerRule(strongContrast: strongContrast))
     }
 
     /// Gives a custom harness its stable default accent.

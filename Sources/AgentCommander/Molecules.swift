@@ -139,7 +139,8 @@ struct ConsoleTitleBar<Accessory: View>: View {
     @Environment(\.usesStrongContrast) private var usesStrongContrast
 
     var body: some View {
-        let accent = HarnessAccentStore.shared.accent(for: client)
+        let style = ClientIdentity.source?.headerStyle(for: client, strongContrast: usesStrongContrast)
+            ?? .neutral(strongContrast: usesStrongContrast)
         HStack(spacing: 7) {
             AgentAvatar(client: client, size: density == .tile || density == .pip ? 16 : 18,
                         onHarnessHeader: true)
@@ -169,9 +170,9 @@ struct ConsoleTitleBar<Accessory: View>: View {
         .padding(.leading, inset)
         .padding(.trailing, max(6, inset - 5))
         .frame(height: height)
-        .harnessHeaderFill(client)
+        .background { style.fill }
         .overlay(alignment: .bottom) {
-            Rectangle().fill(accent.headerRule(strongContrast: usesStrongContrast)).frame(height: 1)
+            Rectangle().fill(style.rule).frame(height: 1)
                 .allowsHitTesting(false)
         }
     }
