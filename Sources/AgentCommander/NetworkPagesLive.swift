@@ -44,6 +44,13 @@ extension MultiplayerModel {
         return NetworkThreadViewer(session: ObjectIdentifier(session), handle: handle)
     }
 
+    func listedGrant(_ link: NetworkGrantLink) -> MultiplayerGrant? {
+        guard threadViewer(on: link.server) != nil, let status = session(link.server)?.status,
+              let grant = status.grants.first(where: { $0.id == link.grant }),
+              status.resources.contains(where: { $0.id == grant.resource }) else { return nil }
+        return grant
+    }
+
     func listsAuditResource(_ link: NetworkAuditLink) -> Bool {
         guard threadViewer(on: link.server) != nil, let status = session(link.server)?.status else { return false }
         return status.resources.contains { $0.id == link.resource } || status.directoryEntries.contains { $0.id == link.resource }
@@ -412,6 +419,34 @@ final class NetworkPagesLiveState {
         }
     }
 
+    private var grantLinkOpen = 0
+
+    func open(linkedGrant link: NetworkGrantLink, viewer: NetworkThreadViewer?,
+              grace: Duration = CommanderOpenRequest.linkGrace) {
+        open(.home)
+        selection.shared = nil
+        selection.sharedViewer = viewer
+        selection.linkedGrant = NetworkLinkedGrant(link: link)
+        selection.grant = nil
+        selection.composer = nil
+        selection.revoking = nil
+        grantLinkOpen += 1
+        let opened = grantLinkOpen
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.grantLinkOpen == opened, self.selection.linkedGrant?.link == link else { return }
+            self.selection.linkedGrant?.isSettled = true
+        }
+    }
+
+    func closeLinkedGrant() {
+        guard selection.linkedGrant != nil else { return }
+        selection.shared = nil
+        selection.sharedViewer = nil
+        selection.linkedGrant = nil
+        selection.revoking = nil
+    }
+
     private var friendLinkOpen = 0
 
     /// The People page resolves the friend against its own visible lists. Opening a link only
@@ -514,6 +549,12 @@ struct LiveNetworkPage: View {
         .onChange(of: linkedAuditIsListed) {
             LiveNetworkIntents(model: model, state: state, go: go).resolveLinkedAudit()
         }
+        .onChange(of: grantLinkViewer) {
+            LiveNetworkIntents(model: model, state: state, go: go).resolveLinkedGrant()
+        }
+        .onChange(of: linkedGrantIsListed) {
+            LiveNetworkIntents(model: model, state: state, go: go).resolveLinkedGrant()
+        }
         // The band says how the last action on this page ended. It does not follow to another page,
         // and what an action on a Teams page or in the tray said does not arrive with the window.
         .onAppear {
@@ -522,6 +563,7 @@ struct LiveNetworkPage: View {
         }
         .onChange(of: place) { previous, _ in
             if previous == NetworkPlace.fanout { state.linkedFanout = nil }
+            if previous == NetworkPlace.shared { state.closeLinkedGrant() }
             if previous == NetworkPlace.audit, state.linkedAudit != nil { state.open(.home) }
             if previous == NetworkPlace.threads {
                 state.threadToOpen = nil
@@ -532,6 +574,7 @@ struct LiveNetworkPage: View {
         }
         .onDisappear {
             if place == NetworkPlace.fanout { state.linkedFanout = nil }
+            if place == NetworkPlace.shared { state.closeLinkedGrant() }
             if place == NetworkPlace.audit, state.linkedAudit != nil { state.open(.home) }
             if place == NetworkPlace.threads {
                 state.threadToOpen = nil
@@ -557,6 +600,16 @@ struct LiveNetworkPage: View {
         return model.listsAuditResource(link)
     }
 
+    private var grantLinkViewer: NetworkThreadViewer? {
+        guard place == NetworkPlace.shared, let link = state.selection.linkedGrant?.link else { return nil }
+        return model.threadViewer(on: link.server)
+    }
+
+    private var linkedGrantIsListed: Bool {
+        guard place == NetworkPlace.shared, let link = state.selection.linkedGrant?.link else { return false }
+        return model.listedGrant(link) != nil
+    }
+
     /// Opens what a place shows first: the audit log of the first server you're signed in to.
     /// Servers opens nothing by itself; its aside opens when a row is chosen or a route names a
     /// server, and the table's state column already marks a blocked server.
@@ -570,6 +623,8 @@ struct LiveNetworkPage: View {
             }
             if case .share(_, .audit) = state.route { return }
             if let first = model.friendServers.first { live.openAudit("", on: first.id) }
+        case NetworkPlace.shared:
+            live.resolveLinkedGrant()
         default:
             break
         }
@@ -739,6 +794,20 @@ struct LiveNetworkIntents {
                 openThread(NetworkThreadOpen(target: linked.target, viewer: viewer))
             }
         }
+    }
+
+    func openLinkedGrant(_ grant: String, on server: String) {
+        guard let link = NetworkGrantLink(server: server, grant: grant) else { return }
+        state.open(linkedGrant: link, viewer: model.threadViewer(on: server))
+        resolveLinkedGrant()
+    }
+
+    func resolveLinkedGrant() {
+        guard let link = state.selection.linkedGrant?.link, let viewer = model.threadViewer(on: link.server) else { return }
+        if state.selection.sharedViewer == nil { state.selection.sharedViewer = viewer }
+        guard state.selection.shared == nil, state.selection.sharedViewer == viewer,
+              let grant = model.listedGrant(link) else { return }
+        state.selection.shared = "\(link.server)/\(grant.resource)"
     }
 
     func openLinkedAudit(_ resource: String, on server: String) {
@@ -1088,12 +1157,20 @@ struct LiveNetworkIntents {
         actions.revoke = { grant, server in
             let viewer = model.threadViewer(on: server)
             let selectedViewer = state.selection.sharedViewer
+            let linked = state.selection.linkedGrant?.link
             state.results.run(NetworkActionResult.key(.grant, grant.id, on: server)) {
                 guard let viewer, model.threadViewer(on: server) == viewer,
                       selectedViewer == nil || selectedViewer == viewer,
                       let status = model.session(server)?.status,
                       status.resources.contains(where: { $0.id == grant.resource }), status.grants.contains(grant) else {
                     return .failed(id: grant.id, server: server, reason: "This grant is no longer listed for you on this server.")
+                }
+                if let linked {
+                    guard state.selection.linkedGrant?.link == linked,
+                          linked.server == server, linked.grant == grant.id,
+                          state.selection.shared == "\(server)/\(grant.resource)" else {
+                        return .failed(id: grant.id, server: server, reason: "This is no longer the selected grant.")
+                    }
                 }
                 return NetworkActionResult(await model.revoke(grant, on: server))
             }

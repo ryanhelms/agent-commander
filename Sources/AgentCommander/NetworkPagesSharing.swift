@@ -909,12 +909,14 @@ struct NetworkSharedTable: View {
 struct NetworkSharedInspector: View {
     let row: NetworkSharedRow
     let pages: NetworkPages
+    var linkedGrant: MultiplayerGrant? = nil
 
     var body: some View {
         let state = pages.content, actions = pages.actions
+        let grants = linkedGrant.map { [$0] } ?? row.grants
         NetworkInspector(title: row.resource.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
                          note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil) {
-            if !row.holders.isEmpty {
+            if linkedGrant == nil, !row.holders.isEmpty {
                 ThemeBand{
                     VStack(alignment: .leading, spacing: Space.s) {
                         MultiplayerBandHeading(title: "Control", count: "\(row.holders.count)")
@@ -928,11 +930,11 @@ struct NetworkSharedInspector: View {
             }
             ThemeBand{
                 VStack(alignment: .leading, spacing: 2) {
-                    MultiplayerBandHeading(title: "Grants", count: row.grants.isEmpty ? nil : "\(row.grants.count)")
-                    if row.grants.isEmpty {
+                    MultiplayerBandHeading(title: "Grants", count: grants.isEmpty ? nil : "\(grants.count)")
+                    if grants.isEmpty {
                         Text("No one can use this yet.").font(ThemeRole.sub).foregroundStyle(.inkSecondary)
                     }
-                    ForEach(row.grants) { grant in
+                    ForEach(grants) { grant in
                         let key = "\(row.server)/\(grant.id)"
                         let result = state.results[NetworkActionResult.key(.grant, grant.id, on: row.server)]
                         let isRunning = state.running.contains(NetworkActionResult.key(.grant, grant.id, on: row.server))
@@ -946,6 +948,11 @@ struct NetworkSharedInspector: View {
                                     .buttonStyle(MultiplayerTrayButtonStyle())
                                     .disabled(state.isBusy || pages.selection.revoking == key)
                                     .accessibilityLabel("Revoke \(MultiplayerCapability.title(grant.capability)) from \(grant.handle.multiplayerDisplay)")
+                            }
+                        }
+                        .contextMenu {
+                            if let link = NetworkGrantLink(server: row.server, grant: grant.id) {
+                                Button("Copy Link to Grant") { link.copy() }
                             }
                         }
                         if pages.selection.revoking == key, let revoke = actions.revoke {
@@ -964,15 +971,17 @@ struct NetworkSharedInspector: View {
                 }
             }
         } footer: {
-            Button("Audit") {
-                actions.go(NetworkPlace.audit)
-                actions.openAudit(row.resource.id, row.server)
+            if linkedGrant == nil {
+                Button("Audit") {
+                    actions.go(NetworkPlace.audit)
+                    actions.openAudit(row.resource.id, row.server)
+                }
+                .buttonStyle(MultiplayerTrayButtonStyle())
+                .help("See every use of this resource")
+                Button("Share…") { actions.share(row.server, nil, row.resource.id) }
+                    .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                    .disabled(state.isBusy)
             }
-            .buttonStyle(MultiplayerTrayButtonStyle())
-            .help("See every use of this resource")
-            Button("Share…") { actions.share(row.server, nil, row.resource.id) }
-                .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                .disabled(state.isBusy)
         }
     }
 
@@ -1015,6 +1024,10 @@ struct NetworkSharedPage: View {
     static func listed(_ selection: NetworkPagesSelection, in content: NetworkPagesContent) -> NetworkSharedRow? {
         guard !content.isUnavailable, let row = content.sharedRows.first(where: { $0.id == selection.shared }) else { return nil }
         if let viewer = selection.sharedViewer, content.server(row.server)?.sharedViewer != viewer { return nil }
+        if let linked = selection.linkedGrant {
+            guard selection.sharedViewer != nil, linked.link.server == row.server,
+                  row.grants.contains(where: { $0.id == linked.link.grant }) else { return nil }
+        }
         return row
     }
 
@@ -1023,7 +1036,8 @@ struct NetworkSharedPage: View {
         let rows = pages.content.sharedRows
         let row = Self.listed(selection, in: pages.content)
         let grantServer = selection.grant
-        let shown = grantServer == nil ? row.map { NeedsYouReviewLayout.shown(selection.sharedReview.mode(for: $0.id), width: width) } : nil
+        let key = selection.linkedGrant?.link.reviewID ?? row?.id
+        let shown = grantServer == nil ? key.map { NeedsYouReviewLayout.shown(selection.sharedReview.mode(for: $0), width: width) } : nil
         let returnTo = selection.sharedReview.returnTo
         return NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
             VStack(alignment: .leading, spacing: Space.s) {
@@ -1040,50 +1054,73 @@ struct NetworkSharedPage: View {
                 // Share… turns the same aside into the grant sheet. Closing it resumes the review's mode.
                 if let grantServer {
                     NetworkGrantInspector(server: grantServer, pages: pages)
-                } else if let row, shown == .aside {
+                } else if let key, shown == .aside {
                     VStack(alignment: .leading, spacing: Space.s) {
-                        bar(row, shown: .aside, width: width).themePanel()
-                        NetworkSharedInspector(row: row, pages: pages)
+                        bar(row, key: key, shown: .aside, width: width).themePanel()
+                        detail(row)
                     }
-                    .id(row.id)
+                    .id(key)
                 }
             }
         }
         .disabled(shown == .full)
         .accessibilityHidden(shown == .full)
         .overlay {
-            if let row, shown == .full {
-                fullReview(row, width: width).id(row.id).transition(.opacity)
+            if let key, shown == .full {
+                fullReview(row, key: key, width: width).id(key).transition(.opacity)
             }
         }
         .animation(theme.motion.animation(theme.motion.standard), value: shown)
     }
 
-    private func bar(_ row: NetworkSharedRow, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
-        NeedsYouReviewBar(shown: shown, mode: pages.selection.sharedReview.mode(for: row.id),
-                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+    private func bar(_ row: NetworkSharedRow?, key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        let link = row == nil ? nil : pages.selection.linkedGrant?.link
+        return NeedsYouReviewBar(shown: shown, mode: pages.selection.sharedReview.mode(for: key),
+                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link?.url?.absoluteString,
                           origin: NetworkPlace.title(NetworkPlace.shared), identifier: "network-shared-review",
-                          subject: "resource") { action in
+                          subject: pages.selection.linkedGrant == nil ? "resource" : "grant") { action in
             var next = pages.selection
             switch action {
             case .close:
-                next.sharedReview.close(row.id)
+                next.sharedReview.close(row?.id ?? next.shared ?? key)
                 next.shared = nil
                 next.sharedViewer = nil
+                next.linkedGrant = nil
                 next.revoking = nil
             case .setMode(let mode):
-                next.sharedReview.setMode(mode, for: row.id)
-            case .copy, .answer, .choose, .openSource:
+                next.sharedReview.setMode(mode, for: key)
+            case .copy:
+                link?.copy()
+                return
+            case .answer, .choose, .openSource:
                 return
             }
             pages.actions.select(next)
         }
     }
 
-    private func fullReview(_ row: NetworkSharedRow, width: CGFloat) -> some View {
+    @ViewBuilder private func detail(_ row: NetworkSharedRow?) -> some View {
+        let linked = pages.selection.linkedGrant
+        if let row {
+            let grant = linked.flatMap { exact in row.grants.first { $0.id == exact.link.grant } }
+            NetworkSharedInspector(row: row, pages: pages, linkedGrant: grant)
+        } else if let linked {
+            VStack(alignment: .leading, spacing: Space.s) {
+                NetworkInspectorNote(text: linked.isSettled
+                    ? "No grant with this ID is listed for you on the server this link names."
+                    : "Looking for this grant…")
+                NeedsYouFactList(facts: [
+                    NeedsYouFact(label: "Grant", value: linked.link.grant, isData: true),
+                    NeedsYouFact(label: "Server", value: linked.link.server, isData: true)
+                ])
+            }
+        }
+    }
+
+    private func fullReview(_ row: NetworkSharedRow?, key: String, width: CGFloat) -> some View {
         let state = pages.content
         return VStack(alignment: .leading, spacing: 0) {
-            bar(row, shown: .full, width: width)
+            bar(row, key: key, shown: .full, width: width)
             ThemeRule()
             if let working = state.working {
                 ShellAlertBand(kind: .progress, text: working)
@@ -1095,24 +1132,25 @@ struct NetworkSharedPage: View {
             WorkspacePage {
                 EmptyView()
             } content: {
-                NetworkSharedInspector(row: row, pages: pages)
+                detail(row)
                     .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.color.window.color)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Details of \(row.resource.name.multiplayerDisplay)")
+        .accessibilityLabel(row.map { "Details of \($0.resource.name.multiplayerDisplay)" } ?? "Linked grant")
         .accessibilityIdentifier("network-shared-review")
     }
 
     private func open(_ row: NetworkSharedRow) {
         var next = pages.selection
         let viewer = pages.content.server(row.server)?.sharedViewer
-        guard next.shared != row.id || next.sharedViewer != viewer || next.grant != nil else { return }
+        guard next.shared != row.id || next.sharedViewer != viewer || next.grant != nil || next.linkedGrant != nil else { return }
         next.shared = row.id
         next.sharedViewer = viewer
         next.grant = nil
+        next.linkedGrant = nil
         next.revoking = nil
         pages.actions.select(next)
     }

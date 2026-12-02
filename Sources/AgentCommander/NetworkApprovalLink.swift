@@ -165,6 +165,7 @@ extension NetworkSystemPlugin {
                 ?? NetworkThreadLink(address: url.absoluteString)?.request
                 ?? NetworkFanoutLink(address: url.absoluteString)?.request
                 ?? NetworkAuditLink(address: url.absoluteString)?.request
+                ?? NetworkGrantLink(address: url.absoluteString)?.request
         }.last
     }
 }

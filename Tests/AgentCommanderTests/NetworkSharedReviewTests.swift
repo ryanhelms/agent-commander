@@ -47,6 +47,79 @@ import Testing
         #expect(revoked.isEmpty)
     }
 
+    @Test func compactLinkedGrantShowsOnlyItsOwnActions() async throws {
+        let preview = NetworkPreviewState()
+        let row = try #require(preview.content.sharedRows.first { $0.grants.count > 1 })
+        let index = try #require(preview.content.servers.firstIndex { $0.id == row.server })
+        let grant = try #require(row.grants.first)
+        let viewer = NetworkThreadViewer(session: ObjectIdentifier(preview), handle: "owner")
+        let link = try #require(NetworkGrantLink(server: row.server, grant: grant.id))
+        preview.content.servers[index].sharedViewer = viewer
+        preview.selection.sharedViewer = viewer
+        preview.selection.shared = row.id
+        preview.selection.linkedGrant = NetworkLinkedGrant(link: link, isSettled: true)
+
+        let page = NetworkSharedReviewFixture(preview: preview) { _ in }
+            .frame(width: 720, height: 720)
+            .environment(\.theme, .console)
+        _ = try await MultiplayerAX.nodes(of: page, width: 720) { nodes in
+            #expect(nodes.contains { $0.label == "Back to Shared" })
+            #expect(nodes.contains { $0.label == "Copy link to this grant" })
+            let revokes = nodes.filter { $0.role == "AXButton" && $0.label.hasPrefix("Revoke ") }
+            #expect(revokes.count == 1)
+            #expect(revokes.first?.label == "Revoke \(MultiplayerCapability.title(grant.capability)) from \(grant.handle)")
+        }
+
+        preview.content.servers[index].grants.removeAll { $0.id == grant.id }
+        _ = try await MultiplayerAX.nodes(of: page, width: 720) { nodes in
+            #expect(nodes.contains { $0.label.contains("No grant with this ID") })
+            #expect(!nodes.contains { $0.label == "Copy link to this grant" || $0.label.hasPrefix("Revoke ") })
+        }
+    }
+
+    @Test func aLinkedGrantResolvesByRelayAndViewerWithoutArmingRevoke() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("network-linked-grant")
+        defer { model.close() }
+        let state = NetworkPagesLiveState()
+        let (intents, actions) = NetworkPagesLiveTests.pages(model, state)
+        let server = MultiplayerRemoteTests.home
+        let link = try #require(NetworkGrantLink(server: server, grant: "g-1"))
+        let elsewhere = try #require(NetworkGrantLink(server: "unknown-relay", grant: link.grant))
+        let viewer = try #require(model.threadViewer(on: server))
+        let tray = model.route
+
+        state.open(linkedGrant: elsewhere, viewer: nil, grace: .zero)
+        intents.resolveLinkedGrant()
+        await NetworkPagesLiveTests.settle(model) { state.selection.linkedGrant?.isSettled == true }
+        #expect(state.selection.linkedGrant?.link == elsewhere)
+        #expect(NetworkSharedPage.listed(state.selection, in: NetworkPagesContent(model: model, state: state)) == nil)
+
+        state.open(linkedGrant: link, viewer: NetworkThreadViewer(session: viewer.session, handle: "previous-account"))
+        intents.resolveLinkedGrant()
+        #expect(state.selection.shared == nil)
+        state.open(linkedGrant: link, viewer: nil)
+        intents.resolveLinkedGrant()
+        let row = try #require(NetworkSharedPage.listed(state.selection, in: NetworkPagesContent(model: model, state: state)))
+        #expect(row.server == server && row.resource.id == "res-2")
+        #expect(state.selection.sharedViewer == viewer)
+        #expect(state.selection.linkedGrant?.link == link)
+        #expect(state.selection.revoking == nil && state.selection.grant == nil)
+        #expect(model.route == tray)
+
+        let other = try #require(row.grants.first(where: { $0.id != link.grant }))
+        let revoke = try #require(actions.revoke)
+        revoke(other, server)
+        let result = NetworkActionResult.key(.grant, other.id, on: server)
+        await NetworkPagesLiveTests.settle(model) { state.results.results[result] != nil }
+        #expect(state.results.results[result]?.reason == "This is no longer the selected grant.")
+        #expect(model.session(server)?.status?.grants.contains(other) == true)
+
+        intents.openLinkedGrant(other.id, on: server)
+        #expect(state.selection.linkedGrant?.link.grant == other.id)
+        #expect(state.selection.shared == row.id)
+        #expect(state.selection.revoking == nil)
+    }
+
     @Test func aGrantFromAnObsoleteRelaySessionCannotBeRevoked() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-revoke-obsolete")
         defer { model.close() }

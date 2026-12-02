@@ -106,6 +106,7 @@ import Testing
         #expect(CommanderOpenRequest.pageAwaits(.thread(request: "rq-1", title: "")))
         #expect(CommanderOpenRequest.pageAwaits(.fanout(request: "fo-1")))
         #expect(CommanderOpenRequest.pageAwaits(.audit(resource: "res-1")))
+        #expect(CommanderOpenRequest.pageAwaits(.grant("g-1")))
         for item: CommanderOpenRequest.Item in [.group("g-1"), .workspace("ws-1"), .host(resource: "res-1"),
                                                 .reputation(resource: "res-1"), .server,
                                                 .remoteWorker(resource: "res-1"), .review(request: "rv-1")] {

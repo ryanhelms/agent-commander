@@ -57,6 +57,7 @@ struct CommanderOpenRequest: Equatable, Sendable {
     enum Item: Equatable, Sendable {
         case approval(String)
         case person(handle: String)
+        case grant(String)
         case handoff(request: String)
         case thread(request: String, title: String)
         /// One resource's audit entries, or every resource's when empty.
@@ -129,7 +130,7 @@ extension CommanderOpenRequest {
         // Approvals says "Looking", then "Not found", for an approval no list holds.
         // Knowledge does the same for an item, and its version, that no library lists yet.
         // Hand-offs does the same for a hand-off the person's own sent list does not hold.
-        case .approval, .knowledge, .handoff, .person, .thread, .fanout, .audit: return true
+        case .approval, .knowledge, .handoff, .person, .thread, .fanout, .audit, .grant: return true
         default: return false
         }
     }
@@ -361,7 +362,7 @@ extension CommanderOpenCatalog {
             guard model.server(server) != nil else { return false }
             let share = model.share, teams = model.share.teams
             switch item {
-            case .person: return false // Only a People link, whose page checks the visible list.
+            case .person, .grant: return false // These links resolve against the page's visible list.
             case .approval(let id): return share.approvals[server]?.contains { $0.id == id } == true
             case .handoff(let request): return share.handoff(request, on: server) != nil
             case .fanout(let request): return share.live.fanouts[server]?.contains { $0.id == request } == true
@@ -413,6 +414,8 @@ extension CommanderOpenDestination {
             if isAwaited { ui.networkPages.open(linkedApproval: id, on: server) } else { ui.networkPages.open(.share(server, .approval(id))) }
         case .person(let handle):
             if isAwaited { ui.networkPages.open(linkedFriend: handle, on: server) }
+        case .grant(let grant):
+            if isAwaited { network.openLinkedGrant(grant, on: server) }
         case .handoff(let request):
             // A link is looked for by the page. A tray request was checked, so it opens as its row does.
             if isAwaited {

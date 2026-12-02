@@ -727,6 +727,7 @@ struct NetworkPagesSelection: Equatable {
     /// `server/resource` of your resource in review, scoped to the account that listed it.
     var shared: String? = nil
     var sharedViewer: NetworkThreadViewer? = nil
+    var linkedGrant: NetworkLinkedGrant? = nil
     var sharedReview = NetworkApprovalReviewState()
     /// The server the grant sheet is open on. Nil while it is closed.
     var grant: String? = nil
