@@ -33,6 +33,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Fixed
 
+- `agentctl` preserves large JSON numbers when displaying API responses.
 - The worker question-read endpoint now requires the requesting worker's credential or the local owner.
 - Managed MCP question waits now stop slow service requests at the requested timeout.
 - The Needs Attention picture-in-picture sits over the cockpit's workspace, also in a smaller window, and no longer pushes worker tiles aside when it opens or closes.

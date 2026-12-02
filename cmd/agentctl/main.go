@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,8 +66,11 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	var pretty interface{}
-	if err = json.Unmarshal(b, &pretty); err != nil {
+	// Preserve number spellings while retaining the existing JSON formatting.
+	var pretty any
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	if err = decoder.Decode(&pretty); err != nil {
 		return err
 	}
 	enc := json.NewEncoder(os.Stdout)
