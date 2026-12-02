@@ -1,10 +1,8 @@
 // Package kernelcheck holds the kernel check of the plugin platform (item 5.17,
 // design/PLUGIN-PLATFORM-IMPLEMENTATION.md): a test that fails when a kernel
 // file names a feature. The app and service owner maps say which files are
-// kernel and which feature owns the rest. Each allow-list records the
-// references its lane still has to move, grouped by the item that moves
-// them. The lists can only shrink: a reference it does not hold fails, and so does an entry that
-// no longer matches a reference.
+// kernel and which feature owns the rest. Phase 5 closes both allow-lists.
+// The check reports every feature reference and rejects any allow-list entry.
 //
 // The matching rule. A kernel file names a feature when it refers to a
 // declaration that a feature file makes. Words in comments and strings never
@@ -36,9 +34,8 @@
 //     named Type.member, when its name is declared nowhere else in the module.
 //     A kernel file counts it after a dot, and as a bare word when the kernel
 //     file declares or extends that type (implicit self), unless the bare word
-//     is an argument label. So a client route cannot leave the allow-list by
-//     moving into extension ServiceClient in a plugin's file while a kernel
-//     file still calls it.
+//     is an argument label. This catches a kernel call to a client route
+//     implemented by a feature file's extension of ServiceClient.
 //
 // Known gaps, chosen to keep false positives out: code inside a Swift string
 // interpolation \(...) is blanked with its string; an extension member whose
@@ -51,6 +48,7 @@ package kernelcheck
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -89,29 +87,6 @@ var features = map[string]bool{
 	"linear": true, "companions": true, "core-tools": true, "operations": true, "mqtt": true,
 }
 
-// sections are the allow-list's groups in file order: the phase 5 item that
-// removes each entry, and two groups that no phase 5 item owns yet.
-var sections = []struct{ key, title string }{
-	{"5.2", "Agents and Projects, app half"},
-	{"5.3", "Agents and Projects, service half"},
-	{"5.4", "Needs you, app half"},
-	{"5.5", "Needs you, service half"},
-	{"5.6", "Network and the tray, app half"},
-	{"5.7", "Network, service half"},
-	{"5.8", "People"},
-	{"5.9", "Teams, app half"},
-	{"5.10", "Teams, service half"},
-	{"5.11", "Hosts, app half"},
-	{"5.12", "Hosts, service half"},
-	{"5.13", "Plugins, Settings and Appearance"},
-	{"5.14", "Linear, companions and core tools as contributions"},
-	{"5.15", "agentctl subcommands as contributions"},
-	{"5.16", "One generated service client and one stream client"},
-	{"harnesses", "Harnesses: no phase 5 item owns these yet"},
-	{"inbox", "AC Chat Inbox"},
-	{"3.14", "MQTT panel: item 3.14 removes it and waits for the user's word"},
-}
-
 // featureItems maps a feature to the item that moves it: app half, service half.
 var featureItems = map[string][2]string{
 	"agents":     {"5.2", "5.3"},
@@ -138,7 +113,7 @@ var serviceClientFiles = map[string]bool{
 	"Sources/AgentCommander/ServiceEventStream.swift": true,
 }
 
-// itemFor names the allow-list section of a reference from a kernel file to a feature.
+// itemFor names the migration item associated with a feature reference.
 func itemFor(file, feature string) string {
 	if serviceClientFiles[file] {
 		return "5.16"
@@ -870,146 +845,21 @@ func afterDot(src []byte, i int) bool {
 
 // --- allow-list ---
 
-const allowHeader = `# Kernel check allow-list (plugin platform, item 5.17).
-#
-# Each entry is a reference from a kernel file to a feature symbol that phase 5
-# still has to move. Entries are grouped by the plan item that removes them, then
-# by kernel file. TestKernelNamesNoFeature fails on a reference this list does
-# not hold, on an entry that no longer matches a reference, and on an entry under
-# the wrong item. The list only shrinks, and is empty when phase 5 ends.
-#
-# The matching rule is in internal/kernelcheck/kernelcheck_test.go and the file
-# owners are in internal/kernelcheck/owners.app.txt and owners.service.txt.
-#
-# After moving a feature out of the kernel, delete the entries the test reports
-# as stale, or run:
-#
-#   KERNELCHECK_PRUNE=1 go test ./internal/kernelcheck
-#
-# which rewrites only an allow-list with stale entries and never adds one.
-`
+// Empty section headings can stay as a record of the completed extractions.
+var emptyAllowSection = regexp.MustCompile(`^\[[^\]]+\] .+: 0 entries in 0 files$`)
 
-type allowEntry struct {
-	ref
-	section string
-	line    int
-}
-
-type allowList struct {
-	sections []string
-	entries  map[string]allowEntry
-}
-
-func readAllow(file, extension string) (allowList, error) {
-	b, err := os.ReadFile(file)
+func checkEmptyAllowList(file string) error {
+	content, err := os.ReadFile(file)
 	if err != nil {
-		return allowList{}, err
+		return err
 	}
-	return parseAllow(file, extension, string(b))
-}
-
-var sectionLine = regexp.MustCompile(`^\[([^\]]+)\] .*: (\d+) entries in (\d+) files$`)
-
-// parseAllow reads the allow-list. A section line states its entry and file
-// counts, and they must be right, so the sizes a reader sees are true.
-func parseAllow(file, extension, text string) (allowList, error) {
-	keys := map[string]bool{}
-	for _, s := range sections {
-		keys[s.key] = true
-	}
-	type count struct {
-		line, entries, files int
-		seen                 map[string]bool
-		got                  int
-	}
-	counts := map[string]*count{}
-	var order []string
-	entries := map[string]allowEntry{}
-	section, kernelFile := "", ""
-	for n, raw := range strings.Split(text, "\n") {
-		n++
+	for i, raw := range strings.Split(string(content), "\n") {
 		line := strings.TrimSpace(raw)
-		switch {
-		case line == "" || strings.HasPrefix(line, "#"):
-		case strings.HasPrefix(line, "["):
-			m := sectionLine.FindStringSubmatch(line)
-			if m == nil || !keys[m[1]] || counts[m[1]] != nil {
-				return allowList{}, fmt.Errorf("%s:%d: want a known section once, as [item] title: N entries in M files", file, n)
-			}
-			c := &count{line: n, seen: map[string]bool{}}
-			fmt.Sscan(m[2], &c.entries)
-			fmt.Sscan(m[3], &c.files)
-			counts[m[1]] = c
-			order = append(order, m[1])
-			section, kernelFile = m[1], ""
-		case !strings.HasPrefix(raw, " "):
-			if section == "" {
-				return allowList{}, fmt.Errorf("%s:%d: file outside a section", file, n)
-			}
-			if !strings.HasSuffix(line, extension) {
-				return allowList{}, fmt.Errorf("%s:%d: %s belongs in the other lane; this list holds %s sources", file, n, line, extension)
-			}
-			kernelFile = line
-		default:
-			if kernelFile == "" {
-				return allowList{}, fmt.Errorf("%s:%d: symbol outside a file", file, n)
-			}
-			e := allowEntry{ref: ref{file: kernelFile, symbol: line}, section: section, line: n}
-			if _, dup := entries[e.key()]; dup {
-				return allowList{}, fmt.Errorf("%s:%d: duplicate entry %s %s", file, n, kernelFile, line)
-			}
-			entries[e.key()] = e
-			c := counts[section]
-			c.got++
-			c.seen[kernelFile] = true
+		if line != "" && !strings.HasPrefix(line, "#") && !emptyAllowSection.MatchString(line) {
+			return fmt.Errorf("%s:%d: the Phase 5 allow-list must remain empty", file, i+1)
 		}
 	}
-	for _, k := range order {
-		c := counts[k]
-		if c.got != c.entries || len(c.seen) != c.files {
-			return allowList{}, fmt.Errorf("%s:%d: [%s] holds %d entries in %d files, not %d in %d; "+
-				"correct the line or run KERNELCHECK_PRUNE=1 go test ./internal/kernelcheck", file, c.line, k, c.got, len(c.seen), c.entries, c.files)
-		}
-	}
-	return allowList{sections: order, entries: entries}, nil
-}
-
-func formatAllow(list allowList) string {
-	var b strings.Builder
-	b.WriteString(allowHeader)
-	bySection := map[string][]ref{}
-	for _, section := range list.sections {
-		bySection[section] = nil
-	}
-	for _, e := range list.entries {
-		bySection[e.section] = append(bySection[e.section], e.ref)
-	}
-	for _, s := range sections {
-		rs, present := bySection[s.key]
-		if !present {
-			continue
-		}
-		files := map[string]bool{}
-		for _, r := range rs {
-			files[r.file] = true
-		}
-		fmt.Fprintf(&b, "\n[%s] %s: %d entries in %d files\n", s.key, s.title, len(rs), len(files))
-		sort.Slice(rs, func(i, j int) bool {
-			if rs[i].file != rs[j].file {
-				return rs[i].file < rs[j].file
-			}
-			return rs[i].symbol < rs[j].symbol
-		})
-		last := ""
-		for _, r := range rs {
-			if r.file != last {
-				fmt.Fprintf(&b, "%s\n", r.file)
-				last = r.file
-			}
-			fmt.Fprintf(&b, "    %s\n", r.symbol)
-		}
-	}
-	return b.String()
+	return nil
 }
 
 // --- the check ---
@@ -1074,90 +924,32 @@ func TestKernelNamesNoFeature(t *testing.T) {
 		t.Fatal(err)
 	}
 	swiftRefs := scanSwift(readAll(t, root, swiftFiles), owner)
-	prune := os.Getenv("KERNELCHECK_PRUNE") != ""
-	checkAllow(t, appAllowFile, ".swift", appOwnersFile, swiftRefs, prune)
-	checkAllow(t, serviceAllowFile, ".go", serviceOwnersFile, goRefs, prune)
-}
-
-// pruneAllow deletes only entries the scanner no longer sees. In particular,
-// a misplaced entry keeps its section so the checker still reports it.
-func pruneAllow(file string, refs []ref, list allowList) (bool, error) {
-	live := map[string]bool{}
-	for _, r := range refs {
-		live[r.key()] = true
-	}
-	keep := allowList{sections: list.sections, entries: map[string]allowEntry{}}
-	for k, e := range list.entries {
-		if live[k] {
-			keep.entries[k] = e
-		}
-	}
-	if len(keep.entries) == len(list.entries) {
-		return false, nil
-	}
-	return true, os.WriteFile(file, []byte(formatAllow(keep)), 0o644)
-}
-
-func checkAllow(t *testing.T, file, extension, ownerFile string, refs []ref, prune bool) {
-	t.Helper()
-	list, err := readAllow(file, extension)
-	if err != nil {
-		t.Error(err)
-		return
-	}
-	if prune {
-		changed, err := pruneAllow(file, refs, list)
-		if err != nil {
+	for _, lane := range []struct {
+		allowFile, ownerFile string
+		refs                 []ref
+	}{
+		{appAllowFile, appOwnersFile, swiftRefs},
+		{serviceAllowFile, serviceOwnersFile, goRefs},
+	} {
+		if err := checkKernelBoundary(lane.allowFile, lane.ownerFile, lane.refs); err != nil {
 			t.Error(err)
-			return
 		}
-		if changed {
-			list, err = readAllow(file, extension)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			t.Logf("wrote %s with %d entries", file, len(list.entries))
-		}
-	}
-
-	added, stale, misplaced := compareAllow(file, refs, list.entries)
-	for _, m := range misplaced {
-		t.Error(m)
-	}
-	if len(added) > 0 {
-		t.Errorf("%s: a kernel file names a feature. Move the reference into the feature's system plugin, "+
-			"or make the file a feature file in %s if it belongs to one. The allow-list only shrinks.\n  %s",
-			file, ownerFile, strings.Join(added, "\n  "))
-	}
-	if len(stale) > 0 {
-		t.Errorf("these allow-list entries no longer match a reference. Delete them, or run "+
-			"KERNELCHECK_PRUNE=1 go test ./internal/kernelcheck:\n  %s", strings.Join(stale, "\n  "))
 	}
 }
 
-// compareAllow returns the references the allow-list does not hold, the
-// entries that match no reference, and the entries under the wrong item.
-func compareAllow(file string, refs []ref, allow map[string]allowEntry) (added, stale, misplaced []string) {
-	current := map[string]bool{}
+func checkKernelBoundary(allowFile, ownerFile string, refs []ref) error {
+	allowErr := checkEmptyAllowList(allowFile)
+	if len(refs) == 0 {
+		return allowErr
+	}
+
+	findings := make([]string, 0, len(refs))
 	for _, r := range refs {
-		current[r.key()] = true
-		e, ok := allow[r.key()]
-		if !ok {
-			added = append(added, fmt.Sprintf("%s names %s (%s, item %s)", r.file, r.symbol, r.feature, itemFor(r.file, r.feature)))
-			continue
-		}
-		if want := itemFor(r.file, r.feature); e.section != want {
-			misplaced = append(misplaced, fmt.Sprintf("%s:%d: %s %s belongs under [%s], not [%s]", file, e.line, r.file, r.symbol, want, e.section))
-		}
+		findings = append(findings, fmt.Sprintf("%s names %s (%s, item %s)",
+			r.file, r.symbol, r.feature, itemFor(r.file, r.feature)))
 	}
-	for k, e := range allow {
-		if !current[k] {
-			stale = append(stale, fmt.Sprintf("%s:%d: [%s] %s %s", file, e.line, e.section, e.file, e.symbol))
-		}
-	}
-	sort.Strings(added)
-	sort.Strings(stale)
-	sort.Strings(misplaced)
-	return added, stale, misplaced
+	sort.Strings(findings)
+	return errors.Join(allowErr, fmt.Errorf("a kernel file names a feature. Move the reference into the feature's system plugin, "+
+		"or make the file a feature file in %s if it belongs to one.\n  %s",
+		ownerFile, strings.Join(findings, "\n  ")))
 }
