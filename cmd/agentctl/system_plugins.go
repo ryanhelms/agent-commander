@@ -31,6 +31,7 @@ func systemCommands() []command {
 		resultCommand,
 		askCommand,
 		replyCommand,
+		waitCommand,
 		reconcileCommand,
 		stopCommand,
 		takeCommand,
