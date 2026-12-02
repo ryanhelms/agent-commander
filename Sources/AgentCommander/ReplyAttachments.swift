@@ -72,8 +72,16 @@ enum ReplyAttachment: Equatable, Sendable {
         let text: String
     }
 
+    /// The facts about an embedded binary resource. The decoded bytes are discarded.
+    struct Blob: Equatable, Sendable {
+        let uri: String
+        var mimeType: String? = nil
+        let size: Int64
+    }
+
     case link(Link)
     case resource(Resource)
+    case blob(Blob)
     case image(ResultImages)
 
     /// The SDK's type for an original `session/update` params object, and for an update alone.
@@ -81,6 +89,8 @@ enum ReplyAttachment: Equatable, Sendable {
     static let updateType = "acp.session_update"
     /// Characters of embedded text drawn. A longer text keeps the fallback.
     static let textLimit = 512 << 10
+    /// The largest encoded blob whose size Pretty counts.
+    static let blobEncodedLimit = 1 << 20
 
     /// The attachment of the chunk `mark` names, from the pages read for it. Nil unless exactly
     /// one record sits at the mark's cursor and it is that chunk's original update.
@@ -127,11 +137,16 @@ enum ReplyAttachment: Equatable, Sendable {
             self = .link(Link(name: name, uri: uri, title: optional(content["title"]),
                               mimeType: optional(content["mimeType"]), size: size))
         case .resource:
-            // A text resource only: a blob has no `text` and keeps the fallback.
-            guard let resource = content["resource"], let uri = optional(resource["uri"]),
-                  let text = resource["text"]?.stringValue, text.contains(where: { !$0.isWhitespace }),
-                  text.utf8.count <= Self.textLimit else { return nil }
-            self = .resource(Resource(uri: uri, mimeType: optional(resource["mimeType"]), text: text))
+            guard let resource = content["resource"], let uri = optional(resource["uri"]) else { return nil }
+            let mimeType = optional(resource["mimeType"])
+            if let text = resource["text"]?.stringValue {
+                guard text.contains(where: { !$0.isWhitespace }), text.utf8.count <= Self.textLimit else { return nil }
+                self = .resource(Resource(uri: uri, mimeType: mimeType, text: text))
+            } else {
+                guard let blob = resource["blob"]?.stringValue, !blob.isEmpty, blob.utf8.count <= Self.blobEncodedLimit,
+                      let bytes = RecordBase64.decode(blob[...].utf8), !bytes.isEmpty else { return nil }
+                self = .blob(Blob(uri: uri, mimeType: mimeType, size: Int64(bytes.count)))
+            }
         case .image:
             guard let mimeType = content["mimeType"]?.stringValue,
                   let format = ResultImages.Format(rawValue: mimeType.trimmingCharacters(in: .whitespaces).lowercased())
@@ -167,6 +182,11 @@ extension ReplyAttachment.Link {
         if let mimeType { parts.append(ReplyAttachment.shown(mimeType, hidesSecrets: hidesSecrets)) }
         return parts.joined(separator: ", ")
     }
+}
+
+extension ReplyAttachment.Blob {
+    /// A blob is described by its address, decoded size and optional media type.
+    var row: ReplyAttachment.Link { ReplyAttachment.Link(name: uri, uri: uri, mimeType: mimeType, size: size) }
 }
 
 extension ReplyAttachment.Resource {
@@ -368,12 +388,14 @@ struct ReplyLinkRow: View {
     let link: ReplyAttachment.Link
     let metrics: PrettyMetrics
     var hidesSecrets = false
+    /// An embedded blob's address is text, even when its scheme is otherwise openable.
+    var embedded = false
 
     var body: some View {
         let name = ReplyAttachment.shown(link.name, hidesSecrets: hidesSecrets)
         let caption = link.caption(hidesSecrets: hidesSecrets)
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "link").font(.system(size: metrics.detailSize - 1.5, weight: .medium))
+            Image(systemName: embedded ? "doc" : "link").font(.system(size: metrics.detailSize - 1.5, weight: .medium))
                 .foregroundStyle(.inkSecondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 ViewThatFits(in: .horizontal) {
@@ -390,12 +412,12 @@ struct ReplyLinkRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(ReplyAttachment.shown(link.uri, hidesSecrets: hidesSecrets))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Linked resource")
+        .accessibilityLabel(embedded ? "Embedded resource" : "Linked resource")
     }
 
     /// The name: the link, which is the row's one Tab stop, or text for a scheme that is not opened.
     @ViewBuilder private func title(_ name: String, wraps: Bool) -> some View {
-        if let url = link.openable {
+        if !embedded, let url = link.openable {
             PrettyLinkButton(title: name, size: metrics.bodySize, wraps: wraps) { openURL(url) }
                 .accessibilityLabel(name)
                 .accessibilityHint(url.isFileURL ? "Shows the file in Finder" : "Opens the link in the browser")

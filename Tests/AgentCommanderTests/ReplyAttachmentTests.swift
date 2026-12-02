@@ -131,6 +131,45 @@ private actor Reads {
         #expect(bare == found)
     }
 
+    @Test func anEmbeddedBlobKeepsOnlyItsAddressTypeAndDecodedSize() throws {
+        let resource = try mark("resource")
+        let bytes = Data((0..<300).map { UInt8($0 % 256) })
+        let content = #"{"type":"resource","resource":{"uri":"file:///tmp/lease.pdf","mimeType":"application/pdf","blob":"\#(bytes.base64EncodedString())"}}"#
+        let exact = try page([observation(cursor: "c-3", content: content)]).observations
+        let expected = ReplyAttachment.Blob(uri: "file:///tmp/lease.pdf", mimeType: "application/pdf", size: 300)
+        #expect(ReplyAttachment.find(resource, in: exact) == .blob(expected))
+        #expect(expected.row.name == expected.uri && expected.row.sizeText == "300 bytes")
+        #expect(expected.row.caption() == "application/pdf")
+        for wrong in [observation(cursor: "c-4", content: content),
+                      observation(cursor: "c-3", content: content, params: "another-session"),
+                      observation(cursor: "c-3", content: content, turn: "another-turn")] {
+            let source = try page([wrong]).observations
+            #expect(ReplyAttachment.find(resource, in: source) == nil)
+        }
+    }
+
+    @Test func anUnusableBlobKeepsTheExistingFallback() throws {
+        let resource = try mark("resource")
+        let tooLarge = String(repeating: "A", count: ReplyAttachment.blobEncodedLimit + 4)
+        for value in ["", "invalid!", tooLarge] {
+            let content = #"{"type":"resource","resource":{"uri":"fixture://blob","blob":"\#(value)"}}"#
+            let source = try page([observation(cursor: "c-3", content: content)]).observations
+            #expect(ReplyAttachment.find(resource, in: source) == nil)
+        }
+        let missing = #"{"type":"resource","resource":{"uri":"fixture://blob"}}"#
+        let source = try page([observation(cursor: "c-3", content: missing)]).observations
+        #expect(ReplyAttachment.find(resource, in: source) == nil)
+    }
+
+    @Test @MainActor func anEmbeddedBlobHasNoOpenButtonEvenForAFileAddress() async throws {
+        let blob = ReplyAttachment.Blob(uri: "file:///tmp/lease.pdf", mimeType: "application/pdf", size: 300)
+        let row = ReplyLinkRow(link: blob.row, metrics: PrettyMetrics(.regular), embedded: true)
+        let tree = try await MultiplayerAX.nodes(of: row, width: 360)
+        #expect(tree.contains { $0.label == "Embedded resource" })
+        #expect(tree.contains { $0.label == blob.uri || $0.value == blob.uri })
+        #expect(!tree.contains { $0.role == "AXButton" || $0.role == "AXLink" })
+    }
+
     @Test func aLinkOfAnotherSchemeIsNotOpenable() {
         #expect(ReplyAttachment.Link(name: "plan", uri: "fixture://plan").openable == nil)
         #expect(ReplyAttachment.Link(name: "plan", uri: "javascript:alert(1)").openable == nil)
@@ -158,9 +197,9 @@ private actor Reads {
         #expect(try find([observation(cursor: "c-3", content: resourceContent)]) == nil)
         #expect(try find([observation(cursor: "c-3", content: linkContent)], try mark("resource")) == nil)
         #expect(try find([observation(cursor: "c-3", content: linkContent, type: "acp.source_omitted")]) == nil)
-        // A link with no name, and a resource that is a blob or has no text.
+        // A link with no name and a resource with invalid base64.
         #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource_link","uri":"https://example.com/x"}"#)]) == nil)
-        #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource","resource":{"uri":"fixture://b","blob":"AAAA"}}"#)],
+        #expect(try find([observation(cursor: "c-3", content: #"{"type":"resource","resource":{"uri":"fixture://b","blob":"invalid!"}}"#)],
                          try mark("resource")) == nil)
         #expect(try find([], link) == nil)
     }

@@ -723,6 +723,8 @@ struct PrettyConsoleView: View {
                         ReplyLinkRow(link: link, metrics: metrics, hidesSecrets: details?.hidesSecrets ?? false)
                     case .resource(let resource):
                         ReplyResourceQuote(resource: resource, metrics: metrics, hidesSecrets: details?.hidesSecrets ?? false)
+                    case .blob(let blob):
+                        ReplyLinkRow(link: blob.row, metrics: metrics, hidesSecrets: details?.hidesSecrets ?? false, embedded: true)
                     case .image(let images):
                         ResultImageRow(images: images, metrics: metrics)
                     }
