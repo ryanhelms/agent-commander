@@ -1342,9 +1342,9 @@ struct MultiplayerAuditPage: View {
 @MainActor
 enum MultiplayerShareLauncher {
     /// The menu action, or nil where this copy has no network helper.
-    static func action(_ target: MultiplayerShareTarget) -> (() -> Void)? {
-        guard !target.target.isEmpty, MultiplayerModel.shared.client != nil else { return nil }
-        return { share(target) }
+    static func action(_ target: MultiplayerShareTarget, in model: MultiplayerModel = .shared) -> (() -> Void)? {
+        guard !target.target.isEmpty, model.client != nil else { return nil }
+        return { share(target, in: model) }
     }
 
     static func share(_ target: MultiplayerShareTarget, in model: MultiplayerModel = .shared) {
