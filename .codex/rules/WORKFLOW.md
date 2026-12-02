@@ -6,11 +6,23 @@ When several sessions work on the same issue, name one coordinator before parall
 
 For a PR with multiple manual checks, keep one checklist in the PR. Record the commit tested, which checks passed, links to relevant evidence, remaining blockers, and the next action. Use that checklist as the handoff and update it before transferring ownership. Distinguish fixture results from live-provider results when both matter.
 
-When the PR head changes during verification, rerun the affected manual checks and run a final smoke test against the current head. Before merging, confirm that the checklist is complete and CI passed on the current PR head.
+When the PR head changes during verification, rerun affected automated and manual checks. Record the exact final head and the smoke result before merging. Retain earlier evidence for surfaces whose code and dependencies are unchanged. Work in the task worktree while developing and use the smallest relevant test command. For a Swift suite, run `make test-native-focus FILTER=CommanderHostsTests` with the appropriate suite filter.
+
+### Develop verification
+
+Keep incomplete PRs in draft. Develop drafts run cheap hosted checks while the worker relies on focused local tests. Ordinary ready PRs run full hosted Linux and macOS checks on the final head. Use this gate for contracts and generated code, auth and permissions, broad shell or routing changes, Go services, relay behavior, packaging, and workflow changes. Use it whenever the change's impact is uncertain. The `main` and release workflows keep their existing checks.
+
+The coordinator can use fast develop verification for a small behavior-preserving change in the eligible file scope. Check the PR diff and its projection onto current develop. Run affected tests on the exact PR head in its task worktree. Check the kernel boundary when moving native ownership. For changes that affect a running surface, verify one relevant workflow in a signed isolated app on that exact head. Document the SHA, tests, and native result in the PR checklist.
+
+Before a fast merge, fetch origin/develop and run `python3 packaging/develop-ready.py` from the worktree. It requires a green full CI baseline on the current history and allows at most four merges between full successes. If the latest completed run failed, pause fast merges, diagnose the failure, and use the ordinary gate for a repair. After the local checks pass, write the marker `<!-- fast-develop: FULL_HEAD_SHA -->` on its own line in the PR body, then apply the `fast-develop` label. If the head changes, remove the label while verifying the new head, then update the marker and reapply the label. A stale marker selects the ordinary hosted gate. Use the workflow's current classification result when applying the fast path.
+
+The coordinator verifies the cheap check and admin-merges into develop with `--match-head-commit` set to the verified SHA. Full CI runs after the merge. Keep watching the integration results and log failures in the appropriate issue. Confirm the final integrated Phase 5 revision on the local Mac and in full hosted CI.
 
 ## Native QA and live reloads
 
-Use isolated builds or fixtures first for native QA. Designate one session to control the live Agent Commander app, including `make reload` and any `make dev` watcher. Coordinate a handoff with the current owner before another session takes over. The watcher’s session retains reload ownership while it runs.
+In the task worktree, use `make qa-native` to build and launch the signed isolated debug cockpit. Later runs reuse the same private service and state when its inputs are unchanged. The build verifies and stamps the app with the exact UI revision and records the helper revision it reused. Use `make qa-native-build` to prepare the app for inspection, `make qa-native-status` to read the app path, revision, state directory, and socket, and `make qa-native-stop` when verification is finished. Use the returned bundle identity in Computer Use. The QA service has its own app, socket, and network fixture. For verification of real peers, SSH, provider sign-in, or OS permissions, use an appropriate isolated integration test with the required environment.
+
+Designate one session to control the live Agent Commander app, including `make reload` and any `make dev` watcher. Coordinate a handoff with the current owner before another session takes over. The watcher’s session retains reload ownership while it runs.
 
 The primary checkout's `dist/Agent Commander.app` is the user-facing cockpit. Its name is **Agent Commander** and its bundle identifier is `local.agentcommander.cockpit`. Use `make run` there for the initial build or to reopen the existing bundle.
 
