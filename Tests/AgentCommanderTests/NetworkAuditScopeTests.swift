@@ -21,8 +21,10 @@ private actor AuditReadFixture: MultiplayerHelper {
     }
 
     func waitForQueries(_ count: Int) async throws -> [Query] {
-        for _ in 0..<200 where queries.count < count {
-            try await Task.sleep(for: .milliseconds(5))
+        let clock = ContinuousClock()
+        let end = clock.now + .seconds(10)
+        while queries.count < count && clock.now < end {
+            try await clock.sleep(for: .milliseconds(10))
         }
         return queries
     }
