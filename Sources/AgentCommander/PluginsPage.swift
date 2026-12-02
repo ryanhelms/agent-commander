@@ -391,9 +391,11 @@ struct PluginDetail: View {
     /// The plugin's hooks and the operations they blocked.
     var hooks = PluginHooksContext()
     let actions: PluginActions
+    var setupSteps: [ContributedOnboardingStep] = []
     /// Opens the plugin's own panel. Nil for a plugin without one.
     var openPanel: (() -> Void)? = nil
     @Environment(\.theme) private var theme
+    @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
 
     /// The footer's one line.
     static func note(for plugin: Plugin, restartRequired: Bool) -> String {
@@ -454,6 +456,12 @@ struct PluginDetail: View {
                             .buttonStyle(ThemeButtonStyle())
                             .accessibilityIdentifier("plugin-open-panel")
                     }
+                }
+                if let contributionHost, !setupSteps.isEmpty {
+                    band("Setup") {
+                        ContributedOnboardingList(steps: setupSteps, host: contributionHost)
+                    }
+                    .accessibilityIdentifier("plugin-setup")
                 }
                 // Where the version came from, its pinned key, and the way back. Only a service
                 // with the release routes reports them.
@@ -719,9 +727,15 @@ struct PluginsPage: View {
     /// Opens a plugin's own panel by its place.
     var openPanel: ((String) -> Void)? = nil
     @Environment(\.theme) private var theme
+    @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
 
     private var listed: [Plugin] { PluginPlace.plugins(context.plugins, in: place) }
     private var plugin: Plugin? { listed.first { $0.id == shown } ?? listed.first }
+
+    private func setupSteps(for plugin: Plugin) -> [ContributedOnboardingStep] {
+        guard place == PluginPlace.installed, !plugin.isDisabled, let registry = contributions?.registry else { return [] }
+        return ContributedOnboardingStep.list(in: registry).filter { $0.plugin == plugin.id }
+    }
 
     private var summary: String {
         if context.isUnavailable { return "The tool plugins installed on this Mac, and the projects each tool is granted to." }
@@ -786,7 +800,7 @@ struct PluginsPage: View {
                                      releases: context.releases,
                                      declarativePages: context.declarativePages[plugin.id] ?? [],
                                      sharingAsked: context.sharing[plugin.id], hooks: context.hooks,
-                                     actions: context.actions,
+                                     actions: context.actions, setupSteps: setupSteps(for: plugin),
                                      openPanel: plugin.id == MQTTBridge.pluginID && openPanel != nil ? { openPanel?(PluginPlace.mqtt) } : nil)
                             // The log is read for the plugin on screen, once each time it is chosen.
                             .task(id: plugin.id) { await context.actions.readLog(plugin.id) }

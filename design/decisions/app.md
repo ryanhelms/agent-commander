@@ -148,7 +148,12 @@ The implemented flow is in [NeedsYouWindowSession.swift](../../Sources/AgentComm
 
 The Needs You window session supplies the Input requests command and popover through the worker tile's action accessory. The tile places the command in both menu variants and anchors the panel beside the action button. Needs You opens the panel after the menu dismisses and stops its inspection when it closes or the run changes. The same store resolves the worker's bound session, polls while open, and handles decisions. [ElicitationTests](../../Tests/AgentCommanderTests/ElicitationTests.swift) covers session filtering, drafts, refusals and replies that finish after the panel closes.
 
-
 ## Phase 5 Harnesses console restrictions
 
 Harnesses interprets the worker's provider availability and projects a console restriction with its display text, notices, and reserved-input cue. The shared console renders that projection, keeps Stop and source inspection available, and uses one ordinary input gate. This keeps a held lease distinct from usable input while the service checks the previous session. [Projection](../../Sources/AgentCommander/ProviderAvailability.swift) · [Console](../../Sources/AgentCommander/Organisms.swift) · [Control and display tests](../../Tests/AgentCommanderTests/ProviderAvailabilityTests.swift)
+
+## Phase 6 shell contributions
+
+The live toolbar uses one search session for the selected provider, query, and results. Opening search and editing the query are local actions. Explicit submission uses the existing contribution host. A provider or query change cancels the pending search and drops its results. Selecting a result uses the same host route as the other open handlers, so the window opens the contributed place before sending the item to it.
+
+The Installed inspector reads setup steps for the selected enabled plugin from the current contribution registry. Readouts use the existing toolbar slots and receive a navigation action only when the registry still resolves their place under the contributing plugin. External plugin URLs keep the existing confirmation flow. This uses the existing contribution host and registry for dispatch and visibility. [Approved mockup](../mockups/phase6-shell-contributions.md) · [Search tests](../../Tests/AgentCommanderTests/WorkspaceSearchTests.swift) · [Setup tests](../../Tests/AgentCommanderTests/PluginOnboardingTests.swift) · [Route tests](../../Tests/AgentCommanderTests/PluginSurfacePointsTests.swift)

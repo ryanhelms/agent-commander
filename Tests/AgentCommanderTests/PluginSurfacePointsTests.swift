@@ -162,6 +162,21 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
         #expect(cells[0].value == "Offline" && cells[0].tone == .neutral)
     }
 
+    @Test func theToolbarReadoutSlotIsOmittedWhenEmptyAndShowsAtMostThree() {
+        let point = ContributedFigure.toolbarReadouts
+        let withoutReadouts = Self.registry(Self.jira.filter { $0.point != point })
+        #expect(!ContributedToolbarReadouts.shows(in: withoutReadouts))
+
+        let extraReadouts = (1...3).map { index in
+            Self.entry(point, ["id": .string("acme.jira.readout\(index)"), "title": .string("Readout \(index)")])
+        }
+        let registry = Self.registry(Self.jira + extraReadouts)
+        #expect(ContributedToolbarReadouts.shows(in: registry))
+        let figures = ContributedToolbarReadouts.figures(in: registry)
+        #expect(figures.map(\.id) == ["acme.jira.sync", "acme.jira.readout1", "acme.jira.readout2"])
+        #expect(figures.map(\.opens) == ["acme.jira.board", nil, nil])
+    }
+
     // MARK: 2. Following a source
 
     @Test func aFigureFollowsItsSourceWhileShownAndStopsAfter() async throws {
@@ -425,29 +440,67 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
         #expect(long.item?.count == ContributedLimits.item)
 
         let handler = try #require(link.handler(in: registry))
-        #expect(handler.id == "acme.jira.issue" && handler.place == "acme.jira.board" && handler.target?.command == "open_issue")
+        #expect(handler.id == "acme.jira.issue" && handler.plugin == Self.plugin && handler.place == "acme.jira.board")
+        #expect(handler.target?.page == Self.board && handler.target?.command == "open_issue")
         // A link to a handler the plugin did not offer to links, or to a plugin that is gone, opens nothing.
         #expect(ContributedLink(url: URL(string: "agentcommander://plugin/acme.jira/board")!)?.handler(in: registry) == nil)
         #expect(link.handler(in: Self.registry([])) == nil)
 
         // The router only carries the link to the window. Nothing is opened or sent.
-        final class Seen: @unchecked Sendable { var sent = 0; var opened: [String] = []; var asked: [ContributedLink] = []; var shown = 0 }
+        enum Event: Equatable {
+            case open(String)
+            case command(Page, String, ContractJSON?)
+        }
+        final class Seen: @unchecked Sendable { var events: [Event] = []; var asked: [ContributedLink] = [] }
         let seen = Seen()
+        let host = ContributionHost(fixture: [:], answer: { page, command, args in
+            seen.events.append(.command(page, command, args))
+            return .object([:])
+        }, open: { seen.events.append(.open($0)) })
         let router = CommanderWindowRouter(present: {})
         router.open(link)
         #expect(router.waitingPluginLink == link)
-        router.attach({ _ in seen.shown += 1 }, ask: { seen.asked.append($0) })
-        #expect(seen.asked == [link] && seen.shown == 0 && router.waitingPluginLink == nil)
+        router.attach({ seen.events.append(.open($0.place)) }, ask: {
+            seen.asked.append($0)
+            host.pendingLink = $0
+        })
+        #expect(seen.asked == [link] && router.waitingPluginLink == nil)
+        #expect(host.pendingLink == link && seen.events.isEmpty)
 
+        host.pendingLink = nil
+        router.open(link)
+        #expect(seen.asked == [link, link] && router.waitingPluginLink == nil)
+        #expect(host.pendingLink == link && seen.events.isEmpty)
+        host.pendingLink = nil
+        #expect(seen.events.isEmpty)
+
+        // Only Open does: the place shows, then the item is sent.
+        router.open(link)
+        let itemToOpen = try #require(host.pendingLink).item
+        host.pendingLink = nil
+        #expect(await host.open(handler, item: itemToOpen) == nil)
+        #expect(seen.events == [.open("acme.jira.board"),
+                                .command(Self.board, "open_issue", .object(["item": .string("RELAY-12")]))])
+    }
+
+    @Test func anOpenHandlerNavigatesWithoutSendingWhenTheItemOrCommandIsMissing() async throws {
+        let navigateOnly = Self.entry(ContributedOpenHandler.point, ["id": .string("acme.jira.navigate"), "title": .string("Jira board"),
+                                                                    "place": .string("acme.jira.board"), "page": .string(Self.page)])
+        let registry = Self.registry(Self.jira + [navigateOnly])
+        let link = try #require(ContributedLink(url: URL(string: "agentcommander://plugin/acme.jira/issue")!))
+        let handler = try #require(link.handler(in: registry))
+        let board = try #require(ContributedOpenHandler.find("acme.jira.navigate", plugin: Self.plugin, in: registry))
+        #expect(link.item == nil && handler.target?.command == "open_issue" && board.target == nil)
+
+        final class Seen: @unchecked Sendable { var sent = 0; var opened: [String] = [] }
+        let seen = Seen()
         let host = ContributionHost(fixture: [:], answer: { _, _, _ in
             seen.sent += 1
             return .object([:])
         }, open: { seen.opened.append($0) })
-        host.pendingLink = link
-        #expect(seen.sent == 0 && seen.opened.isEmpty)
-        // Only Open does: the place shows, then the item is sent.
         #expect(await host.open(handler, item: link.item) == nil)
-        #expect(seen.opened == ["acme.jira.board"] && seen.sent == 1)
+        #expect(await host.open(board, item: "RELAY-12") == nil)
+        #expect(seen.opened == ["acme.jira.board", "acme.jira.board"] && seen.sent == 0)
     }
 
     @Test func aSearchProviderAndAnOnboardingStepAreRead() async {

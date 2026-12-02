@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent Commander · Shell contributions · #344</title>
+<style>
+:root {
+  color-scheme: dark;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --window:#090a0d; --panel:#14151a; --well:#0b0c10; --hair:#26282f; --border:#383b44;
+  --ink:#f5f5f9; --sub:#b7bac6; --focus:#b5d6ff; --selection:#283344;
+  --working:#a8e0c0; --failure:#ec9b92; --attention:#f1c587;
+  --mono:ui-monospace, Menlo, monospace;
+  background:#101116; color:var(--ink);
+}
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0 }
+button, input, select { font:inherit; color:inherit }
+button { cursor:pointer }
+button:disabled { cursor:default }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible {
+  outline:2px solid var(--focus); outline-offset:2px;
+}
+a { color:var(--focus) }
+h1,h2,h3,p,dl,dd { margin:0 }
+h1 { font-size:22px; font-weight:650 }
+h2 { font-size:20px; font-weight:650 }
+h3 { font-size:14px; font-weight:650 }
+.review { width:min(1280px,100%); margin:auto; padding:26px clamp(14px,3vw,36px) 34px }
+.review-heading p, .review-footer { color:var(--sub) }
+.review-heading p { margin-top:3px }
+.scenarios { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:15px 0 8px }
+.scenarios button, .control {
+  background:transparent; border:1px solid var(--border); border-radius:2px; padding:2px 8px;
+  min-height:24px; font:500 12px var(--mono);
+}
+.scenarios button { min-height:28px }
+.scenarios button[aria-pressed=true] { background:var(--selection); border-color:var(--focus) }
+button:hover:not(:disabled) { background-color:#f5f5f912 }
+button:disabled, select:disabled { color:#858995 }
+.control.primary { background:var(--focus); color:#101825; border-color:var(--focus) }
+.control.primary:hover { background:#cde4ff }
+.review-status { color:var(--sub); min-height:20px; margin-bottom:6px; font-size:12px }
+.viewport { overflow:auto; padding:2px 2px 4px }
+.window {
+  position:relative; isolation:isolate; min-width:800px; margin:0 auto; height:620px; overflow:hidden;
+  display:grid; grid-template-rows:52px minmax(0,1fr) 23px;
+  border:1px solid #41434d; border-radius:9px; background:var(--window);
+}
+.window.narrow { width:800px; height:540px }
+.toolbar {
+  position:relative; display:flex; align-items:center; gap:10px; min-width:0; padding:0 13px;
+  background:var(--well); border-bottom:1px solid var(--hair); z-index:2;
+}
+.traffic { display:flex; gap:6px; flex:none }
+.traffic i { width:11px; height:11px; border-radius:50%; background:#ff5e57 }
+.traffic i:nth-child(2) { background:#febc2e }
+.traffic i:nth-child(3) { background:#28c840 }
+.side-icon { width:15px; height:12px; border:1px solid var(--sub); border-radius:2px; margin-inline:5px; position:relative }
+.side-icon::after { content:""; position:absolute; inset:0 auto 0 4px; border-left:1px solid var(--sub) }
+.brand { flex:none; font:600 12px var(--mono) }
+.crumb { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-left:1px solid var(--hair); padding-left:10px; color:var(--sub); font-size:11px }
+.toolbar-actions { display:flex; gap:10px; align-items:center; margin-left:auto; flex:none }
+.search-anchor { position:relative }
+.toolbar-search { display:flex; gap:8px; align-items:center; background:transparent; border:0; padding:4px 5px; border-radius:2px; white-space:nowrap; font-size:12px }
+.toolbar-search[aria-expanded=true] { background:var(--selection) }
+.lens { width:10px; height:10px; border:1px solid currentColor; border-radius:50%; position:relative; margin-right:2px }
+.lens::after { content:""; position:absolute; width:5px; height:1px; background:currentColor; left:7px; top:7px; transform:rotate(45deg); transform-origin:left center }
+kbd { font:10px var(--mono); color:var(--sub); border:1px solid var(--border); border-radius:2px; padding:1px 3px }
+.connection { display:flex; align-items:center; gap:5px; white-space:nowrap; font:11px var(--mono); color:var(--working) }
+.lamp { display:inline-block; width:7px; height:7px; border-radius:50%; background:currentColor; flex:none; vertical-align:1px }
+.lamp.off { background:none; border:1px solid currentColor }
+.readouts { display:flex; border:1px solid var(--hair); border-radius:2px; background:var(--well) }
+.system-readouts { display:flex; gap:8px }
+.system-readouts .readout { border:1px solid var(--hair); border-radius:2px }
+.readout {
+  display:grid; gap:2px; align-content:center; min-height:32px; text-align:left;
+  padding:3px 9px; border:0; background:transparent; font:500 11px var(--mono);
+}
+.readouts .readout + .readout { border-left:1px solid var(--hair) }
+.readout small { font:600 9.5px var(--mono); color:var(--sub) }
+.good { color:var(--working) }
+.muted { color:var(--sub) }
+.workspace { display:grid; grid-template-columns:48px 196px minmax(0,1fr); min-height:0 }
+.rail, .places { background:var(--well); border-right:1px solid var(--hair) }
+.rail { display:flex; flex-direction:column; align-items:center; padding-block:10px; gap:5px }
+.rail span { width:32px; height:32px; display:grid; place-items:center; color:var(--sub); font-size:17px }
+.rail .active { color:var(--focus); background:var(--panel); box-shadow:inset 2px 0 var(--focus) }
+.rail .settings { margin-top:auto }
+.places { padding:16px 8px; overflow:auto }
+.places h3 { margin:0 8px 12px }
+.places h4 { margin:17px 8px 5px; color:var(--sub); font:600 11.5px var(--mono) }
+.place { display:flex; align-items:center; gap:8px; padding:5px 8px; width:100%; border:0; background:none; text-align:left; min-height:28px }
+.place[aria-current=page] { background:var(--selection); box-shadow:inset 2px 0 var(--focus); border-radius:2px }
+.place .icon { width:15px; text-align:center; color:var(--sub) }
+.canvas { padding:18px 24px 24px; overflow:auto; container-type:inline-size }
+.pagehead { display:flex; justify-content:space-between; align-items:end; gap:12px; padding-bottom:14px; border-bottom:1px solid var(--hair); margin-bottom:18px }
+.pagehead p, .band p { color:var(--sub) }
+.pagehead .path { font:600 10.5px var(--mono); margin-bottom:6px; color:var(--sub) }
+.pagehead h2 { margin-bottom:3px }
+.install { display:grid; gap:7px; margin-bottom:18px; padding:10px 14px; border:1px solid var(--hair); background:var(--panel) }
+.install-line { display:flex; align-items:center; gap:8px }
+.install-field { display:block; min-width:0; width:320px; padding:6px 8px; border:1px solid var(--border); background:var(--well); color:var(--sub); font:11px var(--mono) }
+.split { display:grid; grid-template-columns:minmax(392px,1fr) minmax(400px,420px); gap:16px; align-items:start }
+@container (width < 808px) { .split { grid-template-columns:1fr } .inspector { max-width:540px } }
+.surface { border:1px solid var(--hair); border-radius:2px; background:var(--panel) }
+.band { padding:10px 14px 12px }
+.band + .band { border-top:1px solid var(--hair) }
+.band-title { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:7px }
+.state, .count { font:500 10.5px var(--mono); white-space:nowrap }
+.count { color:var(--sub) }
+.plugin-row { display:grid; grid-template-columns:28px minmax(0,1fr) 76px 136px 40px; gap:6px; align-items:center; padding:8px 10px; min-height:48px; border-top:1px solid var(--border) }
+.plugin-row.selected { background:var(--selection); box-shadow:inset 2px 0 var(--focus) }
+.mark { display:grid; place-items:center; width:26px; height:26px; background:var(--well); border:1px solid var(--border); border-radius:2px; color:var(--focus) }
+.identity { display:grid; gap:2px; min-width:0 }
+.identity strong { font-size:13px; font-weight:550 }
+.identity small { color:var(--sub); font:11px var(--mono) }
+.toggle { justify-self:end; width:25px; height:13px; border:1px solid var(--border); padding:2px; background:var(--well) }
+.toggle i { display:block; width:7px; height:7px; background:var(--sub) }
+.toggle[aria-checked=true] i { margin-left:auto; background:var(--working) }
+.inspector-title { display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:42px }
+.inspector-title .identity strong { font-size:14px; font-weight:650 }
+.facts { display:grid; grid-template-columns:115px minmax(0,1fr); gap:5px 10px; margin-top:8px }
+dt { color:var(--sub); font-size:11px }
+dd { overflow-wrap:anywhere }
+.sub { color:var(--sub); font-size:11px }
+.setup-row, .result {
+  display:grid; grid-template-columns:20px minmax(0,1fr) auto 10px; align-items:center; gap:8px;
+  background:none; border:0; width:100%; text-align:left; min-height:34px; padding:4px 2px;
+}
+.setup-row .identity small { font:11px/1.4 -apple-system,BlinkMacSystemFont,sans-serif }
+.check { font-size:14px; text-align:center }
+.chevron { color:var(--sub); font-size:14px; text-align:right }
+.well { background:var(--well); border:1px solid var(--border); padding:8px 10px }
+.tool-name { font:11px var(--mono) }
+.inspector-foot { border-top:1px solid var(--hair); color:var(--sub); padding:8px 14px; font-size:11px }
+.window-footer { border-top:1px solid var(--hair); padding:4px 12px; display:flex; justify-content:flex-end; color:var(--sub); font:10px var(--mono) }
+.search-panel {
+  position:absolute; top:calc(100% + 12px); right:0; width:434px; max-height:420px; overflow:auto;
+  padding:12px 14px; border:1px solid var(--border); border-radius:2px; background:var(--panel);
+  box-shadow:0 8px 24px #0008;
+}
+.search-panel h3 { margin-bottom:9px }
+.search-fields { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:8px }
+.search-fields input,.search-fields select {
+  min-width:0; height:30px; padding:0 7px; background:var(--well); border:1px solid var(--border); border-radius:2px;
+}
+.search-fields select { max-width:154px; font-size:12px }
+.search-panel .sub { margin-top:7px }
+.result-list { margin-top:10px; border-top:1px solid var(--hair) }
+.result { grid-template-columns:auto minmax(0,1fr) 10px; padding-inline:6px }
+.result + .result { border-top:1px solid var(--hair) }
+.result strong { font:500 11px var(--mono) }
+.result .sub { margin:0 }
+.result:focus-visible { background:var(--selection); outline-offset:-2px }
+.message { color:var(--sub); margin-top:10px; font-size:12px }
+.message.error { color:var(--failure) }
+.board { max-width:720px }
+.board .band { min-height:47px }
+.board .selected-issue { background:var(--selection); box-shadow:inset 2px 0 var(--focus) }
+.issue-key { font:500 11px var(--mono); color:var(--focus); margin-right:8px }
+.sheet-shade { position:absolute; inset:0; z-index:4; background:#0007 }
+dialog {
+  position:fixed; inset:auto; margin:0; width:min(440px,calc(100vw - 24px));
+  background:var(--panel); color:var(--ink); border:1px solid var(--border); border-radius:7px;
+  padding:18px; box-shadow:0 14px 42px #0009;
+}
+dialog::backdrop { background:transparent }
+dialog h3, dialog p, dialog dl { margin-bottom:11px }
+.sheet-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:14px }
+.review-footer { display:flex; gap:12px 18px; flex-wrap:wrap; align-items:center; padding:12px 2px 0 }
+.references { margin-top:17px; color:var(--sub) }
+.references summary { cursor:pointer }
+.refs { display:grid; grid-template-columns:repeat(auto-fit,minmax(165px,1fr)); gap:12px; margin-top:9px }
+.refs img { width:100%; aspect-ratio:1.55; object-fit:contain; display:block; border:1px solid var(--border); margin-bottom:4px }
+.visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+</style>
+</head>
+<body>
+<main class="review">
+  <header class="review-heading">
+    <h1>Shell contributions <span class="muted">#344</span></h1>
+    <p>Review the search popover, the Installed inspector’s Setup band, and the existing open paths.</p>
+  </header>
+  <div class="scenarios" role="group" aria-label="Mockup fixtures">
+    <button type="button" data-scene="results" aria-pressed="true">Search results</button>
+    <button type="button" data-scene="empty" aria-pressed="false">No matches</button>
+    <button type="button" data-scene="unavailable" aria-pressed="false">Plugin disabled</button>
+    <button type="button" data-scene="todo" aria-pressed="false">Setup to do</button>
+    <button type="button" data-scene="done" aria-pressed="false">Setup done</button>
+    <button type="button" data-scene="offline" aria-pressed="false">Service offline</button>
+    <button type="button" data-scene="link" aria-pressed="false">Incoming link</button>
+    <button type="button" data-scene="refused" aria-pressed="false">Unhandled link</button>
+    <button type="button" id="minimum" aria-pressed="false">800 × 540</button>
+  </div>
+  <p id="review-status" class="review-status" role="status">Fixture review · Selected Jira provider with two returned issues.</p>
+  <div class="viewport">
+    <section class="window" id="window" aria-label="Agent Commander window mockup">
+      <header class="toolbar">
+        <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="side-icon" aria-hidden="true"></span>
+        <span class="brand">Agent Commander</span>
+        <span class="crumb" id="crumb">Plugins › Installed</span>
+        <div class="toolbar-actions">
+          <div class="search-anchor">
+            <button type="button" class="toolbar-search" id="search-toggle" aria-expanded="true" aria-controls="search-panel">
+              <span class="lens" aria-hidden="true"></span>Search workspace <kbd aria-hidden="true">⌘K</kbd>
+            </button>
+            <section class="search-panel" id="search-panel" aria-labelledby="search-title">
+              <h3 id="search-title">Search workspace</h3>
+              <form id="search-form" class="search-fields">
+                <label class="visually-hidden" for="provider">Search in</label>
+                <select id="provider"><option>Jira issues (Jira)</option></select>
+                <label class="visually-hidden" for="query">Search query</label>
+                <input id="query" type="search" placeholder="Search Jira issues" value="Relay" autocomplete="off">
+                <button class="control" type="submit" id="submit">Search</button>
+              </form>
+              <p class="sub" id="disclosure">Your search is sent to the plugin Jira when you press Search.</p>
+              <p class="message" id="search-note" role="status" hidden></p>
+              <div class="result-list" id="results" aria-label="Search results">
+                <button type="button" class="result" data-item="RELAY-12"><strong>RELAY-12</strong><span class="sub">Retry budget is off by one</span><span class="chevron" aria-hidden="true">›</span></button>
+                <button type="button" class="result" data-item="RELAY-9"><strong>RELAY-9</strong><span class="sub">Login fails after sleep</span><span class="chevron" aria-hidden="true">›</span></button>
+              </div>
+            </section>
+          </div>
+          <span id="connection" class="connection"><i class="lamp" aria-hidden="true"></i><span id="connection-text">Local service</span></span>
+          <div class="readouts" id="plugin-readouts">
+            <button type="button" class="readout" id="jira-readout" aria-label="jira, Synced, from Jira"><small>jira</small><span class="good" id="jira-figure">Synced</span></button>
+          </div>
+          <div class="system-readouts" role="group" aria-label="System readouts">
+            <span class="readout"><small>servers</small><span class="good"><i class="lamp" aria-hidden="true"></i> 1/1</span></span>
+            <span class="readout"><small>presence ⌄</small><span class="good"><i class="lamp" aria-hidden="true"></i> Online</span></span>
+          </div>
+        </div>
+      </header>
+      <div class="workspace">
+        <aside class="rail" aria-label="Mode rail">
+          <span title="Agents" aria-label="Agents">▣</span><span title="Network" aria-label="Network">◎</span><span title="People" aria-label="People">♙</span>
+          <span title="Teams" aria-label="Teams">▦</span><span title="Harnesses" aria-label="Harnesses">▤</span><span class="active" title="Plugins" aria-label="Plugins, selected">⊞</span>
+          <span title="Inbox" aria-label="Inbox">✉</span><span class="settings" title="Settings" aria-label="Settings">⚙</span>
+        </aside>
+        <nav class="places" aria-label="Plugins places">
+          <h3>Plugins</h3>
+          <button type="button" class="place" id="installed-place" aria-current="page"><span class="icon" aria-hidden="true">⊞</span>Installed</button>
+          <p class="place"><span class="icon" aria-hidden="true">↻</span>Updates</p>
+          <p class="place"><span class="icon" aria-hidden="true">⊙</span>Browse</p>
+          <div id="jira-place-group">
+            <h4>Jira</h4>
+            <button type="button" class="place" id="board-place"><span class="icon" aria-hidden="true">▱</span>Board</button>
+          </div>
+        </nav>
+        <div class="canvas" id="canvas">
+          <section id="installed" aria-labelledby="plugins-title">
+            <header class="pagehead">
+              <div><p class="path">PLUGINS / INSTALLED</p><h2 id="plugins-title" tabindex="-1">Plugins</h2><p id="plugin-summary">1 installed, 1 enabled.</p></div>
+              <span class="control" aria-hidden="true">↻ Refresh</span>
+            </header>
+            <section class="install" aria-labelledby="install-title">
+              <h3 id="install-title">Install from GitHub</h3>
+              <div class="sub">Release</div>
+              <div class="install-line"><span class="install-field">owner/repo or owner/repo@tag</span><button class="control" type="button" disabled>Stage release</button></div>
+              <p class="sub">Agent Commander downloads the release with gh and checks its publisher signature. Nothing from it runs until you consent.</p>
+            </section>
+            <div class="split">
+              <section class="surface" aria-labelledby="list-title">
+                <div class="band band-title"><h3 id="list-title">Installed</h3><span class="count">1</span></div>
+                <div class="plugin-row selected">
+                  <span class="mark" aria-hidden="true">⊞</span>
+                  <span class="identity"><strong>Jira</strong><small>acme.jira · 4 tools</small></span>
+                  <span class="tool-name">1.2.0</span>
+                  <span id="plugin-state" class="state good">● Enabled</span>
+                  <button type="button" class="toggle" role="switch" aria-label="Jira enabled" aria-checked="true" id="enabled"><i aria-hidden="true"></i></button>
+                </div>
+              </section>
+              <section class="surface inspector" aria-label="Jira plugin inspector">
+                <header class="band inspector-title">
+                  <span class="identity"><strong>Jira</strong><small>acme.jira</small></span>
+                  <span id="inspector-state" class="state good">● Enabled</span>
+                </header>
+                <section class="band">
+                  <div class="band-title"><h3>Plugin</h3></div>
+                  <p>Search and open Jira issues.</p>
+                  <dl class="facts"><dt>Version</dt><dd class="tool-name">1.2.0</dd><dt>Settings</dt><dd>None</dd></dl>
+                  <p id="disabled-note" class="message" hidden>Disabled. The next coordinator starts without its tools. Its grants, data and log are kept.</p>
+                </section>
+                <section class="band" id="setup" aria-labelledby="setup-title">
+                  <div class="band-title"><h3 id="setup-title">Setup</h3></div>
+                  <button type="button" class="setup-row" id="setup-step" aria-label="Sign in to Jira, to do, from Jira. Opens Board">
+                    <span class="check muted" id="setup-icon" aria-hidden="true">○</span>
+                    <span class="identity"><strong>Sign in to Jira</strong><small>Issues are read with your own account.</small></span>
+                    <span class="state muted" id="setup-state">To do</span><span class="chevron" aria-hidden="true">›</span>
+                  </button>
+                </section>
+                <section class="band">
+                  <div class="band-title"><h3>Tools</h3><span class="count">4</span></div>
+                  <div class="well"><div class="tool-name">search, links, revision, tree</div><p class="sub">Not granted to any project.</p></div>
+                </section>
+                <section class="band">
+                  <div class="band-title"><h3>Log</h3></div>
+                  <p class="well sub">No log yet.</p>
+                </section>
+                <footer class="inspector-foot" id="inspector-foot">Changes apply to the next coordinator. A running one keeps its tools.</footer>
+              </section>
+            </div>
+          </section>
+          <section id="board" class="board" aria-labelledby="board-title" hidden>
+            <header class="pagehead"><div><p class="path">PLUGINS / JIRA / BOARD</p><h2 id="board-title" tabindex="-1">Board</h2><p>Jira</p></div></header>
+            <p id="board-offline" class="surface band sub" hidden>Jira is offline.</p>
+            <div class="surface" id="board-issues" aria-label="Jira issues">
+              <div class="band" id="board-relay-12"><span class="issue-key">RELAY-12</span>Retry budget is off by one</div>
+              <div class="band" id="board-relay-9"><span class="issue-key">RELAY-9</span>Login fails after sleep</div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <footer class="window-footer">Agent Commander Development build</footer>
+      <div id="sheet-shade" class="sheet-shade" hidden></div>
+    </section>
+  </div>
+  <div class="review-footer">
+    <a href="phase6-shell-contributions.md">Fixture checks and handoff notes</a>
+    <span>Fixture controls are outside the app window.</span>
+  </div>
+  <details class="references">
+    <summary>Shell references</summary>
+    <div class="refs">
+      <a href="../concepts/coordinator-wall.png"><img loading="lazy" src="../concepts/coordinator-wall.png" alt="">Coordinator wall</a>
+      <a href="../concepts/history.png"><img loading="lazy" src="../concepts/history.png" alt="">Search history</a>
+      <a href="../concepts/first-run.png"><img loading="lazy" src="../concepts/first-run.png" alt="">Connect a workspace</a>
+      <a href="../demos/main-window-2/shell-b-console.png"><img loading="lazy" src="../demos/main-window-2/shell-b-console.png" alt="">Console shell</a>
+    </div>
+  </details>
+</main>
+<dialog id="link-sheet" aria-labelledby="link-title">
+  <h3 id="link-title">Open this link?</h3>
+  <div id="link-enabled">
+    <p>A link from outside Agent Commander asks to open Jira issue in the plugin Jira.</p>
+    <dl class="facts"><dt>Plugin</dt><dd>Jira (acme.jira)</dd><dt>Shows</dt><dd>Board</dd><dt>Sends the plugin</dt><dd>RELAY-12</dd></dl>
+    <p class="sub">Nothing has been opened or sent. Open shows the page and sends that text to the plugin.</p>
+  </div>
+  <p id="link-unhandled" hidden>No enabled plugin handles “acme.jira/issue”. Nothing was opened or sent.</p>
+  <form method="dialog" class="sheet-actions">
+    <button class="control" id="link-later" value="cancel">Not now</button>
+    <button class="control primary" id="link-open" value="open">Open</button>
+    <button class="control primary" id="link-close" value="close" hidden>Close</button>
+  </form>
+</dialog>
+<script>
+const byId = (id) => document.getElementById(id);
+const panel = byId('search-panel');
+const searchToggle = byId('search-toggle');
+const field = byId('query');
+const resultList = byId('results');
+const resultButtons = [...resultList.querySelectorAll('button')];
+const note = byId('search-note');
+const dialog = byId('link-sheet');
+const status = byId('review-status');
+let enabled = true;
+let offline = false;
+let signedIn = false;
+
+function describe(message) {
+  status.textContent = 'Fixture review · ' + message;
+}
+
+function setSearch(open, focusTarget) {
+  panel.hidden = !open;
+  searchToggle.setAttribute('aria-expanded', String(open));
+  focusTarget?.focus();
+}
+
+function updateSearchButton() {
+  byId('submit').disabled = !enabled || !field.value.trim();
+}
+
+function showResults(matches, message = '', error = false) {
+  for (const button of resultButtons) button.hidden = !matches.includes(button.dataset.item);
+  resultList.hidden = matches.length === 0;
+  note.hidden = !message;
+  note.textContent = message;
+  note.classList.toggle('error', error);
+}
+
+function setFixture(nextEnabled, nextOffline, nextSignedIn) {
+  enabled = nextEnabled;
+  offline = nextOffline;
+  signedIn = nextSignedIn;
+  byId('provider').disabled = !enabled;
+  byId('provider').options[0].textContent = enabled ? 'Jira issues (Jira)' : 'No providers';
+  field.disabled = !enabled;
+  field.placeholder = enabled ? 'Search Jira issues' : 'Search';
+  byId('disclosure').hidden = !enabled;
+  byId('enabled').setAttribute('aria-checked', String(enabled));
+  byId('enabled').disabled = offline;
+  byId('disabled-note').hidden = enabled;
+  byId('plugin-readouts').hidden = !enabled;
+  byId('jira-place-group').hidden = !enabled;
+  byId('setup').hidden = !enabled;
+  byId('plugin-summary').textContent = offline ? '1 installed. Showing the last list the service sent.' :
+    enabled ? '1 installed, 1 enabled.' : '1 installed, 1 disabled.';
+  for (const id of ['plugin-state', 'inspector-state']) {
+    byId(id).textContent = enabled ? '● Enabled' : '○ Disabled';
+    byId(id).classList.toggle('good', enabled);
+  }
+  byId('inspector-foot').textContent = enabled ? 'Changes apply to the next coordinator. A running one keeps its tools.' :
+    'Enable it to give its granted tools to the next coordinator.';
+  byId('connection').style.color = offline ? 'var(--sub)' : '';
+  byId('connection').querySelector('.lamp').classList.toggle('off', offline);
+  byId('connection-text').textContent = offline ? 'Service offline' : 'Local service';
+  byId('board-offline').hidden = !offline;
+  byId('board-issues').hidden = offline;
+  const figure = offline ? 'Offline' : 'Synced';
+  byId('jira-figure').textContent = figure;
+  byId('jira-figure').classList.toggle('good', !offline);
+  byId('jira-readout').setAttribute('aria-label', 'jira, ' + figure + ', from Jira');
+  byId('setup-icon').textContent = signedIn ? '✓' : '○';
+  byId('setup-state').textContent = signedIn ? 'Done' : 'To do';
+  for (const id of ['setup-icon', 'setup-state']) {
+    byId(id).classList.toggle('good', signedIn);
+    byId(id).classList.toggle('muted', !signedIn);
+  }
+  byId('setup-step').setAttribute('aria-label', 'Sign in to Jira, ' + (signedIn ? 'done' : 'to do') + ', from Jira. Opens Board');
+  updateSearchButton();
+}
+
+function showPage(page, item, moveFocus = true) {
+  const installed = page === 'installed';
+  byId('installed').hidden = !installed;
+  byId('board').hidden = installed;
+  byId('crumb').textContent = installed ? 'Plugins › Installed' : 'Plugins › Jira › Board';
+  byId('installed-place').setAttribute('aria-current', installed ? 'page' : 'false');
+  byId('board-place').setAttribute('aria-current', installed ? 'false' : 'page');
+  for (const key of ['RELAY-12', 'RELAY-9']) {
+    const row = byId('board-' + key.toLowerCase());
+    row.classList.toggle('selected-issue', key === item);
+    row.setAttribute('aria-current', key === item ? 'true' : 'false');
+  }
+  byId('canvas').scrollTop = 0;
+  if (moveFocus) byId(installed ? 'plugins-title' : 'board-title').focus({preventScroll:true});
+}
+
+function openBoard(item, source) {
+  setSearch(false);
+  showPage('board', item);
+  describe(item ? source + ' showed Board, then sent ' + item + ' to the fixture page.' :
+    source + ' showed Board.');
+}
+
+function runSearch() {
+  if (byId('submit').disabled) return;
+  if (offline) {
+    showResults([], 'The plugin didn’t answer. Try again.', true);
+    describe('The fixture command failed while the service was offline.');
+    return;
+  }
+  const query = field.value.trim().toLowerCase();
+  const matches = resultButtons.filter((button) => button.textContent.toLowerCase().includes(query)).map((button) => button.dataset.item);
+  showResults(matches, matches.length ? '' : 'Jira issues found nothing for that.');
+  describe('Search sent the query to Jira in the fixture. ' + matches.length + (matches.length === 1 ? ' match.' : ' matches.'));
+}
+
+function positionSheet() {
+  const bounds = byId('window').getBoundingClientRect();
+  const horizontalCenter = (Math.max(0, bounds.left) + Math.min(window.innerWidth, bounds.right)) / 2;
+  const left = Math.max(12, Math.min(horizontalCenter - dialog.offsetWidth / 2, window.innerWidth - dialog.offsetWidth - 12));
+  dialog.style.left = left + 'px';
+  dialog.style.top = Math.max(12, Math.min(bounds.top + 51, window.innerHeight - dialog.offsetHeight - 12)) + 'px';
+}
+
+function showLink(handled) {
+  byId('link-title').textContent = handled ? 'Open this link?' : 'This link can’t be opened';
+  byId('link-enabled').hidden = !handled;
+  byId('link-unhandled').hidden = handled;
+  byId('link-open').hidden = !handled;
+  byId('link-later').hidden = !handled;
+  byId('link-close').hidden = handled;
+  byId('sheet-shade').hidden = false;
+  dialog.returnValue = '';
+  dialog.showModal();
+  positionSheet();
+  byId(handled ? 'link-open' : 'link-close').focus();
+}
+
+function selectScene(scene) {
+  document.querySelectorAll('[data-scene]').forEach((button) =>
+    button.setAttribute('aria-pressed', String(button.dataset.scene === scene)));
+  if (scene === 'link' || scene === 'refused') {
+    setSearch(false);
+    const handled = scene === 'link' && enabled && !offline;
+    describe(handled ? 'A recognized URL is waiting for permission to open.' :
+      'The URL shape is recognized and no enabled handler matches.');
+    showLink(handled);
+    return;
+  }
+  setFixture(scene !== 'unavailable', scene === 'offline', scene === 'done');
+  showPage('installed', undefined, false);
+  setSearch(['results', 'empty', 'unavailable'].includes(scene));
+  field.value = scene === 'results' ? 'Relay' : scene === 'empty' ? 'deploy' : '';
+  updateSearchButton();
+  if (scene === 'results') showResults(['RELAY-12', 'RELAY-9']);
+  else if (scene === 'empty') showResults([], 'Jira issues found nothing for that.');
+  else if (scene === 'unavailable') showResults([], 'No enabled plugins provide search.');
+  else showResults([]);
+  const descriptions = {
+    results:'Selected Jira provider with two returned issues.',
+    empty:'Jira answered with no matches.',
+    unavailable:'Jira’s contributions are withdrawn. Search is disabled and the Setup band and readout are absent.',
+    todo:'Jira’s completion source has yet to report true.',
+    done:'Jira’s completion source reports true.',
+    offline:'The cached Jira readout displays Offline.'
+  };
+  describe(descriptions[scene]);
+}
+
+document.querySelectorAll('[data-scene]').forEach((button) =>
+  button.addEventListener('click', () => selectScene(button.dataset.scene)));
+byId('minimum').addEventListener('click', (event) => {
+  const narrow = byId('window').classList.toggle('narrow');
+  event.currentTarget.setAttribute('aria-pressed', String(narrow));
+});
+searchToggle.addEventListener('click', () => {
+  const opening = panel.hidden;
+  setSearch(opening, opening && enabled ? field : searchToggle);
+});
+document.addEventListener('keydown', (event) => {
+  if (dialog.open) return;
+  if (event.metaKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    setSearch(true, enabled ? field : searchToggle);
+  }
+  if (event.key === 'Escape' && !panel.hidden) {
+    event.preventDefault();
+    setSearch(false, searchToggle);
+  }
+  if (event.target === field && event.key === 'ArrowDown' && !resultList.hidden) {
+    event.preventDefault();
+    resultButtons.find((button) => !button.hidden)?.focus();
+  }
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!panel.hidden && !event.target.closest('.search-anchor')) setSearch(false);
+});
+field.addEventListener('input', () => {
+  updateSearchButton();
+  showResults([]);
+});
+byId('search-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  runSearch();
+});
+for (const button of resultButtons) {
+  button.addEventListener('click', () => openBoard(button.dataset.item, 'Open handler'));
+}
+byId('installed-place').addEventListener('click', () => showPage('installed'));
+byId('board-place').addEventListener('click', () => openBoard(undefined, 'Board place'));
+byId('jira-readout').addEventListener('click', () => openBoard(undefined, 'Toolbar readout'));
+byId('setup-step').addEventListener('click', () => openBoard(undefined, 'Setup step'));
+byId('enabled').addEventListener('click', () => {
+  setFixture(!enabled, offline, signedIn);
+  showResults([], enabled ? '' : 'No enabled plugins provide search.');
+  describe(enabled ? 'Jira contributions are available.' : 'Jira contributions were withdrawn.');
+});
+dialog.addEventListener('close', () => {
+  byId('sheet-shade').hidden = true;
+  if (dialog.returnValue === 'open') openBoard('RELAY-12', 'Confirmed incoming link');
+  else describe('The link sheet closed. The page and command state stayed as they were.');
+});
+window.addEventListener('resize', () => { if (dialog.open) positionSheet(); });
+window.addEventListener('scroll', () => { if (dialog.open) positionSheet(); }, true);
+updateSearchButton();
+</script>
+</body>
+</html>
