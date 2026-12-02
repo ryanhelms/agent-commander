@@ -168,24 +168,38 @@ import Testing
     @Test func openingAWorkspaceCardSelectsTheExactWorkspaceBandAndCard() throws {
         let model = MultiplayerModel(client: nil)
         let ui = CockpitPresentationState()
-        let teams = ui.teamsPages.pages
+        let teams = try #require(ui.teamsPages as? TeamsPagesLiveState).pages
         let key = TeamsKey.make(Self.workspace, on: Self.server)
         let otherKey = TeamsKey.make(Self.workspace, on: "srv-home")
         teams.selection.band[otherKey] = .claims
 
         let request = try #require(CommanderOpenRequest(
             page: .card(workspace: Self.workspace, card: "card-1"), server: Self.server))
-        let fallback = request.destination(in: Self.catalog { _, _ in false })
-        fallback.show(in: ui, model: model)
-        #expect(ui.shellPlace == TeamsPlace.workspaces)
+        let router = CommanderWindowRouter(present: {})
+        router.open(request)
+        #expect(ui.shellPlace == LiveShell.wall)
         #expect(teams.selection.band[key] == nil)
         #expect(teams.selection.card == nil)
 
-        request.destination(in: Self.catalog()).show(in: ui, model: model)
+        router.attach { $0.destination(in: Self.catalog()).show(in: ui, model: model) }
         #expect(ui.shellPlace == TeamsPlace.workspace(Self.workspace, on: Self.server))
         #expect(teams.selection.band[key] == .board)
         #expect(teams.selection.card == TeamsKey.make("card-1", on: key))
         #expect(teams.selection.band[otherKey] == .claims)
+
+        teams.drafts.knowledge.content = "Retained draft"
+        let knowledge = try #require(CommanderOpenRequest(page: .knowledgeItem("k-1"), server: Self.server))
+        router.open(knowledge)
+        #expect(ui.shellPlace == TeamsPlace.knowledge)
+        #expect(teams.selection.knowledge == TeamsKey.make("k-1", on: Self.server))
+        #expect(teams.selection.card == TeamsKey.make("card-1", on: key))
+        #expect(teams.drafts.knowledge.content == "Retained draft")
+
+        let fallback = request.destination(in: Self.catalog { _, _ in false })
+        fallback.show(in: ui, model: model)
+        #expect(ui.shellPlace == TeamsPlace.workspaces)
+        #expect(teams.selection.band[key] == .board)
+        #expect(teams.selection.card == TeamsKey.make("card-1", on: key))
     }
 
     @Test func aRequestBringsTheWindowForwardAndReachesIt() {

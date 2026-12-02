@@ -17,13 +17,19 @@ struct TeamsSystemPlugin: CommanderSystemPlugin {
     let id = TeamsSystemPlugin.pluginID
     let name = "Teams"
 
+    static func workspaceNavigation(_ workspaces: [MultiplayerPending<MultiplayerWorkspace>]) -> [ShellNetwork.Workspace] {
+        workspaces.map { pending in
+            ShellNetwork.Workspace(id: pending.id, name: pending.item.name, claimCount: pending.item.claims.count)
+        }
+    }
+
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
         // The workspaces and the admin's requests are the network's.
         let network = state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] ?? ShellNetwork()
-        let teams = network.workspaces.map { pending in
-            CommanderPlace(id: LiveShell.team(pending), title: pending.item.name.multiplayerDisplay,
-                           mark: .letter(String(pending.item.name.prefix(1)).uppercased()),
-                           count: pending.item.claims.count, countNoun: pending.item.claims.count == 1 ? "claim" : "claims")
+        let teams = network.workspaces.map { workspace in
+            CommanderPlace(id: LiveShell.team(workspace), title: workspace.name.multiplayerDisplay,
+                           mark: .letter(String(workspace.name.prefix(1)).uppercased()),
+                           count: workspace.claimCount, countNoun: workspace.claimCount == 1 ? "claim" : "claims")
         }
         // The Workspaces row stands in while the person works in no workspace.
         let workspaces = teams.isEmpty ? [SystemPlugins.row(LiveShell.workspaces, "Workspaces", "rectangle.3.group")] : teams

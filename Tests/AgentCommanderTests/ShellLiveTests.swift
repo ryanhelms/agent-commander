@@ -36,9 +36,9 @@ import Testing
         network.friendRequests = [
             ShellNetwork.FriendRequest(server: "srv-studio", request: MultiplayerIncoming(id: "fr-1", handle: "tomas"))
         ]
-        network.workspaces = [
+        network.workspaces = TeamsSystemPlugin.workspaceNavigation([
             MultiplayerPending(server: "srv-studio", item: MultiplayerWorkspace(id: "ws-1", name: "Relay launch"))
-        ]
+        ])
         network.resourceNames = ["srv-studio/res-docs": "docs-agent", "srv-studio/res-relay": "relay-worker"]
         network.sent = 3
         network.friendsOnline = 3

@@ -341,8 +341,10 @@ import Testing
         #expect(ShellLiveTests.navigation().place(LiveShell.newRun)?.isDisabled == false)
 
         var network = ShellLiveTests.network
-        network.workspaces = [MultiplayerPending(server: "srv-studio", item: MultiplayerWorkspace(
-            id: "ws-1", name: "Relay launch", claims: [MultiplayerClaim(id: "c-1", kind: "path", key: "retry/", holder: "ryan")]))]
+        network.workspaces = TeamsSystemPlugin.workspaceNavigation([
+            MultiplayerPending(server: "srv-studio", item: MultiplayerWorkspace(
+                id: "ws-1", name: "Relay launch", claims: [MultiplayerClaim(id: "c-1", kind: "path", key: "retry/", holder: "ryan")]))
+        ])
         let teams = ShellLiveTests.navigation(place: "team:srv-studio/ws-1", network: network)
         #expect(teams.selectedPlace?.spoken == "Relay launch, 1 claim")
     }

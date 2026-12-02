@@ -26,6 +26,13 @@ struct ShellNetwork: Equatable {
         var id: String { "\(server)/\(request.id)" }
     }
 
+    /// A workspace row with a server-qualified key, independent of the workspace record.
+    struct Workspace: Equatable {
+        let id: String
+        let name: String
+        let claimCount: Int
+    }
+
     var servers: [MultiplayerServerSummary] = []
     /// Every approval and access request the network lists. One just answered stays listed for
     /// the network's hold, and `answers` says how it came out.
@@ -34,7 +41,7 @@ struct ShellNetwork: Equatable {
     /// How a listed request was answered, by its inbox ID. A request without one still waits.
     var answers: [String: MultiplayerAnswer] = [:]
     var friendRequests: [FriendRequest] = []
-    var workspaces: [MultiplayerPending<MultiplayerWorkspace>] = []
+    var workspaces: [Workspace] = []
     /// Resource names by `server/resource`, for the requests above.
     var resourceNames: [String: String] = [:]
     /// Everything the person sent that Hand-offs lists: hand-offs and reviews together.
@@ -75,7 +82,7 @@ struct ShellNetwork: Equatable {
             guard server.state != .certChanged, let session = model.session(server.id), session.isOnline else { return [] }
             return (session.status?.incoming ?? []).map { FriendRequest(server: server.id, request: $0) }
         }
-        workspaces = model.share.teams.allWorkspaces
+        workspaces = SystemPlugins.workspaceNavigation(for: model)
         membershipRequests = model.requests.waitingCount
         for pending in approvals {
             resourceNames["\(pending.server)/\(pending.item.resource)"] = model.share.resourceName(pending.item.resource, on: pending.server)
@@ -212,7 +219,7 @@ enum LiveShell {
     /// A project's place, by its row's key: the project ID, or the directory of runs that name
     /// no project (`ProjectEntry.key`).
     static func project(_ key: String) -> String { "project:\(key)" }
-    static func team(_ pending: MultiplayerPending<MultiplayerWorkspace>) -> String { "team:\(pending.id)" }
+    static func team(_ workspace: ShellNetwork.Workspace) -> String { "team:\(workspace.id)" }
 
     /// The key of a project place.
     static func projectKey(of placeID: String) -> String? {
