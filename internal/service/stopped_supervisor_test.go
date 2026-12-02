@@ -84,6 +84,30 @@ stopped:
 	// Owner and the still-active coordinator retain their existing authority.
 	f.call("POST", "/v1/requests/"+second.ID+"/reply", "", map[string]string{"answer": "yes"}, 200, "")
 	f.call("POST", childPath+"/stop", coordinator.Token, struct{}{}, 202, "")
+	select {
+	case id := <-f.p.stops:
+		if id != child.ID {
+			t.Fatalf("stopped %q, want %q", id, child.ID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("child stop not dispatched")
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		var run Run
+		if err := json.Unmarshal(f.call("GET", "/v1/runs/"+coordinator.RunID, "", nil, 200, ""), &run); err != nil {
+			t.Fatal(err)
+		}
+		for _, worker := range run.Workers {
+			if worker.ID == child.ID && worker.State == "stopped" {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child did not reach stopped state")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func TestWorkerControlActorStateGate(t *testing.T) {
