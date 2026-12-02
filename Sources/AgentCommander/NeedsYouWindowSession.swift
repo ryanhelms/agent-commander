@@ -11,9 +11,68 @@ final class NeedsYouWindowSession: WindowSession {
     private var running = Set<String>()
     /// The request open in Needs you, how each request is shown, and what was last seen of it.
     private(set) var review = NeedsYouReviewState()
+    @ObservationIgnored private var elicitationStore: NeedsYouStore?
+    private var elicitationWorkerID: String?
+    @ObservationIgnored private var elicitationLaunch: Task<Void, Never>?
     /// How long a linked request may stay unlisted before it reads as not found: the lists that
     /// would hold it are read after the window opens.
     static let linkGrace: Duration = .seconds(8)
+
+    func bindElicitationStore(_ store: NeedsYouStore) {
+        elicitationStore = store
+    }
+
+    /// Both worker menus use the same command and the same independent popover anchor.
+    func elicitationAccessory(for worker: WorkerPresentation, copy: @escaping (String) -> Void) -> WorkerActionAccessory? {
+        guard !worker.isCoordinator, let session = worker.session, let store = elicitationStore else { return nil }
+        let id = worker.id
+        let model = store.elicitations
+        let controls = ElicitationPanel.Controls(
+            isPresented: Binding(
+                get: { self.elicitationWorkerID == id },
+                set: { shown in
+                    if shown { self.inspectElicitations(of: id) }
+                    else if self.elicitationWorkerID == id { self.inspectElicitations(of: nil) }
+                }),
+            inspection: model.inspection.flatMap { $0.workerID == id ? $0 : nil },
+            refresh: { model.refresh() },
+            edit: { requestID, field, value in model.edit(requestID, field: field, value: value) },
+            reply: { requestID, action in model.reply(id, elicitationID: requestID, action: action) },
+            open: { requestID in model.open(id, elicitationID: requestID) },
+            copy: copy)
+        return WorkerActionAccessory(
+            title: "Input requests…",
+            symbol: "list.bullet.rectangle",
+            accessibilityLabel: "Structured input requests from the agent of \(worker.name)",
+            open: { self.presentElicitations(of: id) },
+            presentation: AnyView(Color.clear.popover(isPresented: controls.isPresented, arrowEdge: .bottom) {
+                ElicitationPanel(workerName: worker.name, client: worker.client, session: session, panel: controls)
+            }))
+    }
+
+    /// A panel or pending launch from the previous run must stop reading out of view.
+    func dismissElicitationPanel() {
+        elicitationLaunch?.cancel()
+        elicitationLaunch = nil
+        inspectElicitations(of: nil)
+    }
+
+    private func presentElicitations(of workerID: String) {
+        elicitationLaunch?.cancel()
+        elicitationLaunch = Task { [weak self] in
+            // Give either menu time to dismiss before presenting from the neighboring anchor.
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.elicitationLaunch = nil
+            self?.inspectElicitations(of: workerID)
+        }
+    }
+
+    private func inspectElicitations(of workerID: String?) {
+        guard workerID != elicitationWorkerID, let store = elicitationStore else { return }
+        elicitationWorkerID = workerID
+        store.elicitations.inspect(workerID, scope: workerID.flatMap { store.elicitationScope($0) })
+    }
 
     /// Opens a request in Needs you from a link. Nothing is checked here: the page reads the
     /// request from the live lists, and says it is looking until they have had time to arrive.
@@ -172,5 +231,12 @@ final class NeedsYouWindowSession: WindowSession {
 extension WindowSessions {
     var needsYouSession: NeedsYouWindowSession? {
         session(NeedsYouWindowSession.self, for: NeedsYouSystemPlugin.pluginID)
+    }
+}
+
+extension NeedsYouStore {
+    /// Supplies the live binding used by the workspace composition call site.
+    var elicitationIntents: @MainActor (WindowSessions) -> Void {
+        { sessions in sessions.needsYouSession?.bindElicitationStore(self) }
     }
 }

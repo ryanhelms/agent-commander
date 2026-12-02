@@ -203,4 +203,16 @@ extension CockpitPresentationState {
     func openNeedsYou(linked id: String) {
         pageSessions.needsYouSession?.open(linked: id)
     }
+
+    func bindWorkerActionAccessory(using actions: WorkspaceIntents) {
+        actions.elicitations?(pageSessions)
+    }
+
+    func workerActionAccessory(for worker: WorkerPresentation, copy: @escaping (String) -> Void) -> WorkerActionAccessory? {
+        pageSessions.needsYouSession?.elicitationAccessory(for: worker, copy: copy)
+    }
+
+    func dismissWorkerActionAccessory() {
+        pageSessions.needsYouSession?.dismissElicitationPanel()
+    }
 }
