@@ -62,7 +62,7 @@ func TestDelegateRegisteredToolForwardsAdvertisedOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requests := make(chan map[string]string, 1)
+	requests := make(chan map[string]string, 3)
 	httpServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/v1/workers/parent-1/frontend-tools/ready" {
 			_, _ = fmt.Fprint(w, `{}`)
@@ -76,6 +76,11 @@ func TestDelegateRegisteredToolForwardsAdvertisedOptions(t *testing.T) {
 			t.Errorf("decode delegate input: %v", err)
 		}
 		requests <- payload
+		if payload["task"] == "refuse" {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = fmt.Fprint(w, `{"error":"denied"}`)
+			return
+		}
 		_, _ = fmt.Fprint(w, `{"id":"worker-1"}`)
 	})}
 	go func() { _ = httpServer.Serve(listener) }()
@@ -107,5 +112,48 @@ func TestDelegateRegisteredToolForwardsAdvertisedOptions(t *testing.T) {
 	got := <-requests
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("delegate forwarded %v, want %v", got, want)
+	}
+	result, err = client.CallTool(t.Context(), &mcp.CallToolParams{Name: "commander_delegate", Arguments: map[string]string{"name": "reader", "task": "review"}})
+	if err != nil || result.IsError {
+		t.Fatalf("delegate without options failed: %+v, %v", result, err)
+	}
+	got = <-requests
+	want = map[string]string{"parent_id": "parent-1", "name": "reader", "task": "review", "client": "", "host": "", "kind": "", "idempotency_key": ""}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("delegate changed omitted option encoding: %v, want %v", got, want)
+	}
+	result, err = client.CallTool(t.Context(), &mcp.CallToolParams{Name: "commander_delegate", Arguments: map[string]string{"name": "reader", "task": "refuse"}})
+	if err != nil || result == nil || !result.IsError {
+		t.Fatalf("service refusal did not reach MCP caller: %+v, %v", result, err)
+	}
+	got = <-requests
+	if got["parent_id"] != "parent-1" || got["task"] != "refuse" {
+		t.Fatalf("refused request was sent with wrong binding: %v", got)
+	}
+	// The managed tool's parent is bound by the connection; an extra input
+	// must never replace it, whether the MCP decoder rejects or ignores it.
+	result, err = client.CallTool(t.Context(), &mcp.CallToolParams{Name: "commander_delegate", Arguments: map[string]string{"name": "reader", "task": "scope", "parent_id": "foreign"}})
+	if err != nil || result == nil {
+		t.Fatalf("parent override call failed unexpectedly: %+v, %v", result, err)
+	}
+	if !result.IsError {
+		got = <-requests
+		if got["parent_id"] != "parent-1" {
+			t.Fatalf("tool input replaced the managed parent: %v", got)
+		}
+	}
+}
+
+func TestDelegateManagedBindingRequiresIdentity(t *testing.T) {
+	for _, env := range []map[string]string{
+		{"AGENT_COMMANDER_RUN_ID": "run", "AGENT_COMMANDER_TOKEN": "token"},
+		{"AGENT_COMMANDER_WORKER_ID": "worker", "AGENT_COMMANDER_TOKEN": "token"},
+		{"AGENT_COMMANDER_WORKER_ID": "worker", "AGENT_COMMANDER_RUN_ID": "run"},
+		{"AGENT_COMMANDER_WORKER_ID": "../worker", "AGENT_COMMANDER_RUN_ID": "run", "AGENT_COMMANDER_TOKEN": "token"},
+		{"AGENT_COMMANDER_WORKER_ID": "worker", "AGENT_COMMANDER_RUN_ID": "../run", "AGENT_COMMANDER_TOKEN": "token"},
+	} {
+		if _, err := buildServer(t.Context(), localapi.New(os.DevNull, "token"), env, nil); err == nil {
+			t.Errorf("accepted incomplete or invalid managed binding: %v", env)
+		}
 	}
 }

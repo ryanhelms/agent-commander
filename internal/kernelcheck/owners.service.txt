@@ -86,6 +86,7 @@ internal/agents/*.go                        agents      # shared managed status 
 internal/worktrees/*.go                     agents      # run worktrees and integration
 internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
 internal/networkclient/*.go                 network     # network client socket selection
+internal/agentsoperations/*.go              agents      # typed Agents operation adapters
 internal/mcpbridge/network*.go              network     # the network tools
 internal/mcpbridge/*.go                     core-tools  # the core mcpbridge tools (item 5.14)
 internal/linear/*.go                        linear

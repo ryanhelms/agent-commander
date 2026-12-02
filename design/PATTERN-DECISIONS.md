@@ -111,6 +111,13 @@ exists. No generic operation dispatch or external catalog is implied.
 [Binding](../internal/service/operation_bindings.go) ·
 [Binding tests](../internal/service/operation_bindings_test.go)
 
+The managed MCP delegation tool uses an Agents-owned typed adapter to build
+the existing delegation request. Its managed connection supplies the run and
+parent; the same local API client carries its credential, and the registered
+route still enforces authorization, launch admission and retry receipts. The
+adapter is fixed to this operation and is not registry-driven dispatch. CLI
+and third-party adapters remain separate work. [Adapter](../internal/agentsoperations/delegate.go)
+
 ## Host, provider, and worker boundaries
 
 The project catalog persists directory identity in the service and associates runs when they are accepted. Each run retains its original checkout for execution and existing authorization. The app and CLI share the API for opening folders and starting runs. Cockpit links identify saved projects or runs by ID and perform navigation only.
