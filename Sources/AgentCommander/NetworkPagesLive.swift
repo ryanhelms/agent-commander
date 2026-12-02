@@ -76,6 +76,7 @@ extension NetworkPagesContent {
                 server.friendRequests = status.incoming
                 server.grants = status.grants
                 server.resources = status.resources
+                server.sharedViewer = NetworkThreadViewer(session: ObjectIdentifier(session), handle: status.handle)
                 server.directory = status.directoryEntries
             }
             server.isAdmin = model.isAdmin(summary.id)
@@ -888,8 +889,16 @@ struct LiveNetworkIntents {
         // Shared
         actions.takeBack = { handover, server in live.takeBack(handover, on: server) }
         actions.revoke = { grant, server in
+            let viewer = model.threadViewer(on: server)
+            let selectedViewer = state.selection.sharedViewer
             state.results.run(NetworkActionResult.key(.grant, grant.id, on: server)) {
-                NetworkActionResult(await model.revoke(grant, on: server))
+                guard let viewer, model.threadViewer(on: server) == viewer,
+                      selectedViewer == nil || selectedViewer == viewer,
+                      let status = model.session(server)?.status,
+                      status.resources.contains(where: { $0.id == grant.resource }), status.grants.contains(grant) else {
+                    return .failed(id: grant.id, server: server, reason: "This grant is no longer listed for you on this server.")
+                }
+                return NetworkActionResult(await model.revoke(grant, on: server))
             }
         }
 

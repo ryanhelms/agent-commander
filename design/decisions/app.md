@@ -66,6 +66,10 @@ The owner workspace feed supplies Network operation lifecycle evidence alongside
 
 Invite and Share keep their existing Network hosts inside a bounded inspector. Their fields scroll within the form and the existing footer keeps the actions in reach. The host keeps the same draft and reports refusals through the existing confirmation and action flow.
 
+## Network Shared review
+
+Shared reviews a listed resource beside its collection or in Full, with a remembered layout and keyboard return to the exact relay and resource row. The resizable aside retains its own scroll. The grant form returns to the same review. Revoke names its grant and checks that the current relay account and listed resource still match before sending.
+
 ## Network Fan-out review
 
 Fan-out reviews the exact sent request beside its list or in Full, keeps the layout for each request and returns focus to its listed row. The dedicated window reads the current relay account’s sent list, including a just-confirmed send while the list catches up. Winner selection and opening a child thread require the current Fan-out and its exact child. The tray keeps its existing sent view.

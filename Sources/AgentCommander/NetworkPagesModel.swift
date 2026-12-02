@@ -93,6 +93,7 @@ struct NetworkPagesContent {
         var friendRequests: [MultiplayerIncoming] = []
         var grants: [MultiplayerGrant] = []
         var resources: [MultiplayerResource] = []
+        var sharedViewer: NetworkThreadViewer? = nil
         var directory: [MultiplayerDirectoryEntry] = []
         var approvals: [MultiplayerApproval] = []
         var incomingAccess: [MultiplayerAccessRequest] = []
@@ -712,8 +713,10 @@ struct NetworkFriendTarget: Equatable, Sendable {
 struct NetworkPagesSelection: Equatable {
     /// `server/resource` of the directory entry in the inspector.
     var directory: String? = nil
-    /// `server/resource` of your resource in the inspector.
+    /// `server/resource` of your resource in review, scoped to the account that listed it.
     var shared: String? = nil
+    var sharedViewer: NetworkThreadViewer? = nil
+    var sharedReview = NetworkApprovalReviewState()
     /// The server the grant sheet is open on. Nil while it is closed.
     var grant: String? = nil
     /// The artifact waiting for its confirmation, with the checkout chosen for it.

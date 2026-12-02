@@ -651,13 +651,19 @@ struct NetworkApprovalsPage: View {
 
 // MARK: - Shared
 
+extension WindowFocus {
+    var sharedRows: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "shared-resource-row") }
+}
+
 struct NetworkSharedTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkSharedRow]
     let selected: String?
     let now: Date
-    let isBusy: Bool
-    /// Opens the resource in the page's aside, where it is shared and its grants revoked.
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
+    var returnTo: NeedsYouReviewState.Return? = nil
+    /// Opens the resource's review, where it is shared and its grants revoked.
     let select: (NetworkSharedRow) -> Void
 
     private static let name = ShellColumn(title: "resource")
@@ -669,7 +675,7 @@ struct NetworkSharedTable: View {
         ShellTable(columns: [Self.name, Self.people, Self.grants, Self.lapses], items: rows,
                    empty: "You share nothing yet. Share a worker or a repository from its menu on the wall.") { row in
             ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows its grants and Share",
-                          select: { select(row) }) {
+                          select: { select(row) }, focus: (scope: focus, voiceOver: spokenRow, key: row.id)) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: row.resource.kind),
                                     tone: row.grants.isEmpty ? .neutral : .working, size: 20)
@@ -692,6 +698,7 @@ struct NetworkSharedTable: View {
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("network-shared-\(row.id)")
+            .modifier(NeedsYouRowReveal(id: returnTo.flatMap { $0.id == row.id ? "network-shared-return-\(row.id)-\($0.token)" : nil }))
         }
     }
 
@@ -723,8 +730,7 @@ struct NetworkSharedInspector: View {
     var body: some View {
         let state = pages.content, actions = pages.actions
         NetworkInspector(title: row.resource.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
-                         note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil,
-                         close: close) {
+                         note: actions.revoke == nil ? "Revoke a grant from the server’s page in the network panel." : nil) {
             if !row.holders.isEmpty {
                 ThemeBand{
                     VStack(alignment: .leading, spacing: Space.s) {
@@ -769,6 +775,7 @@ struct NetworkSharedInspector: View {
                                     revoke(grant, row.server)
                                 })
                             .shellRevealed("revoke-\(key)")
+                            .accessibilityIdentifier("network-shared-revoke-confirmation")
                         }
                     }
                 }
@@ -792,14 +799,6 @@ struct NetworkSharedInspector: View {
         pages.actions.select(next)
     }
 
-    /// Closes the aside, and with it any revoke that waits for its second press.
-    private func close() {
-        var next = pages.selection
-        next.shared = nil
-        next.revoking = nil
-        pages.actions.select(next)
-    }
-
     /// "Consult, up to 10 uses, until 14:30".
     static func caption(_ grant: MultiplayerGrant, now: Date) -> String {
         var parts = [MultiplayerCapability.title(grant.capability)]
@@ -811,35 +810,127 @@ struct NetworkSharedInspector: View {
 
 /// Network, Shared.
 struct NetworkSharedPage: View {
+    @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenRow: String?
     let pages: NetworkPages
-
-    var body: some View {
-        let state = pages.content, actions = pages.actions
-        let rows = state.sharedRows
-        let selected = rows.first { $0.id == pages.selection.shared }
-        NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
-            VStack(alignment: .leading, spacing: Space.s) {
-                ShellBandHeading(title: "You share", count: "\(rows.count)")
-                NetworkSharedTable(rows: rows, selected: selected?.id, now: state.now, isBusy: state.isBusy,
-                                   select: { row in
-                                       var next = pages.selection
-                                       next.shared = row.id
-                                       actions.select(next)
-                                   })
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .pageAside(widthKey: Self.asideKey, isPresented: pages.selection.grant != nil || selected != nil,
-                       label: pages.selection.grant != nil ? "Share" : selected?.resource.name.multiplayerDisplay ?? "Resource") {
-                // Share… in the resource's footer turns the aside into the grant sheet; Cancel returns to it.
-                if let server = pages.selection.grant {
-                    NetworkGrantInspector(server: server, pages: pages)
-                } else if let selected {
-                    NetworkSharedInspector(row: selected, pages: pages)
-                }
-            }
-        }
-    }
 
     /// The width key of the Shared aside: a resource and the grant sheet it opens share it.
     static let asideKey = "network.shared.resource"
+
+    var body: some View {
+        if let focus = pages.focus {
+            page(focus.sharedRows)
+        } else {
+            WindowFocusHolder { page($0.sharedRows) }
+        }
+    }
+
+    private func page(_ focus: WindowFocusScope) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus: focus) }
+    }
+
+    static func listed(_ selection: NetworkPagesSelection, in content: NetworkPagesContent) -> NetworkSharedRow? {
+        guard !content.isUnavailable, let row = content.sharedRows.first(where: { $0.id == selection.shared }) else { return nil }
+        if let viewer = selection.sharedViewer, content.server(row.server)?.sharedViewer != viewer { return nil }
+        return row
+    }
+
+    private func reviewed(width: CGFloat, focus: WindowFocusScope) -> some View {
+        let selection = pages.selection
+        let rows = pages.content.sharedRows
+        let row = Self.listed(selection, in: pages.content)
+        let grantServer = selection.grant
+        let shown = grantServer == nil ? row.map { NeedsYouReviewLayout.shown(selection.sharedReview.mode(for: $0.id), width: width) } : nil
+        let returnTo = selection.sharedReview.returnTo
+        return NetworkPageScaffold(place: NetworkPlace.shared, pages: pages) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "You share", count: "\(rows.count)")
+                NetworkSharedTable(rows: rows, selected: row?.id, now: pages.content.now,
+                                   focus: focus, spokenRow: $spokenRow, returnTo: returnTo, select: open)
+                    .modifier(NetworkApprovalRowReturn(returnTo: returnTo, listed: rows.map(\.id),
+                                                       isCovered: grantServer != nil || shown != nil, rows: focus,
+                                                       voiceOver: $spokenRow))
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .pageAside(widthKey: Self.asideKey, isPresented: grantServer != nil || shown == .aside,
+                       label: grantServer != nil ? "Share" : row?.resource.name.multiplayerDisplay ?? "Resource") {
+                // Share… turns the same aside into the grant sheet. Closing it resumes the review's mode.
+                if let grantServer {
+                    NetworkGrantInspector(server: grantServer, pages: pages)
+                } else if let row, shown == .aside {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        bar(row, shown: .aside, width: width).themePanel()
+                        NetworkSharedInspector(row: row, pages: pages)
+                    }
+                    .id(row.id)
+                }
+            }
+        }
+        .disabled(shown == .full)
+        .accessibilityHidden(shown == .full)
+        .overlay {
+            if let row, shown == .full {
+                fullReview(row, width: width).id(row.id).transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
+    }
+
+    private func bar(_ row: NetworkSharedRow, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        NeedsYouReviewBar(shown: shown, mode: pages.selection.sharedReview.mode(for: row.id),
+                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                          origin: NetworkPlace.title(NetworkPlace.shared), identifier: "network-shared-review",
+                          subject: "resource") { action in
+            var next = pages.selection
+            switch action {
+            case .close:
+                next.sharedReview.close(row.id)
+                next.shared = nil
+                next.sharedViewer = nil
+                next.revoking = nil
+            case .setMode(let mode):
+                next.sharedReview.setMode(mode, for: row.id)
+            case .copy, .answer, .choose, .openSource:
+                return
+            }
+            pages.actions.select(next)
+        }
+    }
+
+    private func fullReview(_ row: NetworkSharedRow, width: CGFloat) -> some View {
+        let state = pages.content
+        return VStack(alignment: .leading, spacing: 0) {
+            bar(row, shown: .full, width: width)
+            ThemeRule()
+            if let working = state.working {
+                ShellAlertBand(kind: .progress, text: working)
+            } else if let failure = state.failure {
+                ShellAlertBand(kind: .failure, text: failure, dismiss: pages.actions.dismissFailure)
+            } else if let notice = state.notice {
+                ShellAlertBand(kind: .success, text: notice, dismiss: pages.actions.dismissNotice)
+            }
+            WorkspacePage {
+                EmptyView()
+            } content: {
+                NetworkSharedInspector(row: row, pages: pages)
+                    .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Details of \(row.resource.name.multiplayerDisplay)")
+        .accessibilityIdentifier("network-shared-review")
+    }
+
+    private func open(_ row: NetworkSharedRow) {
+        var next = pages.selection
+        let viewer = pages.content.server(row.server)?.sharedViewer
+        guard next.shared != row.id || next.sharedViewer != viewer || next.grant != nil else { return }
+        next.shared = row.id
+        next.sharedViewer = viewer
+        next.grant = nil
+        next.revoking = nil
+        pages.actions.select(next)
+    }
 }
