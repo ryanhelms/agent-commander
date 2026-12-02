@@ -168,12 +168,3 @@ extension NeedsYouSystemPlugin {
         [PageContribution(Self.inboxPage, places: [LiveShell.needsYou]) { $0.cockpit.page(Self.inboxPage) }]
     }
 }
-
-extension NetworkSystemPlugin {
-    /// Every network place but People. Without a network page the places keep the placeholder.
-    var pages: [PageContribution] {
-        [PageContribution("\(id).pages", draws: { NetworkPlace.hasPage($0) && $0 != NetworkPlace.people }) { context in
-            context.shell.sessions.networkSession?.page.map { $0(context.place, context.show) }
-        }]
-    }
-}

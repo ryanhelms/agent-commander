@@ -164,7 +164,7 @@ struct NetworkSurfaceInput {
 extension NetworkSystemPlugin {
     /// The network's readouts after the service state, and the fixed time its rows count from:
     /// a countdown drawn by the network's own rows counts from the window's fixed time, when it
-    /// has one. The plugin value is still declared with the shell (ShellSystemPlugins.swift).
+    /// has one. The plugin value is declared in NetworkSystemPlugin.swift.
     @MainActor func windowSurfaces(in window: WindowSurfaceContext) -> WindowSurfaces {
         let now = window.now
         return WindowSurfaces(readouts: [readouts(in: window)],

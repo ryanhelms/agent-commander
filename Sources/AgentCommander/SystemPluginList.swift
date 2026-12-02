@@ -52,6 +52,10 @@ extension WindowSessions {
         return sessions
     }
 
+    /// The network's session for this window. The shell's readers of the network's values
+    /// (ShellLive.swift) go through it, so they name no plugin.
+    var networkSession: NetworkWindowSession? { session(NetworkWindowSession.self, for: NetworkSystemPlugin.pluginID) }
+
     /// True once the live window filed its sessions, so it files them once.
     var holdsLiveSessions: Bool { agents != nil }
 

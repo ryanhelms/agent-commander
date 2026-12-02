@@ -155,7 +155,6 @@ struct ShellNetworkActions {
 }
 
 extension WindowSessions {
-    var networkSession: NetworkWindowSession? { session(NetworkWindowSession.self, for: NetworkSystemPlugin.pluginID) }
     /// The network's state now. Empty in a window without a network session.
     var network: ShellNetwork { networkSession?.network ?? ShellNetwork() }
     var networkActions: ShellNetworkActions { networkSession?.actions ?? ShellNetworkActions() }
