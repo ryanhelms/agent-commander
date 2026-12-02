@@ -26,7 +26,8 @@ import SwiftUI
 //   ContributedToolbarReadouts   organism: `toolbar.readouts` as cells of the toolbar's strip
 //   ContributedRows          organism: `pip.rows` under the PiP's request
 //   ContributedLinkSheet     organism: what a link would open, with Open and Not now
-//   ContributedSearchPanel, ContributedOnboardingList   organisms, provisional and not placed yet
+//   ContributedSearchPanel   organism: providers and results in the workspace toolbar popover
+//   ContributedOnboardingList   organism: a plugin's setup steps
 //
 // The rules:
 //   1. Only a third-party plugin's entries are read here, at most `perPlugin` per plugin and
@@ -793,7 +794,8 @@ struct ContributedToolbarReadouts: View {
         figures.map { figure in
             let value = offline ? ContributionRegistry.offlineFigure : (figure.figure ?? "–")
             return ShellReadout(id: figure.id, label: figure.title, value: value, tone: offline ? .neutral : figure.tone,
-                                spoken: "\(figure.title), \(value), from \(figure.pluginName)")
+                                spoken: "\(figure.title), \(value), from \(figure.pluginName)",
+                                isActionable: figure.opens != nil)
         }
     }
 
@@ -909,83 +911,149 @@ struct ContributedLinkSheet: View {
     }
 }
 
-/// Search across the plugins' providers. Provisional: no place in the window shows it yet. The
-/// query goes to one provider at a time, and only when the person presses Search.
+/// Searches one enabled provider at a time, on Search or Return.
 struct ContributedSearchPanel: View {
+    private enum Focus: Hashable {
+        case query
+        case result(String)
+    }
+
     @Environment(\.theme) private var theme
+    @FocusState private var focus: Focus?
     let providers: [ContributedSearchProvider]
     let host: ContributionHost?
-    @State var query = ""
-    @State var chosen: String?
-    @State var results: [ContributedSearchResult] = []
-    @State var note: String?
-    @State private var isSearching = false
+    let session: WorkspaceSearchSession
+    var focusRequest = 0
+    var dismiss: () -> Void = {}
+    var openResult: () -> Void = {}
 
-    private var provider: ContributedSearchProvider? { providers.first { $0.id == chosen } ?? providers.first }
+    init(providers: [ContributedSearchProvider], host: ContributionHost?, session: WorkspaceSearchSession,
+         focusRequest: Int, dismiss: @escaping () -> Void, openResult: @escaping () -> Void) {
+        self.providers = providers
+        self.host = host
+        self.session = session
+        self.focusRequest = focusRequest
+        self.dismiss = dismiss
+        self.openResult = openResult
+    }
+
+    /// Fixed content for the standalone component render.
+    init(providers: [ContributedSearchProvider], host: ContributionHost?, query: String = "",
+         results: [ContributedSearchResult] = []) {
+        self.providers = providers
+        self.host = host
+        session = WorkspaceSearchSession(provider: providers.first, query: query, results: results)
+    }
 
     var body: some View {
+        @Bindable var session = session
         VStack(alignment: .leading, spacing: Space.s) {
+            Text("Search workspace")
+                .themeType(theme.type.title)
+                .foregroundStyle(.theme(\.color.foreground))
+                .accessibilityAddTraits(.isHeader)
             HStack(spacing: Space.s) {
-                Picker("Search in", selection: Binding(get: { provider?.id ?? "" }, set: { chosen = $0 })) {
-                    ForEach(providers) { Text(verbatim: "\($0.title) (\($0.pluginName))").tag($0.id) }
+                Picker("Search in", selection: Binding(get: { session.provider?.id ?? "" }, set: { id in
+                    session.select(providers.first { $0.id == id })
+                })) {
+                    if providers.isEmpty { Text("No providers").tag("") }
+                    ForEach(providers) {
+                        Text(verbatim: "\($0.title) (\($0.pluginName))").tag($0.id)
+                    }
                 }
-                .labelsHidden().fixedSize()
+                .pickerStyle(.menu)
+                .labelsHidden()
                 .accessibilityLabel("Search in")
-                TextField("Search", text: $query, prompt: Text("Search \(provider?.title ?? "")"))
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(search)
-                Button("Search", action: search).disabled(isSearching || provider == nil || query.trimmingCharacters(in: .whitespaces).isEmpty)
+                .controlSize(.small)
+                .frame(maxWidth: 154)
+                .disabled(providers.isEmpty)
+                TextField("Search query", text: $session.query, prompt: Text(session.provider.map { "Search \($0.title)" } ?? "Search"))
+                    .textFieldStyle(.plain)
+                    .themeType(theme.type.body)
+                    .focused($focus, equals: .query)
+                    .themeFieldBox(focused: focus == .query, height: 30)
+                    .disabled(session.provider == nil)
+                    .onSubmit { session.search(using: host) }
+                    .onKeyPress(.downArrow) {
+                        guard let first = session.results.first else { return .ignored }
+                        focus = .result(first.id)
+                        return .handled
+                    }
+                Button("Search") { session.search(using: host) }
+                    .buttonStyle(ThemeButtonStyle(compact: true))
+                    .disabled(!session.canSearch || host == nil)
             }
-            if let provider {
+            if let provider = session.provider {
                 Text("Your search is sent to the plugin \(provider.pluginName) when you press Search.")
                     .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-            }
-            if let note {
-                Text(verbatim: note).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
-            }
-            VStack(spacing: 0) {
-                ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
-                    if index > 0 { ThemeRule() }
-                    Button {
-                        guard let provider else { return }
-                        Task { await host?.open(provider.handler, item: result.item) }
-                    } label: {
-                        HStack(spacing: Space.s) {
-                            Text(verbatim: result.title).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
-                            if let detail = result.detail {
-                                Text(verbatim: detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
-                            }
-                            Spacer(minLength: Space.s)
-                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.theme(\.color.secondary)).accessibilityHidden(true)
+                switch session.notice {
+                case .empty:
+                    note("\(provider.title) found nothing for that.")
+                case .failed(let failure):
+                    note(failure.sentence, tone: \.color.failure)
+                case nil:
+                    if !session.results.isEmpty {
+                        ThemeRule()
+                        if session.results.count > 9 {
+                            ScrollView { resultRows(provider) }.frame(height: 305)
+                        } else {
+                            resultRows(provider)
                         }
-                        .frame(minHeight: 28).contentShape(Rectangle())
                     }
-                    .buttonStyle(ShellRowButtonStyle())
-                    .accessibilityLabel([result.title, result.detail].compactMap { $0 }.joined(separator: ", "))
-                    .accessibilityHint("Opens it on the plugin’s page")
                 }
+            } else {
+                note("No enabled plugins provide search.")
+            }
+        }
+        .defaultFocus($focus, .query)
+        .onChange(of: focusRequest) { _, _ in focusQuery() }
+        .onChange(of: session.provider == nil, initial: true) { _, _ in focusQuery() }
+        .onExitCommand(perform: dismiss)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Search workspace")
+    }
+
+    private func focusQuery() {
+        focus = session.provider == nil ? nil : .query
+    }
+
+    private func note(_ text: String, tone: KeyPath<Theme, ThemeColor> & Sendable = \.color.secondary) -> some View {
+        Text(verbatim: text).themeType(theme.type.sub).foregroundStyle(.theme(tone))
+    }
+
+    private func resultRows(_ provider: ContributedSearchProvider) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(session.results.enumerated()), id: \.element.id) { index, result in
+                if index > 0 { ThemeRule() }
+                Button { open(result, from: provider) } label: {
+                    HStack(spacing: Space.s) {
+                        Text(verbatim: result.title).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
+                        if let detail = result.detail {
+                            Text(verbatim: detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
+                        }
+                        Spacer(minLength: Space.s)
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.theme(\.color.secondary)).accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 34).contentShape(Rectangle())
+                }
+                .buttonStyle(ShellRowButtonStyle(isSelected: focus == .result(result.id)))
+                .focused($focus, equals: .result(result.id))
+                .onKeyPress(.return) {
+                    open(result, from: provider)
+                    return .handled
+                }
+                .accessibilityLabel([result.title, result.detail].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityHint("Opens it on the plugin’s page")
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Search plugins")
+        .accessibilityLabel("Search results")
     }
 
-    private func search() {
-        guard let provider, let host, !isSearching else { return }
-        isSearching = true
-        note = nil
-        Task {
-            switch await host.search(provider, query: query) {
-            case .success(let found):
-                results = found
-                note = found.isEmpty ? "\(provider.title) found nothing for that." : nil
-            case .failure(let failure):
-                results = []
-                note = failure.sentence
-            }
-            isSearching = false
-        }
+    private func open(_ result: ContributedSearchResult, from provider: ContributedSearchProvider) {
+        Task { await session.open(result, from: provider, using: host, dismiss: openResult) }
     }
 }
 
