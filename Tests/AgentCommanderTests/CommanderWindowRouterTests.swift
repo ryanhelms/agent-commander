@@ -44,7 +44,7 @@ import Testing
     static func wallCatalog() -> CommanderOpenCatalog {
         catalog { item, server in
             switch item {
-            case .remoteWorker(let resource): CommanderOpenDestination.remoteWorker(resource, on: server, among: remoteWorkers) != nil
+            case .remoteWorker(let resource): NetworkWindowRoutes.remoteWorker(resource, on: server, among: remoteWorkers) != nil
             case .review(let request): request == "rv-1" && server == Self.server
             default: true
             }
@@ -117,12 +117,12 @@ import Testing
         }
         let ui = CockpitPresentationState()
         ui.zoomedWorkerID = "local-1"
-        CommanderOpenDestination.zoom(ui, toRemoteWorker: resource, on: server, among: Self.remoteWorkers)
+        NetworkWindowRoutes.zoom(ui, toRemoteWorker: resource, on: server, among: Self.remoteWorkers)
         // The first hand-off listed on that worker, and no local worker beside it.
         #expect(ui.zoomedRemoteWorkerID == Self.remoteWorkers[0].id && ui.zoomedWorkerID == nil)
         // The same resource ID on another server is another worker.
-        #expect(CommanderOpenDestination.remoteWorker("res-ios", on: Self.server, among: Self.remoteWorkers) == nil)
-        #expect(CommanderOpenDestination.remoteWorker("res-ios", on: "srv-home", among: Self.remoteWorkers)?.request == "rq-3")
+        #expect(NetworkWindowRoutes.remoteWorker("res-ios", on: Self.server, among: Self.remoteWorkers) == nil)
+        #expect(NetworkWindowRoutes.remoteWorker("res-ios", on: "srv-home", among: Self.remoteWorkers)?.request == "rq-3")
     }
 
     @Test func anUnknownWorkerOrReviewOpensTheWallWithoutZooming() throws {
@@ -141,7 +141,7 @@ import Testing
         #expect(review.destination(in: CommanderOpenCatalog(places: places)) == .init(place: LiveShell.wall))
         // Nothing zooms for a worker no hand-off runs on.
         let ui = CockpitPresentationState()
-        CommanderOpenDestination.zoom(ui, toRemoteWorker: "res-gone", on: Self.server, among: Self.remoteWorkers)
+        NetworkWindowRoutes.zoom(ui, toRemoteWorker: "res-gone", on: Self.server, among: Self.remoteWorkers)
         #expect(ui.zoomedRemoteWorkerID == nil && ui.zoomedWorkerID == nil)
     }
 

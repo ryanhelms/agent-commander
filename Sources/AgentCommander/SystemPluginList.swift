@@ -25,6 +25,18 @@ extension ShellNetwork {
     @MainActor init(model: MultiplayerModel) { self.init(projecting: model) }
 }
 
+extension SystemPlugins {
+    @MainActor static func hasRemoteWindowWorker(_ resource: String, on server: String,
+                                                 model: MultiplayerModel) -> Bool {
+        NetworkWindowRoutes.remoteWorker(resource, on: server, among: model.share.remoteWorkers) != nil
+    }
+
+    @MainActor static func showNetworkWindowItem(_ item: CommanderOpenRequest.Item, on server: String,
+                                                in ui: CockpitPresentationState, model: MultiplayerModel) {
+        NetworkWindowRoutes.show(item, on: server, in: ui, model: model)
+    }
+}
+
 extension WindowSessions {
     /// The sessions of a window drawn from fixed values: a preview, a render or a test. The live
     /// window files sessions that read its models instead (CockpitView). A value left out files

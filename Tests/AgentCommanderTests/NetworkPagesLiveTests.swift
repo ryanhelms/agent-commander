@@ -29,22 +29,27 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
     @Test func openingAndReadingNeverMovesTheTray() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-read")
         defer { model.close() }
-        let state = NetworkPagesLiveState()
+        let ui = CockpitPresentationState()
+        let state = ui.networkPages
         let (intents, actions) = Self.pages(model, state)
+        func open(_ place: String, _ item: CommanderOpenRequest.Item, on server: String) {
+            CommanderOpenDestination(place: place, server: server, item: item).show(in: ui, model: model)
+            #expect(ui.shellPlace == place)
+        }
         // The tray is on a form the person is filling in.
         model.startAddServer()
         let tray = model.route
 
         let handoff = try #require(model.share.allHandoffs.first)
-        actions.openHandoff(handoff.item.request, handoff.server)
+        open(NetworkPlace.handoffs, .handoff(request: handoff.item.request), on: handoff.server)
         #expect(state.route == .share(handoff.server, .handoffDetail(request: handoff.item.request)))
 
-        actions.openThread(handoff.item.request, handoff.item.title, handoff.server)
+        open(NetworkPlace.threads, .thread(request: handoff.item.request, title: handoff.item.title), on: handoff.server)
         #expect(state.thread == .loading)
         await Self.settle(model) { state.thread != .loading }
         #expect(state.thread.value != nil)
 
-        actions.openAudit("", Self.home)
+        open(NetworkPlace.audit, .audit(resource: ""), on: Self.home)
         await Self.settle(model) { state.audit != .loading }
         #expect(state.audit.value != nil)
 

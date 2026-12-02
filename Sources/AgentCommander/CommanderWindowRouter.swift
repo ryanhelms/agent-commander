@@ -304,7 +304,7 @@ extension CommanderOpenCatalog {
                 return teams.myHosts(on: server).contains { $0.id == resource } || teams.friendHosts(on: server).contains { $0.id == resource }
             case .knowledge(let id): return teams.item(id, on: server) != nil
             case .remoteWorker(let resource):
-                return CommanderOpenDestination.remoteWorker(resource, on: server, among: share.remoteWorkers) != nil
+                return SystemPlugins.hasRemoteWindowWorker(resource, on: server, model: model)
             case .review(let request): return share.live.review(request, on: server) != nil
             case .thread, .audit, .reputation, .server, .needsYou: return true
             }
@@ -313,21 +313,6 @@ extension CommanderOpenCatalog {
 }
 
 extension CommanderOpenDestination {
-    /// The wall's tile for a friend's worker: the first hand-off listed that runs on it. The wall
-    /// lists running hand-offs first, then the newest.
-    static func remoteWorker(_ resource: String, on server: String, among workers: [MultiplayerRemoteWorker]) -> MultiplayerRemoteWorker? {
-        workers.first { $0.server == server && $0.resource == resource }
-    }
-
-    /// Zooms the wall to a remote worker's tile, as choosing the tile does. Nothing changes when
-    /// no hand-off runs on the worker.
-    @MainActor static func zoom(_ ui: CockpitPresentationState, toRemoteWorker resource: String, on server: String,
-                                among workers: [MultiplayerRemoteWorker]) {
-        guard let worker = remoteWorker(resource, on: server, among: workers) else { return }
-        ui.zoomedWorkerID = nil
-        ui.zoomedRemoteWorkerID = worker.id
-    }
-
     /// Shows this destination in the live window: the place, then the item in the window's own
     /// state. The tray's route is never read or moved.
     @MainActor func show(in ui: CockpitPresentationState, model: MultiplayerModel) {
@@ -339,14 +324,10 @@ extension CommanderOpenDestination {
             return
         }
         guard let item, let server else { return }
-        let network = LiveNetworkIntents(model: model, state: ui.networkPages, go: { ui.shellPlace = $0 })
         let teams = ui.teamsPages.pages
         switch item {
-        case .approval(let id): ui.networkPages.open(.share(server, .approval(id)))
-        case .handoff(let request): network.openWork(.handoff, request: request, on: server)
-        case .thread(let request, let title): network.openThread(request, title: title, on: server)
-        case .audit(let resource): network.openAudit(resource, on: server)
-        case .fanout(let request): network.openWork(.fanout, request: request, on: server)
+        case .approval, .handoff, .thread, .audit, .fanout, .remoteWorker, .review:
+            SystemPlugins.showNetworkWindowItem(item, on: server, in: ui, model: model)
         case .group(let id): teams.selection.group = TeamsKey.make(id, on: server)
         case .workspace(let id, let band, let card):
             let key = TeamsKey.make(id, on: server)
@@ -358,9 +339,6 @@ extension CommanderOpenDestination {
             teams.selection.searchServer = server
             teams.selection.hit = TeamsKey.make(resource, on: server)
         case .server: teams.selection.adminServer = server
-        case .remoteWorker(let resource): Self.zoom(ui, toRemoteWorker: resource, on: server, among: model.share.remoteWorkers)
-        // The wall has no review view of its own: its review row opens the review on Hand-offs.
-        case .review(let request): network.openWork(.review, request: request, on: server)
         // Shown above: it has no server.
         case .needsYou: break
         }
