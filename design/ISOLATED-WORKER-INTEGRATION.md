@@ -155,6 +155,46 @@ trusted runner or access the owner service, and test the actual packaged service
 and development builds. Until then, XPC does not provide worker authorization,
 OS isolation, or permission to deliver launch credentials.
 
+## Claude MCP descriptor compatibility
+
+Disposable offline probes exercised the real Claude Code 2.1.334 CLI on macOS
+arm64 27.0.1 and Linux arm64. A new pipe containing synthetic MCP configuration
+was passed to each invocation as an inherited descriptor and named with
+`/dev/fd/<n>`; the macOS probe also checked an unlinked temporary file. On each
+platform, two fresh invocations connected a local fake MCP server. A synthetic
+session created in the temporary home then resumed with the legacy
+`--resume`/`--input-format stream-json` initialization request: the fake server
+started and the CLI returned the expected successful control response. A
+malformed descriptor configuration failed before server startup. On macOS, a
+missing descriptor also failed with `EBADF`. During a deliberately stalled MCP
+startup, SIGINT ended the CLI within two seconds on both platforms and the fake
+MCP child was no longer alive. These observations do not test a blocked pipe
+writer or every descendant and failure path.
+
+The macOS tests used the installed CLI copied into a temporary directory, an
+empty home and environment, a noninteractive stdin, and a sandbox denying
+network access, user-home file access and Keychain service lookups. Denials of
+network and user-home access were checked. The Linux binary was fetched directly
+from the public npm registry package
+`@anthropic-ai/claude-code-linux-arm64@2.1.334`, without npm configuration or
+install scripts. Its archive matched registry SHA-512 integrity
+`usyLSi9ubwuQgJJTG6yJ0jJZ4V6eGT/13gBTf+eSch45BN6FuF/WbFxr4ZKlT6YWFOctwAm7YApglGWXHuIheQ==`;
+the extracted executable's SHA-256 was
+`a15c00ae43f61525d9820ba3b7c723093228dcb5ed26c1285ca9760f7c95adf9`.
+It ran as a non-root user in a disposable network-disabled container with a
+read-only root, temporary home, no credential mounts, dropped capabilities and
+no-new-privileges. Temporary files and the container were removed after testing.
+Registry integrity verifies the downloaded bytes against that registry record;
+it is not an independently verified publisher signature.
+
+The fresh offline invocations reached MCP initialization and then exited without
+a model turn; no real credentials or login were used. These checks do not prove
+credentialed tool calls, other Claude versions, Linux x86, all reattach and
+retry paths, or production worker isolation. A pipe removes this MCP config
+file but does not remove the separate token-bearing `launch.json`, nor the
+credential passed to the intended MCP process. Do not infer current policy
+enforcement or source-control safety for other artifacts from these tests.
+
 ## Required evidence before enabling
 
 Use a real service run and the production launch path, not only a test-created

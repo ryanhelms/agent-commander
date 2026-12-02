@@ -121,6 +121,7 @@ func runManagedTurn(ctx context.Context, j job, dir string, a *api, s *screen, p
 	if err != nil {
 		return "failed", err
 	}
+	defer cmd.Close()
 	if resume {
 		cmd.Args = append(cmd.Args, "--resume", sessionID)
 	} else {

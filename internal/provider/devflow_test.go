@@ -208,10 +208,8 @@ func TestCoordinatorAllowlistAndPrivateBinding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		t.Cleanup(func() { _ = cmd.Close() })
+		data := readAgentConfigFromChild(t, cmd)
 		var conf mcpConfig
 		if err = json.Unmarshal(data, &conf); err != nil {
 			t.Fatal(err)

@@ -11,7 +11,6 @@ import (
 	"io"
 
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -349,35 +348,6 @@ type mcpServer struct {
 	Env     map[string]string `json:"env,omitempty"`
 }
 
-func writeMCPConfig(dir string, servers map[string]mcpServer) (string, error) {
-	data, err := json.Marshal(mcpConfig{servers})
-	if err != nil {
-		return "", err
-	}
-	config, err := os.CreateTemp(dir, "mcp-*.json")
-	if err != nil {
-		return "", err
-	}
-	name := config.Name()
-	if _, err = config.Write(data); err != nil {
-		config.Close()
-		os.Remove(name)
-		return "", err
-	}
-	if err = config.Close(); err != nil {
-		os.Remove(name)
-		return "", err
-	}
-	// The private per-job directory has exactly one active runner.
-	// Replace the previous config atomically so a retried launch uses its new binding.
-	path := filepath.Join(dir, "mcp.json")
-	if err = os.Rename(name, path); err != nil {
-		os.Remove(name)
-		return "", err
-	}
-	return path, nil
-}
-
 // coordinatorTools is what every harness lets a coordinator call without asking;
 // managed sessions deny the rest. TestManagedPolicyCoversRegisteredTools fails
 // until a new Commander tool is listed here or withheld there.
@@ -437,14 +407,17 @@ func agentPolicy(j job) (map[string]mcpServer, string, string) {
 	return servers, base, allowed
 }
 
-func agentCommand(ctx context.Context, j job, dir string) (*exec.Cmd, error) {
+func agentCommand(ctx context.Context, j job, _ string) (*agentProcess, error) {
 	servers, base, allowed := agentPolicy(j)
-	path, err := writeMCPConfig(dir, servers)
+	data, err := json.Marshal(mcpConfig{servers})
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"--print", "--model", managedClaudeModel, "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--strict-mcp-config", "--mcp-config", path, "--tools", "Read,Grep,Glob", "--allowedTools", allowed, "--permission-mode", "dontAsk", "--append-system-prompt", base}
-	cmd := exec.CommandContext(ctx, j.Claude, args...)
+	args := []string{"--print", "--model", managedClaudeModel, "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--strict-mcp-config", "--mcp-config", "/dev/fd/3", "--tools", "Read,Grep,Glob", "--allowedTools", allowed, "--permission-mode", "dontAsk", "--append-system-prompt", base}
+	cmd, err := newAgentProcess(ctx, j.Claude, data, args...)
+	if err != nil {
+		return nil, err
+	}
 	cmd.Dir = j.Worker.Path
 	cmd.Stdin = strings.NewReader(j.Worker.Task)
 	return cmd, nil
@@ -818,6 +791,7 @@ func Runner(jobPath string) error {
 	}
 	cmd, err := agentCommand(ctx, j, filepath.Dir(jobPath))
 	if err == nil {
+		defer cmd.Close()
 		if legacyCoordinatorJob(j) && j.ProviderBinding != "" {
 			err = runClaude(cmd, s, bindLegacyCoordinator(j, s))
 		} else {
@@ -842,28 +816,11 @@ func showAssignment(s *screen, j job) {
 	s.line("Assignment: " + j.Worker.Task)
 }
 
-func runClaude(cmd *exec.Cmd, s *screen, verify ...func(streamEvent) error) error {
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	// Go drains stderr concurrently and waits for the copy before Wait returns.
+func runClaude(cmd *agentProcess, s *screen, verify ...func(streamEvent) error) error {
 	stderr := &lineWriter{s: s}
-	cmd.Stderr = stderr
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	err = render(stdout, s, verify...)
-	if err != nil && cmd.Process != nil {
-		// A malformed provider stream must not leave a child blocked on stdout.
-		_ = cmd.Process.Kill()
-	}
-	waitErr := cmd.Wait()
+	err := cmd.runOutput(func(stdout io.Reader) error { return render(stdout, s, verify...) }, stderr)
 	stderr.flush()
-	if err != nil {
-		return err
-	}
-	return waitErr
+	return err
 }
 
 type lineWriter struct {

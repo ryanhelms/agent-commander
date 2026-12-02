@@ -87,6 +87,7 @@ func TestPromptAndCredentialsStayOutOfArgv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = cmd.Close() })
 	if at := slices.Index(cmd.Args, "--model"); at < 0 || at+1 >= len(cmd.Args) || cmd.Args[at+1] != "opus" {
 		t.Fatal("legacy Claude command did not select Opus")
 	}
@@ -95,16 +96,9 @@ func TestPromptAndCredentialsStayOutOfArgv(t *testing.T) {
 			t.Fatal("sensitive argument or prompt appeared in argv")
 		}
 	}
-	info, err := os.Stat(filepath.Join(dir, "mcp.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("MCP file mode = %o", info.Mode().Perm())
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "mcp.json"))
-	if err != nil {
-		t.Fatal(err)
+	raw := readAgentConfigFromChild(t, cmd)
+	if _, err := os.Stat(filepath.Join(dir, "mcp.json")); !os.IsNotExist(err) {
+		t.Fatalf("MCP config exists on disk: %v", err)
 	}
 	var conf mcpConfig
 	if err = json.Unmarshal(raw, &conf); err != nil {
@@ -157,6 +151,7 @@ func TestCoordinatorPolicySendsProseBeforeBlocking(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() { _ = cmd.Close() })
 			at := slices.Index(cmd.Args, "--append-system-prompt")
 			if at < 0 || strings.Contains(cmd.Args[at+1], instruction) != tc.want {
 				t.Fatalf("unexpected legacy early reply policy for %s", tc.name)
