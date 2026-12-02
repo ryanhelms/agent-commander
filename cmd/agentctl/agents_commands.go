@@ -189,15 +189,6 @@ func delegateCall(args []string) (apiCall, error) {
 	if err := options.Parse(args[1:]); err != nil {
 		return apiCall{}, errInvalidArgs
 	}
-	var emptyOption bool
-	options.Visit(func(option *flag.Flag) {
-		if strings.TrimSpace(option.Value.String()) == "" {
-			emptyOption = true
-		}
-	})
-	if emptyOption {
-		return apiCall{}, errors.New("delegation option values must not be empty")
-	}
 	positional := append([]string{args[0]}, options.Args()...)
 	id, err := runID(positional)
 	if err != nil {

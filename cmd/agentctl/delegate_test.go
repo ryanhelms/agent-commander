@@ -39,6 +39,12 @@ func TestDelegateCLI(t *testing.T) {
 		{"explicit end of options", []string{"delegate", "--", "r-1", "w-1", "reader", "--kind", "review"}, map[string]string{
 			"parent_id": "w-1", "name": "reader", "task": "--kind review",
 		}},
+		{"explicit empty options", []string{"delegate", "--client=", "--host=", "--kind=", "--idempotency-key=", "r-1", "w-1", "reader", "task"}, map[string]string{
+			"parent_id": "w-1", "name": "reader", "task": "task",
+		}},
+		{"whitespace options", []string{"delegate", "--client", " ", "--host", " ", "--kind", " ", "--idempotency-key", " ", "r-1", "w-1", "reader", "task"}, map[string]string{
+			"parent_id": "w-1", "name": "reader", "task": "task", "client": " ", "host": " ", "kind": " ", "idempotency_key": " ",
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,7 +61,6 @@ func TestDelegateCLI(t *testing.T) {
 	for _, args := range [][]string{
 		{"delegate"},
 		{"delegate", "--host"},
-		{"delegate", "--idempotency-key=", "r-1", "w-1", "name", "task"},
 		{"delegate", "--unknown", "x", "r-1", "w-1", "name", "task"},
 		{"delegate", "r-1", "w-1", "name"},
 		{"delegate-coding", "--kind", "review", "r-1", "w-1", "name", "task"},
