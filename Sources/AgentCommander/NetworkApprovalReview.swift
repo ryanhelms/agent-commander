@@ -65,7 +65,7 @@ extension WindowFocus {
 /// row does not hold it, four requests at most.
 ///
 /// The return is to the exact row. It is dropped when the table no longer lists that row, when
-/// the person has pressed a key or the mouse since, when the keyboard is on another row, when
+/// the person has pressed a key or the mouse since, when
 /// anything opens in the aside or the full view, and when the page leaves.
 struct NetworkApprovalRowReturn: ViewModifier {
     let returnTo: NeedsYouReviewState.Return?
@@ -78,6 +78,7 @@ struct NetworkApprovalRowReturn: ViewModifier {
 
     /// The return in progress, from the review closing until the row holds focus or it gives up.
     @State private var returning: NeedsYouRowReturn?
+    @State private var returnStartedAt: TimeInterval = 0
     /// Whether the page is drawn. The window's focus outlives it, so a request that was waiting
     /// when the page left must not be made: it would take the keyboard from another page.
     @State private var presence = NeedsYouListPresence()
@@ -90,6 +91,7 @@ struct NetworkApprovalRowReturn: ViewModifier {
                     return
                 }
                 let first = NeedsYouRowReturn(row: target.id, token: target.token)
+                returnStartedAt = ProcessInfo.processInfo.systemUptime
                 returning = first
                 Task { @MainActor in
                     try? await Task.sleep(for: NeedsYouList.returnDelays[0])
@@ -107,7 +109,8 @@ struct NetworkApprovalRowReturn: ViewModifier {
                 Task { @MainActor in
                     try? await Task.sleep(for: NeedsYouList.returnDelays[asked.attempt + 1])
                     guard presence.isShown, returning == asked else { return }
-                    let next = asked.next(focused: rows.wrappedValue, listed: listed, lastPress: NeedsYouRowReturn.lastPress())
+                    let focused = rows.wrappedValue == asked.row ? asked.row : nil
+                    let next = asked.next(focused: focused, listed: listed, lastPress: NeedsYouRowReturn.lastPress())
                     returning = next
                     if let next { ask(next) }
                 }
@@ -122,10 +125,11 @@ struct NetworkApprovalRowReturn: ViewModifier {
             }
     }
 
-    /// Asks for keyboard and VoiceOver focus on the return's row, unless the row has left, the
-    /// page is covered again, or the person has put the keyboard on another row by now.
+    /// AppKit can focus another row as an aside leaves. A press after this return began cancels
+    /// the request, while automatic focus still goes back to the exact opener.
     private func ask(_ next: NeedsYouRowReturn) {
-        guard !isCovered, listed.contains(next.row), rows.wrappedValue == nil || rows.wrappedValue == next.row else {
+        guard !isCovered, listed.contains(next.row),
+              (NeedsYouRowReturn.lastPress() ?? 0) <= returnStartedAt else {
             returning = nil
             return
         }

@@ -171,7 +171,11 @@ extension NeedsYouReviewFocusTests {
         let row = try #require(preview.content.sharedRows.first { $0.resource.id == "res-docs" && $0.server == NetworkSample.lab })
         preview.selection.shared = row.id
         var focused: WindowFocusTarget?
-        let fixture = NetworkSharedReviewFixture(preview: preview, onFocus: { focused = $0 })
+        // When the beside review leaves, AppKit can passively choose the first visible row.
+        // Repeat that transition even on hosts that keep the first responder on the window.
+        let passiveFallback = width == 1_280 ? preview.content.sharedRows.first?.id : nil
+        let fixture = NetworkSharedReviewFixture(preview: preview, passiveFallback: passiveFallback,
+                                                onFocus: { focused = $0 })
         let window = try await Self.host(fixture, width: CGFloat(width))
         defer { window.close() }
 
@@ -193,6 +197,7 @@ extension NeedsYouReviewFocusTests {
 private struct NetworkSharedReviewFixture: View {
     let preview: NetworkPreviewState
     var revoke: ((MultiplayerGrant) -> Void)? = nil
+    var passiveFallback: String? = nil
     var onFocus: ((WindowFocusTarget?) -> Void)? = nil
     @FocusState private var focused: WindowFocusTarget?
 
@@ -201,6 +206,12 @@ private struct NetworkSharedReviewFixture: View {
         if let revoke { pages.actions.revoke = { grant, _ in revoke(grant) } }
         pages.focus = WindowFocus($focused)
         return NetworkSharedPage(pages: pages)
+            .onChange(of: preview.selection.shared) { _, shared in
+                if shared == nil, let passiveFallback {
+                    focused = WindowFocusTarget(plugin: NetworkSystemPlugin.pluginID,
+                                                key: "shared-resource-row:\(passiveFallback)")
+                }
+            }
             .onChange(of: focused) { _, focus in onFocus?(focus) }
     }
 }
