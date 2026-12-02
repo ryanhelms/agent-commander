@@ -12,6 +12,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 - Managed coordinators can discover shared network resources with `agentctl network-discover`.
 - Managed coordinators can read or wait for network inbox messages with `agentctl network-inbox`.
 - Managed workers can list tools offered for their current frontend follow-up with `agentctl frontend-tools`.
+- Managed coordinators can list contacts and their shared resources with `agentctl network-online`.
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
 - Managed coding workers can commit selected paths with `agentctl commit`.
