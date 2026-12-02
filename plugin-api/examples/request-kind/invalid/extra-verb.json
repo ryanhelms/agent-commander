@@ -1,0 +1,4 @@
+{
+  "tool": "qa.guard.note_write",
+  "verbs": { "always_allow": "Always allow" }
+}

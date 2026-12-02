@@ -28,6 +28,16 @@ extension SystemPlugins {
         AgentsSystemPlugin.followWindowLink(url, in: ui, model: model)
     }
 
+    /// Opens an inbox sign-in item at the place and harness the feature owns.
+    static func harnessSignInDestination(for inboxID: String) -> (harness: String, place: String)? {
+        HarnessAlert.harnessID(inboxID: inboxID).map { ($0, HarnessPlace.signIn) }
+    }
+
+    /// Whether the projected console restriction blocks the ordinary worker controls.
+    static func providerAllowsControl(for worker: WorkerPresentation) -> Bool {
+        worker.consoleRestriction == nil
+    }
+
     static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
         PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
     }
@@ -230,11 +240,13 @@ extension CockpitScreen {
 
 extension WindowSessions {
     func inboxContributions(at now: Date) -> [NeedsYouItem] {
+        let harnessItems = harnessesSession?.inboxItems(at: now) ?? []
         let networkItems = networkSession.map { NetworkInbox.items($0.inbox, at: now) } ?? []
-        return networkItems + (plugins?.hooks.inboxItems(now: now) ?? [])
+        return harnessItems + networkItems + (plugins?.hooks.inboxItems(now: now) ?? [])
     }
 
     func inboxContributionDetail(for id: String) -> NeedsYouDetail? {
+        if let detail = harnessesSession?.inboxDetail(for: id) { return detail }
         let detail = networkSession.flatMap { NetworkInbox.detail(for: id, in: $0.inbox) }
         return detail ?? plugins?.hooks.detail(for: id)
     }
@@ -377,7 +389,7 @@ extension WindowSessions {
     /// reads its models: a session it already holds, or the closures a plugin's session reads.
     func installLive(agents: AgentsWindowSession, ui: CockpitPresentationState,
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
-                     harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
+                     harnesses: HarnessFeed, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
                      pluginSource: CommanderWindowServices,
                      mqtt: @escaping @MainActor () -> MQTTContext?) {
@@ -397,16 +409,18 @@ extension WindowSessions {
                                   recommendations: pluginSource.pluginReleases.recommendationsContext(plugins: pluginSource.plugins)))
         }, for: TeamsSystemPlugin.pluginID)
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
-        install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
+        install(HarnessesWindowSession(harnesses: { HarnessesContext(feed: harnesses) },
+                                       shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
         install(PluginsWindowSession(store: pluginSource.pluginStore, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
     }
 
-    /// The profile and installed plugin tally each go under the ID of the plugin that reads them.
-    /// The shell passes those inputs through to the registry (`LiveShell.navigation`).
+    /// What the window's sessions give its navigation themselves, each filed under the ID of the
+    /// plugin that reads it. The shell passes it on unread (`LiveShell.navigation`).
     var navigationInputs: ShellNavigationState {
         var state = ShellNavigationState()
         state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
+        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses?.tally
         state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins?.tally
         return state
     }
@@ -518,7 +532,6 @@ extension ShellNavigationState {
     /// input, where Teams reads it.
     static func system(isOnline: Bool, runs: [RunSummary], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
-                       harnesses: HarnessTally,
                        inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
         var state = inputs
         state.isOnline = isOnline
@@ -532,7 +545,6 @@ extension ShellNavigationState {
         state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] = network
         state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
             HostsNavigationInput(showsHosts: showsHosts, serviceHost: serviceHost)
-        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
         return state
     }
 

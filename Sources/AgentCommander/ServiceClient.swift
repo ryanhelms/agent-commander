@@ -201,18 +201,18 @@ actor ServiceClient {
         ContributionStream.connect(socket: socket)
     }
 
-    /// Reads one GET answer at `path`, off the request queue and cancellable.
-    nonisolated func read(_ path: String, timeout: Int, reportsStatus: Bool = false) async throws -> Data {
-        try await read(path, timeout: timeout, reportsStatus: reportsStatus) { $0 }
+    /// Reads one answer from the owner route, off the request queue and cancellable.
+    nonisolated func read(_ route: ServiceRoute, timeout: Int, reportsStatus: Bool = false) async throws -> Data {
+        try await read(route, timeout: timeout, reportsStatus: reportsStatus) { $0 }
     }
 
-    nonisolated func read<Value: Sendable>(_ path: String, timeout: Int, reportsStatus: Bool = false,
+    nonisolated func read<Value: Sendable>(_ route: ServiceRoute, timeout: Int, reportsStatus: Bool = false,
                                           decode: @escaping @Sendable (Data) throws -> Value) async throws -> Value {
         let socket = socket
         let transfer = Transfer()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
-                let data = try Self.send(socket: socket, path: path, body: nil, operationID: nil,
+                let data = try Self.send(socket: socket, route: route, body: nil, operationID: nil,
                                          timeout: timeout, transfer: transfer, reportsStatus: reportsStatus)
                 try Task.checkCancellation()
                 return try decode(data)
@@ -243,21 +243,13 @@ actor ServiceClient {
         }
     }
 
-    /// Percent-encodes everything outside the RFC 3986 unreserved set, for one path segment or
-    /// query value.
-    static func percentEncoded(_ value: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-    }
-
     // MARK: Plugin pages (plugin-api/README.md "Declarative pages")
 
     /// A plugin's declarative page: the tree it rendered and each source's current value. The
     /// plugin has five seconds to render, so the call waits a little longer. A refusal carries
     /// its HTTP status (`ServiceStatusError`).
     nonisolated func pluginPage(_ plugin: String, page: String) async throws -> ContractPageView {
-        let data = try await pluginCall("GET", "/\(Self.percentEncoded(plugin))/pages/\(Self.percentEncoded(page))",
+        let data = try await pluginCall(ServiceRoutes.getPluginsIDPagesPage(id: plugin, page: page),
                                         timeout: 8, reportsStatus: true)
         return try JSONDecoder().decode(ContractPageView.self, from: data)
     }
@@ -266,7 +258,7 @@ actor ServiceClient {
     nonisolated func pluginPageCommand(_ plugin: String, page: String, command: String, args: ContractJSON?) async throws -> ContractJSON {
         var body: [String: ContractJSON] = ["command": .string(command)]
         if let args { body["args"] = args }
-        let data = try await pluginCall("POST", "/\(Self.percentEncoded(plugin))/pages/\(Self.percentEncoded(page))/commands",
+        let data = try await pluginCall(ServiceRoutes.postPluginsIDPagesPageCommands(id: plugin, page: page),
                                         body: try JSONEncoder().encode(body), timeout: 8, reportsStatus: true)
         return (try? JSONDecoder().decode([String: ContractJSON].self, from: data))?["result"] ?? .null
     }
@@ -286,15 +278,15 @@ actor ServiceClient {
 
     /// One plugin request, off the request queue and cancellable. No bearer credential is sent:
     /// the routes are the owner's and refuse an Authorization header.
-    nonisolated func pluginCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int,
+    nonisolated func pluginCall(_ route: ServiceRoute, body: Data? = nil, timeout: Int,
                                         reportsStatus: Bool = false) async throws -> Data {
         let socket = socket
         let transfer = Transfer()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
-                let data = try Self.send(socket: socket, path: "/v1/plugins\(rest)", body: body,
+                let data = try Self.send(socket: socket, route: route, body: body,
                                          operationID: nil, timeout: timeout, transfer: transfer,
-                                         reportsStatus: reportsStatus, method: method)
+                                         reportsStatus: reportsStatus)
                 try Task.checkCancellation()
                 return data
             }.value
@@ -333,52 +325,50 @@ actor ServiceClient {
         return expected.socket
     }
 
-    func request(_ path: String, fields: (any Encodable)? = nil, operationID: String? = nil,
+    func request(_ route: ServiceRoute, fields: (any Encodable)? = nil, operationID: String? = nil,
                  expecting expected: ServiceEndpoint.Selection? = nil) throws -> Data {
         let socket = try expected.map { try checkedSocket(expecting: $0) } ?? self.socket
         let body = try fields.map { try JSONEncoder().encode($0) }
         if let expected {
-            return try send(path: path, body: body, operationID: operationID, expecting: expected)
+            return try send(route: route, body: body, operationID: operationID, expecting: expected)
         }
-        return try Self.send(socket: socket, path: path, body: body, operationID: operationID)
+        return try Self.send(socket: socket, route: route, body: body, operationID: operationID)
     }
 
-    func request(_ path: String, body: Data, operationID: String? = nil, reportsStatus: Bool = false,
+    func request(_ route: ServiceRoute, body: Data, operationID: String? = nil, reportsStatus: Bool = false,
                  expecting expected: ServiceEndpoint.Selection) throws -> Data {
-        try send(path: path, body: body, operationID: operationID, reportsStatus: reportsStatus, expecting: expected)
+        try send(route: route, body: body, operationID: operationID, reportsStatus: reportsStatus, expecting: expected)
     }
 
     /// Validates the captured selection at process launch, including for callers off the actor queue.
-    nonisolated func send(path: String, body: Data?, operationID: String? = nil, reportsStatus: Bool = false,
+    nonisolated func send(route: ServiceRoute, body: Data?, operationID: String? = nil, reportsStatus: Bool = false,
                           expecting expected: ServiceEndpoint.Selection) throws -> Data {
-        try Self.send(socket: expected.socket, path: path, body: body, operationID: operationID,
+        try Self.send(socket: expected.socket, route: route, body: body, operationID: operationID,
                       reportsStatus: reportsStatus, launch: { try endpoint.launch($0, expecting: expected) })
     }
 
     /// One request over the owner socket. `transfer`, when given, lets the caller end it early.
     /// With `reportsStatus`, a refusal is a `ServiceStatusError` carrying its HTTP status.
-    static func send(socket: String, path: String, body: Data?, operationID: String?,
-                      timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false,
-                      method: String? = nil) throws -> Data {
-        try send(socket: socket, path: path, body: body, operationID: operationID, timeout: timeout,
-                 transfer: transfer, reportsStatus: reportsStatus, method: method, launch: { try $0.run() })
+    static func send(socket: String, route: ServiceRoute, body: Data?, operationID: String?,
+                     timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false) throws -> Data {
+        try send(socket: socket, route: route, body: body, operationID: operationID, timeout: timeout,
+                 transfer: transfer, reportsStatus: reportsStatus, launch: { try $0.run() })
     }
 
-    private static func send(socket: String, path: String, body: Data?, operationID: String?,
+    private static func send(socket: String, route: ServiceRoute, body: Data?, operationID: String?,
                              timeout: Int = 6, transfer: Transfer? = nil, reportsStatus: Bool = false,
-                             method: String? = nil, launch: (Process) throws -> Void) throws -> Data {
+                             launch: (Process) throws -> Void) throws -> Data {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/curl")
         var args = ["--disable", "--silent", "--show-error", "--max-time", String(timeout), "--noproxy", "*",
-                    "--unix-socket", socket, "--write-out", "\n%{http_code}"]
+                    "--unix-socket", socket, "--write-out", "\n%{http_code}", "--request", route.method]
         if let operationID { args += ["--header", "Idempotency-Key: \(operationID)"] }
-        if let method { args += ["--request", method] }
         let input = Pipe()
         if body != nil {
             args += ["--header", "Content-Type: application/json", "--data-binary", "@-"]
             process.standardInput = input
         }
-        process.arguments = args + ["http://localhost\(path)"]
+        process.arguments = args + ["http://localhost\(route.path)"]
         let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

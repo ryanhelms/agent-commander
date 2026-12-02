@@ -123,6 +123,7 @@ func registerSystemPluginPoints(registry *contributions.Registry) error {
 	for _, register := range []func(*contributions.Registry) error{
 		registerHarnessesPlugin,
 		registerAgentsPoints,
+		registerNeedsYouPoints,
 		registerTeamsPoints,
 		registerLinearPlugin,
 		registerShellPoints,

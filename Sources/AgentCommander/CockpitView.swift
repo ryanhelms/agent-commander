@@ -756,7 +756,6 @@ struct CockpitScreen: View {
                                     place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.sessions.network,
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
                                     serviceHost: shell.sessions.hosts?.serviceName,
-                                    harnesses: shell.sessions.harnesses?.tally ?? HarnessTally(),
                                     openRunID: run?.id, canOpenFolder: canOpenProject,
                                     inputs: shell.sessions.navigationInputs(for: content),
                                     registry: shell.registry)
@@ -988,10 +987,10 @@ struct CockpitScreen: View {
     /// its page: an approval in Approvals with its review beside it, an access request in
     /// Approvals, a friend request in People.
     private func openFromInbox(_ id: String, _ shell: ShellContext) {
-        if let harness = HarnessAlert.harnessID(inboxID: id) {
+        if let destination = SystemPlugins.harnessSignInDestination(for: id) {
             // A signed-out harness opens in the Harnesses mode, shown in the inspector.
-            ui.harnessShown = harness
-            show(place: HarnessPlace.signIn)
+            ui.harnessShown = destination.harness
+            show(place: destination.place)
             return
         }
         if let place = shell.sessions.openNetworkInboxSource(id) {
@@ -1213,7 +1212,7 @@ struct CockpitScreen: View {
             .map { request in { open(request) } }
         // Harness availability is supplied to the Agents operations, along with the window's
         // current focus and existing confirmation route.
-        let controlAllowed = ProviderAvailability.allowsControl(worker.providerAvailability)
+        let controlAllowed = SystemPlugins.providerAllowsControl(for: worker)
         var tileActions = SystemPlugins.workerConsoleActions(
             for: worker, variant: variant, in: actions, ui: ui, allowsControl: controlAllowed,
             openWorker: { toggleZoom(worker.id) },
@@ -1964,7 +1963,7 @@ struct CockpitView: View {
             agents: model.agentsSession,
             ui: ui,
             hosts: { model.hostsContext },
-            harnesses: { HarnessesContext(feed: model.harnesses) },
+            harnesses: model.harnesses,
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
             // Staged adapter updates, for the Harnesses plugin's title-bar notice.
             adapterUpdates: model.adapterUpdates,

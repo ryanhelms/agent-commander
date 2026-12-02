@@ -1,9 +1,10 @@
-package mcpbridge
+package agents
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -110,8 +111,8 @@ func TestStatusWorkerWaitReturnsAsSoonAsDirectDelegationsAreSettled(t *testing.T
 			t.Cleanup(func() { _ = server.Close() })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			got, err := runStatus(ctx, localapi.New(socket, "fixture-token"), route, "coordinator",
-				statusInput{Seconds: 30, WaitForWorkers: tc.workerWait})
+			got, err := RunStatus(ctx, localapi.New(socket, "fixture-token"), route, "coordinator",
+				StatusInput{Seconds: 30, WaitForWorkers: tc.workerWait})
 			if err != nil || requests.Load() != tc.requests {
 				t.Fatalf("got %s after %d fetches, want %d fetches: %v", got, requests.Load(), tc.requests, err)
 			}
@@ -137,5 +138,99 @@ func TestStatusWorkerWaitReturnsAsSoonAsDirectDelegationsAreSettled(t *testing.T
 				t.Fatalf("returned the wrong status snapshot: %s", got)
 			}
 		})
+	}
+}
+
+// The wait compares the projection, so console-only churn must not wake it.
+// At its deadline the existing implementation returns the first snapshot.
+func TestStatusWaitIgnoresOutputChurnAndReturnsInitialSnapshot(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ac-status-timeout-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	listener, err := net.Listen("unix", filepath.Join(dir, "s.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		_, _ = fmt.Fprintf(w, `{"workers":[{"id":"worker","state":"working","output":%q}]}`, fmt.Sprint(n))
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() { _ = server.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := RunStatus(ctx, localapi.New(filepath.Join(dir, "s.sock"), "token"), "/v1/runs/run", "worker", StatusInput{Seconds: 1})
+	if err != nil || requests.Load() < 2 || bytes.Contains(got, []byte("output")) || !bytes.Contains(got, []byte(`"state":"working"`)) {
+		t.Fatalf("status %s, %d requests: %v", got, requests.Load(), err)
+	}
+}
+
+func TestStatusWaitParentCancellation(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ac-status-cancel-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	listener, err := net.Listen("unix", filepath.Join(dir, "s.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := make(chan struct{}, 1)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"workers":[]}`))
+		first <- struct{}{}
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() { _ = server.Close() })
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() {
+		_, err := RunStatus(ctx, localapi.New(filepath.Join(dir, "s.sock"), "token"), "/v1/runs/run", "worker", StatusInput{Seconds: 30})
+		result <- err
+	}()
+	select {
+	case <-first:
+		cancel()
+	case <-time.After(5 * time.Second):
+		t.Fatal("first request never arrived")
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancellation returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("status did not cancel")
+	}
+}
+
+func TestStatusWaitReturnsInitialSnapshotIfPollMissesDeadline(t *testing.T) {
+	dir, err := os.MkdirTemp("", "ac-status-stale-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	listener, err := net.Listen("unix", filepath.Join(dir, "s.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{"workers":[{"id":"child","state":"working","result":"first"}]}`))
+			return
+		}
+		<-r.Context().Done()
+	})}
+	go server.Serve(listener)
+	t.Cleanup(func() { _ = server.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	got, err := RunStatus(ctx, localapi.New(filepath.Join(dir, "s.sock"), "token"), "/v1/runs/run", "worker", StatusInput{Seconds: 1})
+	if err != nil || requests.Load() < 2 || !bytes.Contains(got, []byte(`"result":"first"`)) {
+		t.Fatalf("status %s, %d requests: %v", got, requests.Load(), err)
 	}
 }

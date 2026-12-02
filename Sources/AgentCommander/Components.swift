@@ -24,13 +24,12 @@ enum Tone: Equatable {
 enum AgentClient: Equatable {
     case claude, codex, mcp, other(String)
 
-    var displayName: String {
+    nonisolated var displayName: String {
         switch self {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .mcp: "MCP client"
-        // A plugin's harness is named by its ID in a run; it is shown by its own name.
-        case .other(let name): name.isEmpty ? "Agent" : ContributedHarnessNames.shared.name(for: name) ?? name
+        case .other(let id): id.isEmpty ? "Agent" : ClientIdentity.source?.displayName(forCustomID: id) ?? id
         }
     }
 }
@@ -198,14 +197,50 @@ struct QuestionToolCall: Equatable, Sendable {
     /// The arguments, exactly as the call carries them. An object.
     let arguments: AGUIValue
     let digest: String
+    /// How the plugin that owns the tool asks for the approval to be shown (Go:
+    /// `service.ToolApprovalPresentation`). Nil when the plugin gave none, and when what it gave
+    /// can't be read: the approval then shows with the host's own words.
+    var presentation: Presentation? = nil
 
-    init(tool: String, version: Int, description: String = "", project: String, arguments: AGUIValue, digest: String) {
+    /// The service's choices with the plugin's labels: `allow` and `deny` take the label given for
+    /// them. Every other choice, every ID and the order stay as the service sent them.
+    func labelled(_ choices: [QuestionChoice]) -> [QuestionChoice] {
+        guard let presentation else { return choices }
+        return choices.map { choice in
+            switch choice.id {
+            case Presentation.allowID: QuestionChoice(id: choice.id, label: presentation.allow ?? choice.label)
+            case Presentation.denyID: QuestionChoice(id: choice.id, label: presentation.deny ?? choice.label)
+            default: choice
+            }
+        }
+    }
+
+    /// Display metadata only. It never changes which answers exist or what an answer sends.
+    struct Presentation: Equatable, Sendable {
+        enum Urgency: String, Sendable { case normal, urgent }
+
+        /// The service's two decision IDs for a write approval. A label is matched to its choice
+        /// by these and nothing else.
+        static let allowID = "allow"
+        static let denyID = "deny"
+
+        /// Nil keeps the host's default, which is `normal`.
+        var urgency: Urgency? = nil
+        /// The plugin's label for the `allow` choice. Nil keeps the service's label.
+        var allow: String? = nil
+        /// The plugin's label for the `deny` choice. Nil keeps the service's label.
+        var deny: String? = nil
+    }
+
+    init(tool: String, version: Int, description: String = "", project: String, arguments: AGUIValue, digest: String,
+         presentation: Presentation? = nil) {
         self.tool = tool
         self.version = version
         self.description = description
         self.project = project
         self.arguments = arguments
         self.digest = digest
+        self.presentation = presentation
     }
 }
 
@@ -244,6 +279,9 @@ struct RequestPresentation: Identifiable, Equatable {
     /// The exact write tool call this request approves, when the service says it is one
     /// (`Question.toolCall`). Needs you shows it in full before the person allows it.
     var toolCall: QuestionToolCall? = nil
+    /// The choices as every answering surface labels them: the service's own, with the labels the
+    /// tool's plugin gave for a write approval. The IDs and their order are always the service's.
+    var answerChoices: [QuestionChoice] { toolCall?.labelled(choices) ?? choices }
     /// The asking worker's one tool call that is awaiting this request's approval, resolved from
     /// its whole transcript before the console cuts it to a recent window. A request whose
     /// permission names its call marks that call alone, or none when the ID matches no single
@@ -304,6 +342,30 @@ struct PresentationDetails: Equatable {
     }
 }
 
+/// A worker console's display while its ordinary input controls are unavailable.
+struct WorkerConsoleRestriction: Equatable {
+    /// The feature's immutable inputs to both view producers and the summaries below.
+    private let displayIdentity: AnyHashable
+    let summary: String
+    let controlSummary: String?
+    let suppressesConsoleNotice: Bool
+    let notice: @MainActor (CGFloat, (() -> Void)?) -> AnyView
+    let inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?
+
+    init(displayIdentity: AnyHashable, summary: String, controlSummary: String?,
+         suppressesConsoleNotice: Bool, notice: @escaping @MainActor (CGFloat, (() -> Void)?) -> AnyView,
+         inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?) {
+        self.displayIdentity = displayIdentity
+        self.summary = summary
+        self.controlSummary = controlSummary
+        self.suppressesConsoleNotice = suppressesConsoleNotice
+        self.notice = notice
+        self.inputCue = inputCue
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.displayIdentity == rhs.displayIdentity }
+}
+
 struct WorkerPresentation: Identifiable, Equatable {
     let id: String
     let shortID: String
@@ -336,10 +398,8 @@ struct WorkerPresentation: Identifiable, Equatable {
     /// The provider session the service has bound this worker to. Nil for a legacy or unbound
     /// worker, which has no source inspector and shows its console as before.
     var session: NativeSession? = nil
-    /// Whether the bound local Claude adapter has exited or is being checked after a service
-    /// restart. Nil for every other worker, whose surfaces and gates are unchanged. Independent of
-    /// `state`, which keeps the worker's own Completed, Idle or Unknown.
-    var providerAvailability: ProviderAvailability? = nil
+    /// A console restriction is independent of the worker's task state.
+    var consoleRestriction: WorkerConsoleRestriction? = nil
     /// Every pending request from this worker, in the service's order, each by its own ID. The
     /// first is `request`. Empty where a fixture sets only `request`; see `allRequests`.
     var pendingRequests: [RequestPresentation] = []

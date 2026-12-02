@@ -127,8 +127,8 @@ extension ServiceClient {
     nonisolated func workerHistory(_ workerID: String, source: ConsoleSourceKind, cursor: String? = nil,
                                    limit: Int = 12, turnID: String? = nil,
                                    kind: String? = nil) async throws -> SourcePage {
-        try await historyPage(Self.historyPath(workerID, source: source, cursor: cursor, limit: limit,
-                                               turnID: turnID, kind: kind))
+        try await historyPage(Self.historyRoute(workerID, source: source, cursor: cursor, limit: limit,
+                                                turnID: turnID, kind: kind))
     }
 
     /// The page that holds one record of a worker's provider history: the record whose cursor is
@@ -138,30 +138,44 @@ extension ServiceClient {
     /// history, answers it.
     nonisolated func workerRecord(_ workerID: String, recordCursor: String,
                                   pageCursor: String? = nil) async throws -> SourcePage {
-        try await historyPage(Self.recordPath(workerID, recordCursor: recordCursor, pageCursor: pageCursor))
+        try await historyPage(Self.recordRoute(workerID, recordCursor: recordCursor, pageCursor: pageCursor))
     }
 
     /// The path and query of a one-record read. Only `recordCursor` and, when given, `cursor` are
     /// sent: no source, kind, turn, view or limit. Every value is percent-encoded.
     nonisolated static func recordPath(_ workerID: String, recordCursor: String, pageCursor: String? = nil) -> String {
-        var query = "recordCursor=\(percentEncoded(recordCursor))"
-        if let pageCursor, !pageCursor.isEmpty { query += "&cursor=\(percentEncoded(pageCursor))" }
-        return "/v1/workers/\(percentEncoded(workerID))/history?\(query)"
+        recordRoute(workerID, recordCursor: recordCursor, pageCursor: pageCursor).path
     }
 
-    private nonisolated func historyPage(_ path: String) async throws -> SourcePage {
-        try await read(path, timeout: 20, decode: SourcePage.init(envelope:))
+    private nonisolated static func recordRoute(_ workerID: String, recordCursor: String,
+                                                pageCursor: String?) -> ServiceRoute {
+        ServiceRoutes.getWorkersWorkerHistory(worker: workerID)
+            .appendingQuery([
+                ("recordCursor", recordCursor),
+                ("cursor", pageCursor.flatMap { $0.isEmpty ? nil : $0 }),
+            ])
+    }
+
+    private nonisolated func historyPage(_ route: ServiceRoute) async throws -> SourcePage {
+        try await read(route, timeout: 20, decode: SourcePage.init(envelope:))
     }
 
     /// The path and query of one history page. `turnID` and `kind` narrow the page to one turn's
     /// records of one kind, such as the media parts of a prompt. Every ID is percent-encoded.
     nonisolated static func historyPath(_ workerID: String, source: ConsoleSourceKind, cursor: String? = nil,
                                         limit: Int = 12, turnID: String? = nil, kind: String? = nil) -> String {
-        var query = "limit=\(limit)"
-        if let value = source.queryValue { query += "&source=\(value)" }
-        if let turnID, !turnID.isEmpty { query += "&turnId=\(percentEncoded(turnID))" }
-        if let kind, !kind.isEmpty { query += "&kind=\(percentEncoded(kind))" }
-        if let cursor, !cursor.isEmpty { query += "&cursor=\(percentEncoded(cursor))" }
-        return "/v1/workers/\(percentEncoded(workerID))/history?\(query)"
+        historyRoute(workerID, source: source, cursor: cursor, limit: limit, turnID: turnID, kind: kind).path
+    }
+
+    private nonisolated static func historyRoute(_ workerID: String, source: ConsoleSourceKind, cursor: String?,
+                                                  limit: Int, turnID: String?, kind: String?) -> ServiceRoute {
+        ServiceRoutes.getWorkersWorkerHistory(worker: workerID)
+            .appendingQuery([
+                ("limit", String(limit)),
+                ("source", source.queryValue),
+                ("turnId", turnID.flatMap { $0.isEmpty ? nil : $0 }),
+                ("kind", kind.flatMap { $0.isEmpty ? nil : $0 }),
+                ("cursor", cursor.flatMap { $0.isEmpty ? nil : $0 }),
+            ])
     }
 }

@@ -146,7 +146,7 @@ struct AttentionStack: View {
                                        control: .observing(holder: current.inputHolder), size: 10.5)
                     }
                 }
-                .harnessConsoleSurface(current.client, raised: false)
+                .clientConsoleSurface(current.client, raised: false)
                 // What plugins add under the request: up to three figures, each a way to its page.
                 // A row that opens a place is one more keyboard stop after the request's own
                 // controls. When the row that held the keyboard leaves and no other row is there,

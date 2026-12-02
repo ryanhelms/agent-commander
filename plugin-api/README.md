@@ -57,6 +57,7 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `wall-work-list` | One entry of `wall.work_lists`: a titled list and the page source it follows |
 | `wall-work-list-data` | The page source's `value`: a replacement snapshot of up to 20 work rows |
 | `result-renderer`, `tool-kind` | One entry of `transcript.result_renderers` and `transcript.tool_kinds`: how Pretty draws and words a call of one of the plugin's own tools |
+| `request-kind` | One entry of `needs_you.request_kinds`: optional urgency and labels for the approval choices of a plugin's own write tool |
 | `composer-attachment`, `composer-command`, `context-action` | One entry of `composer.attachments`, `composer.commands` and `context.actions` |
 | `search-provider`, `onboarding-step`, `open-handler`, `url-handler` | One entry of `search.providers`, `onboarding.steps`, `open.handlers` and `url.handlers` |
 | `page-view`, `page-source` | The page and data frames the owner routes send the app |
