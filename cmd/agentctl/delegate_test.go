@@ -115,8 +115,9 @@ func TestDelegateCLIRetry(t *testing.T) {
 	if err := json.Unmarshal(raw, &runInfo); err != nil {
 		t.Fatal(err)
 	}
+	var coordinator service.LaunchSpec
 	select {
-	case <-launched:
+	case coordinator = <-launched:
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -126,7 +127,7 @@ func TestDelegateCLIRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invoke := func(args []string) ([]byte, error) {
+	invoke := func(token string, args []string) ([]byte, error) {
 		t.Helper()
 		encoded, err := json.Marshal(args)
 		if err != nil {
@@ -134,10 +135,10 @@ func TestDelegateCLIRetry(t *testing.T) {
 		}
 		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestDelegateCLIProcess$")
 		cmd.Env = append(os.Environ(), "AGENT_COMMANDER_TEST_DELEGATE_CHILD=1", "AGENT_COMMANDER_TEST_DELEGATE_ARGS="+string(encoded),
-			"AGENT_COMMANDER_HOME="+dir, "AGENT_COMMANDER_SOCKET="+socket, "AGENT_COMMANDER_TOKEN=")
+			"AGENT_COMMANDER_HOME="+dir, "AGENT_COMMANDER_SOCKET="+socket, "AGENT_COMMANDER_TOKEN="+token)
 		return cmd.CombinedOutput()
 	}
-	first, err := invoke(args)
+	first, err := invoke("", args)
 	if err != nil {
 		t.Fatalf("first delegation: %v: %s", err, first)
 	}
@@ -153,7 +154,7 @@ func TestDelegateCLIRetry(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	second, err := invoke(args)
+	second, err := invoke("", args)
 	if err != nil {
 		t.Fatalf("retried delegation: %v: %s", err, second)
 	}
@@ -163,17 +164,43 @@ func TestDelegateCLIRetry(t *testing.T) {
 	}
 	changed := append([]string(nil), args...)
 	changed[len(changed)-1] = "different task"
-	if output, err := invoke(changed); err == nil || !strings.Contains(string(output), "idempotency key already used for another operation") {
+	if output, err := invoke("", changed); err == nil || !strings.Contains(string(output), "idempotency key already used for another operation") {
 		t.Fatalf("retry with changed task did not report a conflict: %s (%v)", output, err)
 	}
 	if len(launched) != 0 {
 		t.Fatal("retry launched a second worker")
 	}
+	// The same key belongs to a different receipt when the authenticated
+	// coordinator, rather than the local owner, performs the request.
+	managed, err := invoke(coordinator.Token, args)
+	if err != nil {
+		t.Fatalf("managed delegation: %v: %s", err, managed)
+	}
+	var managedWorker service.Worker
+	if err := json.Unmarshal(managed, &managedWorker); err != nil || managedWorker.ID == "" || managedWorker.ID == worker.ID {
+		t.Fatalf("managed principal did not receive its own worker: %s (%v)", managed, err)
+	}
+	select {
+	case spec := <-launched:
+		if spec.ID != managedWorker.ID {
+			t.Fatalf("managed launch ID %q differs from receipt %q", spec.ID, managedWorker.ID)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	managedRetry, err := invoke(coordinator.Token, args)
+	var managedAgain service.Worker
+	if err != nil || json.Unmarshal(managedRetry, &managedAgain) != nil || managedAgain.ID != managedWorker.ID {
+		t.Fatalf("managed retry did not return its own receipt: %s (%v)", managedRetry, err)
+	}
+	if len(launched) != 0 {
+		t.Fatal("managed retry launched a second worker")
+	}
 	state, err := api.Do(ctx, "GET", "/v1/runs/"+runInfo.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(state, &runInfo); err != nil || len(runInfo.Workers) != 2 {
+	if err := json.Unmarshal(state, &runInfo); err != nil || len(runInfo.Workers) != 3 {
 		t.Fatalf("unexpected run state after retry: %s (%v)", state, err)
 	}
 }
