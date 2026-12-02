@@ -53,8 +53,9 @@ import Testing
         network.isAdmin = true
         var inputs = ShellNavigationState()
         inputs[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
+        inputs[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins
         return LiveShell.navigation(runs: ShellLiveTests.runs, openRunPath: nil, composing: false, place: LiveShell.wall,
-                                    needsYou: 2, network: network, showsHosts: true, plugins: plugins,
+                                    needsYou: 2, network: network, showsHosts: true,
                                     canOpenFolder: true, inputs: inputs)
     }
 

@@ -215,19 +215,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.11] Hosts, app half: 0 entries in 0 files
 
-[5.13] Plugins, Settings and Appearance: 9 entries in 3 files
-Sources/AgentCommander/CockpitView.swift
-    PluginPlace
-    PluginPlace.afterWithdrawal
-    PluginProject
-    PluginTally
-    PluginsContext
-    PluginsPage
-Sources/AgentCommander/ContributionMirror.swift
-    Plugin
-Sources/AgentCommander/ShellLive.swift
-    PluginPlace
-    PluginTally
+[5.13] Plugins, Settings and Appearance: 0 entries in 0 files
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
