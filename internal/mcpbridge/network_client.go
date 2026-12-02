@@ -73,3 +73,11 @@ func (c *deviceCoordinator) post(ctx context.Context, verb string, body json.Raw
 	}
 	return data, nil
 }
+
+// NetworkOnline uses the same bounded device transport as the managed MCP
+// online tool. The device independently attests the coordinator on each call.
+func NetworkOnline(ctx context.Context, socket, token, run, actor string) (json.RawMessage, error) {
+	client := newDeviceCoordinator(socket, token, run, actor)
+	defer client.client.CloseIdleConnections()
+	return client.post(ctx, "online", json.RawMessage(`{}`))
+}
