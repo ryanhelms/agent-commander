@@ -6,7 +6,7 @@ import SwiftUI
 // supplies a status of its own.
 
 enum MultiplayerLaunch {
-    static let panelVariable = "AGENT_COMMANDER_NETWORK_PANEL"
+    static let panelVariable = ShellStateLocation.reviewPanelVariable
     /// Shows the live network panel in the cockpit window instead of the cockpit.
     static let showsPanelInWindow = ProcessInfo.processInfo.environment[panelVariable] == "1"
 }

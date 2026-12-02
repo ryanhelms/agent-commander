@@ -134,7 +134,7 @@ private func delta(_ operations: String...) -> String {
 
     @Test func receiptsAreIdentifiedWithoutTheirText() throws {
         let run = try content([workerJSON("w", control: controlJSON(messages: [messageJSON("fu-1", "queued")]))])
-        let receipts = try #require(try presented("w", in: run).followUpReceipts)
+        let receipts = try #require(try presented("w", in: run).console.followUpReceipts)
         let words = receipts.summary + receipts.statement(for: try #require(receipts.lead))
             + (receipts.handBackStatement ?? "")
         #expect(!words.contains("secret follow-up body"))
@@ -150,7 +150,7 @@ private func delta(_ operations: String...) -> String {
             requests: [requestJSON("q-other", worker: "other"), requestJSON("q-done", worker: "w", status: "answered"),
                        requestJSON("q-first", worker: "w"), requestJSON("q-second", worker: "w")])
         let worker = try presented("w", in: run)
-        let receipts = try #require(worker.followUpReceipts)
+        let receipts = try #require(worker.console.followUpReceipts)
         #expect(receipts.blockingRequest?.id == "q-first")
         #expect(receipts.blockingRequest?.workerID == "w")
         #expect(receipts.blockerLabel == "waits for approval q-first")
@@ -160,6 +160,17 @@ private func delta(_ operations: String...) -> String {
         // The same request is the focused worker's inline form, so activation focuses it there.
         let ui = CockpitPresentationState()
         ui.zoomedWorkerID = "w"
+        let intents = WorkspaceIntents(selectRun: { _ in }, reply: { _, _ in false }, stopRun: { _ in },
+                                       reconnect: {}, dismissNotice: {}, createRun: { _, _, _, _ in })
+        var opened: [String] = []
+        let actions = SystemPlugins.workerConsoleActions(
+            for: worker, variant: .focused, in: intents, ui: ui, allowsControl: true,
+            openWorker: {}, focusWorker: {}, confirmStop: {},
+            openBlockingRequest: { opened.append($0.id) })
+        let openBlocker = try #require(actions.openFollowUpBlocker)
+        openBlocker()
+        #expect(opened == ["q-first"])
+
         let cockpit = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [], selected: run,
                                      pending: run.awaiting, sending: [])
         #expect(cockpit.inlineRequestID(ui) == receipts.blockingRequest?.id)
@@ -175,7 +186,7 @@ private func delta(_ operations: String...) -> String {
              workerJSON("idle", control: controlJSON(messages: [messageJSON("fu-3", "queued")]))],
             requests: [questionJSON("q-free", worker: "w"), requestJSON("q-choice", worker: "w"),
                        questionJSON("q-only", worker: "asks"), questionJSON("q-idle", worker: "idle")])
-        let receipts = try #require(try presented("w", in: run).followUpReceipts)
+        let receipts = try #require(try presented("w", in: run).console.followUpReceipts)
         #expect(receipts.blockingRequest?.id == "q-choice")
         #expect(receipts.blockerLabel == "waits for approval q-choice")
         let statement = receipts.statement(for: try #require(receipts.lead))
@@ -183,10 +194,10 @@ private func delta(_ operations: String...) -> String {
         #expect(!statement.contains("q-free"))
 
         // A worker with only a free-form question: its active turn, otherwise the neutral queue.
-        let asks = try #require(try presented("asks", in: run).followUpReceipts)
+        let asks = try #require(try presented("asks", in: run).console.followUpReceipts)
         #expect(asks.queuedBlocker == .turn("turn-2"))
         #expect(asks.blockingRequest == nil)
-        let idle = try #require(try presented("idle", in: run).followUpReceipts)
+        let idle = try #require(try presented("idle", in: run).console.followUpReceipts)
         #expect(idle.queuedBlocker == .unreported)
         #expect(idle.statement(for: try #require(idle.lead))
             .contains("Commander is waiting for the runner to claim it."))
@@ -198,12 +209,12 @@ private func delta(_ operations: String...) -> String {
             workerJSON("none", control: controlJSON(messages: [messageJSON("b", "queued")])),
             workerJSON("blank", control: controlJSON(activeTurn: "", messages: [messageJSON("c", "queued")]))
         ])
-        let turn = try #require(try presented("turn", in: run).followUpReceipts)
+        let turn = try #require(try presented("turn", in: run).console.followUpReceipts)
         #expect(turn.queuedBlocker == .turn("turn-4a1f2c3d9e"))
         #expect(turn.blockerLabel == "waits for turn turn-4a1")
         #expect(turn.blockingRequest == nil)
         for id in ["none", "blank"] {
-            let receipts = try #require(try presented(id, in: run).followUpReceipts)
+            let receipts = try #require(try presented(id, in: run).console.followUpReceipts)
             #expect(receipts.queuedBlocker == .unreported)
             #expect(receipts.blockerLabel == "waiting")
             #expect(receipts.blockingRequest == nil)
@@ -248,7 +259,7 @@ private func delta(_ operations: String...) -> String {
         let held = controlJSON(activeTurn: "turn-1", messages: [messageJSON("fu-1", "queued")])
         try reducer.apply(frame: snapshot([workerJSON("w", control: held)], requests: [requestJSON("q-1", worker: "w")]))
         func current() throws -> FollowUpReceipts? {
-            try presented("w", in: RunContent(run: #require(reducer.runs.first))).followUpReceipts
+            try presented("w", in: RunContent(run: #require(reducer.runs.first))).console.followUpReceipts
         }
         #expect(try current()?.lead?.status == .queued)
         #expect(try current()?.blockingRequest?.id == "q-1")
@@ -264,13 +275,13 @@ private func delta(_ operations: String...) -> String {
         let settled = try #require(try current())
         #expect(settled.lead == nil)
         #expect(settled.retainedOutcome == FollowUpReceipt(id: "fu-1", status: "completed", generation: 3))
-        #expect(try presented("w", in: RunContent(run: #require(reducer.runs.first))).queuedFollowUps == 0)
+        #expect(try presented("w", in: RunContent(run: #require(reducer.runs.first))).console.queuedFollowUps == 0)
 
         // A fresh snapshot after a reconnect shows the same receipt.
         var reconnected = AGUIWorkspaceReducer()
         try reconnected.apply(frame: snapshot([workerJSON("w", control: controlJSON(
             activeTurn: "turn-2", messages: [messageJSON("fu-1", "completed")]))]))
-        let after = try presented("w", in: RunContent(run: #require(reconnected.runs.first))).followUpReceipts
+        let after = try presented("w", in: RunContent(run: #require(reconnected.runs.first))).console.followUpReceipts
         #expect(after?.retainedOutcome == settled.retainedOutcome)
 
         // A new follow-up leads; the earlier outcome is still retained beside it.
@@ -286,7 +297,7 @@ private func delta(_ operations: String...) -> String {
                 messageJSON("done", "completed"), messageJSON("running", "processing"),
                 messageJSON("next", "queued")]))],
             requests: [requestJSON("q-1", worker: "w")])
-        let receipts = try #require(try presented("w", in: run).followUpReceipts)
+        let receipts = try #require(try presented("w", in: run).console.followUpReceipts)
         #expect(receipts.shownOpen.map(\.id) == ["running", "next"])
         #expect(receipts.further.isEmpty)
         #expect(receipts.retainedOutcome?.id == "done")
@@ -316,16 +327,16 @@ private func delta(_ operations: String...) -> String {
             workerJSON("legacy", control: controlJSON(generation: 3, messages: [messageJSON("a", "queued", generation: nil)])),
             workerJSON("released", control: controlJSON(held: false, generation: 3, messages: [messageJSON("a", "queued")]))
         ])
-        let one = try #require(try presented("one", in: run).followUpReceipts)
+        let one = try #require(try presented("one", in: run).console.followUpReceipts)
         #expect(one.handBackCancels.map(\.id) == ["a"])
         #expect(one.handBackNote == "cancels 1 queued follow-up")
         let statement = try #require(one.handBackStatement)
         #expect(statement.contains("follow-up a,"))
         #expect(!statement.contains("follow-up b"))
-        #expect(try presented("two", in: run).followUpReceipts?.handBackNote == "cancels 2 queued follow-ups")
+        #expect(try presented("two", in: run).console.followUpReceipts?.handBackNote == "cancels 2 queued follow-ups")
         for id in ["stale", "claimed", "legacy", "released"] {
-            #expect(try presented(id, in: run).followUpReceipts?.handBackNote == nil, "\(id)")
-            #expect(try presented(id, in: run).followUpReceipts?.handBackStatement == nil, "\(id)")
+            #expect(try presented(id, in: run).console.followUpReceipts?.handBackNote == nil, "\(id)")
+            #expect(try presented(id, in: run).console.followUpReceipts?.handBackStatement == nil, "\(id)")
         }
     }
 
@@ -336,7 +347,7 @@ private func delta(_ operations: String...) -> String {
         func current() throws -> FollowUpReceipts {
             let run = try #require(reducer.runs.first)
             let worker = try presented("w", in: RunContent(run: run))
-            return try #require(worker.followUpReceipts)
+            return try #require(worker.console.followUpReceipts)
         }
         #expect(try current().handBackCancels.map(\.id) == ["waiting"])
 
@@ -363,11 +374,11 @@ private func delta(_ operations: String...) -> String {
             workerJSON("codex", harness: "codex", control: controlJSON(messages: messages)),
             workerJSON("empty", control: controlJSON(messages: []))
         ])
-        #expect(try presented("claude", in: run).followUpReceipts != nil)
+        #expect(try presented("claude", in: run).console.followUpReceipts != nil)
         let codex = try presented("codex", in: run)
-        #expect(codex.followUpReceipts == nil)
-        #expect(codex.queuedFollowUps == 1)
-        #expect(try presented("empty", in: run).followUpReceipts == nil)
-        #expect(run.coordinator?.followUpReceipts == nil)
+        #expect(codex.console.followUpReceipts == nil)
+        #expect(codex.console.queuedFollowUps == 1)
+        #expect(try presented("empty", in: run).console.followUpReceipts == nil)
+        #expect(run.coordinator?.console.followUpReceipts == nil)
     }
 }

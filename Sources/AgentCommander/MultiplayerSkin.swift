@@ -10,32 +10,16 @@ import SwiftUI
 // skin and no atom asks which theme is active.
 // No stock macOS control is drawn here. Each control is a Button, Menu, Toggle or text field
 // underneath, so keyboard focus, the focus ring, VoiceOver and the menu bar panel behave natively.
-//   Atoms:      MultiplayerSpinner, MultiplayerMark, MultiplayerMeter
+//   Atoms:      MultiplayerMark, MultiplayerMeter
 //   Molecules:  MultiplayerSegments, MultiplayerHashChip, MultiplayerAgentChip,
 //               MultiplayerStatusStrip, MultiplayerTabBar, MultiplayerReadout
-// The field box, the menu field and the lamp's pulse are in ThemeVocabulary.swift.
+// The field box, the menu field, the lamp's pulse and the spinner are in ThemeVocabulary.swift.
+// `MultiplayerSpinner` is the network's name for `ThemeSpinner`.
 
 // MARK: - Atoms
 
-/// Work in progress: an arc that turns, or stands still when motion is reduced.
-struct MultiplayerSpinner: View {
-    var size: CGFloat = 12
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-            let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1
-            Circle()
-                .trim(from: 0.08, to: 0.7)
-                .stroke(ThemeRole.focus, style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
-                .rotationEffect(.degrees(turn * 360))
-        }
-        .frame(width: size, height: size)
-        .accessibilityElement()
-        .accessibilityAddTraits(.isStaticText)
-        .accessibilityLabel("In progress")
-    }
-}
+/// Work in progress, by the name the network's views call it.
+typealias MultiplayerSpinner = ThemeSpinner
 
 /// The square mark of a thing that isn't a person: an agent, a repository, a state.
 struct MultiplayerMark: View {

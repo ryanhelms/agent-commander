@@ -14,7 +14,8 @@ The increment contracts give the dense pages to the tray, so the owner had to ag
 ## Deferred
 
 - **Control stays in the tray.** No plan gives the window a hand-over composer: the table below keeps Take back in the tray, and [the redesign plan](MAIN-WINDOW-REDESIGN-PLAN.md)'s increment 4 covers only control state on the tile (`WallControlDock`). Removing the tray's control page would leave `handOver()` unreachable. A window composer would be a new plan item.
-- **Watch's zoom is not yet checked in a window.** A request from Watch zooms the wall to the worker's remote tile. That needs a live run, so it has been checked in tests only, not in a running window.
+
+Watch opened the addressed remote worker on a running wall from the physical menu-bar panel in the signed integration fixture. [Running-window verification](demos/main-window-6/README.md)
 
 ## What stays and what moves
 

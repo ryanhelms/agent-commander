@@ -30,6 +30,20 @@ struct WorkspaceSplitGeometry: Equatable {
     static let divider: CGFloat = 1
     /// The coordinator's share never leaves this range, whatever the window allows.
     static let fractionLimits: ClosedRange<Double> = 0.2...0.6
+
+    static let fractionPreferenceKey = "coordinatorSplitFraction"
+
+    /// A saved share is usable only when it is a position the divider could have set.
+    static func storedFraction(in defaults: UserDefaults = .standard) -> Double? {
+        guard let stored = defaults.object(forKey: fractionPreferenceKey) as? Double,
+              fractionLimits.contains(stored) else { return nil }
+        return stored
+    }
+
+    static func saveFraction(_ fraction: Double, in defaults: UserDefaults = .standard) {
+        defaults.set(fraction, forKey: fractionPreferenceKey)
+    }
+
     /// The least the coordinator keeps in a window too narrow for both preferred minimums.
     static let narrowCoordinatorWidth: CGFloat = 220
 
