@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -116,5 +117,26 @@ func TestSendCLIImplementsAdvertisedMCPFields(t *testing.T) {
 	}
 	if _, err := command.call([]string{"send", "w-1", "text"}); err != nil {
 		t.Errorf("CLI requires optional idempotency key: %v", err)
+	}
+	var keySchema jsonschema.Schema
+	if err := json.Unmarshal(schema.Properties["idempotency_key"], &keySchema); err != nil {
+		t.Fatal(err)
+	}
+	keyValidator, err := keySchema.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"", "  "} {
+		if err := keyValidator.Validate(key); err != nil {
+			t.Fatalf("MCP schema rejects key %q: %v", key, err)
+		}
+		call, err := command.call([]string{"send", "--idempotency-key", key, "w-1", "text"})
+		input, ok := call.input.(map[string]string)
+		if err != nil || !ok || input["idempotency_key"] != key {
+			t.Errorf("CLI did not preserve schema-accepted key %q: %#v (%v)", key, call, err)
+		}
+	}
+	if _, err := command.call([]string{"send", "--idempotency-key"}); err == nil {
+		t.Fatal("CLI accepted a flag with no key value")
 	}
 }

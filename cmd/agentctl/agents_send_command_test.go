@@ -30,7 +30,7 @@ func TestSendCall(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"send"}, {"send", "w-1"}, {"send", "--unknown", "w-1", "text"},
-		{"send", "--idempotency-key", "", "w-1", "text"}, {"send", "../other", "text"},
+		{"send", "--idempotency-key"}, {"send", "../other", "text"},
 		{"send", "--idempotency-key", "one", "--idempotency-key", "two", "w-1", "text"},
 	} {
 		if _, err := sendCall(args); err == nil {
@@ -155,8 +155,8 @@ func TestSendCLIAndMCP(t *testing.T) {
 	if output, err := command(neighbor.Token, "send", worker.ID, "unauthorized"); err == nil || !strings.Contains(string(output), "(403)") {
 		t.Fatalf("unrelated worker was not rejected: %s (%v)", output, err)
 	}
-	if output, err := command(coordinator.Token, "send", neighbor.ID, "without a key"); err != nil || !strings.Contains(string(output), "without a key") {
-		t.Fatalf("send without optional key: %s (%v)", output, err)
+	if output, err := command(coordinator.Token, "send", "--idempotency-key", "", neighbor.ID, "without a key"); err != nil || !strings.Contains(string(output), "without a key") {
+		t.Fatalf("send with empty key: %s (%v)", output, err)
 	}
 
 	// Inspect and call the actual managed MCP server. Its three input fields
@@ -205,6 +205,25 @@ func TestSendCLIAndMCP(t *testing.T) {
 	raw, err := callMCP(ctx, session, "commander_send", map[string]string{"worker_id": worker.ID, "text": text, "idempotency_key": "retry-key"})
 	if err != nil || json.Unmarshal(raw, &second) != nil || second.ID != first.ID {
 		t.Fatalf("MCP retry did not find CLI receipt: %s (%v)", raw, err)
+	}
+	// An empty key opts out of receipts; the second submission sees the
+	// already-queued follow-up instead of replaying the first one.
+	if raw, err := callMCP(ctx, session, "commander_send", map[string]string{"worker_id": neighbor.ID, "text": "without a key", "idempotency_key": ""}); err == nil || !strings.Contains(err.Error(), "(409)") {
+		t.Fatalf("empty key unexpectedly replayed a receipt: %s (%v)", raw, err)
+	}
+	spaceWorker := delegate("whitespace-key")
+	output, err = command(coordinator.Token, "send", "--idempotency-key", "  ", spaceWorker.ID, "space-key message")
+	var spaceReceipt service.WorkerFollowUp
+	if err != nil || json.Unmarshal(output, &spaceReceipt) != nil || spaceReceipt.ID == "" {
+		t.Fatalf("send with whitespace key: %s (%v)", output, err)
+	}
+	raw, err = callMCP(ctx, session, "commander_send", map[string]string{"worker_id": spaceWorker.ID, "text": "space-key message", "idempotency_key": "  "})
+	var spaceReplay service.WorkerFollowUp
+	if err != nil || json.Unmarshal(raw, &spaceReplay) != nil || spaceReplay.ID != spaceReceipt.ID {
+		t.Fatalf("MCP did not recover whitespace-key receipt: %s (%v)", raw, err)
+	}
+	if raw, err := callMCP(ctx, session, "commander_send", map[string]string{"worker_id": spaceWorker.ID, "text": "changed", "idempotency_key": "  "}); err == nil || !strings.Contains(err.Error(), "(409)") {
+		t.Fatalf("whitespace key accepted a different intent: %s (%v)", raw, err)
 	}
 
 	path := "/v1/workers/" + worker.ID

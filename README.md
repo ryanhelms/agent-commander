@@ -247,7 +247,7 @@ Each plugin runs as its own process with a stripped environment, and never recei
 
 From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. An empty key opts out of retry receipts; other keys are used exactly as supplied. Use `--` before question text that begins with `--`.
 
-From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key.
+From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key. An empty key opts out of retry receipts; other keys are used exactly as supplied.
 
 ### Link a Go session adapter
 
