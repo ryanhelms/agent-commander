@@ -8,7 +8,7 @@ import SwiftUI
 //
 //   TeamsLayout           widths of the board and the forms (foundation)
 //   TeamsBandTabs         a workspace's bands as a ShellTabBar with their counts (molecule)
-//   TeamsFacts            labelled values on one line (molecule)
+//   TeamsFacts            labelled values or prose with inline data (molecule)
 //   TeamsHolderBadge      who holds a claimed card (atom)
 //   TeamsBoardCardView    one card of the board (molecule)
 //   TeamsBoardColumns     open, claimed and done, divided by hairlines (organism)
@@ -50,23 +50,63 @@ struct TeamsBandTabs: View {
     }
 }
 
-/// Labelled values on one line: a workspace's repository, base, integration and group.
+/// A workspace's repository, base, integration, group and owner.
 struct TeamsFacts: View {
     @Environment(\.theme) private var theme
-    let facts: [(label: String, value: String)]
+    let repository: String
+    let base: String
+    let landing: String
+    let group: String
+    let owner: String
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Space.l) {
+        if let sentence = sentence(in: theme) {
+            Text(sentence)
+                .themeType(theme.type.body)
+                .foregroundStyle(.theme(\.color.secondary))
+                .fixedSize(horizontal: false, vertical: true)
+                // The table beside this header can require a wider horizontal scroll area.
+                .containerRelativeFrame(.horizontal, alignment: .leading)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("teams-workspace-facts")
+        } else {
+            labelledFacts
+        }
+    }
+
+    /// Older workspaces can lack fields. Their labelled values remain readable without filling
+    /// in information the relay did not send.
+    func sentence(in theme: Theme) -> AttributedString? {
+        guard theme.style.factsForm == .sentence,
+              ![repository, base, landing, group, owner].contains(where: \.isEmpty) else { return nil }
+        func data(_ value: String) -> AttributedString {
+            var text = AttributedString(value)
+            text.swiftUI.font = theme.type.data.font
+            text.swiftUI.foregroundColor = theme.color.foreground.color
+            return text
+        }
+
+        var text = data(repository)
+        text.append(AttributedString(" on "))
+        text.append(data(base))
+        text.append(AttributedString(", lands by \(landing). Group \(group), owned by \(owner)."))
+        return text
+    }
+
+    private var labelledFacts: some View {
+        let facts = [("repository", repository), ("base", base), ("lands by", landing), ("group", group), ("owner", owner)]
+        return HStack(alignment: .firstTextBaseline, spacing: Space.l) {
             ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
+                let (label, value) = fact
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs + 2) {
-                    Text(theme.style.labelCase.text(fact.label)).themeType(theme.type.label).textCase(nil)
+                    Text(theme.style.labelCase.text(label)).themeType(theme.type.label).textCase(nil)
                         .foregroundStyle(.theme(\.color.secondary))
-                    Text(fact.value).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
+                    Text(value).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isStaticText)
-                .accessibilityLabel("\(fact.label): \(fact.value)")
+                .accessibilityLabel("\(label): \(value)")
             }
             Spacer(minLength: 0)
         }

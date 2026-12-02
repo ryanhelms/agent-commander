@@ -555,7 +555,7 @@ struct TeamsWorkspacePage: View {
                 let prompts = recommended.map { !$0.missing(key).isEmpty } ?? false
                 if let recommended, prompts { PluginRecommendationBand(key: key, context: recommended) }
                 VStack(alignment: .leading, spacing: Space.m) {
-                    TeamsFacts(facts: facts(context))
+                    facts(context)
                     TeamsBandTabs(cells: cells(context), selection: band, choose: { pages.send(.showBand($0, workspace: key)) })
                 }
                 switch band {
@@ -585,12 +585,12 @@ struct TeamsWorkspacePage: View {
         }
     }
 
-    private func facts(_ context: TeamsWorkspaceContext) -> [(label: String, value: String)] {
+    private func facts(_ context: TeamsWorkspaceContext) -> TeamsFacts {
         let workspace = context.workspace
         let group = context.pages.content.groupName(workspace.group, on: context.server.id) ?? workspace.group
-        return [("repository", workspace.repository.multiplayerDisplay), ("base", workspace.base.multiplayerDisplay),
-                ("lands by", MultiplayerIntegration.title(for: workspace.integration).lowercased()),
-                ("group", group.multiplayerDisplay), ("owner", context.ownerName)]
+        return TeamsFacts(repository: workspace.repository.multiplayerDisplay, base: workspace.base.multiplayerDisplay,
+                          landing: MultiplayerIntegration.title(for: workspace.integration).lowercased(),
+                          group: group.multiplayerDisplay, owner: context.ownerName)
     }
 
     private func cells(_ context: TeamsWorkspaceContext) -> [TeamsBandTabs.Cell] {

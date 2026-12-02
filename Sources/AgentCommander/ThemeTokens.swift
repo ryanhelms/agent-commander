@@ -10,7 +10,7 @@ import SwiftUI
 // third-party plugin contributes a theme as a token file (ThemeContributions.swift).
 //
 // Some roles are newer than the plugin token contract: `color.tertiary`, `space.statusDot`, the
-// three `style` forms of the main window's frame, `style.labelCase` and the whole `shell` and
+// three `style` forms of the main window's frame, `style.labelCase`, `style.factsForm` and the whole `shell` and
 // `page` groups. tokens.json holds them under "themes.stagedRoles", and a third-party theme takes
 // the derived values in ThemeContributions.swift, or `Theme.Page.contract(of:)` below for the
 // `page` group, until plugin-api/theme-tokens.schema.json carries them.
@@ -160,6 +160,8 @@ struct Theme: Equatable, Sendable {
         enum TabForm: String, Sendable { case cells, underline }
         /// A page's crumb: as the page wrote it, or in sentence case with "›" between its parts.
         enum CrumbCase: String, Sendable { case asGiven, sentence }
+        /// Workspace facts as labelled values or as prose with inline data.
+        enum FactsForm: String, Sendable { case labelled, sentence }
         /// A column's or a fact's label: as the page wrote it ("your access"), or with a capital
         /// first letter ("Your access").
         enum LabelCase: String, Sendable {
@@ -181,6 +183,7 @@ struct Theme: Equatable, Sendable {
         var crumbCase = CrumbCase.asGiven
         /// A theme that names none keeps a label as the page wrote it.
         var labelCase = LabelCase.asGiven
+        var factsForm = FactsForm.labelled
     }
 
     struct Radius: Equatable, Sendable {
@@ -510,7 +513,8 @@ extension Theme {
             // The page header's figures read in a line, its tabs sit on one hairline, and its crumb
             // and every column and fact label are in sentence case.
             style: Style(buttonShape: .rectangle, statusMark: .dot, switchShape: .native,
-                         readoutForm: .line, tabForm: .underline, crumbCase: .sentence, labelCase: .sentence),
+                         readoutForm: .line, tabForm: .underline, crumbCase: .sentence, labelCase: .sentence,
+                         factsForm: .sentence),
             radius: Radius(tile: 12, control: 7, chip: 5),
             line: Line(hairline: 1, selectedMarker: 2, focusedField: 1.5),
             type: type,
