@@ -165,6 +165,28 @@ import Testing
         #expect(TeamsKnowledgePage.namedNote(.shown, versions: .loading, latest: 3) == nil)
     }
 
+    @Test func retryReadsOnlyTheOpenListedItemAndKeepsItsVersion() async {
+        let window = TeamsPagesTests.preview(TeamsPlace.knowledge)
+        let state = window.state
+        let content = window.content
+        var reads: [String] = []
+        var actions = TeamsPageActions()
+        actions.readVersionsAgain = { reads.append($0) }
+
+        state.open(linkedKnowledge: Self.key, version: 2)
+        state.send(.readVersionsAgain("\(Self.server)/missing"), in: content, through: actions, go: { _ in })
+        state.send(.readVersionsAgain(Self.key), in: content, through: actions, go: { _ in })
+        state.send(.readVersionsAgain(Self.key), in: content, through: actions, go: { _ in })
+        #expect(await NetworkPagesTests.eventually { reads.count == 1 })
+        #expect(reads == [Self.key])
+        #expect(state.selection.knowledgeVersion == 2)
+
+        state.send(.openKnowledge(nil), in: content, through: actions, go: { _ in })
+        state.send(.readVersionsAgain(Self.key), in: content, through: actions, go: { _ in })
+        await Task.yield()
+        #expect(reads == [Self.key])
+    }
+
     @Test func installTakesTheVersionBeingReadOrNothing() throws {
         let state = TeamsPagesTests.preview(TeamsPlace.knowledge)
         let content = state.content

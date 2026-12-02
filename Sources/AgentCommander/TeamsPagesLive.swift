@@ -145,6 +145,10 @@ final class TeamsPagesLiveState {
     var rosters: [String: MultiplayerRelayRoster] = [:]
     var adminProblems: [String: String] = [:]
     var merging: Set<String> = []
+    /// The order of the version reads, by item key: the last one started, and the last one whose
+    /// versions were kept. An older read never replaces what a newer one read.
+    private var versionReadStarted: [String: Int] = [:]
+    private var versionReadKept: [String: Int] = [:]
 
     // MARK: Content
 
@@ -281,9 +285,20 @@ final class TeamsPagesLiveState {
     @discardableResult
     func readVersions(_ key: String, _ model: MultiplayerModel) async -> MultiplayerLoad<[MultiplayerKnowledgeItem]> {
         guard let parts = TeamsKey.split(key) else { return .failed("Commander can’t find this item any more.") }
+        let order = (versionReadStarted[key] ?? 0) + 1
+        versionReadStarted[key] = order
         if versions[key]?.value == nil { versions[key] = .loading }
         let next = await model.share.teams.loadVersions(of: parts.id, on: parts.server)
-        if next.value != nil || versions[key]?.value == nil { versions[key] = next }
+        if next.value != nil {
+            // Versions a later read already brought stay.
+            if order > versionReadKept[key] ?? 0 {
+                versionReadKept[key] = order
+                versions[key] = next
+            }
+        } else if versions[key]?.value == nil, order == versionReadStarted[key] {
+            // A failure shows only when nothing was read and no later read is still running.
+            versions[key] = next
+        }
         return next
     }
 
@@ -410,6 +425,13 @@ final class TeamsPagesLiveState {
             var destination = ""
             if case .file(let path) = draft.destination { destination = path }
             return NetworkActionResult(await model.installKnowledge(item, on: draft.server, destination: destination))
+        }
+        // Retry after a failed versions read: the same scoped read, for the item still open and
+        // still listed. Anything else is left alone.
+        actions.readVersionsAgain = { [self] key in
+            guard pages.selection.knowledge == key,
+                  Self.readsVersions(of: key, listed: { teams.item($0, on: $1) != nil }) else { return }
+            await readVersions(key, model)
         }
         actions.chooseInstallFile = { name in MultiplayerFilePanel.chooseDestination(named: name) }
 

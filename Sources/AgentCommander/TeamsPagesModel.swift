@@ -831,6 +831,8 @@ enum TeamsIntent {
     case openKnowledge(String?)
     /// Reads a version of the open item. Nil reads the latest.
     case readVersion(Int?)
+    /// Reads the open item's versions again, after a read that failed.
+    case readVersionsAgain(String)
     /// Shows one item's review beside the library or as a full view. The item is named by its key.
     case showKnowledge(NeedsYouReviewMode, item: String)
     case startShare(server: String), sendShare
@@ -911,6 +913,8 @@ struct TeamsPageActions {
         = { draft, server in unavailable(draft.trimmedName, server) }
     var installKnowledge: @MainActor (TeamsInstallDraft) async -> Result
         = { draft in unavailable(draft.item, draft.server) }
+    /// Reads a listed item's versions again, by item key. Nil where the window reads nothing.
+    var readVersionsAgain: (@MainActor (_ key: String) async -> Void)? = nil
     /// Asks where an MCP item is saved. Nil when the person cancels.
     var chooseInstallFile: (@MainActor (_ name: String) -> String?)? = nil
 
@@ -1017,6 +1021,8 @@ final class TeamsPagesState {
     private(set) var refusals: [String: MultiplayerClaimRefusal] = [:]
     /// The one action that isn't a row's: what it is doing.
     var working: String? = nil
+    /// The items whose versions are being read again, by item key, so one press is one read.
+    private var versionReads: Set<String> = []
 
     /// The content with the window's own reads and results laid over it.
     /// `place` is the page being drawn: a message raised on another page is left out.
@@ -1333,6 +1339,15 @@ final class TeamsPagesState {
             // A confirmation names the version it was asked for, so it goes when another is read.
             if case .install? = selection.confirming { selection.confirming = nil }
             selection.knowledgeVersion = version
+        case .readVersionsAgain(let key):
+            // Only the open item, while a library still lists it. The version being read stays
+            // as it is, so a read that fails again leaves Install off.
+            guard selection.knowledge == key, content.item(key) != nil,
+                  let again = actions.readVersionsAgain, versionReads.insert(key).inserted else { return }
+            Task { [self] in
+                await again(key)
+                versionReads.remove(key)
+            }
         case .showKnowledge(let mode, let item):
             selection.knowledgeReview.setMode(mode, for: item)
         case .startShare(let server):

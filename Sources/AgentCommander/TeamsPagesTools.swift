@@ -541,7 +541,8 @@ struct TeamsKnowledgePage: View {
                     }
                 }
                 MultiplayerKnowledgeItemPage(item: item, versions: versions,
-                                             groupName: { state.groupName($0, on: found.server.id) }, now: state.now, onRetry: {},
+                                             groupName: { state.groupName($0, on: found.server.id) }, now: state.now,
+                                             onRetry: { pages.send(.readVersionsAgain(key)) },
                                              selected: Binding(get: { pages.selection.knowledgeVersion },
                                                                set: { pages.send(.readVersion($0)) }))
             } footer: {
