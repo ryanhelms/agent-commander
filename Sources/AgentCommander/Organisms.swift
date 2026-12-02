@@ -20,8 +20,9 @@ import SwiftUI
 //                            CoordinatorConsole opens the same panel from its title-bar menu)
 //                         (+ FollowUpContextMenu and FollowUpContextChip in the focused follow-up's
 //                            PrettyComposer when the session accepts file links or snapshots)
-//                         (+ ElicitationPanel popover from the action list for a bound worker: the
-//                            agent's form and URL requests with accept, decline and cancel)
+//                         (+ ElicitationRequestArea in the focused worker's request area, opened
+//                            from the action list for a bound worker: the agent's form and URL
+//                            requests with accept, decline and cancel)
 //                         (identityOnly: the title bar and the status line alone, for the parent
 //                            pinned over an opened group in a short pane)
 //   NestedWorkerGroup   = disclosure header (+ Open group) + WorkerTile row
@@ -99,8 +100,9 @@ struct WorkerTile: View {
     /// This worker's provider session: status, discovery and reattach. Both variants offer the
     /// same panel from the action list. Nil for a worker without a bound session.
     var providerSession: ProviderSessionAccess? = nil
-    /// This worker's structured requests from its agent. Both variants offer the same panel from
-    /// the action list. Nil for a worker without a bound session.
+    /// This worker's structured requests from its agent. Both variants offer them from the action
+    /// list; the focused variant draws them in its request area. Nil for a worker without a bound
+    /// session.
     var elicitations: ElicitationAccess? = nil
 
     /// The provider session when this console shows `PrettyACPConsole`: an ACP-bound worker, in
@@ -167,8 +169,8 @@ struct WorkerTile: View {
                 // The action list's own popover is on the button; the session panel is anchored
                 // beside it, so the two never share a presenter.
                 .background { Color.clear.modifier(ProviderSessionPresentation(access: providerSession)) }
-                // The input-request panel has its own anchor beside the same button.
-                .background { Color.clear.modifier(ElicitationPresentation(access: elicitations)) }
+                // Input requests have no popover: the focused worker draws them in its request
+                // area (`conversation`), and a wall tile's action opens the worker there.
         }
     }
 
@@ -217,7 +219,7 @@ struct WorkerTile: View {
                 // An ACP-bound worker: the structured transcript only, with the request as a
                 // native form inside it. It takes the room before the spacer does, as the plain
                 // console below, and shares that room between its transcript and its form.
-                PrettyACPConsole(worker: worker, session: session, reply: reply)
+                PrettyACPConsole(worker: worker, session: session, reply: reply, inputRequests: elicitations)
                     .layoutPriority(1)
             } else {
                 ConsoleHost(worker: worker, density: .regular, horizontalInset: 21,
@@ -229,6 +231,12 @@ struct WorkerTile: View {
                 if let request = worker.request, let reply {
                     RequestPrompt(request: request, reply: reply, density: .focused, inset: 21)
                         .padding(.top, 8)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // A bound worker whose session Pretty does not draw: the same area after its
+                // request, at its own height as the request above it.
+                if let elicitations, let panel = ElicitationRequestArea.shown(elicitations) {
+                    ElicitationRequestArea(access: elicitations, panel: panel, inset: 21)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -503,7 +511,7 @@ struct WorkerActionMenu: View {
     var inspectSource: (() -> Void)? = nil
     /// Opens this worker's provider-session panel. Present only for a worker with a bound session.
     var openProviderSession: (() -> Void)? = nil
-    /// Opens this worker's input-request panel. Present only for a worker with a bound session.
+    /// Opens this worker's input requests in its focused console. Present only for a worker with a bound session.
     var openElicitations: (() -> Void)? = nil
     let dismiss: () -> Void
 
