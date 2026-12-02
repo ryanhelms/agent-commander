@@ -1350,8 +1350,8 @@ struct OperationDetailPage: View {
 
 // MARK: - Preferences
 
-/// The Preferences page: a header, then the sections the system plugins contribute, in the
-/// registry's order (ShellPreferences.swift). The page names no section.
+/// The Preferences page: a header with a jump menu, then the sections the system plugins
+/// contribute in registry order (ShellPreferences.swift). The page names no section.
 struct PreferencesPage: View {
     let context: PreferencesContext
     /// The sections drawn, in order. Nil draws whatever the system plugins register.
@@ -1378,27 +1378,63 @@ struct PreferencesPage: View {
     }
 
     /// The sections that have something to draw now, each with its view.
-    private var drawn: [(id: String, view: AnyView)] {
+    private var drawn: [(id: String, title: String, view: AnyView)] {
         (sections ?? ContributionRegistry.system.preferenceSections).compactMap { section in
-            section.build(context).map { (section.id, $0) }
+            section.build(context).map { (section.id, section.title, $0) }
         }
     }
 
     var body: some View {
-        WorkspacePage {
-            PageHeader(kicker: "WORKSPACE / SETTINGS", title: "Preferences",
-                       subtitle: context.showsRecording
-                           ? "Set how Commander looks, presents pending decisions and records project activity."
-                           : "Set how Commander looks and how it presents pending decisions.") {
-                if let openAppSettings = context.openAppSettings {
-                    Button("Launch settings…", action: openAppSettings).buttonStyle(ThemeButtonStyle())
-                        .help("Open Agent Commander’s Settings window (⌘,)")
+        let sections = drawn
+        ScrollViewReader { reader in
+            WorkspacePage {
+                PageHeader(kicker: "WORKSPACE / SETTINGS", title: "Preferences",
+                           subtitle: context.showsRecording
+                               ? "Set how Commander looks, presents pending decisions and records project activity."
+                               : "Set how Commander looks and how it presents pending decisions.") {
+                    if sections.count > 1 {
+                        sectionNavigation(sections.map { section in
+                            ShellMenuCommand(id: section.id, title: section.title) {
+                                reader.scrollTo(section.id, anchor: .top)
+                            }
+                        })
+                    }
+                    if let openAppSettings = context.openAppSettings {
+                        Button("Launch settings…", action: openAppSettings).buttonStyle(ThemeButtonStyle())
+                            .help("Open Agent Commander’s Settings window (⌘,)")
+                    }
+                }
+            } content: {
+                ForEach(sections, id: \.id) { section in
+                    VStack(alignment: .leading, spacing: theme.space.sectionGap) {
+                        section.view
+                    }
+                    .id(section.id)
                 }
             }
-        } content: {
-            ForEach(drawn, id: \.id) { $0.view }
         }
         .animation(theme.motion.animation(theme.motion.standard), value: theme.id)
+    }
+
+    private func sectionNavigation(_ commands: [ShellMenuCommand]) -> some View {
+        let title = "Jump to section"
+        let shape = theme.controlShape
+        return HStack(spacing: Space.s) {
+            Text(title)
+            Image(systemName: "chevron.down")
+                .font(.system(size: theme.type.label.size, weight: .semibold))
+        }
+        .themeType(theme.pageType.control)
+        .foregroundStyle(.theme(\.surface.controlInk))
+        .padding(.horizontal, Space.m + 2)
+        .frame(height: theme.space.controlHeightLarge)
+        .background(theme.surface.controlFill.style, in: shape)
+        .overlay { shape.strokeBorder(.theme(\.surface.controlEdge)) }
+        .accessibilityHidden(true)
+        .overlay {
+            ShellCommandPullDown(label: title, value: "", identifier: "preferences-section-navigation", commands: commands)
+        }
+        .fixedSize()
     }
 }
 

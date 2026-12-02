@@ -8,7 +8,7 @@ import SwiftUI
 //
 //   PreferencesContext             what a section reads: the values the window gives the page,
 //                                  and the choices the page emits
-//   PreferenceSectionContribution  one section: its ID, its place in the page, and its builder
+//   PreferenceSectionContribution  one section: its ID, navigation title, order, and builder
 //   ContributionRegistry.preferenceSections   every section, by the ordering rule
 //
 // The ordering rule:
@@ -50,13 +50,17 @@ import SwiftUI
 struct PreferenceSectionContribution: Identifiable, Sendable {
     /// The section's ID, under its plugin's ID.
     let id: String
+    /// The name used to jump to the section when its builder produces a view.
+    let title: String
     /// Position in the page. A section without one follows those that have one.
     var order: Int? = nil
     /// The section for the page's context. Nil when the section has nothing to draw now.
     let build: @MainActor @Sendable (PreferencesContext) -> AnyView?
 
-    init(_ id: String, order: Int? = nil, build: @escaping @MainActor @Sendable (PreferencesContext) -> AnyView?) {
+    init(_ id: String, title: String, order: Int? = nil,
+         build: @escaping @MainActor @Sendable (PreferencesContext) -> AnyView?) {
         self.id = id
+        self.title = title
         self.order = order
         self.build = build
     }

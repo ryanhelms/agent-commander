@@ -46,6 +46,12 @@ The Needs You page binds the same window target. Its rows and its review's free-
 
 Needs You supplies the drawer, in-window stack, and floating companion. The workspace template places the side and floating overlays in its existing slots, including their sizing and ordering. The window shell starts the companion once per live window. Production keyboard and visual comparison is tracked against the Phase 5 baseline.
 
+## Preferences section navigation
+
+Preferences keeps its stacked sections in contribution order. Each section supplies a navigation title with its stable contribution ID. The page uses the same visible sections for the stack and the native Jump to section menu. Selecting an item scrolls to its section without changing a preference.
+
+Source: `ShellPreferences.swift` and `SetupPages.swift`. Regression evidence: `PreferenceSectionsTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
 ## Teams Admin section reads
 
 Policy, membership requests and the member/device roster start together and publish separately. The window holds independent policy and roster reads by relay and signed-in account, with a generation for each read. Only the matching, newest response can change that section. The existing membership poll reports its scoped load state to Admin, clears rows when the read fails and discards an older read once the relay confirms a decision. Its route and decision commands are unchanged. Retry reads only its named section. Policy and roster can show their last read values while their controls wait for a successful read. A policy refresh updates untouched fields of the current account’s draft and leaves local edits in place. Changing server or account dismisses the old policy draft and confirmation.
