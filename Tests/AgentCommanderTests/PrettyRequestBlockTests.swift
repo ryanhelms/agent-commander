@@ -358,3 +358,73 @@ private struct FormHost: View {
         }
     }
 }
+
+@MainActor private final class PrettyApprovalProbe {
+    var drafts: [String: String] = [:]
+    var answers: [(String, String)] = []
+}
+
+private struct PrettyApprovalHost: View {
+    let approval: RequestPresentation
+    let density: PrettyDensity
+    let probe: PrettyApprovalProbe
+    @FocusState private var focus: WindowFocusTarget?
+    var body: some View {
+        let context = ReplyContext(draft: { id in
+            Binding(get: { probe.drafts[id] ?? "" }, set: { probe.drafts[id] = $0 })
+        }, focus: WindowFocus($focus).replies, sending: [], isOnline: true, send: { request in
+            probe.answers.append((request.id, probe.drafts[request.id] ?? ""))
+        })
+        PrettyRequestForm(request: approval, context: context, density: density)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+@MainActor @Test func prettyToolEvidenceDisclosesAndKeepsOriginalChoice() async throws {
+    for (density, width) in [(PrettyDensity.regular, 780.0), (.compact, 420.0), (.pip, 320.0)] {
+        _ = NSApplication.shared
+        let probe = PrettyApprovalProbe()
+        var exact = request(id: "q-exact-approval", question: "Approve this write?", choices: [
+            QuestionChoice(id: "allow-exact", label: "Allow this write"), QuestionChoice(id: "deny-exact", label: "Refuse this write")])
+        exact.toolCall = QuestionToolCall(tool: "acme.jira.create_issue", version: 3,
+                                         description: "Creates the specified issue.", project: "/tmp/exact-relay",
+                                         arguments: .object(["summary": .string("Verify exactly this issue")]), digest: "sha256:exact-fixture")
+        let host = NSHostingView(rootView: ThemeCanvas { PrettyApprovalHost(approval: exact, density: density, probe: probe) }
+            .frame(width: width, height: 1000, alignment: .top))
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: width, height: 1000),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.contentView = nil }
+        (NSApp as NSObject).perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                    with: true as NSNumber, with: "AXEnhancedUserInterface" as NSString)
+        func nodes() async throws -> [MultiplayerAXNode] {
+            for _ in 0..<4 {
+                host.layoutSubtreeIfNeeded()
+                _ = host.accessibilityChildren()
+                try await Task.sleep(for: .milliseconds(70))
+            }
+            var nodes: [MultiplayerAXNode] = []
+            MultiplayerAX.tree(host, into: &nodes)
+            return nodes
+        }
+        let press = NSSelectorFromString("accessibilityPerformPress")
+        let visible = try await nodes()
+        #expect(visible.filter { $0.label == "The call that would run" }.count == 1)
+        let disclosure = "The call request q-exact-approval approves"
+        let collapse = try #require(visible.first { $0.label == disclosure }?.object)
+        _ = collapse.perform(press)
+        let closed = try await nodes()
+        #expect(!closed.contains { $0.label == "The call that would run" })
+        let open = try #require(closed.first { $0.label == disclosure }?.object)
+        _ = open.perform(press)
+        let opened = try await nodes()
+        #expect(opened.filter { $0.label == "The call that would run" }.count == 1)
+        #expect(opened.contains { ($0.label + $0.value).contains("acme.jira.create_issue") })
+        #expect(opened.contains { ($0.label + $0.value).contains("Verify exactly this issue") })
+        #expect(probe.answers.isEmpty)
+        let deny = try #require(opened.first { $0.label.contains("Refuse this write") && $0.role == "AXButton" }?.object)
+        _ = deny.perform(press)
+        #expect(probe.answers.count == 1)
+        #expect(probe.answers.first?.0 == "q-exact-approval" && probe.answers.first?.1 == "deny-exact")
+    }
+}

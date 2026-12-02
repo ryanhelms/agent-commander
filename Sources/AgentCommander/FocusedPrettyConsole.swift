@@ -805,6 +805,48 @@ struct PrettyRequestText: View {
     }
 }
 
+/// The exact write tool call a `tool_approval` request approves, as evidence inside that request's
+/// form. It draws the existing `NeedsYouToolCallCard` with the call the request itself carries and
+/// nothing from the transcript. Open at first, so the call is read before an answer; the link
+/// folds it. The card scrolls inside the form past the text's limit. It changes this region
+/// alone: it sets no reply focus, sends nothing and edits no draft. Give it the request's ID as
+/// its identity, so a new request starts open.
+struct PrettyRequestEvidence: View {
+    let call: QuestionToolCall
+    let text: String
+    let shortID: String
+    let metrics: PrettyMetrics
+    let layout: PrettyRequestLayout
+    @State private var isOpen = true
+
+    static let showTitle = "Show the call"
+    static let hideTitle = "Hide the call"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            PrettyLinkButton(title: isOpen ? Self.hideTitle : Self.showTitle, size: metrics.detailSize) { isOpen.toggle() }
+                .prettyDisclosureKeys(isExpanded: isOpen, radius: metrics.chipRadius) { isOpen.toggle() }
+                .accessibilityLabel("The call request \(shortID) approves")
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityHint("Shows the exact tool call inside this form")
+            if isOpen {
+                PrettyBoundedScroll(maxHeight: layout.textHeight, minHeight: layout.textFloor) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !text.isEmpty {
+                            Text(verbatim: text).font(metrics.body)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        NeedsYouToolCallCard(call: call, lines: metrics.density == .regular ? 10 : 6)
+                    }
+                }
+            } else if !text.isEmpty {
+                Text(verbatim: text).font(metrics.body).lineLimit(layout.closedLines)
+            }
+        }
+    }
+}
+
 /// The pending request as a bordered block: who asks and the short request ID, the question as
 /// prose, the provider's choices as full-width buttons with the first one primary, or a reply
 /// field. It answers exactly one request by ID with the same reply context as `RequestReply`: the
@@ -856,8 +898,14 @@ struct PrettyRequestForm: View {
                 IDChip(id: request.id, size: metrics.tagSize + 0.5)
                     .help("Request \(request.id)")
             }
-            PrettyRequestText(text: request.promptWithoutChoiceList, metrics: metrics, layout: layout)
-                .id(request.id)
+            if let call = request.toolCall {
+                PrettyRequestEvidence(call: call, text: request.promptWithoutChoiceList, shortID: request.shortID,
+                                      metrics: metrics, layout: layout)
+                    .id(request.id)
+            } else {
+                PrettyRequestText(text: request.promptWithoutChoiceList, metrics: metrics, layout: layout)
+                    .id(request.id)
+            }
             if let reason = stateLine(isSending: isSending, unavailable: unavailable, held: held) {
                 Text(verbatim: reason.text)
                     .font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
