@@ -10,9 +10,10 @@ import SwiftUI
 // third-party plugin contributes a theme as a token file (ThemeContributions.swift).
 //
 // Some roles are newer than the plugin token contract: `color.tertiary`, `space.statusDot`, the
-// three `style` forms of the main window's frame and the whole `shell` group. tokens.json holds
-// them under "themes.stagedRoles", and a third-party theme takes the derived values in
-// ThemeContributions.swift until plugin-api/theme-tokens.schema.json carries them.
+// three `style` forms of the main window's frame, `style.labelCase` and the whole `shell` and
+// `page` groups. tokens.json holds them under "themes.stagedRoles", and a third-party theme takes
+// the derived values in ThemeContributions.swift, or `Theme.Page.contract(of:)` below for the
+// `page` group, until plugin-api/theme-tokens.schema.json carries them.
 //
 // The console, the terminal and the pretty view never read a Theme. They keep `Palette`, `Term`
 // and `TypeRole` from DesignTokens.swift, so a theme switch leaves them as they are.
@@ -159,6 +160,16 @@ struct Theme: Equatable, Sendable {
         enum TabForm: String, Sendable { case cells, underline }
         /// A page's crumb: as the page wrote it, or in sentence case with "›" between its parts.
         enum CrumbCase: String, Sendable { case asGiven, sentence }
+        /// A column's or a fact's label: as the page wrote it ("your access"), or with a capital
+        /// first letter ("Your access").
+        enum LabelCase: String, Sendable {
+            case asGiven, sentence
+
+            func text(_ label: String) -> String {
+                guard self == .sentence, let first = label.first, first.isLowercase else { return label }
+                return first.uppercased() + label.dropFirst()
+            }
+        }
 
         let buttonShape: ButtonShape
         let statusMark: StatusMark
@@ -168,6 +179,8 @@ struct Theme: Equatable, Sendable {
         var readoutForm = ReadoutForm.cells
         var tabForm = TabForm.cells
         var crumbCase = CrumbCase.asGiven
+        /// A theme that names none keeps a label as the page wrote it.
+        var labelCase = LabelCase.asGiven
     }
 
     struct Radius: Equatable, Sendable {
@@ -224,6 +237,40 @@ struct Theme: Equatable, Sendable {
         let crumbInk: ThemeColor
     }
 
+    /// What a page's regions are drawn with: a table, the board, a panel of rows, and the list and
+    /// detail of a setup, Hosts or Harnesses page. Row rules are not here: every theme rules its
+    /// rows with `color.hair`. A clear colour or a size of 0 means the part is not drawn.
+    struct Page: Equatable, Sendable {
+        /// The outline round a region. Clear leaves the region open on the content surface.
+        let regionEdge: ThemeColor
+        /// The rule that parts a region's heading or foot from its body, and two facts in a line.
+        let regionRule: CGFloat
+        /// The band at a region's foot that holds its note and its one action.
+        let footFill: ThemeColor
+        /// A table's column names.
+        let headerInk: ThemeColor
+        /// The selected row of a table, a tree or a list on a page.
+        let rowSelectedFill: ThemeFill
+        /// The selected row's outline, drawn where the theme has no leading marker.
+        let rowSelectedEdge: ThemeColor
+        let rowMarker: CGFloat
+        /// A card of the board: its corner, its resting fill and the open card's fill.
+        let cardRadius: CGFloat
+        let cardFill: ThemeColor
+        let cardSelectedFill: ThemeFill
+
+        /// The page roles of a theme whose token file has no `page` group: what the pages drew
+        /// from the contract's own roles before the group existed. Console and Black glass hold
+        /// exactly these values.
+        static func contract(of theme: Theme) -> Page {
+            Page(regionEdge: theme.surface.panelEdge, regionRule: theme.line.hairline,
+                 footFill: theme.surface.footerFill, headerInk: theme.color.secondary,
+                 rowSelectedFill: theme.surface.selectedFill, rowSelectedEdge: theme.surface.selectedEdge,
+                 rowMarker: theme.line.selectedMarker, cardRadius: theme.radius.tile,
+                 cardFill: theme.color.well, cardSelectedFill: .flat(theme.color.selection))
+        }
+    }
+
     /// The coordinator wall's own frame: its pane headings, their counts and the worker groups.
     /// The console tiles inside it read none of this.
     struct Wall: Equatable, Sendable {
@@ -264,6 +311,11 @@ struct Theme: Equatable, Sendable {
     let shell: Shell
     let wall: Wall
     let motion: Motion
+    /// The `page` group this theme names. A third-party theme names none; read `page`.
+    var pageRoles: Page? = nil
+
+    /// The roles a page's regions are drawn with: the theme's own, or the contract's.
+    var page: Page { pageRoles ?? .contract(of: self) }
 
     /// The built-in theme with this ID. Any other ID gives Console, the built-in default.
     static func named(_ id: ThemeID) -> Theme {
@@ -352,7 +404,11 @@ extension Theme {
                        countEdge: ink(0xFFFFFF, 0.12), countRadius: 4,
                        groupTitleType: system(12, .semibold), groupNoteType: system(10.5),
                        groupFill: ink(0x101117, 0.73), groupEdge: ink(0xFFFFFF, 0.22), groupRadius: 15),
-            motion: Motion(fast: 0.15, standard: 0.25, slow: 0.35, pulse: 1.7, travel: 0, curve: .easeInOut))
+            motion: Motion(fast: 0.15, standard: 0.25, slow: 0.35, pulse: 1.7, travel: 0, curve: .easeInOut),
+            // What the pages drew with before the roles existed.
+            pageRoles: Page(regionEdge: ink(0xFFFFFF, 0.16), regionRule: 1, footFill: ink(0x17181F, 0.6),
+                            headerInk: color.secondary, rowSelectedFill: selectedFill, rowSelectedEdge: ink(0x8BA3C4),
+                            rowMarker: 0, cardRadius: 13, cardFill: color.well, cardSelectedFill: .flat(color.selection)))
     }()
 
     /// The operations-console look of DESIGN.md.
@@ -408,7 +464,11 @@ extension Theme {
                        countEdge: color.window.opacity(0), countRadius: 1,
                        groupTitleType: type.heading, groupNoteType: type.sub,
                        groupFill: color.panel, groupEdge: color.hair, groupRadius: 2),
-            motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut))
+            motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut),
+            // What the pages drew with before the roles existed.
+            pageRoles: Page(regionEdge: color.hair, regionRule: 1, footFill: color.well,
+                            headerInk: color.secondary, rowSelectedFill: .flat(color.selection), rowSelectedEdge: color.border,
+                            rowMarker: 2, cardRadius: 2, cardFill: color.well, cardSelectedFill: .flat(color.selection)))
     }()
 
     /// "Two speeds": the foundations and the main-window frame of DESIGN.md "Quiet theme". The
@@ -447,10 +507,10 @@ extension Theme {
                 hitFill: white.opacity(0.04), hitMarker: color.focus,
                 switchTint: color.working),
             // A state is a 7 pt dot and its word in body type; colour is kept for the state.
-            // The page header's figures read in a line, its tabs sit on one hairline and its crumb
-            // is in sentence case.
+            // The page header's figures read in a line, its tabs sit on one hairline, and its crumb
+            // and every column and fact label are in sentence case.
             style: Style(buttonShape: .rectangle, statusMark: .dot, switchShape: .native,
-                         readoutForm: .line, tabForm: .underline, crumbCase: .sentence),
+                         readoutForm: .line, tabForm: .underline, crumbCase: .sentence, labelCase: .sentence),
             radius: Radius(tile: 12, control: 7, chip: 5),
             line: Line(hairline: 1, selectedMarker: 2, focusedField: 1.5),
             type: type,
@@ -475,6 +535,15 @@ extension Theme {
                        countEdge: clear, countRadius: 5,
                        groupTitleType: system(12, .medium), groupNoteType: type.sub,
                        groupFill: white.opacity(0.03), groupEdge: color.hair, groupRadius: 12),
-            motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut))
+            motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut),
+            // A region is open on the content surface: no outline, no rule under its heading or
+            // over its foot, and no band at the foot. Rows keep their hairlines. A selected row
+            // is the wash with the 2 pt `focus` marker, which carries the selection where the
+            // wash alone is too faint to. Column names are in `tertiary`. A board card is one
+            // faint step up from the surface, with 8 pt corners.
+            pageRoles: Page(regionEdge: clear, regionRule: 0, footFill: clear,
+                            headerInk: color.tertiary, rowSelectedFill: .flat(white.opacity(0.07)), rowSelectedEdge: clear,
+                            rowMarker: 2, cardRadius: 8, cardFill: white.opacity(0.04),
+                            cardSelectedFill: .flat(white.opacity(0.09))))
     }()
 }

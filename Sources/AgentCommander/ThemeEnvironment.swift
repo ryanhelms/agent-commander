@@ -118,13 +118,15 @@ struct ThemeInk: ShapeStyle {
 
     static func isShellInk(_ role: KeyPath<Theme, ThemeColor>) -> Bool {
         role == \Theme.shell.groupInk || role == \Theme.shell.countInk || role == \Theme.shell.crumbInk
+            // A table's column names are raised the same way.
+            || role == \Theme.page.headerInk
     }
 
     static func isOutline(_ role: KeyPath<Theme, ThemeColor>) -> Bool {
         role == \Theme.color.hair || role == \Theme.color.border || role == \Theme.surface.panelEdge
             || role == \Theme.surface.markEdge || role == \Theme.surface.unselectedEdge
             || role == \Theme.surface.fieldEdge || role == \Theme.surface.controlEdge || role == \Theme.surface.tagEdge
-            || role == \Theme.wall.groupEdge
+            || role == \Theme.wall.groupEdge || role == \Theme.page.regionEdge
     }
 }
 

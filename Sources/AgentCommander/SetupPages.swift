@@ -487,7 +487,7 @@ struct HostsPage: View {
                 ThemeStatus(text: policyStatus, tone: .focus, symbol: "pause.circle")
             }
             .padding(.horizontal, theme.space.sectionInset).padding(.vertical, theme.space.bandTop)
-            .themePanel()
+            .themeRegion()
             .accessibilityElement(children: .combine)
         }
     }
@@ -516,7 +516,7 @@ struct HostsPage: View {
                 .accessibilityLabel("\(item.name), \(item.kind), \(item.isConnected ? "connected" : "disconnected")")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-            ThemeRule().padding(.horizontal, 14).padding(.top, 14)
+            ThemeRegionRule().padding(.horizontal, 14).padding(.top, 14)
             HStack(spacing: Space.m) {
                 Image(systemName: "book").font(.system(size: theme.type.body.size - 1)).foregroundStyle(.theme(\.color.secondary))
                 VStack(alignment: .leading, spacing: 3) {
@@ -527,7 +527,7 @@ struct HostsPage: View {
             .padding(.horizontal, Space.l - 1).padding(.top, 10).padding(.bottom, 6)
         }
         .padding(10)
-        .themePanel()
+        .themeRegion()
     }
 
     private func detail(_ host: EnrolledHost) -> some View {
@@ -548,13 +548,13 @@ struct HostsPage: View {
             .padding(.horizontal, inset).padding(.top, theme.space.bandTop + 2)
             HStack(alignment: .top, spacing: Space.l) {
                 FactColumn(label: "Connection mode", value: host.mode)
-                ThemeRule(vertical: true).frame(height: 42)
+                ThemeRegionRule(vertical: true).frame(height: 42)
                 FactColumn(label: "Project checkout", value: host.checkout, monospaced: true)
-                ThemeRule(vertical: true).frame(height: 42)
+                ThemeRegionRule(vertical: true).frame(height: 42)
                 FactColumn(label: "Active run", value: host.activeRun ?? "None")
             }
             .padding(.horizontal, inset).padding(.vertical, theme.space.bandTop + 2)
-            ThemeRule()
+            ThemeRegionRule()
             VStack(alignment: .leading, spacing: Space.l) {
                 Text("Connection capabilities").themeType(theme.pageType.sectionTitle)
                     .foregroundStyle(.theme(\.color.foreground)).accessibilityAddTraits(.isHeader)
@@ -578,7 +578,7 @@ struct HostsPage: View {
                 }
             }
             .padding(.horizontal, inset).padding(.vertical, theme.space.bandTop + 2)
-            ThemeRule()
+            ThemeRegionRule()
             HStack(spacing: 10) {
                 if checking { ProgressView().controlSize(.small) } else {
                     Image(systemName: "waveform.path.ecg").font(.system(size: theme.pageType.meta.size)).foregroundStyle(.theme(\.color.secondary))
@@ -596,9 +596,9 @@ struct HostsPage: View {
             }
             .padding(.horizontal, inset)
             .frame(minHeight: theme.space.controlHeightLarge + 31)
-            .background(theme.surface.footerFill.color)
+            .background(theme.page.footFill.color)
         }
-        .themePanel()
+        .themeRegion()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Host \(host.name)")
     }

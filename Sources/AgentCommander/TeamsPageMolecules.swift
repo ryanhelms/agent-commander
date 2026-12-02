@@ -59,7 +59,8 @@ struct TeamsFacts: View {
         HStack(alignment: .firstTextBaseline, spacing: Space.l) {
             ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs + 2) {
-                    Text(fact.label).themeType(theme.type.label).textCase(nil).foregroundStyle(.theme(\.color.secondary))
+                    Text(theme.style.labelCase.text(fact.label)).themeType(theme.type.label).textCase(nil)
+                        .foregroundStyle(.theme(\.color.secondary))
                     Text(fact.value).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground))
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 }
@@ -83,7 +84,8 @@ struct TeamsHolderBadge: View {
     }
 }
 
-/// One card of the board: square, no shadow. Its text opens the card; its one verb moves it on.
+/// One card of the board, with the page's card corner and fills and no shadow. Its leading 2 pt
+/// rule is its state, or `focus` while it is open. Its text opens the card; its one verb moves it on.
 struct TeamsBoardCardView: View {
     @Environment(\.theme) private var theme
     let item: TeamsBoardCard
@@ -93,7 +95,7 @@ struct TeamsBoardCardView: View {
 
     var body: some View {
         let card = item.card, state = card.known
-        let shape = RoundedRectangle(cornerRadius: theme.radius.tile, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: theme.page.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: Space.s) {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: Space.xs + 2) {
@@ -133,7 +135,7 @@ struct TeamsBoardCardView: View {
         .padding(.leading, Space.m)
         .padding(.trailing, Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? theme.color.selection.color : theme.color.well.color, in: shape)
+        .background(isSelected ? theme.page.cardSelectedFill.style : AnyShapeStyle(theme.page.cardFill.color), in: shape)
         .overlay(alignment: .leading) {
             Rectangle().fill(.theme(isSelected ? \.color.focus : state == .open ? \.color.border : state.tone.role))
                 .frame(width: theme.line.selectedMarker)
@@ -201,7 +203,7 @@ struct TeamsBoardColumns: View {
             }
         }
         .frame(minHeight: TeamsLayout.boardHeight, alignment: .top)
-        .themePanel()
+        .themeRegion()
         .animation(theme.motion.animation(theme.motion.standard), value: columns.map { $0.cards.map(\.id) })
         .accessibilityIdentifier("teams-board")
     }
@@ -313,7 +315,7 @@ struct TeamsRowPanel<Item: Identifiable, Row: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .themePanel()
+        .themeRegion()
     }
 }
 

@@ -176,8 +176,8 @@ struct ShellPlaceMark: View {
 /// Selection and pointer feedback for a row or cell. The selected one takes the selected fill and,
 /// where the theme has a selection marker, a `focus` leading edge; otherwise the selected outline.
 /// A row of the navigation and a cell of the mode rail take the fills, marker and outline of the
-/// theme's `shell` roles; a row on a page keeps the surface roles. A navigation part whose
-/// outline is clear still gets one under Increase Contrast.
+/// theme's `shell` roles; a row on a page takes the `page` roles. A part whose outline is clear
+/// still gets one under Increase Contrast when it has no marker.
 struct ShellSelectable: ViewModifier {
     /// Where the row or cell is.
     enum Place: Sendable {
@@ -203,17 +203,16 @@ struct ShellSelectable: ViewModifier {
 
     private var selectedFill: ThemeFill {
         switch place {
-        case .page: theme.surface.selectedFill
+        case .page: theme.page.rowSelectedFill
         case .navigation: theme.shell.rowSelectedFill
         case .rail: theme.shell.railSelectedFill
         }
     }
 
-    private var marker: CGFloat { place == .page ? theme.line.selectedMarker : theme.shell.rowMarker }
+    private var marker: CGFloat { place == .page ? theme.page.rowMarker : theme.shell.rowMarker }
 
     private var edge: AnyShapeStyle {
-        if place == .page { return AnyShapeStyle(ThemeInk(role: \.surface.selectedEdge)) }
-        let edge = theme.shell.rowSelectedEdge
+        let edge = place == .page ? theme.page.rowSelectedEdge : theme.shell.rowSelectedEdge
         return AnyShapeStyle((edge.opacity == 0 && strongContrast ? theme.contrast.strongBorder : edge).color)
     }
 

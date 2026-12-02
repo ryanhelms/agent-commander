@@ -534,7 +534,7 @@ struct InspectorCard: ViewModifier {
         content
             .padding(.horizontal, theme.space.sectionInset).padding(.vertical, theme.space.sectionInset + 1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .themePanel()
+            .themeRegion()
     }
 }
 

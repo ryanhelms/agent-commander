@@ -67,11 +67,12 @@ import Testing
         var tokens = ThemeTests.tokens(of: theme)
         tokens["color.tertiary"] = tokens["color.secondary"]
         tokens["space.statusDot"] = ThemeTests.number(Theme.contractStatusDot)
-        var frame: [String: String] = [:]
-        ThemeTests.flatten(contractShell(theme), path: "shell", into: &frame)
+        var staged: [String: String] = [:]
+        ThemeTests.flatten(contractShell(theme), path: "shell", into: &staged)
+        ThemeTests.flatten(Theme.Page.contract(of: theme), path: "page", into: &staged)
         ThemeTests.flatten(Theme.Style(buttonShape: theme.style.buttonShape, statusMark: theme.style.statusMark,
-                                       switchShape: theme.style.switchShape), path: "style", into: &frame)
-        return tokens.merging(frame) { $1 }
+                                       switchShape: theme.style.switchShape), path: "style", into: &staged)
+        return tokens.merging(staged) { $1 }
     }
 
     /// Console and Black glass hold the frame a token file without one is given, so the frame of

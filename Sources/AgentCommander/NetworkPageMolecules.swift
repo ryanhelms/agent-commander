@@ -10,9 +10,9 @@ import SwiftUI
 //   ShellBandHeading     a band's name, its count and one trailing action (molecule)
 //   ShellAlertBand       what the network is doing, what it confirmed or why it failed (molecule)
 //   ShellColumn          one column of a data table: title, width, alignment (value)
-//   ShellTableHeader     mono header cells on the well (molecule)
+//   ShellTableHeader     column names in the label type and the page's header ink (molecule)
 //   ShellTableRow        one hairline row: selectable cells, then the row's verbs (molecule)
-//   ShellTable           header and rows on one panel, or its empty note (molecule)
+//   ShellTable           header and rows in one region (`themeRegion`), or its empty note (molecule)
 //   ShellServerTag       a server's swatch and name (molecule)
 //   ShellNote            a lamp and one sentence inside a panel (molecule)
 //   ShellPersonCell      a person and the server they are on (molecule)
@@ -161,7 +161,8 @@ extension View {
     }
 }
 
-/// A table's header: column names in `label` on the header fill.
+/// A table's header: column names in `label` on the header fill, in the page's header ink and
+/// the theme's label case.
 struct ShellTableHeader: View {
     @Environment(\.theme) private var theme
     let columns: [ShellColumn]
@@ -171,8 +172,8 @@ struct ShellTableHeader: View {
     var body: some View {
         HStack(spacing: Space.m) {
             ForEach(columns) { column in
-                Text(column.title).themeType(theme.type.label).textCase(nil)
-                    .foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
+                Text(theme.style.labelCase.text(column.title)).themeType(theme.type.label).textCase(nil)
+                    .foregroundStyle(.theme(\.page.headerInk)).lineLimit(1)
                     .shellCell(column)
             }
             if trailing > 0 { Color.clear.frame(width: trailing, height: 1) }
@@ -271,7 +272,7 @@ struct ShellTable<Item: Identifiable, Row: View>: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -theme.motion.travel)))
             }
         }
-        .themePanel()
+        .themeRegion()
         .animation(theme.motion.animation(theme.motion.standard), value: items.map { "\($0.id)" })
     }
 }
@@ -445,7 +446,7 @@ struct NetworkInspector<Content: View, Footer: View>: View {
             }
             .padding(.horizontal, theme.space.sectionInset)
             .frame(minHeight: theme.space.tabHeight + Space.s)
-            ThemeRule()
+            ThemeRegionRule()
             content
             if Footer.self != EmptyView.self || note != nil {
                 HStack(spacing: Space.s) {
@@ -459,10 +460,10 @@ struct NetworkInspector<Content: View, Footer: View>: View {
                 .padding(.horizontal, theme.space.sectionInset)
                 .padding(.vertical, Space.s)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.surface.footerFill.color)
+                .background(theme.page.footFill.color)
             }
         }
-        .themePanel()
+        .themeRegion()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityIdentifier("network-inspector")
@@ -508,7 +509,7 @@ struct NetworkInspectorNote: View {
     var lamp: ThemeLamp.Kind = .off
 
     var body: some View {
-        ShellNote(text: text, lamp: lamp).themePanel().accessibilityIdentifier("network-inspector-empty")
+        ShellNote(text: text, lamp: lamp).themeRegion().accessibilityIdentifier("network-inspector-empty")
     }
 }
 

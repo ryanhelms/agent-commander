@@ -54,6 +54,8 @@ import Testing
     static func tokens(of theme: Theme) -> [String: String] {
         var result: [String: String] = [:]
         flatten(theme, path: "", into: &result)
+        result = result.filter { !$0.key.hasPrefix("pageRoles.") }
+        flatten(theme.page, path: "page", into: &result)
         result["id"] = nil
         return result
     }
@@ -368,6 +370,28 @@ import Testing
     }
 
     // MARK: Contrast
+
+    @Test func shippedPageRolesMatchTheContractFallback() {
+        for theme in [Theme.console, Theme.blackGlass] {
+            #expect(theme.page == Theme.Page.contract(of: theme), "\(theme.id.rawValue)")
+        }
+    }
+
+    @Test func quietPageInksReachContrastOnTheirSurfaces() {
+        let theme = Theme.quiet
+        let ground = theme.material.opaqueCanvasFill.hex
+        let headerGround = Self.composite(theme.surface.headerFill, over: ground)
+        #expect(Self.contrast(theme.page.headerInk, on: headerGround) >= 4.5)
+        let selectedWashes = theme.page.rowSelectedFill.stops + theme.page.cardSelectedFill.stops
+        for wash in selectedWashes {
+            #expect(Self.contrast(theme.color.secondary, on: Self.composite(wash, over: ground)) >= 4.5)
+        }
+
+        var environment = EnvironmentValues()
+        environment.theme = theme
+        environment.increaseContrastOverride = true
+        #expect(ThemeInk(role: \.page.headerInk).resolve(in: environment) == theme.color.secondary.color)
+    }
 
     /// WCAG 2 relative luminance of an opaque sRGB colour.
     static func luminance(_ hex: UInt32) -> Double {

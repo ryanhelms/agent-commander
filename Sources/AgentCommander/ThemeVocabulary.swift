@@ -310,9 +310,12 @@ struct ThemeWell<Content: View>: View {
 
 // MARK: - Molecules
 
-/// One band of the tray: a padded region with a hairline under it.
+/// One band of the tray: a padded region with a hairline under it. Inside a page's region
+/// (`themeRegion`) the rule under it is the page's region rule, so a theme whose regions are open
+/// parts its bands with space. In the tray every theme keeps the hairline.
 struct ThemeBand<Content: View>: View {
     @Environment(\.theme) private var theme
+    @Environment(\.isInPageRegion) private var inPageRegion
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -322,7 +325,7 @@ struct ThemeBand<Content: View>: View {
                 .padding(.top, theme.space.bandTop)
                 .padding(.bottom, theme.space.bandBottom)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Rectangle().fill(ThemeRole.hair).frame(height: theme.line.hairline)
+            Rectangle().fill(ThemeRole.hair).frame(height: inPageRegion ? theme.page.regionRule : theme.line.hairline)
         }
     }
 }
