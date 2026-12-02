@@ -316,6 +316,12 @@ final class NetworkPreviewState {
 
     /// Opens a route and loads what it shows, as the model does.
     func open(_ route: MultiplayerTrayRoute) {
+        let threadTarget = NetworkThreadTarget(route: route)
+        if let threadTarget, content.listedThread(threadTarget) == nil { return }
+        if threadTarget != NetworkThreadTarget(route: content.route) {
+            content.thread = .loading
+            comment = ""
+        }
         content.route = route
         content.confirmingRemoval = nil
         content.confirmingTrust = nil
@@ -327,7 +333,6 @@ final class NetworkPreviewState {
             content.probe = server.summary.state == .certChanged ? NetworkSample.harborProbe : .idle
         case .share(_, .thread(let request, _)):
             content.thread = .loaded(NetworkSample.thread(for: request))
-            comment = ""
         case .share(_, .audit(let resource)):
             content.audit = .loaded(NetworkSample.audit.filter { resource.isEmpty || $0.resource == resource })
         case .profile(let id):
@@ -338,6 +343,18 @@ final class NetworkPreviewState {
         default:
             break
         }
+    }
+
+    private func postComment(to target: NetworkThreadTarget) {
+        guard NetworkThreadTarget(route: content.route) == target, content.listedThread(target) != nil,
+              MultiplayerShareModel.canPost(comment: comment) else { return }
+        let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = try? JSONEncoder().encode(text), let quoted = String(data: data, encoding: .utf8) else { return }
+        let added: [MultiplayerComment] = NetworkSample.decode("""
+        [{"id":"c-\(UUID().uuidString)","author":"ryan","authorKind":"user","at":"\(MultiplayerTime.format(content.now))","text":\(quoted)}]
+        """)
+        content.thread = .loaded(MultiplayerThread(comments: (content.thread.value?.comments ?? []) + added))
+        comment = ""
     }
 
     private func update(_ id: String, _ change: (inout NetworkPagesContent.Server) -> Void) {
@@ -371,7 +388,8 @@ final class NetworkPreviewState {
             return !name.isEmpty && name != server.summary.name
         }()
         shown.canTrust = content.probe.probe != nil && content.openServer?.summary.state == .certChanged
-        shown.canComment = !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        shown.canComment = NetworkThreadTarget(route: shown.route).flatMap(shown.listedThread) != nil
+            && MultiplayerShareModel.canPost(comment: comment)
         shown.canSendFanout = fanout.canSend
         shown.canSaveProfile = profile.problem == nil && profile.hasChanges
         shown.activity = content.activity.filter {
@@ -608,13 +626,11 @@ final class NetworkPreviewState {
         // Threads and audit
         actions.openThread = { [self] request, title, server in open(.share(server, .thread(request: request, title: title))) }
         actions.postComment = { [self] in
-            let text = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, let data = try? JSONEncoder().encode(text), let quoted = String(data: data, encoding: .utf8) else { return }
-            let added: [MultiplayerComment] = NetworkSample.decode("""
-            [{"id":"c-\(UUID().uuidString)","author":"ryan","authorKind":"user","at":"\(MultiplayerTime.format(content.now))","text":\(quoted)}]
-            """)
-            content.thread = .loaded(MultiplayerThread(comments: (content.thread.value?.comments ?? []) + added))
-            comment = ""
+            if let target = NetworkThreadTarget(route: content.route) { postComment(to: target) }
+        }
+        actions.postThreadComment = { [self] in postComment(to: $0) }
+        actions.refreshThread = { [self] target in
+            if NetworkThreadTarget(route: content.route) == target { open(content.route) }
         }
         actions.openAudit = { [self] resource, server in open(.share(server, .audit(resource: resource))) }
         actions.reload = { [self] in open(content.route) }

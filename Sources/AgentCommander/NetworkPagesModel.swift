@@ -328,6 +328,15 @@ struct NetworkPagesContent {
         return (workRows + answers).sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
     }
 
+    /// Only a unique row on the named, online server can open its thread.
+    func listedThread(_ target: NetworkThreadTarget) -> NetworkWorkRow? {
+        guard server(target.server)?.isOnline == true else { return nil }
+        let rows = threadRows.filter { $0.id == target.rowID }
+        guard rows.count == 1, let row = rows.first,
+              row.server == target.server, row.request == target.request else { return nil }
+        return row
+    }
+
     /// The network's own list of threads as rows: sent and received, consults included, newest first.
     static func rows(threads: [String: [MultiplayerThreadSummary]], in content: NetworkPagesContent) -> [NetworkWorkRow] {
         content.servers.flatMap { server -> [NetworkWorkRow] in
@@ -632,6 +641,24 @@ struct NetworkSharedRow: Identifiable, Equatable {
 
 // MARK: - Selection, drafts, actions
 
+/// A thread is addressed by both its server and its request.
+struct NetworkThreadTarget: Equatable, Sendable {
+    let server: String
+    let request: String
+
+    init(server: String, request: String) {
+        self.server = server
+        self.request = request
+    }
+
+    init?(route: MultiplayerTrayRoute) {
+        guard case .share(let server, .thread(let request, _)) = route else { return nil }
+        self.init(server: server, request: request)
+    }
+
+    var rowID: String { "\(server)/\(request)" }
+}
+
 /// A friend as listed on one server. A handle alone cannot identify a People row.
 struct NetworkFriendTarget: Equatable, Sendable {
     let server: String
@@ -668,6 +695,8 @@ struct NetworkPagesSelection: Equatable {
     var approvalReview = NetworkApprovalReviewState()
     /// The same for the Hand-offs review, by the sent request's row (`server/request`).
     var handoffReview = NetworkApprovalReviewState()
+    /// The same for Threads, keyed by the exact row on its server.
+    var threadReview = NetworkApprovalReviewState()
 }
 
 /// A composer the network model hosts for a view outside the tray, with what it is for.
@@ -839,6 +868,8 @@ struct NetworkPagesActions {
     // Threads and audit
     var openThread: (_ request: String, _ title: String, _ server: String) -> Void = { _, _, _ in }
     var postComment: () -> Void = {}
+    var refreshThread: (NetworkThreadTarget) -> Void = { _ in }
+    var postThreadComment: (NetworkThreadTarget) -> Void = { _ in }
     var openAudit: (_ resource: String, _ server: String) -> Void = { _, _ in }
     var reload: () -> Void = {}
 

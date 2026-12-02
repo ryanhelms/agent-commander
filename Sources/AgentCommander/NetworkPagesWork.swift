@@ -452,52 +452,133 @@ private extension MultiplayerSharePage {
 
 // MARK: - Threads
 
-/// Network, Threads: every request you sent, and the open one's comments.
+/// Network, Threads: the comments of one listed request, beside the table or in a full review.
 struct NetworkThreadsPage: View {
     @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenRow: String?
     let pages: NetworkPages
 
+    private static let measure: CGFloat = 680
+
     var body: some View {
+        if let focus = pages.focus {
+            page(focus.threadRows)
+        } else {
+            WindowFocusHolder { page($0.threadRows) }
+        }
+    }
+
+    private func page(_ focus: WindowFocusScope) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus: focus) }
+    }
+
+    private func reviewed(width: CGFloat, focus: WindowFocusScope) -> some View {
         let state = pages.content, actions = pages.actions
         let rows = state.threadRows
-        let open = openThread(in: rows)
-        NetworkPageScaffold(place: NetworkPlace.threads, pages: pages) {
+        let target = NetworkThreadTarget(route: state.route)
+        let selected = target.flatMap(state.listedThread)
+        let review = pages.selection.threadReview
+        let shown = target.map { NeedsYouReviewLayout.shown(review.mode(for: $0.rowID), width: width) }
+        return NetworkPageScaffold(place: NetworkPlace.threads, pages: pages) {
             CollectionInspector(collectionWidth: NetworkLayout.listWidth + 60, spacing: Space.l) {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ShellBandHeading(title: "Requests", count: "\(rows.count)")
-                    NetworkWorkTable(rows: rows, selected: open?.row?.id, now: state.now, compact: true,
-                                     empty: "Nothing you sent has a thread yet.") { row in
+                    NetworkWorkTable(rows: rows, selected: selected?.id, now: state.now, compact: true,
+                                     empty: "Nothing you sent has a thread yet.",
+                                     focus: (rows: focus, voiceOver: $spokenRow)) { row in
                         actions.openThread(row.request, row.title, row.server)
                     }
+                    .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.id),
+                                                       isCovered: target != nil, rows: focus, voiceOver: $spokenRow))
                 }
             } inspector: {
-                if let open {
-                    NetworkInspector(title: "Thread", serverID: open.server,
-                                     serverName: state.serverName(open.server),
-                                     note: "⌘Return posts.", close: actions.close) {
-                        MultiplayerThreadPage(title: open.title, state: state.thread, draft: pages.drafts.comment, now: state.now,
-                                              onRetry: actions.reload)
-                    } footer: {
-                        Button("Refresh", action: actions.reload).buttonStyle(MultiplayerTrayButtonStyle())
-                        Button("Post comment", action: actions.postComment)
-                            .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(!state.canComment)
+                if let target {
+                    if shown == .aside {
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            bar(target, shown: .aside, width: width).themePanel()
+                            inspector(target, row: selected)
+                        }
+                        .frame(maxWidth: Self.measure, alignment: .leading)
                     }
-                    .frame(maxWidth: 680, alignment: .leading)
                 } else {
                     NetworkInspectorNote(text: "Choose a request to read its thread and add a comment.")
-                        .frame(maxWidth: 680, alignment: .leading)
+                        .frame(maxWidth: Self.measure, alignment: .leading)
                 }
+            }
+        }
+        .disabled(shown == .full)
+        .accessibilityHidden(shown == .full)
+        .overlay(alignment: .topLeading) {
+            if shown == .full, let target {
+                fullReview(target, row: selected, width: width).frame(width: width).transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
+    }
+
+    private func bar(_ target: NetworkThreadTarget, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        NeedsYouReviewBar(shown: shown, mode: pages.selection.threadReview.mode(for: target.rowID),
+                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                          origin: NetworkPlace.title(NetworkPlace.threads), identifier: "network-thread-review",
+                          subject: "thread") { action in
+            var selection = pages.selection
+            switch action {
+            case .close:
+                selection.threadReview.close(target.rowID)
+                pages.actions.select(selection)
+                pages.actions.close()
+            case .setMode(let mode):
+                selection.threadReview.setMode(mode, for: target.rowID)
+                pages.actions.select(selection)
+            case .copy, .answer, .choose, .openSource:
+                break
             }
         }
     }
 
-    /// The thread open in the model, with its row when the list has it.
-    private func openThread(in rows: [NetworkWorkRow]) -> (server: String, title: String, row: NetworkWorkRow?)? {
-        guard let page = pages.content.sharePage, case .thread(let request, let title) = page.page else { return nil }
-        return (page.server, title, rows.first { $0.server == page.server && $0.request == request })
+    private func fullReview(_ target: NetworkThreadTarget, row: NetworkWorkRow?, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            bar(target, shown: .full, width: width)
+            ThemeRule()
+            ScrollView(.vertical) {
+                inspector(target, row: row)
+                    .frame(maxWidth: Self.measure, alignment: .leading)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(row.map { "Thread for \($0.title)" } ?? "Thread")
+        .accessibilityIdentifier("network-thread-review")
     }
+
+    @ViewBuilder private func inspector(_ target: NetworkThreadTarget, row: NetworkWorkRow?) -> some View {
+        if let row {
+            let state = pages.content, actions = pages.actions
+            let refresh = { actions.refreshThread(target) }
+            NetworkInspector(title: "Thread", serverID: target.server, serverName: row.serverName,
+                             note: "⌘Return posts.") {
+                MultiplayerThreadPage(title: row.title, state: state.thread, draft: pages.drafts.comment,
+                                      now: state.now, onRetry: refresh)
+            } footer: {
+                Button("Refresh", action: refresh).buttonStyle(MultiplayerTrayButtonStyle())
+                Button("Post comment") { actions.postThreadComment(target) }
+                    .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!state.canComment)
+            }
+            .frame(maxWidth: Self.measure, alignment: .leading)
+        } else {
+            NetworkInspectorNote(text: "This thread is no longer listed.")
+        }
+    }
+}
+
+extension WindowFocus {
+    var threadRows: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "thread-row") }
 }
 
 // MARK: - Audit

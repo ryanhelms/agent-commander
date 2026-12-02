@@ -58,6 +58,10 @@ Policy, membership requests and the member/device roster start together and publ
 
 Source: `TeamsPagesLive.swift`, `TeamsPagesModel.swift`, `TeamsPagesTools.swift`, `MultiplayerMembershipRequests.swift`. Regression evidence: `TeamsAdminReadTests` and `MembershipRequestAdminTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
 
+## Network Threads review
+
+Threads opens the exact relay and request from the authenticated account’s Threads list. Each thread remembers its Beside or Full view. Closing returns focus to the listed row. A new Consult opens after its receipt appears in that same list. Thread details, drafts and deferred actions stay bound to the selected relay, account and request. Refresh keeps the latest readable list for the same account, and the relay comment action checks the selection again before dispatch.
+
 ## Teams Board review
 
 Open a Board card to review it beside the compact list when both fit, or in Full when space is tight. The Board remembers the layout for each card. Back or Escape returns keyboard focus to that card, or to the first card if it has left the Board. During Release confirmation, the first Back or Escape keeps the claim and leaves the review open. Card changes use the existing Teams host.

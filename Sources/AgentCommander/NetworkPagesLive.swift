@@ -18,6 +18,37 @@ import SwiftUI
 //   NetworkPagesLiveState                    the window's route, reads, drafts and each row's result
 //   LiveNetworkPage                          the page for a place, bound to the model
 
+/// The signed-in handle of one relay session. A replacement session cannot adopt its work.
+struct NetworkThreadViewer: Equatable, Hashable {
+    let session: ObjectIdentifier
+    let handle: String
+}
+
+struct NetworkThreadOpen: Equatable {
+    let target: NetworkThreadTarget
+    let viewer: NetworkThreadViewer
+}
+
+struct NetworkThreadList {
+    let viewer: NetworkThreadViewer
+    let rows: [MultiplayerThreadSummary]
+}
+
+@MainActor
+extension MultiplayerModel {
+    func threadViewer(on server: String) -> NetworkThreadViewer? {
+        guard self.server(server)?.showsSession == true, let session = session(server),
+              session.isOnline, let handle = session.statusDetail else { return nil }
+        return NetworkThreadViewer(session: ObjectIdentifier(session), handle: handle)
+    }
+
+    var threadViewers: [String: NetworkThreadViewer] {
+        Dictionary(uniqueKeysWithValues: friendServers.compactMap { server in
+            threadViewer(on: server.id).map { (server.id, $0) }
+        })
+    }
+}
+
 // MARK: - Reading the model
 
 extension NetworkPagesContent {
@@ -63,7 +94,6 @@ extension NetworkPagesContent {
         if case .share(let server, .review(let request)) = state.route {
             postProblem = live.postProblem(request, on: server, link: state.reviewLink)
         }
-        thread = state.thread
         audit = state.audit
         if case .server(let id) = state.route, let server = model.server(id) {
             probe = state.probe.address == server.url ? state.probe : .idle
@@ -91,7 +121,6 @@ extension NetworkPagesContent {
         grantCompanions = share.grantCompanions
         grantHint = share.grantHint
         canGrant = share.canGrant
-        canComment = !model.isBusy && MultiplayerShareModel.canPost(comment: state.comment)
         canSendFanout = !model.isBusy && state.fanout.canSend
         for server in model.servers {
             for approval in share.approvals[server.id] ?? [] {
@@ -105,7 +134,19 @@ extension NetworkPagesContent {
                 }
             }
         }
-        threads = state.threads
+        // The model's work caches are relay-scoped. The Threads list also needs an account.
+        let viewers = model.threadViewers
+        threads = state.threadLists.filter { viewers[$0.key] == $0.value.viewer }.mapValues(\.rows)
+        if let target = NetworkThreadTarget(route: route) {
+            if let viewer = viewers[target.server], viewer == state.threadViewer {
+                if listedThread(target) != nil {
+                    thread = state.thread
+                    canComment = !model.isBusy && MultiplayerShareModel.canPost(comment: state.comment)
+                }
+            } else {
+                route = .home
+            }
+        }
         results = state.results.results
         running = state.results.running
         working = model.working
@@ -216,8 +257,14 @@ final class NetworkPagesLiveState {
     var route = MultiplayerTrayRoute.home
     var thread: MultiplayerLoad<MultiplayerThread> = .loading
     var audit: MultiplayerLoad<[MultiplayerAuditEntry]> = .loading
-    /// The threads the person takes part in, by server. Nil until the Threads page first reads them.
-    var threads: [String: [MultiplayerThreadSummary]]?
+    /// Only the last list of each relay and the authenticated viewer it was read for.
+    var threadLists: [String: NetworkThreadList] = [:]
+    private(set) var threadViewer: NetworkThreadViewer?
+    /// Changes when the selected thread or viewer changes, including closing and reopening.
+    private(set) var threadSelection = 0
+    var threadListRead = 0
+    /// An exact opening waiting for the Threads list of its own viewer to confirm it.
+    var threadToOpen: NetworkThreadOpen?
     /// The certificate check of the open server.
     var probe = MultiplayerProbeState.idle
     var confirmingTrust: String?
@@ -312,8 +359,15 @@ final class NetworkPagesLiveState {
 
     /// Shows a page of the window. Confirmations of the page left behind are put away, and so is
     /// a link's approval or hand-off once the route names anything else.
-    func open(_ next: MultiplayerTrayRoute) {
+    func open(_ next: MultiplayerTrayRoute, threadViewer viewer: NetworkThreadViewer? = nil) {
+        threadToOpen = nil
+        if viewer != threadViewer || NetworkThreadTarget(route: next) != NetworkThreadTarget(route: route) {
+            threadSelection += 1
+            thread = .loading
+            comment = ""
+        }
         route = next
+        threadViewer = viewer
         linkedApproval = nil
         linkedHandoff = nil
         confirmingTrust = nil
@@ -359,17 +413,24 @@ struct LiveNetworkPage: View {
             }
         }
         .task(id: place) { enter() }
+        .task(id: place == NetworkPlace.threads ? model.threadViewers : nil) {
+            if place == NetworkPlace.threads {
+                LiveNetworkIntents(model: model, state: state, go: go).readThreads()
+            }
+        }
         // The band says how the last action on this page ended. It does not follow to another page,
         // and what an action on a Teams page or in the tray said does not arrive with the window.
         .onAppear {
             model.dismissNotice()
             model.dismissFailure()
         }
-        .onChange(of: place) { _, _ in
+        .onChange(of: place) { previous, _ in
+            if previous == NetworkPlace.threads { state.threadToOpen = nil }
             model.dismissNotice()
             model.dismissFailure()
         }
         .onDisappear {
+            if place == NetworkPlace.threads { state.threadToOpen = nil }
             model.dismissNotice()
             model.dismissFailure()
         }
@@ -384,8 +445,6 @@ struct LiveNetworkPage: View {
         case NetworkPlace.audit:
             if case .share(_, .audit) = state.route { return }
             if let first = model.friendServers.first { live.openAudit("", on: first.id) }
-        case NetworkPlace.threads:
-            live.readThreads()
         default:
             break
         }
@@ -448,31 +507,92 @@ struct LiveNetworkIntents {
         }
     }
 
-    func openThread(_ request: String, title: String, on server: String) {
-        state.open(.share(server, .thread(request: request, title: title)))
-        state.comment = ""
-        readThread(request, on: server)
-    }
-
-    private func readThread(_ request: String, on server: String) {
-        let read = state.beginRead()
-        state.thread = .loading
-        Task {
-            let thread = await share.loadThread(request, on: server)
-            if state.isCurrent(read) { state.thread = thread }
+    func openThread(_ request: String, title _: String, on server: String) {
+        guard let viewer = model.threadViewer(on: server) else { return }
+        let opening = NetworkThreadOpen(target: NetworkThreadTarget(server: server, request: request), viewer: viewer)
+        if state.threadLists[server]?.viewer == viewer {
+            openThread(opening)
+        } else {
+            state.threadToOpen = opening
+            readThreads()
         }
     }
 
-    /// Reads the threads the person takes part in on every signed-in server: sent and received,
-    /// consults included. A server that can't be read keeps what it showed before.
-    func readThreads() {
-        let servers = model.friendServers.map(\.id)
+    private func openThread(_ opening: NetworkThreadOpen) {
+        let target = opening.target
+        guard model.threadViewer(on: target.server) == opening.viewer,
+              let row = NetworkPagesContent(model: model, state: state).listedThread(target) else { return }
+        state.open(.share(target.server, .thread(request: target.request, title: row.title)), threadViewer: opening.viewer)
+        readThread(target)
+    }
+
+    /// Checks again at the time a read or comment is sent or its response is applied.
+    private func isCurrentThread(_ target: NetworkThreadTarget, viewer: NetworkThreadViewer, selection: Int) -> Bool {
+        state.threadSelection == selection && state.threadViewer == viewer && model.threadViewer(on: target.server) == viewer
+            && NetworkThreadTarget(route: state.route) == target
+            && NetworkPagesContent(model: model, state: state).listedThread(target) != nil
+    }
+
+    private func readThread(_ target: NetworkThreadTarget) {
+        let selection = state.threadSelection
+        guard let viewer = state.threadViewer, isCurrentThread(target, viewer: viewer, selection: selection) else { return }
+        let read = state.beginRead()
+        state.thread = .loading
         Task {
-            var next = state.threads ?? [:]
-            for server in servers {
-                if case .loaded(let list) = await share.loadThreads(on: server) { next[server] = list }
+            guard state.isCurrent(read), isCurrentThread(target, viewer: viewer, selection: selection) else { return }
+            let thread = await share.loadThread(target.request, on: target.server)
+            if state.isCurrent(read), isCurrentThread(target, viewer: viewer, selection: selection) { state.thread = thread }
+        }
+    }
+
+    private func refreshThread(_ target: NetworkThreadTarget) {
+        guard let viewer = state.threadViewer,
+              isCurrentThread(target, viewer: viewer, selection: state.threadSelection) else { return }
+        readThread(target)
+        readThreads()
+    }
+
+    private func postComment(to target: NetworkThreadTarget) {
+        let selection = state.threadSelection
+        let text = state.comment
+        guard let viewer = state.threadViewer, isCurrentThread(target, viewer: viewer, selection: selection),
+              MultiplayerShareModel.canPost(comment: text) else { return }
+        let isCurrent: @MainActor () -> Bool = { isCurrentThread(target, viewer: viewer, selection: selection) }
+        Task {
+            guard isCurrent(), await model.postComment(text, to: target.request, on: target.server,
+                                                       whileCurrent: isCurrent).isDone,
+                  isCurrent() else { return }
+            if state.comment == text { state.comment = "" }
+            readThread(target)
+            readThreads()
+        }
+    }
+
+    /// Keeps a previous list on retry only for the same viewer of that relay.
+    func readThreads() {
+        let viewers = model.threadViewers
+        state.threadListRead += 1
+        let read = state.threadListRead
+        Task {
+            var updates: [String: NetworkThreadList] = [:]
+            for (server, viewer) in viewers where model.threadViewer(on: server) == viewer {
+                if case .loaded(let list) = await share.loadThreads(on: server),
+                   model.threadViewer(on: server) == viewer {
+                    updates[server] = NetworkThreadList(viewer: viewer, rows: list)
+                }
             }
-            state.threads = next.filter { servers.contains($0.key) }
+            guard state.threadListRead == read else { return }
+            let current = model.threadViewers
+            state.threadLists = state.threadLists.filter { server, list in
+                model.server(server) != nil && (current[server] == nil || current[server] == list.viewer)
+            }
+            for (server, list) in updates where current[server] == list.viewer {
+                state.threadLists[server] = list
+            }
+            if let opening = state.threadToOpen {
+                state.threadToOpen = nil
+                openThread(opening)
+            }
         }
     }
 
@@ -490,9 +610,7 @@ struct LiveNetworkIntents {
     func reload() {
         guard case .share(let server, let page) = state.route else { return }
         switch page {
-        case .thread(let request, _):
-            readThread(request, on: server)
-            readThreads()
+        case .thread(let request, _): refreshThread(NetworkThreadTarget(server: server, request: request))
         case .audit(let resource): openAudit(resource, on: server)
         default: break
         }
@@ -521,14 +639,18 @@ struct LiveNetworkIntents {
         let finish: (MultiplayerActionResult) -> Void = { result in if result.isDone { close() } }
         switch composer {
         case .consult(let server, let resource):
-            // The reply shows on the composer, so it stays open after it is sent.
+            let viewer = model.threadViewer(on: server)
+            // Reset the hosted reply when the relay changes accounts.
             return AnyView(MultiplayerConsultHost(model: model, server: server, resource: resource, scrolls: false,
                                                   onCancel: close, onFinish: { _ in },
                                                   onThread: { sent in
+                                                      guard let viewer, model.threadViewer(on: server) == viewer else { return }
                                                       close()
+                                                      let target = NetworkThreadTarget(server: server, request: sent.request)
+                                                      state.threadToOpen = NetworkThreadOpen(target: target, viewer: viewer)
                                                       go(NetworkPlace.threads)
-                                                      openThread(sent.request, title: sent.title, on: server)
-                                                  }))
+                                                      readThreads()
+                                                  }).id(viewer))
         case .handoff(let server, let resource):
             return AnyView(MultiplayerHandoffHost(model: model, server: server, resource: resource, scrolls: false,
                                                   onCancel: close, onFinish: { result in
@@ -692,15 +814,10 @@ struct LiveNetworkIntents {
         // Threads and audit
         actions.openThread = { request, title, server in openThread(request, title: title, on: server) }
         actions.postComment = {
-            guard case .share(let server, .thread(let request, _)) = state.route else { return }
-            let text = state.comment
-            Task {
-                guard await model.postComment(text, to: request, on: server).isDone else { return }
-                // The typed text is cleared only if it is still what was sent.
-                if state.comment == text { state.comment = "" }
-                if case .share(server, .thread(request, _)) = state.route { reload() } else { readThreads() }
-            }
+            if let target = NetworkThreadTarget(route: state.route) { postComment(to: target) }
         }
+        actions.refreshThread = { refreshThread($0) }
+        actions.postThreadComment = { postComment(to: $0) }
         actions.openAudit = { resource, server in openAudit(resource, on: server) }
         actions.reload = { reload() }
 

@@ -85,11 +85,11 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         defer { model.close() }
         let state = NetworkPagesLiveState()
         let (intents, _) = Self.pages(model, state)
-        // Before the read, the list is built from the requests the model already holds.
-        #expect(NetworkPagesContent(model: model, state: state).threads == nil)
+        // Only the viewer's authoritative Threads list supplies rows.
+        #expect(NetworkPagesContent(model: model, state: state).threadRows.isEmpty)
         intents.readThreads()
-        await Self.settle(model) { state.threads != nil }
-        let listed = try #require(state.threads?[Self.home])
+        await Self.settle(model) { state.threadLists[Self.home] != nil }
+        let listed = try #require(state.threadLists[Self.home]?.rows)
         let rows = NetworkPagesContent(model: model, state: state).threadRows
         #expect(!listed.isEmpty && !rows.isEmpty)
         // Received requests and consults are there, which the model's own lists never held.
