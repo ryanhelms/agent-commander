@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 // REPLY ATTACHMENTS (DESIGN.md, "Pretty transcript"; spec section H, "ACP content blocks")
-// An agent may send a resource link, embedded text resource, or image in one chunk of its reply. The
+// A reply chunk can carry a resource link, embedded resource, image or audio. The
 // service's message for that chunk holds only the content type, the MIME type and a marker; the
 // chunk itself stays behind the message's live source cursor.
 //
@@ -27,6 +27,7 @@ struct ReplyAttachmentMark: Hashable, Sendable {
         case link = "resource_link"
         case resource
         case image
+        case audio
     }
 
     let content: Content
@@ -83,6 +84,7 @@ enum ReplyAttachment: Equatable, Sendable {
     case resource(Resource)
     case blob(Blob)
     case image(ResultImages)
+    case audio(ResultAudio)
 
     /// The SDK's type for an original `session/update` params object, and for an update alone.
     static let paramsType = "acp.session_update_params"
@@ -156,6 +158,10 @@ enum ReplyAttachment: Equatable, Sendable {
             } else {
                 self = .image(ResultImages(images: [], unkept: [format]))
             }
+        case .audio:
+            guard content["mimeType"]?.stringValue == ResultAudio.mimeType else { return nil }
+            let part = ResultAudio.Clip(base64: content["data"]?.stringValue).map(ResultAudio.Part.clip) ?? .unkept
+            self = .audio(ResultAudio(parts: [part]))
         }
     }
 }

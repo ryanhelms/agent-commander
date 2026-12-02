@@ -16,6 +16,7 @@ import SwiftUI
 //              ResultTruncationBanner   a result the service cut short
 //              ResultShortenedTag       "Shortened", beside one value the service shortened
 //              ResultImageRow           an image result's thumbnails, from `ResultImages`
+//              ResultAudioRow           playback controls for retained WAV parts
 //              SecretValue              "Hidden, N characters" with Reveal
 //              SecretText               prose with its secret-looking values hidden, with Reveal
 //              ResultDisclosure         a quiet nested disclosure ("3 more fields, 1 empty")
@@ -52,6 +53,7 @@ struct ActivityResultSource: Equatable {
     var callIsStored = false
     /// The PNG images of the stored record's result, when it is exactly an image result.
     var images: ResultImages? = nil
+    var audio: ResultAudio? = nil
     /// The typed diff blocks of the stored record's tool content (`ResultChanges.swift`).
     var changes: ResultChanges? = nil
     /// The plugin tool a `commander_call_tool` call named in its `id`. Nil for any other call. A
@@ -73,6 +75,7 @@ struct ActivityResultSource: Equatable {
         case .tool(let name, let detail, let result):
             self.name = name
             images = record?.resultImages
+            audio = record?.resultAudio
             changes = record?.resultChanges
             callText = record?.input.flatMap { $0.isEmpty ? nil : $0 } ?? detail
             resultText = record?.result.flatMap { $0.isEmpty ? nil : $0 } ?? result?.output
@@ -98,7 +101,8 @@ struct ActivityResultSource: Equatable {
             let stored = entry.toolCallID == nil ? nil : (record?.name ?? summary?.name)
             name = stored ?? ""
             callText = entry.toolCallID == nil ? nil : record?.input.flatMap { $0.isEmpty ? nil : $0 }
-            // Only a result that names its call by exact ID takes that call's stored diff.
+            // Only a result that names its call by exact ID takes that call's stored parts.
+            audio = entry.toolCallID == nil ? nil : record?.resultAudio
             changes = entry.toolCallID == nil ? nil : record?.resultChanges
             callCut = StoredCut(record: record, field: "input", isStored: callText != nil)
             resultText = result.output
@@ -997,11 +1001,25 @@ struct ActivityResultView: View {
         return ResultShape.Selection(shape: .generic, placed: placed, remaining: members.map(\.key).filter { !placed.contains($0) })
     }
 
+    static func displayedSource(_ source: ActivityResultSource) -> ActivityResultSource {
+        var preview = source
+        if let displayed = source.audio?.displayedResult {
+            preview.resultText = displayed
+            // Audio removal changes list positions. Preserve the general notice when the
+            // original field had string cuts, and keep the exact pointers in Source.
+            if case .strings = source.resultCut { preview.resultCut = .unlocated }
+        }
+        return preview
+    }
+
     var body: some View {
-        let payload = ResultPayload.read(source.resultText, cut: source.resultCut)
+        let displayedSource = Self.displayedSource(source)
+        let payload = ResultPayload.read(displayedSource.resultText, cut: displayedSource.resultCut)
         let failed = source.failure != nil
-        let declared = Self.declared(source, payload: payload, failed: failed, registry: contributions?.registry)
-        let selection = Self.selection(source, payload: payload, failed: failed, declared: declared?.renderer)
+        let declared = Self.declared(displayedSource, payload: payload, failed: failed, registry: contributions?.registry)
+        let selection = Self.selection(displayedSource, payload: payload, failed: failed, declared: declared?.renderer)
+        let showsAudioOnly = source.audio != nil
+            && (displayedSource.resultText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // An image result is its thumbnails. A failure keeps the failure renderer.
         let images = selection.shape == .failure ? nil : source.images
         // The call's typed diff blocks come from its tool content, so they are drawn whatever the
@@ -1017,13 +1035,16 @@ struct ActivityResultView: View {
             if let changes {
                 ResultChangeList(changes: changes, metrics: metrics, hidesSecrets: hidesChangeText ?? hidesSecrets)
             }
+            if let audio = source.audio {
+                ResultAudioRow(audio: audio, metrics: metrics)
+            }
             if let images {
                 ResultImageRow(images: images, metrics: metrics)
             } else if let declared {
                 DeclaredResultBody(drawing: declared.drawing, renderer: declared.renderer, payload: payload, metrics: metrics,
                                    hidesSecrets: hidesSecrets, hidesChangeText: hidesChangeText ?? hidesSecrets)
-            } else if !replaced, !Self.isAbsentDiff(selection, changes: changes) {
-                typed(selection, payload: payload)
+            } else if !replaced, !Self.isAbsentDiff(selection, changes: changes), !showsAudioOnly || selection.shape == .failure {
+                typed(selection, payload: payload, resultText: displayedSource.resultText)
             }
             if images == nil, let value = payload.value, !selection.remaining.isEmpty {
                 let rows = ResultField.rows(value, keys: selection.remaining, shortened: payload.shortened)
@@ -1039,7 +1060,7 @@ struct ActivityResultView: View {
         .textSelection(.enabled)
     }
 
-    @ViewBuilder private func typed(_ selection: ResultShape.Selection, payload: ResultPayload) -> some View {
+    @ViewBuilder private func typed(_ selection: ResultShape.Selection, payload: ResultPayload, resultText: String?) -> some View {
         let value = payload.value ?? .null
         switch selection.shape {
         case .failure:
@@ -1047,18 +1068,18 @@ struct ActivityResultView: View {
         case .empty(let sentence):
             ResultEmptyState(sentence: sentence, metrics: metrics)
         case .text:
-            ResultQuote(text: value.string ?? (source.resultText ?? "").trimmingCharacters(in: .whitespacesAndNewlines), metrics: metrics)
+            ResultQuote(text: value.string ?? (resultText ?? "").trimmingCharacters(in: .whitespacesAndNewlines), metrics: metrics)
         case .textFile:
-            textFile
+            textFile(resultText ?? "")
         case .terminal:
-            ResultWell(lines: ResultWell.plain(source.resultText ?? "", prompt: subject(["command", "cmd", "script"])),
+            ResultWell(lines: ResultWell.plain(resultText ?? "", prompt: subject(["command", "cmd", "script"])),
                        metrics: metrics, keepsEnd: true)
         case .change, .searchResults, .webResults:
             if let subject = subject(["file_path", "path", "pattern", "query", "url"]) {
                 ResultFieldList(rows: [ResultField(key: selection.shape == .change ? "file" : "looked_for", value: .string(subject))],
                                 metrics: metrics)
             }
-            ResultWell(lines: ResultWell.plain(source.resultText ?? ""), metrics: metrics)
+            ResultWell(lines: ResultWell.plain(resultText ?? ""), metrics: metrics)
         case .checklist(let key):
             PrettyPlanCard(items: PlanItem.items(key.flatMap { value[$0] } ?? value) ?? [], metrics: metrics)
         case .recordTable(let key):
@@ -1161,8 +1182,7 @@ struct ActivityResultView: View {
         }
     }
 
-    @ViewBuilder private var textFile: some View {
-        let text = source.resultText ?? ""
+    @ViewBuilder private func textFile(_ text: String) -> some View {
         let lines = ResultWell.fileLines(text, tool: source.name)
         let numbered = lines.first?.number == nil ? nil : lines
         VStack(alignment: .leading, spacing: 8) {

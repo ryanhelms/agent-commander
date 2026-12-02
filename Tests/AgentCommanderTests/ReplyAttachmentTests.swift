@@ -91,7 +91,7 @@ private actor Reads {
         #expect(marked(try chunk(3, type: "resource", turn: nil))?.turnID == nil)
 
         #expect(marked(try chunk(3, type: "image"))?.content == .image)
-        #expect(marked(try chunk(3, type: "audio")) == nil)
+        #expect(marked(try chunk(3, type: "audio"))?.content == .audio)
         #expect(marked(try chunk(3, type: "text")) == nil)
         #expect(marked(try chunk(3, type: "resource_link", cursor: "")) == nil)
         #expect(marked(try chunk(3, type: "resource_link", source: "provider")) == nil)
@@ -232,6 +232,29 @@ private actor Reads {
             let read = try page([observation(cursor: "c-3", content: content)]).observations
             #expect(ReplyAttachment.find(image, in: read) == .image(ResultImages(images: [], unkept: [.gif])))
         }
+    }
+
+    @Test func aWAVReplyUsesOnlyItsExactOriginalChunk() throws {
+        let mark = try mark("audio")
+        let wav = "UklGRiwAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQgAAAAAAAAAAAAAAA=="
+        let content = #"{"type":"audio","mimeType":"audio/wav","data":"\#(wav)"}"#
+        let clip = try #require(ResultAudio.Clip(base64: wav))
+        let source = try page([observation(cursor: "c-3", content: content)]).observations
+        let attachment = ReplyAttachment.audio(ResultAudio(parts: [.clip(clip)]))
+        #expect(ReplyAttachment.find(mark, in: source) == attachment)
+
+        let wrong = try page([observation(cursor: "c-3", content: content, params: "different-session")]).observations
+        #expect(ReplyAttachment.find(mark, in: wrong) == nil)
+        let messages = try [prose(2, "Here is the clip."), chunk(3, type: "audio"), prose(4, "End of clip.")]
+        #expect(pretty(messages, read: [mark: attachment]).map(\.id) == ["w:2", "w:3", "w:4"])
+        #expect(pretty(messages).map(\.id) == ["w:2", "w:3#group", "w:4"])
+    }
+
+    @Test func anUnkeptWAVReplyNeverUsesItsRemoteAddress() throws {
+        let mark = try mark("audio")
+        let content = #"{"type":"audio","mimeType":"audio/wav","data":"","uri":"https://example.com/chart.wav"}"#
+        let source = try page([observation(cursor: "c-3", content: content)]).observations
+        #expect(ReplyAttachment.find(mark, in: source) == .audio(ResultAudio(parts: [.unkept])))
     }
 
     // MARK: Order and fallback

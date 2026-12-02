@@ -1139,9 +1139,11 @@ enum ActivitySteps {
         apply(ActivityWords.provider(name: name, detail: detail, summary: summary, record: record,
                                      hidesSecrets: facts.hidesSecrets),
               to: &step, status: status, result: result, hidesSecrets: facts.hidesSecrets)
-        // The stored result is an image. Only the full record says so, so the tag shows once
-        // that record has been read: nothing in the summary or the call's text is taken as one.
-        if step.state == .done, step.tag == nil, record?.resultImages != nil { step.tag = .image }
+        // Only typed parts of the full record supply an attachment tag.
+        if step.state == .done, step.tag == nil {
+            if record?.resultImages != nil { step.tag = .image }
+            else if record?.resultAudio != nil { step.tag = .audio }
+        }
         // The same holds for the counts of a finished edit: they come from the full record's
         // typed diff blocks, once it has been read, and only when they are exact. An interrupted
         // edit is not a finished one.

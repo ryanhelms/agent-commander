@@ -727,6 +727,8 @@ struct PrettyConsoleView: View {
                         ReplyLinkRow(link: blob.row, metrics: metrics, hidesSecrets: details?.hidesSecrets ?? false, embedded: true)
                     case .image(let images):
                         ResultImageRow(images: images, metrics: metrics)
+                    case .audio(let audio):
+                        ResultAudioRow(audio: audio, metrics: metrics)
                     }
                 }
                 .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
