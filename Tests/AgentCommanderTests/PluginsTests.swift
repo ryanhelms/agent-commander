@@ -498,6 +498,40 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
         #expect(MQTTContext(feed: ShellPreviewState(scenario: .pluginsMQTT).mqtt).messages.count == 12)
     }
 
+    @Test(arguments: ThemeID.builtIn) func pluginPlacesKeepTheirActionsAndReadouts(_ id: ThemeID) async throws {
+        let theme = Theme.named(id)
+        let plugins = PluginsContext(feed: ShellPreviewState(scenario: .plugins).plugins, projects: PluginFixture.projects)
+        for (place, name, fixture) in [(PluginPlace.installed, "Installed", "MQTT Bridge"),
+                                       (PluginPlace.problems, "Problems", "Hello")] {
+            let view = ThemeCanvas {
+                PluginsPage(place: place, crumbs: ["Plugins", name], context: plugins, shown: .constant(nil))
+            }.environment(\.theme, theme).frame(width: 1120, height: 770)
+            let nodes = try await MultiplayerAX.nodes(of: view, width: 1120)
+            let crumb = id == .quiet ? "Plugins › \(name)" : "PLUGINS / \(name.uppercased())"
+            #expect(nodes.contains { $0.label == crumb || $0.value == crumb })
+            #expect(nodes.contains { $0.label.contains(fixture) || $0.value.contains(fixture) })
+            let identifier = NSSelectorFromString("accessibilityIdentifier")
+            let refresh = nodes.filter { node in
+                guard node.role == "AXButton", node.label == "Refresh", let button = node.object,
+                      button.responds(to: identifier) else { return false }
+                return button.perform(identifier)?.takeUnretainedValue() as? String == "plugins-refresh"
+            }
+            #expect(refresh.count == 1)
+        }
+
+        let mqtt = ThemeCanvas {
+            MQTTPanelPage(crumbs: ["Plugins", "MQTT"], context: MQTTContext(feed: MQTTFixture.feed()))
+        }.environment(\.theme, theme).frame(width: 1120, height: 770)
+        let nodes = try await MultiplayerAX.nodes(of: mqtt, width: 1120)
+        let crumb = id == .quiet ? "Plugins › MQTT" : "PLUGINS / MQTT"
+        #expect(nodes.contains { $0.label == crumb || $0.value == crumb })
+        #expect(nodes.filter { $0.role == "AXButton" && $0.label == "Open web UI" }.count == 1)
+        let text = nodes.flatMap { [$0.label, $0.value] }
+        let readouts = text.filter { $0.contains("Broker") || $0.contains("uptime") || $0.contains("14 min") }
+        #expect(text.contains { $0.contains("running") && $0.contains("Broker at") }, "AX readouts: \(readouts)")
+        #expect(text.contains("uptime, 9 h 14 min"), "AX readouts: \(readouts)")
+    }
+
     @Test(.enabled(if: pluginRenderDirectory != nil)) func drawsThePluginPages() async throws {
         let folder = URL(fileURLWithPath: try #require(pluginRenderDirectory), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -517,6 +551,12 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
         try await ShellRenderTests.write(shell(.plugins), "plugins-installed", theme: .blackGlass, to: folder)
         try await ShellRenderTests.write(shell(.pluginsMQTT), "plugins-mqtt", theme: .blackGlass, to: folder,
                                          size: CGSize(width: 1600, height: 1000))
+        try await ShellRenderTests.write(shell(.plugins), "plugins-installed", theme: .quiet, to: folder,
+                                         size: NetworkFitTests.window)
+        try await ShellRenderTests.write(shell(.pluginsProblem), "plugins-problem", theme: .quiet, to: folder,
+                                         size: NetworkFitTests.window)
+        try await ShellRenderTests.write(shell(.pluginsMQTT), "plugins-mqtt", theme: .quiet, to: folder,
+                                         size: NetworkFitTests.window)
         // The grant sheet is drawn on its own: a sheet has no window in a headless picture.
         let state = ShellPreviewState(scenario: .pluginsGrant)
         let context = PluginsContext(feed: state.plugins, projects: PluginFixture.projects)
