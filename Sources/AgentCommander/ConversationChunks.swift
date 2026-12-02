@@ -20,6 +20,100 @@ import Foundation
 // without that mark is a whole message and stays its own entry. The joined text is the chunks'
 // content end to end, with nothing trimmed or inserted.
 
+/// What a tool call returned: its output and, when it did not succeed, the service's error. Either
+/// can be empty without the other.
+struct ToolResult: Equatable {
+    let output: String
+    /// The service's reason the call ended without succeeding, trimmed. Nil on success.
+    let error: String?
+
+    init(output: String, error: String? = nil) {
+        self.output = output
+        let reason = error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.error = reason.isEmpty ? nil : reason
+    }
+
+    /// True when there is an error or any output to read.
+    var hasText: Bool { error != nil || output.contains { !$0.isWhitespace } }
+}
+
+/// Where a tool call stands. This is the one mapping from a result to a status; every surface
+/// reads it.
+enum ToolStatus: Equatable {
+    case running, done, failed, declined, cancelled, interrupted
+    /// A call with no result whose worker is waiting for the developer's reply to a request. Never
+    /// read from a result: only the ACP Pretty console sets it, for the open call it can identify.
+    case awaitingApproval
+
+    /// No result yet is running, and a result without an error is done. The service's fixed
+    /// reasons name their own status, and any other error is a failure.
+    init(result: ToolResult?) {
+        guard let result else { self = .running; return }
+        guard let error = result.error else { self = .done; return }
+        var reason = error.lowercased()
+        while reason.hasSuffix(".") { reason.removeLast() }
+        switch reason {
+        case "tool declined": self = .declined
+        case "tool cancelled", "tool canceled": self = .cancelled
+        case "tool interrupted": self = .interrupted
+        default: self = .failed
+        }
+    }
+
+    var word: String {
+        switch self {
+        case .running: "running"
+        case .done: "done"
+        case .failed: "failed"
+        case .declined: "declined"
+        case .cancelled: "cancelled"
+        case .interrupted: "interrupted"
+        // Written as the status it is everywhere it is read, visible row and spoken label alike.
+        case .awaitingApproval: "Awaiting approval"
+        }
+    }
+}
+
+/// One entry of a console's structured transcript, built from the service's AG-UI messages. A
+/// tool call and its result are one entry, so showing a window of entries never leaves a result
+/// without its call. IDs are the service's message and tool-call IDs and stay stable as the
+/// transcript grows.
+struct TranscriptEntry: Identifiable, Equatable {
+    enum Kind: Equatable {
+        /// Text written by the agent, or by the developer when `fromUser` is set.
+        case prose(String, fromUser: Bool)
+        /// A tool call. `detail` is the call's own summary when it has one. `result` is nil while
+        /// the call is still running.
+        case tool(name: String, detail: String?, result: ToolResult?)
+        /// A tool result whose call the service did not send.
+        case output(ToolResult)
+        /// A message from any other role, named as the service names it. The text can be empty:
+        /// the entry then stands for a record whose content is only in its fields.
+        case other(role: String, text: String)
+    }
+
+    let id: String
+    let kind: Kind
+    /// What the service's ACP reference says about the entry's record. Nil without one. Pretty
+    /// uses it to read a run of live chunks as one turn; see `ConversationChunks`.
+    var origin: TranscriptOrigin? = nil
+    /// For a Commander tool call, the `commander` correlation object its arguments carried and
+    /// the live request state the projection matched to it. Nil for every other entry. Pretty
+    /// links Commander calls only through it and the calls' own exact IDs; see `CommanderActivity`.
+    var commander: CommanderCallFacts? = nil
+    /// For a result whose call the service did not send: the tool call ID the result names, when
+    /// it names one. Stored details are kept under it.
+    var toolCallID: String? = nil
+
+    /// The key the entry's stored details are kept under: the call's ID.
+    var detailKey: String { toolCallID ?? id }
+
+    var isFromUser: Bool {
+        if case .prose(_, let fromUser) = kind { return fromUser }
+        return false
+    }
+}
+
 /// What the service's `metadata.acp` says about the record behind a transcript entry. Read once,
 /// when the entry is built, by member access on the message's retained fields.
 struct TranscriptOrigin: Equatable, Sendable {

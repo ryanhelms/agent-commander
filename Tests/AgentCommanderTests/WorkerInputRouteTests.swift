@@ -124,7 +124,7 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
                                                         QuestionChoice(id: "reject", label: "Reject")],
                                   providerToolCallID: "plan")
         let tile = try presented("w", in: RunContent(run: run([planner], [permission])))
-        #expect(tile.transcript.map(\.id).contains("w:rival"))
+        #expect(tile.console.transcript.map(\.id).contains("w:rival"))
         let console = PrettyACPConsole(worker: tile, session: session)
 
         // Nothing the developer can act on: no form, no reply context, no story request action.

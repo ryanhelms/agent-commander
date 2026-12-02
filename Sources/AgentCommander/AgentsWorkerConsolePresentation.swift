@@ -1,6 +1,8 @@
 /// The worker data presented by Agents consoles. The shell still routes by the shared worker
 /// and request IDs. Keeping the feature state in one value preserves snapshot equality.
 struct WorkerConsolePresentation: Equatable {
+    /// Structured entries from the worker. Empty when the console shows its plain output.
+    var transcript: [TranscriptEntry] = []
     /// Follow-ups the service has accepted for this worker and not yet delivered to it.
     var queuedFollowUps = 0
     /// The follow-ups the service holds for this worker's next turn, oldest first, as written.

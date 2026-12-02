@@ -46,7 +46,7 @@ final class AgentsConsoleInspectors {
             follow: { intents.follow?() },
             // Changes when the worker gains an entry or changes state, not as text streams into
             // an entry, so the open source is checked for new records at that pace.
-            revision: "\(worker.transcript.count) \(worker.state)")
+            revision: "\(worker.console.transcript.count) \(worker.state)")
         return ConsoleSourceAccess(workerName: worker.name, client: worker.client, session: session,
                                    open: { self.presentSource(of: id) }, panel: panel)
     }

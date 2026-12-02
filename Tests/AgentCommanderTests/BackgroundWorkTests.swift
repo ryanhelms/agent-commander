@@ -290,7 +290,7 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
             let content = RunContent(run: run)
             let ids = Set((run.workers ?? []).map(\.id))
             for worker in (content.coordinator.map { [$0] } ?? []) + content.wall.workers {
-                delegations += worker.transcript.filter { CommanderCall(entry: $0)?.tool == .delegate }.count
+                delegations += worker.console.transcript.filter { CommanderCall(entry: $0)?.tool == .delegate }.count
                 for job in worker.console.backgroundJobs {
                     found += 1
                     print("background job:", worker.name, job.id, job.state, "→", job.line(connected: true).sentence.plain)

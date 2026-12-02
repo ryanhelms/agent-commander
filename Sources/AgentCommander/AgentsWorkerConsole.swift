@@ -190,7 +190,7 @@ struct WorkerTile: View {
             // One full-width scrollback: the assignment, the transcript, then the request as an
             // inline prompt directly after it.
             if !worker.task.isEmpty {
-                ConsoleAssignment(assignment: worker.task, entries: worker.transcript, rawOutput: worker.output) {
+                ConsoleAssignment(assignment: worker.task, entries: worker.console.transcript, rawOutput: worker.output) {
                     AssignmentBlock(label: assignmentLabel, time: worker.startedAt, text: worker.task, fontSize: 13)
                         .padding(.horizontal, 21).padding(.top, 12).padding(.bottom, 8)
                         .fixedSize(horizontal: false, vertical: true)

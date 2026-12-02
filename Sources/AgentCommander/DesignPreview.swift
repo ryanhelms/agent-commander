@@ -1467,9 +1467,15 @@ enum DesignFixture {
         let holder = parents.last ?? run
         var output = output
         var state = state
-        var pending = request.map { withSampleConnection($0) }
-        pending?.contextEntries = TranscriptEntry.recent(ConversationFixture.transcript(workerID: id))
-        pending?.turnEntries = TranscriptEntry.currentTurn(ConversationFixture.transcript(workerID: id))
+        let transcript = ConversationFixture.transcript(workerID: id)
+        var pending = request.map { request in
+            var pending = withSampleConnection(request)
+            var console = pending.console
+            console.contextEntries = TranscriptEntry.recent(transcript)
+            console.turnEntries = TranscriptEntry.currentTurn(transcript)
+            pending.details = console.details
+            return pending
+        }
         var error: String? = nil
         if let asked = request, let answer = store.answers[asked.id] {
             pending = nil
@@ -1500,12 +1506,12 @@ enum DesignFixture {
             location: branch, locationIsBranch: true, task: task, output: output, error: error,
             state: state, isCoordinator: false, lineage: [run] + parents + [name], parentID: parentID,
             control: control, request: held ? pending : nil, startedAt: started,
-            transcript: ConversationFixture.transcript(workerID: id),
             // Only the link changed: status, output and the pending request are as they were.
             hostIsReconnecting: id == reconnectingWorkerID && state != .stopped,
             session: SourceFixture.session(workerID: id, client: client),
             observedRequests: held ? [] : (pending.map { [$0] } ?? []),
             details: WorkerConsolePresentation(
+                transcript: transcript,
                 unconfirmedReply: id == unconfirmedWorkerID ? "Q-016" : nil,
                 inputOwner: held ? nil : WorkerInputOwner(parentName: parents.last)).details)
     }
@@ -1521,8 +1527,8 @@ enum DesignFixture {
             location: "main", locationIsBranch: true, task: task, output: output, error: nil,
             state: .working, isCoordinator: true, lineage: [run],
             control: .observing(holder: name), request: nil, startedAt: started,
-            transcript: ConversationFixture.transcript(workerID: id),
-            session: SourceFixture.session(workerID: id, client: client))
+            session: SourceFixture.session(workerID: id, client: client),
+            details: WorkerConsolePresentation(transcript: ConversationFixture.transcript(workerID: id)).details)
     }
 
     /// Lines that arrive one at a time on working tiles while live activity is on.

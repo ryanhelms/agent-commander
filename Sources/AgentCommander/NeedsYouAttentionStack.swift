@@ -117,17 +117,17 @@ struct AttentionStack: View {
                         // first output. With a conversation height the console keeps that height
                         // whatever it holds, so the stack's size never depends on it. Without one,
                         // the compact PiP gives the one-line statement only the room it needs.
-                        let hasOutput = !current.contextEntries.isEmpty || !current.contextTail.isEmpty
+                        let hasOutput = !current.console.contextEntries.isEmpty || !current.contextTail.isEmpty
                         ConsoleHost(request: current, density: .pip, horizontalInset: 8,
                                     live: PrettyLive(state: current.workerState, workerName: current.workerName,
-                                                     turnIsRunning: current.workerTurnIsRunning))
+                                                     turnIsRunning: current.console.workerTurnIsRunning))
                             .frame(height: conversationHeight ?? (hasOutput ? 92 : 30))
                         RequestPrompt(request: current, reply: reply, density: .compact, inset: 11)
                     }
                     // The asking worker's status: disconnected ahead of needs input, as on its tile.
                     TerminalStatusLine(state: current.workerState, size: 10.75, inset: 11,
                                        reconnectingHost: current.hostIsReconnecting ? current.host : nil) {
-                        if let telemetry = current.workerTelemetry {
+                        if let telemetry = current.console.workerTelemetry {
                             ProviderUsageStatus(telemetry: telemetry, size: 10)
                         }
                         // The shared ownership cue: its words whole, or the symbol alone with the

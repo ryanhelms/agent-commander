@@ -121,27 +121,29 @@ extension RunContent {
                 } : nil
                 let awaitingToolID = question.providerToolCallID == nil
                     ? status.awaitingToolID(choiceRequestPending: offersChoices) : exactToolID
+                let console = RequestConsolePresentation(
+                    contextEntries: TranscriptEntry.recent(transcript),
+                    turnEntries: TranscriptEntry.currentTurn(transcript),
+                    workerBackgroundJobs: background,
+                    workerTelemetry: telemetry,
+                    workerTurnIsRunning: TaskState(api: worker.state).isActiveTurn,
+                    exactApprovalToolID: exactToolID,
+                    // Also from the full transcript: the window could cut off the request's Ask.
+                    requestWorkflow: CommanderActivity.workflow(request: question.id, in: transcript,
+                                                                awaitingToolID: awaitingToolID))
                 return RequestPresentation(
                     id: question.id, shortID: Identifier.short(question.id), question: question.question,
                     workerID: worker.id, workerName: worker.name, workerIsCoordinator: isCoordinator,
                     client: client, runID: run.id, runTitle: runTitle, project: run.project, host: worker.host,
                     platform: platform, inputHolder: isCoordinator ? worker.name : holder,
                     contextTail: Self.tail(of: worker.output),
-                    contextEntries: TranscriptEntry.recent(transcript),
-                    turnEntries: TranscriptEntry.currentTurn(transcript),
                     disconnectReason: disconnectReason,
                     hostIsReconnecting: reconnecting,
-                    workerBackgroundJobs: background,
-                    workerTurnIsRunning: TaskState(api: worker.state).isActiveTurn,
                     workerSession: worker.boundSession,
                     choices: question.choices ?? [],
                     toolCall: question.toolCall,
-                    workerTelemetry: telemetry,
                     awaitingApprovalToolID: awaitingToolID,
-                    exactApprovalToolID: exactToolID,
-                    // Also from the full transcript: the window could cut off the request's Ask.
-                    requestWorkflow: CommanderActivity.workflow(request: question.id, in: transcript,
-                                                                awaitingToolID: awaitingToolID))
+                    details: console.details)
             }
             // The developer's requests are the worker's actionable ones. The rest stay with the
             // worker as observed status, by the same IDs, until the developer takes control.
@@ -151,6 +153,7 @@ extension RunContent {
             let request = requests.first
             let claudeProgress = ClaudeProgressTrack.eligible(worker, isCoordinator: isCoordinator)
             let console = WorkerConsolePresentation(
+                transcript: transcript,
                 queuedFollowUps: (worker.control?.messages ?? []).filter { $0.status == "queued" }.count,
                 queuedMessages: isCoordinator ? [] : QueuedFollowUp.queued(worker.control),
                 // Only a managed local Claude worker, the same scope as its progress track.
@@ -186,7 +189,6 @@ extension RunContent {
                     ? .held : .observing(holder: isCoordinator ? worker.name : holder),
                 request: request,
                 startedAt: Timestamp.clock(worker.createdAt, seconds: true),
-                transcript: transcript,
                 hostIsReconnecting: reconnecting,
                 session: worker.boundSession,
                 providerAvailability: isCoordinator ? nil : ProviderAvailability(worker: worker),

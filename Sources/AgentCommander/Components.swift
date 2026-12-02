@@ -172,100 +172,6 @@ enum HostPlatform: Equatable {
     }
 }
 
-/// What a tool call returned: its output and, when it did not succeed, the service's error. Either
-/// can be empty without the other.
-struct ToolResult: Equatable {
-    let output: String
-    /// The service's reason the call ended without succeeding, trimmed. Nil on success.
-    let error: String?
-
-    init(output: String, error: String? = nil) {
-        self.output = output
-        let reason = error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.error = reason.isEmpty ? nil : reason
-    }
-
-    /// True when there is an error or any output to read.
-    var hasText: Bool { error != nil || output.contains { !$0.isWhitespace } }
-}
-
-/// Where a tool call stands. This is the one mapping from a result to a status; every surface
-/// reads it.
-enum ToolStatus: Equatable {
-    case running, done, failed, declined, cancelled, interrupted
-    /// A call with no result whose worker is waiting for the developer's reply to a request. Never
-    /// read from a result: only the ACP Pretty console sets it, for the open call it can identify.
-    case awaitingApproval
-
-    /// No result yet is running, and a result without an error is done. The service's fixed
-    /// reasons name their own status, and any other error is a failure.
-    init(result: ToolResult?) {
-        guard let result else { self = .running; return }
-        guard let error = result.error else { self = .done; return }
-        var reason = error.lowercased()
-        while reason.hasSuffix(".") { reason.removeLast() }
-        switch reason {
-        case "tool declined": self = .declined
-        case "tool cancelled", "tool canceled": self = .cancelled
-        case "tool interrupted": self = .interrupted
-        default: self = .failed
-        }
-    }
-
-    var word: String {
-        switch self {
-        case .running: "running"
-        case .done: "done"
-        case .failed: "failed"
-        case .declined: "declined"
-        case .cancelled: "cancelled"
-        case .interrupted: "interrupted"
-        // Written as the status it is everywhere it is read, visible row and spoken label alike.
-        case .awaitingApproval: "Awaiting approval"
-        }
-    }
-}
-
-/// One entry of a console's structured transcript, built from the service's AG-UI messages. A
-/// tool call and its result are one entry, so showing a window of entries never leaves a result
-/// without its call. IDs are the service's message and tool-call IDs and stay stable as the
-/// transcript grows.
-struct TranscriptEntry: Identifiable, Equatable {
-    enum Kind: Equatable {
-        /// Text written by the agent, or by the developer when `fromUser` is set.
-        case prose(String, fromUser: Bool)
-        /// A tool call. `detail` is the call's own summary when it has one. `result` is nil while
-        /// the call is still running.
-        case tool(name: String, detail: String?, result: ToolResult?)
-        /// A tool result whose call the service did not send.
-        case output(ToolResult)
-        /// A message from any other role, named as the service names it. The text can be empty:
-        /// the entry then stands for a record whose content is only in its fields.
-        case other(role: String, text: String)
-    }
-
-    let id: String
-    let kind: Kind
-    /// What the service's ACP reference says about the entry's record. Nil without one. Pretty
-    /// uses it to read a run of live chunks as one turn; see `ConversationChunks`.
-    var origin: TranscriptOrigin? = nil
-    /// For a Commander tool call, the `commander` correlation object its arguments carried and
-    /// the live request state the projection matched to it. Nil for every other entry. Pretty
-    /// links Commander calls only through it and the calls' own exact IDs; see `CommanderActivity`.
-    var commander: CommanderCallFacts? = nil
-    /// For a result whose call the service did not send: the tool call ID the result names, when
-    /// it names one. Stored details are kept under it.
-    var toolCallID: String? = nil
-
-    /// The key the entry's stored details are kept under: the call's ID.
-    var detailKey: String { toolCallID ?? id }
-
-    var isFromUser: Bool {
-        if case .prose(_, let fromUser) = kind { return fromUser }
-        return false
-    }
-}
-
 // MARK: - Presentation values
 
 /// One choice offered with a request: the ID the reply must carry and the label to show.
@@ -318,17 +224,6 @@ struct RequestPresentation: Identifiable, Equatable {
     let platform: HostPlatform
     let inputHolder: String
     let contextTail: [String]
-    /// The worker's most recent structured transcript entries, when the service sends structured
-    /// messages. Empty otherwise, and the surface shows `contextTail`.
-    var contextEntries: [TranscriptEntry] = []
-    /// The asking worker's current conversation turn (`TranscriptEntry.currentTurn`), from that
-    /// worker's own transcript. Pretty in the PiP groups it as the focused worker does and then
-    /// shows a bounded part (`ActivityConversation.recent`), so a failure or the latest group is
-    /// never lost to the four-entry cut.
-    var turnEntries: [TranscriptEntry] = []
-    /// What Pretty in the PiP reads: the current turn, or the recent entries where a request was
-    /// built without one.
-    var prettyEntries: [TranscriptEntry] { turnEntries.isEmpty ? contextEntries : turnEntries }
     /// Set while the worker that asked is disconnected, with the service's explanation. The
     /// request stays pending and readable. It cannot be answered until the service has reconciled
     /// the worker, so every reply surface is closed and says why.
@@ -340,10 +235,6 @@ struct RequestPresentation: Identifiable, Equatable {
     /// on that host and the request can be answered: Commander keeps one answer and the worker
     /// reads it when the link comes back. Never set together with `disconnectReason`.
     var hostIsReconnecting = false
-    /// The asking worker's background jobs, as on its own console.
-    var workerBackgroundJobs: [BackgroundJob] = []
-    /// The service says the asking worker's turn is still running (`WorkerPresentation.turnIsRunning`).
-    var workerTurnIsRunning = false
     /// The asking worker's provider session, when the service has bound one. A request surface
     /// uses it to point to that worker's source inspector.
     var workerSession: NativeSession? = nil
@@ -353,22 +244,13 @@ struct RequestPresentation: Identifiable, Equatable {
     /// The exact write tool call this request approves, when the service says it is one
     /// (`Question.toolCall`). Needs you shows it in full before the person allows it.
     var toolCall: QuestionToolCall? = nil
-    /// The asking worker's reported provider usage, as on its tile. Nil without a session.
-    var workerTelemetry: ProviderTelemetry? = nil
     /// The asking worker's one tool call that is awaiting this request's approval, resolved from
-    /// its whole transcript before `contextEntries` is cut to a recent window. A request whose
+    /// its whole transcript before the console cuts it to a recent window. A request whose
     /// permission names its call marks that call alone, or none when the ID matches no single
     /// open call. A request that names none marks a call only when it offers choices and exactly
     /// one call is open; see `PrettyRunStatus.awaitingToolID`.
     var awaitingApprovalToolID: String? = nil
-    /// The same call, set only when the permission named it by exact ID
-    /// (`PrettyRunStatus.approvalToolID`). Never set from the one-open-call rule, so a proposed
-    /// plan is shown only for the call its permission names.
-    var exactApprovalToolID: String? = nil
-    /// This request's Commander workflow (its ask, waits and linked result), linked over the
-    /// asking worker's whole transcript before `contextEntries` is cut to a recent window, so the
-    /// PiP reads the request as one story with its Ask. Nil when no Commander call names it.
-    var requestWorkflow: CommanderWorkflow? = nil
+    var details: PresentationDetails? = nil
 
     /// The question without the choice list the service appends for text surfaces, when that
     /// list is exactly the one `choices` describes. Otherwise the question as sent.
@@ -448,9 +330,6 @@ struct WorkerPresentation: Identifiable, Equatable {
     let request: RequestPresentation?
     /// Local clock time the worker started, when the service recorded it.
     let startedAt: String?
-    /// Structured transcript, when the service sends structured messages for this worker. Empty
-    /// otherwise, and the surface shows `output` in the terminal well.
-    var transcript: [TranscriptEntry] = []
     /// The persistent SSH link to this worker's host is reconnecting. `state` is still the
     /// worker's own turn state, and a pending request can still be answered.
     var hostIsReconnecting = false
