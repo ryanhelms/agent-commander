@@ -41,6 +41,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Fixed
 
+- Workspace search moves focus to the first result when you press Down, so you can open it with Return.
 - `agentctl` preserves large JSON numbers when displaying API responses.
 - Stopped worker credentials can no longer send, interrupt, stop, answer or reconcile replies on behalf of child workers.
 - The worker question-read endpoint now requires the requesting worker's credential or the local owner.
