@@ -864,6 +864,7 @@ struct CockpitScreen: View {
                                     // Without a project list (a fixture) the group is the runs' directories.
                                     projects: content.projects.isEmpty ? nil : content.projects,
                                     openRunID: run?.id, canOpenFolder: actions.openProject != nil,
+                                    inputs: shell.sessions.navigationInputs,
                                     registry: shell.registry)
         navigation.collapsed = ui.foldedNavigationGroups
         // The line under a pinned inbox: where its requests come from.
@@ -1059,7 +1060,7 @@ struct CockpitScreen: View {
             unfoldNavigationGroup(of: next.selection, in: navigation)
             if next.selection != navigation.selection { show(place: next.selection, from: navigation) }
         case .setPresence(let choice):
-            shell.sessions.networkActions.setPresence(choice)
+            shell.sessions.pickProfileChoice(choice)
         case .share(let id):
             guard let key = LiveShell.projectKey(of: id), let name = navigation.place(id)?.title else { return }
             // A recorded project shares its folder; a row grouped by directory is keyed by it.
@@ -2730,9 +2731,10 @@ struct CockpitView: View {
             // The tray's "Open in Agent Commander" arrives here (CommanderWindowRouter.swift). A
             // request sent while the window was closed is handed over as it reopens.
             .onAppear {
-                let ui = ui, network = network, model = model
+                let ui = ui, network = network, model = model, sessions = sessions
                 routerAttachment = CommanderWindowRouter.shared.attach({ request in
-                    let places = LiveShell.places(network: ShellNetwork(model: network))
+                    // The sessions' own inputs say whether the person is an admin, so Admin is a place.
+                    let places = LiveShell.places(network: ShellNetwork(model: network), inputs: sessions.navigationInputs)
                     request.destination(in: CommanderOpenCatalog(places: places, model: network)).show(in: ui, model: network)
                 }, follow: { link in
                     // An agentcommander://run/… or …/project/… link, also one that waited for a cold launch.
@@ -2875,11 +2877,13 @@ struct CockpitView: View {
     /// The network intents the shell may ask for: the same model methods the tray calls.
     private var networkActions: ShellNetworkActions {
         // Both are references, so the actions outlive this value of the view in the window's session.
-        let network = network, ui = ui
+        let network = network, ui = ui, sessions = sessions
+        // The network panel's window belongs to the session that owns it, asked for when it is used.
+        // The sessions keep these actions, so the opener holds them weakly: the window owns them.
+        let showPanel: @MainActor () -> Void = { [weak sessions] in sessions?.showNetworkPanel() }
         var panel: (@MainActor () -> Void)?
-        if network.client != nil { panel = { MultiplayerLinkWindow.show(network) } }
+        if network.client != nil { panel = showPanel }
         return ShellNetworkActions(
-            setPresence: { choice in _ = network.setPresence(choice) },
             answers: .live(network),
             openNetworkPanel: panel,
             // The window opens the approval on its own page. The tray stays where it is.
@@ -2900,15 +2904,15 @@ struct CockpitView: View {
                 stop: { network.host.stop() },
                 addHosted: {
                     network.addHostedServer()
-                    MultiplayerLinkWindow.show(network)
+                    showPanel()
                 },
                 addServer: {
                     network.startAddServer()
-                    MultiplayerLinkWindow.show(network)
+                    showPanel()
                 },
                 openHosting: {
                     network.go(.hosting)
-                    MultiplayerLinkWindow.show(network)
+                    showPanel()
                 }))
     }
 
