@@ -22,6 +22,7 @@ policy:
     local: auto
     remote: auto # agents push, open PRs and merge into develop without review
     # actions: {commit: confirm}  # optional tighter ceiling for one operation
+  allow_auto_ticket_create: true # same-repository GitHub Issues through normal autonomy
   allow_auto_pr_publication: true # permit automatic PR creation with its feature-branch push
   # max_approval_window: 15m     # caps the user's approval_window (default 5m)
   protected_branches: [main, develop]
