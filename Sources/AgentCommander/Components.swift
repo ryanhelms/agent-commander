@@ -24,13 +24,12 @@ enum Tone: Equatable {
 enum AgentClient: Equatable {
     case claude, codex, mcp, other(String)
 
-    var displayName: String {
+    nonisolated var displayName: String {
         switch self {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .mcp: "MCP client"
-        // A plugin's harness is named by its ID in a run; it is shown by its own name.
-        case .other(let name): name.isEmpty ? "Agent" : ContributedHarnessNames.shared.name(for: name) ?? name
+        case .other(let id): id.isEmpty ? "Agent" : ClientIdentity.source?.displayName(forCustomID: id) ?? id
         }
     }
 }

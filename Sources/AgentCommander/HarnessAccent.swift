@@ -498,15 +498,6 @@ extension View {
     }
 }
 
-private struct HarnessRegistration: ViewModifier {
-    let client: AgentClient
-    func body(content: Content) -> some View {
-        content
-            .onAppear { HarnessAccentStore.shared.register(client) }
-            .onChange(of: client) { _, new in HarnessAccentStore.shared.register(new) }
-    }
-}
-
 private struct HarnessConsoleSurface: ViewModifier {
     let client: AgentClient
     var attention = false
@@ -534,7 +525,7 @@ private struct HarnessConsoleSurface: ViewModifier {
                     .allowsHitTesting(false)
                 }
             }
-            .modifier(HarnessRegistration(client: client))
+            .registersClient(client)
     }
 }
 
@@ -550,7 +541,7 @@ private struct HarnessAccentOutline: ViewModifier {
                     .strokeBorder(HarnessAccentStore.shared.accent(for: client).edge(strong: usesStrongContrast), lineWidth: 1)
                     .allowsHitTesting(false)
             }
-            .modifier(HarnessRegistration(client: client))
+            .registersClient(client)
     }
 }
 
@@ -577,7 +568,8 @@ extension View {
         }
     }
 
-    func registersHarness(_ client: AgentClient) -> some View { modifier(HarnessRegistration(client: client)) }
+    /// The harness name for `registersClient` (Atoms.swift), which holds the one implementation.
+    func registersHarness(_ client: AgentClient) -> some View { registersClient(client) }
 }
 
 // MARK: - Override menu
