@@ -1,20 +1,5 @@
-# Kernel check allow-list (plugin platform, item 5.17).
-#
-# Each entry is a reference from a kernel file to a feature symbol that phase 5
-# still has to move. Entries are grouped by the plan item that removes them, then
-# by kernel file. TestKernelNamesNoFeature fails on a reference this list does
-# not hold, on an entry that no longer matches a reference, and on an entry under
-# the wrong item. The list only shrinks, and is empty when phase 5 ends.
-#
-# The matching rule is in internal/kernelcheck/kernelcheck_test.go and the file
-# owners are in internal/kernelcheck/owners.app.txt and owners.service.txt.
-#
-# After moving a feature out of the kernel, delete the entries the test reports
-# as stale, or run:
-#
-#   KERNELCHECK_PRUNE=1 go test ./internal/kernelcheck
-#
-# which rewrites only an allow-list with stale entries and never adds one.
+# Closed kernel exception list (plugin platform item 5.17).
+# The zero-count sections record the completed migration. New entries fail the kernel check.
 
 [5.2] Agents and Projects, app half: 0 entries in 0 files
 
