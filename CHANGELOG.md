@@ -11,6 +11,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 - Ask to join a relay that turned your sign-in away, with an optional note, and follow the request to its answer in the network tray. Relay admins approve or deny requests on the Admin page, and Hosting on this Mac can list your relay in the public directory under an https address.
 
 - Send a handoff to a paired workspace and see when the recipient stores it, when a coordinator accepts it, and when its result is verified. A workspace inbox keeps pending handoffs across restarts and can opt into starting a coordinator.
+- Read a plugin index from an HTTPS URL or a local file with `agentctl plugin index`. The command prints validated JSON and leaves installed plugins and trust settings unchanged.
 
 ### Changed
 

@@ -121,10 +121,24 @@ af_installed() { # prints the checked binary under the cache root $1 (from af_ca
   printf '%s\n' "$af_r/agentflow"
 }
 # <<< agentflow cache root
+updates=$(mktemp "${TMPDIR:-/tmp}/commander-push.XXXXXXXX")
+trap 'rm -f "$updates"' EXIT
+cat >"$updates"
+
+check_contracts() {
+  local root
+  root=$(git rev-parse --show-toplevel)
+  bash "$root/packaging/pre-push-contracts.sh" "$1" <"$updates"
+}
+
 if home=$(af_cache_root) && cache=$(af_installed "$home"); then
-  exec "$cache" hook pre-push "$@"
+  "$cache" hook pre-push "$@" <"$updates"
+  check_contracts "$1"
+  exit
 elif command -v agentflow >/dev/null 2>&1; then
-  exec agentflow hook pre-push "$@"
+  agentflow hook pre-push "$@" <"$updates"
+  check_contracts "$1"
+  exit
 fi
 
 # Fallback without agentflow. Refuse a push from an agent session that belongs to
@@ -186,5 +200,6 @@ while read -r _local_ref _local_sha remote_ref _remote_sha; do
       status=1
     fi
   done
-done
-exit "$status"
+done <"$updates"
+[ "$status" = 0 ] || exit "$status"
+check_contracts "$1"

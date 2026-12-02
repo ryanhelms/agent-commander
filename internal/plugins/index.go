@@ -2,16 +2,126 @@ package plugins
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	pluginapi "agentcommander/plugin-api"
 )
 
 // MaxIndexBytes bounds the plugin index a reader accepts.
 const MaxIndexBytes = 1 << 20
+
+// ReadIndex reads and validates the index at an explicitly supplied local file
+// or HTTPS URL. It does not use or update Commander state.
+func ReadIndex(ctx context.Context, location string) (pluginapi.PluginIndex, error) {
+	location = strings.TrimSpace(location)
+	if rel, ok := strings.CutPrefix(location, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return pluginapi.PluginIndex{}, fmt.Errorf("find home directory for the plugin index: %w", err)
+		}
+		return readIndexFile(filepath.Join(home, rel))
+	}
+	if filepath.IsAbs(location) {
+		return readIndexFile(location)
+	}
+	target, err := url.Parse(location)
+	if err != nil {
+		return pluginapi.PluginIndex{}, errors.New("use an HTTPS URL or an absolute path to a local plugin index")
+	}
+	switch target.Scheme {
+	case "https":
+		return readIndexWeb(ctx, indexHTTPClient(), target)
+	case "http":
+		return pluginapi.PluginIndex{}, errors.New("use HTTPS to read a remote plugin index")
+	case "file":
+		if (target.Host != "" && !strings.EqualFold(target.Host, "localhost")) || target.User != nil ||
+			!filepath.IsAbs(target.Path) || target.ForceQuery || target.RawQuery != "" || target.Fragment != "" {
+			return pluginapi.PluginIndex{}, errors.New("use a file:/// URL to a local plugin index")
+		}
+		return readIndexFile(target.Path)
+	default:
+		return pluginapi.PluginIndex{}, errors.New("use an HTTPS URL or an absolute path to a local plugin index")
+	}
+}
+
+func readIndexFile(path string) (pluginapi.PluginIndex, error) {
+	// Opening a named pipe in blocking mode could wait before Stat rejects it.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return pluginapi.PluginIndex{}, fmt.Errorf("open plugin index file: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return pluginapi.PluginIndex{}, fmt.Errorf("inspect plugin index file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return pluginapi.PluginIndex{}, errors.New("the plugin index path must name a regular file")
+	}
+	return readIndexBody(file, info.Size())
+}
+
+func indexHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many plugin index redirects")
+			}
+			if !isIndexHTTPS(next.URL) {
+				return errors.New("plugin index redirects require HTTPS URLs without credentials")
+			}
+			next.Header.Del("Referer")
+			return nil
+		},
+	}
+}
+
+func isIndexHTTPS(target *url.URL) bool {
+	return target.Scheme == "https" && target.Hostname() != "" && target.User == nil
+}
+
+func readIndexWeb(ctx context.Context, client *http.Client, target *url.URL) (pluginapi.PluginIndex, error) {
+	if !isIndexHTTPS(target) {
+		return pluginapi.PluginIndex{}, errors.New("use an HTTPS URL without credentials for the plugin index")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return pluginapi.PluginIndex{}, err
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := client.Do(req)
+	if err != nil {
+		return pluginapi.PluginIndex{}, fmt.Errorf("fetch plugin index: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return pluginapi.PluginIndex{}, fmt.Errorf("plugin index request returned HTTP %d", res.StatusCode)
+	}
+	return readIndexBody(res.Body, res.ContentLength)
+}
+
+func readIndexBody(reader io.Reader, size int64) (pluginapi.PluginIndex, error) {
+	if size > MaxIndexBytes {
+		return pluginapi.PluginIndex{}, fmt.Errorf("the plugin index is larger than %d bytes", MaxIndexBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(reader, MaxIndexBytes+1))
+	if err != nil {
+		return pluginapi.PluginIndex{}, fmt.Errorf("read plugin index: %w", err)
+	}
+	return ParseIndex(raw)
+}
 
 // ParseIndex reads the plugin index (plugin-index.schema.json) strictly. The
 // index is untrusted data: an entry suggests a repository to install from
