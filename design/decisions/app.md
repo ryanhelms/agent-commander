@@ -32,16 +32,6 @@ The Needs You page binds the same window target. Its rows and its review's free-
 
 Needs You supplies the drawer, in-window stack, and floating companion. The workspace template places the side and floating overlays in its existing slots, including their sizing and ordering. The window shell starts the companion once per live window. Production keyboard and visual comparison is tracked against the Phase 5 baseline.
 
-## Phase 5 window service ownership
-
-One `ServiceConnection` keeps the selected endpoint and service generation for a cockpit window. The action and read clients share that endpoint so waiting for one stream does not delay another request. A disconnect keeps the visible snapshot. Reconnecting starts new subscriptions. Switching endpoints also clears data owned by the previous service and fences its in-flight results.
-
-Agents owns run and worker models, selection, and run operations. Needs You owns request handling. Harnesses and Plugins own their feeds. The composition root assembles these stores and passes a presentation snapshot and ID-addressed intents to the window. The shared transport keeps its routes and wire formats, and the native-session binding remains a shared value used by the console and request surfaces.
-
-The composition root builds the Hosts context on each read from the Hosts model and the connection state (plugin platform item 5.11, implemented in `CommanderWindowServices.swift`). `CommanderHostsTests` covers handoffs between services. `TestKernelNamesNoFeature` checks the kernel boundary.
-
-The Agents and Needs You writer calls capture the selected endpoint before queueing a mutation. The transport checks it under the endpoint lock at process launch and sends to the captured socket. A switch invalidates queued writes even if the same socket is selected again. Reconnecting to the same service retains the selection. Detached elicitation replies use the same launch check and can finish after their panel closes. This preserves the existing worker generations and idempotency keys. The host-switch tests hold the writer behind a request and verify socket selection and reply behavior.
-
 ## New run draft retention
 
 The New run form's fields are window presentation state (`CockpitPresentationState.newRunDraft`), a Memento the form writes on each change through `keep` and reads when it opens. Nothing stores them: they last for the window in this launch. `composeRun` is the one place the form opens. It gives the kept fields back only for the same service and the same project (catalog ID; a directory draft only for a directory draft). With no catalog ID, opening the ordinary New run form keeps the draft whatever directory it would suggest, and Open folder keeps it only for the same directory: a different folder named there is a different project and gets a clean form with a new `newRunFormID`. Any other service or project gets a clean form and the kept fields are dropped, so a draft is never shown or sent elsewhere. Cancel and a started run discard the fields. A form nobody wrote in is not kept, so it still opens on the open run's directory.
@@ -52,4 +42,14 @@ Each clean opening and each discard gives the fields a new `newRunFormID`. The f
 
 The operation ID is kept with the fields, so sending the same fields again, also after leaving and returning, is the same operation. Any change to what the start request carries (run name, task, directory or harness) replaces it.
 
-No endpoint or runner changed. A direct state transition was enough; no durable store or per-project map was added. Source: `CockpitView.swift` (`composeRun`, `showsNewRunForm`, `keepNewRunDraft`, `finishNewRun`, `serviceEndpointChanged`, `activeEndpoint`, `requireCurrentForm`, `register(folder:)`), `RunViews.swift` (`NewRunDraft`, `NewRunView.keep`, `edited`). Test: `NewRunDraftTests`. Status: implemented (#391, from #241 slice 3); not yet compiled or run, native walkthrough pending.
+No endpoint or runner changed. A direct state transition was enough; no durable store or per-project map was added. Source: `CockpitView.swift` (`composeRun`, `showsNewRunForm`, `keepNewRunDraft`, `finishNewRun`, `serviceEndpointChanged`, `activeEndpoint`, `requireCurrentForm`, `register(folder:)`), `RunViews.swift` (`NewRunDraft`, `NewRunView.keep`, `edited`). Test: `NewRunDraftTests`. Verified in 50 focused tests and in the signed isolated app at `c77edd1`. The title and task survived navigation, and Cancel cleared both.
+
+## Phase 5 window service ownership
+
+One `ServiceConnection` keeps the selected endpoint and service generation for a cockpit window. The action and read clients share that endpoint so waiting for one stream does not delay another request. A disconnect keeps the visible snapshot. Reconnecting starts new subscriptions. Switching endpoints also clears data owned by the previous service and fences its in-flight results.
+
+Agents owns run and worker models, selection, and run operations. Needs You owns request handling. Harnesses and Plugins own their feeds. The composition root assembles these stores and passes a presentation snapshot and ID-addressed intents to the window. The shared transport keeps its routes and wire formats, and the native-session binding remains a shared value used by the console and request surfaces.
+
+The composition root builds the Hosts context on each read from the Hosts model and the connection state (plugin platform item 5.11, implemented in `CommanderWindowServices.swift`). `CommanderHostsTests` covers handoffs between services. `TestKernelNamesNoFeature` checks the kernel boundary.
+
+The Agents and Needs You writer calls capture the selected endpoint before queueing a mutation. The transport checks it under the endpoint lock at process launch and sends to the captured socket. A switch invalidates queued writes even if the same socket is selected again. Reconnecting to the same service retains the selection. Detached elicitation replies use the same launch check and can finish after their panel closes. This preserves the existing worker generations and idempotency keys. The host-switch tests hold the writer behind a request and verify socket selection and reply behavior.
