@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "api": "1",
   "name": "QA guard",
-  "description": "QA fixture for items 6.4, 6.6 and 6.7: a write tool that waits for approval in Needs you, veto hooks that block marked run starts and tool calls, and an observe hook. Its page lists every hook message it received.",
+  "description": "QA fixture for items 6.4–6.7: a write tool that waits for approval in Needs you, veto hooks that block marked run starts and tool calls, and an observe hook. Its page lists every hook message it received.",
   "runtime": { "command": ["node", "server.mjs"] },
   "capabilities": {
     "ui": ["page"],
@@ -19,6 +19,13 @@
         "action": "write",
         "mcp_tool": "write_note",
         "description": "Write a short note into the QA guard plugin's own data folder. Each call waits for the person's approval in Needs you."
+      }
+    ],
+    "needs_you.request_kinds": [
+      {
+        "tool": "qa.guard.note_write",
+        "urgency": "urgent",
+        "verbs": { "allow": "Write QA note", "deny": "Keep notes unchanged" }
       }
     ],
     "hooks.operations": [

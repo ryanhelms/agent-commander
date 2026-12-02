@@ -15,15 +15,15 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
     static let body = """
     {"restart_required": true,
      "plugins": [{
-       "id": "adag.mqtt", "version": "0.1.0", "name": "MQTT Bridge", "description": "Read an MQTT broker.",
+       "id": "example.broker", "version": "0.1.0", "name": "MQTT Bridge", "description": "Read an MQTT broker.",
        "installed_at": "2026-11-27T20:00:00Z", "digest": "sha256:9f2c41d07a3be8c15d0e6a7714bb02f3",
        "settings_schema": {"type":"object","additionalProperties":false,"properties":{"topics":{"type":"array","maxItems":32,
          "items":{"type":"string","minLength":1,"maxLength":256},"description":"MQTT topic filters this project may read."}}},
        "loaded": true,
-       "tools": [{"id":"adag.mqtt.list_topics","version":1,"mcp_tool":"list_topics","description":"List topics.",
+       "tools": [{"id":"example.broker.list_topics","version":1,"mcp_tool":"list_topics","description":"List topics.",
                   "grants":[{"project":"/Users/x/repo","version":1,"settings":{"topics":["plant/#"]},"active":true},
                             {"project":"/Users/x/other","version":1,"active":false}]},
-                 {"id":"adag.mqtt.read_messages","version":2,"mcp_tool":"read_messages"},
+                 {"id":"example.broker.read_messages","version":2,"mcp_tool":"read_messages"},
                  {"mcp_tool":"no_id"}]
       },
       {"id": "example.hello", "version": "0.3.1", "loaded": false,
@@ -34,17 +34,17 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
 
     @Test func readsTheList() throws {
         let list = try PluginSnapshot.decode(Data(Self.body.utf8))
-        #expect(list.restartRequired && list.plugins.map(\.id) == ["adag.mqtt", "example.hello"])
+        #expect(list.restartRequired && list.plugins.map(\.id) == ["example.broker", "example.hello"])
         let mqtt = list.plugins[0]
         #expect(mqtt.name == "MQTT Bridge" && mqtt.version == "0.1.0" && mqtt.installedAt != nil && mqtt.loaded)
         #expect(mqtt.shortDigest == "sha256:9f2c41d07a3b…" && mqtt.settingsSchema != nil && !mqtt.hasProblem)
-        #expect(mqtt.tools.map(\.id) == ["adag.mqtt.list_topics", "adag.mqtt.read_messages"])
+        #expect(mqtt.tools.map(\.id) == ["example.broker.list_topics", "example.broker.read_messages"])
         #expect(mqtt.tools[0].mcpTool == "list_topics" && mqtt.tools[1].version == 2 && mqtt.tools[1].grants.isEmpty)
         let grants = mqtt.tools[0].grants
         #expect(grants.map(\.project) == ["/Users/x/repo", "/Users/x/other"] && grants.map(\.active) == [true, false])
         #expect(grants[0].settings == ["topics": ["plant/#"]] && grants[1].settings == nil && grants[0].projectName == "repo")
         #expect(mqtt.grantCount == 2 && mqtt.pendingGrantCount == 1 && mqtt.state.title == "Loaded")
-        #expect(mqtt.kindLine == "adag.mqtt · 2 tools")
+        #expect(mqtt.kindLine == "example.broker · 2 tools")
         let hello = list.plugins[1]
         // A plugin without a name shows its ID; a refusal outranks "loads at restart".
         #expect(hello.name == "example.hello" && hello.hasProblem && hello.state.title == "Refused" && hello.settingsSchema == nil)
@@ -58,14 +58,14 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
     }
 
     @Test func readsALogAndWritesTheCallBodies() throws {
-        let log = try PluginSnapshot.decodeLog(Data(#"{"path":"/s/plugins/adag.mqtt/plugin.log","text":"line\n","size":20480,"truncated":true}"#.utf8))
+        let log = try PluginSnapshot.decodeLog(Data(#"{"path":"/s/plugins/example.broker/plugin.log","text":"line\n","size":20480,"truncated":true}"#.utf8))
         #expect(log.text == "line\n" && log.truncated && log.sizeLine.hasSuffix(", showing the end") && !log.isEmpty)
         let none = try PluginSnapshot.decodeLog(Data(#"{"path":"/s/plugin.log","text":"","size":0}"#.utf8))
         #expect(none.isEmpty && !none.truncated && none.size == 0)
 
-        let grant = try AGUIValue(json: PluginSnapshot.grantBody(tool: "adag.mqtt.list_topics", version: 1, project: "/abs/path",
+        let grant = try AGUIValue(json: PluginSnapshot.grantBody(tool: "example.broker.list_topics", version: 1, project: "/abs/path",
                                                                    settings: ["topics": ["a/#"]]))
-        #expect(grant == ["tool": "adag.mqtt.list_topics", "version": 1, "project": "/abs/path", "settings": ["topics": ["a/#"]]])
+        #expect(grant == ["tool": "example.broker.list_topics", "version": 1, "project": "/abs/path", "settings": ["topics": ["a/#"]]])
         // No settings: the member is left out, not sent as null.
         let bare = try AGUIValue(json: PluginSnapshot.grantBody(tool: "t.x", version: 2, project: "/p", settings: nil))
         #expect(bare == ["tool": "t.x", "version": 2, "project": "/p"])
@@ -74,7 +74,7 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
 
     @Test func thePlacesFollowTheList() {
         let tally = PluginTally(PluginFixture.plugins)
-        #expect(tally.installed == 3 && tally.problems == 1 && tally.tools == 6 && tally.grants == 5 && tally.hasMQTT)
+        #expect(tally.installed == 3 && tally.problems == 1 && tally.tools == 6 && tally.grants == 5)
         #expect(tally.summary == "3 installed, 6 tools, 5 grants, 1 refused")
         #expect(PluginTally().summary == "No plugin is installed")
         var inventory = PluginsContext()
@@ -84,21 +84,17 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
                                               needsYou: 0, network: ShellNetwork(), inputs: inputs)
         let mode = navigation.modeItems[5]
         #expect(mode.mode.title == "Plugins" && mode.isSelected && mode.hotCount == 1 && mode.shortcut == 6)
-        #expect(navigation.contextSections.map(\.group.title) == ["Plugins", "Panels"])
-        #expect(navigation.contextSections.flatMap(\.items).map(\.place.title) == ["Problems", "Installed", "MQTT"])
+        // An installed plugin gets no place of the host's own, whatever its ID.
+        #expect(navigation.contextSections.map(\.group.title) == ["Plugins"])
+        #expect(navigation.contextSections.flatMap(\.items).map(\.place.title) == ["Problems", "Installed"])
         #expect(navigation.crumbs == ["Plugins", "Installed"])
-        let panel = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: PluginPlace.mqtt,
-                                         needsYou: 0, network: ShellNetwork(), inputs: inputs)
-        #expect(panel.selection == PluginPlace.mqtt && panel.crumbs == ["Plugins", "Panels", "MQTT"])
-        // Without a refused plugin or the MQTT plugin, those places leave and the mode stays open.
+        // Without a refused plugin, Problems leaves and the mode stays open.
         inventory.plugins = [PluginFixture.plugins[1]]
         let quiet = WindowSessions.values(plugins: inventory).navigationInputs
-        for place in [PluginPlace.problems, PluginPlace.mqtt] {
-            let next = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: place,
-                                            needsYou: 0, network: ShellNetwork(), inputs: quiet)
-            #expect(next.selection == PluginPlace.installed && next.selectedModeID == PluginPlace.mode)
-            #expect(next.contextSections.flatMap(\.items).map(\.place.title) == ["Installed"])
-        }
+        let next = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: PluginPlace.problems,
+                                        needsYou: 0, network: ShellNetwork(), inputs: quiet)
+        #expect(next.selection == PluginPlace.installed && next.selectedModeID == PluginPlace.mode)
+        #expect(next.contextSections.flatMap(\.items).map(\.place.title) == ["Installed"])
         #expect(PluginPlace.plugins(PluginFixture.plugins, in: PluginPlace.installed).map(\.name) == ["Hello", "Jira lookups", "MQTT Bridge"])
         #expect(PluginPlace.plugins(PluginFixture.plugins, in: PluginPlace.problems).map(\.id) == ["example.hello"])
     }
@@ -224,28 +220,28 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
                 return PluginInventory(plugins: enabled ? PluginFixture.plugins : off)
             }))
         await feed.follow()
-        #expect(feed.plugin(MQTTBridge.pluginID)?.state.title == "Running")
+        #expect(feed.plugin(PluginFixture.bridgeID)?.state.title == "Running")
         // Already enabled, unknown, or from a service without the routes: nothing is sent.
-        await feed.setEnabled(true, pluginID: MQTTBridge.pluginID)
+        await feed.setEnabled(true, pluginID: PluginFixture.bridgeID)
         await feed.setEnabled(false, pluginID: "missing")
         await feed.setEnabled(false, pluginID: "old.one")
         #expect(asked.calls.isEmpty)
         // A refusal leaves the plugin as it was and says why.
         asked.refuse = "update installed plugins: permission denied"
-        await feed.setEnabled(false, pluginID: MQTTBridge.pluginID)
-        #expect(feed.failures[MQTTBridge.pluginID] == "Couldn’t disable the plugin. Update installed plugins: permission denied.")
-        #expect(feed.plugin(MQTTBridge.pluginID)?.isDisabled == false && feed.switching.isEmpty)
+        await feed.setEnabled(false, pluginID: PluginFixture.bridgeID)
+        #expect(feed.failures[PluginFixture.bridgeID] == "Couldn’t disable the plugin. Update installed plugins: permission denied.")
+        #expect(feed.plugin(PluginFixture.bridgeID)?.isDisabled == false && feed.switching.isEmpty)
         asked.refuse = nil
         // Disable: the answer is the list, so the state, the grants and the context change at once.
-        await feed.setEnabled(false, pluginID: MQTTBridge.pluginID)
-        #expect(asked.calls.count == 1 && asked.calls[0] == (MQTTBridge.pluginID, false))
-        let mqtt = feed.plugin(MQTTBridge.pluginID)
+        await feed.setEnabled(false, pluginID: PluginFixture.bridgeID)
+        #expect(asked.calls.count == 1 && asked.calls[0] == (PluginFixture.bridgeID, false))
+        let mqtt = feed.plugin(PluginFixture.bridgeID)
         #expect(mqtt?.state.title == "Disabled" && mqtt?.grantCount == 3 && mqtt?.tools[0].grants.allSatisfy { !$0.active } == true)
-        #expect(feed.failures[MQTTBridge.pluginID] == nil && feed.switching.isEmpty && !feed.restartRequired)
+        #expect(feed.failures[PluginFixture.bridgeID] == nil && feed.switching.isEmpty && !feed.restartRequired)
         #expect(PluginsContext(feed: feed).plugins.first?.isDisabled == true)
-        await feed.setEnabled(true, pluginID: MQTTBridge.pluginID)
-        #expect(asked.calls.count == 2 && asked.calls[1] == (MQTTBridge.pluginID, true))
-        #expect(feed.plugin(MQTTBridge.pluginID)?.state.title == "Running")
+        await feed.setEnabled(true, pluginID: PluginFixture.bridgeID)
+        #expect(asked.calls.count == 2 && asked.calls[1] == (PluginFixture.bridgeID, true))
+        #expect(feed.plugin(PluginFixture.bridgeID)?.state.title == "Running")
     }
 
     // MARK: Settings schema
@@ -459,29 +455,29 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
 
     @Test func aFixtureFeedChangesItsOwnList() async {
         let feed = PluginFixture.feed()
-        #expect(!feed.restartRequired && feed.logs[MQTTBridge.pluginID]?.log?.isEmpty == false)
-        feed.openGrant(pluginID: MQTTBridge.pluginID, toolID: "adag.mqtt.broker_status")
+        #expect(!feed.restartRequired && feed.logs[PluginFixture.bridgeID]?.log?.isEmpty == false)
+        feed.openGrant(pluginID: PluginFixture.bridgeID, toolID: "example.broker.broker_status")
         feed.draft?.project = "/Users/me/Developer/relay"
         feed.draft?.values.text["topics"] = "plant/#"
         await feed.saveGrant()
-        let grant = feed.plugin(MQTTBridge.pluginID)?.tools[2].grants.first
+        let grant = feed.plugin(PluginFixture.bridgeID)?.tools[2].grants.first
         // The fixture is a live service: the grant is in use at once and nothing asks for a restart.
         #expect(feed.draft == nil && grant?.settings == ["topics": ["plant/#"]] && grant?.active == true && !feed.restartRequired)
-        await feed.revoke(pluginID: MQTTBridge.pluginID, toolID: "adag.mqtt.broker_status", project: "/Users/me/Developer/relay")
-        #expect(feed.plugin(MQTTBridge.pluginID)?.tools[2].grants.isEmpty == true)
+        await feed.revoke(pluginID: PluginFixture.bridgeID, toolID: "example.broker.broker_status", project: "/Users/me/Developer/relay")
+        #expect(feed.plugin(PluginFixture.bridgeID)?.tools[2].grants.isEmpty == true)
         // Opening an existing grant edits it in place.
-        feed.openGrant(pluginID: MQTTBridge.pluginID, toolID: "adag.mqtt.list_topics", project: "/Users/me/Developer/relay")
+        feed.openGrant(pluginID: PluginFixture.bridgeID, toolID: "example.broker.list_topics", project: "/Users/me/Developer/relay")
         #expect(feed.draft?.isEdit == true && feed.draft?.values.text["topics"] == "plant/#")
         let context = PluginsContext(feed: feed, projects: PluginFixture.projects)
         #expect(context.draft?.id == feed.draft?.id && context.projects.map(\.name) == ["Relay", "Beacon"] && !context.isUnavailable)
         // Disable keeps the grants and puts them out of use; a grant written meanwhile waits for
         // Enable; Enable brings them all back.
-        await feed.setEnabled(false, pluginID: MQTTBridge.pluginID)
-        #expect(feed.plugin(MQTTBridge.pluginID)?.state.title == "Disabled" && feed.plugin(MQTTBridge.pluginID)?.grantCount == 3)
-        #expect(feed.plugin(MQTTBridge.pluginID)?.tools.flatMap(\.grants).contains(where: \.active) == false)
-        await feed.setEnabled(true, pluginID: MQTTBridge.pluginID)
-        #expect(feed.plugin(MQTTBridge.pluginID)?.state.title == "Enabled")
-        #expect(feed.plugin(MQTTBridge.pluginID)?.tools.flatMap(\.grants).allSatisfy(\.active) == true)
+        await feed.setEnabled(false, pluginID: PluginFixture.bridgeID)
+        #expect(feed.plugin(PluginFixture.bridgeID)?.state.title == "Disabled" && feed.plugin(PluginFixture.bridgeID)?.grantCount == 3)
+        #expect(feed.plugin(PluginFixture.bridgeID)?.tools.flatMap(\.grants).contains(where: \.active) == false)
+        await feed.setEnabled(true, pluginID: PluginFixture.bridgeID)
+        #expect(feed.plugin(PluginFixture.bridgeID)?.state.title == "Enabled")
+        #expect(feed.plugin(PluginFixture.bridgeID)?.tools.flatMap(\.grants).allSatisfy(\.active) == true)
         // A refused plugin can be put away, and is refused again when it comes back.
         await feed.setEnabled(false, pluginID: "example.hello")
         #expect(feed.tally.problems == 0 && feed.plugin("example.hello")?.state.title == "Disabled")
@@ -491,11 +487,9 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
 
     @Test func theScenariosOpenOnTheirPlaces() {
         #expect(DesignPreviewScenario.plugins.pluginPlace == PluginPlace.installed)
-        #expect(DesignPreviewScenario.pluginsMQTT.isShell && ShellConcept(scenario: .pluginsMQTT) == .modeRail)
+        #expect(DesignPreviewScenario.plugins.isShell && ShellConcept(scenario: .plugins) == .modeRail)
         #expect(ShellPreviewState(scenario: .pluginsProblem).selection == PluginPlace.problems)
         #expect(ShellPreviewState(scenario: .pluginsGrant).plugins.draft?.problems.count == 2)
-        #expect(ShellPreviewState(scenario: .pluginsMQTTOffline).mqtt.link == .offline)
-        #expect(MQTTContext(feed: ShellPreviewState(scenario: .pluginsMQTT).mqtt).messages.count == 12)
     }
 
     @Test(arguments: ThemeID.builtIn) func pluginPlacesKeepTheirActionsAndReadouts(_ id: ThemeID) async throws {
@@ -518,18 +512,6 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
             }
             #expect(refresh.count == 1)
         }
-
-        let mqtt = ThemeCanvas {
-            MQTTPanelPage(crumbs: ["Plugins", "MQTT"], context: MQTTContext(feed: MQTTFixture.feed()))
-        }.environment(\.theme, theme).frame(width: 1120, height: 770)
-        let nodes = try await MultiplayerAX.nodes(of: mqtt, width: 1120)
-        let crumb = id == .quiet ? "Plugins › MQTT" : "PLUGINS / MQTT"
-        #expect(nodes.contains { $0.label == crumb || $0.value == crumb })
-        #expect(nodes.filter { $0.role == "AXButton" && $0.label == "Open web UI" }.count == 1)
-        let text = nodes.flatMap { [$0.label, $0.value] }
-        let readouts = text.filter { $0.contains("Broker") || $0.contains("uptime") || $0.contains("14 min") }
-        #expect(text.contains { $0.contains("running") && $0.contains("Broker at") }, "AX readouts: \(readouts)")
-        #expect(text.contains("uptime, 9 h 14 min"), "AX readouts: \(readouts)")
     }
 
     @Test(.enabled(if: pluginRenderDirectory != nil)) func drawsThePluginPages() async throws {
@@ -541,21 +523,12 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
         }
         try await ShellRenderTests.write(shell(.plugins), "plugins-installed", theme: .console, to: folder)
         try await ShellRenderTests.write(shell(.pluginsProblem), "plugins-problem", theme: .console, to: folder)
-        try await ShellRenderTests.write(shell(.pluginsMQTT), "plugins-mqtt", theme: .console, to: folder,
-                                         size: CGSize(width: 1600, height: 1000))
-        try await ShellRenderTests.write(shell(.pluginsMQTTOffline), "plugins-mqtt-offline", theme: .console, to: folder)
         try await ShellRenderTests.write(shell(.plugins), "fit-1280-plugins-installed", theme: .console, to: folder,
                                          size: NetworkFitTests.window)
-        try await ShellRenderTests.write(shell(.pluginsMQTT), "fit-1280-plugins-mqtt", theme: .console, to: folder,
-                                         size: NetworkFitTests.window)
         try await ShellRenderTests.write(shell(.plugins), "plugins-installed", theme: .blackGlass, to: folder)
-        try await ShellRenderTests.write(shell(.pluginsMQTT), "plugins-mqtt", theme: .blackGlass, to: folder,
-                                         size: CGSize(width: 1600, height: 1000))
         try await ShellRenderTests.write(shell(.plugins), "plugins-installed", theme: .quiet, to: folder,
                                          size: NetworkFitTests.window)
         try await ShellRenderTests.write(shell(.pluginsProblem), "plugins-problem", theme: .quiet, to: folder,
-                                         size: NetworkFitTests.window)
-        try await ShellRenderTests.write(shell(.pluginsMQTT), "plugins-mqtt", theme: .quiet, to: folder,
                                          size: NetworkFitTests.window)
         // The grant sheet is drawn on its own: a sheet has no window in a headless picture.
         let state = ShellPreviewState(scenario: .pluginsGrant)

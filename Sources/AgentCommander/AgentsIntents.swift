@@ -27,21 +27,10 @@ extension WorkspaceIntents {
                     try await agents.create(path: run.path, task: run.task, title: run.title, client: run.harness, operationID: run.operationID)
                 }
             },
-            openProject: { path in
-                if let project = await agents.openProject(path: path) { return .opened(project) }
-                return agents.projectCatalog == .unsupported ? .noCatalog : .refused
-            },
             // Per-worker control. Each call names its worker; the model decides, per worker, which
             // of them apply (see the `can…` queries below).
             handBack: { workerID in Task { await agents.handBack(workerID) } },
             sendFollowUp: { workerID, text in await agents.sendFollowUp(to: workerID, text: text) },
-            sendFollowUpWithContext: { workerID, text, context in
-                await agents.sendFollowUp(to: workerID, text: text, context: context)
-            },
-            // The chosen file is read on this Mac, for the named worker's scope only.
-            prepareFollowUpContext: { url, kind, scope in FollowUpContextReader.prepare(url, kind: kind, scope: scope) },
-            // Status, discovery and reattach name the worker only. The model owns every request.
-            providerSession: agents.providerSessionIntents,
             // Input requests name the worker; the model checks its bound session and owns replies.
             elicitations: needsYou.elicitationIntents,
             takeControl: { workerID in Task { await agents.takeControl(workerID) } },
@@ -53,19 +42,41 @@ extension WorkspaceIntents {
             canStopWorker: { workerID in agents.canStopWorker(workerID) },
             // The model's one gate for the owner's text to a recovered coordinator.
             canSendCoordinatorFollowUp: { workerID in agents.canSendCoordinatorFollowUp(workerID) },
-            workerIsBusy: { workerID in agents.workerActions.contains(workerID) },
-            // Source reads name only the worker. The service resolves its bound session.
+            workerIsBusy: { workerID in agents.workerActions.contains(workerID) })
+    }
+}
+
+/// The Agents console operations furnished by one window presentation session.
+struct AgentsConsoleIntents {
+    var source: ConsoleSourceIntents? = nil
+    var providerSession: ProviderSessionIntents? = nil
+    var records: ConsoleRecordAccess? = nil
+    /// A follow-up with files carries the exact text, then each file in order.
+    var sendFollowUpWithContext: (@MainActor (_ workerID: String, _ text: String,
+                                              _ context: [FollowUpContextItem]) async -> Bool)? = nil
+    /// The feature reads the chosen file on this Mac for the named worker's scope.
+    var prepareFollowUpContext: (@MainActor (_ url: URL, _ kind: FollowUpContextKind,
+                                             _ scope: FollowUpContextScope) -> Result<FollowUpContextItem, FollowUpContextError>)? = nil
+}
+
+extension AgentsStore {
+    var consoleIntents: AgentsConsoleIntents {
+        AgentsConsoleIntents(
             source: ConsoleSourceIntents(
-                inspect: { workerID in agents.source.inspect(workerID) },
-                select: { source in agents.source.select(source) },
-                loadMore: { agents.source.loadMore() },
-                retry: { agents.source.retry() },
-                follow: { agents.source.follow() }),
-            // Entry fields come from the state the app already holds, for the named worker only.
-            recordDetail: { workerID, entryID in agents.recordDetail(workerID: workerID, entryID: entryID) },
-            // A prompt's media is read by its own worker and turn. The model owns the read.
-            promptAttachments: agents.promptAttachmentIntents,
-            // A reported file is opened for the named worker only, and only on this Mac.
-            toolLocation: agents.toolLocationIntents)
+                inspection: { [self] in source.inspection },
+                inspect: { [self] workerID in source.inspect(workerID) },
+                select: { [self] kind in source.select(kind) },
+                loadMore: { [self] in source.loadMore() },
+                retry: { [self] in source.retry() },
+                follow: { [self] in source.follow() }),
+            providerSession: providerSessionIntents,
+            records: ConsoleRecordAccess(
+                detail: { [self] workerID, entryID in recordDetail(workerID: workerID, entryID: entryID) },
+                attachments: promptAttachmentIntents,
+                toolLocation: toolLocationIntents),
+            sendFollowUpWithContext: { [self] workerID, text, context in
+                await sendFollowUp(to: workerID, text: text, context: context)
+            },
+            prepareFollowUpContext: { url, kind, scope in FollowUpContextReader.prepare(url, kind: kind, scope: scope) })
     }
 }

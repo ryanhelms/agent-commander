@@ -553,6 +553,15 @@ final class AgentsWindowSession {
         selectedID = defaults.string(forKey: Self.selectedRunKey)
     }
 
+    var canOpenFolder: Bool { store != nil }
+    var isOpeningProject: Bool { store?.isOpeningProject ?? false }
+
+    func openProject(_ path: String) async -> ProjectOpenOutcome {
+        guard let store else { return .refused }
+        if let project = await store.openProject(path: path) { return .opened(project) }
+        return store.projectCatalog == .unsupported ? .noCatalog : .refused
+    }
+
     deinit { linkTask?.cancel() }
 
     func select(_ id: String?) {

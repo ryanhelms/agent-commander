@@ -3,10 +3,9 @@ package mcpbridge
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 
 	"agentcommander/internal/localapi"
+	"agentcommander/internal/networkclient"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -40,12 +39,9 @@ type networkBoard struct {
 }
 
 func registerNetworkTools(s *mcp.Server, run, actor, token, path string) error {
-	if path == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		path = filepath.Join(home, ".agent-commander", "network.sock")
+	path, err := networkclient.Socket(path)
+	if err != nil {
+		return err
 	}
 	c := localapi.New(path, token)
 	register(s, "commander_network_inbox", "Read or wait for private messages addressed to this active coordinator. Reuse the last message ID to receive subsequent messages. A peer can reply with agent.message when the owner has shared this coordinator and granted that action.", func(ctx context.Context, in networkInbox) (json.RawMessage, error) {

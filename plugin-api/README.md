@@ -54,7 +54,10 @@ Behaviour stays hand-written, in extensions: `CommanderToolCatalog.swift` and `M
 | `hook-entry` | One entry of `hooks.operations`: an observe or veto hook on `run.start`, `tool.call`, `handoff` or `commit` |
 | `hook-check`, `hook-decision`, `hook-observation` | The `agentcommander/hook/check` request and its answer, and the `agentcommander/hook/observed` notification |
 | `figure-entry` | One entry of `wall.tiles`, `pip.rows` and `toolbar.readouts`: a titled figure, an optional data source and the place a press opens |
+| `wall-work-list` | One entry of `wall.work_lists`: a titled list and the page source it follows |
+| `wall-work-list-data` | The page source's `value`: a replacement snapshot of up to 20 work rows |
 | `result-renderer`, `tool-kind` | One entry of `transcript.result_renderers` and `transcript.tool_kinds`: how Pretty draws and words a call of one of the plugin's own tools |
+| `request-kind` | One entry of `needs_you.request_kinds`: optional urgency and labels for the approval choices of a plugin's own write tool |
 | `composer-attachment`, `composer-command`, `context-action` | One entry of `composer.attachments`, `composer.commands` and `context.actions` |
 | `search-provider`, `onboarding-step`, `open-handler`, `url-handler` | One entry of `search.providers`, `onboarding.steps`, `open.handlers` and `url.handlers` |
 | `page-view`, `page-source` | The page and data frames the owner routes send the app |
@@ -158,12 +161,13 @@ A plugin declares `extension_points`, each ID starting with its plugin ID. Anoth
 
 ## App points: the transcript, the wall, the message box and the shell
 
-Items 6.9 to 6.11 and 6.13. The Agents system plugin declares `transcript.result_renderers`, `transcript.tool_kinds`, `wall.tiles`, `pip.rows`, `composer.attachments`, `composer.commands` and `context.actions`. The shell declares `toolbar.readouts`, `search.providers`, `onboarding.steps`, `open.handlers` and `url.handlers` as the owner `commander.shell`; they are not manifest keys of the kernel, so `manifest-v2.schema.json` is unchanged and a manifest carries them as dotted keys. Each schema is self-contained and has no generated type: the app reads the entries from the registry's stream and checks them again.
+Items 6.9 to 6.11 and 6.13. The Agents system plugin declares `transcript.result_renderers`, `transcript.tool_kinds`, `wall.tiles`, `wall.work_lists`, `pip.rows`, `composer.attachments`, `composer.commands` and `context.actions`. The shell declares `toolbar.readouts`, `search.providers`, `onboarding.steps`, `open.handlers` and `url.handlers` as the owner `commander.shell`; they are not manifest keys of the kernel, so `manifest-v2.schema.json` is unchanged and a manifest carries them as dotted keys. Each schema is self-contained and has no generated type: the app reads the entries from the registry's stream and checks them again.
 
 - The service checks an entry against its schema and publishes it. It runs nothing for these points. A headless host refuses them.
 - Every entry's `id` starts with the plugin's ID. A `page`, a `source`, a `place`, an `opens` and a `tool` name the same plugin's own entries; the app leaves out one that does not.
 - A press reaches the plugin as `agentcommander/page/command` on the page the entry names, through the owner route `POST /v1/plugins/{id}/pages/{page}/commands`. The args are fixed per point: `{"query"}` or `{"choice"}` for an attachment source, `{"text"}` for a slash command, the subject's ID for a context action, `{"query"}` for a search, `{"item"}` for an open handler. The answer is read as data and cut to the bounds in each schema's description.
 - A figure's value comes from a data source of one of the plugin's pages: the value's `title` is the figure, its `detail` the line and its `tone` the tone. An onboarding step is done when its source's `value` is `true`.
+- While visible, a wall work list follows a source declared on its plugin's own page through the same page stream used by figures. It reads `value.rows` as a replacement snapshot in array order. Each row needs a stable `id` unique within its list and a `title`. Optional `detail` describes the target, and optional `state` and `tone` show its status. An empty array hides the group. A row opens only an enabled same-plugin `nav.places` destination named by its optional `opens`; a row without a valid target is text. Opening the destination sends no plugin command. A figure and list can read the same source by including both the top-level figure fields and `value.rows` in a snapshot.
 - A link is `agentcommander://plugin/<plugin ID>/<name>?item=<text>`. The app shows what it would open and waits for the person.
 - An attachment source and a slash command are offered only in a project where one of the plugin's tools is granted.
 

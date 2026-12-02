@@ -22,6 +22,31 @@ import SwiftUI
     }
 
     var harnesses: HarnessesContext? { read() }
+
+    /// The sign-in requests Harnesses contributes to Needs you.
+    func inboxItems(at now: Date) -> [NeedsYouItem] {
+        guard let alerts = read()?.alerts else { return [] }
+        return alerts.map { alert in
+            NeedsYouItem(id: alert.inboxID, kind: .harnessSignIn, origin: .worker(name: alert.name, host: "This Mac"),
+                         title: alert.title,
+                         detail: alert.expired ? "Its sign-in ran out. Sign in again to keep using \(alert.name)."
+                                               : "It was signed in and no longer is. Sign in again to keep using \(alert.name).",
+                         waiting: max(0, now.timeIntervalSince(alert.since)))
+        }
+    }
+
+    func inboxDetail(for id: String) -> NeedsYouDetail? {
+        guard let harness = HarnessAlert.harnessID(inboxID: id),
+              let alert = read()?.alerts.first(where: { $0.harnessID == harness }) else { return nil }
+        return NeedsYouDetail(reference: alert.harnessID,
+                              prompt: alert.expired ? "\(alert.name)’s sign-in ran out. Sign in again to keep using it."
+                                                    : "\(alert.name) was signed in and no longer is. Sign in again to keep using it.",
+                              identity: [NeedsYouFact(label: "Harness", value: alert.name),
+                                         NeedsYouFact(label: "Host", value: "This Mac")],
+                              scope: [NeedsYouFact(label: "Affects", value: "New runs and workers that use \(alert.name)")],
+                              sourceTitle: "Open in Harnesses",
+                              leavesNote: "Sign in opens \(alert.name)’s own sign-in in a sheet. This request stays selected until the harness is signed in.")
+    }
 }
 
 extension WindowSessions {

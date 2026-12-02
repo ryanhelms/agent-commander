@@ -9,9 +9,10 @@ import SwiftUI
 // reads a model. No stock macOS control is drawn here. Each control is a Button, Menu, Toggle or
 // text field underneath, so keyboard focus, the focus ring and accessibility behave natively.
 //
-//   Atoms:      ThemeLamp, ThemePulse, ThemeSwitchStyle, ThemeAvatar, ThemeBadge, ThemeFieldBox,
-//               ThemeTextField, ThemeTextArea, ThemeWell
-//   Molecules:  ThemeBand, ThemeLabeledField, ThemeMenuField, ThemeSummaryLine, ThemeOutputWell
+//   Atoms:      ThemeLamp, ThemePulse, ThemeSpinner, ThemeSwatch, ThemeSwitchStyle, ThemeAvatar,
+//               ThemeBadge, ThemeFieldBox, ThemeTextField, ThemeTextArea, ThemeWell
+//   Molecules:  ThemeBand, ThemeLabeledField, ThemeMenuField, ThemeSummaryLine, ThemeOutputWell,
+//               ThemeStateLabel
 //
 // The cockpit's `StatusLamp`, `LabeledField`, `MenuField` and `TextArea` are different components
 // with their own look. They stay where they are. `ThemeField` (ThemeAtoms.swift) is the page
@@ -118,6 +119,38 @@ struct ThemePulse: ViewModifier {
                         }
                 }
             }
+    }
+}
+
+/// Work in progress: an arc that turns, or stands still when motion is reduced.
+struct ThemeSpinner: View {
+    var size: CGFloat = 12
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+            let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.1) / 1.1
+            Circle()
+                .trim(from: 0.08, to: 0.7)
+                .stroke(ThemeRole.focus, style: StrokeStyle(lineWidth: 1.5, lineCap: .butt))
+                .rotationEffect(.degrees(turn * 360))
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement()
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel("In progress")
+    }
+}
+
+/// A colour chip beside a name: the colour that marks one server wherever it is shown.
+struct ThemeSwatch: View {
+    let color: Color
+
+    var body: some View {
+        Rectangle()
+            .fill(color)
+            .frame(width: 4, height: 12)
+            .accessibilityHidden(true)
     }
 }
 
@@ -451,5 +484,26 @@ struct ThemeOutputWell: View {
             .defaultScrollAnchor(.bottom)
         }
         .accessibilityLabel("Output")
+    }
+}
+
+/// A lamp with its word. The word is what is spoken; the lamp is not.
+struct ThemeStateLabel: View {
+    let lamp: ThemeLamp.Kind
+    let text: String
+    var tone: Tone = .neutral
+    var pulses = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ThemeLamp(kind: lamp, pulses: pulses)
+            Text(text)
+                .font(ThemeRole.state)
+                .foregroundStyle(tone == .neutral ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(tone.color))
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(text)
     }
 }

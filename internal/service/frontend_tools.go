@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"agentcommander/internal/argumentdigest"
 	"agentcommander/internal/hosted"
 	"github.com/google/jsonschema-go/jsonschema"
 	segmentjson "github.com/segmentio/encoding/json"
@@ -217,6 +218,11 @@ func (s *service) startFrontendCall(req *http.Request, actor string) (outcome, e
 	}
 	if len(input.Arguments) > 16<<10 {
 		return outcome{}, bad("frontend tool arguments exceed the size limit")
+	}
+	// Validate ambiguity without replacing the original bytes: the app gets
+	// those bytes, while the schema validator below reads a decoded value.
+	if _, err := argumentdigest.CanonicalV1(input.Arguments); err != nil {
+		return outcome{}, bad("frontend tool arguments require unambiguous JSON")
 	}
 	var arguments map[string]any
 	// Use native integers for schema validation. The validator treats

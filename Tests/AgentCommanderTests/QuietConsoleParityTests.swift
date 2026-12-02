@@ -17,7 +17,7 @@ private let quietConsoleRenderDirectory = ProcessInfo.processInfo.environment["Q
         let store = PreviewStore(scenario: .coordinatorWall)
         store.wallStage = .nested
         store.ui.shellPlace = LiveShell.wall
-        store.ui.groupPath = groups.map { GroupZoomLevel(groupID: $0) }
+        SystemPlugins.wallNavigation(for: store.ui).setPreviewGroups(groups)
         store.ui.zoomedWorkerID = zoom
         store.ui.floatsPiP = false
 
@@ -25,7 +25,7 @@ private let quietConsoleRenderDirectory = ProcessInfo.processInfo.environment["Q
         let run = try #require(content.selected)
         let timeout = try #require(run.wall.workers.first { $0.id == worker && $0.parentID == group })
         if ConversationFixture.isRequested {
-            #expect(!timeout.transcript.isEmpty)
+            #expect(!timeout.console.transcript.isEmpty)
         }
         return CockpitScreen(
             content: content, ui: store.ui, actions: DesignFixture.actions(for: store),
@@ -45,8 +45,10 @@ private let quietConsoleRenderDirectory = ProcessInfo.processInfo.environment["Q
         if ConversationFixture.isRequested {
             let transcript = ConversationFixture.transcript(workerID: requestingWorker)
             try #require(!transcript.isEmpty)
-            content.pending[pending].contextEntries = TranscriptEntry.recent(transcript)
-            content.pending[pending].turnEntries = TranscriptEntry.currentTurn(transcript)
+            var console = content.pending[pending].console
+            console.contextEntries = TranscriptEntry.recent(transcript)
+            console.turnEntries = TranscriptEntry.currentTurn(transcript)
+            content.pending[pending].details = console.details
         }
         #expect(store.ui.activeRequestID == request)
         #expect(content.attentionQueue(store.ui).contains { $0.id == request && $0.workerID == requestingWorker })

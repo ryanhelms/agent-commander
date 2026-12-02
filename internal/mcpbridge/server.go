@@ -2,22 +2,17 @@
 package mcpbridge
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
-	"time"
 
+	"agentcommander/internal/agents"
 	"agentcommander/internal/localapi"
+	"agentcommander/internal/needsyou"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type statusInput struct {
-	Seconds        int  `json:"wait_seconds,omitempty" jsonschema:"wait up to 30 seconds for a meaningful run change; zero returns immediately"`
-	WaitForWorkers bool `json:"wait_for_workers,omitempty" jsonschema:"when waiting for your delegated workers, return immediately if all their current turns have ended"`
-}
 type delegate struct {
 	Name   string `json:"name"`
 	Task   string `json:"task"`
@@ -131,52 +126,7 @@ func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, a
 		return c.Do(ctx, "POST", workerPath+"/questions", in)
 	})
 	register(s, "commander_wait", "Wait for your question to be answered or cancelled. A pending result means it is still open.", func(ctx context.Context, in waitInput) (json.RawMessage, error) {
-		id, err := localapi.Segment(in.Request)
-		if err != nil {
-			return nil, err
-		}
-		seconds := in.Seconds
-		if seconds <= 0 {
-			seconds = 15
-		}
-		if seconds > 45 {
-			seconds = 45
-		}
-		deadline := time.NewTimer(time.Duration(seconds) * time.Second)
-		defer deadline.Stop()
-		ticker := time.NewTicker(450 * time.Millisecond)
-		defer ticker.Stop()
-		var last json.RawMessage
-		for {
-			b, err := c.Do(ctx, "GET", workerPath+"/questions/"+id, nil)
-			if err != nil {
-				var transport *url.Error
-				if !persistentWait || !errors.As(err, &transport) {
-					return nil, err
-				}
-			} else {
-				last = b
-				var q struct {
-					Status string `json:"status"`
-				}
-				if decodeErr := json.Unmarshal(b, &q); decodeErr != nil {
-					return nil, decodeErr
-				}
-				if q.Status != "pending" {
-					return b, nil
-				}
-			}
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-deadline.C:
-				if last != nil {
-					return last, nil
-				}
-				return nil, err
-			case <-ticker.C:
-			}
-		}
+		return needsyou.WaitQuestion(ctx, c, workerPath, in.Request, in.Seconds, persistentWait)
 	})
 	register(s, "commander_withdraw_question", "Withdraw your own pending ordinary question when developer input is no longer needed. Keeps the original question in history.", func(ctx context.Context, in withdrawInput) (json.RawMessage, error) {
 		id, err := localapi.Segment(in.Request)
@@ -217,8 +167,8 @@ func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, a
 	})
 	register(s, "commander_interrupt", "Interrupt a worker's current turn and keep its conversation available for follow-up.", workerCommand(c, "interrupt"))
 	register(s, "commander_stop_worker", "Stop one managed worker you control without stopping the run.", workerCommand(c, "stop"))
-	register(s, "commander_status", "Read worker assignments, findings and questions. Set wait_seconds to wait for a change. When waiting for your delegated workers, also set wait_for_workers to skip the wait if their current turns have already ended.", func(ctx context.Context, in statusInput) (json.RawMessage, error) {
-		return runStatus(ctx, c, runPath, actor, in)
+	register(s, "commander_status", "Read worker assignments, findings and questions. Set wait_seconds to wait for a change. When waiting for your delegated workers, also set wait_for_workers to skip the wait if their current turns have already ended.", func(ctx context.Context, in agents.StatusInput) (json.RawMessage, error) {
+		return agents.RunStatus(ctx, c, runPath, actor, in)
 	})
 }
 
@@ -230,113 +180,4 @@ func workerCommand(c *localapi.Client, action string) func(context.Context, work
 		}
 		return c.Do(ctx, "POST", "/v1/workers/"+id+"/"+action, struct{}{})
 	}
-}
-
-// Keep this projection small and stable while workers print output. Console
-// subscriptions continue to use the full API response.
-func projectStatus(full json.RawMessage) (json.RawMessage, error) {
-	var status struct {
-		ID            string            `json:"id"`
-		Project       string            `json:"project"`
-		Path          string            `json:"path"`
-		Task          string            `json:"task"`
-		Client        string            `json:"client"`
-		CoordinatorID string            `json:"coordinator_id"`
-		Status        string            `json:"status"`
-		Integrations  []json.RawMessage `json:"integrations,omitempty"`
-		Workers       []struct {
-			ID         string          `json:"id"`
-			ParentID   string          `json:"parent_id,omitempty"`
-			Role       string          `json:"role"`
-			Name       string          `json:"name"`
-			Task       string          `json:"task"`
-			State      string          `json:"state"`
-			Host       string          `json:"host,omitempty"`
-			Connection string          `json:"connection,omitempty"`
-			Worktree   string          `json:"worktree,omitempty"`
-			Result     string          `json:"result,omitempty"`
-			Error      string          `json:"error,omitempty"`
-			Handoff    json.RawMessage `json:"handoff,omitempty"`
-			Control    *struct {
-				Held bool `json:"held"`
-			} `json:"control,omitempty"`
-		} `json:"workers"`
-		Requests []struct {
-			ID       string `json:"id"`
-			WorkerID string `json:"worker_id"`
-			Question string `json:"question"`
-			Status   string `json:"status"`
-			Answer   string `json:"answer,omitempty"`
-			Delivery string `json:"delivery,omitempty"`
-			Choices  []struct {
-				ID    string `json:"id"`
-				Label string `json:"label"`
-			} `json:"choices,omitempty"`
-		} `json:"requests"`
-	}
-	if err := json.Unmarshal(full, &status); err != nil {
-		return nil, err
-	}
-	return json.Marshal(status)
-}
-
-func runStatus(ctx context.Context, c *localapi.Client, path, actor string, in statusInput) (json.RawMessage, error) {
-	fetch := func(ctx context.Context) (json.RawMessage, error) {
-		full, err := c.Do(ctx, "GET", path, nil)
-		if err != nil {
-			return nil, err
-		}
-		return projectStatus(full)
-	}
-	first, err := fetch(ctx)
-	if err != nil || in.Seconds <= 0 {
-		return first, err
-	}
-	if in.WaitForWorkers {
-		unfinished, err := hasUnsettledDelegationTurns(first, actor)
-		if err != nil || !unfinished {
-			return first, err
-		}
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(min(in.Seconds, 30))*time.Second)
-	defer cancel()
-	poll := time.NewTicker(700 * time.Millisecond)
-	defer poll.Stop()
-	for {
-		select {
-		case <-waitCtx.Done():
-			return first, ctx.Err()
-		case <-poll.C:
-			next, err := fetch(waitCtx)
-			if waitCtx.Err() != nil {
-				return first, ctx.Err()
-			}
-			if err != nil || !bytes.Equal(next, first) {
-				return next, err
-			}
-		}
-	}
-}
-
-func hasUnsettledDelegationTurns(status json.RawMessage, actor string) (bool, error) {
-	var snapshot struct {
-		Workers []struct {
-			ParentID string `json:"parent_id"`
-			State    string `json:"state"`
-		} `json:"workers"`
-	}
-	if err := json.Unmarshal(status, &snapshot); err != nil {
-		return false, err
-	}
-	for _, worker := range snapshot.Workers {
-		if worker.ParentID != actor {
-			continue
-		}
-		switch worker.State {
-		case "idle", "completed", "failed", "stopped":
-		default:
-			return true, nil
-		}
-	}
-	return false, nil
 }

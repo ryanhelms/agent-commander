@@ -13,14 +13,13 @@ import SwiftUI
 //                   ElicitationReply             POST /v1/workers/{worker}/elicitations/{id}/reply
 //                   ElicitationInspection        what the panel draws for the one open worker
 //   Feature layer   ElicitationModel             scope, reads while open, drafts, replies, open
-//                   ElicitationIntents           the operations the cockpit emits
 //   Molecules       ElicitationFieldControl      one typed form field: text, number, switch, menu,
 //                                                checkboxes for a list of choices
 //                   ElicitationLinkView          the full address with its host marked
 //                   ElicitationDecisionBar       accept, decline and cancel for one request
 //   Organisms       ElicitationCard              one request
 //                   ElicitationPanel             every request in the worker's scope
-//                   ElicitationPresentation      presents the panel beside the worker's actions
+//                   NeedsYouWindowSession       presents the panel beside the worker's actions
 //
 // The model checks scope: a request is shown and answered only when the service names the open
 // worker and that worker's own bound provider session. Every reply names the worker and a request
@@ -912,57 +911,6 @@ extension ElicitationModel {
     }
 }
 
-/// The feature layer's request operations, as the cockpit emits them.
-struct ElicitationIntents {
-    /// Opens the panel's reading on a worker by ID, or closes it with nil. The cockpit model
-    /// supplies the worker's bound session.
-    var inspect: @MainActor (_ workerID: String?) -> Void
-    /// The open reading. A surface draws it only when it is its own worker's.
-    var inspection: @MainActor () -> ElicitationInspection?
-    var refresh: @MainActor () -> Void
-    var edit: @MainActor (_ elicitationID: String, _ field: String, _ value: ElicitationValue?) -> Void
-    var reply: @MainActor (_ workerID: String, _ elicitationID: String, _ action: ElicitationAction) -> Void
-    var open: @MainActor (_ workerID: String, _ elicitationID: String) -> Void
-}
-
-extension NeedsYouStore {
-    var elicitationIntents: ElicitationIntents {
-        ElicitationIntents(
-            inspect: { [self] workerID in
-                elicitations.inspect(workerID, scope: workerID.flatMap { elicitationScope($0) })
-            },
-            inspection: { [self] in elicitations.inspection },
-            refresh: { [self] in elicitations.refresh() },
-            edit: { [self] id, field, value in elicitations.edit(id, field: field, value: value) },
-            reply: { [self] workerID, id, action in elicitations.reply(workerID, elicitationID: id, action: action) },
-            open: { [self] workerID, id in elicitations.open(workerID, elicitationID: id) })
-    }
-}
-
-// MARK: - Component values
-
-/// What one worker console needs to offer its requests: the action, and on a console that hosts
-/// the panel, the panel's values and intents.
-struct ElicitationAccess {
-    struct Panel {
-        let isPresented: Binding<Bool>
-        /// This worker's reading. Nil until it starts.
-        let inspection: ElicitationInspection?
-        let refresh: () -> Void
-        let edit: (_ elicitationID: String, _ field: String, _ value: ElicitationValue?) -> Void
-        let reply: (_ elicitationID: String, _ action: ElicitationAction) -> Void
-        let open: (_ elicitationID: String) -> Void
-        let copy: (String) -> Void
-    }
-
-    let workerID: String
-    let workerName: String
-    let client: AgentClient
-    let session: NativeSession
-    let open: () -> Void
-    var panel: Panel? = nil
-}
-
 // MARK: - Molecules
 
 /// One typed form field: its title, whether it is required, its format or bounds, the native
@@ -1404,10 +1352,21 @@ struct ElicitationCard: View {
 /// Every request the open worker's agent has put to its owner, in the service's order. Loading,
 /// none waiting, a failed read and a stale refresh are each stated in words.
 struct ElicitationPanel: View {
+    struct Controls {
+        let isPresented: Binding<Bool>
+        /// This worker's reading. Nil until it starts.
+        let inspection: ElicitationInspection?
+        let refresh: () -> Void
+        let edit: (_ elicitationID: String, _ field: String, _ value: ElicitationValue?) -> Void
+        let reply: (_ elicitationID: String, _ action: ElicitationAction) -> Void
+        let open: (_ elicitationID: String) -> Void
+        let copy: (String) -> Void
+    }
+
     let workerName: String
     let client: AgentClient
     let session: NativeSession
-    let panel: ElicitationAccess.Panel
+    let panel: Controls
 
     private var inspection: ElicitationInspection? { panel.inspection }
 
@@ -1531,29 +1490,13 @@ struct ElicitationPanel: View {
     }
 }
 
-/// Presents the request panel beside the worker console's action button.
-struct ElicitationPresentation: ViewModifier {
-    let access: ElicitationAccess?
-
-    func body(content: Content) -> some View {
-        if let access, let panel = access.panel {
-            content.popover(isPresented: panel.isPresented, arrowEdge: .bottom) {
-                ElicitationPanel(workerName: access.workerName, client: access.client,
-                                 session: access.session, panel: panel)
-            }
-        } else {
-            content
-        }
-    }
-}
-
 // MARK: - The elicitation routes of the service client
 
 extension ServiceClient {
     /// The structured requests the worker's agent has put to its owner. Not queued behind this
     /// client's other requests, and cancellable.
     nonisolated func elicitations(_ workerID: String) async throws -> [Elicitation] {
-        try Elicitation.list(json: await read(Self.elicitationsPath(workerID), timeout: 6))
+        try Elicitation.list(json: await read(ServiceRoutes.getWorkersWorkerElicitations(worker: workerID), timeout: 6))
     }
 
     /// Sends the owner's decision on one request. `body` is the whole JSON request from
@@ -1562,17 +1505,17 @@ extension ServiceClient {
     @MainActor func replyToElicitation(_ workerID: String, id: String, body: Data,
                                       expecting selection: ServiceEndpoint.Selection) async throws {
         try Task.checkCancellation()
-        let path = Self.elicitationReplyPath(workerID, id: id)
+        let route = ServiceRoutes.postWorkersWorkerElicitationsElicitationReply(worker: workerID, elicitation: id)
         _ = try await Task.detached(priority: .userInitiated) {
-            try self.send(path: path, body: body, reportsStatus: true, expecting: selection)
+            try self.send(route: route, body: body, reportsStatus: true, expecting: selection)
         }.value
     }
 
     nonisolated static func elicitationsPath(_ workerID: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/elicitations"
+        ServiceRoutes.getWorkersWorkerElicitations(worker: workerID).path
     }
 
     nonisolated static func elicitationReplyPath(_ workerID: String, id: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/elicitations/\(percentEncoded(id))/reply"
+        ServiceRoutes.postWorkersWorkerElicitationsElicitationReply(worker: workerID, elicitation: id).path
     }
 }

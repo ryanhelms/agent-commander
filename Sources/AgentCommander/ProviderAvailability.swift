@@ -53,11 +53,45 @@ enum ProviderAvailability: String, CaseIterable, Sendable {
     /// worker: the service rejects every control change while exited or checking. Stopping and the
     /// passive source routes are not control and are unaffected.
     static func allowsControl(_ availability: ProviderAvailability?) -> Bool { availability == nil }
+
+    static func consoleRestriction(for worker: Worker, control: InputControl) -> WorkerConsoleRestriction? {
+        guard let availability = Self(worker: worker), !allowsControl(availability) else { return nil }
+        let statement = ProviderAvailabilityStatement(availability: availability, serviceError: worker.error,
+                                                      workerName: worker.name)
+        let display = ConsoleDisplay(statement: statement, workerID: worker.id,
+                                     showsReservedInput: statement.showsReservedInput(control: control))
+        let inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?
+        if display.showsReservedInput {
+            inputCue = { isKeyFocused, size in
+                AnyView(ReservedInputCue(workerName: display.statement.workerName,
+                                         isKeyFocused: isKeyFocused, size: size))
+            }
+        } else {
+            inputCue = nil
+        }
+        return WorkerConsoleRestriction(
+            displayIdentity: AnyHashable(display),
+            summary: statement.summary,
+            controlSummary: statement.controlSummary(control: control),
+            suppressesConsoleNotice: statement.suppressesConsoleNotice,
+            notice: { size, inspectSource in
+                let command = ProviderAvailabilityNotice.observeCommand(workerID: display.workerID)
+                return AnyView(ProviderAvailabilityNotice(statement: display.statement, size: size,
+                                                          observeCommand: command, inspectSource: inspectSource))
+            },
+            inputCue: inputCue)
+    }
+
+    private struct ConsoleDisplay: Hashable {
+        let statement: ProviderAvailabilityStatement
+        let workerID: String
+        let showsReservedInput: Bool
+    }
 }
 
 /// What a surface says about a worker's availability, from the availability, the worker's name and
 /// the service's `error` explanation.
-struct ProviderAvailabilityStatement: Equatable {
+struct ProviderAvailabilityStatement: Hashable {
     /// Used while checking when the service sent no explanation of its own. The service's own
     /// checking reason, so the notice reads the same either way.
     static let defaultRestartReason = "Service restarted. Waiting for evidence from the original worker."

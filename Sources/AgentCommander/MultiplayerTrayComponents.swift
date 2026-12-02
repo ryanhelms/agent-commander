@@ -4,8 +4,10 @@ import SwiftUI
 // ATOMIC LEVEL: Atoms and molecules for the network tray
 // (design/mockups/commander-network-tray.html, increments 1 and 2).
 // They draw with the theme's role layer (`ThemeRole`, ThemeRoles.swift) and on the shared
-// vocabulary (ThemeVocabulary.swift): the lamp, avatar, badge, switch, field, well and band are
-// declared there, because the shell and the page renderer draw with them too. So the tray, the
+// vocabulary (ThemeVocabulary.swift): the lamp, state label, swatch, avatar, badge, switch, field,
+// well and band are declared there, because the shell and the page renderer draw with them too.
+// `MultiplayerSwatch` and `MultiplayerStateLabel` are the network's names for two of them.
+// So the tray, the
 // hosted composers and the wall's network components follow the theme the person chose. Nothing
 // here asks which theme is active. Each component takes values and emits a targeted action; none
 // reads the model.
@@ -38,16 +40,7 @@ extension MultiplayerPersonPresence {
 }
 
 /// A server's colour chip.
-struct MultiplayerSwatch: View {
-    let color: Color
-
-    var body: some View {
-        Rectangle()
-            .fill(color)
-            .frame(width: 4, height: 12)
-            .accessibilityHidden(true)
-    }
-}
+typealias MultiplayerSwatch = ThemeSwatch
 
 /// The tray's control in the theme's button shape: outlined, the one primary action filled, a
 /// destructive one in failure ink.
@@ -147,25 +140,7 @@ struct MultiplayerFingerprintText: View {
 // MARK: - Molecules
 
 /// A lamp with its word.
-struct MultiplayerStateLabel: View {
-    let lamp: ThemeLamp.Kind
-    let text: String
-    var tone: Tone = .neutral
-    var pulses = false
-
-    var body: some View {
-        HStack(spacing: 5) {
-            ThemeLamp(kind: lamp, pulses: pulses)
-            Text(text)
-                .font(ThemeRole.state)
-                .foregroundStyle(tone == .neutral ? AnyShapeStyle(.inkSecondary) : AnyShapeStyle(tone.color))
-                .lineLimit(1)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isStaticText)
-        .accessibilityLabel(text)
-    }
-}
+typealias MultiplayerStateLabel = ThemeStateLabel
 
 /// A band's heading: its name, an optional count in full ink, and its one action.
 struct MultiplayerBandHeading<Trailing: View>: View {

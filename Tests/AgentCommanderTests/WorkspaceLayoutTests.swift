@@ -107,11 +107,12 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
         let name = "workspace-layout-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        #expect(CockpitView.storedSplitFraction(in: defaults) == nil)
-        defaults.set(0.45, forKey: CockpitView.coordinatorSplitKey)
-        #expect(CockpitView.storedSplitFraction(in: defaults) == 0.45)
-        defaults.set(3.0, forKey: CockpitView.coordinatorSplitKey)
-        #expect(CockpitView.storedSplitFraction(in: defaults) == nil)
+        #expect(WorkspaceSplitGeometry.storedFraction(in: defaults) == nil)
+        WorkspaceSplitGeometry.saveFraction(0.45, in: defaults)
+        #expect(defaults.double(forKey: "coordinatorSplitFraction") == 0.45)
+        #expect(WorkspaceSplitGeometry.storedFraction(in: defaults) == 0.45)
+        defaults.set(3.0, forKey: "coordinatorSplitFraction")
+        #expect(WorkspaceSplitGeometry.storedFraction(in: defaults) == nil)
     }
 }
 
@@ -348,6 +349,11 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
         // Above: its top edge meets the wall's.
         #expect(wall.offset(revealing: "l0", from: 384) == 0)
         #expect(wall.offset(revealing: "gone", from: 0) == nil)
+        // A control of the footer moves the wall the same way: not at all in view, else the least.
+        let row = CGRect(x: 0, y: 100, width: 300, height: 28)
+        #expect(wall.offset(revealing: row, from: 0) == nil)
+        #expect(wall.offset(revealing: row, from: 384) == 100)
+        #expect(wall.offset(revealing: row.offsetBy(dx: 0, dy: 400), from: 0) == 128)
     }
 }
 

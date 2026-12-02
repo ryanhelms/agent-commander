@@ -134,6 +134,8 @@ struct PluginPlacePage: View {
     var isOffline = false
     var generation = 0
     let feed: PluginPageFeed
+    /// The way back to where the place was opened from. Nil on an ordinary visit.
+    var back: PageBack? = nil
 
     private struct Follow: Hashable {
         let identity: String
@@ -141,7 +143,7 @@ struct PluginPlacePage: View {
     }
 
     var body: some View {
-        DeclarativePage(crumbs: crumbs, context: Self.context(feed: feed, target: target, isOffline: isOffline))
+        DeclarativePage(crumbs: crumbs, context: Self.context(feed: feed, target: target, isOffline: isOffline), back: back)
             .task(id: Follow(identity: target.identity, generation: generation)) { await feed.follow() }
             // The plugin list gives the name after the registry gives the place.
             .onChange(of: target.pluginName, initial: true) { _, name in

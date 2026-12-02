@@ -26,8 +26,7 @@ import Testing
         let page: NetworkWindowSession.Page = { _, _ in AnyView(EmptyView()) }
         return ShellContext(sessions: .values(network: ShellLiveTests.network,
                                               networkPage: full ? page : nil, teamsPage: full ? page : nil,
-                                              hosts: full ? CommanderHostsContext(entries: []) : nil,
-                                              mqtt: full ? MQTTContext() : nil))
+                                              hosts: full ? CommanderHostsContext(entries: []) : nil))
     }
 
     static func context(_ place: String, shell: ShellContext, showsProject: Bool = false) -> ShellPageContext {
@@ -43,18 +42,18 @@ import Testing
         return ShellPageContext(place: place, crumbs: [], title: place, shell: shell, show: { _ in }, cockpit: cockpit)
     }
 
-    /// Every place the live window can list: the sign-in and problem places, the MQTT panel,
-    /// Hosts, Open folder, the projects, a workspace and the admin tool.
+    /// Every place the live window can list: the sign-in and problem places, Hosts, Open folder,
+    /// the projects, a workspace and the admin tool.
     static var navigation: CommanderNavigation {
         var harnesses = HarnessTally(), plugins = PluginTally(), network = ShellLiveTests.network
         harnesses.needsSignIn = 1
         plugins.problems = 1
-        plugins.hasMQTT = true
         network.isAdmin = true
         var inputs = ShellNavigationState()
+        inputs[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
         inputs[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins
         return LiveShell.navigation(runs: ShellLiveTests.runs, openRunPath: nil, composing: false, place: LiveShell.wall,
-                                    needsYou: 2, network: network, showsHosts: true, harnesses: harnesses,
+                                    needsYou: 2, network: network, showsHosts: true,
                                     canOpenFolder: true, inputs: inputs)
     }
 
@@ -67,7 +66,6 @@ import Testing
         if place == LiveShell.settings { return "commander.settings.preferences" }
         if place == LiveShell.hosts, shell.sessions.hosts != nil { return "commander.hosts.hosts" }
         if HarnessPlace.hasPage(place) { return "commander.harnesses.harnesses" }
-        if place == PluginPlace.mqtt, shell.sessions.mqtt != nil { return "commander.plugins.mqtt" }
         if PluginPlace.hasPage(place) { return "commander.plugins.plugins" }
         if NetworkPlace.hasPage(place), shell.sessions.networkSession?.page != nil {
             // One branch drew every network place. People's page is now registered by People.
@@ -84,7 +82,7 @@ import Testing
     @Test func everyPlaceOpensThePageTheChainGaveIt() {
         let listed = Self.navigation.places.map(\.id)
         #expect(listed.count > 25, "the fixture lists every mode's places")
-        for expected in [HarnessPlace.signIn, PluginPlace.problems, PluginPlace.mqtt, LiveShell.hosts, LiveShell.openFolder,
+        for expected in [HarnessPlace.signIn, PluginPlace.problems, LiveShell.hosts, LiveShell.openFolder,
                          TeamsPlace.admin, LiveShell.people, ChatPlace.inbox] {
             #expect(listed.contains(expected), "\(expected) is listed")
         }
@@ -121,10 +119,6 @@ import Testing
         #expect(registry.pages(for: "project:relay").map(\.id) == ["commander.agents.project", "commander.agents.wall"])
         #expect(registry.page(for: Self.context("project:relay", shell: bare, showsProject: true)).id == "commander.agents.project")
         #expect(registry.page(for: Self.context("project:relay", shell: bare)).id == "commander.agents.wall")
-        // The MQTT panel without its bridge is the Plugins page.
-        #expect(registry.pages(for: PluginPlace.mqtt).map(\.id) == ["commander.plugins.mqtt", "commander.plugins.plugins"])
-        #expect(registry.page(for: Self.context(PluginPlace.mqtt, shell: full)).id == "commander.plugins.mqtt")
-        #expect(registry.page(for: Self.context(PluginPlace.mqtt, shell: bare)).id == "commander.plugins.plugins")
         // Hosts and the network places without their context keep the placeholder.
         for place in [LiveShell.hosts, LiveShell.servers, LiveShell.people, LiveShell.workspaces] {
             #expect(registry.page(for: Self.context(place, shell: bare)).id == nil, "\(place)")

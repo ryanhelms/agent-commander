@@ -993,6 +993,8 @@ struct PluginPageAside: View {
 struct DeclarativePage: View {
     var crumbs: [String] = []
     let context: PluginPageContext
+    /// The way back to where the page was opened from, drawn above the header. Nil draws none.
+    var back: PageBack? = nil
     @Environment(\.theme) private var theme
 
     private var kicker: String { crumbs.map { $0.uppercased() }.joined(separator: " / ") }
@@ -1000,7 +1002,7 @@ struct DeclarativePage: View {
     var body: some View {
         let layout = context.tree.map(PluginPageLayout.init)
         WorkspacePage {
-            header(layout?.header)
+            header(layout?.header).pageBack(back)
         } content: {
             if let remote = context.remote { remoteNote(remote) }
             if let layout {

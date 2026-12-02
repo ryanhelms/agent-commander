@@ -243,7 +243,7 @@ struct PrettyACPConsole: View {
     /// Where the call awaiting approval comes from. A surface holding the whole transcript
     /// derives it; the PiP, which holds a window, takes the one its request resolved.
     var awaitingApproval: AwaitingApproval = .derived
-    /// The call the request's permission names by exact ID (`RequestPresentation.exactApprovalToolID`).
+    /// The call the request's permission names by exact ID (`RequestConsolePresentation.exactApprovalToolID`).
     /// Only this call shows its proposed plan before the decision.
     var exactApprovalToolID: String? = nil
     /// The requests this surface can act on for activity story actions: its own form's request,
@@ -322,22 +322,22 @@ extension PrettyACPConsole {
     init(worker: WorkerPresentation, session: NativeSession, reply: ReplyContext? = nil,
          density: PrettyDensity = .regular, inset: CGFloat? = nil, stories: ActivityStoryContext? = nil) {
         self.init(consoleID: worker.id, name: worker.name, client: worker.client, state: worker.state,
-                  entries: worker.transcript, session: session,
+                  entries: worker.console.transcript, session: session,
                   request: reply == nil ? nil : worker.request, reply: reply, density: density, inset: inset,
                   // The open call's approval anchor holds whoever answers: the developer's request,
                   // or the one the worker's owner answers. Only the form and the actions differ.
                   choiceRequestPending: !(worker.anchoringRequest?.choices.isEmpty ?? true),
-                  reportsProgress: worker.claudeProgress != nil,
-                  reportedPhase: worker.claudeProgress?.evidence?.phase,
+                  reportsProgress: worker.console.claudeProgress != nil,
+                  reportedPhase: worker.console.claudeProgress?.evidence?.phase,
                   isCoordinator: worker.isCoordinator,
                   // The request's own resolution over this same transcript: the call its
                   // permission names, or for a request that names none, the one open call.
                   // Read from the anchoring request, so a call the worker's owner approves is
                   // held the same way as one the developer approves.
                   awaitingApproval: .resolved(worker.anchoringRequest?.awaitingApprovalToolID),
-                  exactApprovalToolID: worker.anchoringRequest?.exactApprovalToolID,
+                  exactApprovalToolID: worker.anchoringRequest?.console.exactApprovalToolID,
                   stories: stories ?? .form(for: worker.request, reply: reply),
-                  background: worker.backgroundJobs, turnIsRunning: worker.turnIsRunning,
+                  background: worker.console.backgroundJobs, turnIsRunning: worker.turnIsRunning,
                   waitingOwner: worker.waitsOnOwner)
     }
 
@@ -347,17 +347,18 @@ extension PrettyACPConsole {
     /// the Ask is never cut off.
     init(request: RequestPresentation, session: NativeSession, reply: ReplyContext,
          inset: CGFloat? = nil, conversationHeight: CGFloat? = nil) {
+        let console = request.console
         self.init(consoleID: request.workerID, name: request.workerName, client: request.client,
-                  state: request.workerState, entries: request.prettyEntries, session: session,
+                  state: request.workerState, entries: console.prettyEntries, session: session,
                   request: request, reply: reply, density: .pip, inset: inset,
                   conversationHeight: conversationHeight,
                   // The PiP holds one turn, which cannot rule out an older open call, so it
                   // shows the call its request resolved from the whole transcript.
                   awaitingApproval: .resolved(request.awaitingApprovalToolID),
-                  exactApprovalToolID: request.exactApprovalToolID,
+                  exactApprovalToolID: console.exactApprovalToolID,
                   stories: .form(for: request, reply: reply),
-                  anchor: request.requestWorkflow, showsRecent: true,
-                  background: request.workerBackgroundJobs, turnIsRunning: request.workerTurnIsRunning)
+                  anchor: console.requestWorkflow, showsRecent: true,
+                  background: console.workerBackgroundJobs, turnIsRunning: console.workerTurnIsRunning)
     }
 }
 
@@ -501,10 +502,15 @@ struct PrettyRequestForm: View {
                 IDChip(id: request.id, size: metrics.tagSize + 0.5)
                     .help("Request \(request.id)")
             }
-            Text(request.promptWithoutChoiceList)
-                .font(metrics.body).foregroundStyle(Palette.foreground)
-                .lineSpacing(isRegular ? 3 : 1.5).lineLimit(isRegular ? 10 : 6).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            if let detail = context.detail?(request, isRegular ? .regular : .compact) {
+                // What the request's owning feature draws in place of the text form.
+                detail
+            } else {
+                Text(request.promptWithoutChoiceList)
+                    .font(metrics.body).foregroundStyle(Palette.foreground)
+                    .lineSpacing(isRegular ? 3 : 1.5).lineLimit(isRegular ? 10 : 6).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let reason = stateLine(isSending: isSending, unavailable: unavailable, held: held) {
                 Text(verbatim: reason.text)
                     .font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
@@ -566,7 +572,7 @@ struct PrettyRequestForm: View {
     /// target; it never selects or sends a choice by itself.
     private func choices(blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
+            ForEach(Array(request.answerChoices.enumerated()), id: \.element.id) { index, choice in
                 Button {
                     guard !blocked else { return }
                     context.draft(request.id).wrappedValue = RequestChoiceButtons.answer(for: choice)

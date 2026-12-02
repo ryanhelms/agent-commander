@@ -185,8 +185,9 @@ final class ConsoleSourceModel {
     }
 }
 
-/// The feature layer's source operations, as the cockpit emits them.
+/// Live access to the window's console source inspector and its operations.
 struct ConsoleSourceIntents {
+    var inspection: @MainActor () -> SourceInspection?
     /// Opens the inspector on a worker by ID, or closes it with nil.
     var inspect: @MainActor (_ workerID: String?) -> Void
     var select: @MainActor (ConsoleSourceKind) -> Void

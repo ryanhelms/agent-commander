@@ -92,7 +92,7 @@ private final class ListedServer: Sendable {
         #expect(model.presenceTitle == "Presence")
 
         let shell = ShellNetwork(model: model)
-        #expect(shell.friendRequests.isEmpty && shell.friendsOnline == 0 && shell.health.online == 0)
+        #expect(NetworkInboxSnapshot(model: model).friendRequests.isEmpty && shell.friendsOnline == 0 && shell.health.online == 0)
         let people = PeopleNavigationInput(model: model)
         #expect(people.profile.status == nil && people.profile.spokenPresence == "Signed out")
 
@@ -124,7 +124,7 @@ private final class ListedServer: Sendable {
         #expect(model.friendServers.map(\.id) == ["s-lab"] && model.friendsAvailable == 1)
         #expect(model.shownPresence == .busy && model.presenceTitle == "Auto: Busy")
         #expect(PeopleNavigationInput(model: model).profile.spokenPresence == "Auto: Busy")
-        #expect(ShellNetwork(model: model).friendRequests.count == 1)
+        #expect(NetworkInboxSnapshot(model: model).friendRequests.count == 1)
 
         // The list now says the server waits for Keychain. Its status poll hasn't caught up.
         listed.json.withLock { $0 = Self.summary(state: "keychainPending", error: Self.waiting) }
