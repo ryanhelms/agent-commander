@@ -189,6 +189,41 @@ struct NeedsYouReviewHarnessList: View {
         #expect(harness.review.selectedID == "N-1")
     }
 
+    /// The element with this label in the window's accessibility tree, as assistive apps are given it.
+    static func labelled(_ label: String, in window: NSWindow) -> NSObject? {
+        guard let host = window.contentView else { return nil }
+        // SwiftUI builds its accessibility tree when an assistive client first asks.
+        (NSApp as NSObject).perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber,
+                                    with: "AXEnhancedUserInterface" as NSString)
+        var nodes: [MultiplayerAXNode] = []
+        MultiplayerAX.tree(host, into: &nodes)
+        return nodes.first { $0.label == label }?.object
+    }
+
+    /// The preview's 800 pt window with its 224 pt sidebar open leaves the page 576 pt, less than
+    /// the full list's least width (issue #241). The full view still ends inside the page: its bar's
+    /// last control is within the window, not past its trailing edge.
+    @Test func theFullViewFitsAPageNarrowerThanTheList() async throws {
+        let inbox = ShellPreviewState(scenario: .needsYouReview).inbox(answered: [])
+        let id = try #require(inbox.ordered.first?.id)
+        let harness = NeedsYouReviewHarness()
+        let window = try await Self.host(NeedsYouReviewHarnessPage(harness: harness, inbox: inbox), width: 576)
+        defer { window.close() }
+        harness.review.open(id)
+        try await Self.settle(window)
+        #expect(NeedsYouReviewLayout.shown(harness.review.mode, width: 576) == .full)
+        let found = try await Self.wait(in: window, upTo: .seconds(10)) {
+            Self.labelled("Copy link to this request", in: window) != nil
+        }
+        #expect(found)
+        for label in ["Back to Needs you", "Copy link to this request"] {
+            let element = try #require(Self.labelled(label, in: window))
+            let frame = try #require((element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue)
+            #expect(!frame.isEmpty && frame.minX >= window.frame.minX - 0.5 && frame.maxX <= window.frame.maxX + 0.5,
+                    "\(label) at \(frame) lies inside the 576 pt page \(window.frame)")
+        }
+    }
+
     @Test func aRowThatLeftGivesTheKeyboardToTheFirstRow() async throws {
         let harness = NeedsYouReviewHarness()
         let window = try await Self.host(harness, width: 700)
