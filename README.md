@@ -263,10 +263,13 @@ From a Commander-managed worker, `agentctl wait --timeout-seconds 30 REQUEST_ID`
 From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key. An empty key opts out of retry receipts; other keys are used exactly as supplied.
 
 From a Commander-managed coordinator, `agentctl network-discover` lists peer resources and available actions through the network device.
+From a Commander-managed coordinator, `agentctl network-online` lists accepted contacts, presence and shared resources through the network device.
 
 `agentctl network-inbox [--after-message-id ID] [--wait-seconds N]` reads that coordinator's messages. Omit the cursor to read the retained window and use the last returned message ID to continue. Wait is optional (0–10 seconds); a missing retained cursor can return a truncated window. A canceled or timed-out request reports an error.
 
 A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
+
+From a managed follow-up with an already active app tool bridge, `agentctl call-frontend < invocation.json` calls a tool offered for that follow-up. The command does not establish the bridge. The JSON must contain a string `name` and an object `arguments`; duplicate or extra top-level fields are rejected. The input is limited to 1 MiB, and the service applies its own tool argument limits. The JSON result contains `content` and `error`; an app error also makes the command exit unsuccessfully. A lost response can leave a call's outcome unconfirmed, so check the original follow-up before issuing another call.
 
 From a managed coordinator, provide a JSON invocation on standard input to `agentctl call-tool`, for example `printf '%s' '{"id":"linear.issue.read","version":1,"arguments":{"issue_id":"ENG-123"}}' | agentctl call-tool`. Commander checks the coordinator's access and validates the tool arguments. A write may wait for the developer's approval; a refusal is returned as JSON. The command accepts up to 1 MiB on stdin, and the service applies its own smaller request limit. If a connection fails after a write starts, check its outcome before retrying: scoped tool calls do not yet have retry receipts.
 

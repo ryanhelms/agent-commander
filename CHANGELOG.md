@@ -6,10 +6,13 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Added
 
+- Managed workers can invoke an active follow-up's app tool with `agentctl call-frontend`.
+
 - Managed workers can inspect and wait for run status with `agentctl status`.
 - Managed coordinators can discover shared network resources with `agentctl network-discover`.
 - Managed coordinators can read or wait for network inbox messages with `agentctl network-inbox`.
 - Managed workers can list tools offered for their current frontend follow-up with `agentctl frontend-tools`.
+- Managed coordinators can list contacts and their shared resources with `agentctl network-online`.
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
 - Managed coding workers can commit selected paths with `agentctl commit`.
