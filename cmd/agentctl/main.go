@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,13 +66,13 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	var pretty interface{}
-	if err = json.Unmarshal(b, &pretty); err != nil {
+	// Formatting the original JSON avoids decoding numbers through float64.
+	var pretty bytes.Buffer
+	if err = json.Indent(&pretty, b, "", "  "); err != nil {
 		return err
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(pretty); err != nil {
+	pretty.WriteByte('\n')
+	if _, err := pretty.WriteTo(os.Stdout); err != nil {
 		return err
 	}
 	if call.open != nil {
