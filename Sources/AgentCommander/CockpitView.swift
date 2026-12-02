@@ -819,7 +819,7 @@ struct CockpitScreen: View {
         shell.registry.windowSurfaces(in: .window(sessions: shell.sessions, theme: theme, now: shell.now,
                                                   go: { show(place: $0) },
                                                   profileInSidebar: sidebarHoldsProfile(navigation),
-                                                  plugins: { pluginsContext(shell) }))
+                                                  pluginCheckouts: { pluginCheckouts }))
     }
 
     private var chrome: some View {
@@ -894,7 +894,6 @@ struct CockpitScreen: View {
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
                                     serviceHost: shell.sessions.hosts?.serviceName,
                                     harnesses: shell.sessions.harnesses?.tally ?? HarnessTally(),
-                                    plugins: shell.sessions.plugins?.tally ?? PluginTally(),
                                     openRunID: run?.id, canOpenFolder: canOpenProject,
                                     inputs: shell.sessions.navigationInputs(for: content),
                                     registry: shell.registry)
@@ -1034,9 +1033,9 @@ struct CockpitScreen: View {
                                    openAppSettings: { openSettings() })
             },
             plugins: {
-                AnyView(PluginsPage(place: selection, crumbs: navigation.crumbs,
-                                    context: pluginsContext(shell), shown: $ui.pluginShown,
-                                    openPanel: { place in show(place: place) }))
+                CockpitPages.pluginInventory(sessions: shell.sessions, place: selection, crumbs: navigation.crumbs,
+                                             checkouts: pluginCheckouts, shown: $ui.pluginShown,
+                                             openPanel: { place in show(place: place) })
             })
         // The run in front, for the page that composes its workspace.
         cockpit.run = runWorkspace
@@ -1044,18 +1043,8 @@ struct CockpitScreen: View {
                                 shell: shell, show: { place in show(place: place) }, cockpit: cockpit)
     }
 
-    /// The plugins as the page shows them, with the cockpit's own checkouts offered first in the
-    /// grant form. Where nothing reports plugins, the mode says so and offers no action.
-    private func pluginsContext(_ shell: ShellContext) -> PluginsContext {
-        guard var context = shell.sessions.plugins else {
-            var missing = PluginsContext()
-            missing.link = .unavailable
-            return missing
-        }
-        var seen = Set<String>()
-        let known = content.runs.filter { seen.insert($0.path).inserted }.map { PluginProject(path: $0.path, name: $0.project) }
-        context.projects = PluginProject.choices(known: known, plugins: context.plugins)
-        return context
+    private var pluginCheckouts: [(path: String, name: String)] {
+        content.runs.map { (path: $0.path, name: $0.project) }
     }
 
     /// Routes one navigation action. The navigation value itself is rebuilt from state.
@@ -1144,10 +1133,9 @@ struct CockpitScreen: View {
             show(place: link.place)
             return
         }
-        if let plugin = shell.sessions.plugins?.hooks.plugin(ofInboxID: id) {
-            // A blocked operation opens its plugin, where its hooks are.
-            ui.pluginShown = plugin
-            show(place: PluginPlace.installed)
+        if let destination = shell.sessions.blockedPluginDestination(inboxID: id) {
+            ui.pluginShown = destination.plugin
+            show(place: destination.place)
             return
         }
         guard let request = content.pending.first(where: { $0.id == id }) else { return }
@@ -2355,13 +2343,13 @@ struct CockpitView: View {
             // The service's contribution registry, mirrored on its own subscription. Its last
             // third-party snapshot is already applied from the cache, so the shell draws without it.
             .task(id: model.serviceGeneration) { await model.contributions.follow() }
-            .onChange(of: ContributionMirror.names(of: model.plugins.plugins), initial: true) { _, names in
+            .onChange(of: model.pluginNames, initial: true) { _, names in
                 model.contributions.use(names: names)
             }
             // A third-party place leaves when its plugin is disabled or removed. A window on it
             // goes to Installed, where the plugin's switch is.
             .onChange(of: model.contributions.registry.thirdPartyPlaces) { old, new in
-                if let next = PluginPlace.afterWithdrawal(of: ui.shellPlace, from: old, to: new) { ui.shellPlace = next }
+                if let next = SystemPlugins.placeAfterWithdrawal(of: ui.shellPlace, from: old, to: new) { ui.shellPlace = next }
             }
             // The plugin list has no stream: it is read when the window opens, when the app comes
             // forward, and when the registry's stream shows another set of plugins, because
@@ -2372,9 +2360,9 @@ struct CockpitView: View {
             }
             // The MQTT Bridge is followed only while its panel shows, and again for each chosen topic
             // and each bridge. The bridge is the one the plugin's grants name in `bridge_url`.
-            .task(id: MQTTFollow(isShown: ui.shellPlace == PluginPlace.mqtt, filter: model.mqtt.filter,
+            .task(id: MQTTFollow(isShown: SystemPlugins.showsMQTTPanel(at: ui.shellPlace), filter: model.mqtt.filter,
                                  address: model.mqtt.address)) {
-                if ui.shellPlace == PluginPlace.mqtt { await model.mqtt.follow() }
+                if SystemPlugins.showsMQTTPanel(at: ui.shellPlace) { await model.mqtt.follow() }
             }
             .onChange(of: MQTTBridge.address(in: model.plugins.plugins), initial: true) { _, address in
                 model.mqtt.use(address: address)
@@ -2459,7 +2447,7 @@ struct CockpitView: View {
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
             // Staged adapter updates, for the Harnesses plugin's title-bar notice.
             adapterUpdates: model.adapterUpdates,
-            plugins: { PluginsContext(feed: model.plugins, releases: model.pluginReleases, registry: model.contributions.registry) },
+            pluginSource: model,
             mqtt: {
                 MQTTContext(feed: model.mqtt, openWebUI: { [address = model.mqtt.address] in
                     _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))

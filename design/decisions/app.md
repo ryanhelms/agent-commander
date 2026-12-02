@@ -59,3 +59,7 @@ The Agents contribution owns the typed project catalog. The shell uses stable pr
 ## Phase 5 New Run ownership
 
 Agents assembles the form and keeps one draft seed in the window's presentation sessions. The mounted form keeps edits and the launch key across service updates. The cockpit keeps navigation state for the return place and hands off through `SystemPluginList.swift`. The form reads the selected host and live Harnesses readiness on each render. A successful launch shows the selected run's wall. Cancel returns to the original place, and a failed launch stays in the form. The project launch regression is in `ProjectsTests`. Native verification is pending. [Form and launch transitions](../../Sources/AgentCommander/RunViews.swift)
+
+## Phase 5 Plugins inventory ownership
+
+The Plugins window session reads its inventory from the plugin store and builds both the inventory page and the grant context. The shell passes checkout paths and names with its existing selected item binding. The plugin owns the checkout ordering and duplicate handling. The composition root registers the session's tally as the Plugins navigation input and connects the window to the existing place rules. Blocked hooks open their plugin in Installed, a withdrawn third-party place returns to Installed, and the MQTT feed follows its panel's visibility, topic, and address. See `SystemPluginList.swift`, `PluginsSystemPlugin.swift`, `PluginsTests`, `PluginPlaceTests` and `WindowSurfaceTests`.
