@@ -227,6 +227,8 @@ make reload SERVICE=1
 
 A coordinator in that checkout finds the tool through `commander_list_tools` and calls it with `commander_call_tool`. A running service applies each grant to the next coordinator in that checkout, without a restart. `agentctl plugin revoke TOOL` withdraws a tool, and `agentctl plugin remove ID` uninstalls a plugin with its grants.
 
+From a managed coordinator, `agentctl list-tools` lists its scoped extension descriptors through the same service route as `commander_list_tools`. The service checks the coordinator credential; a listing provides discovery, and access may be restricted as grants change.
+
 Each plugin runs as its own process with a stripped environment, and never receives Commander's token or sockets. Install pins a digest of the plugin's files, and Commander refuses a plugin whose files changed until you reinstall it. The process still runs as you, so install only plugins you trust. [Writing a plugin](examples/plugins/README.md) · [Design](design/PLUGINS.md)
 
 ## Use the CLI
