@@ -109,6 +109,22 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         #expect(SystemPlugins.networkWorkerShare(id: "worker-1", name: "Worker", in: unavailable) == nil)
     }
 
+    @Test func remoteWallFocusKeysFollowTheWindowsOwnNetworkState() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-remote-wall")
+        defer { model.close() }
+
+        let live = Self.window(model)
+        let workers = model.share.remoteWorkers
+        try #require(workers.count > 1)
+        #expect(SystemPlugins.remoteWallWorkerIDs(in: live) == workers.map(\.id))
+
+        var fixedWall = WallLiveWork()
+        fixedWall.remoteWorkers = Array(workers.reversed())
+        let fixed = WindowSessions.values(wall: fixedWall)
+        #expect(SystemPlugins.remoteWallWorkerIDs(in: fixed) == fixedWall.remoteWorkers.map(\.id))
+        #expect(SystemPlugins.remoteWallWorkerIDs(in: WindowSessions()).isEmpty)
+    }
+
     @Test func inboxAndWallApprovalLinksOpenTheWindowsExactReview() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-inbox")
         defer { model.close() }
@@ -124,7 +140,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
 
         // The same approval ID can occur on a different server. The wall supplies its own server.
         let other = "other-server"
-        #expect(sessions.openNetworkApproval(pending.item.id, on: other) == NetworkPlace.approvals)
+        #expect(NetworkWindowSession.openApproval(pending.item.id, on: other, in: sessions.networkSession) == NetworkPlace.approvals)
         let review = MultiplayerTrayRoute.share(other, .approval(pending.item.id))
         #expect(pages.route == review)
 

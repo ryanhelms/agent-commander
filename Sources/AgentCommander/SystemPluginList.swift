@@ -48,6 +48,33 @@ extension SystemPlugins {
         NetworkWindowSession.shareAction(.agent(id: id, name: name), in: sessions?.networkSession)
     }
 
+    @MainActor private static func networkWall(in sessions: WindowSessions?) -> NetworkWallSurfaces {
+        NetworkWallSurfaces(session: sessions?.networkSession, isInShell: sessions != nil)
+    }
+
+    @MainActor static func remoteWallWorkerIDs(in sessions: WindowSessions?) -> [String] {
+        networkWall(in: sessions).workerIDs
+    }
+
+    @MainActor static func remoteWallBand(in sessions: WindowSessions?, theme: Theme, focus: WindowFocusScope,
+                                          zoom: @escaping (String) -> Void,
+                                          go: @escaping (String) -> Void) -> some View {
+        networkWall(in: sessions).band(theme: theme, focus: focus, zoom: zoom, go: go)
+    }
+
+    @MainActor static func remoteWorkerZoom(_ workerID: String, in sessions: WindowSessions?,
+                                             presentation: Binding<AttentionPresentation>,
+                                             back: @escaping () -> Void, closeUnavailable: @escaping () -> Void,
+                                             go: @escaping (String) -> Void) -> some View {
+        networkWall(in: sessions).zoom(workerID, presentation: presentation, back: back,
+                                       closeUnavailable: closeUnavailable, go: go)
+    }
+
+    @MainActor static func remoteControlDock(for workerID: String, in sessions: WindowSessions?,
+                                              go: @escaping (String) -> Void) -> some View {
+        networkWall(in: sessions).controlDock(for: workerID, go: go)
+    }
+
     @MainActor static func hasRemoteWindowWorker(_ resource: String, on server: String,
                                                  model: MultiplayerModel) -> Bool {
         NetworkWindowRoutes.remoteWorker(resource, on: server, among: model.share.remoteWorkers) != nil
@@ -92,9 +119,16 @@ extension WindowSessions {
         return sessions
     }
 
-    /// The network's session for this window. The shell's readers of the network's values
-    /// (ShellLive.swift) go through it, so they name no plugin.
+    /// The Network session registered for this window.
     var networkSession: NetworkWindowSession? { session(NetworkWindowSession.self, for: NetworkSystemPlugin.pluginID) }
+
+    func networkWallAppeared() {
+        networkSession?.wallActions.appeared()
+    }
+
+    func networkWallDisappeared() {
+        networkSession?.wallActions.disappeared()
+    }
 
     func setNetworkVisible(_ visible: Bool) {
         networkSession?.setVisible(visible)
@@ -102,10 +136,6 @@ extension WindowSessions {
 
     func openNetworkInboxSource(_ id: String) -> String? {
         NetworkWindowSession.openInboxSource(id, in: networkSession)
-    }
-
-    func openNetworkApproval(_ id: String, on server: String) -> String {
-        NetworkWindowSession.openApproval(id, on: server, in: networkSession)
     }
 
     /// True once the live window filed its sessions, so it files them once.

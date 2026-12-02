@@ -87,8 +87,6 @@ extension WindowSessions {
     /// The network's state now. Empty in a window without a network session.
     var network: ShellNetwork { networkSession?.network ?? ShellNetwork() }
     var networkActions: ShellNetworkActions { networkSession?.actions ?? ShellNetworkActions() }
-    var wall: WallLiveWork { networkSession?.wall ?? WallLiveWork() }
-    var wallActions: WallLiveWorkActions { networkSession?.wallActions ?? WallLiveWorkActions() }
 }
 
 /// What the live page hands the cockpit so it draws the redesigned shell. It names no feature:

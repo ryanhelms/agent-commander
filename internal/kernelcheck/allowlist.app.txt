@@ -16,7 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 93 entries in 7 files
+[5.2] Agents and Projects, app half: 88 entries in 7 files
 Sources/AgentCommander/CockpitView.swift
     BackgroundWorkAccess
     CommanderLink
@@ -39,14 +39,11 @@ Sources/AgentCommander/CockpitView.swift
     RunSetupCapabilities
     View.consoleRecordAccess
     WallBranchDock
-    WallControlDock
     WallCount
     WallCrumb
     WallFocus
     WallHeading
     WallLayout.inside
-    WallLiveWork
-    WallRemoteBand
     WallReveal
     WallRoute
     WorkspaceSplitGeometry
@@ -113,8 +110,6 @@ Sources/AgentCommander/Organisms.swift
     WallReveal
 Sources/AgentCommander/ShellLive.swift
     ProjectEntry
-    WallLiveWork
-    WallLiveWorkActions
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
@@ -143,14 +138,10 @@ Sources/AgentCommander/ShellLive.swift
     NeedsYouReviewContext
     QuestionToolCall.waitingLine
 
-[5.6] Network and the tray, app half: 23 entries in 3 files
+[5.6] Network and the tray, app half: 19 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
     MultiplayerModel
     MultiplayerModel.acceptFriend
-    MultiplayerReadOnlyBadge
-    MultiplayerRemoteWork
-    MultiplayerRemoteWorkerBand
-    MultiplayerRemoteWorkerZoomHost
     MultiplayerShareModel
     NetworkActionResult
     NetworkPagesLiveState

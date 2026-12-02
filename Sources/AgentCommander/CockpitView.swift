@@ -1412,8 +1412,8 @@ struct CockpitScreen: View {
             }
             // The network's hand-offs, reviews and fan-outs are read while a run is in front,
             // with or without a wall, so their counts and pages stay current.
-            .onAppear { shell?.sessions.wallActions.appeared() }
-            .onDisappear { shell?.sessions.wallActions.disappeared() }
+            .onAppear { shell?.sessions.networkWallAppeared() }
+            .onDisappear { shell?.sessions.networkWallDisappeared() }
             // The last worker left: a pane that had the keyboard is gone, so it goes to the coordinator.
             .onChange(of: showsWorkerPane) { _, open in if !open { workerPaneClosed() } }
             // A worker moved into or out of a group: the keyboard stays with it.
@@ -1496,36 +1496,9 @@ struct CockpitScreen: View {
 
     @ViewBuilder private func workerRegion(_ run: RunContent) -> some View {
         if let remoteID = ui.zoomedRemoteWorkerID {
-            // A remote worker's output, read-only (network tray, increment 4 Watch).
-            let remote = shell?.sessions.wall.remoteWorkers.first { $0.id == remoteID }
-            let name = shell == nil
-                ? MultiplayerModel.shared.share.remoteWorkers.first { $0.id == remoteID }?.agent ?? "Remote worker"
-                : remote?.agent ?? "Remote worker"
-            VStack(spacing: 0) {
-                SectionBar {
-                    WallCrumb(name: name, back: { returnToWall() }) { MultiplayerReadOnlyBadge() }
-                } trailing: {
-                    HStack(spacing: 12) {
-                        // The hand-off's report, artifacts and thread are on its page.
-                        if let remote, shell != nil {
-                            Button("Open hand-off") { openWork(.handoff, request: remote.request, on: remote.server) }
-                                .buttonStyle(ThemeButtonStyle(compact: true))
-                                .help("Open this hand-off in Hand-offs: its report, what it left to apply, and its thread")
-                        }
-                        KeyHint(keys: "⌘[", title: "Return to wall") { returnToWall() }
-                        AttentionPresentationMenu(selection: presentationChoice)
-                    }
-                }
-                if let shell {
-                    if let zoom = shell.sessions.wallActions.zoom {
-                        zoom(remoteID) { returnToWall() }
-                    } else {
-                        Color.clear.onAppear { ui.zoomedRemoteWorkerID = nil }
-                    }
-                } else {
-                    MultiplayerRemoteWorkerZoomHost(model: .shared, workerID: remoteID) { returnToWall() }
-                }
-            }
+            SystemPlugins.remoteWorkerZoom(remoteID, in: shell?.sessions, presentation: presentationChoice,
+                                           back: returnToWall, closeUnavailable: { ui.zoomedRemoteWorkerID = nil },
+                                           go: { show(place: $0) })
         } else if let group = openGroup(in: run), zoomed.map({ group.hasChild($0.id) }) ?? true {
             // An opened group: its parent pinned over its direct children, or over one zoomed child.
             groupRegion(group)
@@ -1693,59 +1666,22 @@ struct CockpitScreen: View {
         .id(id)
     }
 
-    /// Hand-offs running on friends' Macs, as remote workers, and the reviews and fan-outs that
-    /// still need a look. The redesigned shell draws them from values in the wall's own frame;
-    /// without it the network's own band stands in.
-    @ViewBuilder private var remoteBand: some View {
-        if let shell {
-            let wall = shell.sessions.wall
-            Group {
-                // The band draws nothing, and takes no room, when it has nothing to show.
-                WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now,
-                               zoom: { worker in
-                                   ui.zoomedWorkerID = nil
-                                   ui.zoomedRemoteWorkerID = worker.id
-                               },
-                               openHandoffs: { show(place: NetworkPlace.handoffs) },
-                               openWork: { item in openWork(item.kind, request: item.request, on: item.server) },
-                               focus: focus.remoteTiles)
-                    .transition(.opacity)
-            }
-            .animation(theme.motion.animation(theme.motion.standard), value: wall.remoteWorkers.isEmpty && wall.work.isEmpty)
-            .onAppear { shell.sessions.wallActions.appeared() }
-            .onDisappear { shell.sessions.wallActions.disappeared() }
-        } else {
-            MultiplayerRemoteWorkerBand(model: .shared, onZoom: { worker in
-                ui.zoomedWorkerID = nil
-                ui.zoomedRemoteWorkerID = worker.id
-            }, focus: focus.remoteTiles)
-        }
+    /// The Network contribution in the wall's scroll, below the local worker tiles.
+    private var remoteBand: some View {
+        SystemPlugins.remoteWallBand(in: shell?.sessions, theme: theme, focus: focus.remoteTiles,
+                                    zoom: { workerID in
+                                        ui.zoomedWorkerID = nil
+                                        ui.zoomedRemoteWorkerID = workerID
+                                    }, go: { show(place: $0) })
     }
 
-    /// The remote workers the wall lists, in the order it draws their tiles.
+    /// The remote tiles supply their keys to the window's shared keyboard focus.
     private var remoteWorkerIDs: [String] {
-        (shell?.sessions.wall.remoteWorkers ?? MultiplayerModel.shared.share.remoteWorkers).map(\.id)
+        SystemPlugins.remoteWallWorkerIDs(in: shell?.sessions)
     }
 
-    /// Who holds control of this worker and what a friend suggests for it, under its tile.
-    @ViewBuilder private func controlDock(for worker: WorkerPresentation) -> some View {
-        if let shell {
-            let wall = shell.sessions.wall
-            WallControlDock(controls: wall.controls(forWorker: worker.id), suggestions: wall.suggestions(forWorker: worker.id),
-                            now: wall.now, isBusy: wall.isBusy,
-                            takeBack: { control in shell.sessions.wallActions.takeBack(control) },
-                            openShared: { show(place: NetworkPlace.shared) },
-                            review: { suggestion in
-                                show(place: shell.sessions.openNetworkApproval(suggestion.approval, on: suggestion.server))
-                            })
-        }
-    }
-
-    /// Opens a hand-off, a review or a fan-out in the network and goes to the page that shows it.
-    private func openWork(_ kind: MultiplayerRemoteWork.Kind, request: String, on server: String) {
-        guard let shell else { return }
-        shell.sessions.wallActions.openWork(kind, request, server)
-        show(place: WallLiveWork.place(for: kind))
+    private func controlDock(for worker: WorkerPresentation) -> some View {
+        SystemPlugins.remoteControlDock(for: worker.id, in: shell?.sessions, go: { show(place: $0) })
     }
 
     private func tile(_ worker: WorkerPresentation, variant: WorkerTile.Variant, identityOnly: Bool = false) -> some View {
