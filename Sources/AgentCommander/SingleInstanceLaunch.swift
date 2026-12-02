@@ -17,8 +17,11 @@ enum SingleInstancePreference {
     static let key = "AllowOnlyOneInstance"
     static let defaultValue = true
 
-    static func isEnabled(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: key) as? Bool ?? defaultValue
+    static func isEnabled(in defaults: UserDefaults, bundle: Bundle = .main) -> Bool {
+        // Native QA uses one bundle identity while the runner keeps each worktree's service,
+        // fixture and process records separate. Let each of those cockpits launch.
+        guard bundle.object(forInfoDictionaryKey: "AgentCommanderQAHelperKey") == nil else { return false }
+        return defaults.object(forKey: key) as? Bool ?? defaultValue
     }
 
     /// Hands the current app's pending preference writes to cfprefsd now, so a launch started a
@@ -38,7 +41,7 @@ enum SingleInstanceLaunch {
     /// Registers this process, or hands the launch to the live cockpit and exits. With the
     /// preference on, any failure to arbitrate or to watch for requests stops the launch.
     static func admit(bundle: Bundle = .main, defaults: UserDefaults = .standard) {
-        let onlyOneInstance = SingleInstancePreference.isEnabled(in: defaults)
+        let onlyOneInstance = SingleInstancePreference.isEnabled(in: defaults, bundle: bundle)
         do {
             let store = try SingleInstanceStore.current(bundle: bundle)
             // Activation is yielded before the request is posted, so the target can take it.

@@ -27,6 +27,10 @@ struct NeedsYouRequestLink: Equatable, Sendable {
         self.init(id: id)
     }
 
+    var openRequest: CommanderOpenRequest {
+        CommanderOpenRequest(place: LiveShell.needsYou, item: .needsYou(request: id))
+    }
+
     var url: URL {
         var components = URLComponents()
         components.scheme = Self.scheme

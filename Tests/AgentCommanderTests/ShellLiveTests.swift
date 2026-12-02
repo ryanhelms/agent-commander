@@ -12,14 +12,24 @@ import Testing
 @MainActor @Suite struct ShellLiveTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// Two servers (one offline), two approvals, an access request, a friend request, a workspace.
+    /// Two servers (one offline), two waiting approvals and a workspace.
     static let network: ShellNetwork = {
         var network = ShellNetwork()
         network.servers = [
-            MultiplayerServerSummary(id: "srv-studio", url: "https://studio.example", name: "studio", state: .online,
-                                     signedIn: true, handle: "ryan", presence: .online),
-            MultiplayerServerSummary(id: "srv-lab", url: "https://lab.example", name: "lab", state: .offline)
+            .init(id: "srv-studio", displayName: "studio", isOnline: true, signedInHandle: "ryan"),
+            .init(id: "srv-lab", displayName: "lab", isOnline: false, signedInHandle: nil)
         ]
+        network.pendingApprovalCount = inboxNetwork.waitingApprovals.count
+        network.workspaces = [.init(id: "srv-studio/ws-1", name: "Relay launch", claimCount: 0)]
+        network.sent = 3
+        network.friendsOnline = 3
+        return network
+    }()
+
+    /// Two approvals, an access request and a friend request from the Network session.
+    static let inboxNetwork: NetworkInboxSnapshot = {
+        var network = NetworkInboxSnapshot()
+        network.serverNames = ["srv-studio": "studio", "srv-lab": "lab"]
         network.approvals = [
             MultiplayerPending(server: "srv-studio", item: MultiplayerApproval(
                 id: "ap-1", peer: "jonah", resource: "res-docs", action: MultiplayerSharePolicy.ask, summary: "Read docs/retries.md",
@@ -34,14 +44,9 @@ import Testing
                 createdAt: now.addingTimeInterval(-1_260)))
         ]
         network.friendRequests = [
-            ShellNetwork.FriendRequest(server: "srv-studio", request: MultiplayerIncoming(id: "fr-1", handle: "tomas"))
-        ]
-        network.workspaces = [
-            MultiplayerPending(server: "srv-studio", item: MultiplayerWorkspace(id: "ws-1", name: "Relay launch"))
+            NetworkInboxSnapshot.FriendRequest(server: "srv-studio", request: MultiplayerIncoming(id: "fr-1", handle: "tomas"))
         ]
         network.resourceNames = ["srv-studio/res-docs": "docs-agent", "srv-studio/res-relay": "relay-worker"]
-        network.sent = 3
-        network.friendsOnline = 3
         return network
     }()
 
@@ -127,6 +132,30 @@ import Testing
         for id in [LiveShell.needsYou, LiveShell.settings, LiveShell.servers] { #expect(!LiveShell.showsWall(id)) }
     }
 
+    @Test func aMissingTeamsPlaceUsesTheEmptyWorkspaceRowWhenThereAreNoWorkspaces() {
+        let navigation = Self.navigation(place: TeamsPlace.admin, network: ShellNetwork())
+        #expect(navigation.place(TeamsPlace.admin) == nil)
+        #expect(navigation.selection == LiveShell.workspaces)
+        #expect(navigation.selectedModeID == "teams")
+    }
+
+    @Test func aMissingHarnessPlaceStillUsesTheStatelessFallback() {
+        let navigation = Self.navigation(place: HarnessPlace.signIn)
+        #expect(navigation.place(HarnessPlace.signIn) == nil)
+        #expect(navigation.selection == HarnessPlace.installed)
+        #expect(navigation.selectedModeID == "harnesses")
+    }
+
+    @Test func aRegistryWithoutTeamsUsesTheOrdinaryFallback() {
+        let registry = ContributionRegistry(system: SystemPlugins.all.filter { $0.id != TeamsSystemPlugin.pluginID })
+        let navigation = LiveShell.navigation(runs: [], openRunPath: nil, composing: false,
+                                              place: TeamsPlace.admin, needsYou: 0,
+                                              network: Self.network, registry: registry)
+        #expect(navigation.selection == LiveShell.wall)
+        #expect(navigation.place(TeamsPlace.admin) == nil)
+        #expect(navigation.place(LiveShell.team(Self.network.workspaces[0])) == nil)
+    }
+
     @Test func switchingModeGoesToItsFirstPlaceAndTheCrumbsNameThePlace() {
         var navigation = Self.navigation()
         navigation.apply(.selectMode("network"))
@@ -173,7 +202,7 @@ import Testing
     static var pending: [RequestPresentation] { DesignFixture.requests }
 
     @Test func inboxMergesWorkersAndTheNetworkInTheOrderOfUrgency() {
-        let inbox = LiveShell.inbox(pending: Self.pending, network: Self.network, now: Self.now)
+        let inbox = NeedsYouLiveInbox.inbox(pending: Self.pending, network: Self.inboxNetwork, now: Self.now)
         #expect(inbox.pendingCount == Self.pending.count + 4)
         #expect(inbox.localCount == Self.pending.count)
         #expect(inbox.networkCount == 4)
@@ -190,7 +219,7 @@ import Testing
     }
 
     @Test func rowsSayWhereTheyCameFromAndOfferOnlyWhatCanBeDone() throws {
-        let inbox = LiveShell.inbox(pending: Self.pending, network: Self.network, now: Self.now)
+        let inbox = NeedsYouLiveInbox.inbox(pending: Self.pending, network: Self.inboxNetwork, now: Self.now)
         let local = try #require(inbox.items.first)
         let request = try #require(Self.pending.first)
         #expect(local.origin == .worker(name: request.workerName, host: request.host))
@@ -213,27 +242,27 @@ import Testing
     }
 
     @Test func aDecidedRequestShowsItsOutcomeEvenAfterItsSourceDropsIt() throws {
-        var approved = try #require(LiveShell.inbox(pending: [], network: Self.network, now: Self.now)
+        var approved = try #require(NeedsYouLiveInbox.inbox(pending: [], network: Self.inboxNetwork, now: Self.now)
             .items.first { $0.id == "approval:srv-studio/ap-1" })
         approved.decision = .approved
         // Still listed by the model: the decided form replaces the waiting one, in place.
-        let during = LiveShell.inbox(pending: [], network: Self.network, now: Self.now, decided: [approved])
+        let during = NeedsYouLiveInbox.inbox(pending: [], network: Self.inboxNetwork, now: Self.now, decided: [approved])
         #expect(during.items.count == 4)
         #expect(during.items.first { $0.id == approved.id }?.decision == .approved)
         #expect(during.pendingCount == 3)
         // Dropped by the model: the outcome still shows.
-        var after = Self.network
+        var after = Self.inboxNetwork
         after.approvals.removeAll { $0.item.id == "ap-1" }
-        let later = LiveShell.inbox(pending: [], network: after, now: Self.now, decided: [approved])
+        let later = NeedsYouLiveInbox.inbox(pending: [], network: after, now: Self.now, decided: [approved])
         #expect(later.items.count == 4 && later.pendingCount == 3)
         // Once the outcome has been shown the row is gone.
-        #expect(LiveShell.inbox(pending: [], network: after, now: Self.now).items.count == 3)
+        #expect(NeedsYouLiveInbox.inbox(pending: [], network: after, now: Self.now).items.count == 3)
     }
 
     @Test func aLapsedCountdownStopsAtZeroAndAnEmptyInboxIsEmpty() {
-        let late = LiveShell.inbox(pending: [], network: Self.network, now: Self.now.addingTimeInterval(10_000))
+        let late = NeedsYouLiveInbox.inbox(pending: [], network: Self.inboxNetwork, now: Self.now.addingTimeInterval(10_000))
         #expect(late.items.compactMap(\.expiresIn).allSatisfy { $0 == 0 })
-        let empty = LiveShell.inbox(pending: [], network: ShellNetwork(), now: Self.now)
+        let empty = NeedsYouLiveInbox.inbox(pending: [], now: Self.now)
         #expect(empty.items.isEmpty && empty.summary == nil)
     }
 
@@ -271,5 +300,20 @@ import Testing
         var none = Self.network
         none.sent = 0
         #expect(Self.navigation(network: none).place(NetworkPlace.handoffs)?.spoken == "Hand-offs")
+    }
+}
+
+extension NeedsYouLiveInbox {
+    /// Mixes fixed Network requests into the same Needs You assembler as a window session.
+    @MainActor static func inbox(pending: [RequestPresentation], network: NetworkInboxSnapshot, now: Date,
+                      decided: [NeedsYouItem] = [], failures: [String: String] = [:]) -> NeedsYouInbox {
+        inbox(pending: pending, now: now, decided: decided, failures: failures,
+              extra: NetworkInbox.items(network, at: now))
+    }
+
+    static func detail(for id: String, pending: [RequestPresentation], network: NetworkInboxSnapshot,
+                       harnessAlerts: [HarnessAlert] = []) -> NeedsYouDetail? {
+        detail(for: id, pending: pending, harnessAlerts: harnessAlerts,
+               extra: { NetworkInbox.detail(for: $0, in: network) })
     }
 }

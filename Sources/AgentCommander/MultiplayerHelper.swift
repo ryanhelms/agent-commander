@@ -23,38 +23,20 @@ enum MultiplayerHelperLocator {
     static let overrideVariable = "COMMANDER_NETWORK_BIN"
     /// The fixture's own scratch file. The fixture reads it from the environment it inherits.
     static let fixtureStateVariable = "COMMANDER_NETWORK_FIXTURE_STATE"
-    static let homeVariable = "AGENT_COMMANDER_HOME"
+    static let homeVariable = ShellStateLocation.homeVariable
     static let helperName = "commander-network"
 
     /// Release builds never run a substitute helper, whatever the environment says.
-    static var buildAllowsFixture: Bool {
-        #if DEBUG
-        return true
-        #else
-        return false
-        #endif
-    }
+    static var buildAllowsFixture: Bool { ShellStateLocation.buildAllowsFixture }
 
-    /// The live app's folder. A fixture run never reads or writes here.
-    static var liveHome: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Agent Commander")
-    }
+    static var liveHome: URL { ShellStateLocation.liveHome }
 
-    /// True when AGENT_COMMANDER_HOME names a folder of the run's own: an absolute path that is
-    /// not the live app's folder, nor inside it, nor a folder that holds it.
     static func hasOwnHome(environment: [String: String], liveHome: URL = liveHome) -> Bool {
-        guard let raw = environment[homeVariable], raw.hasPrefix("/") else { return false }
-        let home = URL(filePath: raw, directoryHint: .isDirectory).standardizedFileURL.resolvingSymlinksInPath().pathComponents
-        let live = liveHome.standardizedFileURL.resolvingSymlinksInPath().pathComponents
-        return !home.starts(with: live) && !live.starts(with: home)
+        ShellStateLocation.hasOwnHome(environment: environment, liveHome: liveHome)
     }
 
-    /// Fixture mode is explicit, and debug builds only. Either the review panel switch
-    /// (AGENT_COMMANDER_NETWORK_PANEL=1) is on, or the run has a home of its own, so the cockpit
-    /// can run against the fixture. The live app has neither, so it never picks up a fixture.
     static func isFixtureMode(environment: [String: String], debugBuild: Bool, liveHome: URL = liveHome) -> Bool {
-        debugBuild && (environment[MultiplayerLaunch.panelVariable] == "1"
-                       || hasOwnHome(environment: environment, liveHome: liveHome))
+        ShellStateLocation.isFixtureMode(environment: environment, debugBuild: debugBuild, liveHome: liveHome)
     }
 
     /// Normal launches always use the signed bundle's `Contents/MacOS/commander-network`; the

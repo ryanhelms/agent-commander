@@ -172,12 +172,12 @@ struct ContributionCache: Sendable {
 
     /// Where the live app keeps it: under AGENT_COMMANDER_HOME, or Application Support. A fixture
     /// run keeps it in a home of its own, or in the temporary folder: never in the live app's
-    /// folder. The same rule as the app's other files (`MultiplayerWinnerStore.location`).
+    /// folder. The same rule as the app's other local state.
     static func location(isFixture: Bool, environment: [String: String] = ProcessInfo.processInfo.environment,
-                         support: URL = MultiplayerHelperLocator.liveHome,
+                         support: URL = ShellStateLocation.liveHome,
                          temporary: URL = FileManager.default.temporaryDirectory) -> URL {
-        let own = MultiplayerHelperLocator.hasOwnHome(environment: environment, liveHome: support)
-        if let home = environment[MultiplayerHelperLocator.homeVariable], !home.isEmpty, own || !isFixture {
+        let own = ShellStateLocation.hasOwnHome(environment: environment, liveHome: support)
+        if let home = environment[ShellStateLocation.homeVariable], !home.isEmpty, own || !isFixture {
             return URL(filePath: home, directoryHint: .isDirectory).appending(path: "app/plugin-contributions.json")
         }
         return (isFixture ? temporary.appending(path: "agent-commander-fixture") : support)
@@ -186,8 +186,7 @@ struct ContributionCache: Sendable {
 
     /// The running app's cache.
     static func live(environment: [String: String] = ProcessInfo.processInfo.environment) -> ContributionCache {
-        let isFixture = MultiplayerHelperLocator.isFixtureMode(environment: environment,
-                                                               debugBuild: MultiplayerHelperLocator.buildAllowsFixture)
+        let isFixture = ShellStateLocation.isFixtureMode(environment: environment)
         return ContributionCache(file: location(isFixture: isFixture, environment: environment))
     }
 

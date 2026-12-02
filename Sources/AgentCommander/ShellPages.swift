@@ -138,7 +138,7 @@ extension ContributionRegistry {
             return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title, note: note)))
         }
         let sessions = context.shell.sessions
-        let openPanel = sessions.networkActions.openNetworkPanel
+        let openPanel = sessions.openNetworkPanel
         return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title,
                                                   note: LiveShell.note(for: context.place, network: sessions.network),
                                                   actionTitle: openPanel == nil ? nil : "Open network panel",
@@ -163,22 +163,5 @@ extension ContributionRegistry {
         case .native?:
             return "\(plugin.name) contributes this place as a native page, which only a built-in plugin can draw."
         }
-    }
-}
-
-// MARK: The system plugins' pages
-
-extension NeedsYouSystemPlugin {
-    var pages: [PageContribution] {
-        [PageContribution(Self.inboxPage, places: [LiveShell.needsYou]) { $0.cockpit.page(Self.inboxPage) }]
-    }
-}
-
-extension NetworkSystemPlugin {
-    /// Every network place but People. Without a network page the places keep the placeholder.
-    var pages: [PageContribution] {
-        [PageContribution("\(id).pages", draws: { NetworkPlace.hasPage($0) && $0 != NetworkPlace.people }) { context in
-            context.shell.sessions.networkSession?.page.map { $0(context.place, context.show) }
-        }]
     }
 }

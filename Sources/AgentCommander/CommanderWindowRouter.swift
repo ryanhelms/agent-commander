@@ -11,11 +11,15 @@ import SwiftUI
 //   CommanderWindowRouter      brings the cockpit forward, reopening it when closed, and hands the
 //                              request to the live window; it also carries admitted URLs and
 //                              contributed links
-//   CommanderOpenRequest.init(page:server:)   the tray's moved pages as requests
 //   CommanderOpenRequest.landingCrumbs        the breadcrumb to where a request lands, for a link's label
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
 struct CommanderOpenRequest: Equatable, Sendable {
+    /// A workspace band an opener can ask to see.
+    enum WorkspaceBand: Equatable, Sendable {
+        case board, combined, integration, claims
+    }
+
     /// What to open on the place. Each names its target by the network's own ID.
     enum Item: Equatable, Sendable {
         case approval(String)
@@ -27,7 +31,7 @@ struct CommanderOpenRequest: Equatable, Sendable {
         case fanout(request: String)
         case group(String)
         /// A workspace, on one of its bands, with a card open. Board when no band is named.
-        case workspace(String, band: TeamsBand? = nil, card: String? = nil)
+        case workspace(String, band: WorkspaceBand? = nil, card: String? = nil)
         case host(resource: String)
         case knowledge(String)
         case reputation(resource: String)
@@ -95,8 +99,7 @@ extension CommanderOpenRequest {
             guard places.contains(own) else { return CommanderOpenDestination(place: place) }
             return CommanderOpenDestination(place: own, server: server, item: item)
         }
-        if case .workspace(let id, _, _) = item {
-            let own = TeamsPlace.workspace(id, on: server)
+        if let own = SystemPlugins.workspacePlace(for: item, on: server) {
             guard places.contains(own) else { return CommanderOpenDestination(place: place) }
             return CommanderOpenDestination(place: own, server: server, item: item)
         }
@@ -125,63 +128,6 @@ extension CommanderOpenRequest {
         let places = Set(navigation(at: LiveShell.wall).places.map(\.id))
         let landing = item.flatMap { item in server.map { destination(of: item, on: $0, places: places).place } } ?? place
         return navigation(at: landing).crumbs
-    }
-}
-
-// MARK: - A linked Needs you request
-
-extension CommanderOpenRequest {
-    /// The request an `agentcommander://needs-you?request=<ID>` link opens: Needs you, with that
-    /// request in its review.
-    init(needsYou link: NeedsYouRequestLink) {
-        self.init(place: LiveShell.needsYou, item: .needsYou(request: link.id))
-    }
-}
-
-// MARK: - The tray's moved pages
-
-extension CommanderOpenRequest {
-    /// The tray pages that moved to the main window (design/MAIN-WINDOW-INCREMENT-6-PLAN.md), each
-    /// as the request that opens its window page. Nil for a page that stays in the tray: a quick
-    /// action or a composer (Consult, Share, Request access, Hand off, Request review, New workspace).
-    init?(page: MultiplayerSharePage, server: String? = nil) {
-        func request(_ place: String, _ item: Item? = nil) -> CommanderOpenRequest {
-            CommanderOpenRequest(place: place, server: server, item: item)
-        }
-        switch page {
-        case .directory: self = request(NetworkPlace.directory)
-        // Access requests are answered on Approvals, beside the approvals.
-        case .requests: self = request(NetworkPlace.approvals)
-        case .approval(let id): self = request(NetworkPlace.approvals, .approval(id))
-        case .handoffs: self = request(NetworkPlace.handoffs)
-        case .handoffDetail(let id): self = request(NetworkPlace.handoffs, .handoff(request: id))
-        case .thread(let id, let title): self = request(NetworkPlace.threads, .thread(request: id, title: title))
-        case .audit(let resource): self = request(NetworkPlace.audit, .audit(resource: resource))
-        case .fanout: self = request(NetworkPlace.fanout)
-        case .compare(let id): self = request(NetworkPlace.fanout, .fanout(request: id))
-        case .groups: self = request(TeamsPlace.groups)
-        case .group(let id): self = request(TeamsPlace.groups, .group(id))
-        case .workspaces: self = request(TeamsPlace.workspaces)
-        case .workspace(let id): self = request(TeamsPlace.workspaces, .workspace(id))
-        case .claim(let id): self = request(TeamsPlace.workspaces, .workspace(id, band: .claims))
-        case .card(let id, let card): self = request(TeamsPlace.workspaces, .workspace(id, band: .board, card: card))
-        case .queueAdd(let id): self = request(TeamsPlace.workspaces, .workspace(id, band: .integration))
-        case .hosts: self = request(TeamsPlace.hosts)
-        case .hostRun(let resource): self = request(TeamsPlace.hosts, .host(resource: resource))
-        case .knowledge, .knowledgeShare: self = request(TeamsPlace.knowledge)
-        case .knowledgeItem(let id): self = request(TeamsPlace.knowledge, .knowledge(id))
-        case .reputation(let resource): self = request(TeamsPlace.directory, .reputation(resource: resource))
-        case .search: self = request(TeamsPlace.directory)
-        // The tray keeps Policy and moderation for now; the mapping is here for when it links.
-        case .policy: self = request(TeamsPlace.admin, .server)
-        // Live work is on the wall. Watch names a friend's worker, whose hand-off is a remote tile.
-        // Control names a worker by its resource too; one that is no remote tile opens the wall.
-        case .watch(let resource), .control(let resource): self = request(LiveShell.wall, .remoteWorker(resource: resource))
-        case .review(let id): self = request(LiveShell.wall, .review(request: id))
-        // Request review is a composer, as Hand off and Consult are.
-        case .requestAccess, .grant, .consult, .handoff, .reviewRequest, .workspaceCreate:
-            return nil
-        }
     }
 }
 
@@ -276,50 +222,10 @@ final class CommanderWindowRouter {
 
 // MARK: - The live window
 
-extension CommanderOpenCatalog {
-    /// What the network model lists now. A thread, an audit log and a reputation are read when
-    /// they open, so they count as known on any saved server.
-    @MainActor init(places: Set<String>, model: MultiplayerModel) {
-        self.init(places: places) { item, server in
-            guard model.server(server) != nil else { return false }
-            let share = model.share, teams = model.share.teams
-            switch item {
-            case .approval(let id): return share.approvals[server]?.contains { $0.id == id } == true
-            case .handoff(let request): return share.handoff(request, on: server) != nil
-            case .fanout(let request): return share.live.fanouts[server]?.contains { $0.id == request } == true
-            case .group(let id): return teams.group(id, on: server) != nil
-            case .workspace(let id, _, _): return teams.workspace(id, on: server) != nil
-            case .host(let resource):
-                return teams.myHosts(on: server).contains { $0.id == resource } || teams.friendHosts(on: server).contains { $0.id == resource }
-            case .knowledge(let id): return teams.item(id, on: server) != nil
-            case .remoteWorker(let resource):
-                return CommanderOpenDestination.remoteWorker(resource, on: server, among: share.remoteWorkers) != nil
-            case .review(let request): return share.live.review(request, on: server) != nil
-            case .thread, .audit, .reputation, .server, .needsYou: return true
-            }
-        }
-    }
-}
-
 extension CommanderOpenDestination {
-    /// The wall's tile for a friend's worker: the first hand-off listed that runs on it. The wall
-    /// lists running hand-offs first, then the newest.
-    static func remoteWorker(_ resource: String, on server: String, among workers: [MultiplayerRemoteWorker]) -> MultiplayerRemoteWorker? {
-        workers.first { $0.server == server && $0.resource == resource }
-    }
-
-    /// Zooms the wall to a remote worker's tile, as choosing the tile does. Nothing changes when
-    /// no hand-off runs on the worker.
-    @MainActor static func zoom(_ ui: CockpitPresentationState, toRemoteWorker resource: String, on server: String,
-                                among workers: [MultiplayerRemoteWorker]) {
-        guard let worker = remoteWorker(resource, on: server, among: workers) else { return }
-        ui.zoomedWorkerID = nil
-        ui.zoomedRemoteWorkerID = worker.id
-    }
-
     /// Shows this destination in the live window: the place, then the item in the window's own
     /// state. The tray's route is never read or moved.
-    @MainActor func show(in ui: CockpitPresentationState, model: MultiplayerModel) {
+    @MainActor func show(in ui: CockpitPresentationState, sessions: WindowSessions) {
         ui.composingRun = false
         ui.showingRunChooser = false
         ui.shellPlace = place
@@ -328,28 +234,11 @@ extension CommanderOpenDestination {
             return
         }
         guard let item, let server else { return }
-        let network = LiveNetworkIntents(model: model, state: ui.networkPages, go: { ui.shellPlace = $0 })
-        let teams = ui.teamsPages.pages
         switch item {
-        case .approval(let id): ui.networkPages.open(.share(server, .approval(id)))
-        case .handoff(let request): network.openWork(.handoff, request: request, on: server)
-        case .thread(let request, let title): network.openThread(request, title: title, on: server)
-        case .audit(let resource): network.openAudit(resource, on: server)
-        case .fanout(let request): network.openWork(.fanout, request: request, on: server)
-        case .group(let id): teams.selection.group = TeamsKey.make(id, on: server)
-        case .workspace(let id, let band, let card):
-            let key = TeamsKey.make(id, on: server)
-            if let band { teams.selection.band[key] = band }
-            if let card { teams.selection.card = TeamsKey.make(card, on: key) }
-        case .host(let resource): teams.selection.host = TeamsKey.make(resource, on: server)
-        case .knowledge(let id): teams.selection.knowledge = TeamsKey.make(id, on: server)
-        case .reputation(let resource):
-            teams.selection.searchServer = server
-            teams.selection.hit = TeamsKey.make(resource, on: server)
-        case .server: teams.selection.adminServer = server
-        case .remoteWorker(let resource): Self.zoom(ui, toRemoteWorker: resource, on: server, among: model.share.remoteWorkers)
-        // The wall has no review view of its own: its review row opens the review on Hand-offs.
-        case .review(let request): network.openWork(.review, request: request, on: server)
+        case .approval, .handoff, .thread, .audit, .fanout, .remoteWorker, .review:
+            sessions.openNetworkWindowItem(item, on: server, in: ui)
+        case .group, .workspace, .host, .knowledge, .reputation, .server:
+            SystemPlugins.selectWindowRoute(item, in: ui, on: server)
         // Shown above: it has no server.
         case .needsYou: break
         }

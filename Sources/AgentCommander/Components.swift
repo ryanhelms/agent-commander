@@ -459,9 +459,8 @@ struct WorkspaceIntents {
     /// Sends a follow-up message to one worker the developer controls. The text is passed exactly
     /// as written. Returns true once the service accepts it; false leaves the draft in place.
     var sendFollowUp: (@MainActor (_ workerID: String, _ text: String) async -> Bool)? = nil
-    /// A worker's structured requests from its agent: read, answer and open. Nil where the service
-    /// offers none, and no console offers the panel.
-    var elicitations: ElicitationIntents? = nil
+    /// Binds a live worker accessory to the window's existing feature sessions.
+    var elicitations: (@MainActor (WindowSessions) -> Void)? = nil
     // Feature capabilities drawn in the concepts. Each control appears only when its action exists,
     // so the live app offers none of them until the service supports the operation.
     var messageCoordinator: (@MainActor (_ runID: String, _ text: String) -> Void)? = nil

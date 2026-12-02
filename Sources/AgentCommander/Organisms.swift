@@ -8,6 +8,14 @@ import SwiftUI
 //   RunHeader           = Breadcrumb + StatusLabel + run actions
 //   NavigationRail      = BrandMark + NavigationRow
 
+struct WorkerActionAccessory {
+    let title: String
+    let symbol: String
+    let accessibilityLabel: String
+    let open: () -> Void
+    let presentation: AnyView
+}
+
 extension Array {
     func chunked(into size: Int) -> [[Element]] {
         guard size > 0, !isEmpty else { return [] }
