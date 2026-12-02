@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Commander · Extension worker surfaces · #341</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --window:#090a0d; --panel:#14151a; --well:#0b0c10; --hair:#26282f;
+    --border:#383b44; --ink:#f5f5f9; --secondary:#b7bac6; --focus:#b5d6ff;
+    --working:#a8e0c0; --attention:#f1c587; --live:#d67b6a; --selection:#283344;
+    --system:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:#101117; color:var(--ink); font:13px var(--system); }
+  main { max-width:1660px; margin:auto; padding:22px clamp(12px,2vw,30px) 34px; }
+  h1,h2,h3,p,figure { margin:0; }
+  button,input { color:inherit; font:inherit; }
+  button { background:transparent; border:0; padding:0; cursor:pointer; }
+  button:focus-visible,input:focus-visible,a:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  :where(button,input,[tabindex]):focus-visible { scroll-margin:8px; }
+  a { color:var(--focus); }
+  .review { display:flex; align-items:center; justify-content:space-between; gap:12px 20px; flex-wrap:wrap; margin-bottom:14px; }
+  .review h1 { font-size:20px; font-weight:650; letter-spacing:-.025em; }
+  .review p { color:var(--secondary); margin-top:4px; }
+  .controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+  .control { min-height:24px; padding:3px 8px; border:1px solid var(--border); border-radius:2px; font:11px var(--mono); white-space:nowrap; }
+  .control:is(:hover,[aria-pressed=true]) { background:var(--selection); }
+  .control[aria-pressed=true] { box-shadow:inset 0 -2px var(--focus); }
+  .window { display:grid; grid-template:52px minmax(0,1fr) / 54px minmax(0,1fr); position:relative;
+    height:clamp(655px, calc(100vh - 126px), 960px); overflow:hidden;
+    background:var(--window); border:1px solid #575963; border-radius:20px;
+    box-shadow:0 20px 54px #0007; }
+  .toolbar { grid-column:1/-1; display:flex; align-items:center; gap:13px; padding:0 18px; border-bottom:1px solid var(--hair);
+    background:linear-gradient(#272830,#15161d); white-space:nowrap; }
+  .lights { display:flex; gap:7px; margin-right:7px; }
+  .lights i { width:11px; height:11px; border-radius:50%; background:#ed6c64; }
+  .lights i:nth-child(2) { background:#eebd55; }
+  .lights i:nth-child(3) { background:#6cc981; }
+  .crumb,.sub { color:var(--secondary); font-size:11px; }
+  .toolbar .crumb { overflow:hidden; text-overflow:ellipsis; }
+  .service { margin-left:auto; color:var(--working); font:10.5px var(--mono); }
+  .service[data-offline=true] { color:var(--attention); }
+  .rail { display:flex; flex-direction:column; align-items:center; gap:11px; padding-top:12px; background:#14151c; border-right:1px solid var(--hair); color:var(--secondary); }
+  .rail span { display:grid; width:32px; height:32px; place-items:center; font-size:16px; }
+  .rail .selected { border-radius:7px; background:var(--selection); box-shadow:inset 2px 0 var(--focus); color:var(--ink); }
+  .workspace { grid-column:2; min-width:0; min-height:0; display:grid; grid-template-rows:85px minmax(0,1fr); }
+  .runhead { padding:14px 26px; border-bottom:1px solid var(--hair); }
+  .runhead h2 { font-size:33px; line-height:1.1; letter-spacing:-.045em; font-weight:650; }
+  .runhead .titleline { display:flex; align-items:center; gap:12px; margin-top:4px; }
+  .chip { font:600 9.5px var(--mono); border:1px solid #a8e0c04a; color:var(--working); background:#a8e0c01f; padding:3px 6px; border-radius:4px; }
+  .split { min-height:0; display:grid; grid-template-columns:minmax(320px,32fr) minmax(0,68fr); position:relative; }
+  .coordinator,.wall { min-width:0; min-height:0; display:flex; flex-direction:column; }
+  .coordinator { position:relative; border-right:1px solid var(--hair); background:#111217; padding:0 20px 21px; }
+  .coordinator::after { content:""; position:absolute; right:-3px; top:50%; width:5px; height:30px; border:1px solid #797c89; background:#555965; border-radius:4px; z-index:1; }
+  .panehead { flex:none; height:50px; display:flex; align-items:center; gap:8px; color:var(--secondary); font:600 11.5px var(--mono); }
+  .panehead strong,.bandhead strong { color:var(--ink); }
+  .wall > .panehead { padding:0 20px; }
+  .wallScroll { overflow:auto; scrollbar-color:var(--border) transparent; padding:0 20px 21px; }
+  .workerGrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr)); gap:10px; }
+  .tile { display:flex; flex-direction:column; min-width:0; min-height:250px; overflow:hidden; border:1px solid var(--border); border-radius:13px; background:#0d0e13; }
+  .coordinator .tile { flex:1; min-height:0; }
+  .tile:focus-visible { outline-offset:-2px; }
+  .tileTitle { display:flex; align-items:center; gap:8px; min-height:47px; padding:7px 11px; background:#1b1c24; border-bottom:1px solid var(--border); }
+  .tileTitle b { display:block; font-size:14px; font-weight:650; }
+  .coordinator .tileTitle b { font-size:16px; }
+  .avatar { display:grid; place-items:center; width:28px; height:28px; flex:none; border:1px solid #ffffff19; border-radius:8px; background:#23332b; }
+  .avatar.claude { background:#403027; }
+  .avatar img { width:16px; height:16px; }
+  .pretty { padding:11px; flex:1; min-height:0; line-height:1.48; font-size:12.5px; overflow:auto; }
+  .pretty > * + * { margin-top:7px; }
+  .coordinator .pretty { font-size:13px; }
+  .prompt { margin-left:12px; padding:8px 10px; background:#1d2430; border-radius:9px; }
+  .activity { font:11px var(--mono); color:#cab7ed; }
+  .activity span { color:var(--working); }
+  .live { color:var(--secondary); font-size:11px; }
+  .live::before { content:"● "; color:var(--live); }
+  .status { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 8px; padding:6px 11px; border-top:1px solid var(--hair); background:#16171e; color:var(--working); font:600 10.5px var(--mono); }
+  .status .owner { color:var(--secondary); }
+  .warning { color:var(--attention); }
+  .waiting { border-color:#9e7d51; }
+  .composer { border-top:1px solid var(--hair); padding:8px 10px; }
+  .composer input { width:100%; padding:6px 8px; background:var(--well); border:1px solid var(--border); border-radius:9px; }
+  .band { margin-top:17px; background:var(--panel); border:1px solid var(--hair); border-radius:2px; overflow:hidden; }
+  .workerGroup { padding:0 9px 9px; }
+  .bandhead { display:flex; align-items:center; gap:7px; min-height:38px; padding:5px 9px; color:var(--secondary); font:600 11.5px var(--mono); }
+  .workerGroup .bandhead { padding-inline:0; }
+  .bandhead .sub { font:11px var(--system); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,168px),1fr)); padding:3px 0; border-top:1px solid var(--hair); }
+  .figureTile { display:grid; gap:3px; min-width:0; text-align:left; padding:6px 8px; }
+  .figureTile .sub { display:flex; gap:6px; align-items:center; }
+  .figureTile .chevron { margin-left:auto; }
+  .value { font:500 11px var(--mono); font-variant-numeric:tabular-nums; color:var(--working); }
+  .value[data-tone=pending] { color:var(--attention); }
+  .value[data-tone=neutral] { color:var(--ink); }
+  .row { width:100%; display:flex; align-items:center; gap:8px; text-align:left; min-height:28px; padding:1px 8px 1px 0; border-top:1px solid var(--hair); }
+  .row .mark { width:20px; text-align:center; flex:none; color:var(--secondary); font-size:11px; }
+  .row .name { font-size:13px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .sub { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .value { margin-left:auto; white-space:nowrap; font-size:10.5px; font-weight:600; }
+  .chevron { flex:none; color:var(--secondary); font-size:13px; line-height:1; }
+  .action:hover { background:#ffffff0b; }
+  .action:focus { outline:2px solid var(--focus); outline-offset:-2px; border-radius:2px; }
+  .pip { position:absolute; z-index:2; right:20px; bottom:42px; width:min(350px,calc(100% - 76px)); border-radius:17px;
+    border:1px solid #c1a47a; overflow:hidden; background:linear-gradient(145deg,#30313a,#181922 52%,#292a32);
+    box-shadow:0 13px 35px #000a; }
+  .pipBar { display:flex; align-items:center; gap:8px; min-height:28px; padding:2px 8px 2px 13px; color:var(--attention); border-bottom:1px solid #ffffff25; font-size:12px; }
+  .bell { position:relative; width:9px; height:9px; border:1px solid currentColor; border-radius:5px 5px 2px 2px; }
+  .bell::after { position:absolute; content:""; width:3px; height:1px; background:currentColor; left:2px; bottom:-3px; }
+  .pipBar button { margin-left:auto; width:24px; height:24px; font-size:15px; }
+  .pipBody { padding:10px 11px 11px; }
+  .pipConsole { border:1px solid var(--border); background:var(--well); }
+  .pip .tileTitle { padding-inline:11px; }
+  .pip .pretty { height:62px; padding:7px 11px; font-size:11.5px; }
+  .request { border-left:2px solid var(--attention); background:#f1c58711; border-radius:0 9px 9px 0; padding:7px 9px; }
+  .request b { display:block; margin:4px 0 6px; line-height:1.35; font:600 11.5px/1.35 var(--mono); }
+  .replyField { display:flex; align-items:center; gap:7px; border:1px solid var(--attention); padding:1px 7px; min-height:26px; background:var(--well); }
+  .replyField input { width:100%; min-width:0; border:0; background:transparent; font:11px var(--mono); padding:3px 0; }
+  .replyField:focus-within { outline:1.5px solid var(--focus); outline-offset:-1px; }
+  .replyField input:focus-visible { outline:none; }
+  .replyField button:disabled { color:var(--secondary); opacity:.55; cursor:default; }
+  .replyField button { flex:none; color:var(--attention); font:10px var(--mono); }
+  .pip .row { min-height:24px; padding-right:0; }
+  .pipRows { margin-top:6px; padding-inline:8px; }
+  .destination { grid-column:2; padding:24px; overflow:auto; background:var(--window); }
+  .destination h2 { margin:16px 0 6px; font-size:20px; }
+  .destination .band { max-width:480px; padding:14px; }
+  .destination .band p + p { margin-top:6px; }
+  .notes { margin-top:18px; color:var(--secondary); display:flex; gap:8px 18px; flex-wrap:wrap; line-height:1.5; }
+  details { margin-top:14px; color:var(--secondary); }
+  summary { cursor:pointer; }
+  .references { margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:12px; }
+  figure img { width:100%; vertical-align:middle; border:1px solid var(--border); }
+  figcaption { margin-top:5px; }
+  .sr { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  @media(max-width:760px) {
+    .window { grid-template-columns:38px minmax(0,1fr); height:850px; }
+    .split { grid-template-columns:minmax(0,1fr); grid-template-rows:180px minmax(0,1fr); }
+    .coordinator { position:relative; border-right:0; border-bottom:1px solid var(--hair); padding:0 10px 8px; }
+    .coordinator::after { display:none; }
+    .wall > .panehead,.wallScroll { padding-inline:10px; }
+    .panehead { height:32px; }
+    .runhead { padding-inline:10px; }
+    .toolbar { padding-inline:8px; gap:8px; }
+    .toolbar .crumb { display:none; }
+    .toolbar .lights { gap:4px; margin:0; }
+    .lights i { width:7px; height:7px; }
+    .pip { right:10px; bottom:16px; width:min(350px,calc(100% - 57px)); }
+  }
+  @media(prefers-contrast:more) { :root { --hair:#585b66; --border:#777b87; } }
+</style>
+</head>
+<body>
+<main>
+  <header class="review">
+    <div>
+      <h1>Extension worker surfaces</h1>
+      <p>Agent Commander · #341 proposal for Ryan</p>
+    </div>
+    <div class="controls" aria-label="Preview controls">
+      <button class="control" data-state="present" aria-pressed="true">Present</button>
+      <button class="control" data-state="updated" aria-pressed="false">Update</button>
+      <button class="control" data-state="offline" aria-pressed="false">Reconnect</button>
+      <button class="control" data-state="empty" aria-pressed="false">Empty</button>
+      <button class="control" id="showBand">Show wall band</button>
+      <button class="control" id="showPiP">Show PiP</button>
+    </div>
+  </header>
+  <div class="window" aria-label="Agent Commander workspace preview">
+    <div class="toolbar">
+      <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+      <strong>Agent Commander</strong>
+      <span class="crumb" id="crumb">Agents　›　Relay　›　Retry policy</span>
+      <span class="service" id="service">● Local service</span>
+    </div>
+    <aside class="rail" aria-label="Mode rail preview">
+      <span class="selected" title="Agents" aria-label="Agents">⊞</span>
+      <span aria-hidden="true">◇</span><span aria-hidden="true">♙</span><span aria-hidden="true">⌘</span>
+    </aside>
+    <div class="workspace" id="workspace">
+      <header class="runhead">
+        <p class="crumb">Relay　›　Runs　›　R-042</p>
+        <div class="titleline"><h2>Retry policy</h2><span class="chip">● Running</span></div>
+      </header>
+      <div class="split">
+        <section class="coordinator" aria-labelledby="coordinator-heading">
+          <h3 class="panehead" id="coordinator-heading"><span aria-hidden="true">▣</span> Coordinator</h3>
+          <article class="tile" id="coordinator" tabindex="0" aria-label="Coordinator, Claude Code">
+            <header class="tileTitle">
+              <span class="avatar claude"><img src="../../Sources/AgentCommander/Resources/HarnessIcons/claudecode.svg" alt=""></span>
+              <div><b>Claude Code</b><span class="sub">Mac Studio　⌥ main</span></div>
+            </header>
+            <div class="pretty" aria-label="Pretty transcript">
+              <p class="prompt">Keep non-idempotent calls safe and verify the retry policy before merge.</p>
+              <p>I split the retry checks from the failure-path review.</p>
+              <p class="activity">↳ Delegated Backoff strategy</p>
+              <p class="activity">↳ Delegated Retry telemetry</p>
+              <p class="activity">↳ Delegated Failure paths</p>
+              <p>Build Checks is collecting results for the merge candidate.</p>
+            </div>
+            <div class="status"><span>● Working</span><span class="owner">Your input</span></div>
+            <div class="composer"><input aria-label="Message coordinator" placeholder="Message coordinator…" autocomplete="off"></div>
+          </article>
+        </section>
+        <section class="wall" aria-labelledby="wall-heading">
+          <h3 class="panehead" id="wall-heading"><span aria-hidden="true">⊞</span> Worker wall <strong>4</strong></h3>
+          <div class="wallScroll" id="wallScroll">
+            <div class="workerGrid">
+              <article class="tile" tabindex="0" aria-label="Backoff strategy, worker">
+                <header class="tileTitle"><span class="avatar"><img src="../../Sources/AgentCommander/Resources/HarnessIcons/codex.svg" alt=""></span>
+                  <div><b>Backoff strategy</b><span class="sub">Codex　·　Mac Studio　⌥ feat/backoff</span></div></header>
+                <div class="pretty" aria-label="Pretty transcript">
+                  <p class="activity">▸ Edited retry/backoff.ts <span>✓ done</span></p>
+                  <p>The retry budget is scoped to a single request. Jitter stays inside the configured cap.</p>
+                  <p class="live">Running backoff tests</p>
+                </div>
+                <div class="status"><span>● Working</span><span class="owner">◉ Input · Retry policy</span></div>
+              </article>
+              <article class="tile" tabindex="0" aria-label="Retry telemetry, worker">
+                <header class="tileTitle"><span class="avatar"><img src="../../Sources/AgentCommander/Resources/HarnessIcons/codex.svg" alt=""></span>
+                  <div><b>Retry telemetry</b><span class="sub">Codex　·　build-01　⌥ feat/telemetry</span></div></header>
+                <div class="pretty" aria-label="Pretty transcript">
+                  <p class="activity">▸ Read metrics/requests.ts <span>✓ done</span></p>
+                  <p>The retry and exhausted counters now share the request scope.</p>
+                  <p class="live">Updating metric assertions</p>
+                </div>
+                <div class="status"><span>● Working</span><span class="owner">◉ Input · Retry policy</span></div>
+              </article>
+            </div>
+            <section class="band workerGroup" aria-labelledby="group-heading">
+              <header class="bandhead" id="group-heading"><span aria-hidden="true">⌄　⑂</span> Failure paths <span class="sub">1 nested worker</span></header>
+              <div class="workerGrid">
+                <article class="tile" tabindex="0" aria-label="Failure paths, parent worker">
+                  <header class="tileTitle"><span class="avatar claude"><img src="../../Sources/AgentCommander/Resources/HarnessIcons/claudecode.svg" alt=""></span>
+                    <div><b>Failure paths</b><span class="sub">Claude Code　·　build-01</span></div></header>
+                  <div class="pretty" aria-label="Pretty transcript">
+                    <p>I mapped the failure paths around connection, headers and body reads.</p>
+                    <p class="activity">↳ Delegated Timeout cases</p>
+                  </div>
+                  <div class="status"><span>● Working</span><span class="owner">◉ Input · Retry policy</span></div>
+                </article>
+                <article class="tile waiting" tabindex="0" aria-label="Timeout cases, nested worker">
+                  <header class="tileTitle"><span class="avatar"><img src="../../Sources/AgentCommander/Resources/HarnessIcons/codex.svg" alt=""></span>
+                    <div><b>Timeout cases</b><span class="sub">Codex　·　build-01</span></div></header>
+                  <div class="pretty" aria-label="Pretty transcript">
+                    <p class="activity">▸ Ran timeout tests <span>✓ done</span></p>
+                    <p>The timeout cases passed locally. Should I wait for the merge checks before handing back?</p>
+                  </div>
+                  <div class="status"><span class="warning" id="workerStatus">? Needs input · Q-018</span><span class="owner">Your input</span></div>
+                </article>
+              </div>
+            </section>
+            <section class="band" id="reviews" aria-label="Reviews and fan-outs">
+              <header class="bandhead">Reviews and fan-outs <strong>1</strong></header>
+              <div class="row"><span class="mark" aria-hidden="true">◇</span><span class="name">Retry policy review</span><span class="sub">Relay</span><span class="value" data-tone="pending">Awaiting post</span></div>
+            </section>
+            <section class="band" id="workList" aria-labelledby="workHeading">
+              <header class="bandhead" id="workHeading">Checks to review <strong>1</strong><span class="sub">Build Checks</span></header>
+              <button class="row action" id="workRow" data-open>
+                <span class="mark" aria-hidden="true">☷</span><span class="name">Merge candidate</span><span class="sub">Retry policy</span>
+                <span class="value" id="workValue" data-tone="pending">Running</span><span class="chevron" aria-hidden="true">›</span>
+              </button>
+            </section>
+            <section class="band" id="pluginGroup" aria-labelledby="pluginHeading">
+              <header class="bandhead" id="pluginHeading"><span aria-hidden="true">⊞</span> From plugins <strong>1</strong><span class="sub" id="offlineNote" hidden>The service isn’t answering, so these are not current</span></header>
+              <div class="tiles">
+                <button class="figureTile action" id="pluginTile" data-open>
+                  <span class="sub"><span aria-hidden="true">☷</span> Merge checks <span class="chevron" aria-hidden="true">›</span></span>
+                  <span class="value" id="wallValue" data-tone="pending">2 / 3</span>
+                  <span class="sub">Build Checks</span>
+                </button>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </div>
+    <section class="destination" id="destination" aria-labelledby="destinationTitle" hidden>
+      <button class="control" id="back">‹ Back to Retry policy</button>
+      <h2 id="destinationTitle" tabindex="-1">Build Checks</h2>
+      <p class="sub">Merge candidate · Retry policy</p>
+      <div class="band"><p>Merge checks</p><p class="value" id="destinationValue"></p></div>
+    </section>
+    <section class="pip" id="pip" aria-label="Request from Timeout cases in Retry policy">
+      <header class="pipBar"><span class="bell" aria-hidden="true"></span><strong>Needs attention</strong>
+        <button id="hidePiP" aria-label="Hide request Q-018">×</button>
+      </header>
+      <div class="pipBody">
+        <div class="pipConsole">
+          <header class="tileTitle">
+            <span class="avatar"><img src="../../Sources/AgentCommander/Resources/HarnessIcons/codex.svg" alt=""></span>
+            <div><b>Timeout cases</b><span class="sub">Retry policy　·　build-01</span></div>
+          </header>
+          <div class="pretty" aria-label="Pretty transcript">
+            <p class="activity">▸ Ran timeout tests <span>✓ done</span></p>
+            <p>The timeout cases passed locally.</p>
+          </div>
+          <form class="request" id="reply">
+            <span class="value warning" data-tone="pending" id="requestLabel">? input needed　Q-018</span>
+            <b>Wait for the merge checks before handing back?</b>
+            <div class="replyField">
+              <span class="warning" aria-hidden="true">❯</span>
+              <input id="replyInput" aria-label="Reply to Timeout cases, request Q-018" placeholder="Reply to Timeout cases…" autocomplete="off" required>
+              <button type="submit" aria-label="Send reply to Q-018" id="sendReply">[ send ↵ ]</button>
+            </div>
+          </form>
+          <div class="status"><span class="warning">? needs input</span><span class="owner">◉ input · you</span></div>
+        </div>
+        <div class="pipRows" id="pipRows" aria-label="From plugins">
+          <button class="row action" id="pipRow" data-open>
+            <span class="mark" aria-hidden="true">☷</span><span class="name">Merge checks</span><span class="sub">Build Checks</span>
+            <span class="value" id="pipValue" data-tone="pending">2 / 3</span><span class="chevron" aria-hidden="true">›</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="notes">
+    <span>Tab to the tile or PiP row. Use Return or Space to open Build Checks.</span>
+    <a href="./phase6-wall-and-pip.md">Review notes and acceptance steps</a>
+    <a href="../concepts/index.html#coordinator-wall">Original concept gallery</a>
+  </div>
+  <details>
+    <summary>Approved wall and PiP references</summary>
+    <div class="references">
+      <figure><a href="../concepts/coordinator-wall.png"><img src="../concepts/coordinator-wall.png" alt="Original coordinator and worker wall" loading="lazy"></a><figcaption>Coordinator wall</figcaption></figure>
+      <figure><a href="../concepts/attention-pip.png"><img src="../concepts/attention-pip.png" alt="Original PiP overlay at the wall's lower trailing corner" loading="lazy"></a><figcaption>PiP placement</figcaption></figure>
+      <figure><a href="../verification/console-modes/pretty-pip.png"><img src="../verification/console-modes/pretty-pip.png" alt="Native Pretty transcript and request treatment in the PiP" loading="lazy"></a><figcaption>Native Pretty PiP</figcaption></figure>
+    </div>
+  </details>
+  <p class="sr" id="announcement" role="status"></p>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const workspace = el('workspace');
+  const destination = el('destination');
+  const wallScroll = el('wallScroll');
+  const pip = el('pip');
+  const pipRow = el('pipRow');
+  const pluginTile = el('pluginTile');
+  const workRow = el('workRow');
+  const replyInput = el('replyInput');
+  let returnTarget = null;
+  let beforePiP = null;
+  let savedScroll = 0;
+  let answered = false;
+  const reviewClearance = 360;
+
+  function focusTarget(target) {
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function visible(target) {
+    return target && !target.closest('[hidden]');
+  }
+
+  function wallFallback() {
+    return destination.hidden ? el('coordinator') : el('back');
+  }
+
+  function closePiP() {
+    const heldFocus = pip.contains(document.activeElement);
+    pip.hidden = true;
+    if (heldFocus) focusTarget(visible(beforePiP) ? beforePiP : wallFallback());
+  }
+
+  function revealWallFocus(target) {
+    if (pip.hidden || !wallScroll.contains(target)) return;
+    const item = target.getBoundingClientRect();
+    const overlay = pip.getBoundingClientRect();
+    if (item.right <= overlay.left || item.bottom <= overlay.top || item.top >= overlay.bottom) return;
+    // Extra scroll range for this browser preview keeps the floating panel off the focused control.
+    wallScroll.style.paddingBottom = reviewClearance + 'px';
+    wallScroll.scrollTop += item.bottom - overlay.top + 8;
+  }
+
+  function showPiP() {
+    if (answered) {
+      answered = false;
+      replyInput.value = '';
+      el('workerStatus').textContent = '? Needs input · Q-018';
+    }
+    if (pip.hidden) {
+      pip.hidden = false;
+      el('announcement').textContent = 'Request from Timeout cases in Retry policy.';
+    }
+  }
+
+  function applyState(state) {
+    const previous = document.activeElement;
+    const offline = state === 'offline';
+    const empty = state === 'empty';
+    const updated = state === 'updated';
+    const figure = updated ? '3 / 3' : '2 / 3';
+    for (const control of document.querySelectorAll('[data-state]')) {
+      control.setAttribute('aria-pressed', String(control.dataset.state === state));
+    }
+    el('service').dataset.offline = String(offline);
+    el('service').textContent = offline ? '↻ Reconnecting' : '● Local service';
+    el('offlineNote').hidden = !offline;
+    el('sendReply').disabled = offline;
+    el('pluginGroup').hidden = empty;
+    el('workList').hidden = empty || offline;
+    el('pipRows').hidden = empty || offline;
+    el('wallValue').textContent = offline ? 'Offline' : figure;
+    el('wallValue').dataset.tone = offline ? 'neutral' : updated ? 'good' : 'pending';
+    el('pipValue').textContent = figure;
+    el('pipValue').dataset.tone = updated ? 'good' : 'pending';
+    el('workValue').textContent = updated ? 'Passed' : 'Running';
+    el('workValue').dataset.tone = updated ? 'good' : 'pending';
+    el('destinationValue').textContent = offline ? 'Offline' : empty ? 'No merge checks' : figure;
+    pluginTile.setAttribute('aria-label', `Merge checks, ${offline ? 'Offline' : figure}, from Build Checks`);
+    pipRow.setAttribute('aria-label', `Merge checks, ${figure}, from Build Checks`);
+
+    if ((previous === pipRow && !visible(pipRow)) || (previous === el('sendReply') && offline)) {
+      focusTarget(replyInput);
+    }
+    if (previous === pluginTile && !visible(pluginTile)) focusTarget(wallFallback());
+    if (previous === workRow && !visible(workRow)) {
+      focusTarget(visible(pluginTile) ? pluginTile : wallFallback());
+    }
+  }
+
+  function openChecks(event) {
+    returnTarget = event.currentTarget;
+    if (destination.hidden) {
+      savedScroll = wallScroll.scrollTop;
+      workspace.hidden = true;
+      destination.hidden = false;
+      el('crumb').textContent = 'Plugins　›　Build Checks';
+    }
+    focusTarget(el('destinationTitle'));
+  }
+
+  function backToWall() {
+    destination.hidden = true;
+    workspace.hidden = false;
+    wallScroll.scrollTop = savedScroll;
+    el('crumb').textContent = 'Agents　›　Relay　›　Retry policy';
+    focusTarget(visible(returnTarget) ? returnTarget : wallFallback());
+  }
+
+  wallScroll.addEventListener('focusin', event => {
+    const target = event.target;
+    // Let the browser complete its normal keyboard scroll before checking for overlap.
+    requestAnimationFrame(() => {
+      if (target === document.activeElement) revealWallFocus(target);
+    });
+  });
+
+  pip.addEventListener('focusin', event => {
+    if (event.relatedTarget && !pip.contains(event.relatedTarget)) beforePiP = event.relatedTarget;
+  });
+
+  for (const control of document.querySelectorAll('.controls button')) {
+    // Mouse-driven fixture events leave the active mock workspace control in place.
+    control.addEventListener('mousedown', event => event.preventDefault());
+  }
+  for (const control of document.querySelectorAll('[data-state]')) {
+    control.addEventListener('click', () => applyState(control.dataset.state));
+  }
+  for (const control of document.querySelectorAll('[data-open]')) {
+    control.addEventListener('click', openChecks);
+  }
+
+  el('showBand').addEventListener('click', () => {
+    if (!destination.hidden) backToWall();
+    wallScroll.style.paddingBottom = reviewClearance + 'px';
+    const scrollFrame = wallScroll.getBoundingClientRect();
+    const band = el('reviews').getBoundingClientRect();
+    wallScroll.scrollTop += band.top - scrollFrame.top - 4;
+    focusTarget(visible(pluginTile) ? pluginTile : el('coordinator'));
+  });
+  el('showPiP').addEventListener('click', showPiP);
+  el('hidePiP').addEventListener('click', closePiP);
+  el('back').addEventListener('click', backToWall);
+  el('reply').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!replyInput.value.trim() || el('sendReply').disabled) return;
+    answered = true;
+    el('workerStatus').textContent = '✓ Answered · Q-018';
+    closePiP();
+  });
+
+  document.addEventListener('keydown', event => {
+    if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+    if (event.key === '[' && !destination.hidden) {
+      event.preventDefault();
+      backToWall();
+    }
+    if (event.key === '1' && destination.hidden) {
+      event.preventDefault();
+      focusTarget(el('coordinator'));
+    }
+  });
+
+  applyState('present');
+</script>
+</body>
+</html>

@@ -298,6 +298,7 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     private func makePanel() -> AttentionPanel {
         let root = FloatingAttentionRoot(content: content, ui: ui, actions: actions,
                                          reveal: { [weak self] request in self?.reveal(request) },
+                                         takeKeyboardBack: { [weak self] in self?.takeKeyboardBack() ?? false },
                                          dragEnded: { [weak self] in self?.moveEnded() },
                                          resize: WindowResizeIntents(
                                             began: { [weak self] in self?.resizeBegan() },
@@ -499,6 +500,17 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
         guard wantsPanel else { return }
         setVisible(true)
         panel?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Back in the cockpit window left the plugin place a row of this panel opened, and the row
+    /// takes the keyboard again. The panel becomes key only while it shows and the keyboard is in
+    /// the cockpit window or already here, so any other window keeps the keyboard. The panel is
+    /// not moved or reordered and the app is not activated.
+    private func takeKeyboardBack() -> Bool {
+        guard wantsPanel, let panel, panel.isVisible, let key = NSApp.keyWindow,
+              key === panel || key === ui.workspace.window else { return false }
+        if key !== panel { panel.makeKey() }
+        return true
     }
 
     /// Opens the source run and worker of a request in the cockpit window and brings that window
@@ -759,6 +771,9 @@ struct FloatingAttentionRoot: View {
     @Bindable var ui: CockpitPresentationState
     let actions: WorkspaceIntents
     let reveal: (RequestPresentation) -> Void
+    /// Makes the panel key for a row Back returns to. False when the panel may not take the
+    /// keyboard; the row then stays as it is.
+    var takeKeyboardBack: @MainActor () -> Bool = { false }
     /// The developer finished dragging the panel by its header.
     let dragEnded: () -> Void
     /// The resize zones' drag, which the controller turns into the window's frame.
@@ -848,7 +863,11 @@ struct FloatingAttentionRoot: View {
                               // The floating stack points to the worker's console in the cockpit
                               // window, which is brought forward and opens the inspector there.
                               source: ui.sourcePointer(for: current, reveal: { reveal(current) }),
-                              conversationHeight: conversation)
+                              conversationHeight: conversation,
+                              // Back in the cockpit window returns the keyboard to the row here,
+                              // when the controller lets this window have it.
+                              rowWay: SystemPlugins.pipRowWay(for: current.id, runID: content.selected?.id, in: ui,
+                                                              shown: visibleRequestID, claimKeyboard: takeKeyboardBack))
             // The stack's laid-out height less its exact conversation height is the rest of the
             // stack. Rounded up, so a stack sized from it always fits; changed only when it moves
             // by a whole point. This sets view state only, never the window.

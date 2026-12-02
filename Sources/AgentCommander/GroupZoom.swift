@@ -214,6 +214,34 @@ final class AgentsPresentationSession: WindowSession {
     var consoleIntents = AgentsConsoleIntents()
 }
 
+/// A press on a contributed control that opened a plugin place: the control, the run whose wall
+/// the window showed, and the place. The control is a wall tile or work list row, or a row of the
+/// PiP of one request.
+struct WallContributionDeparture: Equatable {
+    let runID: String
+    let key: String
+    let place: String
+    /// The request whose PiP row was pressed, where `key` is that row's entry ID. Nil for a
+    /// control on the wall.
+    var request: String? = nil
+
+    /// Back returns to the wall only from the place the press opened, while it still shows.
+    func isWayBack(from shown: String, composing: Bool) -> Bool {
+        !composing && shown == place && shown != LiveShell.wall
+    }
+}
+
+/// What Back returns the keyboard to on one run's wall: a contributed control, or the coordinator
+/// when `key` is nil (the press was on a PiP row, which the PiP returns to itself). A return is
+/// taken within a second of Back or not at all, so a wall that shows later moves nothing.
+struct WallContributionReturn: Equatable {
+    let runID: String
+    let key: String?
+    var at = Date()
+
+    func isFresh(at now: Date = Date()) -> Bool { now.timeIntervalSince(at) < 1 }
+}
+
 @Observable @MainActor
 final class AgentsWallNavigation {
     private var groups: [GroupZoomLevel] = []
@@ -221,6 +249,14 @@ final class AgentsWallNavigation {
     private(set) var collapsedGroups = Set<String>()
     var scrollOffset: CGFloat = 0
     private(set) var reveal: WallReveal?
+    private(set) var footerReveal: WallFooterReveal?
+    /// The contributed control whose press opened a plugin place, kept while that place may still
+    /// be the one showing (WallContributions.swift). It moves nothing by itself. The place reads
+    /// it to offer its Back button, so it is observed.
+    private(set) var contributionDeparture: WallContributionDeparture?
+    /// Set only by Back from that place: the control the wall returns the keyboard to. The wall
+    /// takes it once.
+    private(set) var contributionReturn: WallContributionReturn?
 
     var hasOpenGroup: Bool { !groups.isEmpty }
 
@@ -247,6 +283,7 @@ final class AgentsWallNavigation {
     /// True when Back left a zoom or group, including a zoom whose worker vanished.
     func back(in run: RunContent, ui: CockpitPresentationState, refocus: (String) -> Void,
               revealAfterReturn: (String) -> Void) -> Bool {
+        if backFromContributedPlace(runID: run.id, ui: ui) { return true }
         var route = route(in: run, zoomedWorkerID: ui.zoomedWorkerID)
         let stale = ui.zoomedWorkerID
         guard let back = route.back() else {
@@ -321,11 +358,68 @@ final class AgentsWallNavigation {
         reveal = WallReveal(workerID: workerID, token: (reveal?.token ?? 0) + 1)
     }
 
+    /// Brings a control of the wall's footer into view, by its frame in the wall's viewport.
+    func revealFooter(_ frame: CGRect) {
+        footerReveal = WallFooterReveal(frame: frame, token: (footerReveal?.token ?? 0) + 1)
+    }
+
+    /// Back from the plugin place a tile, a work list row or a PiP row opened is the wall of the
+    /// run it was pressed on, as it was left. True when Back did that. From any other place the
+    /// press is over, Back is as before and this is false. The place's Back button and Return to
+    /// wall (⌘[) both come here first, before a zoom or a group is looked at.
+    func backFromContributedPlace(runID: String?, ui: CockpitPresentationState) -> Bool {
+        guard let left = contributionDeparture else { return false }
+        contributionDeparture = nil
+        guard left.isWayBack(from: ui.shellPlace, composing: ui.composingRun) else { return false }
+        ui.shellPlace = LiveShell.wall
+        // Another run's wall comes back without a control to return to.
+        guard left.runID == runID else { return true }
+        if let request = left.request {
+            // The PiP returns the keyboard to its own row. The window's goes to the coordinator,
+            // which keeps it when the row is gone.
+            ui.contributedRowReturn = ContributedRowReturn(request: request, row: left.key)
+            contributionReturn = WallContributionReturn(runID: left.runID, key: nil)
+        } else {
+            contributionReturn = WallContributionReturn(runID: left.runID, key: left.key)
+        }
+        return true
+    }
+
+    /// The run whose wall Back returns to from the place `shown`, while a contributed control's
+    /// press is still the way the window got there. Nil on any other visit to the place.
+    func wayBack(from shown: String, composing: Bool) -> String? {
+        guard let left = contributionDeparture, left.isWayBack(from: shown, composing: composing) else { return nil }
+        return left.runID
+    }
+
+    /// A press on a contributed control is about to open `place` in the window that shows
+    /// `runID`'s wall. `request` names the request whose PiP row was pressed.
+    func leavesWall(from key: String, runID: String, to place: String, request: String? = nil) {
+        contributionReturn = nil
+        contributionDeparture = WallContributionDeparture(runID: runID, key: key, place: place, request: request)
+    }
+
+    /// The wall is on screen. A press that is still kept did not come back by Back: the person
+    /// reached the wall another way, so the press is over and nothing is returned to.
+    func wallShown() {
+        contributionDeparture = nil
+    }
+
+    /// What Back returns the keyboard to on `runID`'s wall, once. Nil when there is no return,
+    /// when the wall now shows another run, or when Back was more than a second ago.
+    func takeContributionReturn(runID: String?, now: Date = Date()) -> WallContributionReturn? {
+        guard let kept = contributionReturn else { return nil }
+        contributionReturn = nil
+        return kept.runID == runID && kept.isFresh(at: now) ? kept : nil
+    }
+
     func resetForRun() {
         collapsedGroups.removeAll()
         groups = []
         groupScrollOffsets = [:]
         scrollOffset = 0
+        contributionDeparture = nil
+        contributionReturn = nil
     }
 }
 

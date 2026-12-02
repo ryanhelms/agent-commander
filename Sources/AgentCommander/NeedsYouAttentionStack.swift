@@ -24,6 +24,15 @@ struct AttentionStack: View {
     /// takes exactly this much, so the window's room goes to the transcript and everything else
     /// keeps its size. Nil keeps the compact in-window PiP (92 pt at most).
     var conversationHeight: CGFloat? = nil
+    /// The way back to a plugins' row after it opened a place, as the surface that shows the
+    /// stack keeps it. The default keeps none.
+    var rowWay = ContributedRowWay()
+
+    /// The stack's own keyboard leaves beside the reply, in the reply's window: the plugins' rows
+    /// by entry ID, and the Hide control.
+    private static let rowFocus = "pip-row"
+    private static let controlFocus = "pip-control"
+    private static let hideKey = "hide"
 
     /// The asking worker's session when the PiP shows `PrettyACPConsole`: an ACP-bound session.
     private var prettySession: NativeSession? {
@@ -93,6 +102,7 @@ struct AttentionStack: View {
                 SymbolButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Show \(current.workerName) in its run",
                              size: 10, action: expand)
                 SymbolButton(symbol: "xmark", label: "Hide this request", size: 10, action: close)
+                    .focused(reply.focus.sibling(kind: Self.controlFocus), equals: Self.hideKey)
             }
             .foregroundStyle(Palette.attention)
             .padding(.trailing, 8).padding(.vertical, 2)
@@ -138,7 +148,18 @@ struct AttentionStack: View {
                 }
                 .clientConsoleSurface(current.client, raised: false)
                 // What plugins add under the request: up to three figures, each a way to its page.
-                ContributedRows().padding(.top, 6)
+                // A row that opens a place is one more keyboard stop after the request's own
+                // controls. When the row that held the keyboard leaves and no other row is there,
+                // the keyboard goes to this request's reply, or to Hide when the reply is off.
+                // A row that opens a place leaves this request and its draft as they are; Back
+                // from that place returns the keyboard to the row (`rowWay`).
+                ContributedRows(topGap: 6, focus: reply.focus.sibling(kind: Self.rowFocus), lostFocus: {
+                    reply.focus.settle(on: [reply.focus.target(current.id),
+                                            reply.focus.sibling(kind: Self.controlFocus).target(Self.hideKey)])
+                }, way: rowWay,
+                // Back's row comes before a pane or Hide that the window gave the keyboard to by
+                // itself. This request's reply, with its draft, keeps the keyboard.
+                landsByItself: { reply.focus.key(of: $0) == nil })
             }
             .padding(.horizontal, 11).padding(.top, 10).padding(.bottom, 11)
         }

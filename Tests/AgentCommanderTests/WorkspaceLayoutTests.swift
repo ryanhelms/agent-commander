@@ -349,6 +349,11 @@ let workspaceRenderDirectory = ProcessInfo.processInfo.environment["WORKSPACE_RE
         // Above: its top edge meets the wall's.
         #expect(wall.offset(revealing: "l0", from: 384) == 0)
         #expect(wall.offset(revealing: "gone", from: 0) == nil)
+        // A control of the footer moves the wall the same way: not at all in view, else the least.
+        let row = CGRect(x: 0, y: 100, width: 300, height: 28)
+        #expect(wall.offset(revealing: row, from: 0) == nil)
+        #expect(wall.offset(revealing: row, from: 384) == 100)
+        #expect(wall.offset(revealing: row.offsetBy(dx: 0, dy: 400), from: 0) == 128)
     }
 }
 

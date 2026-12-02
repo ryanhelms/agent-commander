@@ -1,0 +1,9 @@
+{
+  "rows": [
+    {
+      "id": "merge",
+      "title": "Merge candidate",
+      "command": "merge"
+    }
+  ]
+}

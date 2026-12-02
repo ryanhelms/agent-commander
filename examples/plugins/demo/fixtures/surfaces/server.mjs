@@ -1,6 +1,6 @@
 // QA surfaces plugin (items 6.9 to 6.13). No dependencies.
 //   - six read tools whose results Pretty draws in the shape the manifest declares
-//   - the board page: its data sources feed the wall tile, the PiP row, the toolbar readout and the
+//   - the board page: its data sources feed the wall tiles and lists, the PiP rows, the toolbar readout and the
 //     onboarding step, and its tree names every command the app's surfaces send (the host sends a
 //     page only commands its rendered tree names)
 //   - a "Received" list on the board that shows every press that reached this process, with its args
@@ -12,6 +12,7 @@ const PAGE = `${ID}.board`;
 const S = {
   figures: `${ID}.figures`, open: `${ID}.open_count`, sync: `${ID}.sync`, pip: `${ID}.pip`,
   onboarded: `${ID}.onboarded`, received: `${ID}.received`, selected: `${ID}.selected`,
+  buildChecks: `${ID}.build_checks_snapshot`,
 };
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const TICK_MS = 4000;
@@ -28,6 +29,7 @@ let open = 3;
 let ticks = 0;
 let ticker = null;
 let onboarded = false;
+let buildChecks = "running";
 let selected = null;
 const received = [];
 let next = 1;
@@ -50,6 +52,16 @@ const values = {
   [S.open]: () => ({ title: String(open), detail: `open QA issues · tick ${ticks} at ${now()}`, tone: open > 3 ? "attention" : "working" }),
   [S.sync]: () => ({ title: ticks % 2 ? "Syncing" : "Synced", detail: `last at ${now()}`, tone: ticks % 2 ? "focus" : "working" }),
   [S.pip]: () => ({ title: `${open} waiting`, detail: `QA queue · tick ${ticks}`, tone: open > 3 ? "attention" : "neutral" }),
+  // The wall tile, list and PiP row follow this same snapshot.
+  [S.buildChecks]: () => {
+    const passed = buildChecks === "passed";
+    const tone = passed ? "working" : "attention";
+    const rows = buildChecks === "empty" ? [] : [{
+      id: "merge_candidate", title: "Merge candidate", detail: "Retry policy",
+      state: passed ? "Passed" : "Running", tone, opens: `${ID}.board_place`,
+    }];
+    return { title: passed ? "3 / 3" : "2 / 3", tone, value: { rows } };
+  },
   // An onboarding source: the step is done when value is true.
   [S.onboarded]: () => ({ value: onboarded }),
   [S.received]: () => (selected ? { items: received, selection: selected } : { items: received }),
@@ -117,6 +129,9 @@ function tree() {
           button("Context action on a place", "Sent with {place}.", `${ID}.ctx_place`),
           button("Open handler", "Sent with {item} after an open or a confirmed link.", `${ID}.open_item`),
           button("Search provider", "Sent with {query}.", `${ID}.search_query`),
+          button("Build checks running", "Publish the running merge candidate.", `${ID}.checks_running`),
+          button("Build checks passed", "Publish the same candidate with its passed state.", `${ID}.checks_passed`),
+          button("Empty merge candidates", "Publish a work list without rows.", `${ID}.checks_empty`),
         ],
       },
     ],
@@ -137,6 +152,12 @@ function command({ command: name, args = {} }) {
       onboarded = !onboarded;
       pushAll();
       return { onboarded };
+    case `${ID}.checks_running`:
+    case `${ID}.checks_passed`:
+    case `${ID}.checks_empty`:
+      buildChecks = name.slice(`${ID}.checks_`.length);
+      push(S.buildChecks, values[S.buildChecks]());
+      return { state: buildChecks };
     case `${ID}.select`:
       return { selected: args.id ?? null };
     case `${ID}.attach`: {

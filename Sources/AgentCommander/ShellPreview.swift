@@ -699,6 +699,7 @@ struct ShellWallPage: View {
                                        zoom: { _ in go(NetworkPlace.handoffs) },
                                        openHandoffs: { go(NetworkPlace.handoffs) },
                                        openWork: { item in go(WallLiveWork.place(for: item.kind)) })
+                        WallContributedBand()
                     }
                 }
             } floating: {

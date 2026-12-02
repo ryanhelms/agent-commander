@@ -527,6 +527,8 @@ struct WebPanelPlacePage: View {
     var crumbs: [String] = []
     var generation = 0
     let service: WebPanelService
+    /// The way back to where the place was opened from. Nil on an ordinary visit.
+    var back: PageBack? = nil
     @State private var controller: WebPanelController?
     @Environment(\.theme) private var theme
 
@@ -550,6 +552,7 @@ struct WebPanelPlacePage: View {
                     .help("Read the panel’s files again")
                     .accessibilityIdentifier("web-panel-reload-header")
             }
+            .pageBack(back)
         } content: {
             if !spec.refusedHosts.isEmpty {
                 Callout(symbol: "network.slash", title: "Some declared hosts can’t be reached",

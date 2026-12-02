@@ -57,6 +57,8 @@ enum ContributedLimits {
     static let readouts = 3
     static let rows = 3
     static let tiles = 6
+    /// Rows of one list a source's value holds.
+    static let listRows = 20
 }
 
 enum ContributedText {
@@ -87,6 +89,24 @@ enum ContributedText {
         }
         let block = String(kept).trimmingCharacters(in: .whitespacesAndNewlines)
         return block.isEmpty ? nil : block
+    }
+
+    /// A list a source's value holds, as the host keeps it: `{"rows": [...]}` and nothing else,
+    /// the first `ContributedLimits.listRows` rows, each an object of at most eight short strings.
+    /// A row of any other shape is left out, and any other value is nil. The surface that draws
+    /// the list reads the rows' own fields.
+    static func list(_ value: ContractJSON?) -> ContractJSON? {
+        guard let fields = value?.objectValue, fields.count == 1, case .array(let rows)? = fields["rows"] else { return nil }
+        let kept = rows.prefix(ContributedLimits.listRows).compactMap { row -> ContractJSON? in
+            guard let cells = row.objectValue, cells.count <= 8 else { return nil }
+            var next: [String: ContractJSON] = [:]
+            for (key, cell) in cells {
+                guard key.count <= 32, let text = cell.stringValue, text.count <= 256 else { return nil }
+                next[key] = .string(text)
+            }
+            return .object(next)
+        }
+        return .object(["rows": .array(kept)])
     }
 
     /// A local ID as the contract writes it.
@@ -616,12 +636,12 @@ final class ContributionHost {
         var next = values[page] ?? [:]
         for source in sources.prefix(PluginPageLimits.sources) {
             guard let value = source.value else { continue }
-            // Only what a figure reads is kept, so a large table never sits here.
+            // Only what a figure or a list reads is kept, so a large table never sits here.
             var kept = ContractPageData()
             kept.title = value.title
             kept.detail = value.detail
             kept.tone = value.tone
-            if case .bool? = value.value { kept.value = value.value }
+            if case .bool? = value.value { kept.value = value.value } else { kept.value = ContributedText.list(value.value) }
             next[source.source] = kept
         }
         if next != values[page] { values[page] = next }
@@ -701,6 +721,21 @@ extension Array where Element == ContributedFigure {
 
 /// One contributed figure as a row: symbol, title, detail, then the figure in its tone. It is a
 /// button when the figure opens a place, and text otherwise.
+extension View {
+    /// Return presses the contributed button that holds the keyboard. A plain macOS button answers
+    /// Space by itself and leaves Return to the window's default button, so Return is answered
+    /// here and Space is left to the button: one press, one opening. Only the key going down
+    /// counts, without a modifier, so a held key opens once and no chord is taken. Nil answers
+    /// nothing, and this never makes a view a keyboard stop.
+    func opensOnReturn(_ open: (() -> Void)?) -> some View {
+        onKeyPress(keys: [.return], phases: .down) { press in
+            guard let open, press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+            open()
+            return .handled
+        }
+    }
+}
+
 struct ContributedFigureRow: View {
     @Environment(\.theme) private var theme
     let figure: ContributedFigure
@@ -712,6 +747,7 @@ struct ContributedFigureRow: View {
         if let open, figure.opens != nil {
             Button(action: open) { label(opens: true) }
                 .buttonStyle(ShellRowButtonStyle())
+                .opensOnReturn(open)
                 .help("Open \(figure.title) in \(figure.pluginName)")
                 .accessibilityLabel(figure.spoken)
                 .accessibilityHint("Opens it on the plugin’s page")
@@ -830,24 +866,162 @@ struct ContributedRows: View {
     @Environment(\.theme) private var theme
     var point = ContributedFigure.pipRows
     var limit = ContributedLimits.rows
+    /// Room above the rows, taken only while a row is drawn.
+    var topGap: CGFloat = 0
+    /// The keyboard focus of the rows that open a place, by entry ID, in the window that draws
+    /// them. A row that is text takes no focus.
+    var focus: WindowFocusScope? = nil
+    /// The row that held the keyboard left and no other row is there to take it.
+    var lostFocus: () -> Void = {}
+    /// The way back to a row after it opened a place. The default keeps none.
+    var way = ContributedRowWay()
+    /// True for a leaf of the surface, other than a row, that its window gives the keyboard to by
+    /// itself. A row that Back returns to takes the keyboard from it, and from no other leaf.
+    var landsByItself: @MainActor (WindowFocusTarget) -> Bool = { _ in false }
+    /// The return to a row that is still asking for the keyboard.
+    @State private var comingBack: Task<Void, Never>?
+    /// The row and request that return is for.
+    @State private var returningTo: ContributedRowReturn?
+
+    /// The rows that open a place and are drawn now, in drawn order. None while third-party
+    /// plugins are offline. Read from the registry as it is now, so a return can ask again later.
+    static func opening(_ point: String, limit: Int, in registry: ContributionRegistry?) -> [String] {
+        guard let registry, !registry.thirdPartyIsOffline else { return [] }
+        return ContributedFigure.list(point, in: registry, limit: limit).filter { $0.opens != nil }.map(\.id)
+    }
 
     var body: some View {
         let registry = mirror?.registry
         let figures = registry.map { ContributedFigure.list(point, in: $0, limit: limit) } ?? []
-        if !figures.isEmpty, registry?.thirdPartyIsOffline != true {
-            VStack(spacing: 0) {
-                ForEach(Array(figures.enumerated()), id: \.element.id) { index, figure in
-                    if index > 0 { ThemeRule() }
-                    ContributedFigureRow(figure: figure.resolved(host?.value(figure.source)),
-                                         open: figure.opens.map { place in { host?.open(place) } }, minHeight: 24)
+        let shows = !figures.isEmpty && registry?.thirdPartyIsOffline != true
+        let standing = ContributedRowStanding(subject: way.subject, scope: focus?.target(""),
+                                              rows: Self.opening(point, limit: limit, in: registry))
+        // A stack of its own that stays while the rows come and go, so it can tell when the row
+        // that held the keyboard left. Empty, it takes no room.
+        VStack(spacing: 0) {
+            if shows {
+                VStack(spacing: 0) {
+                    ForEach(Array(figures.enumerated()), id: \.element.id) { index, figure in
+                        if index > 0 { ThemeRule() }
+                        ContributedFigureRow(figure: figure.resolved(host?.value(figure.source)),
+                                             open: figure.opens.map { place in { open(place, from: figure.id) } }, minHeight: 24)
+                            .focused(figure.opens == nil ? nil : focus, key: figure.id)
+                    }
                 }
+                .padding(.horizontal, Space.s)
+                .padding(.top, topGap)
+                .followsContributedPages(figures.pages, host: host)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("From plugins")
             }
-            .padding(.horizontal, Space.s)
-            .followsContributedPages(figures.pages, host: host)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("From plugins")
         }
+        // The next row takes the keyboard, then the one before it, then what the surface names.
+        // A row that arrives, or whose figure changes, never takes it.
+        .focusSuccession(shows ? figures.filter { $0.opens != nil }.map(\.id) : [], in: focus) { successor in
+            if let successor, let focus { focus.settle(on: [focus.target(successor)]) } else { lostFocus() }
+        }
+        // Back from the place a row opened. The return is taken once, drawn or not. The row takes
+        // the keyboard only when it is still drawn and the surface says its window may have it.
+        // The person asked for it, so it comes before a leaf the window gave the keyboard to by
+        // itself: another row, or one the surface names (`WindowFocusReturn`). The request's
+        // reply keeps the keyboard, and so does anything the person presses or moves to after
+        // Back. A row that is gone gets nothing here.
+        //
+        // The return belongs to that row of that request. Each attempt asks again whether the
+        // surface still shows the request and the row still opens a place, so a row with the same
+        // ID under another request never gets the keyboard from it.
+        .onChange(of: way.returning, initial: true) { _, back in
+            guard let back else { return }
+            way.taken()
+            guard back.isFresh(), let focus, standing.holds(back), way.isCurrent() else { return }
+            let target = focus.target(back.row)
+            // Read when asked: the mirror's registry and the surface's request as they are then.
+            let isCurrent = way.isCurrent, live = mirror, rowsPoint = point, rowsLimit = limit
+            let stands: @MainActor () -> Bool = {
+                isCurrent() && Self.opening(rowsPoint, limit: rowsLimit, in: live?.registry).contains(back.row)
+            }
+            let automatic: @MainActor (WindowFocusTarget) -> Bool = { focus.key(of: $0) != nil || landsByItself($0) }
+            // Read before the window is made key, so a window that would keep its keyboard is left
+            // alone: a text responder the person is typing in keeps its key window.
+            guard WindowFocusReturn.claim(target, over: focus.leaf, automatic: automatic, personActed: false,
+                                          blocked: WindowFocusReturn.textHasKeyboard) != .yield,
+                  way.claimKeyboard() else { return }
+            comingBack?.cancel()
+            returningTo = back
+            // Made after the window is key: from here on, what the person presses is theirs.
+            let watch = WindowFocusPressWatch()
+            comingBack = Task { @MainActor in
+                defer { watch.stop() }
+                await focus.comeBack(to: target, watch: watch, automatic: automatic, unless: { !stands() })
+            }
+        }
+        // The request, the focus scope or the rows changed under a return: it is over, unless the
+        // same row of the same request still opens a place. A figure that changes on a row that
+        // stays ends nothing, and a row that has the keyboard already keeps it.
+        .onChange(of: standing) { was, now in
+            if let returningTo, was.scope != now.scope || !now.holds(returningTo) { endReturn() }
+        }
+        .onDisappear { endReturn() }
     }
+
+    private func endReturn() {
+        comingBack?.cancel()
+        comingBack = nil
+        returningTo = nil
+    }
+
+    /// Opens a place of the row's own plugin in the main window. The surface hears of the press
+    /// first, to keep the way back. Without a host nothing opens and nothing is kept.
+    private func open(_ place: String, from row: String) {
+        guard let host else { return }
+        way.leave(row, place)
+        host.open(place)
+    }
+}
+
+/// The row of one request's PiP that Back returns the keyboard to, after the row opened a place
+/// and Back left that place. It is taken within a second of Back or not at all, so a PiP that
+/// shows later, or shows another request, moves nothing.
+struct ContributedRowReturn: Equatable, Sendable {
+    let request: String
+    /// The row's entry ID.
+    let row: String
+    var at = Date()
+
+    func isFresh(at now: Date = Date()) -> Bool { now.timeIntervalSince(at) < 1 }
+}
+
+/// What a return to a row depends on, as the rows are drawn: the request they are under, their
+/// focus scope, and the rows that open a place. A return ends when its own row no longer stands.
+struct ContributedRowStanding: Equatable {
+    /// The request the rows are drawn under (`ContributedRowWay.subject`).
+    var subject: String?
+    /// The rows' focus scope, as the leaf of its empty key. Nil when the rows take no focus.
+    var scope: WindowFocusTarget?
+    /// The rows that open a place and are drawn. None while third-party plugins are offline.
+    var rows: [String]
+
+    /// True while `back`'s row is drawn under `back`'s own request and still opens a place.
+    func holds(_ back: ContributedRowReturn) -> Bool {
+        subject == back.request && scope != nil && rows.contains(back.row)
+    }
+}
+
+/// A surface's way back to one of its rows. The surface that draws the rows supplies it; the rows
+/// only report a press and take a return.
+struct ContributedRowWay {
+    /// The request the rows are drawn under. A return is taken only by the rows of its request.
+    var subject: String? = nil
+    /// True while the surface shows `subject`, read when asked and not when the rows were drawn.
+    var isCurrent: @MainActor () -> Bool = { true }
+    /// The row to return the keyboard to. Nil when Back asked for none on this surface.
+    var returning: ContributedRowReturn? = nil
+    /// A row is about to open a place.
+    var leave: @MainActor (_ row: String, _ place: String) -> Void = { _, _ in }
+    /// The rows have read `returning`. The surface forgets it.
+    var taken: @MainActor () -> Void = {}
+    /// Makes the rows' window ready for the keyboard. False leaves the keyboard where it is.
+    var claimKeyboard: @MainActor () -> Bool = { true }
 }
 
 /// What a link would open. Nothing is opened and nothing is sent until the person chooses Open.
