@@ -8,8 +8,7 @@ import SwiftUI
 //   WorkerTile          = ConsoleTitleBar + ConsoleHost + TerminalStatusLine + InputOwnership
 //                         (+ RequestPrompt in the focused variant of a worker with no provider
 //                            session, and PrettyComposer as its follow-up message box)
-//                         (+ ProviderAvailabilityNotice row while a bound Claude adapter has exited or
-//                            is being checked after a restart)
+//                         (+ console restriction notice when supplied)
 //                         (+ ClaudeProgressStatus row above the status line of a tracked local Claude worker)
 //                         (+ InterruptReceiptStatus row above the status line: always in the
 //                            focused variant, on the wall while the outcome is unresolved or unknown)
@@ -116,26 +115,24 @@ struct WorkerTile: View {
         VStack(spacing: 0) {
             header
             if isFocusedVariant { conversation } else if !identityOnly { well }
-            // While the service checks the session, the availability strip shows its explanation
-            // as the restart reason, so it is not repeated here.
+            // A restriction notice can already carry the error explanation.
             if !identityOnly, let error = worker.error, !error.isEmpty,
-               worker.availabilityStatement?.suppressesConsoleNotice != true {
+               worker.consoleRestriction?.suppressesConsoleNotice != true {
                 ConsoleNotice(text: error, state: worker.state)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, isFocusedVariant ? 21 : Metric.tileInset).padding(.vertical, 6)
                     .background(Term.background)
             }
             if !identityOnly {
-                availabilityRow
+                restrictionRow
                 progressRow
                 interruptRow
                 followUpRow
             }
             footer
-            // A follow-up cannot reach a disconnected worker, or a Claude adapter that has exited or
-            // is being checked, so its compose line waits with it.
+            // Only a connected worker with usable input can receive a follow-up.
             if isFocusedVariant, worker.control == .held, !worker.isDisconnected,
-               ProviderAvailability.allowsControl(worker.providerAvailability), let sendInput = actions.sendInput {
+               worker.consoleRestriction == nil, let sendInput = actions.sendInput {
                 // The message box: it queues while a turn runs, and Stop interrupts the turn.
                 PrettyComposer(workerName: worker.name, isWorking: worker.isInTurn,
                                queued: worker.queuedMessages, send: sendInput, context: actions.followUpContext,
@@ -242,19 +239,10 @@ struct WorkerTile: View {
         return parent.map { "Assignment · \($0)" } ?? "Assignment"
     }
 
-    /// A tracked local Claude worker's last reported phase, its time and advancing age, in its
-    /// own row above the status line so the footer keeps its actions and
-    /// telemetry. While progress is unknown it offers this worker's read-only source inspector.
-    /// Absent, with no strip, while the molecule draws nothing (a known worker with no report).
-    /// Whether the bound Claude adapter exited or is being checked after a service restart, in its
-    /// own row above the progress row. Offers two passive routes: while checking, copying the
-    /// command that watches the terminal read-only, and the read-only source inspector. The task
-    /// status line below keeps the worker's own state. Absent for a normal worker.
-    @ViewBuilder private var availabilityRow: some View {
-        if let statement = worker.availabilityStatement {
-            ProviderAvailabilityNotice(statement: statement, size: isFocusedVariant ? 11 : 10,
-                                       observeCommand: ProviderAvailabilityNotice.observeCommand(workerID: worker.id),
-                                       inspectSource: source?.open)
+    /// The restriction notice gets the first opportunity to offer read-only source inspection.
+    @ViewBuilder private var restrictionRow: some View {
+        if let restriction = worker.consoleRestriction {
+            restriction.notice(isFocusedVariant ? 11 : 10, source?.open)
                 .padding(.horizontal, isFocusedVariant ? 21 : Metric.tileInset).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Term.bar)
@@ -262,14 +250,16 @@ struct WorkerTile: View {
         }
     }
 
+    /// A tracked local Claude worker's last reported phase, its time and advancing age, in its
+    /// own row above the status line so the footer keeps its actions and telemetry.
     @ViewBuilder private var progressRow: some View {
         if let track = worker.claudeProgress,
            ClaudeProgressDisplay(track: track, state: worker.state, now: Date()).isVisible {
-            // The availability strip above, or the interrupt row below, already offers the source,
+            // The restriction notice above, or the interrupt row below, already offers the source,
             // so it is offered once.
             ClaudeProgressStatus(track: track, state: worker.state, workerName: worker.name,
                                  size: isFocusedVariant ? 11 : 10,
-                                 inspectSource: worker.providerAvailability == nil && !interruptOffersSource
+                                 inspectSource: worker.consoleRestriction == nil && !interruptOffersSource
                                      ? source?.open : nil)
                 .padding(.horizontal, isFocusedVariant ? 21 : Metric.tileInset).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -285,11 +275,11 @@ struct WorkerTile: View {
     }
 
     /// The interrupt row offers the read-only source while its outcome is unresolved or unknown,
-    /// unless the availability strip already does.
+    /// unless the restriction notice already does.
     private var interruptOffersSource: Bool {
         InterruptReceiptStatement.rowOffersSource(worker.interruptReceipt, focused: isFocusedVariant,
                                                   hasSource: source != nil,
-                                                  availability: worker.providerAvailability)
+                                                  sourceOfferedAbove: worker.consoleRestriction != nil)
     }
 
     /// What happened to the developer's interrupt of this worker's turn, in its own row directly
@@ -366,11 +356,9 @@ struct WorkerTile: View {
             if let telemetry = worker.telemetry {
                 ProviderUsageStatus(telemetry: telemetry, size: size - 1)
             }
-            // A normal worker keeps the ownership cue. While exited or checking there is no usable
-            // input path: a held lease while checking reads as reserved; otherwise no owner is named.
-            if let availability = worker.availabilityStatement {
-                if availability.showsReservedInput(control: worker.control) {
-                    ReservedInputCue(workerName: worker.name, isKeyFocused: isKeyFocused, size: size - 0.5)
+            if let restriction = worker.consoleRestriction {
+                if let inputCue = restriction.inputCue {
+                    inputCue(isKeyFocused, size - 0.5)
                 } else if isKeyFocused {
                     KeyFocusCue(size: size - 0.5)
                 }
@@ -443,14 +431,13 @@ struct WorkerTile: View {
         var parts = [worker.name, worker.client.displayName, "host \(worker.host), \(worker.platform.label)",
                      worker.statusLabel]
         if worker.hostIsReconnecting { parts.append("host reconnecting") }
-        if let availability = worker.availabilityStatement { parts.append(availability.summary) }
+        if let restriction = worker.consoleRestriction { parts.append(restriction.summary) }
         // The phase only: the advancing age and freshness are read from the footer cue itself.
         if let evidence = worker.claudeProgress?.evidence {
             parts.append("Claude last reported \(evidence.phase.label.lowercased())")
         }
-        if let availability = worker.availabilityStatement {
-            // Exited or checking: never a live, usable control claim.
-            if let control = availability.controlSummary(control: worker.control) { parts.append(control) }
+        if let restriction = worker.consoleRestriction {
+            if let control = restriction.controlSummary { parts.append(control) }
         } else {
             switch worker.control {
             case .observing(let holder): parts.append("directed by \(holder)")

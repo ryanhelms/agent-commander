@@ -22,9 +22,11 @@ private func controlJSON(generation: Int = 3, activeTurn: String? = nil, interru
     return "{" + members.joined(separator: ",") + "}"
 }
 
-private func workerJSON(_ id: String, role: String = "worker", state: String = "working", control: String?) -> String {
+private func workerJSON(_ id: String, role: String = "worker", state: String = "working", control: String?,
+                        availability: String? = nil) -> String {
     let member = control.map { #""control":\#($0),"# } ?? ""
-    return #"{"id":"\#(id)","name":"\#(id)","role":"\#(role)","parent_id":"lead","run_id":"r","state":"\#(state)","host":"localhost","worktree":"/tmp/w","task":"build","error":"","native_session":{"harness_instance":"local-claude","session_id":"sess-\#(id)"},\#(member)"outputChunks":[],"messages":[]}"#
+    let provider = availability.map { #""provider_availability":"\#($0)","# } ?? ""
+    return #"{"id":"\#(id)","name":"\#(id)","role":"\#(role)","parent_id":"lead","run_id":"r","state":"\#(state)","host":"localhost","worktree":"/tmp/w","task":"build","error":"","native_session":{"harness_instance":"local-claude","session_id":"sess-\#(id)"},\#(member)\#(provider)"outputChunks":[],"messages":[]}"#
 }
 
 private func runJSON(_ workers: [String]) -> String {
@@ -297,20 +299,28 @@ private func bodyObject(_ target: WorkerInterruptTarget?) throws -> NSDictionary
         }
     }
 
-    @Test func inspectSourceIsOfferedOncePerTile() {
+    @Test func inspectSourceIsOfferedOncePerTile() throws {
         let open = statement()
-        #expect(InterruptReceiptStatement.rowOffersSource(open, focused: true, hasSource: true, availability: nil))
-        #expect(InterruptReceiptStatement.rowOffersSource(open, focused: false, hasSource: true, availability: nil))
+        #expect(InterruptReceiptStatement.rowOffersSource(open, focused: true, hasSource: true, sourceOfferedAbove: false))
+        #expect(InterruptReceiptStatement.rowOffersSource(open, focused: false, hasSource: true, sourceOfferedAbove: false))
         // The availability strip already offers it.
-        for availability in ProviderAvailability.allCases {
-            #expect(!InterruptReceiptStatement.rowOffersSource(open, focused: true, hasSource: true,
-                                                               availability: availability))
+        let workers = [
+            workerJSON("lead", role: "coordinator", control: nil),
+            workerJSON("exited", control: controlJSON(interrupt: receiptJSON()), availability: "exited"),
+            workerJSON("checking", control: controlJSON(interrupt: receiptJSON()), availability: "checking")
+        ]
+        let content = try RunContent(run: #require(Run.list(json: Data(#"{"runs":[\#(runJSON(workers))]}"#.utf8)).first))
+        for id in ["exited", "checking"] {
+            let worker = try #require(content.wall.workers.first { $0.id == id })
+            let receipt = try #require(worker.interruptReceipt)
+            #expect(!InterruptReceiptStatement.rowOffersSource(receipt, focused: true, hasSource: true,
+                                                               sourceOfferedAbove: worker.consoleRestriction != nil))
         }
         // No source, no receipt, or a settled outcome: nothing here, so the progress row keeps it.
-        #expect(!InterruptReceiptStatement.rowOffersSource(open, focused: true, hasSource: false, availability: nil))
-        #expect(!InterruptReceiptStatement.rowOffersSource(nil, focused: true, hasSource: true, availability: nil))
+        #expect(!InterruptReceiptStatement.rowOffersSource(open, focused: true, hasSource: false, sourceOfferedAbove: false))
+        #expect(!InterruptReceiptStatement.rowOffersSource(nil, focused: true, hasSource: true, sourceOfferedAbove: false))
         #expect(!InterruptReceiptStatement.rowOffersSource(statement(outcome: "interrupted"), focused: true,
-                                                           hasSource: true, availability: nil))
+                                                           hasSource: true, sourceOfferedAbove: false))
     }
 
     @Test func presentationScopesTheReceiptToDelegatedWorkers() throws {

@@ -24,9 +24,9 @@ extension SystemPlugins {
         HarnessAlert.harnessID(inboxID: inboxID).map { ($0, HarnessPlace.signIn) }
     }
 
-    /// The provider availability gate shared with the service-backed worker controls.
+    /// Whether the projected console restriction blocks the ordinary worker controls.
     static func providerAllowsControl(for worker: WorkerPresentation) -> Bool {
-        ProviderAvailability.allowsControl(worker.providerAvailability)
+        worker.consoleRestriction == nil
     }
 
     static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {

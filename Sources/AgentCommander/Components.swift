@@ -398,6 +398,30 @@ struct RequestPresentation: Identifiable, Equatable {
     }
 }
 
+/// A worker console's display while its ordinary input controls are unavailable.
+struct WorkerConsoleRestriction: Equatable {
+    /// The feature's immutable inputs to both view producers and the summaries below.
+    private let displayIdentity: AnyHashable
+    let summary: String
+    let controlSummary: String?
+    let suppressesConsoleNotice: Bool
+    let notice: @MainActor (CGFloat, (() -> Void)?) -> AnyView
+    let inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?
+
+    init(displayIdentity: AnyHashable, summary: String, controlSummary: String?,
+         suppressesConsoleNotice: Bool, notice: @escaping @MainActor (CGFloat, (() -> Void)?) -> AnyView,
+         inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?) {
+        self.displayIdentity = displayIdentity
+        self.summary = summary
+        self.controlSummary = controlSummary
+        self.suppressesConsoleNotice = suppressesConsoleNotice
+        self.notice = notice
+        self.inputCue = inputCue
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.displayIdentity == rhs.displayIdentity }
+}
+
 struct WorkerPresentation: Identifiable, Equatable {
     let id: String
     let shortID: String
@@ -456,10 +480,8 @@ struct WorkerPresentation: Identifiable, Equatable {
     /// The service's reported progress for a delegated worker on the built-in local Claude
     /// session. Nil for every other worker, whose footer and Pretty status are unchanged.
     var claudeProgress: ClaudeProgressTrack? = nil
-    /// Whether the bound local Claude adapter has exited or is being checked after a service
-    /// restart. Nil for every other worker, whose surfaces and gates are unchanged. Independent of
-    /// `state`, which keeps the worker's own Completed, Idle or Unknown.
-    var providerAvailability: ProviderAvailability? = nil
+    /// A console restriction is independent of the worker's task state.
+    var consoleRestriction: WorkerConsoleRestriction? = nil
     /// Every pending request from this worker, in the service's order, each by its own ID. The
     /// first is `request`. Empty where a fixture sets only `request`; see `allRequests`.
     var pendingRequests: [RequestPresentation] = []
@@ -520,11 +542,6 @@ struct WorkerPresentation: Identifiable, Equatable {
     /// by request ID, so a second approval stays reachable while the first is answered inline.
     var allRequests: [RequestPresentation] {
         pendingRequests.isEmpty ? (request.map { [$0] } ?? []) : pendingRequests
-    }
-
-    /// What the worker's surfaces say about its availability. Nil while it is normal.
-    var availabilityStatement: ProviderAvailabilityStatement? {
-        providerAvailability.map { ProviderAvailabilityStatement(availability: $0, serviceError: error, workerName: name) }
     }
 }
 

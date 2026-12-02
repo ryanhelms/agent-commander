@@ -132,6 +132,10 @@ extension RunContent {
             let requests = developerAnswers ? asked : []
             let request = requests.first
             let claudeProgress = ClaudeProgressTrack.eligible(worker, isCoordinator: isCoordinator)
+            // The service's control record is the authority on who directs a worker. The
+            // coordinator is never taken over.
+            let control: InputControl = !isCoordinator && worker.control?.held == true
+                ? .held : .observing(holder: isCoordinator ? worker.name : holder)
             return WorkerPresentation(
                 id: worker.id, shortID: Identifier.short(worker.id), name: worker.name, client: client,
                 host: worker.host, platform: platform,
@@ -142,10 +146,7 @@ extension RunContent {
                 isCoordinator: isCoordinator,
                 lineage: isCoordinator ? [runTitle] : [runTitle] + ancestors + [worker.name],
                 parentID: isCoordinator || worker.parentID.isEmpty ? nil : worker.parentID,
-                // The service's control record is the authority on who directs a worker. The
-                // coordinator is never taken over.
-                control: !isCoordinator && worker.control?.held == true
-                    ? .held : .observing(holder: isCoordinator ? worker.name : holder),
+                control: control,
                 request: request,
                 startedAt: Timestamp.clock(worker.createdAt, seconds: true),
                 transcript: transcript,
@@ -167,7 +168,8 @@ extension RunContent {
                 session: worker.boundSession,
                 telemetry: telemetry,
                 claudeProgress: claudeProgress,
-                providerAvailability: isCoordinator ? nil : ProviderAvailability(worker: worker),
+                consoleRestriction: isCoordinator ? nil
+                    : ProviderAvailability.consoleRestriction(for: worker, control: control),
                 pendingRequests: requests,
                 checkout: worker.worktree,
                 promptCapabilities: isCoordinator ? nil : worker.control?.promptCapabilities,

@@ -57,3 +57,7 @@ People owns the live presence choices, the local profile, and the invite panel. 
 ## Phase 5 Plugins inventory ownership
 
 The Plugins window session reads its inventory from the plugin store and builds both the inventory page and the grant context. The shell passes checkout paths and names with its existing selected item binding. The plugin owns the checkout ordering and duplicate handling. The composition root registers the session's tally as the Plugins navigation input and connects the window to the existing place rules. Blocked hooks open their plugin in Installed, a withdrawn third-party place returns to Installed, and the MQTT feed follows its panel's visibility, topic, and address. See `SystemPluginList.swift`, `PluginsSystemPlugin.swift`, `PluginsTests`, `PluginPlaceTests` and `WindowSurfaceTests`.
+
+## Phase 5 Harnesses console restrictions
+
+Harnesses interprets the worker's provider availability and projects a console restriction with its display text, notices, and reserved-input cue. The shared console renders that projection, keeps Stop and source inspection available, and uses one ordinary input gate. This keeps a held lease distinct from usable input while the service checks the previous session. [Projection](../../Sources/AgentCommander/ProviderAvailability.swift) · [Console](../../Sources/AgentCommander/Organisms.swift) · [Control and display tests](../../Tests/AgentCommanderTests/ProviderAvailabilityTests.swift)
