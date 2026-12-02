@@ -42,6 +42,10 @@ The composition root builds the Hosts context on each read from the Hosts model 
 
 The Agents and Needs You writer calls capture the selected endpoint before queueing a mutation. The transport checks it under the endpoint lock at process launch and sends to the captured socket. A switch invalidates queued writes even if the same socket is selected again. Reconnecting to the same service retains the selection. Detached elicitation replies use the same launch check and can finish after their panel closes. This preserves the existing worker generations and idempotency keys. The host-switch tests hold the writer behind a request and verify socket selection and reply behavior.
 
+## Phase 5 People window session
+
+People owns the live presence choices, the local profile, and the invite panel. Its window session contributes the profile and admin visibility through the existing composition root. The shell renders the profile's label and lamp and passes back the chosen ID, so the optimistic choice and the device’s confirmed state use the same presentation. Teams reads the admin visibility from the composed navigation input. Fixtures supply that input directly. See `PeopleSystemPlugin.swift`, `SystemPluginList.swift` and `PeopleWindowSessionTests` for plugin platform item 5.8.
+
 ## Phase 5 Network page ownership
 
 The Network feature owns its page scaffold, composer, and answer controls in `NetworkPageTemplate.swift`. Shared page components use the existing theme vocabulary for a progress spinner, color swatch, and state label. The tray supplies the same implementations through its existing names. The contribution cache and Network helper share `ShellStateLocation.swift` for resolving live and fixture directories. `ContributionMirrorTests` covers a fixture override that resolves into live state. Network render tests exercise the extracted page controls and shared appearance.

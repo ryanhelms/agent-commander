@@ -180,9 +180,12 @@ extension NetworkSystemPlugin {
         let input = window[plugin, as: NetworkSurfaceInput.self] ?? NetworkSurfaceInput()
         func draw(_ part: ShellToolbarReadouts.Part, showsPresence: Bool = true) -> ShellToolbarReadouts {
             let network = sessions.network
-            return ShellToolbarReadouts(part: part, servers: network.health, profile: showsPresence ? network.profile : nil,
+            // The profile and its choices are People's, read from its session for this window.
+            // Without one the readout still shows, signed out.
+            let profile = sessions.peopleSession?.profile ?? PeopleNavigationInput().profile
+            return ShellToolbarReadouts(part: part, servers: network.health, profile: showsPresence ? profile : nil,
                                         openServers: { input.go(LiveShell.servers) },
-                                        pickPresence: { sessions.networkActions.setPresence($0) },
+                                        pickPresence: { sessions.peopleSession?.pick($0) },
                                         host: network.host, hostIsSaved: network.hostIsSaved,
                                         hosting: sessions.networkActions.hosting)
         }
