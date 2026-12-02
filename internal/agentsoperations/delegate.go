@@ -25,13 +25,26 @@ type DelegateInput struct {
 	Key    string `json:"idempotency_key,omitempty" jsonschema:"reuse this key when retrying the same delegation"`
 }
 
+// DelegateCLIRequest preserves the CLI's historical omission of empty options.
+// The supplied parent is still checked by the service against the caller.
+func DelegateCLIRequest(parent string, in DelegateInput) map[string]string {
+	return delegateRequest(parent, in, false)
+}
+
+func delegateRequest(parent string, in DelegateInput, includeEmpty bool) map[string]string {
+	request := map[string]string{"parent_id": parent, "name": in.Name, "task": in.Task}
+	for key, value := range map[string]string{"client": in.Client, "host": in.Host, "kind": in.Kind, "idempotency_key": in.Key} {
+		if includeEmpty || value != "" {
+			request[key] = value
+		}
+	}
+	return request
+}
+
 // Delegate sends the managed connection's already-validated run path and
 // bound parent to the existing route using its client credential. Neither
 // this adapter nor its operation ID authenticates the caller: the route and
 // handler enforce authorization, admission and idempotency.
 func Delegate(ctx context.Context, client *localapi.Client, runPath, parent string, in DelegateInput) (json.RawMessage, error) {
-	return client.Do(ctx, "POST", runPath+"/workers", map[string]string{
-		"parent_id": parent, "name": in.Name, "task": in.Task,
-		"client": in.Client, "host": in.Host, "kind": in.Kind, "idempotency_key": in.Key,
-	})
+	return client.Do(ctx, "POST", runPath+"/workers", delegateRequest(parent, in, true))
 }

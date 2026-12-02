@@ -22,8 +22,18 @@
       "in_usage": true
     },
     {
+      "name": "call-tool",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
       "name": "catalog",
       "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "commit",
+      "dispatcher": "call",
       "in_usage": true
     },
     {
@@ -67,7 +77,22 @@
       "in_usage": true
     },
     {
+      "name": "list-tools",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
       "name": "mcp",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "network-discover",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "network-inbox",
       "dispatcher": "run",
       "in_usage": true
     },
@@ -1793,7 +1818,15 @@
       "reason": "subcommands and options are opaque"
     },
     {
+      "scope": "cli/call-tool",
+      "reason": "subcommands and options are opaque"
+    },
+    {
       "scope": "cli/catalog",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/commit",
       "reason": "subcommands and options are opaque"
     },
     {
@@ -1829,7 +1862,19 @@
       "reason": "subcommands and options are opaque"
     },
     {
+      "scope": "cli/list-tools",
+      "reason": "subcommands and options are opaque"
+    },
+    {
       "scope": "cli/mcp",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/network-discover",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/network-inbox",
       "reason": "subcommands and options are opaque"
     },
     {

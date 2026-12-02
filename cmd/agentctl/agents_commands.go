@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentcommander/internal/agentsoperations"
 	"agentcommander/internal/localapi"
 	"agentcommander/internal/provider"
 	"agentcommander/internal/service"
@@ -197,26 +198,14 @@ func delegateCall(args []string) (apiCall, error) {
 	if len(positional) < 5 {
 		return apiCall{}, errInvalidArgs
 	}
-	input := map[string]string{"parent_id": positional[2], "name": positional[3], "task": strings.Join(positional[4:], " ")}
-	if *client != "" {
-		input["client"] = *client
-	}
-	if *host != "" {
-		input["host"] = *host
-	}
-	if *kind != "" {
-		input["kind"] = *kind
-	}
-	if *key != "" {
-		input["idempotency_key"] = *key
-	}
+	input := agentsoperations.DelegateInput{Name: positional[3], Task: strings.Join(positional[4:], " "), Client: *client, Host: *host, Kind: *kind, Key: *key}
 	if args[0] == "delegate-coding" {
 		if *kind != "" && *kind != "coding" {
 			return apiCall{}, errors.New("delegate-coding requires kind coding")
 		}
-		input["kind"] = "coding"
+		input.Kind = "coding"
 	}
-	return apiCall{method: "POST", path: "/v1/runs/" + id + "/workers", input: input}, nil
+	return apiCall{method: "POST", path: "/v1/runs/" + id + "/workers", input: agentsoperations.DelegateCLIRequest(positional[2], input)}, nil
 }
 
 var delegateCommand = command{

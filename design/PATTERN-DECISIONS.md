@@ -96,11 +96,15 @@ The input, result and error schemas and authority, retry and progress fields
 provide the basis for future CLI and MCP bindings. Those bindings and parity
 checks remain to be implemented. For delegation, tests now exercise the real
 MCP handler with its advertised options, check the registered route's admission
-class and validate an actual worker receipt. The MCP `kind` enum and existing
-CLI option gaps remain; these focused checks do not establish full parity.
+class and validate an actual worker receipt. Agents uses one request adapter
+for the CLI and managed MCP, preserving their existing omitted and empty option
+encodings and leaving caller binding and admission to the service. Tests check
+cross-client retry receipts. The MCP `kind` enum and broader parity gaps remain;
+these focused checks do not establish full parity.
 [Operation point](../internal/service/operation_points.go)
 · [Registry tests](../internal/service/operation_points_test.go)
 · [MCP binding test](../internal/mcpbridge/delegate_binding_test.go)
+· [Shared adapter](../internal/agentsoperations/delegate.go)
 
 An in-process operation binding view joins a validated description to the
 route registered by its owning system feature at the same call that installs
