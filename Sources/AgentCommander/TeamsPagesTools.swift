@@ -135,8 +135,14 @@ extension TeamsGroupsPage {
 
 // MARK: - Hosts
 
+extension WindowFocus {
+    var hostRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "host-row") }
+    var hostCompactRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "host-compact-row") }
+}
+
 struct TeamsHostsPage: View {
     @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenHost: String?
     let pages: TeamsPages
 
     private static let host = ShellColumn(title: "host")
@@ -146,45 +152,115 @@ struct TeamsHostsPage: View {
     private static let verbs: CGFloat = 72
 
     var body: some View {
+        if let focus = pages.focus {
+            page(focus)
+        } else {
+            WindowFocusHolder { page($0) }
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus: focus) }
+    }
+
+    private func reviewed(width: CGFloat, focus: WindowFocus) -> some View {
         let state = pages.content
-        TeamsPageScaffold(place: TeamsPlace.hosts, pages: pages) {
+        let rows = state.hostRows.map(\.id) + state.offeredHostRows.map(\.id)
+        let key: String?
+        if case .workspace? = pages.selection.composer {
+            key = nil
+        } else {
+            key = pages.selection.host.flatMap { rows.contains($0) && !state.isUnavailable ? $0 : nil }
+        }
+        let review = pages.selection.hostReview
+        let shown = key.map { NeedsYouReviewLayout.shown(review.mode(for: $0), width: width) }
+        return TeamsPageScaffold(place: TeamsPlace.hosts, pages: pages) {
             NetworkSplit {
-                VStack(alignment: .leading, spacing: theme.space.sectionGap) {
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "You lend", count: "\(state.hostRows.count)",
-                                         note: "Nothing runs on your Mac except these commands.")
-                        ShellTable(columns: [Self.host, Self.commands, Self.grants], trailing: Self.verbs, items: state.hostRows,
-                                   empty: "You lend no host. Enroll a command in agentctl to lend this Mac.") { row in
-                            ShellTableRow(isSelected: pages.selection.host == row.id,
-                                          spoken: "\(row.host.name.multiplayerDisplay), \(MultiplayerPlural.count(row.host.commands.count, "command")), \(MultiplayerPlural.count(row.host.grants, "grant"))",
-                                          hint: "Shows its enrolled commands", select: { pages.send(.openHost(row.id)) },
-                                          trailing: Self.verbs) {
-                                hostCell(row.host.name, detail: [row.host.environment, row.serverName], tone: .focus).shellCell(Self.host)
-                                ShellCellText(title: row.host.commands.map(\.name.multiplayerDisplay).joined(separator: ", "), isData: true)
-                                    .shellCell(Self.commands)
-                                ShellCellFigure(text: "\(row.host.grants)").shellCell(Self.grants)
-                            } verbs: {
-                                MultiplayerVerbStrip(verbs: [
-                                    MultiplayerRowVerb(id: "share", title: "Share…", hint: "Opens the share sheet for \(row.host.name.multiplayerDisplay)",
-                                                       action: { pages.send(.shareHost(resource: row.host.id, server: row.server)) })
-                                ])
-                            }
-                            .padding(.vertical, Space.xs)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: Space.s) {
-                        ShellBandHeading(title: "Friends lend", count: "\(state.offeredHostRows.count)",
-                                         note: "Each run follows the owner’s grant and approval.")
-                        ShellTable(columns: [Self.host, Self.commands, Self.access], trailing: Self.verbs, items: state.offeredHostRows,
-                                   empty: "No friend lends a host on your servers.") { row in
-                            offeredRow(row)
-                        }
-                    }
-                }
+                tables(focus: focus.hostRows, returnTo: review.returnTo)
+                    .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows, isCovered: shown != nil,
+                                                       rows: focus.hostRows, voiceOver: $spokenHost))
             } inspector: {
-                inspector
+                NetworkInspectorNote(text: "Choose a host. On a friend’s host you choose an enrolled command, run it and read the end of its output.")
             }
         }
+        .disabled(shown != nil)
+        .accessibilityHidden(shown != nil)
+        .overlay(alignment: .topLeading) {
+            if let key, let shown {
+                HStack(spacing: 0) {
+                    if shown == .aside {
+                        compactList(focus.hostCompactRows, count: rows.count)
+                            .frame(width: NeedsYouReviewLayout.listWidth)
+                        ThemeRule(vertical: true)
+                    }
+                    detail(key, shown: shown, width: width).id(key)
+                }
+                .frame(width: width)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .background(theme.color.window.color)
+                .transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
+    }
+
+    private func compactList(_ focus: WindowFocusScope, count: Int) -> some View {
+        WorkspacePage {
+            PageHeader(kicker: pages.content.kicker(for: TeamsPlace.hosts), title: TeamsPlace.title(TeamsPlace.hosts)) { EmptyView() }
+        } content: {
+            VStack(alignment: .leading, spacing: Space.m) {
+                ShellBandHeading(title: "Hosts", count: "\(count)")
+                tables(focus: focus, compact: true, returnTo: nil)
+            }
+        }
+        .accessibilityIdentifier("teams-host-compact")
+    }
+
+    private func tables(focus: WindowFocusScope, compact: Bool = false, returnTo: NeedsYouReviewState.Return?) -> some View {
+        let state = pages.content
+        return VStack(alignment: .leading, spacing: compact ? Space.m : theme.space.sectionGap) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "You lend", count: "\(state.hostRows.count)",
+                                 note: compact ? nil : "Nothing runs on your Mac except these commands.")
+                ShellTable(columns: compact ? [Self.host, Self.grants] : [Self.host, Self.commands, Self.grants],
+                           trailing: compact ? 0 : Self.verbs, items: state.hostRows,
+                           empty: "You lend no host. Enroll a command in agentctl to lend this Mac.") { row in
+                    lentRow(row, focus: focus, compact: compact, returnTo: returnTo)
+                }
+            }
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Friends lend", count: "\(state.offeredHostRows.count)",
+                                 note: compact ? nil : "Each run follows the owner’s grant and approval.")
+                ShellTable(columns: compact ? [Self.host, Self.access] : [Self.host, Self.commands, Self.access],
+                           trailing: compact ? 0 : Self.verbs, items: state.offeredHostRows,
+                           empty: "No friend lends a host on your servers.") { row in
+                    offeredRow(row, focus: focus, compact: compact, returnTo: returnTo)
+                }
+            }
+        }
+    }
+
+    private func lentRow(_ row: TeamsHostRow, focus: WindowFocusScope, compact: Bool,
+                         returnTo: NeedsYouReviewState.Return?) -> some View {
+        ShellTableRow(isSelected: pages.selection.host == row.id,
+                      spoken: "\(row.host.name.multiplayerDisplay), \(MultiplayerPlural.count(row.host.commands.count, "command")), \(MultiplayerPlural.count(row.host.grants, "grant"))",
+                      hint: "Shows its enrolled commands", select: { pages.send(.openHost(row.id)) },
+                      trailing: compact ? 0 : Self.verbs, focus: (scope: focus, voiceOver: $spokenHost, key: row.id)) {
+            hostCell(row.host.name, detail: [row.host.environment, row.serverName], tone: .focus).shellCell(Self.host)
+            if !compact {
+                ShellCellText(title: row.host.commands.map(\.name.multiplayerDisplay).joined(separator: ", "), isData: true)
+                    .shellCell(Self.commands)
+            }
+            ShellCellFigure(text: "\(row.host.grants)").shellCell(Self.grants)
+        } verbs: {
+            MultiplayerVerbStrip(verbs: [
+                MultiplayerRowVerb(id: "share", title: "Share…", hint: "Opens the share sheet for \(row.host.name.multiplayerDisplay)",
+                                   action: { pages.send(.shareHost(resource: row.host.id, server: row.server)) })
+            ])
+        }
+        .padding(.vertical, Space.xs)
+        .accessibilityIdentifier("teams-lent-host-\(row.host.id)")
+        .modifier(NeedsYouRowReveal(id: reveal(row.id, compact: compact, returnTo: returnTo)))
     }
 
     private func hostCell(_ name: String, detail: [String], tone: Tone) -> some View {
@@ -194,17 +270,21 @@ struct TeamsHostsPage: View {
         }
     }
 
-    private func offeredRow(_ row: TeamsOfferedHostRow) -> some View {
+    private func offeredRow(_ row: TeamsOfferedHostRow, focus: WindowFocusScope, compact: Bool,
+                            returnTo: NeedsYouReviewState.Return?) -> some View {
         let entry = row.entry, usable = entry.canRunOnHost
         let last = row.run.map { "Last run: exit \($0.exitCode), \(MultiplayerPlural.count($0.seconds, "second"))" }
         return ShellTableRow(isSelected: pages.selection.host == row.id,
                              spoken: "\(entry.name.multiplayerDisplay), \(entry.owner.multiplayerDisplay), \(usable ? "you can run on it" : "not granted")\(NetworkSpoken.suffix(last))",
-                             hint: "Shows what you can run on it", select: { pages.send(.openHost(row.id)) }, trailing: Self.verbs) {
+                             hint: "Shows what you can run on it", select: { pages.send(.openHost(row.id)) },
+                             trailing: compact ? 0 : Self.verbs, focus: (scope: focus, voiceOver: $spokenHost, key: row.id)) {
             hostCell(entry.name, detail: [entry.owner] + (entry.capabilities?.environments ?? []), tone: usable ? .working : .neutral)
                 .shellCell(Self.host)
-            ShellCellText(title: row.commands.isEmpty ? "not published" : row.commands.map(\.multiplayerDisplay).joined(separator: ", "),
-                          detail: last, isData: true, detailTone: row.run.map { $0.succeeded ? .working : .failure } ?? .neutral)
-                .shellCell(Self.commands)
+            if !compact {
+                ShellCellText(title: row.commands.isEmpty ? "not published" : row.commands.map(\.multiplayerDisplay).joined(separator: ", "),
+                              detail: last, isData: true, detailTone: row.run.map { $0.succeeded ? .working : .failure } ?? .neutral)
+                    .shellCell(Self.commands)
+            }
             MultiplayerStateLabel(lamp: usable ? .on : .off, text: usable ? "Granted" : "Offered", tone: usable ? .working : .neutral)
                 .shellCell(Self.access)
         } verbs: {
@@ -224,25 +304,67 @@ struct TeamsHostsPage: View {
         }
         .padding(.vertical, Space.xs)
         .accessibilityIdentifier("teams-host-\(entry.id)")
+        .modifier(NeedsYouRowReveal(id: reveal(row.id, compact: compact, returnTo: returnTo)))
     }
 
-    @ViewBuilder private var inspector: some View {
+    private func reveal(_ key: String, compact: Bool, returnTo: NeedsYouReviewState.Return?) -> String? {
+        if compact, pages.selection.host == key { return "teams-host-open-\(key)" }
+        if let returnTo, returnTo.id == key { return "teams-host-return-\(key)-\(returnTo.token)" }
+        return nil
+    }
+
+    private func detail(_ key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
         let state = pages.content
-        if let key = pages.selection.host, let found = state.offeredHost(key), let host = pages.host {
+        return VStack(alignment: .leading, spacing: 0) {
+            NeedsYouReviewBar(shown: shown, mode: pages.selection.hostReview.mode(for: key),
+                              offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                              origin: TeamsPlace.title(TeamsPlace.hosts), identifier: "teams-host-review", subject: "host") { action in
+                switch action {
+                case .close: pages.send(.openHost(nil))
+                case .setMode(let mode): pages.send(.showHost(mode, host: key))
+                case .copy, .answer, .choose, .openSource: break
+                }
+            }
+            ThemeRule()
+            if let working = state.working {
+                ShellAlertBand(kind: .progress, text: working)
+            } else if let failure = state.failure {
+                ShellAlertBand(kind: .failure, text: failure, dismiss: { pages.send(.dismissFailure) })
+            } else if let notice = state.notice {
+                ShellAlertBand(kind: .success, text: notice, dismiss: { pages.send(.dismissNotice) })
+            }
+            inspector(key)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("teams-host-review")
+    }
+
+    private func reviewContent(@ViewBuilder _ content: () -> some View) -> some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 0, content: content)
+                .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    @ViewBuilder private func inspector(_ key: String) -> some View {
+        let state = pages.content
+        if let found = state.offeredHost(key), let host = pages.host {
             // The network model's own host: it keeps the draft and shows the run's exit code and output.
             NetworkInspector(title: "Run on \(found.entry.name.multiplayerDisplay)", serverID: found.server.id, serverName: found.server.name,
-                             state: found.entry.canRunOnHost ? (.on, "Granted", .working) : (.off, "Offered", .neutral),
-                             close: { pages.send(.openHost(nil)) }) {
-                host(.hostRun(resource: key))
+                             state: found.entry.canRunOnHost ? (.on, "Granted", .working) : (.off, "Offered", .neutral)) {
+                reviewContent { host(.hostRun(resource: key)) }
             }
-            .id(key)
-        } else if let key = pages.selection.host, let found = state.offeredHost(key) {
+        } else if let found = state.offeredHost(key) {
             let entry = found.entry, running = pages.isRunning("host", key)
             NetworkInspector(title: "Run on \(entry.name.multiplayerDisplay)", serverID: found.server.id, serverName: found.server.name,
                              state: entry.canRunOnHost ? (.on, "Granted", .working) : (.off, "Offered", .neutral),
-                             note: running ? "Running on \(entry.owner.multiplayerDisplay)’s Mac…" : "The output’s last 64 KB comes back.",
-                             close: { pages.send(.openHost(nil)) }) {
-                MultiplayerHostRunPage(draft: pages.drafts.hostRun, entry: entry, reply: running ? nil : state.hostRuns[key])
+                             note: running ? "Running on \(entry.owner.multiplayerDisplay)’s Mac…" : "The output’s last 64 KB comes back.") {
+                reviewContent {
+                    MultiplayerHostRunPage(draft: pages.drafts.hostRun, entry: entry, reply: running ? nil : state.hostRuns[key])
+                }
             } footer: {
                 if running {
                     MultiplayerSpinner().accessibilityLabel("In progress")
@@ -256,37 +378,38 @@ struct TeamsHostsPage: View {
                         .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                 }
             }
-            .id(key)
-        } else if let key = pages.selection.host, let found = state.host(key) {
+        } else if let found = state.host(key) {
             NetworkInspector(title: found.host.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
-                             note: MultiplayerPlural.count(found.host.grants, "grant"), close: { pages.send(.openHost(nil)) }) {
-                ThemeBand{
-                    VStack(alignment: .leading, spacing: 2) {
-                        MultiplayerBandHeading(title: "Enrolled commands", count: "\(found.host.commands.count)") { EmptyView() }
-                        ForEach(Array(found.host.commands.enumerated()), id: \.element.id) { index, command in
-                            if index > 0 { ThemeRule() }
-                            HStack(spacing: Space.s) {
-                                Text(command.name.multiplayerDisplay).font(ThemeRole.data).foregroundStyle(ThemeRole.foreground)
-                                    .lineLimit(1).textSelection(.enabled)
-                                Spacer(minLength: Space.s)
-                                if !command.environment.isEmpty { ThemeBadge(text: command.environment.multiplayerDisplay) }
-                                ThemeBadge(text: command.allowArgs ? "Takes arguments" : "Fixed arguments",
-                                                 tone: command.allowArgs ? .attention : .neutral)
-                            }
-                            .frame(minHeight: 30)
-                            .accessibilityElement(children: .combine)
-                        }
-                        Text("Each is a fixed argument array with a working directory. A friend with a grant chooses one by name.")
-                            .font(ThemeRole.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, Space.s)
-                    }
-                }
+                             note: MultiplayerPlural.count(found.host.grants, "grant")) {
+                reviewContent { enrolledCommands(found.host) }
             } footer: {
                 Button("Share…") { pages.send(.shareHost(resource: found.host.id, server: found.server.id)) }
                     .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
             }
-        } else {
-            NetworkInspectorNote(text: "Choose a host. On a friend’s host you choose an enrolled command, run it and read the end of its output.")
+        }
+    }
+
+    private func enrolledCommands(_ host: TeamsHost) -> some View {
+        ThemeBand {
+            VStack(alignment: .leading, spacing: 2) {
+                MultiplayerBandHeading(title: "Enrolled commands", count: "\(host.commands.count)") { EmptyView() }
+                ForEach(Array(host.commands.enumerated()), id: \.element.id) { index, command in
+                    if index > 0 { ThemeRule() }
+                    HStack(spacing: Space.s) {
+                        Text(command.name.multiplayerDisplay).font(ThemeRole.data).foregroundStyle(ThemeRole.foreground)
+                            .lineLimit(1).textSelection(.enabled)
+                        Spacer(minLength: Space.s)
+                        if !command.environment.isEmpty { ThemeBadge(text: command.environment.multiplayerDisplay) }
+                        ThemeBadge(text: command.allowArgs ? "Takes arguments" : "Fixed arguments",
+                                         tone: command.allowArgs ? .attention : .neutral)
+                    }
+                    .frame(minHeight: 30)
+                    .accessibilityElement(children: .combine)
+                }
+                Text("Each is a fixed argument array with a working directory. A friend with a grant chooses one by name.")
+                    .font(ThemeRole.sub).foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Space.s)
+            }
         }
     }
 }

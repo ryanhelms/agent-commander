@@ -877,6 +877,7 @@ struct TeamsPagesSelection: Equatable {
     var group: String? = nil
     /// Your host, or a friend's, by resource key.
     var host: String? = nil
+    var hostReview = NetworkApprovalReviewState()
     var knowledge: String? = nil
     /// The version of the open item being read. Nil reads the latest.
     var knowledgeVersion: Int? = nil
@@ -958,6 +959,7 @@ enum TeamsIntent {
 
     // Hosts
     case openHost(String?)
+    case showHost(NeedsYouReviewMode, host: String)
     case runHost(resource: String, server: String)
     case shareHost(resource: String, server: String)
     case requestHost(resource: String, server: String)
@@ -1235,12 +1237,20 @@ final class TeamsPagesState {
     func hostCancelled(_ hosted: TeamsHosted) {
         switch hosted {
         case .card: selection.card = nil
-        case .hostRun: selection.host = nil
+        case .hostRun(let key):
+            if selection.host == key { closeHost() }
         case .policy: break
         case .workspace, .claim, .queue, .knowledge:
             selection.composer = nil
             refusal = nil
         }
+    }
+
+    private func closeHost() {
+        guard let key = selection.host else { return }
+        selection.hostReview.close(key)
+        selection.host = nil
+        selection.confirming = nil
     }
 
     /// Who stopped the last claim on a card.
@@ -1473,12 +1483,19 @@ final class TeamsPagesState {
 
         // Hosts
         case .openHost(let key):
+            guard let key else {
+                closeHost()
+                return
+            }
+            guard selection.host != key, content.host(key) != nil || content.offeredHost(key) != nil else { return }
             selection.host = key
             selection.confirming = nil
-            if let key, let found = content.offeredHost(key) {
-                let commands = found.entry.capabilities?.commands?.map(\.name) ?? []
-                drafts.hostRun = MultiplayerHostRunDraft(command: commands.first ?? "")
+            if let found = content.offeredHost(key) {
+                drafts.hostRun = MultiplayerHostRunDraft(command: found.entry.capabilities?.commands?.first?.name ?? "")
             }
+        case .showHost(let mode, let key):
+            guard selection.host == key, content.host(key) != nil || content.offeredHost(key) != nil else { return }
+            selection.hostReview.setMode(mode, for: key)
         case .runHost(let resource, let server):
             guard drafts.hostRun.canSend else { return }
             let draft = drafts.hostRun, key = TeamsKey.make(resource, on: server)

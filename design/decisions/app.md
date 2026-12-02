@@ -66,6 +66,10 @@ Threads opens the exact relay and request from the authenticated account’s Thr
 
 Open a Board card to review it beside the compact list when both fit, or in Full when space is tight. The Board remembers the layout for each card. Back or Escape returns keyboard focus to that card, or to the first card if it has left the Board. During Release confirmation, the first Back or Escape keeps the claim and leaves the review open. Card changes use the existing Teams host.
 
+## Teams Hosts review
+
+Teams Hosts reviews a listed lent or offered host beside the compact tables or in Full. The window remembers the mode per host and keeps the same run form mounted while the layout changes. Back, Close, Escape and the form’s Cancel return focus to the exact host row while it remains listed. The Host inspector and existing Run, Request and Share actions keep their authorities.
+
 ## Teams Directory search
 
 `TeamsPagesState` binds each read to a submitted query, relay and signed-in account. A generation counter holds only the newest answer, including a repeated query. Changing the selected relay invalidates the old generation. The live boundary checks the relay and account before and after its read, and the page displays results only for the current scope. The same-account, same-relay last success stays in the search state as a distinct snapshot and is marked as earlier results on failure. Retry uses the failed request and leaves the current draft field alone. The selected result’s endorsement and access actions keep their existing authorities. Endorsement completion updates its own search snapshot without replacing a newer failure or draft.
