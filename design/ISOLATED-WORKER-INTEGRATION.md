@@ -112,6 +112,49 @@ still requires runs to access all of their authorized attachments.
     cancellation without leaving a credential-bearing orphan. Do not assume
     killing a tmux pane also stops a Docker container.
 
+## macOS XPC bootstrap investigation
+
+On macOS arm64 27.0.1 (build 26A434), two disposable XPC listener probes used
+unique temporary launchd service names and ad-hoc-signed test executables. They
+did not change the Commander app or its signing configuration, invoke Keychain,
+or install a persistent listener. Each service was booted out, its absence
+checked with `launchctl print`, and its temporary files removed. The second
+probe also used a separate timeout and parent-death cleanup watchdog, stopped
+after removal was confirmed. The first probe used normal `finally` cleanup,
+without an independent watchdog.
+
+* A listener requiring a custom entitlement rejected a client without that
+  entitlement. Two separately built ad-hoc clients carrying the custom entitlement
+  were killed with signal 9 before reporting a reply. The cause was not established;
+  this is not evidence that entitlement-based signing works or fails generally.
+* A listener requiring one ad-hoc executable's exact code-directory hash
+  accepted two independent invocations of that executable and rejected a
+  differently compiled ad-hoc executable. This demonstrates an artifact check
+  on this host, not a trusted signing identity or a per-launch identity.
+
+The local SDK documents per-message XPC requirement enforcement, code-signing
+requirements from macOS 12, and entitlement/team/lightweight requirements from
+macOS 14.4; the current app targets macOS 26. The requirement APIs cannot simply
+be stacked on one connection. Team identity requires an Apple-issued signing
+identity, while the current default build uses ad-hoc signing and has no runner
+entitlement. Signed release behavior and compatible development provisioning
+remain untested. An entitlement alone must not be assumed to identify Commander.
+
+Before using XPC for bootstrap, specify and test mutual service/runner identity,
+an authenticated mapping from each accepted process to the service-created
+run and active one-shot worker lease, and fencing across stop, reattach, process
+exit, restart and PID reuse. Apple's guidance says an XPC message's sender can
+change when endpoints are forwarded, and its
+[connection PID accessor](https://developer.apple.com/documentation/xpc/xpc_connection_get_pid%28_%3A%29)
+can become stale or be reused. A matching binary can also be launched more than
+once, so a connection PID is not a worker lease. See Apple's
+[XPC communication guidance](https://developer.apple.com/br/documentation/browserenginekit/using-xpc-to-communicate-with-browser-extensions).
+Verify how inherited or forwarded XPC rights affect per-message enforcement,
+prove sandboxed workers cannot invoke the
+trusted runner or access the owner service, and test the actual packaged service
+and development builds. Until then, XPC does not provide worker authorization,
+OS isolation, or permission to deliver launch credentials.
+
 ## Required evidence before enabling
 
 Use a real service run and the production launch path, not only a test-created
