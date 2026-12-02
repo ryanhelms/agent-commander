@@ -70,20 +70,20 @@ private let can = #"{"can_interrupt":true}"#
             worker("uncontrolled", control: nil)
         ]
         let body = #"{"runs":[\#(run(workers))]}"#
-        let model = CockpitModel()
-        model.runs = try Run.list(json: Data(body.utf8))
+        let model = CommanderWindowServices()
+        model.agents.runs = try Run.list(json: Data(body.utf8))
 
-        #expect(!model.canInterruptWorker("cannot"))
-        #expect(model.canInterruptWorker("can"))
-        #expect(model.canInterruptWorker("absent"))
+        #expect(!model.agents.canInterruptWorker("cannot"))
+        #expect(model.agents.canInterruptWorker("can"))
+        #expect(model.agents.canInterruptWorker("absent"))
         // The capability adds nothing where interrupting did not apply before.
-        #expect(!model.canInterruptWorker("idle"))
-        #expect(!model.canInterruptWorker("uncontrolled"))
-        #expect(!model.canInterruptWorker("lead"))
+        #expect(!model.agents.canInterruptWorker("idle"))
+        #expect(!model.agents.canInterruptWorker("uncontrolled"))
+        #expect(!model.agents.canInterruptWorker("lead"))
         // Every other action is decided as before.
         for id in ["cannot", "can", "absent"] {
-            #expect(model.canControlWorker(id))
-            #expect(model.canStopWorker(id))
+            #expect(model.agents.canControlWorker(id))
+            #expect(model.agents.canStopWorker(id))
         }
     }
 
@@ -92,37 +92,37 @@ private let can = #"{"can_interrupt":true}"#
         let first = run([worker("lead", control: nil), worker("w", control: control(cannot)),
                          worker("legacy", control: control(nil))])
         #expect(try reducer.apply(frame: #"{"type":"STATE_SNAPSHOT","snapshot":{"runs":[\#(first)]}}"#) == .snapshot)
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         func current() -> WorkerControl? {
-            model.runs = reducer.runs
+            model.agents.runs = reducer.runs
             return reducer.runs[0].workers?[1].control
         }
 
         #expect(current()?.sessionCapabilities == WorkerSessionCapabilities(canInterrupt: false))
-        #expect(!model.canInterruptWorker("w"))
-        #expect(model.canInterruptWorker("legacy"))
-        #expect(model.canControlWorker("w"))
-        #expect(model.canStopWorker("w"))
+        #expect(!model.agents.canInterruptWorker("w"))
+        #expect(model.agents.canInterruptWorker("legacy"))
+        #expect(model.agents.canControlWorker("w"))
+        #expect(model.agents.canStopWorker("w"))
 
         try reducer.apply(frame: delta(
             #"{"op":"replace","path":"/runs/0/workers/1/control/session_capabilities/can_interrupt","value":true}"#))
         #expect(current()?.sessionCapabilities == WorkerSessionCapabilities(canInterrupt: true))
-        #expect(model.canInterruptWorker("w"))
+        #expect(model.agents.canInterruptWorker("w"))
 
         try reducer.apply(frame: delta(
             #"{"op":"replace","path":"/runs/0/workers/1/control/session_capabilities","value":\#(cannot)}"#))
         #expect(current()?.sessionCanInterrupt == false)
-        #expect(!model.canInterruptWorker("w"))
+        #expect(!model.agents.canInterruptWorker("w"))
 
         try reducer.apply(frame: delta(#"{"op":"remove","path":"/runs/0/workers/1/control/session_capabilities"}"#))
         #expect(current()?.sessionCapabilities == nil)
-        #expect(model.canInterruptWorker("w"))
+        #expect(model.agents.canInterruptWorker("w"))
 
         // A worker that gains the capability later is gated from that frame on.
         try reducer.apply(frame: delta(
             #"{"op":"add","path":"/runs/0/workers/2/control/session_capabilities","value":\#(cannot)}"#))
-        model.runs = reducer.runs
-        #expect(!model.canInterruptWorker("legacy"))
+        model.agents.runs = reducer.runs
+        #expect(!model.agents.canInterruptWorker("legacy"))
         #expect(reducer.runs[0].workers?[2].allFields["control"]?["session_capabilities"]?["can_interrupt"] == false)
     }
 }

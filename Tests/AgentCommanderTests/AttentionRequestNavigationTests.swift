@@ -20,8 +20,8 @@ private func run(_ requests: [String]) throws -> RunContent {
     return try RunContent(run: #require(Run.list(json: Data(json.utf8)).first))
 }
 
-private func content(_ run: RunContent) -> CockpitContent {
-    CockpitContent(connection: .online, notice: nil, isStopping: false, runs: [], selected: run,
+private func content(_ run: RunContent) -> WorkspacePresentation {
+    WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [], selected: run,
                    pending: run.awaiting, sending: [])
 }
 

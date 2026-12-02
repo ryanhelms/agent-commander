@@ -16,7 +16,7 @@ struct AgentsNavigationInput: Equatable {
 }
 
 /// The window's Agents session is the model's: the selected run, and the run or project link the
-/// window is following (CockpitModel.swift).
+/// window is following (AgentsStore.swift).
 extension AgentsWindowSession: WindowSession {}
 
 extension WindowSessions {

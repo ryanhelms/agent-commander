@@ -276,13 +276,13 @@ extension ToolLocationScope {
     }
 }
 
-extension CockpitModel {
+extension AgentsStore {
     /// The scope of the worker with this exact ID, read now: the service in use, and that
     /// worker's own host and checkout. Nil when no run holds the worker.
     func toolLocationScope(workerID: String) -> ToolLocationScope? {
         for run in runs {
             if let worker = run.workers?.first(where: { $0.id == workerID }) {
-                return ToolLocationScope(worker: worker, serviceIsLocal: hosts.inUse == nil)
+                return ToolLocationScope(worker: worker, serviceIsLocal: service.host == nil)
             }
         }
         return nil

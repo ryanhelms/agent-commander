@@ -17,7 +17,7 @@ enum AgentCommanderMain {
 /// file (SystemSceneList.swift), as the system plugins are.
 struct AgentCommander: App {
     @NSApplicationDelegateAdaptor(SingleInstanceAppDelegate.self) private var appDelegate
-    @State private var model = CockpitModel()
+    @State private var model = CommanderWindowServices()
     @State private var stores = SystemSceneStores()
 
     var body: some Scene {

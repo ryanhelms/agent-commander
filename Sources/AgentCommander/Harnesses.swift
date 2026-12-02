@@ -228,6 +228,8 @@ struct HarnessSession: Identifiable, Equatable, Sendable {
         var verb: String { self == .login ? "Sign in" : "Install" }
     }
 
+    // tmux can reuse an attachment after reopening the sheet or restarting its server.
+    let id = UUID()
     let harnessID: String
     let harnessName: String
     let purpose: Purpose
@@ -237,7 +239,6 @@ struct HarnessSession: Identifiable, Equatable, Sendable {
     /// FIXTURE ONLY. Text drawn in place of a terminal.
     var fixture: String? = nil
 
-    var id: String { "\(harnessID)/\(purpose.rawValue)/\(attachment.sessionID)" }
     var title: String { purpose == .login ? "Sign in to \(harnessName)" : "Install \(harnessName)" }
 }
 
@@ -567,7 +568,7 @@ final class HarnessFeed {
     private(set) var session: HarnessSession?
     private(set) var isRefreshing = false
 
-    @ObservationIgnored private let api: HarnessAPI?
+    @ObservationIgnored private let makeAPI: (() -> HarnessAPI)?
     /// Tells the person outside the window: a macOS notification.
     @ObservationIgnored var notify: @MainActor (HarnessAlert) -> Void = { _ in }
     /// Gives the plugins' harnesses their names and accents wherever a run shows its harness.
@@ -575,11 +576,12 @@ final class HarnessFeed {
     /// nowhere unless it is given a place.
     @ObservationIgnored var publishIdentity: @MainActor ([Harness]) -> Void = { _ in }
     @ObservationIgnored private var lastCall = 0
+    @ObservationIgnored private var serviceSelection = 0
     @ObservationIgnored private var pause: Task<Void, Never>?
     @ObservationIgnored private var lastQuietCheck = Date.distantPast
 
-    init(api: HarnessAPI) {
-        self.api = api
+    init(makeAPI: @escaping () -> HarnessAPI) {
+        self.makeAPI = makeAPI
         publishIdentity = Self.publishToApp
     }
 
@@ -596,7 +598,7 @@ final class HarnessFeed {
     /// A fixed list for previews and fixtures. It never connects, and its actions change the list
     /// in place.
     init(fixture harnesses: [Harness], alerts: [HarnessAlert] = [], link: Link = .live) {
-        api = nil
+        makeAPI = nil
         self.harnesses = harnesses
         self.alerts = alerts
         self.link = link
@@ -606,19 +608,35 @@ final class HarnessFeed {
 
     func harness(_ id: String) -> Harness? { harnesses.first { $0.id == id } }
 
+    /// Drop the old service's state and invalidate its pending reads and actions.
+    /// Reconnecting to the same service keeps the last snapshot.
+    func serviceChanged() {
+        serviceSelection += 1
+        lastCall += 1
+        pause?.cancel()
+        pause = nil
+        lastQuietCheck = .distantPast
+        link = .connecting
+        busy = []
+        failures = [:]
+        session = nil
+        isRefreshing = false
+        apply([])
+    }
+
     // MARK: Subscription
 
     /// Follows the list until the calling task is cancelled. The newest call holds the
     /// subscription: an earlier one stops at its next frame or pause.
     func follow() async {
-        guard let api else { return }
+        guard let api = makeAPI?() else { return }
         lastCall += 1
         let call = lastCall
         var failed = 0
         while !Task.isCancelled, call == lastCall {
             do {
                 for try await frame in api.watch() {
-                    guard call == lastCall else { return }
+                    guard !Task.isCancelled, call == lastCall else { return }
                     failed = 0
                     link = .live
                     apply(frame)
@@ -677,9 +695,10 @@ final class HarnessFeed {
 
     /// Probes every installed harness again.
     func refresh() async {
-        guard let api, !isRefreshing else { return }
+        guard !isRefreshing, let api = makeAPI?() else { return }
+        let selection = serviceSelection
         isRefreshing = true
-        defer { isRefreshing = false }
+        defer { if selection == serviceSelection { isRefreshing = false } }
         retry()
         let ids = harnesses.filter(\.installed).map(\.id)
         await withTaskGroup(of: (String, Result<Harness, Error>).self) { group in
@@ -689,6 +708,10 @@ final class HarnessFeed {
                 }
             }
             for await (id, result) in group {
+                guard selection == serviceSelection else {
+                    group.cancelAll()
+                    return
+                }
                 switch result {
                 case .success(let harness):
                     failures[id] = nil
@@ -702,15 +725,19 @@ final class HarnessFeed {
 
     /// The app came forward: probe again, at most once in half a minute.
     func refreshOnActivation(now: Date = .now) {
-        guard api != nil, link == .live, now.timeIntervalSince(lastQuietCheck) > 30 else { return }
+        guard makeAPI != nil, link == .live, now.timeIntervalSince(lastQuietCheck) > 30 else { return }
         lastQuietCheck = now
-        Task { await refresh() }
+        let selection = serviceSelection
+        Task {
+            guard selection == serviceSelection else { return }
+            await refresh()
+        }
     }
 
     /// Starts the harness's own sign-in or install command and shows its terminal.
     func start(_ purpose: HarnessSession.Purpose, _ id: String) async {
         guard let harness = harness(id), !busy.contains(id) else { return }
-        guard let api else {
+        guard let api = makeAPI?() else {
             // A fixture has no service: it shows the sheet over sample text.
             session = HarnessSession(harnessID: id, harnessName: harness.name, purpose: purpose,
                                      command: purpose == .login ? harness.login.display : harness.install.display,
@@ -718,32 +745,39 @@ final class HarnessFeed {
                                      fixture: HarnessFixture.terminal(harness, purpose))
             return
         }
+        let selection = serviceSelection
         busy.insert(id)
         failures[id] = nil
-        defer { busy.remove(id) }
+        defer { if selection == serviceSelection { busy.remove(id) } }
         do {
             let attachment = try await api.start(id, purpose)
+            guard selection == serviceSelection else { return }
             session = HarnessSession(harnessID: id, harnessName: harness.name, purpose: purpose,
                                      command: purpose == .login ? harness.login.display : harness.install.display,
                                      attachment: attachment)
         } catch {
+            guard selection == serviceSelection else { return }
             failures[id] = Self.sentence(purpose == .login ? "Couldn’t start the sign-in." : "Couldn’t start the install.", error)
         }
     }
 
     /// The session's terminal ended, or the person closed the sheet. The service checks the
     /// harness when its command exits; the window asks once more so the list is never behind.
-    func endSession(exitCode: Int32? = nil, lastLine: String? = nil) {
-        guard let ended = session else { return }
+    func endSession(expectedID: UUID, exitCode: Int32? = nil, lastLine: String? = nil) {
+        guard let ended = session, ended.id == expectedID else { return }
         session = nil
         if let exitCode, exitCode != 0 {
             let reason = lastLine?.isEmpty == false ? lastLine! : "The terminal closed with exit code \(exitCode)"
             failures[ended.harnessID] = "The \(ended.purpose == .login ? "sign-in" : "install") terminal closed early. \(reason.hasSuffix(".") ? reason : reason + ".")"
         }
-        guard let api else { return }
+        guard let api = makeAPI?() else { return }
+        let selection = serviceSelection
         let id = ended.harnessID
         Task {
-            if let harness = try? await api.check(id) { self.place(harness) }
+            guard selection == serviceSelection,
+                  let harness = try? await api.check(id),
+                  selection == serviceSelection else { return }
+            place(harness)
         }
     }
 
@@ -764,11 +798,15 @@ final class HarnessFeed {
         guard let index = harnesses.firstIndex(where: { $0.id == id }) else { return }
         let earlier = harnesses[index].settings
         harnesses[index].settings = settings
-        guard let api else { return }
+        guard let api = makeAPI?() else { return }
+        let selection = serviceSelection
         failures[id] = nil
         do {
-            place(try await api.saveSettings(id, settings))
+            let harness = try await api.saveSettings(id, settings)
+            guard selection == serviceSelection else { return }
+            place(harness)
         } catch {
+            guard selection == serviceSelection else { return }
             if let index = harnesses.firstIndex(where: { $0.id == id }) { harnesses[index].settings = earlier }
             failures[id] = Self.sentence("Couldn’t save the setting.", error)
         }
@@ -794,7 +832,7 @@ struct HarnessActions {
     var install: @MainActor (_ id: String) -> Void = { _ in }
     var setEnabled: @MainActor (_ enabled: Bool, _ id: String) -> Void = { _, _ in }
     var setDefaultModel: @MainActor (_ model: String, _ id: String) -> Void = { _, _ in }
-    var endSession: @MainActor (_ exitCode: Int32?, _ lastLine: String?) -> Void = { _, _ in }
+    var endSession: @MainActor (_ expectedID: UUID, _ exitCode: Int32?, _ lastLine: String?) -> Void = { _, _, _ in }
 }
 
 /// The feed's state as the window shows it, and its intents.
@@ -826,7 +864,7 @@ struct HarnessesContext {
             install: { id in Task { await feed.start(.install, id) } },
             setEnabled: { enabled, id in Task { await feed.setEnabled(enabled, id) } },
             setDefaultModel: { model, id in Task { await feed.setDefaultModel(model, id) } },
-            endSession: { code, line in feed.endSession(exitCode: code, lastLine: line) })
+            endSession: { id, code, line in feed.endSession(expectedID: id, exitCode: code, lastLine: line) })
     }
 
     var tally: HarnessTally { HarnessTally(harnesses) }
@@ -1024,34 +1062,40 @@ extension HarnessFeed {
 
 extension ServiceClient {
     /// One connection to the harness list. It runs beside the workspace feed and every request.
-    nonisolated func watchHarnesses() -> AsyncThrowingStream<[Harness], Error> {
-        HarnessStream.connect(socket: socket)
+    nonisolated func watchHarnesses(at selection: ServiceEndpoint.Selection) -> AsyncThrowingStream<[Harness], Error> {
+        HarnessStream.connect(socket: selection.socket)
     }
 
     /// Probes one harness again and returns it.
-    nonisolated func checkHarness(_ id: String) async throws -> Harness {
-        try HarnessSnapshot.decodeOne(try await harnessCall("POST", "\(Self.percentEncoded(id))/check", timeout: 30))
+    nonisolated func checkHarness(_ id: String, expecting selection: ServiceEndpoint.Selection) async throws -> Harness {
+        try HarnessSnapshot.decodeOne(try await harnessCall("POST", "\(Self.percentEncoded(id))/check",
+                                                            timeout: 30, expecting: selection))
     }
 
     /// Starts the harness's own sign-in or install command in its tmux session.
-    nonisolated func startHarnessSession(_ id: String, purpose: HarnessSession.Purpose) async throws -> HarnessAttachment {
-        try HarnessSnapshot.decodeAttachment(try await harnessCall("POST", "\(Self.percentEncoded(id))/\(purpose.rawValue)", timeout: 20))
+    nonisolated func startHarnessSession(_ id: String, purpose: HarnessSession.Purpose,
+                                          expecting selection: ServiceEndpoint.Selection) async throws -> HarnessAttachment {
+        try HarnessSnapshot.decodeAttachment(try await harnessCall("POST", "\(Self.percentEncoded(id))/\(purpose.rawValue)",
+                                                                   timeout: 20, expecting: selection))
     }
 
-    nonisolated func saveHarnessSettings(_ id: String, _ settings: Harness.Settings) async throws -> Harness {
+    nonisolated func saveHarnessSettings(_ id: String, _ settings: Harness.Settings,
+                                          expecting selection: ServiceEndpoint.Selection) async throws -> Harness {
         struct Body: Encodable { let enabled: Bool; let default_model: String }
         let body = try JSONEncoder().encode(Body(enabled: settings.enabled, default_model: settings.defaultModel))
-        return try HarnessSnapshot.decodeOne(try await harnessCall("PUT", "\(Self.percentEncoded(id))/settings", body: body, timeout: 10))
+        return try HarnessSnapshot.decodeOne(try await harnessCall("PUT", "\(Self.percentEncoded(id))/settings",
+                                                                   body: body, timeout: 10, expecting: selection))
     }
 
     /// One harness request, off the request queue and cancellable. No bearer credential is sent:
     /// the routes refuse an Authorization header.
-    private nonisolated func harnessCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int) async throws -> Data {
-        let socket = socket
+    private nonisolated func harnessCall(_ method: String, _ rest: String, body: Data? = nil, timeout: Int,
+                                          expecting selection: ServiceEndpoint.Selection) async throws -> Data {
         let transfer = Transfer()
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
-                let data = try Self.send(socket: socket, path: "/v1/harnesses/\(rest)", body: body ?? Data("{}".utf8),
+                guard self.endpointSelection == selection else { throw CancellationError() }
+                let data = try Self.send(socket: selection.socket, path: "/v1/harnesses/\(rest)", body: body ?? Data("{}".utf8),
                                          operationID: nil, timeout: timeout, transfer: transfer, method: method)
                 try Task.checkCancellation()
                 return data
