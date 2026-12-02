@@ -66,13 +66,16 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Formatting the original JSON avoids decoding numbers through float64.
-	var pretty bytes.Buffer
-	if err = json.Indent(&pretty, bytes.TrimSpace(b), "", "  "); err != nil {
+	// Preserve number spellings while retaining the existing JSON formatting.
+	var pretty any
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	if err = decoder.Decode(&pretty); err != nil {
 		return err
 	}
-	pretty.WriteByte('\n')
-	if _, err := pretty.WriteTo(os.Stdout); err != nil {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(pretty); err != nil {
 		return err
 	}
 	if call.open != nil {
