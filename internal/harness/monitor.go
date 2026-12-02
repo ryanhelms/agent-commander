@@ -506,7 +506,7 @@ func (m *Monitor) keychainItem(service string) string {
 func (m *Monitor) fingerprint(e Entry) string {
 	var b strings.Builder
 	for _, name := range e.Binaries {
-		path := m.env.lookPath(name)
+		path := m.env.binaryPath(e, name)
 		b.WriteString(name + "=" + path + statPrint(path) + ";")
 	}
 	if e.ACPAdapter != "" {

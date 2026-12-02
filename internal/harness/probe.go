@@ -136,11 +136,24 @@ func (e Env) lookPath(name string) string {
 			continue
 		}
 		candidate := filepath.Join(dir, name)
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
+		if isExecutable(candidate) {
 			return candidate
 		}
 	}
 	return ""
+}
+
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Mode()&0111 != 0
+}
+
+func (e Env) binaryPath(entry Entry, name string) string {
+	if entry.ID == "codex" && name == "codex" {
+		// Probe the same managed CLI that the launcher uses to check login.
+		return e.configuredRuntimePath(name, "AGENT_COMMANDER_CODEX")
+	}
+	return e.lookPath(name)
 }
 
 func (e Env) expand(path string) string {
@@ -226,7 +239,7 @@ func Check(ctx context.Context, env Env, entry Entry, settings Settings) Status 
 		Website: entry.Website, Managed: entry.Managed, Verified: entry.Verified, Models: entry.Models,
 		Settings: settings, CheckedAt: env.Now().UTC()}
 	for _, name := range entry.Binaries {
-		if path := env.lookPath(name); path != "" {
+		if path := env.binaryPath(entry, name); path != "" {
 			s.Executable, s.Installed = path, true
 			break
 		}
@@ -286,15 +299,19 @@ func installAction(env Env, entry Entry) Action {
 var acpOverride = map[string]string{"claude-agent-acp": "AGENT_COMMANDER_CLAUDE_ACP", "codex-acp": "AGENT_COMMANDER_CODEX_ACP"}
 
 func (e Env) adapterPath(name string) string {
-	if path := e.Getenv(acpOverride[name]); filepath.IsAbs(path) {
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+	return e.configuredRuntimePath(name, acpOverride[name])
+}
+
+func (e Env) configuredRuntimePath(name, override string) string {
+	if path := e.Getenv(override); path != "" {
+		if filepath.IsAbs(path) && isExecutable(path) {
 			return path
 		}
 		return ""
 	}
-	if dir := e.Getenv("AGENT_ACP_HARNESS_DIR"); filepath.IsAbs(dir) {
+	if dir := e.Getenv("AGENT_ACP_HARNESS_DIR"); dir != "" {
 		path := filepath.Join(dir, "node_modules", ".bin", name)
-		if _, err := os.Stat(path); err == nil {
+		if filepath.IsAbs(dir) && isExecutable(path) {
 			return path
 		}
 		return ""
