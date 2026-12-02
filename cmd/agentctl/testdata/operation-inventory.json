@@ -52,6 +52,11 @@
       "in_usage": true
     },
     {
+      "name": "frontend-tools",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
       "name": "hand-back",
       "dispatcher": "call",
       "in_usage": true
@@ -1839,6 +1844,10 @@
     },
     {
       "scope": "cli/follow-up",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/frontend-tools",
       "reason": "subcommands and options are opaque"
     },
     {
