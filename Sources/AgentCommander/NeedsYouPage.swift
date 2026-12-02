@@ -13,7 +13,7 @@ import SwiftUI
 //   NeedsYouOutcomeWell  the decision, in place of the verb strip
 //   NeedsYouReplyField   the answer to a worker's question
 //   NeedsYouRow          one request (organism)
-//   NeedsYouList         the rows, ruled off by hairlines, or the empty note (organism)
+//   NeedsYouList         the rows, ruled off by hairlines in one region (`themeRegion`), or the empty note (organism)
 //   NeedsYouPage         header, readouts and the list (page); with a review context, the open
 //                        request beside the list or over it (NeedsYouReview.swift)
 
@@ -263,7 +263,8 @@ struct NeedsYouRow: View {
             HStack(alignment: .center, spacing: 0) {
                 NeedsYouOriginCell(origin: item.origin)
                     .frame(width: NeedsYouLayout.originWidth, alignment: .leading)
-                ThemeRule(vertical: true)
+                // Who asks and what they ask are two facts in a line: the page's region rule.
+                ThemeRegionRule(vertical: true)
                 Button(action: open) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: Space.s) {
@@ -313,8 +314,9 @@ struct NeedsYouRow: View {
     }
 }
 
-/// The requests in the order given, ruled off by hairlines on one panel. With none, the note
-/// "Nothing is waiting for you".
+/// The requests in the order given, ruled off by hairlines in one region of the page: a panel
+/// where the theme outlines its regions, open on the content surface where it does not. With
+/// none, the note "Nothing is waiting for you".
 struct NeedsYouList: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -379,7 +381,7 @@ struct NeedsYouList: View {
                                                   removal: .opacity.combined(with: .offset(x: theme.motion.travel))))
                 }
             }
-            .themePanel()
+            .themeRegion()
             .animation(theme.motion.animation(theme.motion.standard), value: items.map(\.id))
             .onChange(of: returnTo) { _, target in
                 // The same row when it is still listed, otherwise the first row.
