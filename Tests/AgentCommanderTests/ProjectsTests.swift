@@ -121,13 +121,19 @@ import Testing
 
     // MARK: Navigation
 
-    static func navigation(place: String = LiveShell.wall, openRunID: String? = nil, composing: Bool = false,
-                           isOnline: Bool = true) -> (CommanderNavigation, [ProjectEntry]) {
+    private static func inputs(_ entries: [ProjectEntry]) -> ShellNavigationState {
+        var inputs = ShellNavigationState()
+        inputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] = AgentsNavigationInput(projects: entries)
+        return inputs
+    }
+
+    static func navigation(place: String = LiveShell.wall, openRunID: String? = nil, openRunPath: String? = nil,
+                           composing: Bool = false, isOnline: Bool = true) -> (CommanderNavigation, [ProjectEntry]) {
         let runs = [summary("R-1", "Relay", "/code/relay", projectID: projectID), summary("R-2", "Beacon", "/code/beacon")]
         let entries = ProjectEntry.list(catalog: [relay, empty], runs: runs)
-        let navigation = LiveShell.navigation(runs: runs, openRunPath: nil, composing: composing, place: place, needsYou: 0,
-                                              network: ShellNetwork(), isOnline: isOnline, projects: entries,
-                                              openRunID: openRunID, canOpenFolder: true)
+        let navigation = LiveShell.navigation(runs: runs, openRunPath: openRunPath, composing: composing, place: place,
+                                              needsYou: 0, network: ShellNetwork(), isOnline: isOnline, openRunID: openRunID,
+                                              canOpenFolder: true, inputs: inputs(entries))
         return (navigation, entries)
     }
 
@@ -149,14 +155,18 @@ import Testing
         let place = LiveShell.project(Self.empty.id)
         let (onProject, entries) = Self.navigation(place: place)
         #expect(onProject.selection == place && onProject.crumbs == ["Agents", "Projects", "Empty"])
-        #expect(LiveShell.shownProject(place: place, composing: false, in: entries)?.key == Self.empty.id)
+        let content = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [],
+                                            selected: nil, pending: [], sending: [], navigationInputs: Self.inputs(entries))
+        #expect(SystemPlugins.shownProjectKey(place: place, composing: false, in: content) == Self.empty.id)
         // The run form and the wall draw no overview; nor does a project that is gone.
-        #expect(LiveShell.shownProject(place: place, composing: true, in: entries) == nil)
-        #expect(LiveShell.shownProject(place: LiveShell.wall, composing: false, in: entries) == nil)
-        #expect(LiveShell.shownProject(place: LiveShell.project("p-gone"), composing: false, in: entries) == nil)
+        #expect(SystemPlugins.shownProjectKey(place: place, composing: true, in: content) == nil)
+        #expect(SystemPlugins.shownProjectKey(place: LiveShell.wall, composing: false, in: content) == nil)
+        #expect(SystemPlugins.shownProjectKey(place: LiveShell.project("p-gone"), composing: false, in: content) == nil)
         // On the wall the selected row is the project that holds the open run, by the run's ID.
         #expect(Self.navigation(openRunID: "R-1").0.selection == LiveShell.project(Self.projectID))
         #expect(Self.navigation(openRunID: "R-2").0.selection == LiveShell.project("/code/beacon"))
+        #expect(Self.navigation(openRunID: "R-1", openRunPath: "/code/beacon").0.selection == LiveShell.project(Self.projectID))
+        #expect(Self.navigation(openRunID: "R-gone", openRunPath: "/code/beacon").0.selection == LiveShell.project("/code/beacon"))
         #expect(Self.navigation().0.selection == LiveShell.wall)
         // Open folder is an action: the window is never on it.
         #expect(Self.navigation(place: LiveShell.openFolder, openRunID: "R-1").0.selection == LiveShell.project(Self.projectID))
@@ -172,8 +182,9 @@ import Testing
         var cockpit = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [], selected: runs[1],
                                      pending: [], sending: [])
         cockpit.allRuns = runs
-        cockpit.projects = [ProjectEntry(key: Self.projectID, projectID: Self.projectID, name: "Relay", path: "/code/relay",
-                                         runIDs: runs.map(\.id))]
+        cockpit.navigationInputs = Self.inputs([
+            ProjectEntry(key: Self.projectID, projectID: Self.projectID, name: "Relay", path: "/code/relay", runIDs: runs.map(\.id))
+        ])
         let split = cockpit.runs(in: cockpit.projects[0])
         // Newest first in each.
         #expect(split.active.map(\.id) == ["R-4", "R-2"] && split.earlier.map(\.id) == ["R-3", "R-1"])
@@ -209,31 +220,91 @@ import Testing
         #expect(ProjectFolderPicker.typed("") == nil)
     }
 
+    @Test func projectRunFormKeepsItsDraftAndRouteUntilLaunchSucceeds() async throws {
+        let ui = CockpitPresentationState()
+        let project = ProjectEntry(key: Self.projectID, projectID: Self.projectID, name: "Relay", path: "/code/relay", runIDs: [])
+        let content = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [],
+                                            selected: nil, pending: [], sending: [], navigationInputs: Self.inputs([project]))
+        let rejection = ServiceStatusError(status: 409, message: "Run refused")
+        var operationIDs: [String] = []
+        var actions = WorkspaceIntents(selectRun: { _ in }, reply: { _, _ in false }, stopRun: { _ in },
+                                       reconnect: {}, dismissNotice: {}, createRun: { _, _, _, _ in
+                                           Issue.record("The recorded project should use its project ID")
+                                       })
+        actions.createRunInProject = { projectID, task, title, key in
+            #expect(projectID == Self.projectID && task == "Review retries" && title == "Retry policy")
+            operationIDs.append(key)
+            if operationIDs.count == 1 { throw rejection }
+        }
+
+        let window = CockpitScreen(content: content, ui: ui, actions: actions, shell: ShellContext())
+        ui.showProject(project.key)
+        window.show(place: LiveShell.newRun)
+        let session = SystemPlugins.newRunSession(for: ui)
+        #expect(session.draft.project == NewRunProject(id: Self.projectID, name: "Relay", path: "/code/relay"))
+        #expect(window.runFormCrumbs == ["Relay", "New run"])
+        let newRun = AgentsNewRun(state: session, ui: ui, content: content, actions: actions, sessions: nil)
+        newRun.view.cancel()
+        #expect(!ui.composingRun && ui.shellPlace == LiveShell.project(project.key))
+
+        window.show(place: LiveShell.newRun)
+        #expect(SystemPlugins.newRunSession(for: ui) === session)
+        let start = try #require(newRun.view.createInProject)
+        await #expect(throws: rejection) {
+            try await start(Self.projectID, "Review retries", "Retry policy", "launch-key")
+        }
+        #expect(ui.composingRun && ui.shellPlace == LiveShell.project(project.key))
+        #expect(session.draft.project?.id == Self.projectID)
+        ui.zoomAfterSelection = "pending-worker"
+        ui.zoomedRemoteWorkerID = "remote-worker"
+        try await start(Self.projectID, "Review retries", "Retry policy", "launch-key")
+        #expect(operationIDs == ["launch-key", "launch-key"])
+        #expect(!ui.composingRun && ui.shellPlace == LiveShell.wall)
+        #expect(ui.zoomAfterSelection == nil && ui.zoomedRemoteWorkerID == nil)
+    }
+
     // MARK: The router
 
-    @Test func aLinkWaitsForTheWindowAndOnlyTheLastIsFollowed() throws {
+    @Test func pendingWindowRoutesKeepTheirLatestItemAndDeliveryOrder() throws {
+        let runURL = try #require(URL(string: "agentcommander://run/\(Self.runID)"))
+        let projectURL = try #require(URL(string: "agentcommander://project/\(Self.projectID)"))
+        let joinURL = try #require(URL(string: "agentcommander://join?server=lab.example"))
+        let strangerURL = try #require(URL(string: "https://example.com"))
+        let firstPluginLink = try #require(ContributedLink(url: URL(string: "agentcommander://plugin/acme.jira/issue?item=first")!))
+        let lastPluginLink = try #require(ContributedLink(url: URL(string: "agentcommander://plugin/acme.jira/issue?item=last")!))
+
         var presented = 0
-        var followed: [CommanderLink] = []
-        var shown: [CommanderOpenRequest] = []
+        var delivered: [String] = []
         let router = CommanderWindowRouter(present: { presented += 1 })
-        // A cold launch: the link arrives before the cockpit exists.
-        router.open(.run(Self.runID))
-        router.open(.project(Self.projectID))
-        #expect(presented == 2 && followed.isEmpty && router.waitingLink == .project(Self.projectID))
-        let token = router.attach({ shown.append($0) }, follow: { followed.append($0) })
-        #expect(followed == [.project(Self.projectID)] && router.waitingLink == nil && shown.isEmpty)
+        router.open(CommanderOpenRequest(place: "previous"))
+        router.open(CommanderOpenRequest(place: "latest"))
+        #expect(SystemPlugins.openWindowLinks([runURL], in: router))
+        #expect(SystemPlugins.openWindowLinks([runURL, joinURL, projectURL, strangerURL], in: router))
+        router.open(firstPluginLink)
+        router.open(lastPluginLink)
+        #expect(presented == 6 && delivered.isEmpty && router.waitingLink == projectURL)
+        #expect(router.waitingPluginLink == lastPluginLink)
 
-        // A list of URLs: join links and strangers are left alone.
-        let urls = try ["agentcommander://join?server=lab.example", "agentcommander://run/\(Self.runID)", "https://example.com"]
-            .map { try #require(URL(string: $0)) }
-        #expect(router.open(links: urls) && followed.last == .run(Self.runID))
-        #expect(!router.open(links: [urls[0], urls[2]]) && followed.count == 2)
+        let token = router.attach({ delivered.append($0.place) }, follow: { delivered.append($0.absoluteString) },
+                                  ask: { delivered.append($0.item ?? "") })
+        #expect(delivered == ["latest", projectURL.absoluteString, "last"])
+        #expect(router.waiting == nil && router.waitingLink == nil && router.waitingPluginLink == nil)
 
-        // A window that takes no links leaves one waiting; a closed window does too.
+        #expect(SystemPlugins.openWindowLinks([joinURL, runURL, strangerURL], in: router))
+        #expect(!SystemPlugins.openWindowLinks([joinURL, strangerURL], in: router))
+        #expect(delivered.last == runURL.absoluteString && delivered.count == 4 && presented == 7)
+
+        // An older window cannot detach its replacement, which still handles ordinary requests.
+        let replacement = router.attach { delivered.append($0.place) }
         router.detach(token)
-        router.open(.run(Self.runID))
-        router.attach { shown.append($0) }
-        #expect(router.waitingLink == .run(Self.runID) && followed.count == 2)
+        router.open(CommanderOpenRequest(place: "replacement"))
+        #expect(delivered.last == "replacement")
+        // A window that takes no navigation URLs leaves one waiting for the next capable window.
+        #expect(SystemPlugins.openWindowLinks([projectURL], in: router))
+        #expect(router.waitingLink == projectURL && delivered.count == 5)
+        router.detach(replacement)
+        #expect(SystemPlugins.openWindowLinks([runURL], in: router))
+        #expect(router.waitingLink == runURL && delivered.count == 5)
     }
 
     // MARK: The model

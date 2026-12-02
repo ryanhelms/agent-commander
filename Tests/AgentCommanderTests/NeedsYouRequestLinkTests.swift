@@ -8,7 +8,9 @@ import Testing
         let link = try #require(NeedsYouRequestLink(id: id))
         #expect(link.url.scheme == "agentcommander")
         #expect(link.url.host == "needs-you")
-        #expect(NeedsYouRequestLink(url: link.url)?.id == id)
+        let decoded = try #require(NeedsYouRequestLink(url: link.url))
+        #expect(decoded.id == id)
+        #expect(decoded.openRequest == CommanderOpenRequest(place: LiveShell.needsYou, item: .needsYou(request: id)))
     }
 
     @Test(arguments: [

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Observation
 import SwiftUI
 import Synchronization
 import Testing
@@ -169,13 +170,26 @@ final class ScriptedRelay: MultiplayerRelayControl {
         #expect(model.summary.phase == .unavailable && !model.isWorking)
     }
 
-    @Test func addingTheHostedRelayFillsTheAddress() async {
+    @Test func addingTheHostedRelayFillsTheAddress() async throws {
         let relay = ScriptedRelay([.status: [.success(Self.report(.running, installed: true, pin: Self.pin))]])
         let network = MultiplayerModel(client: nil, relay: relay)
+        var panelOpens = 0
+        let session = NetworkWindowSession.live(model: network, pages: NetworkPagesLiveState(), workerIDs: { [] },
+                                                showPanel: { panelOpens += 1 })
+        let hostChanged = Mutex(false)
+        let phase = withObservationTracking {
+            session.toolbarHost?.summary.phase
+        } onChange: {
+            hostChanged.withLock { $0 = true }
+        }
+        #expect(phase == .checking)
         network.host.refresh()
         await settled(network.host)
-        #expect(network.hostedServer == nil)
-        network.addHostedServer()
+        #expect(hostChanged.withLock { $0 })
+        let host = try #require(session.toolbarHost)
+        #expect(host.summary.phase == .running && !host.isSaved)
+        host.actions.addHosted()
+        #expect(panelOpens == 1)
         #expect(network.route == .addServer)
         #expect(network.serverDraft.address == "https://studio.tailnet.test:443" && network.serverDraft.name == "studio")
     }
