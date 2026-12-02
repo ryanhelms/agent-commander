@@ -4,10 +4,11 @@ import Testing
 @testable import AgentCommander
 
 // Themes as contributions (plugin platform, item 2.3):
-//   1. Black glass and Console are contributions of the Appearance system plugin, with the
-//      tokens they had as enum cases.
-//   2. A token file reads into a Theme: design/system/tokens.json gives exactly the built-in
-//      themes, and the plugin-api theme fixture gives black glass under its own ID and title.
+//   1. Black glass, Console and Quiet are contributions of the Appearance system plugin. The
+//      first two have the tokens they had as enum cases.
+//   2. A token file reads into a Theme: design/system/tokens.json gives the built-in themes, and
+//      the plugin-api theme fixture gives black glass under its own ID and title. The roles the
+//      token contract does not carry yet (`color.tertiary`, `space.statusDot`) are derived.
 //   3. A third-party theme without tokens, missing a role, outside its plugin's namespace or
 //      under a taken ID is left out.
 //   4. A frame adds a theme and the next removes it. The cached theme is there with the service
@@ -49,17 +50,30 @@ import Testing
 
     // MARK: System themes
 
-    @Test func blackGlassAndConsoleAreContributionsOfTheAppearancePlugin() throws {
+    /// What the token contract cannot say yet, as `Theme.init(id:name:tokens:)` derives it.
+    static func throughTheContract(_ tokens: [String: String]) -> [String: String] {
+        var tokens = tokens
+        tokens["color.tertiary"] = tokens["color.secondary"]
+        tokens["space.statusDot"] = ThemeTests.number(Theme.contractStatusDot)
+        return tokens
+    }
+
+    @Test func theBuiltInThemesAreContributionsOfTheAppearancePlugin() throws {
         let plugin = try #require(SystemPlugins.all.first { $0.id == "commander.appearance" })
-        #expect(plugin.themes.map(\.theme) == [.blackGlass, .console])
+        #expect(plugin.themes.map(\.theme) == [.blackGlass, .console, .quiet])
         #expect(plugin.themes.map(\.detail) == ["Glass navigation, rounded cards and soft depth.",
-                                                "Hairline grids, square corners and monospaced data."])
+                                                "Hairline grids, square corners and monospaced data.",
+                                                "A lifted reading surface, soft corners and sentence-case type."])
         #expect(SystemPlugins.all.filter { !$0.themes.isEmpty }.map(\.id) == ["commander.appearance"])
         // The catalog offers them as they are, and the stored IDs are the ones the enum had.
         #expect(ThemeCatalog.system.options == plugin.themes)
-        #expect(ThemeID.builtIn.map(\.rawValue) == ["blackGlass", "console"])
+        #expect(ThemeID.builtIn.map(\.rawValue) == ["blackGlass", "console", "quiet"])
         #expect(ThemeCatalog.system.theme(for: .blackGlass) == .blackGlass)
         #expect(ThemeCatalog.system.theme(for: .console) == .console)
+        // Quiet is opt-in: it draws when chosen, and nothing draws it otherwise.
+        #expect(ThemeCatalog.system.theme(for: .quiet) == .quiet)
+        #expect(ThemeCatalog.system.theme(for: ThemeChoice.id(for: nil)) == .console)
+        #expect(ThemeCatalog.system.theme(for: ThemeID(rawValue: "acme.gone")) == .console)
         // The plugin adds no place: the navigation is what it was without it.
         let without = ContributionRegistry(system: SystemPlugins.all.filter { $0.id != "commander.appearance" })
         #expect(ShellContributionsTests.live(.system) == ShellContributionsTests.live(without))
@@ -73,8 +87,12 @@ import Testing
             Issue.record("design/system/tokens.json has no theme \(id.rawValue)")
             return
         }
+        // A theme entry holds exactly the contract's roles, so it reads as a plugin's file does:
+        // every role the built-in theme has, with the staged ones derived.
         let tokens = try JSONDecoder().decode(ContractThemeTokens.self, from: JSONEncoder().encode(entry))
-        #expect(Theme(id: id, name: tokens.name, tokens: tokens) == .named(id))
+        let theme = try #require(Theme(id: id, name: tokens.name, tokens: tokens))
+        #expect(theme.id == id)
+        #expect(ThemeTests.tokens(of: theme) == Self.throughTheContract(ThemeTests.tokens(of: .named(id))))
     }
 
     @Test func thePluginFixtureReadsAsBlackGlassUnderItsOwnIDAndTitle() throws {
@@ -84,9 +102,12 @@ import Testing
         #expect(theme.name == "Paper")
         // Without a plugin name the theme is described by its plugin's ID.
         #expect(offered.first?.detail == "From the acme plugin.")
-        var expected = ThemeTests.tokens(of: .blackGlass)
+        var expected = Self.throughTheContract(ThemeTests.tokens(of: .blackGlass))
         expected["name"] = "Paper"
         #expect(ThemeTests.tokens(of: theme) == expected)
+        // The roles its file cannot name: its own secondary ink, and the dot drawn before the role.
+        #expect(theme.color.tertiary == theme.color.secondary)
+        #expect(theme.space.statusDot == 6)
     }
 
     @Test func aThemeThatCannotBeDrawnIsLeftOut() throws {
@@ -141,12 +162,13 @@ import Testing
         #expect(mirror.themes == .system)
         mirror.use(names: ["acme": "Acme Paper"])
         mirror.apply(Self.snapshot([try Self.fixture()]))
-        #expect(mirror.themes.options.map(\.id) == [.blackGlass, .console, Self.paper])
+        #expect(mirror.themes.options.map(\.id) == [.blackGlass, .console, .quiet, Self.paper])
         #expect(mirror.themes.options.last?.detail == "From the Acme Paper plugin.")
         #expect(mirror.themes.theme(for: Self.paper).id == Self.paper)
         // The built-in themes are the same values with a third party registered.
         #expect(mirror.themes.theme(for: .blackGlass) == .blackGlass)
         #expect(mirror.themes.theme(for: .console) == .console)
+        #expect(mirror.themes.theme(for: .quiet) == .quiet)
 
         // A new token file under the same ID replaces the theme at once.
         let recoloured = Self.changing(try Self.fixture(), ["tokens", "color", "focus"], to: .string("#FF8800"))
@@ -200,6 +222,8 @@ import Testing
         bare.markOffline()
         #expect(bare.themes == .system)
         #expect(bare.themes.theme(for: Self.paper) == .console)
+        // Quiet is compiled in, so it is one of them.
+        #expect(bare.themes.theme(for: .quiet) == .quiet)
     }
 
     // MARK: Preferences
@@ -218,7 +242,8 @@ import Testing
         let cards = nodes.filter { $0.label.hasSuffix("plugin.") || $0.label.contains(" theme. ") }
         #expect(cards.map(\.label) == ["Black glass theme. Glass navigation, rounded cards and soft depth.",
                                        "Console theme. Hairline grids, square corners and monospaced data.",
+                                       "Quiet theme. A lifted reading surface, soft corners and sentence-case type.",
                                        "Paper theme. From the Acme Paper plugin."])
-        #expect(cards.map(\.selected) == [false, false, true])
+        #expect(cards.map(\.selected) == [false, false, false, true])
     }
 }

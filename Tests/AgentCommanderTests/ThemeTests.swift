@@ -4,11 +4,14 @@ import Testing
 @testable import AgentCommander
 
 // The theme layer's contract:
-//   1. Both themes in ThemeTokens.swift hold exactly the values of design/system/tokens.json "themes".
-//   2. The console theme's base roles are DESIGN.md section 2.
+//   1. The three themes in ThemeTokens.swift hold exactly the values of design/system/tokens.json
+//      "themes": each entry, plus the roles staged for it under "stagedRoles".
+//   2. The console theme's base roles are DESIGN.md section 2; the quiet theme's are its "Quiet theme".
 //   3. The console, the terminal and the pretty view never read a Theme, nor a component that does.
 //   4. The choice persists under `appearance.theme`, and a choice that names no registered theme
 //      draws Console. ThemeContributionsTests covers themes as contributions.
+//   5. Every reading ink reaches 4.5:1 on its theme's grounds (WCAG 2 contrast).
+//   6. Adding Quiet and the staged roles leaves what Console and Black glass draw as it was.
 
 @Suite struct ThemeTests {
     static let root = URL(fileURLWithPath: #filePath)
@@ -61,6 +64,22 @@ import Testing
         let data = try Data(contentsOf: root.appendingPathComponent("design/system/tokens.json"))
         let file = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         return try #require(file["themes"] as? [String: Any])
+    }
+
+    /// One theme's entry with the roles staged for it merged in.
+    static func themeJSON(_ id: ThemeID) throws -> [String: Any] {
+        let themes = try themesJSON()
+        var theme = try #require(themes[id.rawValue] as? [String: Any])
+        let staged = try #require(themes["stagedRoles"] as? [String: Any])
+        for (section, roles) in try #require(staged[id.rawValue] as? [String: Any]) {
+            var held = try #require(theme[section] as? [String: Any])
+            for (role, value) in try #require(roles as? [String: Any]) {
+                #expect(held[role] == nil, "\(id.rawValue).\(section).\(role) is staged and in the entry")
+                held[role] = value
+            }
+            theme[section] = held
+        }
+        return theme
     }
 
     struct TokenError: Error, CustomStringConvertible { let description: String }
@@ -127,7 +146,7 @@ import Testing
     // MARK: Tests
 
     @Test(arguments: ThemeID.builtIn) func themeMatchesTokensFile(_ id: ThemeID) throws {
-        let expected = try Self.tokens(ofJSON: try #require(try Self.themesJSON()[id.rawValue] as? [String: Any]))
+        let expected = try Self.tokens(ofJSON: try Self.themeJSON(id))
         let actual = Self.tokens(of: .named(id))
         #expect(Set(actual.keys) == Set(expected.keys),
                 "roles differ: \(Set(actual.keys).symmetricDifference(expected.keys).sorted())")
@@ -143,10 +162,20 @@ import Testing
         #expect(themes["default"] as? String == "console")
         #expect(themes["storageKey"] as? String == ThemeChoice.key)
         #expect(Set(ThemeID.builtIn.map(\.rawValue)).isSubset(of: Set(themes.keys)))
+        // The staged roles name the built-in themes and nothing else.
+        let staged = try #require(themes["stagedRoles"] as? [String: Any])
+        #expect(Set(staged.keys).subtracting(["notes"]) == Set(ThemeID.builtIn.map(\.rawValue)))
     }
 
-    @Test func bothThemesDefineTheSameRoles() {
-        #expect(Set(Self.tokens(of: .blackGlass).keys) == Set(Self.tokens(of: .console).keys))
+    @Test func everyThemeDefinesTheSameRoles() {
+        #expect(ThemeID.builtIn == [.blackGlass, .console, .quiet])
+        let console = Set(Self.tokens(of: .console).keys)
+        #expect(Set(Self.tokens(of: .blackGlass).keys) == console)
+        #expect(Set(Self.tokens(of: .quiet).keys) == console)
+        #expect(console.contains("color.tertiary"))
+        #expect(console.contains("space.statusDot"))
+        #expect(Theme.named(.quiet) == .quiet)
+        #expect(Theme.quiet.name == "Quiet")
     }
 
     /// DESIGN.md section 2, spelled out so a change to either file is noticed.
@@ -175,6 +204,124 @@ import Testing
             "surface.panelShadow.opacity": "0",
         ]
         for (key, value) in expected { #expect(tokens[key] == value, "console.\(key)") }
+    }
+
+    /// The foundations of DESIGN.md "Quiet theme", spelled out so a change to either file is
+    /// noticed. `tertiary` is the measured value, not the proposed one: see
+    /// `quietTertiaryIsLiftedUntilItReads`.
+    @Test func quietThemeIsTheDesignDocument() {
+        let tokens = Self.tokens(of: .quiet)
+        let expected: [String: String] = [
+            "color.window": "#16171B", "color.panel": "#1D1E23", "color.well": "#101114", "color.hair": "#FFFFFF@0.08",
+            "color.foreground": "#ECEDF1", "color.secondary": "#A6A9B4", "color.tertiary": "#8C8F9A",
+            // The state inks are the ones Console has.
+            "color.focus": "#B5D6FF", "color.working": "#A8E0C0", "color.attention": "#F1C587",
+            "color.failure": "#EC9B92", "color.live": "#D67B6A",
+            "radius.tile": "12", "radius.control": "7", "radius.chip": "5",
+            "type.body": "system 13 regular tracking 0", "type.label": "system 12 medium tracking 0",
+            "type.mono": "mono 12 regular tracking 0", "type.data": "mono 12 regular tracking 0",
+            "pageType.pageTitle": "system 20 semibold tracking 0", "pageType.control": "system 13 medium tracking 0",
+            // A state is a 7 pt dot and its word in body type.
+            "style.statusMark": "dot", "space.statusDot": "7", "type.state": "system 13 regular tracking 0",
+            "space.pageInset": "24", "space.rowHeight": "34",
+            // The content surface is one step up from the window, with no shadow.
+            "material.window": "opaque", "material.windowFill": "#16171B", "material.canvasFill": "#1D1E23",
+            "surface.panelShadow.opacity": "0",
+            "motion.fast": "0.1", "motion.standard": "0.18", "motion.slow": "0.25",
+        ]
+        for (key, value) in expected { #expect(tokens[key] == value, "quiet.\(key)") }
+        // Sentence case: no role is uppercase or tracked.
+        for (key, value) in tokens where key.hasPrefix("type.") || key.hasPrefix("pageType.") || key.hasSuffix("Type") {
+            #expect(!value.hasSuffix("upper") && value.contains("tracking 0"), "quiet.\(key)")
+        }
+    }
+
+    /// Console and Black glass hold the values they drew with before Quiet and the staged roles.
+    /// The status dot was a literal 6 pt in `ThemeStatus`.
+    @MainActor @Test func theEarlierThemesDrawAsTheyDid() {
+        for theme in [Theme.console, Theme.blackGlass] {
+            #expect(theme.space.statusDot == 6)
+            #expect(theme.space.statusDot == Theme.contractStatusDot)
+        }
+        #expect(Theme.console.style.statusMark == .lamp)
+        #expect(Theme.console.type.state == ThemeFont(face: .mono, size: 10.5, weight: .semibold))
+        #expect(Theme.blackGlass.type.state == ThemeFont(face: .system, size: 12, weight: .semibold))
+        #expect(ThemeChoice.fallback == .console)
+        #expect(ThemeCatalog.system.options.map(\.id) == [.blackGlass, .console, .quiet])
+        // A capture of either keeps its file name, and Quiet's never replaces one.
+        #expect(ShellRenderTests.fileName("wall", .console) == "wall-console.png")
+        #expect(ShellRenderTests.fileName("wall", .blackGlass) == "wall-black-glass.png")
+        #expect(ShellRenderTests.fileName("wall", .quiet) == "wall-quiet.png")
+    }
+
+    // MARK: Contrast
+
+    /// WCAG 2 relative luminance of an opaque sRGB colour.
+    static func luminance(_ hex: UInt32) -> Double {
+        func channel(_ shift: UInt32) -> Double {
+            let value = Double((hex >> shift) & 0xFF) / 255
+            return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    /// A colour with opacity drawn over an opaque ground.
+    static func composite(_ color: ThemeColor, over ground: UInt32) -> UInt32 {
+        func channel(_ shift: UInt32) -> UInt32 {
+            let top = Double((color.hex >> shift) & 0xFF), below = Double((ground >> shift) & 0xFF)
+            return UInt32((top * color.opacity + below * (1 - color.opacity)).rounded()) << shift
+        }
+        return channel(16) | channel(8) | channel(0)
+    }
+
+    /// WCAG 2 contrast ratio of an ink on an opaque ground.
+    static func contrast(_ ink: ThemeColor, on ground: UInt32) -> Double {
+        let a = luminance(composite(ink, over: ground)), b = luminance(ground)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    /// The inks a person reads, on the opaque grounds the theme's colour roles name.
+    @Test(arguments: ThemeID.builtIn) func readingInksReachContrast(_ id: ThemeID) {
+        let theme = Theme.named(id), color = theme.color
+        let inks = [("foreground", color.foreground), ("secondary", color.secondary), ("tertiary", color.tertiary),
+                    ("focus", color.focus), ("working", color.working), ("attention", color.attention),
+                    ("failure", color.failure), ("live", color.live), ("strongSecondary", theme.contrast.strongSecondary)]
+        var table = "contrast \(id.rawValue):"
+        for (groundName, ground) in [("window", color.window), ("panel", color.panel), ("well", color.well)] {
+            for (name, ink) in inks {
+                let ratio = Self.contrast(ink, on: ground.hex)
+                table += " \(name)/\(groundName) " + String(format: "%.2f", ratio)
+                #expect(ratio >= 4.5, "\(id.rawValue): \(name) on \(groundName) is \(String(format: "%.2f", ratio)):1")
+            }
+        }
+        print(table)
+        #expect(Self.contrast(color.onAccent, on: color.focus.hex) >= 4.5)
+        #expect(Self.contrast(color.onAccent, on: color.attention.hex) >= 4.5)
+        // The quiet inks stay in order: tertiary below secondary below foreground.
+        #expect(Self.luminance(color.tertiary.hex) < Self.luminance(color.secondary.hex))
+        #expect(Self.luminance(color.secondary.hex) < Self.luminance(color.foreground.hex))
+    }
+
+    /// The proposed quiet tertiary, #7E818C, does not reach 4.5:1 on the content surface, so the
+    /// theme holds a lifted value. Console and Black glass keep the proposed value on their darker grounds.
+    @Test func quietTertiaryIsLiftedUntilItReads() {
+        let quiet = Theme.quiet, proposed = ThemeColor(hex: 0x7E818C)
+        #expect(Self.contrast(proposed, on: quiet.color.panel.hex) < 4.5)
+        #expect(Self.contrast(quiet.color.tertiary, on: quiet.color.panel.hex) >= 4.5)
+        // It still reads on a selected row's wash over the window, where the sidebar draws it.
+        let selected = quiet.surface.selectedFill.stops[0]
+        let sidebarWash = Self.composite(selected, over: quiet.color.window.hex)
+        #expect(Self.contrast(quiet.color.tertiary, on: sidebarWash) >= 4.5)
+        // On a wash over the content surface it does not (about 4.2:1), so a selected row there
+        // takes `secondary`. DESIGN.md "Quiet theme" records this for the table and board steps.
+        let contentWash = Self.composite(selected, over: quiet.color.panel.hex)
+        print("contrast quiet washes: tertiary/sidebar " + String(format: "%.2f", Self.contrast(quiet.color.tertiary, on: sidebarWash))
+              + " tertiary/content " + String(format: "%.2f", Self.contrast(quiet.color.tertiary, on: contentWash))
+              + " secondary/content " + String(format: "%.2f", Self.contrast(quiet.color.secondary, on: contentWash)))
+        #expect(Self.contrast(quiet.color.secondary, on: contentWash) >= 4.5)
+        #expect(quiet.surface.quietInk == quiet.color.tertiary)
+        #expect(Theme.console.color.tertiary == proposed)
+        #expect(Theme.blackGlass.color.tertiary == proposed)
     }
 
     /// Black glass keeps the base values DesignTokens.swift already holds.
@@ -209,6 +356,10 @@ import Testing
             #expect(ThemeInk(role: \.color.hair).resolve(in: environment) == theme.contrast.strongBorder.color)
             #expect(ThemeInk(role: \.surface.panelEdge).resolve(in: environment) == theme.contrast.strongBorder.color)
             #expect(ThemeInk(role: \.color.foreground).resolve(in: environment) == theme.color.foreground.color)
+            // The tertiary ink rises one step.
+            #expect(ThemeInk(role: \.color.tertiary).resolve(in: environment) == theme.color.secondary.color)
+            environment.increaseContrastOverride = false
+            #expect(ThemeInk(role: \.color.tertiary).resolve(in: environment) == theme.color.tertiary.color)
         }
     }
 
@@ -224,6 +375,10 @@ import Testing
         ThemeChoice.select(.blackGlass, in: defaults)
         #expect(defaults.string(forKey: "appearance.theme") == "blackGlass")
         #expect(ThemeChoice.stored(in: defaults) == .blackGlass)
+        // Quiet is chosen the same way, and draws from the system catalog with no mirror.
+        ThemeChoice.select(.quiet, in: defaults)
+        #expect(defaults.string(forKey: "appearance.theme") == "quiet")
+        #expect(ThemeCatalog.system.theme(for: ThemeChoice.stored(in: defaults)) == .quiet)
         ThemeChoice.select(.console, in: defaults)
         #expect(ThemeChoice.stored(in: defaults) == .console)
         // A choice that names no registered theme is kept as it is and draws Console.

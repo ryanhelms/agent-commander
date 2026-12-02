@@ -4,7 +4,7 @@ This is the visual language for every Agent Commander surface: the main window, 
 
 The tray proves the language. The main window adopts it. Every console is drawn by the Pretty view, which has its own approved rules in [Pretty transcript](#pretty-transcript); the language applies to everything around it. The Console and Terminal views are removed (issue #371).
 
-A third theme, `quiet`, is approved but not built: see [Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built). It departs from several rules here on purpose. Until it is built, and afterwards for the Console and Black glass themes, the rules in this document apply as written.
+A third theme, `quiet`, is approved. Its foundations are built and it can be chosen in Preferences; its surfaces are not restyled yet: see [Quiet theme](#quiet-theme-two-speeds-approved-target-foundations-built). It departs from several rules here on purpose. Until it is built, and afterwards for the Console and Black glass themes, the rules in this document apply as written.
 
 Sources of truth in code:
 
@@ -32,7 +32,7 @@ Sources of truth in code:
 | Third-party places (Plugins mode) | `PluginPlacePage.swift`, with the ordering rule in `ShellContributions.swift` and the page router in `ShellPages.swift` |
 | AC Chat inbox (the rail's Inbox mode; sample data in design previews only) | `InboxSystemPlugin.swift`, `ChatInboxModel.swift`, `ChatInboxPage.swift`, `ChatInboxPreview.swift`; the launch and the states to review are in `design/demos/ac-chat-inbox/README.md` |
 
-The app has two built-in themes. **Console** is the default and the language in this document. **Black glass** is the earlier main-window look, kept as an alternative with the same roles. Both are contributions of the Appearance system plugin, compiled in, so they draw with the service stopped. A third-party plugin contributes a theme as a token file with the same roles; the app reads it from the contribution mirror, whose cache keeps it drawing offline. A fill role that a built-in theme holds as one colour draws a third-party gradient's first stop. The choice is made in Settings and kept under `appearance.theme` as the theme's ID. While the chosen theme is not registered, the app draws Console and leaves the stored choice alone, so the theme returns with its plugin. A component reads a role from `@Environment(\.theme)` and never branches on which theme is active. The console, terminal and pretty view read no theme. Pretty keeps its own `Palette` and `Term` roles and follows the Pretty transcript rules in section 3, in both themes. A third theme, `quiet`, is approved and not yet built; Console stays the default until the user decides otherwise ([Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built)).
+The app has three built-in themes. **Console** is the default and the language in this document. **Black glass** is the earlier main-window look, kept as an alternative with the same roles. **Quiet** holds the foundations of the approved [Quiet theme](#quiet-theme-two-speeds-approved-target-foundations-built) and is opt-in. All three are contributions of the Appearance system plugin, compiled in, so they draw with the service stopped. A third-party plugin contributes a theme as a token file with the roles of the plugin token contract; the app reads it from the contribution mirror, whose cache keeps it drawing offline. Two roles are newer than that contract, `tertiary` and the status dot's size: a third-party theme draws its own `secondary` as `tertiary` and a 6 pt dot until the contract carries them. A fill role that a built-in theme holds as one colour draws a third-party gradient's first stop. The choice is made in Settings and kept under `appearance.theme` as the theme's ID. While the chosen theme is not registered, the app draws Console and leaves the stored choice alone, so the theme returns with its plugin. A component reads a role from `@Environment(\.theme)` and never branches on which theme is active. The console, terminal and pretty view read no theme. Pretty keeps its own `Palette` and `Term` roles and follows the Pretty transcript rules in section 3, in every theme. Console stays the default until the user decides otherwise ([Quiet theme](#quiet-theme-two-speeds-approved-target-foundations-built)).
 
 The tray's components follow the same rule (see "Tray roles" below). Whatever the main window composes from them (a hosted composer, the dock's holder row, the remote worker zoom and group, an inspector's organism) takes the window's theme. The menu bar tray itself sets the console theme at its root (`MultiplayerPanel(model:theme:)`), so it looks the same whichever theme the window uses.
 | Remote band (increment 6) | `MultiplayerRemote.swift` |
@@ -44,7 +44,7 @@ The tray's components follow the same rule (see "Tray roles" below). Whatever th
 
 ## 1. Direction
 
-An operations console for an agent network. These seven rules describe the Console theme and bind everything built today. The approved `quiet` theme relaxes rules 1 and 2 on the surfaces it names, and keeps rules 3 to 7 ([Quiet theme](#quiet-theme-two-speeds-approved-target-not-yet-built)).
+An operations console for an agent network. These seven rules describe the Console theme and bind everything built today. The approved `quiet` theme relaxes rules 1 and 2 on the surfaces it names, and keeps rules 3 to 7 ([Quiet theme](#quiet-theme-two-speeds-approved-target-foundations-built)).
 
 1. **Hard lines.** Hairline grids and rules divide space. No corner is rounder than 2 pt. No soft cards, no large radii, no drop shadows, no glass.
 2. **Data is monospaced.** Prose uses the system face. Anything that is data, a state, a count, a label or an action is monospaced.
@@ -69,6 +69,7 @@ Dark by default. The web surface (the Remote page) also has a light theme throug
 | `border` | `#383B44` | Control and chip outlines |
 | `foreground` | `#F5F5F9` | Primary ink |
 | `secondary` (`.inkSecondary`) | `#B7BAC6` | Labels, metadata, section headings |
+| `tertiary` | `#7E818C` | The quietest ink that is still read: crumbs, group names, quiet counts. No Console or Black glass component draws it yet. Increase Contrast draws it as `secondary` |
 | `focus` | `#B5D6FF` | Primary action fill, focus edge, selection marker, tool lines |
 | `working` | `#A8E0C0` | Online, success, pinned or verified, live |
 | `attention` | `#F1C587` | Waiting, busy, hot counts, status lines |
@@ -1115,9 +1116,26 @@ A failure keeps the failure renderer, a refused call keeps the blocked line, and
 
 A message goes out as the developer's text, then each attachment under a line "[Title, added from the plugin Name]". Nothing reaches the agent before Send, and nothing reaches a plugin before the developer chooses a source or a command.
 
-### Quiet theme, "Two speeds" (approved target, not yet built)
+### Quiet theme, "Two speeds" (approved target, foundations built)
 
-Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/app-restyle.md); [mockup](design/mockups/app-restyle.html). Nothing is in `tokens.json` or Swift. It is a third theme, working name `quiet`, beside Console and Black glass. **Console stays the default until the user decides otherwise** (rollout step 7). Every rule elsewhere in this document still governs Console, Black glass and everything built today. The values below are proposed, and the contrast of the new inks is not measured: measure it in step 1 and adjust before building views.
+Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/app-restyle.md); [mockup](design/mockups/app-restyle.html). It is a third theme, `quiet`, beside Console and Black glass. **Console stays the default until the user decides otherwise** (rollout step 7). Every rule elsewhere in this document still governs Console, Black glass and everything built today.
+
+**Built (rollout step 1, issue #390).** The theme's foundations are in `tokens.json` and `ThemeTokens.swift`, and the Appearance system plugin contributes it, so a person can choose it in Preferences. Choosing it changes the roles every themed component reads: inks, the lifted content surface, corners, the type scale and the status mark. No view is restyled for it, so the frames, tables, forms, wall, PiP and tray keep the layout Console gives them until steps 2 to 6. Console and Black glass draw as before.
+
+| Foundation | State |
+|---|---|
+| Colour roles, including `tertiary` in all three themes | Built. `tertiary` is `#8C8F9A` in `quiet`, measured; see below |
+| Type scale, in sentence case with no tracking | Built on the existing type roles. The 14 pt transcript is not a theme role: Pretty reads no theme |
+| Corners: 12 pt tile and panel, 7 pt control, 5 pt chip | Built on the existing radius roles. The 13 pt bubble is Pretty's own; the 8 pt rail cell and board card wait for steps 2 and 3 |
+| Status mark: a 7 pt dot plus the word in `body` | Built: `style.statusMark` `dot`, `space.statusDot` 7, `type.state` 13 regular. `ThemeStatus` reads the dot's size from the theme; Console and Black glass hold 6, the size it drew before |
+| Increase Contrast | `tertiary` rises to `secondary`; `secondary` and the outlines rise as in every theme |
+| Mode rail, sidebar, page header, tabs | Not built (step 2). They need roles this increment leaves out: the navigation fill, rail cell, row wash, group and crumb inks, and the readout and tab forms |
+| Tables, board, claims, forms; wall tile, focused worker frame, PiP, Needs-you; terminal well; tray type | Not built (steps 3 to 6) |
+| Third-party themes | `tertiary` and `space.statusDot` are not in `plugin-api/theme-tokens.schema.json`. `tokens.json` holds them under `themes.stagedRoles`, and a third-party theme draws its own `secondary` as `tertiary` and a 6 pt dot. Adding them to the schema is a contract change for the service and its generator |
+
+**Measured contrast (WCAG 2, `ThemeTests`).** The proposed `tertiary`, `#7E818C`, is about 4.3:1 on the content surface, so `quiet` holds `#8C8F9A`: about 5.2:1 on the content surface and 4.6:1 on a selected row's wash over the window. On a selected wash over the content surface it is about 4.2:1, so a selected row or card there takes `secondary`; settle this in step 3. Console and Black glass keep `#7E818C`, about 4.7:1 on `panel`. On the lightest stop of Black glass's panel gradient (`#1A1B22`) it is about 4.4:1; check it when a Black glass surface first draws `tertiary`. Every other reading ink is above 4.5:1 on its theme's `window`, `panel` and `well`.
+
+The rest of this section is the approved target. Values marked proposed are as approved; where a built value differs, the table above gives it.
 
 **The rule.** A surface is for reading or for scanning, and each gets what it needs. Both share one type scale and one corner set.
 
@@ -1133,7 +1151,7 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 | Type, system face | `pageTitle` 20 semibold, `body` 13, `control` 13 medium, `label` 12, transcript 14. Words are in sentence case: no uppercase, no tracking |
 | Type, mono | 12 for values a person would copy (IDs, paths, branches, commands, times, counts in a table); 12.5 in the harness sheet's terminal well |
 | Colour | `window` `#16171B`, content surface (`panel`) `#1D1E23`, `well` `#101114`, `foreground` `#ECEDF1`, `secondary` `#A6A9B4`, `hair` white at 8%. `focus`, `working`, `attention` and `failure` are unchanged. `live` `#D67B6A` |
-| `tertiary` (new role, all three themes) | `#7E818C` in `quiet`: crumbs, group names, quiet counts. Console and Black glass need a value for it in step 1 |
+| `tertiary` (new role, all three themes) | Proposed `#7E818C` in `quiet`; built as `#8C8F9A` after measuring. Crumbs, group names, quiet counts. Console and Black glass hold `#7E818C` |
 | Corners | 12 pt tile and panel, 7 pt control, 5 pt chip, 13 pt bubble, 8 pt mode-rail cell and board card |
 | Spacing | The existing scale (4, 8, 12, 16, 24, 32). Page gutter 24, row padding 9 |
 | Dividers | A hairline between table rows, under a tab bar and round a wall tile. None round regions |
@@ -1167,7 +1185,7 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 
 **Rollout.** Each step compares captures with the demo images, and Console and Black glass must come out unchanged.
 
-1. Add the third theme to the Appearance system plugin with the values above. Add `tertiary` and the lamp-with-body-type status mark to all three themes. Find any view that branches on a theme. No view changes. Check: `ThemeTests`.
+1. **Done (issue #390).** Add the third theme to the Appearance system plugin with the values above. Add `tertiary` and the lamp-with-body-type status mark to all three themes. Find any view that branches on a theme: none does; views switch only on a theme's `style` roles. No view changes. Check: `ThemeTests`.
 2. Main-window frame: mode rail, sidebar, page header, tabs.
 3. Data tables, board, claims, Hosts, Harnesses, setup forms.
 4. Wall tile, focused worker frame, PiP, Needs-you, together with the Pretty transcript work. Check against the approved wall and PiP screenshots.

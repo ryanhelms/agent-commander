@@ -92,9 +92,10 @@ struct ThemeHeading: View {
     }
 }
 
-/// A state: its mark and its word. Colour never carries the state alone: black glass pairs the
-/// dot with the word (and a symbol under Differentiate Without Colour), console gives each tone
-/// its own lamp shape.
+/// A state: its mark and its word. Colour never carries the state alone: black glass and quiet
+/// pair the dot with the word (and a symbol under Differentiate Without Colour), console gives
+/// each tone its own lamp shape. The dot's size and the word's type are the theme's: quiet sets
+/// a 7 pt dot beside the word in body type.
 struct ThemeStatus: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
@@ -111,7 +112,7 @@ struct ThemeStatus: View {
                 if differentiate && symbol != "circle.fill" {
                     Image(systemName: symbol).font(.system(size: theme.type.state.size - 1, weight: .semibold))
                 } else {
-                    Circle().frame(width: 6, height: 6)
+                    Circle().frame(width: theme.space.statusDot, height: theme.space.statusDot)
                 }
             }
             Text(text).lineLimit(1)

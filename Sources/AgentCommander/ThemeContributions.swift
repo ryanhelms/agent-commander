@@ -21,6 +21,10 @@ import Foundation
 //      left out. The service refuses such a file at install; the app checks again.
 //   5. A stored choice that names no registered theme draws the built-in default. The stored
 //      choice is left as it is, so the theme is back when its plugin is.
+//   6. The token contract (plugin-api/theme-tokens.schema.json) does not carry `color.tertiary`
+//      or `space.statusDot` yet. A third-party theme draws its own `secondary` as `tertiary`,
+//      which its author already chose as a reading ink, and the 6 pt status dot drawn before
+//      the role existed. When the contract gains the roles, read them here and drop this rule.
 
 /// One theme on offer.
 struct ThemeContribution: Identifiable, Equatable, Sendable {
@@ -90,6 +94,8 @@ extension Theme {
     ///
     /// The schema lets every fill be a gradient. Only the roles `Theme` holds as a `ThemeFill`
     /// draw one; any other fill role draws a gradient's first stop.
+    ///
+    /// `color.tertiary` and `space.statusDot` are not in the contract yet and are derived (rule 6).
     init?(id: ThemeID, name: String, tokens: ContractThemeTokens) {
         let read = ThemeTokenReader(tokens: tokens)
         let c = tokens.color, s = tokens.surface, t = tokens.type, p = tokens.pageType, w = tokens.wall
@@ -154,8 +160,8 @@ extension Theme {
         self.init(
             id: id, name: name,
             color: Colors(window: window, panel: panel, well: well, hair: hair, border: border, foreground: foreground,
-                          secondary: secondary, focus: focus, working: working, attention: attention, failure: failure,
-                          selection: selection, onAccent: onAccent, live: live),
+                          secondary: secondary, tertiary: secondary, focus: focus, working: working,
+                          attention: attention, failure: failure, selection: selection, onAccent: onAccent, live: live),
             contrast: Contrast(strongSecondary: strongSecondary, strongBorder: strongBorder),
             material: Material(window: material, windowFill: windowFill, canvasFill: canvasFill, opaqueCanvasFill: opaqueCanvasFill),
             surface: Surface(panelFill: panelFill, panelEdge: panelEdge, panelShadow: panelShadow,
@@ -180,13 +186,18 @@ extension Theme {
                          controlHeight: sp.controlHeight, controlHeightLarge: sp.controlHeightLarge,
                          fieldHeight: sp.fieldHeight, rowIcon: sp.rowIcon, tabHeight: sp.tabHeight,
                          chipHeightMin: sp.chipHeightMin, chipHeightMax: sp.chipHeightMax,
-                         pageInset: sp.pageInset, rowHeight: sp.rowHeight),
+                         pageInset: sp.pageInset, rowHeight: sp.rowHeight, statusDot: Theme.contractStatusDot),
             wall: Wall(headingType: headingType, headingInk: headingInk, countType: countType, countInk: countInk,
                        countFill: countFill, countEdge: countEdge, countRadius: w.countRadius,
                        groupTitleType: groupTitleType, groupNoteType: groupNoteType,
                        groupFill: groupFill, groupEdge: groupEdge, groupRadius: w.groupRadius),
             motion: Motion(fast: m.fast, standard: m.standard, slow: m.slow, pulse: m.pulse, travel: m.travel, curve: curve))
     }
+}
+
+extension Theme {
+    /// The status dot of a theme whose token file has no `space.statusDot`.
+    static let contractStatusDot: CGFloat = 6
 }
 
 /// Reads the values of one token file. A colour may name a colour role of the same file and a

@@ -2,11 +2,16 @@ import SwiftUI
 
 // ATOMIC LEVEL: Foundations (theme layer).
 // A `Theme` is one complete set of the roles that components read: colour, surface, material,
-// type, radius, line, spacing and motion. The two built-in themes mirror design/system/tokens.json
-// "themes": `blackGlass` holds today's main-window values and `console` holds DESIGN.md section 2.
-// ThemeTests compares every value here with that file. The Appearance system plugin contributes
-// both, and a third-party plugin contributes a theme as a token file with the same roles
-// (ThemeContributions.swift).
+// type, radius, line, spacing and motion. The three built-in themes mirror design/system/tokens.json
+// "themes": `blackGlass` holds the earlier main-window values, `console` holds DESIGN.md section 2
+// and `quiet` holds the foundations of DESIGN.md "Quiet theme". Console is the default; the other
+// two are chosen in Preferences. ThemeTests compares every value here with that file and measures
+// each reading ink's contrast. The Appearance system plugin contributes all three, and a
+// third-party plugin contributes a theme as a token file (ThemeContributions.swift).
+//
+// Two roles are newer than the plugin token contract: `color.tertiary` and `space.statusDot`.
+// tokens.json holds them under "themes.stagedRoles", and a third-party theme takes the derived
+// values in ThemeContributions.swift until plugin-api/theme-tokens.schema.json carries them.
 //
 // The console, the terminal and the pretty view never read a Theme. They keep `Palette`, `Term`
 // and `TypeRole` from DesignTokens.swift, so a theme switch leaves them as they are.
@@ -83,18 +88,22 @@ struct ThemeID: RawRepresentable, Hashable, Identifiable, Sendable {
 
     static let blackGlass = ThemeID(rawValue: "blackGlass")
     static let console = ThemeID(rawValue: "console")
+    static let quiet = ThemeID(rawValue: "quiet")
 
     /// The themes compiled into the app, which draw without the service.
-    static let builtIn: [ThemeID] = [.blackGlass, .console]
+    static let builtIn: [ThemeID] = [.blackGlass, .console, .quiet]
 }
 
 // MARK: - Theme
 
 struct Theme: Equatable, Sendable {
-    /// DESIGN.md section 2 "Colour". The same fourteen roles in every theme.
+    /// DESIGN.md section 2 "Colour". The same fifteen roles in every theme.
     struct Colors: Equatable, Sendable {
         let window, panel, well, hair, border: ThemeColor
-        let foreground, secondary, focus, working, attention, failure: ThemeColor
+        let foreground, secondary: ThemeColor
+        /// The quietest ink that is still read: crumbs, group names, quiet counts.
+        let tertiary: ThemeColor
+        let focus, working, attention, failure: ThemeColor
         let selection, onAccent: ThemeColor
         /// The agent is working on its turn: the Pretty live line's mark.
         let live: ThemeColor
@@ -173,6 +182,8 @@ struct Theme: Equatable, Sendable {
         let controlHeight, controlHeightLarge, fieldHeight, rowIcon: CGFloat
         let tabHeight, chipHeightMin, chipHeightMax: CGFloat
         let pageInset, rowHeight: CGFloat
+        /// The round mark of a status that is drawn as a dot beside its word.
+        let statusDot: CGFloat
     }
 
     /// The coordinator wall's own frame: its pane headings, their counts and the worker groups.
@@ -217,11 +228,15 @@ struct Theme: Equatable, Sendable {
 
     /// The built-in theme with this ID. Any other ID gives Console, the built-in default.
     static func named(_ id: ThemeID) -> Theme {
-        id == .blackGlass ? .blackGlass : .console
+        switch id {
+        case .blackGlass: .blackGlass
+        case .quiet: .quiet
+        default: .console
+        }
     }
 }
 
-// MARK: - The two built-in themes
+// MARK: - The three built-in themes
 
 private func ink(_ hex: UInt32, _ opacity: Double = 1) -> ThemeColor { ThemeColor(hex: hex, opacity: opacity) }
 private func system(_ size: CGFloat, _ weight: ThemeFont.Weight = .regular, tracking: CGFloat = 0, uppercase: Bool = false) -> ThemeFont {
@@ -236,10 +251,11 @@ extension Theme.Contrast {
 }
 
 extension Theme {
-    /// Today's main-window look.
+    /// The earlier main-window look.
     static let blackGlass: Theme = {
         let color = Colors(window: ink(0x090A0D), panel: ink(0x14151A), well: ink(0x0B0C10), hair: ink(0xFFFFFF, 0.11),
-                           border: ink(0x383B44), foreground: ink(0xF5F5F9), secondary: ink(0xB7BAC6), focus: ink(0xB5D6FF),
+                           border: ink(0x383B44), foreground: ink(0xF5F5F9), secondary: ink(0xB7BAC6),
+                           tertiary: ink(0x7E818C), focus: ink(0xB5D6FF),
                            working: ink(0xA8E0C0), attention: ink(0xF1C587), failure: ink(0xEC9B92),
                            selection: ink(0x283344), onAccent: ink(0x101825), live: ink(0xD67B6A))
         return Theme(
@@ -279,7 +295,8 @@ extension Theme {
                                control: system(13, .semibold), meta: system(12)),
             space: Space(sectionInset: 25, bandTop: 22, bandBottom: 22, sectionGap: 24,
                          controlHeight: 31, controlHeightLarge: 35, fieldHeight: 40, rowIcon: 37,
-                         tabHeight: 44, chipHeightMin: 24, chipHeightMax: 24, pageInset: 36, rowHeight: 54),
+                         tabHeight: 44, chipHeightMin: 24, chipHeightMax: 24, pageInset: 36, rowHeight: 54,
+                         statusDot: 6),
             wall: Wall(headingType: system(14, .semibold), headingInk: color.foreground,
                        countType: mono(10), countInk: ink(0xC4CFD0), countFill: ink(0xFFFFFF, 0.07),
                        countEdge: ink(0xFFFFFF, 0.12), countRadius: 4,
@@ -291,7 +308,8 @@ extension Theme {
     /// The operations-console look of DESIGN.md.
     static let console: Theme = {
         let color = Colors(window: ink(0x090A0D), panel: ink(0x14151A), well: ink(0x0B0C10), hair: ink(0x26282F),
-                           border: ink(0x383B44), foreground: ink(0xF5F5F9), secondary: ink(0xB7BAC6), focus: ink(0xB5D6FF),
+                           border: ink(0x383B44), foreground: ink(0xF5F5F9), secondary: ink(0xB7BAC6),
+                           tertiary: ink(0x7E818C), focus: ink(0xB5D6FF),
                            working: ink(0xA8E0C0), attention: ink(0xF1C587), failure: ink(0xEC9B92),
                            selection: ink(0x283344), onAccent: ink(0x101825), live: ink(0xD67B6A))
         let type = TypeScale(title: system(14, .semibold), name: system(13, .medium), body: system(13), sub: system(11),
@@ -325,12 +343,67 @@ extension Theme {
                                groupTitle: type.title, control: mono(12, .medium), meta: type.sub),
             space: Space(sectionInset: 14, bandTop: 10, bandBottom: 12, sectionGap: 18,
                          controlHeight: 24, controlHeightLarge: 28, fieldHeight: 30, rowIcon: 28,
-                         tabHeight: 34, chipHeightMin: 16, chipHeightMax: 18, pageInset: 24, rowHeight: 34),
+                         tabHeight: 34, chipHeightMin: 16, chipHeightMax: 18, pageInset: 24, rowHeight: 34,
+                         statusDot: 6),
             wall: Wall(headingType: type.heading, headingInk: color.secondary,
                        countType: type.heading, countInk: color.foreground, countFill: color.window.opacity(0),
                        countEdge: color.window.opacity(0), countRadius: 1,
                        groupTitleType: type.heading, groupNoteType: type.sub,
                        groupFill: color.panel, groupEdge: color.hair, groupRadius: 2),
+            motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut))
+    }()
+
+    /// "Two speeds": the foundations of DESIGN.md "Quiet theme". The window is the frame and the
+    /// content surface is one step up from it. Words are in the system face and sentence case;
+    /// mono is for values. `tertiary` is lifted from the proposed #7E818C, which does not reach
+    /// 4.5:1 on the content surface (ThemeTests measures both).
+    static let quiet: Theme = {
+        let white = ink(0xFFFFFF)
+        let color = Colors(window: ink(0x16171B), panel: ink(0x1D1E23), well: ink(0x101114), hair: white.opacity(0.08),
+                           border: ink(0x3D3F48), foreground: ink(0xECEDF1), secondary: ink(0xA6A9B4),
+                           tertiary: ink(0x8C8F9A), focus: ink(0xB5D6FF),
+                           working: ink(0xA8E0C0), attention: ink(0xF1C587), failure: ink(0xEC9B92),
+                           selection: ink(0x283344), onAccent: ink(0x101825), live: ink(0xD67B6A))
+        let clear = color.window.opacity(0)
+        let type = TypeScale(title: system(14, .semibold), name: system(13, .medium), body: system(13), sub: system(12),
+                             heading: system(12, .medium), state: system(13), data: mono(12),
+                             mono: mono(12), label: system(12, .medium), fingerprint: mono(11), figure: mono(13, .medium))
+        return Theme(
+            id: .quiet, name: "Quiet", color: color, contrast: .shared,
+            material: Material(window: .opaque, windowFill: color.window, canvasFill: .flat(color.panel),
+                               opaqueCanvasFill: color.panel),
+            surface: Surface(
+                panelFill: .flat(color.panel), panelEdge: color.hair,
+                panelShadow: ThemeShadow(opacity: 0, radius: 0, y: 0),
+                markFill: white.opacity(0.06), markEdge: color.hair,
+                fieldFill: color.well, fieldEdge: color.border,
+                controlFill: .flat(clear), controlEdge: color.border, controlInk: color.foreground,
+                primaryFill: .flat(color.focus), primaryEdge: color.focus,
+                chipFill: white.opacity(0.06), tagFill: white.opacity(0.06), tagEdge: clear,
+                selectedFill: .flat(white.opacity(0.07)), selectedEdge: color.border,
+                unselectedFill: clear, unselectedEdge: color.hair,
+                footerFill: color.window, headerFill: clear,
+                softInk: color.secondary, quietInk: color.tertiary,
+                attentionFill: color.attention.opacity(0.12), attentionEdge: color.attention.opacity(0.45),
+                highlightFill: color.attention, highlightInk: color.onAccent,
+                hitFill: white.opacity(0.04), hitMarker: color.focus,
+                switchTint: color.working),
+            // A state is a 7 pt dot and its word in body type; colour is kept for the state.
+            style: Style(buttonShape: .rectangle, statusMark: .dot, switchShape: .native),
+            radius: Radius(tile: 12, control: 7, chip: 5),
+            line: Line(hairline: 1, selectedMarker: 2, focusedField: 1.5),
+            type: type,
+            pageType: PageType(pageTitle: system(20, .semibold), detailTitle: type.title, sectionTitle: type.title,
+                               groupTitle: type.title, control: system(13, .medium), meta: type.sub),
+            space: Space(sectionInset: 16, bandTop: 12, bandBottom: 12, sectionGap: 24,
+                         controlHeight: 26, controlHeightLarge: 30, fieldHeight: 32, rowIcon: 28,
+                         tabHeight: 34, chipHeightMin: 18, chipHeightMax: 20, pageInset: 24, rowHeight: 34,
+                         statusDot: 7),
+            wall: Wall(headingType: system(13, .medium), headingInk: color.secondary,
+                       countType: mono(12), countInk: color.tertiary, countFill: clear,
+                       countEdge: clear, countRadius: 5,
+                       groupTitleType: system(12, .medium), groupNoteType: type.sub,
+                       groupFill: white.opacity(0.03), groupEdge: color.hair, groupRadius: 12),
             motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut))
     }()
 }

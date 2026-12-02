@@ -95,7 +95,7 @@ extension View {
 
 /// A colour role of the current theme. Increase Contrast swaps the secondary ink for
 /// `strongSecondary` and every rule or outline role for `strongBorder`, as tokens.json
-/// "appearanceOverrides" requires.
+/// "appearanceOverrides" requires. It also raises the tertiary ink one step, to `secondary`.
 struct ThemeInk: ShapeStyle {
     let role: KeyPath<Theme, ThemeColor> & Sendable
 
@@ -103,6 +103,7 @@ struct ThemeInk: ShapeStyle {
         let theme = environment.theme
         if environment.usesStrongContrast {
             if role == \Theme.color.secondary { return theme.contrast.strongSecondary.color }
+            if role == \Theme.color.tertiary { return theme.color.secondary.color }
             if Self.isOutline(role) { return theme.contrast.strongBorder.color }
         }
         return theme[keyPath: role].color

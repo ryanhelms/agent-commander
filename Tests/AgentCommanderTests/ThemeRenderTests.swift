@@ -16,9 +16,7 @@ let themeRenderDirectory = ProcessInfo.processInfo.environment["THEME_RENDER_DIR
 @MainActor @Suite struct ThemeRenderTests {
     static let size = CGSize(width: 1340, height: 1080)
 
-    static func fileName(_ page: String, _ theme: Theme) -> String {
-        "\(page)-\(theme.id == .blackGlass ? "black-glass" : "console").png"
-    }
+    static func fileName(_ page: String, _ theme: Theme) -> String { ShellRenderTests.fileName(page, theme) }
 
     static func write(_ page: some View, _ name: String, theme: Theme, to folder: URL) async throws {
         let root = ThemeCanvas { page }
