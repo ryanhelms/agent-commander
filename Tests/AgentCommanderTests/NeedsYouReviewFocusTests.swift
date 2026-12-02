@@ -83,6 +83,21 @@ struct NeedsYouReviewHarnessList: View {
     }
 }
 
+private struct NeedsYouRevealProbe: View {
+    let harness: NeedsYouReviewHarness
+    let mounted: () -> Void
+    let revealChanged: (Bool) -> Void
+
+    var body: some View {
+        Button("Resource") {}
+            .onAppear(perform: mounted)
+            .modifier(NeedsYouRowReveal(id: harness.review.returnTo?.id))
+            .onPreferenceChange(PageRevealKey.self) { targets in
+                revealChanged(targets.contains { $0.id == "N-1" })
+            }
+    }
+}
+
 @MainActor @Suite(.serialized) struct NeedsYouReviewFocusTests {
     static let inbox = NeedsYouInbox(items: [
         NeedsYouReviewTests.item("Q-018"),
@@ -138,6 +153,21 @@ struct NeedsYouReviewHarnessList: View {
                                                       charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
             window.sendEvent(event)
         }
+    }
+
+    @Test func revealingARowKeepsItsMountedControl() async throws {
+        let harness = NeedsYouReviewHarness()
+        var mounts = 0
+        var revealed = false
+        let probe = NeedsYouRevealProbe(harness: harness, mounted: { mounts += 1 }, revealChanged: { revealed = $0 })
+        let window = try await Self.host(probe, width: 1_280)
+        defer { window.close() }
+        try #require(mounts == 1)
+
+        harness.review.open("N-1")
+        harness.review.close(rows: ["N-1"])
+        try #require(try await Self.wait(in: window, upTo: .seconds(10)) { revealed })
+        #expect(mounts == 1)
     }
 
     @Test(arguments: [700.0, 1_200.0])

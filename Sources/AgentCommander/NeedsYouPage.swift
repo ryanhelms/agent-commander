@@ -502,7 +502,8 @@ struct NeedsYouRowReveal: ViewModifier {
     let id: String?
 
     func body(content: Content) -> some View {
-        if let id { content.shellRevealed(id) } else { content }
+        // Keep the row mounted when the return publishes its reveal target.
+        content.shellRevealed(id)
     }
 }
 
