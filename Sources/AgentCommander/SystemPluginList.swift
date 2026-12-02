@@ -74,6 +74,10 @@ extension SystemPlugins {
         agentsPresentation(for: ui).newRun
     }
 
+    @MainActor static func consoleInspectors(for ui: CockpitPresentationState) -> AgentsConsoleInspectors {
+        agentsPresentation(for: ui).consoleInspectors
+    }
+
     @MainActor static func wallNavigation(for ui: CockpitPresentationState) -> AgentsWallNavigation {
         agentsPresentation(for: ui).wall
     }
@@ -84,6 +88,24 @@ extension SystemPlugins {
 
     static func localWallReturnTarget(_ id: String?, in run: RunContent) -> String? {
         WallFocus.returnTarget(preferred: id, layout: run.wall, coordinator: run.coordinator?.id)
+    }
+}
+
+extension CockpitScreen {
+    var consoleInspectorAccess: some ViewModifier {
+        AgentsConsoleInspectorAccess(inspectors: SystemPlugins.consoleInspectors(for: ui), actions: actions)
+    }
+
+    func consoleSource(for worker: WorkerPresentation) -> ConsoleSourceAccess? {
+        SystemPlugins.consoleInspectors(for: ui).sourceAccess(worker, content: content, actions: actions)
+    }
+
+    func consoleProviderSession(for worker: WorkerPresentation) -> ProviderSessionAccess? {
+        SystemPlugins.consoleInspectors(for: ui).providerSessionAccess(worker, actions: actions)
+    }
+
+    func closeConsoleSource() {
+        SystemPlugins.consoleInspectors(for: ui).sourceWorkerID = nil
     }
 }
 

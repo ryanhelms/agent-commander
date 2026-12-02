@@ -210,6 +210,7 @@ struct WallRoute: Equatable {
 final class AgentsPresentationSession: WindowSession {
     let newRun = AgentsNewRunSession()
     let wall = AgentsWallNavigation()
+    let consoleInspectors = AgentsConsoleInspectors()
 }
 
 @Observable @MainActor

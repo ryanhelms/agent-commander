@@ -204,33 +204,9 @@ final class CockpitPresentationState {
     /// reply has no text field to hold focus, still advances. Cleared when the developer picks
     /// another request by hand or it is no longer pending.
     var reachedRequestID: String?
-    /// Worker whose source inspector is open. The console showing that worker presents it; the
-    /// cockpit page starts and abandons the reading as this changes.
-    var sourceInspectorWorkerID: String?
-    /// Worker whose provider-session panel is open. The console showing that worker presents it;
-    /// the cockpit page starts and abandons the reading as this changes.
-    var providerSessionWorkerID: String?
     /// Worker whose input-request panel is open. The console showing that worker presents it; the
     /// cockpit page starts and abandons the reading as this changes.
     var elicitationWorkerID: String?
-
-    /// Opens a worker's source inspector on its console, once the menu or list that asked for it
-    /// has closed and, after a reveal, once that console is in place.
-    func presentSource(of workerID: String, after delay: Duration = .milliseconds(120)) {
-        Task {
-            try? await Task.sleep(for: delay)
-            sourceInspectorWorkerID = workerID
-        }
-    }
-
-    /// Opens a worker's provider-session panel on its console, once the menu that asked for it
-    /// has closed.
-    func presentProviderSession(of workerID: String, after delay: Duration = .milliseconds(120)) {
-        Task {
-            try? await Task.sleep(for: delay)
-            providerSessionWorkerID = workerID
-        }
-    }
 
     /// Opens a worker's input-request panel on its console, once the menu that asked for it has
     /// closed.
@@ -239,18 +215,6 @@ final class CockpitPresentationState {
             try? await Task.sleep(for: delay)
             elicitationWorkerID = workerID
         }
-    }
-
-    /// Source access for a compact request surface (the PiP, in the window or floating). Its
-    /// action shows the asking worker's console and opens the inspector there.
-    func sourcePointer(for request: RequestPresentation, intents: ConsoleSourceIntents?,
-                       reveal: @escaping () -> Void) -> ConsoleSourceAccess? {
-        guard let session = request.workerSession, intents != nil else { return nil }
-        return ConsoleSourceAccess(workerName: request.workerName, client: request.client, session: session,
-                                   open: { [weak self] in
-                                       reveal()
-                                       self?.presentSource(of: request.workerID, after: .milliseconds(400))
-                                   })
     }
 
     /// Shows this request in the attention surfaces, picked by hand (Also pending, the stack's
@@ -575,9 +539,6 @@ struct WindowRunWorkspace {
     let showProject: (() -> Void)?
     /// Goes back to the run and worker recorded before a request was followed.
     let followReturn: @MainActor (ReturnTarget) -> Void
-    /// The coordinator console's source and provider-session access, as the tiles have theirs.
-    let source: @MainActor (WorkerPresentation) -> ConsoleSourceAccess?
-    let providerSession: @MainActor (WorkerPresentation) -> ProviderSessionAccess?
     /// The worker region closed while the run was in front.
     let workerPaneClosed: @MainActor () -> Void
     /// Workers moved between groups: where each sat before and sits now, by worker ID.
@@ -699,14 +660,6 @@ struct CockpitScreen: View {
         ui.stopWorkerCandidate.map { "Stop \($0.name)?" } ?? "Stop worker?"
     }
 
-    /// Opens a worker's Source inspector. Nil when the service offers no source. The closure is
-    /// typed as main-actor where it is written, so it is never converted from an unisolated one.
-    private var openSource: (@MainActor (_ workerID: String) -> Void)? {
-        guard actions.source != nil else { return nil }
-        let present: @MainActor (String) -> Void = { workerID in ui.presentSource(of: workerID) }
-        return present
-    }
-
     /// What a console's background stack may do here: go to a worker of the selected run, and
     /// open a pending request where it is answered. Offline, the stack draws no spinner or timer.
     private var backgroundWork: BackgroundWorkAccess {
@@ -737,7 +690,6 @@ struct CockpitScreen: View {
         // Reactions to data sit apart from the window chrome, which keeps each expression small
         // enough for the type checker.
         chrome
-            .consoleRecordAccess(actions, openSource: openSource)
             .environment(\.backgroundWork, backgroundWork)
             .onChange(of: run?.id) { _, _ in runChanged() }
             // A key command is run here, where the page's values are current.
@@ -746,11 +698,7 @@ struct CockpitScreen: View {
             .onChange(of: content.pending.map(\.id)) { old, new in pendingChanged(from: old, to: new) }
             .onChange(of: disconnectedRequestIDs) { old, new in disconnectedRequestsChanged(from: old, to: new) }
             .onChange(of: heldReplyRequestIDs) { old, new in heldReplyRequestsChanged(from: old, to: new) }
-            // One inspector at a time. Opening it on a worker starts that worker's reading, and
-            // closing it or moving to another worker abandons the one in flight.
-            .onChange(of: ui.sourceInspectorWorkerID) { _, workerID in actions.source?.inspect(workerID) }
-            // The same for the provider-session panel: one worker at a time, read while it is open.
-            .onChange(of: ui.providerSessionWorkerID) { _, workerID in actions.providerSession?.inspect(workerID) }
+            .modifier(consoleInspectorAccess)
             // And for input requests: read on opening and while open, dropped on closing.
             .onChange(of: ui.elicitationWorkerID) { _, workerID in actions.elicitations?.inspect(workerID) }
             .onAppear { seedFocus() }
@@ -1391,8 +1339,6 @@ struct CockpitScreen: View {
             show: { place in show(place: place) },
             showProject: backToProject,
             followReturn: { target in followReturn(target) },
-            source: { worker in sourceAccess(worker) },
-            providerSession: { worker in providerSessionAccess(worker) },
             // The last worker left: a pane that had the keyboard is gone, so it goes to the coordinator.
             workerPaneClosed: { workerPaneClosed() },
             // A worker moved into or out of a group: the keyboard stays with it.
@@ -1472,42 +1418,14 @@ struct CockpitScreen: View {
         return WorkerTile(worker: worker, variant: variant, identityOnly: identityOnly,
                           isKeyFocused: paneFocus == worker.id,
                           reply: variant == .focused ? replyContext : nil, actions: tileActions,
-                          menuPresented: menuPresented, source: sourceAccess(worker),
-                          providerSession: providerSessionAccess(worker),
+                          menuPresented: menuPresented, source: consoleSource(for: worker),
+                          providerSession: consoleProviderSession(for: worker),
                           elicitations: elicitationAccess(worker))
             .focusable()
             .focusEffectDisabled()
             .focused(focus.panes, equals: worker.id)
             .simultaneousGesture(TapGesture().onEnded { ui.returnFocusWorkerID = worker.id })
             .modifier(ConsoleVisibilityReport(key: ConsoleVisibility.key(variant, worker.id), ui: ui))
-    }
-
-    /// Source access for a console that hosts the inspector: a wall tile, the focused worker or
-    /// the coordinator. Nil for a worker without a provider session, and where no source can be
-    /// read, so those consoles are unchanged. The inspection is handed over only when it is this
-    /// worker's, so another worker's records are never drawn here.
-    private func sourceAccess(_ worker: WorkerPresentation) -> ConsoleSourceAccess? {
-        guard let session = worker.session, let intents = actions.source else { return nil }
-        let id = worker.id
-        let isPresented = Binding(
-            get: { ui.sourceInspectorWorkerID == id },
-            set: { shown in
-                if shown { ui.sourceInspectorWorkerID = id }
-                else if ui.sourceInspectorWorkerID == id { ui.sourceInspectorWorkerID = nil }
-            })
-        let panel = ConsoleSourceAccess.Panel(
-            isPresented: isPresented,
-            inspection: content.sourceInspection.flatMap { $0.workerID == id ? $0 : nil },
-            select: { source in intents.select(source) },
-            loadMore: { intents.loadMore() },
-            retry: { intents.retry() },
-            copy: { text in copy(text) },
-            follow: { intents.follow?() },
-            // Changes when the worker gains an entry or changes state, not as text streams into
-            // an entry, so the open source is checked for new records at that pace.
-            revision: "\(worker.transcript.count) \(worker.state)")
-        return ConsoleSourceAccess(workerName: worker.name, client: worker.client, session: session,
-                                   open: { ui.presentSource(of: id) }, panel: panel)
     }
 
     /// File context for a worker's focused follow-up, bound to that worker's checkout and the
@@ -1521,33 +1439,6 @@ struct CockpitScreen: View {
             snapshotUnavailable: scope.snapshotUnavailableReason,
             prepare: { url, kind in prepare(url, kind, scope) },
             send: { text, context in await sendContext(id, text, context) })
-    }
-
-    /// Provider-session access for a console: a wall tile, the focused worker or the coordinator.
-    /// Nil where `ProviderSessionAccess.isOffered` says the worker has no action and where the
-    /// service offers none. The reading is handed over only when it is this worker's, and reattach
-    /// always names this worker.
-    private func providerSessionAccess(_ worker: WorkerPresentation) -> ProviderSessionAccess? {
-        guard ProviderSessionAccess.isOffered(to: worker), let intents = actions.providerSession else { return nil }
-        let session = worker.session
-        let id = worker.id
-        let isPresented = Binding(
-            get: { ui.providerSessionWorkerID == id },
-            set: { shown in
-                if shown { ui.providerSessionWorkerID = id }
-                else if ui.providerSessionWorkerID == id { ui.providerSessionWorkerID = nil }
-            })
-        let panel = ProviderSessionAccess.Panel(
-            isPresented: isPresented,
-            inspection: intents.inspection().flatMap { $0.workerID == id ? $0 : nil },
-            refresh: { intents.refresh() },
-            discover: { intents.discover() },
-            loadMore: { intents.loadMore() },
-            reattach: { acknowledge in intents.reattach(id, acknowledge) },
-            copy: { text in copy(text) },
-            isCoordinator: worker.isCoordinator)
-        return ProviderSessionAccess(workerID: id, workerName: worker.name, client: worker.client, session: session,
-                                     open: { ui.presentProviderSession(of: id) }, panel: panel)
     }
 
     /// Input-request access for a worker console: a wall tile or the focused worker. Nil for a
@@ -1886,7 +1777,7 @@ struct CockpitScreen: View {
         ui.zoomAfterSelection = nil
         resetLocalWall()
         ui.showingRunDetails = false
-        ui.sourceInspectorWorkerID = nil
+        closeConsoleSource()
         // A panel left open on the previous run's worker would keep reading it out of view.
         ui.elicitationWorkerID = nil
         ui.returnFocusWorkerID = ui.zoomedWorkerID ?? run?.coordinator?.id

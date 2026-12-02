@@ -133,11 +133,12 @@ struct AgentsWall: View {
             }
             if let coordinator = run.coordinator {
                 let sendMessage: ((String) -> Void)? = actions.messageCoordinator.map { send in { text in send(run.id, text) } }
+                let inspectors = SystemPlugins.consoleInspectors(for: ui)
                 CoordinatorConsole(coordinator: coordinator, assignment: run.task, startedAt: run.startedAt,
                                    awaiting: run.awaiting, isKeyFocused: paneFocus == coordinator.id,
                                    sendMessage: sendMessage, sendFollowUp: coordinatorFollowUp(coordinator),
-                                   source: window.source(coordinator),
-                                   providerSession: window.providerSession(coordinator)) { request in
+                                   source: inspectors.sourceAccess(coordinator, content: content, actions: actions),
+                                   providerSession: inspectors.providerSessionAccess(coordinator, actions: actions)) { request in
                     window.open(request)
                 }
                 .focusable()

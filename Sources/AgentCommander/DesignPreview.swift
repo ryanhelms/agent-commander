@@ -686,7 +686,7 @@ final class PreviewStore {
         try? await Task.sleep(for: .milliseconds(700))
         guard !Task.isCancelled, self.visit == visit else { return }
         if scenario == .tileControls { ui.actionMenuWorkerID = "W-043" }
-        if let inspected { ui.sourceInspectorWorkerID = inspected }
+        if let inspected { SystemPlugins.consoleInspectors(for: ui).sourceWorkerID = inspected }
     }
 }
 
