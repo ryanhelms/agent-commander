@@ -96,11 +96,13 @@ import Testing
         #expect(tray.destination(in: counting) == CommanderOpenDestination(place: NetworkPlace.approvals, server: "srv-studio", item: .approval("ap-2")))
     }
 
-    @Test func onlyAnApprovalAndAKnowledgeItemAreAwaited() {
+    @Test func onlyAnApprovalAHandoffAndAKnowledgeItemAreAwaited() {
         #expect(CommanderOpenRequest.pageAwaits(.approval("ap-2")))
         // Knowledge looks for a linked item, and its version, itself (TeamsKnowledgeLinkTests).
         #expect(CommanderOpenRequest.pageAwaits(.knowledge("k-1")) && CommanderOpenRequest.pageAwaits(.knowledge("k-1", version: 2)))
-        for item: CommanderOpenRequest.Item in [.handoff(request: "rq-1"), .thread(request: "rq-1", title: ""), .audit(resource: "res-1"),
+        // Hand-offs looks for a linked hand-off itself (NetworkHandoffLinkTests).
+        #expect(CommanderOpenRequest.pageAwaits(.handoff(request: "rq-1")))
+        for item: CommanderOpenRequest.Item in [.thread(request: "rq-1", title: ""), .audit(resource: "res-1"),
                                                 .fanout(request: "fo-1"), .group("g-1"), .workspace("ws-1"), .host(resource: "res-1"),
                                                 .reputation(resource: "res-1"), .server,
                                                 .remoteWorker(resource: "res-1"), .review(request: "rv-1")] {

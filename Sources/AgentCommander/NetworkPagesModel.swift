@@ -115,6 +115,8 @@ struct NetworkPagesContent {
     var route = MultiplayerTrayRoute.home
     /// The approval a link named, while the window still looks for it or has found nothing.
     var linkedApproval: NetworkLinkedApproval? = nil
+    /// The hand-off a link named, while the route still names it (NetworkHandoffLink.swift).
+    var linkedHandoff: NetworkLinkedHandoff? = nil
     var servers: [Server] = []
     /// The latest status or result of a hand-off, by request.
     var reports: [String: MultiplayerHandoffReport] = [:]
@@ -651,6 +653,8 @@ struct NetworkPagesSelection: Equatable {
     /// How each approval's review is shown, and the row a closed review hands the keyboard to
     /// (NetworkApprovalReview.swift).
     var approvalReview = NetworkApprovalReviewState()
+    /// The same for the Hand-offs review, by the sent request's row (`server/request`).
+    var handoffReview = NetworkApprovalReviewState()
 }
 
 /// A composer the network model hosts for a view outside the tray, with what it is for.

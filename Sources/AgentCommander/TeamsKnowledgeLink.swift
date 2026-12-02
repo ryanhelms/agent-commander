@@ -19,7 +19,6 @@ import Foundation
 /// Identifies one knowledge item on one server, and optionally one version of it. It opens the
 /// item where it is listed and carries no action or authority.
 struct TeamsKnowledgeLink: Equatable, Sendable {
-    private static let scheme = "agentcommander"
     private static let location = "teams/knowledge"
     private static let serverKey = "server"
     private static let itemKey = "item"
@@ -48,21 +47,10 @@ struct TeamsKnowledgeLink: Equatable, Sendable {
     /// or empty value, malformed percent-encoding, or a version that is not written as a positive
     /// whole number in plain decimal digits. Each value is decoded once.
     init?(address: String) {
-        guard let mark = address.range(of: "://"), address[..<mark.lowerBound].lowercased() == Self.scheme else { return nil }
-        let rest = address[mark.upperBound...]
-        guard !rest.contains("#"), let question = rest.firstIndex(of: "?") else { return nil }
-        // The host is the Teams mode and the path is the Knowledge place, with nothing beside them.
-        guard let slash = rest[..<question].firstIndex(of: "/"),
-              rest[..<slash].lowercased() + String(rest[slash..<question]) == Self.location else { return nil }
-        var values: [String: String] = [:]
-        for pair in rest[rest.index(after: question)...].split(separator: "&", omittingEmptySubsequences: false) {
-            let parts = pair.split(separator: "=", omittingEmptySubsequences: false)
-            guard parts.count == 2, let key = [Self.serverKey, Self.itemKey, Self.versionKey].first(where: { $0 == parts[0] }),
-                  values[key] == nil, let value = Self.decoded(parts[1]) else { return nil }
-            values[key] = value
-        }
-        guard let server = values[Self.serverKey], let item = values[Self.itemKey] else { return nil }
-        var named: Int? = nil
+        guard let values = CommanderLinkQuery.parse(address, location: Self.location,
+                                                    keys: [Self.serverKey, Self.itemKey, Self.versionKey]),
+              let server = values[Self.serverKey], let item = values[Self.itemKey] else { return nil }
+        var named: Int?
         if let written = values[Self.versionKey] {
             // A version that can't be read is never dropped: that would open the latest in its place.
             guard let number = Self.number(written) else { return nil }
@@ -78,29 +66,11 @@ struct TeamsKnowledgeLink: Equatable, Sendable {
         return value
     }
 
-    /// One query value, decoded once. Nil when a "%" is not followed by two hex digits or the
-    /// bytes are not UTF-8.
-    private static func decoded(_ raw: Substring) -> String? {
-        let bytes = Array(raw.utf8)
-        for (index, byte) in bytes.enumerated() where byte == UInt8(ascii: "%") {
-            guard index + 2 < bytes.count, isHex(bytes[index + 1]), isHex(bytes[index + 2]) else { return nil }
-        }
-        return String(raw).removingPercentEncoding
-    }
-
-    private static func isHex(_ byte: UInt8) -> Bool {
-        (48...57).contains(byte) || (65...70).contains(byte) || (97...102).contains(byte)
-    }
-
-    /// What a value keeps as it is. Everything else is percent-encoded, once.
-    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-
-    /// The one address of this link: the server, the item, then the version when one is named.
+    /// The canonical address with the server, item and optional version in that order.
     var url: URL? {
-        guard let server = server.addingPercentEncoding(withAllowedCharacters: Self.unreserved),
-              let item = item.addingPercentEncoding(withAllowedCharacters: Self.unreserved) else { return nil }
-        let suffix = version.map { "&\(Self.versionKey)=\($0)" } ?? ""
-        return URL(string: "\(Self.scheme)://\(Self.location)?\(Self.serverKey)=\(server)&\(Self.itemKey)=\(item)\(suffix)")
+        var values = [(Self.serverKey, server), (Self.itemKey, item)]
+        if let version { values.append((Self.versionKey, String(version))) }
+        return CommanderLinkQuery.url(location: Self.location, values: values)
     }
 
     /// The request the link opens: Knowledge, with that item in its review on the version named.

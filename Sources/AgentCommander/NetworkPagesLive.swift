@@ -28,6 +28,7 @@ extension NetworkPagesContent {
         self.init(now: now ?? model.currentDate())
         route = state.route
         linkedApproval = state.linkedApproval
+        linkedHandoff = state.linkedHandoff
         servers = model.servers.map { summary in
             var server = Server(summary: summary)
             let session = model.session(summary.id)
@@ -267,11 +268,33 @@ final class NetworkPagesLiveState {
         }
     }
 
+    /// The hand-off a link named, while the route still names it (NetworkHandoffLink.swift).
+    private(set) var linkedHandoff: NetworkLinkedHandoff?
+    /// Counts the hand-off links opened, as `linkedOpens` counts the approval links.
+    private var linkedHandoffOpens = 0
+
+    /// Opens a hand-off from a link. Only the window's route moves. Nothing is checked, read,
+    /// applied or sent here: the page reads the hand-off from the person's own sent list, and says
+    /// it is looking until that list has had time to arrive.
+    func open(linkedHandoff id: String, on server: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+        open(.share(server, .handoffDetail(request: id)))
+        linkedHandoff = NetworkLinkedHandoff(server: server, handoff: id)
+        linkedHandoffOpens += 1
+        let opened = linkedHandoffOpens
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            // Only the latest link's own wait settles it.
+            guard let self, self.linkedHandoffOpens == opened, self.linkedHandoff?.names(id, on: server) == true else { return }
+            self.linkedHandoff?.isSettled = true
+        }
+    }
+
     /// Shows a page of the window. Confirmations of the page left behind are put away, and so is
-    /// a link's approval once the route names anything else.
+    /// a link's approval or hand-off once the route names anything else.
     func open(_ next: MultiplayerTrayRoute) {
         route = next
         linkedApproval = nil
+        linkedHandoff = nil
         confirmingTrust = nil
         confirmingPost = false
         selection.apply = nil

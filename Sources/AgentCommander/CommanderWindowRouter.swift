@@ -14,7 +14,41 @@ import SwiftUI
 //   CommanderOpenRequest.init(page:server:)   the tray's moved pages as requests
 //   CommanderOpenRequest.landingCrumbs        the breadcrumb to where a request lands, for a link's label
 //   CommanderOpenRequest.isLink               the request came from an address (NetworkApprovalLink.swift,
-//                                             TeamsKnowledgeLink.swift)
+//                                             NetworkHandoffLink.swift, TeamsKnowledgeLink.swift)
+
+/// Reads and writes query values for the app's read-only review links. Each feature supplies
+/// its accepted path and keys, then validates the decoded values before opening a route.
+enum CommanderLinkQuery {
+    private static let scheme = "agentcommander"
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    static func parse(_ address: String, location: String, keys: Set<String>) -> [String: String]? {
+        guard let mark = address.range(of: "://"), address[..<mark.lowerBound].lowercased() == scheme else { return nil }
+        let rest = address[mark.upperBound...]
+        guard !rest.contains("#"), let question = rest.firstIndex(of: "?"),
+              let slash = rest[..<question].firstIndex(of: "/"),
+              rest[..<slash].lowercased() + String(rest[slash..<question]) == location else { return nil }
+
+        var values: [String: String] = [:]
+        for pair in rest[rest.index(after: question)...].split(separator: "&", omittingEmptySubsequences: false) {
+            let parts = pair.split(separator: "=", omittingEmptySubsequences: false)
+            guard parts.count == 2 else { return nil }
+            let key = String(parts[0])
+            guard keys.contains(key), values[key] == nil, let value = String(parts[1]).removingPercentEncoding else { return nil }
+            values[key] = value
+        }
+        return values
+    }
+
+    static func url(location: String, values: [(key: String, value: String)]) -> URL? {
+        var parts: [String] = []
+        for (key, value) in values {
+            guard let encoded = value.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+            parts.append("\(key)=\(encoded)")
+        }
+        return URL(string: "\(scheme)://\(location)?\(parts.joined(separator: "&"))")
+    }
+}
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
 struct CommanderOpenRequest: Equatable, Sendable {
@@ -92,7 +126,8 @@ extension CommanderOpenRequest {
         switch item {
         // Approvals says "Looking", then "Not found", for an approval no list holds.
         // Knowledge does the same for an item, and its version, that no library lists yet.
-        case .approval, .knowledge: return true
+        // Hand-offs does the same for a hand-off the person's own sent list does not hold.
+        case .approval, .knowledge, .handoff: return true
         default: return false
         }
     }
@@ -371,7 +406,13 @@ extension CommanderOpenDestination {
         switch item {
         case .approval(let id):
             if isAwaited { ui.networkPages.open(linkedApproval: id, on: server) } else { ui.networkPages.open(.share(server, .approval(id))) }
-        case .handoff(let request): network.openWork(.handoff, request: request, on: server)
+        case .handoff(let request):
+            // A link is looked for by the page. A tray request was checked, so it opens as its row does.
+            if isAwaited {
+                ui.networkPages.open(linkedHandoff: request, on: server)
+            } else {
+                network.openWork(.handoff, request: request, on: server)
+            }
         case .thread(let request, let title): network.openThread(request, title: title, on: server)
         case .audit(let resource): network.openAudit(resource, on: server)
         case .fanout(let request): network.openWork(.fanout, request: request, on: server)

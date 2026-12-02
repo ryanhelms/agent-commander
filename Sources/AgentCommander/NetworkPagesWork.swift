@@ -22,6 +22,11 @@ struct NetworkWorkTable: View {
     let now: Date
     var compact = false
     let empty: String
+    /// The rows' leaves in the window's keyboard focus, and where VoiceOver's focus on a row is
+    /// kept, so a closed review can hand both back to its row. Nil draws rows that take neither.
+    var focus: (rows: WindowFocusScope, voiceOver: AccessibilityFocusState<String?>.Binding)? = nil
+    /// Copies a hand-off row's link, from its context menu. Nil offers no menu.
+    var copyLink: ((NetworkWorkRow) -> Void)? = nil
     let open: (NetworkWorkRow) -> Void
 
     private static let title = ShellColumn(title: "request")
@@ -35,7 +40,8 @@ struct NetworkWorkTable: View {
                    items: rows, empty: empty) { row in
             ShellTableRow(isSelected: row.id == selected,
                           spoken: "\(row.kind.title): \(row.title), \(row.target) on \(row.serverName)" + (row.state.isEmpty ? "" : ", \(row.state)"),
-                          select: { open(row) }) {
+                          select: { open(row) },
+                          focus: focus.map { (scope: $0.rows, voiceOver: $0.voiceOver, key: row.id) }) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: row.kind.symbol, tone: row.tone == .failure ? .failure : .neutral, size: 20)
                     ShellCellText(title: row.title, detail: compact ? "\(row.target), \(row.serverName)" : row.target)
@@ -51,33 +57,91 @@ struct NetworkWorkTable: View {
             }
             .padding(.vertical, compact ? Space.xs : 0)
             .accessibilityIdentifier("network-work-\(row.id)")
+            // The link opens this hand-off on its page and nothing more: no action travels with it.
+            .contextMenu {
+                if let copyLink, row.kind == .handoff {
+                    Button("Copy Link to Hand-off") { copyLink(row) }
+                }
+            }
         }
     }
 }
 
 // MARK: - Hand-offs
 
-/// Network, Hand-offs: hand-offs and reviews you sent, and the open one's status, result and artifacts.
+/// Network, Hand-offs: hand-offs and reviews you sent, and the open one's status, result and
+/// artifacts. The open request is in its review, with the parts of the Approvals review: beside
+/// the table in the page's inspector column, or as a full view over the page, chosen per request
+/// (`NetworkApprovalReviewState`). In a window too narrow for both, it is the full view. Opening
+/// one checks, reads and applies nothing: those stay the inspector's own buttons.
 struct NetworkHandoffsPage: View {
+    @Environment(\.theme) private var theme
     let pages: NetworkPages
+    /// The row VoiceOver is on. The keyboard's row is the window's (`handoffRows`).
+    @AccessibilityFocusState private var spokenRow: String?
 
     var body: some View {
+        if let focus = pages.focus {
+            page(focus)
+        } else {
+            WindowFocusHolder { page($0) }
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus) }
+    }
+
+    /// The page with the open request beside its table, or under its full view. The page stays in
+    /// place under a full view, so closing it returns to the same row at the same scroll position.
+    private func reviewed(width: CGFloat, _ focus: WindowFocus) -> some View {
         let state = pages.content, actions = pages.actions
         let rows = state.workRows
-        NetworkPageScaffold(place: NetworkPlace.handoffs, pages: pages) {
+        let opened = open(in: rows)
+        let key = openKey
+        let review = pages.selection.handoffReview
+        let shown = key.map { NeedsYouReviewLayout.shown(review.mode(for: $0), width: width) }
+        return NetworkPageScaffold(place: NetworkPlace.handoffs, pages: pages) {
             NetworkSplit {
                 VStack(alignment: .leading, spacing: Space.s) {
                     ShellBandHeading(title: "Sent by you", count: state.sent.figure,
                                      note: "Hand off a task from a friend’s agent in the Directory.")
-                    NetworkWorkTable(rows: rows, selected: open(in: rows)?.id, now: state.now,
-                                     empty: "You have handed nothing off yet.") { row in
+                    NetworkWorkTable(rows: rows, selected: opened?.id, now: state.now,
+                                     empty: "You have handed nothing off yet.",
+                                     focus: (rows: focus.handoffRows, voiceOver: $spokenRow),
+                                     // The link opens this hand-off here and nothing more.
+                                     copyLink: { row in _ = NetworkHandoffLink.copy(handoff: row.request, on: row.server) }) { row in
                         if row.kind == .review { actions.openReview(row.request, row.server) } else { actions.openHandoff(row.request, row.server) }
                     }
+                    .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.id), isCovered: key != nil,
+                                                       rows: focus.handoffRows, voiceOver: $spokenRow))
                 }
             } inspector: {
-                inspector(open(in: rows))
+                if let key {
+                    // A full view draws the review over the page, so the column is left empty under it.
+                    if shown == .aside {
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            bar(opened, key: key, shown: .aside, width: width).themePanel()
+                            inspector(opened)
+                        }
+                    }
+                } else {
+                    inspector(nil)
+                }
             }
         }
+        .disabled(shown == .full)
+        .accessibilityHidden(shown == .full)
+        // The table keeps its least width, which can be more than a narrow canvas holds. The full
+        // view takes the canvas's own width, as the Needs you review does, so it ends inside it.
+        .overlay(alignment: .topLeading) {
+            if shown == .full, let key {
+                fullReview(opened, key: key, width: width)
+                    .frame(width: width)
+                    .transition(.opacity)
+            }
+        }
+        .animation(theme.motion.animation(theme.motion.standard), value: shown)
     }
 
     private func open(in rows: [NetworkWorkRow]) -> NetworkWorkRow? {
@@ -89,13 +153,78 @@ struct NetworkHandoffsPage: View {
         }
     }
 
+    /// The route's request as its row's ID, `server/request`, whether or not the list holds it.
+    private var openKey: String? {
+        guard let page = pages.content.sharePage else { return nil }
+        switch page.page {
+        case .handoffDetail(let request), .review(let request): return "\(page.server)/\(request)"
+        default: return nil
+        }
+    }
+
+    // MARK: The review
+
+    /// The review's first row, the Needs you review's own: the named way back or the title, the
+    /// mode, the link and close. It checks, applies and posts nothing.
+    private func bar(_ row: NetworkWorkRow?, key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        // A link is offered only for a hand-off the person's own sent list holds.
+        let link = row.flatMap { $0.kind == .handoff ? NetworkHandoffLink(server: $0.server, handoff: $0.request) : nil }
+        return NeedsYouReviewBar(shown: shown, mode: pages.selection.handoffReview.mode(for: key),
+                                 offersAside: NeedsYouReviewLayout.fitsAside(width: width),
+                                 link: link?.url?.absoluteString,
+                                 origin: NetworkPlace.title(NetworkPlace.handoffs), identifier: "network-handoff-review") { action in
+            switch action {
+            case .close: close(key)
+            case .setMode(let mode):
+                var next = pages.selection
+                next.handoffReview.setMode(mode, for: key)
+                pages.actions.select(next)
+            case .copy:
+                if let link { NetworkHandoffLink.copy(handoff: link.handoff, on: link.server) }
+            case .answer, .choose, .openSource:
+                // The bar sends none of these: every action is the inspector's own button.
+                break
+            }
+        }
+    }
+
+    /// Close, the named Back and Escape: the review closes and the keyboard goes back to the
+    /// request's own row when the table still lists it.
+    private func close(_ key: String) {
+        var next = pages.selection
+        next.handoffReview.close(key)
+        pages.actions.select(next)
+        pages.actions.close()
+    }
+
+    /// The request as a full view: the bar, then the same inspector at a reading measure.
+    private func fullReview(_ row: NetworkWorkRow?, key: String, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            bar(row, key: key, shown: .full, width: width)
+            ThemeRule()
+            ScrollView(.vertical) {
+                inspector(row)
+                    .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Review of \(row?.title ?? "a linked hand-off")")
+        .accessibilityIdentifier("network-handoff-review")
+    }
+
     @ViewBuilder private func inspector(_ row: NetworkWorkRow?) -> some View {
         let state = pages.content, actions = pages.actions
         let server = row.flatMap { state.server($0.server) }
+        // The review's bar closes it, so the inspectors have no close of their own.
         if let row, row.kind == .handoff, let sent = server?.handoffs.first(where: { $0.request == row.request }) {
             let draft = pages.selection.apply.flatMap { $0.server == row.server && $0.request == sent.request ? $0 : nil }
             NetworkInspector(title: "Hand-off", serverID: row.server, serverName: row.serverName,
-                             note: actions.apply == nil ? "Apply an artifact from the network panel." : nil, close: actions.close) {
+                             note: actions.apply == nil ? "Apply an artifact from the network panel." : nil) {
                 // First in the inspector, so the confirmation and each result are in view without scrolling.
                 NetworkApplyBand(outcomes: NetworkApplyOutcome.list(for: sent.request, on: row.server,
                                                                     artifacts: state.reports[sent.request]?.artifacts ?? [],
@@ -124,7 +253,7 @@ struct NetworkHandoffsPage: View {
                     .help("Reads the run’s report and artifacts. Nothing is applied until you choose to.")
             }
         } else if let row, row.kind == .review, let sent = server?.reviews.first(where: { $0.request == row.request }) {
-            NetworkInspector(title: "Review", serverID: row.server, serverName: row.serverName, close: actions.close) {
+            NetworkInspector(title: "Review", serverID: row.server, serverName: row.serverName) {
                 MultiplayerReviewPage(row: sent, target: row.target, review: MultiplayerReview(sent.value), now: state.now,
                                       link: pages.drafts.reviewLink, posted: state.posted[sent.request],
                                       confirming: state.confirmingPost, problem: state.postProblem, isBusy: state.isBusy,
@@ -140,7 +269,31 @@ struct NetworkHandoffsPage: View {
                     .disabled(state.isBusy || state.confirmingPost || state.postProblem != nil)
                     .help(state.postProblem ?? "Shows what will be posted, then asks you to confirm")
             }
+        } else if let page = state.sharePage, case .handoffDetail(let request) = page.page,
+                  state.linkedHandoff?.names(request, on: page.server) == true {
+            // Nothing lists the hand-off a link named. It is looked for, then said to be not found,
+            // with the link's own IDs and no action: nothing is checked, read or applied.
+            let saved = state.server(page.server)
+            let unlisted = NetworkUnlistedHandoff.make(handoff: request, server: page.server, linked: state.linkedHandoff,
+                                                       serverName: saved?.name, hasRead: state.hasLoaded || state.isUnavailable)
+            let lamp: ThemeLamp.Kind = unlisted.phase == .looking ? .waiting : .off
+            NetworkInspector(title: "Hand-off", serverID: saved?.id, serverName: saved?.name,
+                             state: unlisted.stateText.map { (lamp: lamp, text: $0, tone: Tone.neutral) }) {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ShellNote(text: unlisted.text, lamp: lamp)
+                    ThemeBand {
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            ForEach(Array(unlisted.facts.enumerated()), id: \.offset) { _, fact in
+                                ThemeSummaryLine(label: fact.label, value: fact.value, monospaced: true)
+                            }
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("network-handoff-unlisted")
+            .id("\(page.server)/\(request)#\(unlisted.phase)")
         } else if let page = state.sharePage, page.page.isWorkDetail {
+            // Opened from the table and no longer listed: said until the person closes it.
             NetworkInspectorNote(text: "Commander can’t find this request any more.")
         } else {
             NetworkInspectorNote(text: "Choose a hand-off to check its run, read its result and see what it left to apply.")

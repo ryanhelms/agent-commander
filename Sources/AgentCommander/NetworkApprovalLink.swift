@@ -19,7 +19,6 @@ import Foundation
 /// Identifies one approval on one server. It opens the approval where it is listed and carries no
 /// action or authority.
 struct NetworkApprovalLink: Equatable, Sendable {
-    private static let scheme = "agentcommander"
     private static let location = "network/approvals"
     private static let serverKey = "server"
     private static let approvalKey = "approval"
@@ -41,45 +40,14 @@ struct NetworkApprovalLink: Equatable, Sendable {
     /// an extra path segment, user info, a port, a fragment, an unknown or repeated key, a missing
     /// or empty value, or malformed percent-encoding. Each value is decoded once.
     init?(address: String) {
-        guard let mark = address.range(of: "://"), address[..<mark.lowerBound].lowercased() == Self.scheme else { return nil }
-        let rest = address[mark.upperBound...]
-        guard !rest.contains("#"), let question = rest.firstIndex(of: "?") else { return nil }
-        // The host is the Network mode and the path is the Approvals place, with nothing beside them.
-        guard let slash = rest[..<question].firstIndex(of: "/"),
-              rest[..<slash].lowercased() + String(rest[slash..<question]) == Self.location else { return nil }
-        var values: [String: String] = [:]
-        for pair in rest[rest.index(after: question)...].split(separator: "&", omittingEmptySubsequences: false) {
-            let parts = pair.split(separator: "=", omittingEmptySubsequences: false)
-            guard parts.count == 2, let key = [Self.serverKey, Self.approvalKey].first(where: { $0 == parts[0] }),
-                  values[key] == nil, let value = Self.decoded(parts[1]) else { return nil }
-            values[key] = value
-        }
-        guard let server = values[Self.serverKey], let approval = values[Self.approvalKey] else { return nil }
+        guard let values = CommanderLinkQuery.parse(address, location: Self.location, keys: [Self.serverKey, Self.approvalKey]),
+              let server = values[Self.serverKey], let approval = values[Self.approvalKey] else { return nil }
         self.init(server: server, approval: approval)
     }
 
-    /// One query value, decoded once. Nil when a "%" is not followed by two hex digits or the
-    /// bytes are not UTF-8.
-    private static func decoded(_ raw: Substring) -> String? {
-        let bytes = Array(raw.utf8)
-        for (index, byte) in bytes.enumerated() where byte == UInt8(ascii: "%") {
-            guard index + 2 < bytes.count, isHex(bytes[index + 1]), isHex(bytes[index + 2]) else { return nil }
-        }
-        return String(raw).removingPercentEncoding
-    }
-
-    private static func isHex(_ byte: UInt8) -> Bool {
-        (48...57).contains(byte) || (65...70).contains(byte) || (97...102).contains(byte)
-    }
-
-    /// What a value keeps as it is. Everything else is percent-encoded, once.
-    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-
-    /// The one address of this link: the server first, then the approval.
+    /// The canonical address with the server before the approval.
     var url: URL? {
-        guard let server = server.addingPercentEncoding(withAllowedCharacters: Self.unreserved),
-              let approval = approval.addingPercentEncoding(withAllowedCharacters: Self.unreserved) else { return nil }
-        return URL(string: "\(Self.scheme)://\(Self.location)?\(Self.serverKey)=\(server)&\(Self.approvalKey)=\(approval)")
+        CommanderLinkQuery.url(location: Self.location, values: [(Self.serverKey, server), (Self.approvalKey, approval)])
     }
 
     /// The request the link opens: Approvals, with that approval in its aside. It is marked as a
@@ -177,11 +145,20 @@ struct NetworkUnlistedApproval: Equatable {
 
 extension NetworkSystemPlugin {
     /// `agentcommander://network/approvals?server=<id>&approval=<id>`: the main window opens
-    /// Approvals with that approval in its aside. It only navigates, through the window router, so
-    /// a link that arrives at a cold launch waits for the cockpit. Nothing is answered, and any
-    /// other address is left alone.
+    /// Approvals with that approval in its aside.
+    /// `agentcommander://network/handoffs?server=<id>&handoff=<id>`: it opens Hand-offs with that
+    /// hand-off in its review (NetworkHandoffLink.swift).
+    /// Either only navigates, through the window router, so a link that arrives at a cold launch
+    /// waits for the cockpit. Nothing is answered, checked or applied, and any other address is
+    /// left alone.
     @MainActor func open(urls: [URL]) {
-        guard let link = NetworkApprovalLink.last(in: urls) else { return }
-        CommanderWindowRouter.shared.open(link.request)
+        guard let request = Self.request(in: urls) else { return }
+        CommanderWindowRouter.shared.open(request)
+    }
+
+    /// The request of the last Network link in the list. Launch Services may deliver several
+    /// addresses at once; opening a page twice shows the second.
+    static func request(in urls: [URL]) -> CommanderOpenRequest? {
+        urls.compactMap { NetworkApprovalLink(url: $0)?.request ?? NetworkHandoffLink(url: $0)?.request }.last
     }
 }
