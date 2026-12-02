@@ -1,5 +1,7 @@
 import SwiftUI
 
+private let networkHostedFormHeight: CGFloat = 360
+
 // ATOMIC LEVEL: Pages (main-window network pages, live).
 // The one file that binds the network pages to the network model. It reads the model into
 // `NetworkPagesContent` and sends every intent to a public method of the model that names its
@@ -462,10 +464,12 @@ struct LiveNetworkPage: View {
         return NetworkPages(content: NetworkPagesContent(model: network, state: state, now: now),
                             selection: state.selection, drafts: drafts, actions: intents.actions(openPanel: openPanel),
                             grantHost: { _ in
-                                // The page scrolls, so the sheet takes its full height.
-                                AnyView(MultiplayerGrantHost(model: network, scrolls: false, onCancel: { state.selection.grant = nil },
+                                // The fields scroll inside the form while its actions stay in reach.
+                                AnyView(MultiplayerGrantHost(model: network, onCancel: { state.selection.grant = nil },
                                                              // A refusal stays on the sheet; a grant that went through closes it.
-                                                             onFinish: { result in if result.isDone { state.selection.grant = nil } }))
+                                                             onFinish: { result in if result.isDone { state.selection.grant = nil } })
+                                    .frame(height: networkHostedFormHeight)
+                                    .frame(maxWidth: NetworkLayout.inspectorWidth, alignment: .leading))
                             },
                             composerHost: { composer in intents.host(composer) },
                             focus: focus)
@@ -675,7 +679,9 @@ struct LiveNetworkIntents {
             return AnyView(MultiplayerAddFriendHost(model: model, server: server, scrolls: false, onCancel: close, onFinish: finish))
         case .invite(let server):
             // The link shows on the form to be copied, so it stays open.
-            return AnyView(MultiplayerInviteHost(model: model, server: server, scrolls: false, onCancel: close, onFinish: { _ in }))
+            return AnyView(MultiplayerInviteHost(model: model, server: server, onCancel: close, onFinish: { _ in })
+                .frame(height: networkHostedFormHeight)
+                .frame(maxWidth: NetworkLayout.inspectorWidth, alignment: .leading))
         case .membership(let server):
             return AnyView(MultiplayerMembershipHost(model: model, server: server, scrolls: false, onCancel: close, onFinish: finish))
         case .addServer:
