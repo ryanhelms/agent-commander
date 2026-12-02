@@ -1,0 +1,2654 @@
+{
+  "version": 1,
+  "commands": [
+    {
+      "name": "acp-broker-proxy",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
+      "name": "api",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "app-server",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
+      "name": "catalog",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "delegate",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "delegate-coding",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "follow-up",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "hand-back",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "host",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "integrate",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "interrupt",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "list",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "mcp",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "persistent-acp",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
+      "name": "plugin",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "plugin-acp",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
+      "name": "project",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "reconcile",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "relay",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "reply",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "run",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "runner",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
+      "name": "runner-history",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
+      "name": "serve",
+      "dispatcher": "run",
+      "in_usage": false
+    },
+    {
+      "name": "session",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "show",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "start",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
+      "name": "stop",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "stop-worker",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "take",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
+      "name": "terminal",
+      "dispatcher": "run",
+      "in_usage": true
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "DELETE /v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/ag-ui/events",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/ag-ui/workers/{worker}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": true
+    },
+    {
+      "pattern": "GET /v1/ag-ui/workers/{worker}/operations",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": true
+    },
+    {
+      "pattern": "GET /v1/ag-ui/workers/{worker}/operations/{operation}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": true
+    },
+    {
+      "pattern": "GET /v1/catalog/notices/events",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/device/plugins/pages",
+      "classes": [
+        "device"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/device/plugins/{id}/pages/{page}",
+      "classes": [
+        "device"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/harnesses",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/harnesses/events",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/health",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/hooks",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/hooks/blocks",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/network/coordinator",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/network/workspace-handoffs/{handoff}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/notices",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/notices/events",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/contributions",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/contributions/events",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/staged",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/updates",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/{id}/log",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/{id}/pages/{page}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/{id}/pages/{page}/events",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/{id}/pages/{page}/files/{path...}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/projects",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/runs",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "project",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/runs/{run}",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "project",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/runs/{run}/workers/{worker}/tools",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/settings/transcript",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/control",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/elicitations",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/frontend-tools",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/frontend-tools/calls/{call}",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/history",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": true
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/live-source/events",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/output",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/provider-sessions",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/questions/{qid}",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/session",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/terminal",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "GET /v1/workers/{worker}/tool-details",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "PATCH /v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": true
+    },
+    {
+      "pattern": "POST /v1/ag-ui/workers/{worker}/requests/{qid}/reply",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": true
+    },
+    {
+      "pattern": "POST /v1/ag-ui/workers/{worker}/run",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": true
+    },
+    {
+      "pattern": "POST /v1/device/plugins/{id}/pages/{page}/commands",
+      "classes": [
+        "device"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/harnesses/{id}/check",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/harnesses/{id}/install",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/harnesses/{id}/login",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/hooks/blocks/{block}/allow-once",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/hooks/{hook}/disable",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/hooks/{hook}/enable",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/network/workspace-handoffs/{handoff}",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/grants",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/grants/revoke",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/releases",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/staged/{id}/consent",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/staged/{id}/discard",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/updates/check",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/{id}/disable",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/{id}/enable",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/{id}/pages/{page}/commands",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/{id}/rollback",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/{id}/sharing",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/projects",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/requests/{qid}/reconcile",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/requests/{qid}/reply",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/runs",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/runs/{run}/integrations",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "coordinator",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/runs/{run}/stop",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/runs/{run}/workers",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/runs/{run}/workers/{worker}/tools/calls",
+      "classes": [
+        "worker"
+      ],
+      "worker": "coordinator",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/settings/transcript",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/coding/commit",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/control",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/control/finish",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/control/interrupt/claim",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/control/interrupt/report",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/control/provider-exit",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/control/ready",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/control/reattached",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/control/reconcile",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/elicitations/await",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/elicitations/complete",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/elicitations/{elicitation}/reply",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/frontend-tools/calls",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/frontend-tools/calls/{call}/cancel",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/frontend-tools/ready",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/interrupt",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/live-source",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/live-source/batch",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/messages",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/messages/{message}/cancel",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/messages/{message}/claim",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/native-session",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/output",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/questions",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/questions/dismiss-provider",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/questions/{qid}/withdraw",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/reattach",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/result",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/ssh-link",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/state",
+      "classes": [
+        "worker"
+      ],
+      "worker": "self",
+      "hosted": false
+    },
+    {
+      "pattern": "POST /v1/workers/{worker}/stop",
+      "classes": [
+        "owner",
+        "worker"
+      ],
+      "worker": "supervisor",
+      "hosted": false
+    },
+    {
+      "pattern": "PUT /v1/harnesses/{id}/settings",
+      "classes": [
+        "owner"
+      ],
+      "worker": "",
+      "hosted": false
+    },
+    {
+      "pattern": "PUT /v1/plugins/{id}/{path...}",
+      "classes": [
+        "plugin"
+      ],
+      "worker": "",
+      "hosted": false
+    }
+  ],
+  "mcp": [
+    {
+      "name": "commander_ask",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "description": "reuse this key when retrying the same question",
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "5256c710f317fac92f097292ccdef1b3534856094eb069fd9049f75f8ebe102a",
+      "output_schema": null
+    },
+    {
+      "name": "commander_call_frontend",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "additionalProperties": true,
+            "description": "arguments that match the selected tool's parameter schema",
+            "type": "object"
+          },
+          "name": {
+            "description": "exact name returned by commander_frontend_tools",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "arguments"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "8f9a075af6c9292db9c524c863185c0284c197aad8e26bbe64c8bbf067f0123f",
+      "output_schema": null
+    },
+    {
+      "name": "commander_call_tool",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "arguments"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "21c7a1c3aa730374fdfb1ee1b820a42f57b014f4891fe095c7ad548c9b63db80",
+      "output_schema": null
+    },
+    {
+      "name": "commander_commit",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "files",
+          "message"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "5a23712ae7955f9bd45f2fdc5a4f9250b639ed62394e4e7cb3a8fdeb282f5d0d",
+      "output_schema": null
+    },
+    {
+      "name": "commander_delegate",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "description": "choose an available client for this worker; omit to inherit the run's client",
+            "type": "string"
+          },
+          "host": {
+            "description": "configured SSH host alias; omit for this Mac",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "reuse this key when retrying the same delegation",
+            "type": "string"
+          },
+          "kind": {
+            "description": "research, review, or coding; coding uses an isolated Git worktree",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "task"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "242e742b27be9ecbbe0c4cf0732da431302668b869f367e97f1a15e5752ef59b",
+      "output_schema": null
+    },
+    {
+      "name": "commander_frontend_tools",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "schema_sha256": "cd1a463c46d6264134447db17a8c3c7abe5b9a2488c6d759fea66da1f96b133e",
+      "output_schema": null
+    },
+    {
+      "name": "commander_integrate",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "type": "string"
+          },
+          "worker_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "worker_ids",
+          "idempotency_key"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "dd9d6adf2d90e3dadaa10633ddd8610c4f0af01e4ae76e2045a58899389075b3",
+      "output_schema": null
+    },
+    {
+      "name": "commander_interrupt",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "worker_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "fe094a610dadff3840e6cef3d3f0c9f81f923ed871ce0fa4e60423cd2943bb92",
+      "output_schema": null
+    },
+    {
+      "name": "commander_list_tools",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "schema_sha256": "cd1a463c46d6264134447db17a8c3c7abe5b9a2488c6d759fea66da1f96b133e",
+      "output_schema": null
+    },
+    {
+      "name": "commander_network_board",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "card": {
+            "description": "card ID for claim, release, complete or comment",
+            "type": "string"
+          },
+          "op": {
+            "description": "list (default), claim, release, complete or comment",
+            "type": "string"
+          },
+          "result": {
+            "description": "result summary when completing a card",
+            "type": "string"
+          },
+          "text": {
+            "description": "comment text",
+            "type": "string"
+          },
+          "workspace": {
+            "description": "workspace ID; omit with op list to list workspaces and claims",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "schema_sha256": "1f6ef0440bfd0706652ec9ef4b46cb799815191e98a41df71ed862bcb7632cc7",
+      "output_schema": null
+    },
+    {
+      "name": "commander_network_discover",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "schema_sha256": "cd1a463c46d6264134447db17a8c3c7abe5b9a2488c6d759fea66da1f96b133e",
+      "output_schema": null
+    },
+    {
+      "name": "commander_network_inbox",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "afterMessageId": {
+            "description": "last inbox message ID processed; omit to read the retained window",
+            "type": "string"
+          },
+          "waitSeconds": {
+            "description": "wait up to 10 seconds for a message; omit for an immediate snapshot",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "schema_sha256": "227837d5773caf7d49b42f20bbd3590567e3a4597b22b0f98c5d840b201dbdb5",
+      "output_schema": null
+    },
+    {
+      "name": "commander_network_online",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "schema_sha256": "cd1a463c46d6264134447db17a8c3c7abe5b9a2488c6d759fea66da1f96b133e",
+      "output_schema": null
+    },
+    {
+      "name": "commander_network_receipt",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "original operation ID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "841bcb71c5c46050acd3dd4d3eb69df0e8fedb6a9570422c3b1ca83fd1ece45b",
+      "output_schema": null
+    },
+    {
+      "name": "commander_network_submit",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "stable operation ID used for retries of the same intent and for receipt lookup",
+            "type": "string"
+          },
+          "targets": {
+            "description": "one entry per intended resource and action",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "exact action permitted on the resource",
+                  "type": "string"
+                },
+                "payload": {
+                  "additionalProperties": true,
+                  "description": "arguments matching actionContracts[action].payloadSchema returned by discovery",
+                  "type": "object"
+                },
+                "resource": {
+                  "description": "resource ID returned by discovery",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "resource",
+                "action",
+                "payload"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "targets"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "4866a4bf5f37f3472b8123a1dacfa2173f549d8a2209e322f0aaf2c667757319",
+      "output_schema": null
+    },
+    {
+      "name": "commander_network_thread",
+      "roles": [
+        "coordinator"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "request": {
+            "description": "request ID for the thread",
+            "type": "string"
+          },
+          "text": {
+            "description": "comment to add to the thread",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "687851ecc24640ba12ce51708fd634b0408eec8e468f9d62edfe99903d769093",
+      "output_schema": null
+    },
+    {
+      "name": "commander_reconcile_reply",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "d053947f7b2d40f5d84c2bf9f9b79660f93fdbee19699763d5bc53d6cb584f5b",
+      "output_schema": null
+    },
+    {
+      "name": "commander_reply",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "answer"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "613b06071bc206ec735c60e3d09cc78f9e2243789f396fae4d549bf2519409d4",
+      "output_schema": null
+    },
+    {
+      "name": "commander_result",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "result": {
+            "type": "string"
+          },
+          "revision": {
+            "description": "committed revision from the assigned coding worktree",
+            "type": "string"
+          },
+          "tests": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "outcome"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "5c98721ec4b57cd2373ec20a4edf4c1cefe14d3a23700e2762c1ebc0dd129741",
+      "output_schema": null
+    },
+    {
+      "name": "commander_send",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "description": "reuse this key when retrying the same follow-up",
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "worker_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id",
+          "text"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "adde9f1d4953c453b6fb99a1d6492fabf53600abc4944bde3f6d99234f04bb38",
+      "output_schema": null
+    },
+    {
+      "name": "commander_status",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "wait_for_workers": {
+            "description": "when waiting for your delegated workers, return immediately if all their current turns have ended",
+            "type": "boolean"
+          },
+          "wait_seconds": {
+            "description": "wait up to 30 seconds for a meaningful run change; zero returns immediately",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "schema_sha256": "b5f98ccda495bffc0477672352d64d3eef0c8a8a6c7a8a3d10c0457b56bfeb92",
+      "output_schema": null
+    },
+    {
+      "name": "commander_stop_worker",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "worker_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker_id"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "fe094a610dadff3840e6cef3d3f0c9f81f923ed871ce0fa4e60423cd2943bb92",
+      "output_schema": null
+    },
+    {
+      "name": "commander_wait",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "description": "maximum wait up to 45 seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "3b21a9712a76dd31846ac56605f1ed83c4489f19e0c8b9fd8fb125ebc19d783b",
+      "output_schema": null
+    },
+    {
+      "name": "commander_withdraw_question",
+      "roles": [
+        "coordinator",
+        "worker"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "schema_sha256": "d053947f7b2d40f5d84c2bf9f9b79660f93fdbee19699763d5bc53d6cb584f5b",
+      "output_schema": null
+    }
+  ],
+  "bindings": [
+    {
+      "owner": "commander.agents",
+      "id": "commander.agents.delegate",
+      "version": 1,
+      "route": "POST /v1/runs/{run}/workers",
+      "operation": {
+        "authority": {
+          "action": "agent.delegate"
+        },
+        "description": "Delegate an assignment to a worker in a run.",
+        "error_schema": {
+          "type": "object"
+        },
+        "id": "commander.agents.delegate",
+        "input_schema": {
+          "properties": {
+            "client": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "idempotency_key": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "",
+                "research",
+                "review",
+                "coding"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parent_id": {
+              "type": "string"
+            },
+            "run_id": {
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "run_id",
+            "name",
+            "task"
+          ],
+          "type": "object"
+        },
+        "progress": "none",
+        "result_schema": {
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "type": "object"
+        },
+        "retry": "idempotency_key",
+        "version": 1
+      }
+    }
+  ],
+  "unresolved": [
+    {
+      "scope": "cli/acp-broker-proxy",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/api",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/app-server",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/catalog",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/delegate",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/delegate-coding",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/follow-up",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/hand-back",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/host",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/integrate",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/interrupt",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/list",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/mcp",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/persistent-acp",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/plugin",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/plugin-acp",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/project",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/reconcile",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/relay",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/reply",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/run",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/runner",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/runner-history",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/serve",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/session",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/show",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/start",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/stop",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/stop-worker",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/take",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/terminal",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "contracts/error-retry-progress",
+      "reason": "error, retry and progress behavior is not derived across interfaces"
+    },
+    {
+      "scope": "dynamic/frontend",
+      "reason": "frontend tool offerings depend on the active follow-up"
+    },
+    {
+      "scope": "dynamic/network",
+      "reason": "peer resources and actions depend on current remote grants"
+    },
+    {
+      "scope": "dynamic/plugin-generations",
+      "reason": "installed plugin tools and routes depend on the admitted generation and grants"
+    },
+    {
+      "scope": "mcp/acp-filtered-views",
+      "reason": "assignment-filtered ACP tool views are not inventoried"
+    },
+    {
+      "scope": "mcp/constructors-and-modes",
+      "reason": "server constructors and client modes are not centrally enumerated"
+    },
+    {
+      "scope": "mcp/coordinator/commander_ask",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_ask/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_call_frontend",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_call_frontend/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_call_tool",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_call_tool/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_commit",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_commit/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_delegate",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_delegate/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_frontend_tools",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_frontend_tools/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_integrate",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_integrate/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_interrupt",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_interrupt/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_list_tools",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_list_tools/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_board",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_board/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_discover",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_discover/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_inbox",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_inbox/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_online",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_online/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_receipt",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_receipt/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_submit",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_submit/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_thread",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_network_thread/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_reconcile_reply",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_reconcile_reply/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_reply",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_reply/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_result",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_result/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_send",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_send/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_status",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_status/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_stop_worker",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_stop_worker/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_wait",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_wait/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/coordinator/commander_withdraw_question",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/coordinator/commander_withdraw_question/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_ask",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_ask/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_call_frontend",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_call_frontend/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_commit",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_commit/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_delegate",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_delegate/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_frontend_tools",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_frontend_tools/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_integrate",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_integrate/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_interrupt",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_interrupt/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_reconcile_reply",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_reconcile_reply/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_reply",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_reply/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_result",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_result/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_send",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_send/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_status",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_status/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_stop_worker",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_stop_worker/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_wait",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_wait/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "mcp/worker/commander_withdraw_question",
+      "reason": "no verified operation adapter"
+    },
+    {
+      "scope": "mcp/worker/commander_withdraw_question/output-schema",
+      "reason": "output schema is not advertised"
+    },
+    {
+      "scope": "operation/commander.agents.delegate@1/cli",
+      "reason": "no verified CLI adapter"
+    },
+    {
+      "scope": "operation/commander.agents.delegate@1/mcp",
+      "reason": "no verified MCP adapter"
+    },
+    {
+      "scope": "route/DELETE /v1/plugins/{id}/{path...}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/ag-ui/events",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/ag-ui/workers/{worker}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/ag-ui/workers/{worker}/operations",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/ag-ui/workers/{worker}/operations/{operation}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/catalog/notices/events",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/device/plugins/pages",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/device/plugins/{id}/pages/{page}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/harnesses",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/harnesses/events",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/health",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/hooks",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/hooks/blocks",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/network/coordinator",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/network/workspace-handoffs/{handoff}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/notices",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/notices/events",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/contributions",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/contributions/events",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/staged",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/updates",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/{id}/log",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/{id}/pages/{page}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/{id}/pages/{page}/events",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/{id}/pages/{page}/files/{path...}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/plugins/{id}/{path...}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/projects",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/runs",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/runs/{run}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/runs/{run}/workers/{worker}/tools",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/settings/transcript",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/control",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/elicitations",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/frontend-tools",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/frontend-tools/calls/{call}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/history",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/live-source/events",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/output",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/provider-sessions",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/questions/{qid}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/session",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/terminal",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/GET /v1/workers/{worker}/tool-details",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/PATCH /v1/plugins/{id}/{path...}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/ag-ui/workers/{worker}/operations/{operation}/tools/{call}/result",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/ag-ui/workers/{worker}/requests/{qid}/reply",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/ag-ui/workers/{worker}/run",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/device/plugins/{id}/pages/{page}/commands",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/harnesses/{id}/check",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/harnesses/{id}/install",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/harnesses/{id}/login",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/hooks/blocks/{block}/allow-once",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/hooks/{hook}/disable",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/hooks/{hook}/enable",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/network/workspace-handoffs/{handoff}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/grants",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/grants/revoke",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/releases",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/staged/{id}/consent",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/staged/{id}/discard",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/updates/check",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/{id}/disable",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/{id}/enable",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/{id}/pages/{page}/commands",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/{id}/rollback",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/{id}/sharing",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/plugins/{id}/{path...}",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/projects",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/requests/{qid}/reconcile",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/requests/{qid}/reply",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/runs",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/runs/{run}/integrations",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/runs/{run}/stop",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/runs/{run}/workers/{worker}/tools/calls",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/settings/transcript",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/coding/commit",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/control",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/control/finish",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/control/interrupt/claim",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/control/interrupt/report",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/control/provider-exit",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/control/ready",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/control/reattached",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/control/reconcile",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/elicitations/await",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/elicitations/complete",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/elicitations/{elicitation}/reply",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/frontend-tools/calls",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/frontend-tools/calls/{call}/cancel",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/frontend-tools/ready",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/interrupt",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/live-source",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/live-source/batch",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/messages",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/messages/{message}/cancel",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/messages/{message}/claim",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/native-session",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/output",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/questions",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/questions/dismiss-provider",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/questions/{qid}/withdraw",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/reattach",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/result",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/ssh-link",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/state",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/POST /v1/workers/{worker}/stop",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/PUT /v1/harnesses/{id}/settings",
+      "reason": "no verified operation binding"
+    },
+    {
+      "scope": "route/PUT /v1/plugins/{id}/{path...}",
+      "reason": "no verified operation binding"
+    }
+  ]
+}

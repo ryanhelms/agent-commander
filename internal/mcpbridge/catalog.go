@@ -11,38 +11,59 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// ToolDescriptor is the input schema actually advertised by a managed MCP
-// server and the roles for which that same schema is registered.
+// ToolDescriptor holds the schemas actually advertised by a managed MCP
+// server and the roles for which those schemas are registered. OutputSchema
+// is nil when the server does not advertise one.
 type ToolDescriptor struct {
-	Name        string          `json:"name"`
-	InputSchema json.RawMessage `json:"input_schema"`
-	Roles       []string        `json:"roles"`
+	Name         string          `json:"name"`
+	InputSchema  json.RawMessage `json:"input_schema"`
+	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
+	Roles        []string        `json:"roles"`
 }
 
 // ToolDescriptors discovers registered tools through the MCP protocol. It
-// refuses to combine a tool whose roles advertise different input schemas.
+// refuses to combine a tool whose roles advertise different schemas.
 func ToolDescriptors(ctx context.Context) ([]ToolDescriptor, error) {
-	var descriptors []ToolDescriptor
-	byName := map[string]int{}
-	for _, role := range []string{"coordinator", "worker"} {
+	catalogs := map[string][]*mcp.Tool{}
+	roles := []string{"coordinator", "worker"}
+	for _, role := range roles {
 		tools, err := toolsForRole(ctx, role)
 		if err != nil {
 			return nil, err
 		}
-		for _, tool := range tools {
+		catalogs[role] = tools
+	}
+	return mergeToolDescriptors(roles, catalogs)
+}
+
+func mergeToolDescriptors(roles []string, catalogs map[string][]*mcp.Tool) ([]ToolDescriptor, error) {
+	var descriptors []ToolDescriptor
+	byName := map[string]int{}
+	for _, role := range roles {
+		for _, tool := range catalogs[role] {
 			schema, err := json.Marshal(tool.InputSchema)
 			if err != nil {
 				return nil, fmt.Errorf("marshal MCP tool %q input schema: %w", tool.Name, err)
+			}
+			var output []byte
+			if tool.OutputSchema != nil {
+				output, err = json.Marshal(tool.OutputSchema)
+				if err != nil {
+					return nil, fmt.Errorf("marshal MCP tool %q output schema: %w", tool.Name, err)
+				}
 			}
 			if index, ok := byName[tool.Name]; ok {
 				if !bytes.Equal(descriptors[index].InputSchema, schema) {
 					return nil, fmt.Errorf("MCP tool %q advertises different input schemas by role", tool.Name)
 				}
+				if !bytes.Equal(descriptors[index].OutputSchema, output) {
+					return nil, fmt.Errorf("MCP tool %q advertises different output schemas by role", tool.Name)
+				}
 				descriptors[index].Roles = append(descriptors[index].Roles, role)
 				continue
 			}
 			byName[tool.Name] = len(descriptors)
-			descriptors = append(descriptors, ToolDescriptor{Name: tool.Name, InputSchema: schema, Roles: []string{role}})
+			descriptors = append(descriptors, ToolDescriptor{Name: tool.Name, InputSchema: schema, OutputSchema: output, Roles: []string{role}})
 		}
 	}
 	return descriptors, nil
