@@ -176,6 +176,114 @@ private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
         #expect(plain.kind == nil && plain.toolCall == nil)
     }
 
+    /// The approval with `presentation` set to the given JSON value in its call.
+    static func approval(presentation json: String) throws -> Question {
+        var object = try #require(try JSONSerialization.jsonObject(with: Data(Self.approval.utf8)) as? [String: Any])
+        var call = try #require(object["tool_call"] as? [String: Any])
+        call["presentation"] = try JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed)
+        object["tool_call"] = call
+        return try JSONDecoder().decode(Question.self, from: try JSONSerialization.data(withJSONObject: object))
+    }
+
+    @Test func aPluginsUrgencyAndLabelsShowOnTheServicesOwnChoices() throws {
+        let question = try Self.approval(presentation: #"{"urgency":"urgent","verbs":{"allow":"Write QA note","deny":"Keep notes unchanged"}}"#)
+        let call = try #require(question.toolCall)
+        #expect(call.presentation == QuestionToolCall.Presentation(urgency: .urgent, allow: "Write QA note", deny: "Keep notes unchanged"))
+        #expect(call.isUrgent && call.waitingLine(worker: "Coordinator").hasPrefix("Urgent. Coordinator waits"))
+        // The request is the same request: its ID, its choices and the call's identity are the service's.
+        #expect(question.id == "q-7c1" && question.choices == [QuestionChoice(id: "allow", label: "Allow this call"), QuestionChoice(id: "deny", label: "Refuse")])
+        #expect(call.digest == "sha256:5d0e6a77" && call.tool == "acme.jira.create_issue" && call.version == 2)
+
+        // Every answering surface reads one list: the plugin's labels on the service's IDs, in its order.
+        var request = Self.request(toolCall: call)
+        #expect(request.answerChoices == [QuestionChoice(id: "allow", label: "Write QA note"), QuestionChoice(id: "deny", label: "Keep notes unchanged")])
+        #expect(request.answerChoices.map(RequestChoiceButtons.answer(for:)) == ["allow", "deny"], "the answer is the ID, never the label")
+        #expect(request.choices.map(\.label) == ["Allow this call", "Refuse"], "the service's choices are kept as sent")
+        // The card says in the host's words which label does what.
+        #expect(call.answerNote.contains("“Write QA note” allows this exact call, once"))
+        #expect(call.answerNote.contains("“Keep notes unchanged” refuses it"))
+        #expect(call.answerNote.contains("With no answer in five minutes, nothing runs."))
+
+        // The review opens the same approval with the same labels and IDs, and the row says it is urgent.
+        let detail = try #require(NeedsYouLiveInbox.detail(for: "q-7c1", pending: [request], network: ShellNetwork()))
+        #expect(detail.toolCall == call && detail.answersHere && detail.reference == "q-7c1")
+        #expect(detail.choices == [NeedsYouDetail.Choice(id: "allow", label: "Write QA note"),
+                                   NeedsYouDetail.Choice(id: "deny", label: "Keep notes unchanged")])
+        let item = try #require(NeedsYouLiveInbox.inbox(pending: [request], network: ShellNetwork(), now: PluginFixture.now).items.first)
+        #expect(item.id == "q-7c1" && item.kind == .toolApproval && item.isPending && item.detail.hasPrefix("Urgent. "))
+        #expect(item.title == "Allow acme.jira.create_issue to write in relay?", "the title is the host's, never a label")
+
+        // A label is matched by decision ID alone. A choice with another ID keeps the service's label.
+        request.choices.append(QuestionChoice(id: "allow_always", label: "Always allow"))
+        #expect(request.answerChoices.last == QuestionChoice(id: "allow_always", label: "Always allow"))
+        // One label given: the other choice keeps the service's label and the host's sentence.
+        let one = try #require(try Self.approval(presentation: #"{"verbs":{"allow":"Save the draft"}}"#).toolCall)
+        #expect(one.presentation == QuestionToolCall.Presentation(allow: "Save the draft") && !one.isUrgent)
+        #expect(one.labelled(request.choices).map(\.label) == ["Save the draft", "Refuse", "Always allow"])
+        #expect(one.answerNote.contains("“Save the draft” allows") && one.answerNote.contains("Refuse tells the agent you said no."))
+        // Normal urgency is the host's default: nothing is marked.
+        let normal = try #require(try Self.approval(presentation: #"{"urgency":"normal"}"#).toolCall)
+        #expect(normal.presentation?.urgency == .normal && !normal.isUrgent && normal.answerNote == QuestionToolCall.answerNote)
+        // The drawer and the PiP get the card through the reply context's slot, at their own measures,
+        // and only for a write approval. Filling the slot changes nothing else in the context.
+        for place in [RequestDetailPlace.drawer, .compact, .regular] {
+            #expect(NeedsYouToolCallCard.slot(Self.request(toolCall: call), in: place) != nil)
+            #expect(NeedsYouToolCallCard.slot(Self.request(toolCall: nil), in: place) == nil, "any other request keeps its text")
+        }
+        // A request that is not a write approval never takes a label, whatever its choice IDs.
+        #expect(Self.request(toolCall: nil).answerChoices.map(\.label) == ["Allow this call", "Refuse"])
+    }
+
+    @Test func aPresentationThatCannotBeReadLeavesTheApprovalAsItWas() throws {
+        let plain = try #require(try JSONDecoder().decode(Question.self, from: Data(Self.approval.utf8)).toolCall)
+        #expect(plain.presentation == nil && !plain.isUrgent && plain.answerNote == QuestionToolCall.answerNote)
+        // None of these is usable, and none costs the request its call, its choices or its labels.
+        for json in [#""urgent""#, "7", "null", "[]", "{}", #"{"urgency":"asap"}"#, #"{"urgency":3}"#, #"{"verbs":"Allow"}"#,
+                     #"{"verbs":{}}"#, #"{"verbs":{"allow":"","deny":"   "}}"#, #"{"verbs":{"allow":7,"deny":["No"]}}"#,
+                     #"{"verbs":{"allow":"Yes\nreally","deny":"No\u0007"}}"#, #"{"verbs":{"allow":"Yes\u0085","deny":"No\u007f"}}"#,
+                     #"{"verbs":{"allow":"Yes really","deny":"No "}}"#, #"{"verbs":{"allow":" 　","deny":"﻿  "}}"#,
+                     "{\"verbs\":{\"allow\":\"\(String(repeating: "a", count: 65))\"}}"] {
+            let question = try Self.approval(presentation: json)
+            let call = try #require(question.toolCall, "\(json)")
+            #expect(call.presentation == nil, "\(json)")
+            #expect(question.id == "q-7c1" && question.kind == Question.toolApprovalKind && question.status == "pending", "\(json)")
+            #expect(question.choices?.map(\.id) == ["allow", "deny"], "\(json)")
+            #expect(Self.request(toolCall: call).answerChoices.map(\.label) == ["Allow this call", "Refuse"], "\(json)")
+            #expect(call == plain, "\(json)")
+        }
+        // What can be read is kept beside what cannot: each part is read by itself.
+        let mixed = try #require(try Self.approval(presentation: #"{"urgency":"asap","extra":true,"verbs":{"allow":"Write QA note","deny":"","other":"x"}}"#).toolCall)
+        #expect(mixed.presentation == QuestionToolCall.Presentation(allow: "Write QA note"))
+        let urgentOnly = try #require(try Self.approval(presentation: #"{"urgency":"urgent","verbs":{"allow":"\n"}}"#).toolCall)
+        #expect(urgentOnly.presentation == QuestionToolCall.Presentation(urgency: .urgent) && urgentOnly.isUrgent)
+        // A joiner is part of a legitimate label, as the schema allows: a joined emoji (U+200D)
+        // and Persian text (U+200C) are kept exactly as written.
+        let joined = try #require(try Self.approval(presentation: #"{"verbs":{"allow":"👩‍💻 Write note","deny":"نمی‌نویسم"}}"#).toolCall)
+        let emoji = "\u{1F469}\u{200D}\u{1F4BB} Write note", persian = "\u{646}\u{645}\u{6CC}\u{200C}\u{646}\u{648}\u{6CC}\u{633}\u{645}"
+        #expect(joined.presentation == QuestionToolCall.Presentation(allow: emoji, deny: persian))
+        #expect(Self.request(toolCall: joined).answerChoices == [QuestionChoice(id: "allow", label: emoji),
+                                                                 QuestionChoice(id: "deny", label: persian)])
+        // A directional formatting control could reorder the host's sentence about the two answers,
+        // so a label with one is not read: U+202A to U+202E and U+2066 to U+2069, and only those.
+        // The request, its call and the other label stay, and the choice keeps the service's label.
+        for control in ["202a", "202b", "202c", "202d", "202e", "2066", "2067", "2068", "2069"] {
+            let question = try Self.approval(presentation: "{\"urgency\":\"urgent\",\"verbs\":{\"allow\":\"\\u\(control)esufeR\",\"deny\":\"Keep notes unchanged\"}}")
+            let call = try #require(question.toolCall, "U+\(control)")
+            #expect(question.id == "q-7c1" && question.status == "pending" && question.choices?.map(\.id) == ["allow", "deny"], "U+\(control)")
+            #expect(call.presentation == QuestionToolCall.Presentation(urgency: .urgent, deny: "Keep notes unchanged"), "U+\(control)")
+            #expect(Self.request(toolCall: call).answerChoices == [QuestionChoice(id: "allow", label: "Allow this call"),
+                                                                   QuestionChoice(id: "deny", label: "Keep notes unchanged")], "U+\(control)")
+            #expect(call.answerNote.hasPrefix("Allow runs this exact call once."), "U+\(control)")
+        }
+        // The marks beside those ranges are not refused: U+200E, U+200F and U+061C stay in a label.
+        #expect(QuestionToolCall.Presentation.label(.string("\u{200F}\u{646}\u{648}\u{634}\u{62A}\u{646}\u{200E}\u{61C}")) != nil)
+        // U+FEFF and a space are blank to the schema, so together they are no label.
+        #expect(QuestionToolCall.Presentation.label(.string("\u{FEFF} ")) == nil)
+        // The longest label the schema allows is kept whole.
+        let longest = String(repeating: "a", count: 64)
+        #expect(try Self.approval(presentation: "{\"verbs\":{\"deny\":\"\(longest)\"}}").toolCall?.presentation?.deny == longest)
+    }
+
     static func request(toolCall: QuestionToolCall?) -> RequestPresentation {
         var request = RequestPresentation(
             id: "q-7c1", shortID: "q-7c1", question: "Allow acme.jira.create_issue (version 2) to write in /Users/me/Developer/relay?\nCreate an issue.\nArguments: {}",

@@ -501,10 +501,15 @@ struct PrettyRequestForm: View {
                 IDChip(id: request.id, size: metrics.tagSize + 0.5)
                     .help("Request \(request.id)")
             }
-            Text(request.promptWithoutChoiceList)
-                .font(metrics.body).foregroundStyle(Palette.foreground)
-                .lineSpacing(isRegular ? 3 : 1.5).lineLimit(isRegular ? 10 : 6).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            if let detail = context.detail?(request, isRegular ? .regular : .compact) {
+                // What the request's owning feature draws in place of the text form.
+                detail
+            } else {
+                Text(request.promptWithoutChoiceList)
+                    .font(metrics.body).foregroundStyle(Palette.foreground)
+                    .lineSpacing(isRegular ? 3 : 1.5).lineLimit(isRegular ? 10 : 6).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let reason = stateLine(isSending: isSending, unavailable: unavailable, held: held) {
                 Text(verbatim: reason.text)
                     .font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
@@ -566,7 +571,7 @@ struct PrettyRequestForm: View {
     /// target; it never selects or sends a choice by itself.
     private func choices(blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
+            ForEach(Array(request.answerChoices.enumerated()), id: \.element.id) { index, choice in
                 Button {
                     guard !blocked else { return }
                     context.draft(request.id).wrappedValue = RequestChoiceButtons.answer(for: choice)

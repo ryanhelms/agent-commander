@@ -367,6 +367,27 @@ struct ReplyContext {
     let isOnline: Bool
     /// Emits the request to answer. The feature layer reads that request's own draft.
     let send: (RequestPresentation) -> Void
+    /// A slot for the feature that owns a kind of request: what it draws in place of the
+    /// request's text on this surface, above the reply. Read-only; the reply under it is
+    /// unchanged. Nil, or nil for a request, keeps the text.
+    var detail: ((RequestPresentation, RequestDetailPlace) -> AnyView?)? = nil
+
+    /// The same context with the detail slot filled.
+    func showing(detail: @escaping (RequestPresentation, RequestDetailPlace) -> AnyView?) -> ReplyContext {
+        var context = self
+        context.detail = detail
+        return context
+    }
+}
+
+/// Where a request's detail slot is drawn, so its owner can pick a measure.
+enum RequestDetailPlace {
+    /// The Attention drawer's Question section.
+    case drawer
+    /// A request at PiP density.
+    case compact
+    /// A request at the focused worker's density.
+    case regular
 }
 
 /// The provider's exact choices for one request: one native button per choice. A click puts that
@@ -413,7 +434,7 @@ struct RequestChoiceButtons: View {
 
     @ViewBuilder
     private func buttons(blocked: Bool, isSending: Bool, unavailable: String?) -> some View {
-        ForEach(request.choices) { choice in
+        ForEach(request.answerChoices) { choice in
             Button {
                 // The exact ID, through the request's own draft and reply action. A send already
                 // in flight for this request disables the buttons, and the model refuses a
@@ -826,6 +847,8 @@ struct RequestPrompt: View {
     private var size: CGFloat { density == .focused ? 13 : 11.5 }
 
     var body: some View {
+        // What the request's owning feature draws in place of the text, if anything.
+        let detail = reply.detail?(request, density == .focused ? .regular : .compact)
         VStack(alignment: .leading, spacing: density == .focused ? 6 : 5) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
@@ -835,17 +858,20 @@ struct RequestPrompt: View {
                 }
                 .font(Term.font(size - 1))
                 .lineLimit(1)
-                // The choice list appended for text surfaces is left out when buttons draw it.
-                Text(request.promptWithoutChoiceList)
-                    .font(Term.font(size, weight: .semibold))
-                    .lineSpacing(size * 0.3)
-                    .foregroundStyle(Term.bright)
-                    .lineLimit(density == .focused ? 8 : 6).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, (size - 1) * 1.2)
+                if detail == nil {
+                    // The choice list appended for text surfaces is left out when buttons draw it.
+                    Text(request.promptWithoutChoiceList)
+                        .font(Term.font(size, weight: .semibold))
+                        .lineSpacing(size * 0.3)
+                        .foregroundStyle(Term.bright)
+                        .lineLimit(density == .focused ? 8 : 6).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, (size - 1) * 1.2)
+                }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Input needed, request \(request.shortID). \(request.promptWithoutChoiceList)")
+            if let detail { detail }
             RequestReply(request: request, context: reply)
         }
         .padding(.leading, inset).padding(.trailing, inset).padding(.vertical, density == .focused ? 9 : 8)

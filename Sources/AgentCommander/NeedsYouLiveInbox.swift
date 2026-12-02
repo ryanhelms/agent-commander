@@ -115,7 +115,7 @@ enum NeedsYouLiveInbox {
                 identity.append(NeedsYouFact(label: "Session", value: session, isData: true))
             }
             var detail = NeedsYouDetail(reference: request.shortID, prompt: request.promptWithoutChoiceList,
-                                        choices: request.choices.map { NeedsYouDetail.Choice(id: $0.id, label: $0.label) },
+                                        choices: request.answerChoices.map { NeedsYouDetail.Choice(id: $0.id, label: $0.label) },
                                         identity: identity, scope: scope, evidence: request.contextTail,
                                         evidenceTitle: "Recent output from \(request.workerName)", answersHere: true,
                                         unavailable: request.replyUnavailableStatement, held: request.replyHeldStatement,

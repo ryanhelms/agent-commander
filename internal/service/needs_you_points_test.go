@@ -80,6 +80,7 @@ func TestNeedsYouPointRejectsInvalidDisplayMetadata(t *testing.T) {
 			json.RawMessage(`{"tool":"qa.guard.note_write","verbs":{"always_allow":"Always allow"}}`),
 			json.RawMessage(`{"tool":"qa.guard.note_write","verbs":{"allow":"   "}}`),
 			json.RawMessage(`{"tool":"qa.guard.note_write","verbs":{"deny":"Refuse\nthis"}}`),
+			json.RawMessage(`{"tool":"qa.guard.note_write","verbs":{"deny":"Refuse\u202ethis"}}`),
 			json.RawMessage(`{"tool":"qa.guard.note_write","verbs":{"deny":"` + strings.Repeat("x", 65) + `"}}`),
 		},
 	}

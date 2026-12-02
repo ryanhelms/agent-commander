@@ -84,7 +84,8 @@ struct NeedsYouAttention {
             ? actions.takeControl.map { take in { take(current.workerID); expand(current) } } : nil
         return AttentionDrawer(current: current,
                                others: queue.filter { $0.id != current.id },
-                               reply: workspace.reply,
+                               // A write approval shows its exact call in place of its text.
+                               reply: workspace.reply.showing(detail: NeedsYouToolCallCard.slot),
                                takeControl: takeControl,
                                isPinned: ui.drawerPinned,
                                togglePin: { ui.drawerPinned.toggle() },
@@ -100,7 +101,7 @@ struct NeedsYouAttention {
         return AttentionStack(current: current,
                               next: queue.count > 1 ? queue[(index + 1) % queue.count] : nil,
                               position: index + 1, count: queue.count,
-                              reply: workspace.reply,
+                              reply: workspace.reply.showing(detail: NeedsYouToolCallCard.slot),
                               showNext: { showNext(after: current) },
                               expand: { expand(current) },
                               close: { close(current) },
