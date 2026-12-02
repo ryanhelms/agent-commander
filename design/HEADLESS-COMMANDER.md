@@ -90,6 +90,12 @@ agentctl host status | rollback | remove
 
 Each step reports a result, the same way the tray's **Add server** check reports DNS, TCP, TLS, relay and sign-in. The app can then show the steps as they run.
 
+### Relay credentials on Linux
+
+The Linux `commander-network` companion uses the owner's Secret Service over the user D-Bus. Provide a persistent default collection through GNOME Keyring or another compatible provider. Unlock that collection in the owner's session before enrolling a device, and again after a reboot if the provider leaves it locked. A headless user service can run the companion with `commander-network serve` and should point `AGENT_COMMANDER_SOCKET` at the headless service socket reported by `agentctl host status`. The device store remains separate for each saved relay. Use the relay's verified certificate pin when saving a server.
+
+The companion opens a browser with `xdg-open` on Linux. For an SSH-only host, set `COMMANDER_NETWORK_BROWSER` in the companion's environment to a trusted executable that accepts the authorization URL as its only argument. Keep the URL out of logs and expose it only to the owner signing in. Forward the port in the URL's loopback redirect to the same loopback port on the remote host over SSH, then open the authorization URL in the owner's local browser. The sign-in uses the existing loopback callback and expires after five minutes.
+
 ### Plugins on a headless host
 
 A headless host runs plugins with no UI: contributions to tools, routes, events, hooks and state sections only. The Mac sends a plugin it has installed and consented to:
