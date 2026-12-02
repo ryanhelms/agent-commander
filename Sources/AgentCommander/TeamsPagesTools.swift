@@ -1430,7 +1430,7 @@ struct TeamsAdminPage: View {
 
     @ViewBuilder private func memberRow(_ row: TeamsMemberRow, server: TeamsPagesContent.Server) -> some View {
         let member = row.member, name = member.canModerate ? member.handle.multiplayerDisplay : "No handle yet"
-        let confirming = pages.selection.confirming == .suspend(handle: member.handle, server: server.id)
+        let confirming = server.adminScope.map { pages.selection.confirming == .suspend(handle: member.handle, scope: $0) } ?? false
         HStack(spacing: Space.s) {
             ThemeAvatar(image: nil, name: name, size: 24)
             VStack(alignment: .leading, spacing: 2) {
@@ -1476,7 +1476,7 @@ struct TeamsAdminPage: View {
     }
 
     @ViewBuilder private func deviceRow(_ device: TeamsDevice, server: TeamsPagesContent.Server) -> some View {
-        let confirming = pages.selection.confirming == .revokeDevice(device: device.id, server: server.id)
+        let confirming = server.adminScope.map { pages.selection.confirming == .revokeDevice(device: device.id, scope: $0) } ?? false
         let running = pages.isRunning("device", TeamsKey.make(device.id, on: server.id))
         let name = device.name.multiplayerDisplay
         HStack(spacing: Space.s) {

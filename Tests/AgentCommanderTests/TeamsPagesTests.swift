@@ -521,7 +521,8 @@ import Testing
         #expect(state.content.server(Self.studio)?.policy?.retentionDays == 90 && state.state.notice == "Policy set on studio.")
 
         Self.send(state, .askSuspend("tomas", server: Self.studio))
-        #expect(state.state.selection.confirming == .suspend(handle: "tomas", server: Self.studio))
+        let scope = TeamsAdminScope(server: Self.studio, viewer: "ryan")
+        #expect(state.state.selection.confirming == .suspend(handle: "tomas", scope: scope))
         #expect(state.content.memberRows(on: Self.studio).first { $0.member.handle == "tomas" }?.member.isSuspended == false)
         Self.send(state, .confirm)
         await Self.settle(state) { state.content.server(Self.studio)?.devices.count == 2 }

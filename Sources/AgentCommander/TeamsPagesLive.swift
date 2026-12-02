@@ -293,6 +293,11 @@ final class TeamsPagesLiveState {
         return TeamsAdminScope(server: server, viewer: status.handle)
     }
 
+    private func adminChanged(_ id: String, scope: TeamsAdminScope, model: MultiplayerModel) -> NetworkActionResult {
+        let name = model.server(scope.server)?.displayName ?? scope.server
+        return .failed(id: id, server: scope.server, reason: "The administrator for \(name) changed. Read Members and devices again.")
+    }
+
     /// The three sections start together and each publishes as soon as its own read finishes.
     private func readAdmin(_ scope: TeamsAdminScope, _ model: MultiplayerModel) async {
         let requests = model.requests.readWaiting(on: scope.server)
@@ -532,16 +537,20 @@ final class TeamsPagesLiveState {
             if result.isDone { await readAdminPolicy(scope, model, replacing: draft) }
             return result
         }
-        actions.setSuspended = { [self] handle, server, suspended in
-            let scope = adminScope(server, model)
-            let result = NetworkActionResult(await model.setSuspended(suspended, member: handle, on: server))
-            if let scope { await readAdminRoster(scope, model) }
+        actions.setSuspended = { [self] handle, scope, suspended in
+            guard adminScope(scope.server, model) == scope else {
+                return adminChanged(handle, scope: scope, model: model)
+            }
+            let result = NetworkActionResult(await model.setSuspended(suspended, member: handle, on: scope.server))
+            await readAdminRoster(scope, model)
             return result
         }
-        actions.revokeDevice = { [self] device, server in
-            let scope = adminScope(server, model)
-            let result = NetworkActionResult(await model.revokeDevice(device, on: server))
-            if let scope { await readAdminRoster(scope, model) }
+        actions.revokeDevice = { [self] device, scope in
+            guard adminScope(scope.server, model) == scope else {
+                return adminChanged(device, scope: scope, model: model)
+            }
+            let result = NetworkActionResult(await model.revokeDevice(device, on: scope.server))
+            await readAdminRoster(scope, model)
             return result
         }
         actions.decideRequest = { request, server, approve in

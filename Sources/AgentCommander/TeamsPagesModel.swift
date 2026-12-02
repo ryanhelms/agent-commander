@@ -824,8 +824,8 @@ enum TeamsConfirmation: Equatable {
     case removeMember(handle: String, group: String)
     case install(TeamsInstallDraft)
     case setPolicy(server: String)
-    case suspend(handle: String, server: String)
-    case revokeDevice(device: String, server: String)
+    case suspend(handle: String, scope: TeamsAdminScope)
+    case revokeDevice(device: String, scope: TeamsAdminScope)
 }
 
 /// The exact card and workspace named by the Board's selection.
@@ -1079,10 +1079,10 @@ struct TeamsPageActions {
     /// Saves what differs from `saved`.
     var setPolicy: @MainActor (MultiplayerPolicyDraft, _ saved: MultiplayerRelayPolicy, _ server: String) async -> Result
         = { _, _, server in unavailable("policy", server) }
-    var setSuspended: @MainActor (_ handle: String, _ server: String, _ suspended: Bool) async -> Result
-        = { handle, server, _ in unavailable(handle, server) }
-    var revokeDevice: @MainActor (_ device: String, _ server: String) async -> Result
-        = { device, server in unavailable(device, server) }
+    var setSuspended: @MainActor (_ handle: String, TeamsAdminScope, _ suspended: Bool) async -> Result
+        = { handle, scope, _ in unavailable(handle, scope.server) }
+    var revokeDevice: @MainActor (_ device: String, TeamsAdminScope) async -> Result
+        = { device, scope in unavailable(device, scope.server) }
     var decideRequest: @MainActor (_ request: String, _ server: String, _ approve: Bool) async -> Result
         = { request, server, _ in unavailable(request, server) }
 }
@@ -1660,18 +1660,18 @@ final class TeamsPagesState {
                   drafts.policy.changes(from: saved)?.isEmpty == false else { return }
             selection.confirming = .setPolicy(server: server)
         case .askSuspend(let handle, let server):
-            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+            guard let listed = selectedAdmin(server, in: content), let scope = listed.adminScope, listed.rosterRead == .ready,
                   listed.members.contains(where: { $0.handle == handle && $0.canModerate && !$0.isSuspended }),
                   handle != listed.handle else { return }
-            selection.confirming = .suspend(handle: handle, server: server)
+            selection.confirming = .suspend(handle: handle, scope: scope)
         case .unsuspend(let handle, let server):
-            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+            guard let listed = selectedAdmin(server, in: content), let scope = listed.adminScope, listed.rosterRead == .ready,
                   listed.members.contains(where: { $0.handle == handle && $0.canModerate && $0.isSuspended }) else { return }
-            run(TeamsKey.result("member", TeamsKey.make(handle, on: server)), from: place) { await actions.setSuspended(handle, server, false) }
+            run(TeamsKey.result("member", TeamsKey.make(handle, on: server)), from: place) { await actions.setSuspended(handle, scope, false) }
         case .askRevoke(let device, let server):
-            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+            guard let listed = selectedAdmin(server, in: content), let scope = listed.adminScope, listed.rosterRead == .ready,
                   listed.devices.contains(where: { $0.id == device }) else { return }
-            selection.confirming = .revokeDevice(device: device, server: server)
+            selection.confirming = .revokeDevice(device: device, scope: scope)
         case .decideRequest(let request, let server, let approve):
             guard let listed = selectedAdmin(server, in: content), listed.requestsRead == .ready,
                   listed.requests?.contains(where: { $0.id == request }) == true else { return }
@@ -1808,15 +1808,19 @@ final class TeamsPagesState {
                   listed.adminScope == adminDraftScope, let saved = listed.policy else { return }
             let draft = drafts.policy
             run(TeamsKey.result("policy", server), from: place) { await actions.setPolicy(draft, saved, server) }
-        case .suspend(let handle, let server):
-            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+        case .suspend(let handle, let scope):
+            guard let listed = selectedAdmin(scope.server, in: content), listed.adminScope == scope, listed.rosterRead == .ready,
                   listed.members.contains(where: { $0.handle == handle && $0.canModerate && !$0.isSuspended }),
                   handle != listed.handle else { return }
-            run(TeamsKey.result("member", TeamsKey.make(handle, on: server)), from: place) { await actions.setSuspended(handle, server, true) }
-        case .revokeDevice(let device, let server):
-            guard let listed = selectedAdmin(server, in: content), listed.rosterRead == .ready,
+            run(TeamsKey.result("member", TeamsKey.make(handle, on: scope.server)), from: place) {
+                await actions.setSuspended(handle, scope, true)
+            }
+        case .revokeDevice(let device, let scope):
+            guard let listed = selectedAdmin(scope.server, in: content), listed.adminScope == scope, listed.rosterRead == .ready,
                   listed.devices.contains(where: { $0.id == device }) else { return }
-            run(TeamsKey.result("device", TeamsKey.make(device, on: server)), from: place) { await actions.revokeDevice(device, server) }
+            run(TeamsKey.result("device", TeamsKey.make(device, on: scope.server)), from: place) {
+                await actions.revokeDevice(device, scope)
+            }
         }
     }
 }
