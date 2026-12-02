@@ -7,7 +7,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 ### Added
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
-
+- Managed coordinators can invoke scoped extensions with `agentctl call-tool`.
 - Managed workers can ask retry-safe questions with `agentctl ask`.
 - Managed workers can send retry-safe follow-ups with `agentctl send`.
 - Add your own tools as plugins. A plugin is a folder with a `plugin.json` manifest and a program that serves MCP over stdio, in any language. `agentctl plugin install` pins its files, and `agentctl plugin grant` makes a tool available to coordinators in one checkout. Plugins run as separate processes and never see Commander's credentials.
