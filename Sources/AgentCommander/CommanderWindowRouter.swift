@@ -55,6 +55,7 @@ struct CommanderOpenRequest: Equatable, Sendable {
     /// What to open on the place. Each names its target by the network's own ID.
     enum Item: Equatable, Sendable {
         case approval(String)
+        case person(handle: String)
         case handoff(request: String)
         case thread(request: String, title: String)
         /// One resource's audit entries, or every resource's when empty.
@@ -127,7 +128,7 @@ extension CommanderOpenRequest {
         // Approvals says "Looking", then "Not found", for an approval no list holds.
         // Knowledge does the same for an item, and its version, that no library lists yet.
         // Hand-offs does the same for a hand-off the person's own sent list does not hold.
-        case .approval, .knowledge, .handoff: return true
+        case .approval, .knowledge, .handoff, .person: return true
         default: return false
         }
     }
@@ -140,6 +141,8 @@ extension CommanderOpenRequest {
         // A Needs you request keeps its item whatever the catalog lists. A link can arrive on a
         // cold start, before any list is read, and the page itself says when nothing lists it.
         if case .needsYou = item { return CommanderOpenDestination(place: LiveShell.needsYou, item: item) }
+        // A person is only addressable through People.
+        if case .person = item, place != NetworkPlace.people { return CommanderOpenDestination(place: place) }
         // A linked item its page can look for is kept the same way. Nothing about it is read here,
         // so a target this person can't see opens exactly as one that doesn't exist.
         if isLink, let item, let server, Self.pageAwaits(item), catalog.places.contains(place) {
@@ -357,6 +360,7 @@ extension CommanderOpenCatalog {
             guard model.server(server) != nil else { return false }
             let share = model.share, teams = model.share.teams
             switch item {
+            case .person: return false // Only a People link, whose page checks the visible list.
             case .approval(let id): return share.approvals[server]?.contains { $0.id == id } == true
             case .handoff(let request): return share.handoff(request, on: server) != nil
             case .fanout(let request): return share.live.fanouts[server]?.contains { $0.id == request } == true
@@ -406,6 +410,8 @@ extension CommanderOpenDestination {
         switch item {
         case .approval(let id):
             if isAwaited { ui.networkPages.open(linkedApproval: id, on: server) } else { ui.networkPages.open(.share(server, .approval(id))) }
+        case .person(let handle):
+            if isAwaited { ui.networkPages.open(linkedFriend: handle, on: server) }
         case .handoff(let request):
             // A link is looked for by the page. A tray request was checked, so it opens as its row does.
             if isAwaited {

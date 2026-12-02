@@ -632,6 +632,14 @@ struct NetworkSharedRow: Identifiable, Equatable {
 
 // MARK: - Selection, drafts, actions
 
+/// A friend as listed on one server. A handle alone cannot identify a People row.
+struct NetworkFriendTarget: Equatable, Sendable {
+    let server: String
+    let handle: String
+
+    var rowID: String { "\(server.utf8.count):\(server)\(handle)" }
+}
+
 /// The selections that have no route in the network model.
 struct NetworkPagesSelection: Equatable {
     /// `server/resource` of the directory entry in the inspector.
@@ -646,6 +654,11 @@ struct NetworkPagesSelection: Equatable {
     var access: String? = nil
     /// The friend request in the inspector, as its row's ID.
     var friend: String? = nil
+    /// A friend in review, separate from the ID of an incoming friend request.
+    var person: NetworkFriendTarget? = nil
+    /// A cold link gives the ordinary People read time to arrive.
+    var lookingForPerson = false
+    var personReview = NetworkApprovalReviewState()
     /// The composer open on the page. Nil while none is.
     var composer: NetworkComposer? = nil
     /// The grant waiting for its second press before it is revoked, as `server/grant`.

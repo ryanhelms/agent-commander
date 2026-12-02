@@ -289,6 +289,27 @@ final class NetworkPagesLiveState {
         }
     }
 
+    private var friendLinkOpen = 0
+
+    /// The People page resolves the friend against its own visible lists. Opening a link only
+    /// changes the window’s selection and gives the existing reads time to reach the page.
+    func open(linkedFriend handle: String, on server: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
+        let target = NetworkFriendTarget(server: server, handle: handle)
+        open(.home)
+        selection.friend = nil
+        selection.grant = nil
+        selection.composer = nil
+        selection.person = target
+        selection.lookingForPerson = true
+        friendLinkOpen += 1
+        let opened = friendLinkOpen
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.friendLinkOpen == opened, self.selection.person == target else { return }
+            self.selection.lookingForPerson = false
+        }
+    }
+
     /// Shows a page of the window. Confirmations of the page left behind are put away, and so is
     /// a link's approval or hand-off once the route names anything else.
     func open(_ next: MultiplayerTrayRoute) {
