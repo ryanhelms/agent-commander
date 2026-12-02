@@ -8,12 +8,9 @@ import SwiftUI
 //   WallOpenGroup   the group the worker pane shows, with the names of the levels above
 //   AgentsWall      the view, which the Agents wall page builds (AgentsSystemPlugin.swift)
 //
-// The wall holds no state. It reads what the window files for the page of its run
-// (WindowRunWorkspace, CockpitView.swift) at every draw: the run's values, the presentation
-// state, the split's overlay slots and the one keyboard focus. It resolves the opened group from
-// the window's presentation state, as the window does for its own crumbs. The window keeps the
-// tile's content, the focus history and every move of the keyboard; the wall names the worker
-// and the window acts.
+// The Agents presentation session keeps the wall's group navigation. Each draw receives the run,
+// overlay slots, keyboard target and tile builder from WindowRunWorkspace. The window also tracks
+// focus history for the reply and remote panes that share its keyboard focus.
 
 /// The group the worker pane shows, with the names of every opened group down to it.
 struct WallOpenGroup {
@@ -47,7 +44,7 @@ struct AgentsWall: View {
         // Where the worker pane is, as far as the wall still lists it. Derived at every draw, so
         // a passive update that removes a group only changes what is drawn.
         let ui = window.workspace.ui
-        let route = WallRoute(groups: ui.groupPath, zoomedWorkerID: ui.zoomedWorkerID).surviving(in: window.run.wall)
+        let route = SystemPlugins.wallNavigation(for: ui).route(in: window.run, zoomedWorkerID: ui.zoomedWorkerID)
         group = WallOpenGroup(route: route, in: window.run)
     }
 
@@ -68,6 +65,7 @@ struct AgentsWall: View {
     private var sessions: WindowSessions? { window.sessions }
     private var content: WorkspacePresentation { workspace.content }
     private var ui: CockpitPresentationState { workspace.ui }
+    private var navigation: AgentsWallNavigation { SystemPlugins.wallNavigation(for: ui) }
     private var actions: WorkspaceIntents { workspace.actions }
     private var focus: WindowFocus { workspace.focus }
     private var isOnline: Bool { content.connection == .online }
@@ -252,8 +250,8 @@ struct AgentsWall: View {
                     AttentionPresentationMenu(selection: presentationChoice)
                   }
                 }
-                WorkerWall(layout: run.wall, collapsed: ui.collapsedGroups,
-                           scrollOffset: Bindable(ui).wallScrollOffset, reveal: ui.wallReveal,
+                WorkerWall(layout: run.wall, collapsed: navigation.collapsedGroups,
+                           scrollOffset: Bindable(navigation).scrollOffset, reveal: navigation.reveal,
                            toggleGroup: { id in window.toggleGroup(id) },
                            openGroup: { id in window.openGroup(id) }) { worker in
                     // The dock sits under the tile, outside its shell.
@@ -355,10 +353,10 @@ struct AgentsWall: View {
     /// position by its ID.
     private func groupWall(_ group: WallOpenGroup) -> some View {
         let id = group.parent.id
-        let offset = Binding<CGFloat>(get: { ui.groupScrollOffsets[id] ?? 0 },
-                                      set: { ui.groupScrollOffsets[id] = $0 })
+        let offset = Binding<CGFloat>(get: { navigation.groupScrollOffsets[id] ?? 0 },
+                                      set: { navigation.groupScrollOffsets[id] = $0 })
         return WorkerWall(layout: group.inside.wall, collapsed: [],
-                          scrollOffset: offset, reveal: ui.wallReveal,
+                          scrollOffset: offset, reveal: navigation.reveal,
                           toggleGroup: { _ in }) { worker in
             VStack(spacing: 0) {
                 tile(worker, variant: .wall).frame(maxWidth: .infinity, maxHeight: .infinity)

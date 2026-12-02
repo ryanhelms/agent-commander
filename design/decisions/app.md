@@ -48,7 +48,7 @@ People owns the live presence choices, the local profile, and the invite panel. 
 
 ## Phase 5 Agents wall page ownership
 
-The Agents page contribution assembles the wall from the current run and its window bindings. The cockpit supplies one focus target, the overlay slots, and the existing tile builder through `WindowRunWorkspace`. The wall owns layout and group rendering. Closing the worker pane and moving a worker between groups still use the window's existing focus handlers. The preview and live shell resolve the same page contribution. The wall render, workspace mount, and command dispatch suites cover this boundary. Native walkthrough pending. [Page contribution](../../Sources/AgentCommander/AgentsSystemPlugin.swift) · [Wall assembly](../../Sources/AgentCommander/AgentsWall.swift)
+The Agents page contribution assembles the wall from the current run and its window bindings. The cockpit supplies one focus target, the overlay slots, and the existing tile builder through `WindowRunWorkspace`. Agents owns layout, group rendering, the open group path, collapse and scroll state, and which local pane receives focus on return or regroup. The window keeps the keyboard target, inline reply return anchors, and remote tile callbacks. The preview and live shell resolve the same page contribution. The group zoom, wall identity, workspace mount, and command dispatch suites cover this boundary. Native walkthrough pending. [Page contribution](../../Sources/AgentCommander/AgentsSystemPlugin.swift) · [Wall assembly](../../Sources/AgentCommander/AgentsWall.swift)
 
 ## Phase 5 project page and folder selection
 

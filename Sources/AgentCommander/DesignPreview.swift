@@ -1093,7 +1093,7 @@ enum DesignFixture {
         switch scenario {
         case .coordinatorWall:
             ui.dismissedRequests = ["Q-018", "Q-021"]
-            ui.groupPath = PreviewWallStage.requestedGroups.map { GroupZoomLevel(groupID: $0) }
+            SystemPlugins.wallNavigation(for: ui).setPreviewGroups(PreviewWallStage.requestedGroups)
         case .focusedWorker, .accessibleWorker:
             ui.zoomedWorkerID = "W-047"
             ui.dismissedRequests = ["Q-021"]

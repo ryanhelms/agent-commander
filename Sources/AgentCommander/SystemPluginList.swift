@@ -61,14 +61,61 @@ extension SystemPlugins {
                                                          openRun: openRun, startCoordinator: { startCoordinator($0.key) }))
     }
 
-    /// The live and fixture cockpits keep the draft alongside their window presentation state.
-    @MainActor static func newRunSession(for ui: CockpitPresentationState) -> AgentsNewRunSession {
+    /// The live and fixture cockpits share the same Agents presentation state.
+    @MainActor private static func agentsPresentation(for ui: CockpitPresentationState) -> AgentsPresentationSession {
         let sessions = ui.presentationSessions
-        if let state = sessions.session(AgentsNewRunSession.self, for: AgentsSystemPlugin.pluginID) { return state }
-        let state = AgentsNewRunSession()
+        if let state = sessions.session(AgentsPresentationSession.self, for: AgentsSystemPlugin.pluginID) { return state }
+        let state = AgentsPresentationSession()
         sessions.install(state, for: AgentsSystemPlugin.pluginID)
         return state
     }
+
+    @MainActor static func newRunSession(for ui: CockpitPresentationState) -> AgentsNewRunSession {
+        agentsPresentation(for: ui).newRun
+    }
+
+    @MainActor static func wallNavigation(for ui: CockpitPresentationState) -> AgentsWallNavigation {
+        agentsPresentation(for: ui).wall
+    }
+
+    @MainActor static func remoteWallReturnTarget(_ id: String, listed: [String]) -> String? {
+        WallFocus.remoteReturnTarget(id, listed: listed)
+    }
+
+    static func localWallReturnTarget(_ id: String?, in run: RunContent) -> String? {
+        WallFocus.returnTarget(preferred: id, layout: run.wall, coordinator: run.coordinator?.id)
+    }
+}
+
+extension CockpitScreen {
+    private var wallNavigation: AgentsWallNavigation { SystemPlugins.wallNavigation(for: ui) }
+    var wallHasOpenGroup: Bool { wallNavigation.hasOpenGroup }
+
+    func wallGroupTrail(in run: RunContent) -> [String] {
+        let route = wallNavigation.route(in: run, zoomedWorkerID: ui.zoomedWorkerID)
+        return WallOpenGroup(route: route, in: run)?.trail ?? []
+    }
+
+    func localWallDrawsPane(_ id: String, in run: RunContent) -> Bool {
+        wallNavigation.drawsPane(id, in: run, ui: ui)
+    }
+
+    func openWallGroup(_ id: String, in run: RunContent, from pane: String?) {
+        wallNavigation.open(id, in: run, ui: ui, from: pane)
+    }
+
+    func backOnLocalWall(in run: RunContent, refocus: (String) -> Void, reveal: (String) -> Void) -> Bool {
+        wallNavigation.back(in: run, ui: ui, refocus: refocus, revealAfterReturn: reveal)
+    }
+
+    func regroupLocalWall(from old: [String: String], to new: [String: String], held: String?,
+                          focus: WindowFocus, textHasKeyboard: @escaping () -> Bool) {
+        wallNavigation.regrouped(from: old, to: new, held: held, ui: ui, focus: focus, textHasKeyboard: textHasKeyboard)
+    }
+
+    func toggleWallGroup(_ id: String) { wallNavigation.toggleGroup(id) }
+    func revealWallTile(_ id: String) { wallNavigation.revealTile(id) }
+    func resetLocalWall() { wallNavigation.resetForRun() }
 }
 
 extension CockpitScreen {

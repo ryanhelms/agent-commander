@@ -37,15 +37,6 @@ final class CockpitPresentationState {
     /// A remote worker (a hand-off on a friend's Mac) shown in the zoom view, by `server/request`.
     var zoomedRemoteWorkerID: String?
     var zoomAfterSelection: String?
-    /// The groups opened in the worker pane, outermost first, each by its parent's ID with the
-    /// pane the keyboard returns to. Empty on the wall. The page reads it through
-    /// `WallRoute.surviving`, so a group that is gone is never drawn.
-    var groupPath: [GroupZoomLevel] = []
-    /// Where each opened group's child grid is scrolled, by the group's ID, so a child's zoom, a
-    /// deeper group and the way back return to the same place. The grids report it; nothing
-    /// reads it while drawing.
-    var groupScrollOffsets: [String: CGFloat] = [:]
-    var collapsedGroups = Set<String>()
     var drafts: [String: String] = [:]
     var activeRequestID: String?
     var dismissedRequests = Set<String>()
@@ -74,17 +65,6 @@ final class CockpitPresentationState {
     /// The coordinator's share of the split, as the developer last set it with the divider. It
     /// holds across runs and returns to the wall; the live page keeps it between launches.
     var splitFraction = Metric.coordinatorFraction
-    /// Where the worker wall is scrolled to, so a zoom and the way back return to the same place.
-    /// The wall reports it; nothing reads it while drawing.
-    var wallScrollOffset: CGFloat = 0
-    /// The worker whose tile the wall brings into view, for a keyboard return to a tile that was
-    /// scrolled away.
-    private(set) var wallReveal: WallReveal?
-
-    /// Asks the wall to bring a worker's tile into view.
-    func revealOnWall(_ workerID: String) {
-        wallReveal = WallReveal(workerID: workerID, token: (wallReveal?.token ?? 0) + 1)
-    }
     var sidebarExpanded = false
     /// The redesigned shell's place, by `LiveShell` ID. The wall is the default, as before.
     var shellPlace = LiveShell.wall
@@ -660,22 +640,6 @@ struct CockpitScreen: View {
     private var zoomed: WorkerPresentation? {
         guard let id = ui.zoomedWorkerID else { return nil }
         return run?.wall.workers.first { $0.id == id }
-    }
-
-    /// Where the worker pane is, as far as the wall still lists it: the opened groups, then the
-    /// zoomed worker. Derived on every read, so a passive update that removes a group or a worker
-    /// only changes what is drawn. It never moves the keyboard.
-    private func route(in run: RunContent) -> WallRoute {
-        WallRoute(groups: ui.groupPath, zoomedWorkerID: ui.zoomedWorkerID).surviving(in: run.wall)
-    }
-
-    /// The names of the opened groups, outermost first, while the wall still lists the innermost.
-    /// The window's crumbs name them as the worker pane's own crumb does.
-    private func groupTrail(in run: RunContent) -> [String] {
-        let route = route(in: run)
-        guard let id = route.groupID, run.wall.inside(id) != nil else { return [] }
-        let names = Dictionary(run.wall.workers.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return route.groups.compactMap { names[$0.groupID] }
     }
 
     /// A request answered inline in the focused worker is left out of the PiP, so each request has
@@ -1304,7 +1268,7 @@ struct CockpitScreen: View {
         // The project's recorded name, the opened groups, then the zoomed worker, as the worker
         // pane's own crumb names them.
         return [SystemPlugins.selectedProject(in: content)?.name ?? run.project, run.title]
-            + groupTrail(in: run) + (zoomed.map { [$0.name] } ?? [])
+            + wallGroupTrail(in: run) + (zoomed.map { [$0.name] } ?? [])
     }
 
     /// Keyboard paths that must work whichever region is showing. Native defaults from the design
@@ -1710,16 +1674,11 @@ struct CockpitScreen: View {
         let focus = focus
         guard let run, !ui.composingRun, !ui.wallHidden else { return false }
         if let pane = focus.panes.key(of: leaf) {
-            if pane == run.coordinator?.id { return true }
-            guard ui.zoomedRemoteWorkerID == nil, run.wall.workers.contains(where: { $0.id == pane }) else { return false }
-            // A zoomed worker or an open group fills the worker pane with its own tiles.
-            if let zoomed = ui.zoomedWorkerID { return zoomed == pane || !ui.groupPath.isEmpty }
-            if !ui.groupPath.isEmpty { return true }
-            return WallFocus.foldedGroup(hiding: pane, layout: run.wall, collapsed: ui.collapsedGroups) == nil
+            return localWallDrawsPane(pane, in: run)
         }
         if let remote = focus.remoteTiles.key(of: leaf) {
-            return ui.zoomedWorkerID == nil && ui.zoomedRemoteWorkerID == nil && ui.groupPath.isEmpty
-                && WallFocus.remoteReturnTarget(remote, listed: remoteWorkerIDs) != nil
+            return ui.zoomedWorkerID == nil && ui.zoomedRemoteWorkerID == nil && !wallHasOpenGroup
+                && SystemPlugins.remoteWallReturnTarget(remote, listed: remoteWorkerIDs) != nil
         }
         if let reply = focus.replies.key(of: leaf) {
             return reply == content.shownInlineRequestID(ui) || overlays.draws(leaf)
@@ -1802,14 +1761,7 @@ struct CockpitScreen: View {
     /// the group's pinned parent, as a zoom moves it to the zoomed worker.
     private func openGroup(_ groupID: String) {
         guard let run else { return }
-        var route = route(in: run)
-        route.open(groupID, from: paneFocus ?? ui.lastPaneFocusID, in: run.wall)
-        ui.zoomedRemoteWorkerID = nil
-        ui.zoomedWorkerID = route.zoomedWorkerID
-        ui.groupPath = route.groups
-        // A group opened again starts at the top; one returned to keeps its place.
-        ui.groupScrollOffsets[groupID] = nil
-        ui.returnFocusWorkerID = groupID
+        openWallGroup(groupID, in: run, from: paneFocus)
         refocus(groupID)
     }
 
@@ -1828,46 +1780,11 @@ struct CockpitScreen: View {
             return
         }
         guard let run else { return }
-        var route = route(in: run)
-        let stale = ui.zoomedWorkerID
-        guard let back = route.back() else {
-            // A zoomed worker the run no longer lists: the wall is already showing.
-            ui.zoomedWorkerID = nil
-            ui.groupPath = []
-            if let stale { returnToWallTile(stale, in: run); return }
-            // Already on the wall: back is the run's project.
-            if shell != nil, !ui.composingRun, !ui.wallHidden, let project = SystemPlugins.selectedProject(in: content) {
-                ui.showProject(project.key)
-            }
-            return
+        if backOnLocalWall(in: run, refocus: refocus, reveal: revealAfterReturn) { return }
+        // Already on the wall: back is the run's project.
+        if shell != nil, !ui.composingRun, !ui.wallHidden, let project = SystemPlugins.selectedProject(in: content) {
+            ui.showProject(project.key)
         }
-        ui.zoomedWorkerID = route.zoomedWorkerID
-        ui.groupPath = route.groups
-        switch back {
-        case .unzoomed(let workerID):
-            guard route.groupID != nil else { returnToWallTile(workerID, in: run); return }
-        case .closed(let level):
-            ui.groupScrollOffsets[level.groupID] = nil
-        }
-        let target = route.focus(after: back, in: run.wall, collapsed: ui.collapsedGroups, coordinator: run.coordinator?.id)
-        ui.returnFocusWorkerID = target
-        guard let target else { return }
-        refocus(target)
-        // Leaving a group only restores where its level was scrolled to. A zoomed child is also
-        // brought into view, as a zoomed tile is on the wall.
-        if case .unzoomed = back, target != run.coordinator?.id { revealAfterReturn(target) }
-    }
-
-    /// Back on the wall from a zoomed worker, with the keyboard on its tile.
-    private func returnToWallTile(_ preferred: String, in run: RunContent) {
-        let target = WallFocus.returnTarget(preferred: preferred, layout: run.wall, coordinator: run.coordinator?.id)
-        ui.returnFocusWorkerID = target
-        guard let target else { return }
-        if let group = WallFocus.foldedGroup(hiding: target, layout: run.wall, collapsed: ui.collapsedGroups) {
-            ui.collapsedGroups.remove(group)
-        }
-        refocus(target)
-        if target != run.coordinator?.id { revealAfterReturn(target) }
     }
 
     /// Back from a remote worker's zoom: the keyboard returns to that worker's own tile while the
@@ -1877,10 +1794,9 @@ struct CockpitScreen: View {
     /// the pane the developer was actually in, never one a request pointed at.
     private func returnFromRemote(_ remoteID: String) {
         guard let run else { return }
-        let fallback = WallFocus.returnTarget(preferred: ui.lastPaneFocusID, layout: run.wall,
-                                              coordinator: run.coordinator?.id)
+        let fallback = SystemPlugins.localWallReturnTarget(ui.lastPaneFocusID, in: run)
         ui.returnFocusWorkerID = fallback
-        guard let tile = WallFocus.remoteReturnTarget(remoteID, listed: remoteWorkerIDs) else {
+        guard let tile = SystemPlugins.remoteWallReturnTarget(remoteID, listed: remoteWorkerIDs) else {
             if let fallback { refocus(fallback) }
             return
         }
@@ -1905,18 +1821,8 @@ struct CockpitScreen: View {
     /// that did not hold the keyboard is never given it.
     private func wallRegrouped(from old: [String: String], to new: [String: String]) {
         let justLost = paneFocusLoss.flatMap { loss in Date().timeIntervalSince(loss.at) < 0.4 ? loss.id : nil }
-        guard let held = paneFocus ?? justLost, WallFocus.regrouped(held, from: old, to: new) else { return }
-        Task {
-            // Twice, like every focus set after views move: AppKit can clear the first one.
-            for delay in [120, 240] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard ui.zoomedWorkerID == nil, ui.zoomedRemoteWorkerID == nil else { return }
-                if WallFocus.restoresFocus(paneFocus: paneFocus, replyFocus: replyFocus, textHasKeyboard: textHasKeyboard) {
-                    paneFocus = held
-                }
-            }
-            if paneFocus == held { ui.revealOnWall(held) }
-        }
+        regroupLocalWall(from: old, to: new, held: paneFocus ?? justLost, focus: focus,
+                         textHasKeyboard: { textHasKeyboard })
     }
 
     /// Brings the tile into view once the wall is back and has returned to its kept offset.
@@ -1924,7 +1830,7 @@ struct CockpitScreen: View {
         Task {
             try? await Task.sleep(for: .milliseconds(160))
             guard ui.zoomedWorkerID == nil, ui.zoomedRemoteWorkerID == nil else { return }
-            ui.revealOnWall(workerID)
+            revealWallTile(workerID)
         }
     }
 
@@ -1963,7 +1869,7 @@ struct CockpitScreen: View {
     }
 
     private func toggleGroup(_ id: String) {
-        if ui.collapsedGroups.contains(id) { ui.collapsedGroups.remove(id) } else { ui.collapsedGroups.insert(id) }
+        toggleWallGroup(id)
     }
 
     private func copy(_ value: String) {
@@ -1978,10 +1884,7 @@ struct CockpitScreen: View {
         if ui.zoomAfterSelection != nil { ui.zoomedRemoteWorkerID = nil }
         ui.zoomedWorkerID = ui.zoomAfterSelection
         ui.zoomAfterSelection = nil
-        ui.collapsedGroups.removeAll()
-        ui.groupPath = []
-        ui.groupScrollOffsets = [:]
-        ui.wallScrollOffset = 0
+        resetLocalWall()
         ui.showingRunDetails = false
         ui.sourceInspectorWorkerID = nil
         // A panel left open on the previous run's worker would keep reading it out of view.

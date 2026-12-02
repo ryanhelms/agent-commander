@@ -1,8 +1,8 @@
 import SwiftUI
 
 // ATOMIC LEVEL: Values (zooming into a group of workers).
-// Plain values the worker pane is drawn and navigated from while a group is open, so the rules
-// can be exercised without a window. Nothing here reads a model, a theme or a view.
+// The worker pane's group values, layout rules, and per-window navigation. The route and layout
+// rules can be exercised without a window.
 //
 //   WallLayout.children(of:)  a worker's direct children, in the wall's order
 //   WallLayout.inside(_:)     what an opened group shows (GroupInside): its parent, its direct
@@ -10,6 +10,7 @@ import SwiftUI
 //   GroupBranchStatus         what a branch child's dock says about the workers under it
 //   GroupZoomLevel            one opened group, with the pane the keyboard returns to
 //   WallRoute                 where the worker pane is: the opened groups, then a zoomed worker
+//   AgentsWallNavigation      the wall’s group path, scroll positions and pane return behavior
 //   GroupZoomPlan             how the pinned parent is drawn for one height
 
 // MARK: - Direct children
@@ -199,6 +200,130 @@ struct WallRoute: Equatable {
         }
         for case let id? in preferred where id == coordinator || shown.contains(id) { return id }
         return groupID ?? coordinator ?? shown.first
+    }
+}
+
+// MARK: - Window presentation
+
+/// Agents keeps the run form's seed and the wall's navigation together in its presentation slot.
+@MainActor
+final class AgentsPresentationSession: WindowSession {
+    let newRun = AgentsNewRunSession()
+    let wall = AgentsWallNavigation()
+}
+
+@Observable @MainActor
+final class AgentsWallNavigation {
+    private var groups: [GroupZoomLevel] = []
+    var groupScrollOffsets: [String: CGFloat] = [:]
+    private(set) var collapsedGroups = Set<String>()
+    var scrollOffset: CGFloat = 0
+    private(set) var reveal: WallReveal?
+
+    var hasOpenGroup: Bool { !groups.isEmpty }
+
+    func setPreviewGroups(_ ids: [String]) {
+        groups = ids.map { GroupZoomLevel(groupID: $0) }
+    }
+
+    /// A passive update that invalidates a level only changes what is drawn.
+    func route(in run: RunContent, zoomedWorkerID: String?) -> WallRoute {
+        WallRoute(groups: groups, zoomedWorkerID: zoomedWorkerID).surviving(in: run.wall)
+    }
+
+    func open(_ groupID: String, in run: RunContent, ui: CockpitPresentationState, from paneFocus: String?) {
+        var route = route(in: run, zoomedWorkerID: ui.zoomedWorkerID)
+        route.open(groupID, from: paneFocus ?? ui.lastPaneFocusID, in: run.wall)
+        ui.zoomedRemoteWorkerID = nil
+        ui.zoomedWorkerID = route.zoomedWorkerID
+        groups = route.groups
+        // A group opened again starts at the top. Returning to a group keeps its scroll position.
+        groupScrollOffsets[groupID] = nil
+        ui.returnFocusWorkerID = groupID
+    }
+
+    /// True when Back left a zoom or group, including a zoom whose worker vanished.
+    func back(in run: RunContent, ui: CockpitPresentationState, refocus: (String) -> Void,
+              revealAfterReturn: (String) -> Void) -> Bool {
+        var route = route(in: run, zoomedWorkerID: ui.zoomedWorkerID)
+        let stale = ui.zoomedWorkerID
+        guard let back = route.back() else {
+            ui.zoomedWorkerID = nil
+            groups = []
+            guard let stale else { return false }
+            returnToTile(stale, in: run, ui: ui, refocus: refocus, revealAfterReturn: revealAfterReturn)
+            return true
+        }
+        ui.zoomedWorkerID = route.zoomedWorkerID
+        groups = route.groups
+        switch back {
+        case .unzoomed(let workerID):
+            if route.groupID == nil {
+                returnToTile(workerID, in: run, ui: ui, refocus: refocus, revealAfterReturn: revealAfterReturn)
+                return true
+            }
+        case .closed(let level):
+            groupScrollOffsets[level.groupID] = nil
+        }
+        let target = route.focus(after: back, in: run.wall, collapsed: collapsedGroups, coordinator: run.coordinator?.id)
+        ui.returnFocusWorkerID = target
+        if let target {
+            refocus(target)
+            if case .unzoomed = back, target != run.coordinator?.id { revealAfterReturn(target) }
+        }
+        return true
+    }
+
+    private func returnToTile(_ preferred: String, in run: RunContent, ui: CockpitPresentationState,
+                              refocus: (String) -> Void, revealAfterReturn: (String) -> Void) {
+        let target = WallFocus.returnTarget(preferred: preferred, layout: run.wall, coordinator: run.coordinator?.id)
+        ui.returnFocusWorkerID = target
+        guard let target else { return }
+        if let group = WallFocus.foldedGroup(hiding: target, layout: run.wall, collapsed: collapsedGroups) {
+            collapsedGroups.remove(group)
+        }
+        refocus(target)
+        if target != run.coordinator?.id { revealAfterReturn(target) }
+    }
+
+    func drawsPane(_ pane: String, in run: RunContent, ui: CockpitPresentationState) -> Bool {
+        if pane == run.coordinator?.id { return true }
+        guard ui.zoomedRemoteWorkerID == nil, run.wall.workers.contains(where: { $0.id == pane }) else { return false }
+        if let zoomed = ui.zoomedWorkerID { return zoomed == pane || hasOpenGroup }
+        if hasOpenGroup { return true }
+        return WallFocus.foldedGroup(hiding: pane, layout: run.wall, collapsed: collapsedGroups) == nil
+    }
+
+    func regrouped(from old: [String: String], to new: [String: String], held: String?,
+                   ui: CockpitPresentationState, focus: WindowFocus, textHasKeyboard: @escaping () -> Bool) {
+        guard let held, WallFocus.regrouped(held, from: old, to: new) else { return }
+        Task {
+            // AppKit can clear the first focus set after views move.
+            for delay in [120, 240] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard ui.zoomedWorkerID == nil, ui.zoomedRemoteWorkerID == nil else { return }
+                if WallFocus.restoresFocus(paneFocus: focus.panes.wrappedValue, replyFocus: focus.replies.wrappedValue,
+                                          textHasKeyboard: textHasKeyboard()) {
+                    focus.panes.wrappedValue = held
+                }
+            }
+            if focus.panes.wrappedValue == held { revealTile(held) }
+        }
+    }
+
+    func toggleGroup(_ id: String) {
+        if collapsedGroups.contains(id) { collapsedGroups.remove(id) } else { collapsedGroups.insert(id) }
+    }
+
+    func revealTile(_ workerID: String) {
+        reveal = WallReveal(workerID: workerID, token: (reveal?.token ?? 0) + 1)
+    }
+
+    func resetForRun() {
+        collapsedGroups.removeAll()
+        groups = []
+        groupScrollOffsets = [:]
+        scrollOffset = 0
     }
 }
 
