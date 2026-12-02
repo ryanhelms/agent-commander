@@ -18,6 +18,12 @@ import SwiftUI
 //              PrettyBoundedScroll          a region that scrolls inside itself past a limit,
 //                                           and shrinks to the room its surface has
 //              PrettyRequestText            the request's text behind the form's one disclosure
+//              PrettyFormFit                the form's height at its floors and at its limits
+//              PrettyFitHeight              gives the form its viewport's height, or its floors
+//              PrettyFormViewport           the form in the room its console has; shorter than
+//                                           its floors, the whole form scrolls inside that room
+//              PrettyConsoleStack           shares the console's height between the status line,
+//                                           the transcript and the form
 //              PrettyRequestForm            the pending request answered by ID, as a bordered block
 //              PrettyFormButtonStyle        the form's and the message box's buttons
 //   Organism   PrettyACPConsole             = PrettyRunStatusBar + ConsoleHost (the registered view,
@@ -264,6 +270,9 @@ struct PrettyACPConsole: View {
     /// Who the worker waits for when that is not the developer (`WorkerPresentation.waitsOnOwner`).
     var waitingOwner: WorkerInputOwner? = nil
 
+    /// The form's own height at its floors and at its limits, as the form last reported it.
+    @State private var formFit: PrettyFormFit? = nil
+
     enum AwaitingApproval {
         /// From `entries` and `choiceRequestPending`, through `PrettyRunStatus.awaitingToolID`.
         case derived
@@ -275,24 +284,28 @@ struct PrettyACPConsole: View {
         let metrics = PrettyACPMetrics(density, inset: inset)
         let status = PrettyRunStatus(state: state, entries: entries, reportsProgress: reportsProgress,
                                      waitingOwner: waitingOwner)
-        VStack(alignment: .leading, spacing: 0) {
+        // A console that fills its surface shares the height it is given (`PrettyConsoleStack`).
+        // A console with a fixed conversation height (the PiP) stacks its parts as before.
+        let fills = conversationHeight == nil
+        PrettyConsoleStack(transcriptFloor: fills ? PrettyRequestLayout(density).transcriptFloor : nil, formFit: formFit) {
             PrettyRunStatusBar(status: status, session: session, client: client, metrics: metrics)
-            let showsForm = request != nil && reply != nil
             conversation(status: status, metrics: metrics)
-                // With a form under it, a filling transcript keeps this much before the form gives
-                // up any of its own height.
-                .frame(maxWidth: .infinity,
-                       minHeight: showsForm && conversationHeight == nil ? PrettyRequestLayout(density).transcriptFloor : nil,
-                       maxHeight: conversationHeight == nil ? .infinity : nil)
+                .frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil)
                 .frame(height: conversationHeight)
-                .layoutPriority(1)
+                // On a very short surface the transcript can be given less than it can draw in.
+                .clipped()
             if let request, let reply {
-                // The form takes its own height when there is room, as before. In less room it
-                // is offered what the transcript's floor leaves and its text and choices shrink
-                // and scroll inside it, so its last choice stays inside the window.
-                PrettyRequestForm(request: request, context: reply, density: density)
+                // The form takes its own height when there is room. In less room its text and
+                // choices shrink towards their floors and scroll inside it. In less room than
+                // that, the whole form scrolls inside what the console has, so the console never
+                // asks its surface for more height than the surface offers.
+                let form = PrettyRequestForm(request: request, context: reply, density: density)
                     .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
-                    .layoutPriority(2)
+                if fills {
+                    PrettyFormViewport(fit: $formFit) { form }
+                } else {
+                    form
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: conversationHeight == nil ? .infinity : nil, alignment: .topLeading)
@@ -491,7 +504,8 @@ struct PrettyRequestLayout: Equatable {
     /// The two floors are equal on a surface, so neither region is shorted while both fit.
     let textFloor: CGFloat
     let choicesFloor: CGFloat
-    /// The least a filling transcript keeps above the form before the form shrinks.
+    /// What a filling transcript keeps above the form while the form is taller than its floors.
+    /// It is a preference: once the form is at its floors, the transcript gives this up too.
     let transcriptFloor: CGFloat
     /// How far one Up or Down arrow moves the choice list.
     let keyStep: CGFloat
@@ -508,6 +522,17 @@ struct PrettyRequestLayout: Equatable {
             closedLines = 6; textHeight = 132; choicesHeight = 150
             textFloor = 56; choicesFloor = 56; transcriptFloor = 60; keyStep = 40
         }
+    }
+
+    /// The height the form is given in `room`, the console's height under its status line. Never
+    /// more than `room`, so the console fits the height its surface offers. In order: the form
+    /// has its limits (`fit.ideal`) while the transcript keeps `transcriptFloor`; then the form
+    /// shrinks towards its floors (`fit.floor`); then the transcript gives up its floor; then the
+    /// form has all of `room` and scrolls as a whole. `fit` is nil until the form has reported.
+    static func formHeight(room: CGFloat, transcriptFloor: CGFloat, fit: PrettyFormFit?) -> CGFloat {
+        let room = max(room, 0)
+        guard let fit else { return max(room - transcriptFloor, 0) }
+        return min(fit.ideal, max(room - transcriptFloor, fit.floor), room)
     }
 
     /// Where a bounded region rests after a keyboard step: never before its start or past its end.
@@ -574,6 +599,129 @@ struct PrettyBoundedScroll<Content: View>: View {
     }
 }
 
+/// The request form's own height at the width it is drawn at.
+struct PrettyFormFit: Equatable {
+    /// With its text and choices at their floors. Shorter than this, it cannot shrink.
+    var floor: CGFloat
+    /// With its text and choices at their limits. It never grows taller.
+    var ideal: CGFloat
+}
+
+/// Gives its one child the height of the room it has, or the least height the child can take
+/// when that is more. Inside a scroll area it keeps the form at its viewport's height until the
+/// form can't shrink any further, and only then lets it scroll. It reports the child's floor and
+/// ideal heights when it places it. (`NetworkFitWidth` does the same for a page's width.)
+struct PrettyFitHeight: Layout {
+    /// The height of the viewport. Zero before the first layout.
+    var room: CGFloat
+    var report: (PrettyFormFit) -> Void
+
+    private func measure(_ child: LayoutSubview, width: CGFloat) -> PrettyFormFit {
+        PrettyFormFit(floor: child.sizeThatFits(ProposedViewSize(width: width, height: 0)).height,
+                      ideal: child.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = proposal.width ?? child.sizeThatFits(.unspecified).width
+        let height = max(room, measure(child, width: width).floor)
+        return CGSize(width: width, height: child.sizeThatFits(ProposedViewSize(width: width, height: height)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let measured = measure(child, width: bounds.width)
+        // Reported here and not while measuring: a measuring pass can ask at another width.
+        report(measured)
+        child.place(at: bounds.origin, anchor: .topLeading,
+                    proposal: ProposedViewSize(width: bounds.width, height: max(room, measured.floor)))
+    }
+}
+
+/// The request form in the room its console gives it. With room for its floors the form fills
+/// the viewport and nothing here scrolls. In less room the whole form scrolls inside the
+/// viewport, which starts at its end: the choices or the reply field stay in view, and the text
+/// above them is reached by scrolling. It reports the form's floor and ideal heights to `fit`,
+/// which `PrettyConsoleStack` reads on the next layout.
+struct PrettyFormViewport<Content: View>: View {
+    @Binding var fit: PrettyFormFit?
+    @ViewBuilder let content: () -> Content
+    @State private var room: CGFloat = 0
+
+    var body: some View {
+        let overflows = fit.map { $0.floor > room + 0.5 } ?? false
+        ScrollView(.vertical) {
+            PrettyFitHeight(room: room, report: { report($0) }) { content() }
+        }
+        .defaultScrollAnchor(.bottom)
+        .scrollIndicators(overflows ? .visible : .hidden)
+        .scrollDisabled(!overflows)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+    }
+
+    /// Stores a changed measurement after the layout pass that made it.
+    private func report(_ measured: PrettyFormFit) {
+        let next = PrettyFormFit(floor: measured.floor.rounded(.up), ideal: measured.ideal.rounded(.up))
+        guard next != fit else { return }
+        let stored = $fit
+        DispatchQueue.main.async {
+            if stored.wrappedValue != next { stored.wrappedValue = next }
+        }
+    }
+}
+
+/// The console's parts, top to bottom: the status line, the transcript and, when the console
+/// answers a request, its form.
+///
+/// With `transcriptFloor` the console fills its surface: it takes exactly the height it is
+/// offered and never asks for more, and `PrettyRequestLayout.formHeight` shares that height
+/// between the transcript and the form. Without it (the PiP, whose transcript has a fixed
+/// height) the parts stack at their own heights, the form first and the transcript after it.
+struct PrettyConsoleStack: Layout {
+    var transcriptFloor: CGFloat? = nil
+    /// The form's last reported heights, for a console that fills its surface.
+    var formFit: PrettyFormFit? = nil
+
+    /// The parts' heights in order. `height` nil asks for their ideal heights.
+    private func heights(width: CGFloat, height: CGFloat?, subviews: Subviews) -> [CGFloat] {
+        guard subviews.count >= 2 else { return [] }
+        let unbounded = ProposedViewSize(width: width, height: nil)
+        let bar = subviews[0].sizeThatFits(unbounded).height
+        let transcript = subviews[1]
+        let form = subviews.count > 2 ? subviews[2] : nil
+        guard let height else {
+            let reported = transcriptFloor == nil ? nil : formFit?.ideal
+            return [bar, transcript.sizeThatFits(unbounded).height,
+                    form.map { reported ?? $0.sizeThatFits(unbounded).height } ?? 0]
+        }
+        let room = max(height - bar, 0)
+        if let transcriptFloor {
+            let taken = form == nil ? 0 : PrettyRequestLayout.formHeight(room: room, transcriptFloor: transcriptFloor, fit: formFit)
+            return [bar, room - taken, taken]
+        }
+        let least = transcript.sizeThatFits(ProposedViewSize(width: width, height: 0)).height
+        let taken = form?.sizeThatFits(ProposedViewSize(width: width, height: max(room - least, 0))).height ?? 0
+        return [bar, transcript.sizeThatFits(ProposedViewSize(width: width, height: max(room - taken, 0))).height, taken]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let width = offered ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let height = proposal.height.flatMap { $0.isFinite ? $0 : nil }
+        return CGSize(width: width, height: heights(width: width, height: height, subviews: subviews).reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for (index, height) in heights(width: bounds.width, height: bounds.height, subviews: subviews).enumerated()
+        where index < subviews.count {
+            subviews[index].place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading,
+                                  proposal: ProposedViewSize(width: bounds.width, height: height))
+            y += height
+        }
+    }
+}
+
 /// The request's own text. Closed, its first lines; open, all of it, wrapped, in a region that
 /// scrolls inside the form. The link shows only when the closed text is cut, so a short request
 /// has none. It is a button that changes this text alone: it sets no reply focus, sends nothing
@@ -636,7 +784,8 @@ struct PrettyRequestText: View {
 /// label wraps and is never cut; a list taller than its limit scrolls inside the form. The limits
 /// are maxima. Its parent lays the form out without a fixed height, so on a short surface the
 /// regions shrink towards their floors and the last choice is still reached by scrolling the list,
-/// with the pointer or with Up and Down on the focused choice group.
+/// with the pointer or with Up and Down on the focused choice group. A console that fills its
+/// surface places the form in `PrettyFormViewport`, for a surface too short even for the floors.
 ///
 /// A choice's click sends that choice's exact ID through the request's own draft and reply
 /// action, because the service accepts only an offered ID. The free-form field is shown only for

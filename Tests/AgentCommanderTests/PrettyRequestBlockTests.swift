@@ -238,3 +238,94 @@ private struct FormHost: View {
         }
     }
 }
+
+// MARK: - The focused worker around the form: title bar, console, status line and message box
+
+/// The focused worker as the cockpit draws it: `WorkerTile` with its title bar, the assignment,
+/// the console with the request's form, the status line and the message box.
+@MainActor private func focusedWorker(_ request: RequestPresentation) -> some View {
+    let worker = WorkerPresentation(
+        id: "w-1", shortID: "w-1", name: request.workerName, client: .claude, host: "build-01", platform: .localMac,
+        location: "issue-72", locationIsBranch: true, task: "Review the retry policy and report what fails.",
+        output: "", error: nil, state: .needsInput, isCoordinator: false, lineage: ["Retry policy", request.workerName],
+        control: .held, request: request, startedAt: nil,
+        session: NativeSession(harnessInstance: "h-1", sessionID: "s-1"))
+    return ReplyHost { reply in
+        WorkerTile(worker: worker, variant: .focused, reply: reply,
+                   actions: WorkerTileActions(sendInput: { _ in true }))
+    }
+}
+
+/// The height a view takes on a surface of `offered` at `width`, with the request's text closed
+/// and then opened through its own disclosure, as assistive apps press it. The disclosure is
+/// pressed on a tall surface, where it is in view, and the surface is then made `offered` again.
+@MainActor private func heightsTaken(by view: some View, width: CGFloat, offered: CGFloat) async throws -> (closed: CGFloat, open: CGFloat) {
+    _ = NSApplication.shared
+    let controller = NSHostingController(rootView: view.frame(width: width))
+    controller.sizingOptions = []
+    let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: width, height: offered),
+                          styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentViewController = controller
+    func settle(height: CGFloat) async throws {
+        window.setContentSize(NSSize(width: width, height: height))
+        for _ in 0..<8 {
+            controller.view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(60))
+        }
+    }
+    try await settle(height: offered)
+    let closed = controller.sizeThatFits(in: NSSize(width: width, height: offered)).height
+
+    try await settle(height: 1400)
+    (NSApp as NSObject).perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true as NSNumber, with: "AXEnhancedUserInterface" as NSString)
+    _ = controller.view.accessibilityChildren()
+    try await Task.sleep(for: .milliseconds(300))
+    var nodes: [MultiplayerAXNode] = []
+    MultiplayerAX.tree(controller.view, into: &nodes)
+    let link = try #require(nodes.first { $0.label == "Whole request text" }?.object)
+    _ = link.perform(NSSelectorFromString("accessibilityPerformPress"))
+    try await settle(height: offered)
+    let open = controller.sizeThatFits(in: NSSize(width: width, height: offered)).height
+    window.contentViewController = nil
+    return (closed, open)
+}
+
+/// The order a filling console gives its height up in, as plain values.
+@Test func theFormTakesNoMoreThanTheConsoleHas() {
+    let fit = PrettyFormFit(floor: 280, ideal: 680)
+    func form(_ room: CGFloat) -> CGFloat { PrettyRequestLayout.formHeight(room: room, transcriptFloor: 120, fit: fit) }
+    // Room to spare: the form has its limits and the transcript the rest.
+    #expect(form(900) == 680)
+    // Less room: the transcript keeps 120 pt and the form shrinks towards its floors.
+    #expect(form(600) == 480)
+    #expect(form(400) == 280)
+    // Less than the floors and 120 pt: the form keeps its floors and the transcript gives way.
+    #expect(form(340) == 280)
+    #expect(form(280) == 280)
+    // Less than the floors: the form has all the room, and scrolls as a whole inside it.
+    #expect(form(150) == 150)
+    #expect(form(0) == 0 && form(-20) == 0)
+    // It is never given more than the room, with or without a report from the form.
+    for room in stride(from: CGFloat(0), through: 1000, by: 37) {
+        #expect(form(room) <= room)
+        #expect(PrettyRequestLayout.formHeight(room: room, transcriptFloor: 120, fit: nil) <= room)
+    }
+}
+
+@MainActor @Suite struct PrettyRequestFormInFocusedWorkerTests {
+    private static let choices = (1...5).map { QuestionChoice(id: "c\($0)", label: "\($0). " + String(repeating: "x", count: 345)) }
+    private static let long = request(question: lines(200), choices: choices)
+
+    /// Issue #72: 200 lines and five 345-character choices in the whole focused worker, with its
+    /// title bar, assignment, status line and message box. 583 pt is what a 1280 × 800 cockpit
+    /// leaves the worker under its toolbar, run header and section bar; 375 pt is what the
+    /// smallest window (800 × 540) leaves it. The worker must take no more than it is offered
+    /// with the request's text closed or opened, so its message box ends inside the window.
+    @Test func theFocusedWorkerStaysInsideItsSurface() async throws {
+        for (width, offered) in [(900, 583), (900, 480), (420, 583), (420, 375)] as [(CGFloat, CGFloat)] {
+            let taken = try await heightsTaken(by: focusedWorker(Self.long), width: width, offered: offered)
+            #expect(taken.closed <= offered + 0.5, "closed at \(width) × \(offered): took \(taken.closed)")
+            #expect(taken.open <= offered + 0.5, "opened at \(width) × \(offered): took \(taken.open)")
+        }
+    }
+}

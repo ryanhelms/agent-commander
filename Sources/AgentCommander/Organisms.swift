@@ -215,8 +215,10 @@ struct WorkerTile: View {
             }
             if let session = prettySession {
                 // An ACP-bound worker: the structured transcript only, with the request as a
-                // native form inside it.
+                // native form inside it. It takes the room before the spacer does, as the plain
+                // console below, and shares that room between its transcript and its form.
                 PrettyACPConsole(worker: worker, session: session, reply: reply)
+                    .layoutPriority(1)
             } else {
                 ConsoleHost(worker: worker, density: .regular, horizontalInset: 21,
                             live: PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.claudeProgress != nil,
