@@ -34,8 +34,4 @@
 
 [harnesses] Harnesses: no phase 5 item owns these yet: 0 entries in 0 files
 
-[3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 3 entries in 1 files
-Sources/AgentCommander/CockpitView.swift
-    MQTTBridge
-    MQTTContext
-    MQTTFollow
+[3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 0 entries in 0 files

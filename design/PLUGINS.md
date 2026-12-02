@@ -121,7 +121,7 @@ The page shows each change as applied when the route answers, and never asks for
 
 Grant changes return the same body as the list, after the service has bound the change. Each grant carries `active`, true when the service has bound it as written, and each plugin carries `loaded`, true when the service has bound that version and digest. `load_error` appears when the files on disk are not bound, such as a grant for a checkout that is gone; the service keeps its previous binding. `restart_required` is false, because plugins and grants bind live. It is true only for a service built without live plugin binding, as tests build it, when its installed plugins have changed.
 
-For `adag.mqtt` the page adds a native MQTT panel. It reads the MQTT Bridge daemon's own loopback HTTP API (`http://127.0.0.1:18830`: `/api/status`, `/api/topics`, `/api/messages` and the `/api/stream` server-sent events) directly, not through Commander, and shows broker statistics, a topic tree, the live message list and a payload inspector. Publishing stays in the bridge's web UI.
+The page adds nothing for a particular plugin. The native MQTT panel it had for `adag.mqtt`, which read the MQTT Bridge daemon's HTTP API directly, is removed (plugin platform item 3.14). That plugin serves its figures, topic tree, live message list and payload inspector as a declarative page, which the host draws as a third-party place.
 
 ## Limits of increment 1
 

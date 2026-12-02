@@ -894,8 +894,7 @@ struct CockpitScreen: View {
             },
             plugins: {
                 CockpitPages.pluginInventory(sessions: shell.sessions, place: selection, crumbs: navigation.crumbs,
-                                             checkouts: pluginCheckouts, shown: $ui.pluginShown,
-                                             openPanel: { place in show(place: place) })
+                                             checkouts: pluginCheckouts, shown: $ui.pluginShown)
             })
         // The run in front, for the page that composes its workspace.
         cockpit.run = runWorkspace
@@ -1920,15 +1919,6 @@ struct CockpitView: View {
                 await model.plugins.follow()
                 await model.pluginReleases.read()
             }
-            // The MQTT Bridge is followed only while its panel shows, and again for each chosen topic
-            // and each bridge. The bridge is the one the plugin's grants name in `bridge_url`.
-            .task(id: MQTTFollow(isShown: SystemPlugins.showsMQTTPanel(at: ui.shellPlace), filter: model.mqtt.filter,
-                                 address: model.mqtt.address)) {
-                if SystemPlugins.showsMQTTPanel(at: ui.shellPlace) { await model.mqtt.follow() }
-            }
-            .onChange(of: MQTTBridge.address(in: model.plugins.plugins), initial: true) { _, address in
-                model.mqtt.use(address: address)
-            }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 model.harnesses.refreshOnActivation()
                 model.plugins.refreshOnActivation()
@@ -1972,12 +1962,7 @@ struct CockpitView: View {
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
             // Staged adapter updates, for the Harnesses plugin's title-bar notice.
             adapterUpdates: model.adapterUpdates,
-            pluginSource: model,
-            mqtt: {
-                MQTTContext(feed: model.mqtt, openWebUI: { [address = model.mqtt.address] in
-                    _ = NSWorkspace.shared.open(MQTTBridge.webUI(address))
-                })
-            })
+            pluginSource: model)
         return sessions
     }
 

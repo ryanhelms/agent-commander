@@ -189,7 +189,7 @@ Schema 1 requires a command and at least one read tool, and rejects unknown fiel
 
 **Web panel.** For drawing the vocabulary cannot express, the package ships static files shown in a sandboxed web view. The panel has no network unless declared, receives the theme tokens as CSS variables, and reaches its plugin only through the host bridge. We align it with MCP Apps `ui://` resources so a panel also works in other hosts; the implementation plan verifies this.
 
-**Test case.** The MQTT panel is hard-coded for `adag.mqtt` today. It needs a figure strip, a topic tree, a live message list and a payload inspector. Rebuilding it as a declarative page proves the vocabulary and removes the plugin's name from the host. Two costs: the app reads the bridge's loopback HTTP API directly today, so the data must move behind the plugin, with a rate and size budget for the live stream; and `adag.mqtt` lives in another repository, so its half is handed to a session there.
+**Test case.** The MQTT panel was hard-coded for `adag.mqtt`. It needed a figure strip, a topic tree, a live message list and a payload inspector. Rebuilding it as a declarative page proves the vocabulary and removes the plugin's name from the host. Two costs: the app read the bridge's loopback HTTP API directly, so the data moved behind the plugin, with a rate and size budget for the live stream; and `adag.mqtt` lives in another repository, so its half was handed to a session there. The plugin now serves the page (item 3.13) and the host's panel is removed (item 3.14).
 
 ## Themes and layouts
 

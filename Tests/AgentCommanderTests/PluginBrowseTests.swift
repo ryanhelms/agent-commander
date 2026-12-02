@@ -212,7 +212,7 @@ private final class Log: @unchecked Sendable {
         tally.hasUpdates = true
         tally.updates = 2
         let places = PluginPlace.places(tally)
-        #expect(places.map(\.id) == [PluginPlace.problems, PluginPlace.installed, PluginPlace.updates, PluginPlace.browse, PluginPlace.mqtt])
+        #expect(places.map(\.id) == [PluginPlace.problems, PluginPlace.installed, PluginPlace.updates, PluginPlace.browse])
         let updates = places.first { $0.id == PluginPlace.updates }
         #expect(updates?.count == 2 && updates?.isHot == true)
         #expect(PluginPlace.hasPage(PluginPlace.browse) && PluginPlace.hasPage(PluginPlace.updates))

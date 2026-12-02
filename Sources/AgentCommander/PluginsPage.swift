@@ -392,8 +392,6 @@ struct PluginDetail: View {
     var hooks = PluginHooksContext()
     let actions: PluginActions
     var setupSteps: [ContributedOnboardingStep] = []
-    /// Opens the plugin's own panel. Nil for a plugin without one.
-    var openPanel: (() -> Void)? = nil
     @Environment(\.theme) private var theme
     @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
 
@@ -451,11 +449,6 @@ struct PluginDetail: View {
                     if !plugin.digest.isEmpty { line("Digest", plugin.shortDigest, mono: true, help: plugin.digest) }
                     line("Settings", plugin.settingsSchema == nil ? "None" : "Per project")
                     if let standing = Self.standingNote(for: plugin) { sentence(standing) }
-                    if let openPanel {
-                        Button(action: openPanel) { Label("Open MQTT panel", systemImage: "dot.radiowaves.left.and.right") }
-                            .buttonStyle(ThemeButtonStyle())
-                            .accessibilityIdentifier("plugin-open-panel")
-                    }
                 }
                 if let contributionHost, !setupSteps.isEmpty {
                     band("Setup") {
@@ -724,8 +717,6 @@ struct PluginsPage: View {
     let context: PluginsContext
     /// The plugin in the inspector. Nil shows the place's first.
     @Binding var shown: String?
-    /// Opens a plugin's own panel by its place.
-    var openPanel: ((String) -> Void)? = nil
     @Environment(\.theme) private var theme
     @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
 
@@ -800,8 +791,7 @@ struct PluginsPage: View {
                                      releases: context.releases,
                                      declarativePages: context.declarativePages[plugin.id] ?? [],
                                      sharingAsked: context.sharing[plugin.id], hooks: context.hooks,
-                                     actions: context.actions, setupSteps: setupSteps(for: plugin),
-                                     openPanel: plugin.id == MQTTBridge.pluginID && openPanel != nil ? { openPanel?(PluginPlace.mqtt) } : nil)
+                                     actions: context.actions, setupSteps: setupSteps(for: plugin))
                             // The log is read for the plugin on screen, once each time it is chosen.
                             .task(id: plugin.id) { await context.actions.readLog(plugin.id) }
                     } else {
