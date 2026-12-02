@@ -28,7 +28,14 @@ struct AttentionQueuePage: View {
     @State private var selection: String?
     @State private var drafts: [String: String] = [:]
     @State private var project = "All projects"
-    @FocusState private var replyFocus: String?
+    /// This page's own keyboard focus: its one holder (ShellWindowFocus.swift). It draws one
+    /// request's reply at a time, outside a cockpit workspace.
+    @FocusState private var focusLeaf: WindowFocusTarget?
+    private var replyScope: WindowFocusScope { WindowFocus($focusLeaf).replies }
+    private var replyFocus: String? {
+        get { replyScope.wrappedValue }
+        nonmutating set { replyScope.wrappedValue = newValue }
+    }
 
     private var projects: [String] {
         var seen = Set<String>()
@@ -46,7 +53,7 @@ struct AttentionQueuePage: View {
     private var replyContext: ReplyContext {
         ReplyContext(
             draft: { id in Binding(get: { drafts[id] ?? "" }, set: { drafts[id] = $0 }) },
-            focus: $replyFocus,
+            focus: replyScope,
             sending: sending,
             isOnline: true,
             send: { request in send(request) })

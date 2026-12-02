@@ -207,23 +207,23 @@ private func runs(_ coordinator: String, status: String = "running") throws -> [
 private let reattached = workerJSON(id: "lead", role: "coordinator")
 
 @Suite @MainActor struct CoordinatorFollowUpTests {
-    private static func model(_ socket: FollowUpSocket) -> CockpitModel {
-        let model = CockpitModel(endpoint: ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": socket.path]))
-        model.connection = .online
+    private static func model(_ socket: FollowUpSocket) -> CommanderWindowServices {
+        let model = CommanderWindowServices(endpoint: ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": socket.path]))
+        model.service.state = .online
         return model
     }
 
     /// Sends the follow-up and describes the attempt for a failure message: how long the send
     /// took, the notice the model was left with, and what the socket did meanwhile. The socket's
     /// path is taken out of the notice, and no request content is included.
-    private static func send(_ text: String, through model: CockpitModel,
+    private static func send(_ text: String, through model: CommanderWindowServices,
                              to socket: FollowUpSocket) async -> (accepted: Bool, attempt: String) {
         let started = DispatchTime.now().uptimeNanoseconds
-        let accepted = await model.sendFollowUp(to: "lead", text: text)
+        let accepted = await model.agents.sendFollowUp(to: "lead", text: text)
         let elapsed = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-        let notice = model.notice.map { "\"\($0.replacingOccurrences(of: socket.path, with: "<socket>"))\"" } ?? "none"
+        let notice = model.agents.notice.map { "\"\($0.replacingOccurrences(of: socket.path, with: "<socket>"))\"" } ?? "none"
         let attempt = "send returned \(accepted) after \(elapsed)ms; notice: \(notice); "
-            + "connection \(model.connection); coordinator gate open: \(model.canSendCoordinatorFollowUp("lead")); "
+            + "connection \(model.service.state); coordinator gate open: \(model.agents.canSendCoordinatorFollowUp("lead")); "
             + "\(socket.requests.count) request(s) recorded; socket phases: \(socket.trace.summary)"
         return (accepted, attempt)
     }
@@ -231,8 +231,8 @@ private let reattached = workerJSON(id: "lead", role: "coordinator")
     @Test func ownerTextReachesTheReattachedCoordinatorUnderItsCurrentGeneration() async throws {
         let socket = try FollowUpSocket()
         let model = Self.model(socket)
-        model.runs = try runs(reattached)
-        #expect(model.canSendCoordinatorFollowUp("lead"))
+        model.agents.runs = try runs(reattached)
+        #expect(model.agents.canSendCoordinatorFollowUp("lead"))
 
         let first = await Self.send("continue", through: model, to: socket)
         #expect(first.accepted, "\(first.attempt)")
@@ -247,7 +247,7 @@ private let reattached = workerJSON(id: "lead", role: "coordinator")
         #expect(request.operationID?.isEmpty == false)
 
         // A later reattachment moves the generation: the next send carries the new one.
-        model.runs = try runs(workerJSON(id: "lead", role: "coordinator", control: #"{"held":true,"generation":5}"#))
+        model.agents.runs = try runs(workerJSON(id: "lead", role: "coordinator", control: #"{"held":true,"generation":5}"#))
         let second = await Self.send("continue", through: model, to: socket)
         #expect(second.accepted, "\(second.attempt)")
         let next = try #require(socket.requests.last, "\(second.attempt)")
@@ -258,14 +258,14 @@ private let reattached = workerJSON(id: "lead", role: "coordinator")
     @Test func aRefusedCoordinatorFollowUpIsRetriedUnderTheSameOperationID() async throws {
         let socket = try FollowUpSocket()
         let model = Self.model(socket)
-        model.runs = try runs(reattached)
+        model.agents.runs = try runs(reattached)
 
         socket.answer(503)
         let refused = await Self.send("continue", through: model, to: socket)
         #expect(refused.accepted == false, "\(refused.attempt)")
         // The socket's own 503 answer. A send that failed another way, such as the client giving
         // up, leaves a different notice and is not the refusal this test retries.
-        try #require(model.notice == "Send follow-up: refused", "\(refused.attempt)")
+        try #require(model.agents.notice == "Send follow-up: refused", "\(refused.attempt)")
         socket.answer(200)
         let retried = await Self.send("continue", through: model, to: socket)
         #expect(retried.accepted, "\(retried.attempt)")
@@ -302,39 +302,39 @@ private let reattached = workerJSON(id: "lead", role: "coordinator")
             ("run not running", try runs(coordinator(), status: "completed"))
         ]
         for (name, state) in refused {
-            model.runs = state
-            #expect(!model.canSendCoordinatorFollowUp("lead"), "\(name)")
-            #expect(await model.sendFollowUp(to: "lead", text: "continue") == false, "\(name)")
+            model.agents.runs = state
+            #expect(!model.agents.canSendCoordinatorFollowUp("lead"), "\(name)")
+            #expect(await model.agents.sendFollowUp(to: "lead", text: "continue") == false, "\(name)")
         }
         #expect(socket.requests.isEmpty)
-        #expect(model.notice == nil)
+        #expect(model.agents.notice == nil)
     }
 
     @Test func theCoordinatorGateOpensNoGenericWorkerCapability() async throws {
         let socket = try FollowUpSocket()
         let model = Self.model(socket)
-        model.runs = try runs(reattached)
-        #expect(model.canSendCoordinatorFollowUp("lead"))
+        model.agents.runs = try runs(reattached)
+        #expect(model.agents.canSendCoordinatorFollowUp("lead"))
 
-        #expect(!model.canControlWorker("lead"))
-        #expect(!model.canInterruptWorker("lead"))
-        #expect(!model.canStopWorker("lead"))
-        #expect(model.elicitationScope("lead") == nil)
-        #expect(model.interruptTarget("lead") == nil)
-        await model.takeControl("lead")
-        await model.handBack("lead")
-        await model.interruptWorker("lead")
-        await model.stopWorker("lead")
-        await model.cancelFollowUp("lead", messageID: "fu-1")
+        #expect(!model.agents.canControlWorker("lead"))
+        #expect(!model.agents.canInterruptWorker("lead"))
+        #expect(!model.agents.canStopWorker("lead"))
+        #expect(model.needsYou.elicitationScope("lead") == nil)
+        #expect(model.agents.interruptTarget("lead") == nil)
+        await model.agents.takeControl("lead")
+        await model.agents.handBack("lead")
+        await model.agents.interruptWorker("lead")
+        await model.agents.stopWorker("lead")
+        await model.agents.cancelFollowUp("lead", messageID: "fu-1")
         // File context is a delegated worker's: a draft with a file is refused, not sent as text.
         let file = FollowUpContextItem(
             id: UUID(), kind: .link, name: "notes.txt", mimeType: "text/plain", byteCount: 10, path: "/tmp/w/notes.txt",
             part: .resourceLink(uri: "file:///tmp/w/notes.txt", name: "notes.txt", mimeType: "text/plain"))
-        #expect(await model.sendFollowUp(to: "lead", text: "read this", context: [file]) == false)
+        #expect(await model.agents.sendFollowUp(to: "lead", text: "read this", context: [file]) == false)
         #expect(socket.requests.isEmpty)
 
         // The gate is the coordinator's alone: a delegated worker is decided as before.
-        #expect(!model.canSendCoordinatorFollowUp("w"))
-        #expect(model.canControlWorker("w"))
+        #expect(!model.agents.canSendCoordinatorFollowUp("w"))
+        #expect(model.agents.canControlWorker("w"))
     }
 }

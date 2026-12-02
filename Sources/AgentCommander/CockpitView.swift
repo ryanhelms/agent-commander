@@ -12,18 +12,21 @@ import SwiftUI
 //                                    header    RunHeader
 //                                    leading   SectionBar + CoordinatorConsole
 //                                    trailing  SectionBar + WorkerWall of WorkerTile, or one focused WorkerTile,
-//                                              with AttentionDrawer beside either (the default)
-//                                    floating  AttentionStack (the PiP alternative)
+//                                    side      WindowOverlayHost: the plugins' side overlay,
+//                                              beside either (Needs you's panel, the default)
+//                                    floating  WindowOverlayHost: the plugins' floating overlay
+//                                              (Needs you's PiP stack, the alternative)
 //                                  or TaskSheet via NewRunView
 //                  Given a ShellContext (the live page), the same canvas sits in the redesigned
 //                  shell instead:
 //                    ShellTemplate
 //                      navigation  ShellLayoutNavigation: the template of the layout in force
 //                                  (+ RunChooser popover), from LiveShell.navigation
-//                      toolbar     ShellToolbarTitle, service state, ShellToolbarReadouts
+//                      toolbar     ShellToolbarTitle, service state, the plugins' readouts
+//                                  (WindowSurfaces.readouts, ShellWindowSurfaces.swift)
 //                      canvas      banners over the wall above, LiveNeedsYouPage, PreferencesPage
 //                                  or ShellPlaceholderPage, by the selected place
-//   CockpitView    the live page: binds CockpitModel to CockpitScreen and owns the subscription.
+//   CockpitView    the live page: binds the window services to CockpitScreen and owns the subscription.
 
 /// Presentation state keyed by stable IDs. It survives data refreshes and belongs to the feature
 /// layer, never to a component: zoom, collapsed groups, the split, and one draft per request.
@@ -45,7 +48,25 @@ final class CockpitPresentationState {
     var drafts: [String: String] = [:]
     var activeRequestID: String?
     var dismissedRequests = Set<String>()
-    var returnFocusWorkerID: String?
+    /// The pane the keyboard returns to: the return anchor among the window's own panes. Naming
+    /// a pane here ends a return to a remote tile, so the latest choice is the one anchor.
+    var returnFocusWorkerID: String? {
+        get { returnFocusPaneID }
+        set {
+            returnFocusPaneID = newValue
+            returnFocusRemoteID = nil
+        }
+    }
+    private var returnFocusPaneID: String?
+    /// The remote tile the keyboard returns to, while one is the return anchor. It is set when
+    /// the tile takes the keyboard and leaves the panes' own history as it was: `returnFocusWorkerID`
+    /// and `lastPaneFocusID` still name the pane to use when the tile is no longer drawn.
+    private(set) var returnFocusRemoteID: String?
+
+    /// A remote tile took the keyboard, so it is where the keyboard returns.
+    func anchorReturnFocus(toRemoteTile id: String) {
+        returnFocusRemoteID = id
+    }
     /// The pane that last actually held the keyboard. Unlike `returnFocusWorkerID`, following a
     /// request never sets it, so another worker's request is never where the keyboard returns.
     var lastPaneFocusID: String?
@@ -280,7 +301,7 @@ final class CockpitPresentationState {
     }
 }
 
-extension CockpitContent {
+extension WorkspacePresentation {
     /// The request answered inline in the focused worker, if there is one: that worker's first
     /// pending request. Its other pending requests are answered from Attention.
     @MainActor func inlineRequestID(_ ui: CockpitPresentationState) -> String? {
@@ -426,26 +447,28 @@ struct FixtureNavigation {
 struct WorkspaceToolbar: ToolbarContent {
     @Binding var sidebarExpanded: Bool
     let crumbs: [String]
-    let connection: CockpitModel.Connection
+    let connection: ServiceConnection.State
     /// The headless host whose service is in use. Nil for this Mac's.
     var serviceHost: String? = nil
     /// Workspace search is offered only where a search action exists.
     var search: (@MainActor () -> Void)? = nil
     var accessory: AnyView? = nil
-    /// Staged adapter updates. The notice appears beside the service state only while the set is
-    /// not empty.
-    var adapterUpdates: AdapterUpdateFeed? = nil
+    /// What plugins place in the title bar beside the service state (ShellWindowSurfaces.swift).
+    /// Each is absent while it has nothing to show.
+    var pluginItems: [WindowToolbarItem] = []
     /// The redesigned shell's wordmark and breadcrumb, in place of the ones drawn here.
     var title: AnyView? = nil
-    /// The redesigned shell's readouts, after the service state. Each is its own toolbar item, so
-    /// each is its own element for assistive apps: the servers button, then the presence menu.
-    var readouts: AnyView? = nil
+    /// The plugins' readouts after the service state (`WindowSurfaces.titleBarReadouts`), one per
+    /// position; nil leaves a position empty. Each is its own toolbar item, so each is its own
+    /// element for assistive apps.
+    var readouts: [AnyView?] = []
     /// What plugins add to the toolbar (`toolbar.readouts`), between the service state and the
     /// window's own readouts. Nil when no plugin adds one, so the toolbar holds no empty item.
     var pluginReadouts: AnyView? = nil
-    /// The host menu: this Mac's relay, between the servers and presence.
-    var host: AnyView? = nil
-    var presence: AnyView? = nil
+
+    private func readout(_ position: Int) -> AnyView? {
+        position < readouts.count ? readouts[position] : nil
+    }
 
     /// The shell's items sit flat on the toolbar: no shared glass capsule behind them. The console
     /// display menu and the adapter notice are the console's own controls and keep their look.
@@ -504,9 +527,7 @@ struct WorkspaceToolbar: ToolbarContent {
             }
             .sharedBackgroundVisibility(capsule)
         }
-        if let adapterUpdates {
-            AdapterUpdateToolbarItem(feed: adapterUpdates)
-        }
+        WindowToolbarItems(items: pluginItems)
     }
 
     /// The service state and the redesigned shell's readouts, in their trailing order.
@@ -519,32 +540,31 @@ struct WorkspaceToolbar: ToolbarContent {
             ToolbarItem(placement: .primaryAction) { pluginReadouts }
                 .sharedBackgroundVisibility(capsule)
         }
-        if let readouts {
-            ToolbarItem(placement: .primaryAction) { readouts }
+        // One item per position: `WindowReadouts.titleBarLimit` of them.
+        if let first = readout(0) {
+            ToolbarItem(placement: .primaryAction) { first }
                 .sharedBackgroundVisibility(capsule)
         }
-        if let host {
-            ToolbarItem(placement: .primaryAction) { host }
+        if let second = readout(1) {
+            ToolbarItem(placement: .primaryAction) { second }
                 .sharedBackgroundVisibility(capsule)
         }
-        if let presence {
-            ToolbarItem(placement: .primaryAction) { presence }
+        if let third = readout(2) {
+            ToolbarItem(placement: .primaryAction) { third }
                 .sharedBackgroundVisibility(capsule)
         }
     }
 }
 
 struct CockpitScreen: View {
-    let content: CockpitContent
+    let content: WorkspacePresentation
     @Bindable var ui: CockpitPresentationState
-    let actions: CockpitActions
+    let actions: WorkspaceIntents
     var fixtureNavigation: FixtureNavigation? = nil
     /// What the run setup form may offer. The live app uses the local default.
     var runSetup = RunSetupCapabilities()
     /// Extra title-bar control supplied by the hosting page (the preview gallery).
     var toolbarAccessory: AnyView? = nil
-    /// Staged adapter updates for the title bar. The feed is read by the toolbar item alone.
-    var adapterUpdates: AdapterUpdateFeed? = nil
     /// The redesigned shell: the mode rail, the toolbar readouts and the Needs you inbox, with
     /// the network's state. The live page supplies it. Without it the cockpit keeps the earlier
     /// navigation rail, as the design previews of the cockpit do.
@@ -556,10 +576,32 @@ struct CockpitScreen: View {
     /// The registry and its host, handed on to the toolbar's plugin readouts.
     @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
     @Environment(ContributionHost.self) private var contributionHost: ContributionHost?
-    @FocusState private var paneFocus: String?
-    @FocusState private var replyFocus: String?
+    /// The window's keyboard focus: its one holder (ShellWindowFocus.swift). This is the only
+    /// focus state for the workspace, what is drawn over it and the Needs you page, and its value
+    /// is the leaf that has the keyboard: a pane, a reply, a remote tile, or a Needs you row or
+    /// review reply field. A plugin's views bind a scope of
+    /// `focus`, under the plugin's ID. The pane the keyboard returns to is ordinary state
+    /// (`ui.returnFocusWorkerID`, `ui.lastPaneFocusID`), kept by `focusMoved`.
+    @FocusState private var focusLeaf: WindowFocusTarget?
+    private var focus: WindowFocus { WindowFocus($focusLeaf) }
+    /// Counts the runs this window has shown. A return of the keyboard that was asked for in one
+    /// run is dropped once another run is in front.
+    @State private var runEpoch = 0
+    /// The pane that has the keyboard: the coordinator or a worker, by worker ID.
+    private var paneFocus: String? {
+        get { focus.panes.wrappedValue }
+        nonmutating set { focus.panes.wrappedValue = newValue }
+    }
+    /// The request whose reply field or choices have the keyboard, by request ID.
+    private var replyFocus: String? {
+        get { focus.replies.wrappedValue }
+        nonmutating set { focus.replies.wrappedValue = newValue }
+    }
     /// Keyboard focus among the wall's remote tiles, by remote worker ID.
-    @FocusState private var remoteFocus: String?
+    private var remoteFocus: String? {
+        get { focus.remoteTiles.wrappedValue }
+        nonmutating set { focus.remoteTiles.wrappedValue = newValue }
+    }
     /// The pane that just gave up the keyboard, and when. A regrouped wall reads it to tell a
     /// tile that lost the keyboard to the regrouping from one the developer left.
     @State private var paneFocusLoss: (id: String, at: Date)?
@@ -606,23 +648,18 @@ struct CockpitScreen: View {
     /// exactly one reply field on screen.
     private var inlineRequestID: String? { content.inlineRequestID(ui) }
 
-    private var stack: [RequestPresentation] { content.attentionQueue(ui) }
-
-    private var current: RequestPresentation? {
-        let queue = stack
-        return queue.first { $0.id == ui.activeRequestID } ?? queue.first
+    /// What the window hands a plugin that draws over its workspace: its values, the reply
+    /// context its own consoles use, and its keyboard focus with the pane the keyboard goes back
+    /// to when an overlay gives it up.
+    private var workspace: WindowWorkspace {
+        WindowWorkspace(content: content, ui: ui, actions: actions, reply: replyContext,
+                        focus: focus, returnFocus: { returnFocus(to: focusReturn()) })
     }
 
-    /// The PiP inside the cockpit window. The live app floats it in its own window instead.
-    private var showsStack: Bool {
-        current != nil && !ui.composingRun && run != nil && ui.attentionPresentation == .pip && !ui.floatsPiP
-    }
-
-    /// Side-panel presentation: the current request sits beside the wall, or beside the focused
-    /// worker, in place of the PiP. A request answered inline in the focused worker is already
-    /// left out of `stack`, so the panel then shows the other runs' and workers' requests.
-    private var showsDrawer: Bool {
-        ui.attentionPresentation == .drawer && current != nil && !ui.drawerClosed
+    /// What the system plugins draw over the workspace now: the pending request's side panel or
+    /// its PiP stack, each in the split's own slot (ShellWindowOverlays.swift).
+    private var overlays: WindowOverlays {
+        (shell?.registry ?? .system).windowOverlays(in: workspace)
     }
 
     /// The worker region is open: the run lists a worker, in any state, or a remote worker is
@@ -644,7 +681,7 @@ struct CockpitScreen: View {
     private var replyContext: ReplyContext {
         ReplyContext(
             draft: { id in Binding(get: { ui.drafts[id] ?? "" }, set: { ui.drafts[id] = $0 }) },
-            focus: $replyFocus,
+            focus: focus.replies,
             sending: content.sending,
             isOnline: isOnline,
             send: { request in send(request) })
@@ -707,15 +744,7 @@ struct CockpitScreen: View {
             .onChange(of: run?.id) { _, _ in runChanged() }
             // A key command is run here, where the page's values are current.
             .onChange(of: ui.keyCommandCount) { _, _ in if let command = ui.keyCommand { perform(command) } }
-            .onChange(of: paneFocus) { old, focus in
-                if let focus {
-                    ui.returnFocusWorkerID = focus
-                    ui.lastPaneFocusID = focus
-                    paneFocusLoss = nil
-                } else if let old {
-                    paneFocusLoss = (old, Date())
-                }
-            }
+            .onChange(of: focusLeaf) { old, leaf in focusMoved(from: old, to: leaf) }
             .onChange(of: content.pending.map(\.id)) { old, new in pendingChanged(from: old, to: new) }
             .onChange(of: disconnectedRequestIDs) { old, new in disconnectedRequestsChanged(from: old, to: new) }
             .onChange(of: heldReplyRequestIDs) { old, new in heldReplyRequestsChanged(from: old, to: new) }
@@ -734,7 +763,7 @@ struct CockpitScreen: View {
     private var frame: AnyView {
         guard let shell else {
             return AnyView(CockpitShell {
-                navigation
+                self.navigation
             } banners: {
                 banners
             } canvas: {
@@ -744,7 +773,19 @@ struct CockpitScreen: View {
                     .background { WorkspaceScreenProbe(anchor: ui.workspace) }
             })
         }
-        return AnyView(shellFrame(shell, shellNavigation(shell)))
+        // The plugins' environment values and sheets go around the shell, in registration order.
+        let liveNavigation = shellNavigation(shell)
+        let added = surfaces(shell, liveNavigation)
+        return shellFrame(shell, liveNavigation, added).windowSurfaces(added)
+    }
+
+    /// What the system plugins add to this window around its pages: title-bar items, readouts,
+    /// sheets and environment values, each built by its plugin from its own session.
+    private func surfaces(_ shell: ShellContext, _ navigation: CommanderNavigation) -> WindowSurfaces {
+        shell.registry.windowSurfaces(in: .window(sessions: shell.sessions, theme: theme, now: shell.now,
+                                                  go: { show(place: $0) },
+                                                  profileInSidebar: sidebarHoldsProfile(navigation),
+                                                  plugins: { pluginsContext(shell) }))
     }
 
     private var chrome: some View {
@@ -755,26 +796,24 @@ struct CockpitScreen: View {
         .toolbar {
             if let shell, let shellNavigation {
                 if shell.chrome == .hosted {
+                    let added = surfaces(shell, shellNavigation)
                     WorkspaceToolbar(sidebarExpanded: Binding(get: { !ui.contextListHidden },
                                                               set: { ui.contextListHidden = !$0 }),
                                      crumbs: [], connection: content.connection,
                                      serviceHost: shell.sessions.hosts?.serviceName,
                                      search: actions.searchWorkspace, accessory: toolbarAccessory,
-                                     adapterUpdates: adapterUpdates,
+                                     // The plugins' own items, each built from its window session.
+                                     pluginItems: added.toolbar,
                                      // Toolbar items don't inherit the window's theme, so it is handed on.
                                      title: AnyView(ShellToolbarTitle(crumbs: shellCrumbs(shellNavigation))
                                         .environment(\.theme, theme)),
-                                     readouts: AnyView(shellReadouts(shell, part: .servers).environment(\.theme, theme)),
-                                     pluginReadouts: pluginReadouts,
-                                     host: shell.sessions.network.host == nil ? nil
-                                         : AnyView(shellReadouts(shell, part: .host).environment(\.theme, theme)),
-                                     presence: sidebarHoldsProfile(shellNavigation) ? nil
-                                         : AnyView(shellReadouts(shell, part: .presence).environment(\.theme, theme)))
+                                     // A readout keeps its position; one that doesn't show leaves it empty.
+                                     readouts: added.titleBarReadouts.map { $0.isShown() ? $0.content() : nil },
+                                     pluginReadouts: pluginReadouts)
                 }
             } else {
                 WorkspaceToolbar(sidebarExpanded: $ui.sidebarExpanded, crumbs: crumbs, connection: content.connection,
-                                 search: actions.searchWorkspace, accessory: toolbarAccessory,
-                                 adapterUpdates: adapterUpdates)
+                                 search: actions.searchWorkspace, accessory: toolbarAccessory)
             }
         }
         .toolbar(removing: .title)
@@ -825,6 +864,7 @@ struct CockpitScreen: View {
                                     // Without a project list (a fixture) the group is the runs' directories.
                                     projects: content.projects.isEmpty ? nil : content.projects,
                                     openRunID: run?.id, canOpenFolder: actions.openProject != nil,
+                                    inputs: shell.sessions.navigationInputs,
                                     registry: shell.registry)
         navigation.collapsed = ui.foldedNavigationGroups
         // The line under a pinned inbox: where its requests come from.
@@ -863,15 +903,6 @@ struct CockpitScreen: View {
         return crumbs
     }
 
-    private func shellReadouts(_ shell: ShellContext, part: ShellToolbarReadouts.Part = .both,
-                               showsPresence: Bool = true) -> some View {
-        ShellToolbarReadouts(part: part, servers: shell.sessions.network.health, profile: showsPresence ? shell.sessions.network.profile : nil,
-                             openServers: { show(place: LiveShell.servers) },
-                             pickPresence: { shell.sessions.networkActions.setPresence($0) },
-                             host: shell.sessions.network.host, hostIsSaved: shell.sessions.network.hostIsSaved,
-                             hosting: shell.sessions.networkActions.hosting)
-    }
-
     /// The plugins' readouts as an item of the window's toolbar. The shell's own band draws them
     /// in `shellFrame`; a hosted shell draws no band, so they are handed to the toolbar here.
     private var pluginReadouts: AnyView? {
@@ -884,7 +915,8 @@ struct CockpitScreen: View {
             .environment(\.theme, theme))
     }
 
-    private func shellFrame(_ shell: ShellContext, _ navigation: CommanderNavigation) -> some View {
+    private func shellFrame(_ shell: ShellContext, _ navigation: CommanderNavigation,
+                            _ surfaces: WindowSurfaces) -> some View {
         ShellTemplate(chrome: shell.chrome) {
             // The modes' keys are bound once, with the window's other shortcuts.
             ShellLayoutNavigation(navigation: navigation, keys: .window, showsList: !ui.contextListHidden,
@@ -904,9 +936,9 @@ struct CockpitScreen: View {
         } toolbarTrailing: {
             HStack(spacing: Space.m) {
                 ConnectionIndicator(connection: content.connection, host: shell.sessions.hosts?.serviceName)
-                // What plugins add to the toolbar, before the window's own readouts.
+                // What third-party plugins add to the toolbar, before the system plugins' readouts.
                 ContributedToolbarReadouts()
-                shellReadouts(shell, showsPresence: !sidebarHoldsProfile(navigation))
+                ForEach(surfaces.readouts) { $0.strip() }
             }
         } canvas: {
             VStack(spacing: 0) {
@@ -916,28 +948,6 @@ struct CockpitScreen: View {
                     .background { WorkspaceScreenProbe(anchor: ui.workspace) }
                 AppVersionFooter()
             }
-        }
-        // A countdown drawn by the network's own rows counts from the window's fixed time, when it has one.
-        .environment(\.multiplayerFixedNow, shell.now)
-        // A harness's sign-in or install, in its own terminal. It closes when the command ends;
-        // the harness list then carries the new state.
-        // A tool's grant: its checkout and settings. It closes when the service accepted it.
-        .sheet(item: Binding(get: { shell.sessions.plugins?.draft },
-                             set: { if $0 == nil { shell.sessions.plugins?.actions.closeGrant() } })) { draft in
-            PluginGrantSheet(draft: draft, projects: pluginsContext(shell).projects, actions: shell.sessions.plugins?.actions ?? PluginActions())
-        }
-        // A staged release's consent. Escape and Not now put it away and leave the release staged.
-        .sheet(item: Binding(get: { shell.sessions.plugins?.releases.review },
-                             set: { if $0 == nil { shell.sessions.plugins?.releases.actions.close() } })) { release in
-            let releases = shell.sessions.plugins?.releases ?? PluginReleasesContext()
-            PluginConsentSheet(release: release, isBusy: releases.busy.contains(release.id), failure: releases.consentFailure,
-                               actions: releases.actions)
-                .environment(\.theme, theme)
-        }
-        .sheet(item: Binding(get: { shell.sessions.harnesses?.session },
-                             set: { if $0 == nil { shell.sessions.harnesses?.actions.endSession(nil, nil) } })) { session in
-            HarnessSessionSheet(session: session) { code, line in shell.sessions.harnesses?.actions.endSession(code, line) }
-                .environment(\.theme, theme)
         }
     }
 
@@ -973,6 +983,8 @@ struct CockpitScreen: View {
                                                  openFromInbox(id, shell)
                                              }
                                          },
+                                         // The inbox's rows and review reply bind this window's focus.
+                                         focus: focus,
                                          review: needsYouReview(shell)))
             },
             // What the Preferences page reads: the window's choices, and the way to change them.
@@ -1048,7 +1060,7 @@ struct CockpitScreen: View {
             unfoldNavigationGroup(of: next.selection, in: navigation)
             if next.selection != navigation.selection { show(place: next.selection, from: navigation) }
         case .setPresence(let choice):
-            shell.sessions.networkActions.setPresence(choice)
+            shell.sessions.pickProfileChoice(choice)
         case .share(let id):
             guard let key = LiveShell.projectKey(of: id), let name = navigation.place(id)?.title else { return }
             // A recorded project shares its folder; a row grouped by directory is keyed by it.
@@ -1381,8 +1393,12 @@ struct CockpitScreen: View {
         } else if let run = run {
             // The coordinator is the same view with the worker region open or closed, so the first
             // worker arriving, or the last one leaving, changes its width and nothing else.
-            CoordinatorSplit(fraction: $ui.splitFraction, showsTrailing: showsWorkerPane, showsFloating: showsStack,
-                             showsDrawer: showsDrawer, drawerPinned: ui.drawerPinned) {
+            // The split keeps a slot for each overlay: where it sits among the panes and how wide
+            // it is. What shows in a slot is its plugin's.
+            let shown = overlays
+            CoordinatorSplit(fraction: $ui.splitFraction, showsTrailing: showsWorkerPane,
+                             showsFloating: shown.floating != nil,
+                             showsDrawer: shown.side != nil, drawerPinned: shown.sidePinned) {
                 VStack(spacing: 0) {
                     RunHeader(run: run, canStop: run.canStop && isOnline && !content.isStopping,
                               showingDetails: $ui.showingRunDetails,
@@ -1403,9 +1419,9 @@ struct CockpitScreen: View {
             } trailing: {
                 workerPane(run)
             } floating: {
-                attentionStack
+                WindowOverlayHost(overlay: shown.floating)
             } drawer: {
-                attentionDrawer
+                WindowOverlayHost(overlay: shown.side)
             }
             // The network's hand-offs, reviews and fan-outs are read while a run is in front,
             // with or without a wall, so their counts and pages stay current.
@@ -1462,7 +1478,7 @@ struct CockpitScreen: View {
                 }
                 .focusable()
                 .focusEffectDisabled()
-                .focused($paneFocus, equals: coordinator.id)
+                .focused(focus.panes, equals: coordinator.id)
                 .simultaneousGesture(TapGesture().onEnded { ui.returnFocusWorkerID = coordinator.id })
             } else {
                 ContentUnavailableView("Coordinator unavailable", systemImage: "terminal",
@@ -1705,7 +1721,7 @@ struct CockpitScreen: View {
                                },
                                openHandoffs: { show(place: NetworkPlace.handoffs) },
                                openWork: { item in openWork(item.kind, request: item.request, on: item.server) },
-                               focus: $remoteFocus)
+                               focus: focus.remoteTiles)
                     .transition(.opacity)
             }
             .animation(theme.motion.animation(theme.motion.standard), value: wall.remoteWorkers.isEmpty && wall.work.isEmpty)
@@ -1715,7 +1731,7 @@ struct CockpitScreen: View {
             MultiplayerRemoteWorkerBand(model: .shared, onZoom: { worker in
                 ui.zoomedWorkerID = nil
                 ui.zoomedRemoteWorkerID = worker.id
-            }, focus: $remoteFocus)
+            }, focus: focus.remoteTiles)
         }
     }
 
@@ -1744,29 +1760,6 @@ struct CockpitScreen: View {
         guard let shell else { return }
         shell.sessions.wallActions.openWork(kind, request, server)
         show(place: WallLiveWork.place(for: kind))
-    }
-
-    /// The drawer reaches the split's trailing and bottom edges, outside the panes' insets.
-    @ViewBuilder private var attentionDrawer: some View {
-        if let current = current {
-            let canControl = !current.workerIsCoordinator && (actions.canControlWorker?(current.workerID) ?? true)
-            let takeControl: (() -> Void)? = canControl
-                ? actions.takeControl.map { take in { take(current.workerID); expand(current) } } : nil
-            AttentionDrawer(current: current,
-                            others: stack.filter { $0.id != current.id },
-                            reply: replyContext,
-                            takeControl: takeControl,
-                            isPinned: ui.drawerPinned,
-                            togglePin: { ui.drawerPinned.toggle() },
-                            show: { request in ui.show(requestID: request.id) },
-                            openWorker: { expand(current) },
-                            close: { closeDrawer() })
-                .frame(width: Metric.attentionDrawerWidth)
-                .padding(.top, 10)
-                .padding(.leading, 14)
-                .padding(.trailing, 6)
-                .padding(.bottom, 8)
-        }
     }
 
     private func tile(_ worker: WorkerPresentation, variant: WorkerTile.Variant, identityOnly: Bool = false) -> some View {
@@ -1842,25 +1835,9 @@ struct CockpitScreen: View {
                           elicitations: elicitationAccess(worker))
             .focusable()
             .focusEffectDisabled()
-            .focused($paneFocus, equals: worker.id)
+            .focused(focus.panes, equals: worker.id)
             .simultaneousGesture(TapGesture().onEnded { ui.returnFocusWorkerID = worker.id })
             .modifier(ConsoleVisibilityReport(key: ConsoleVisibility.key(variant, worker.id), ui: ui))
-    }
-
-    @ViewBuilder private var attentionStack: some View {
-        if let current = current {
-            let queue = stack
-            let index = queue.firstIndex { $0.id == current.id } ?? 0
-            AttentionStack(current: current,
-                           next: queue.count > 1 ? queue[(index + 1) % queue.count] : nil,
-                           position: index + 1, count: queue.count,
-                           reply: replyContext,
-                           showNext: { showNext(after: current) },
-                           expand: { expand(current) },
-                           close: { close(current) },
-                           source: ui.sourcePointer(for: current, intents: actions.source,
-                                                    reveal: { expand(current) }))
-        }
     }
 
     /// Source access for a console that hosts the inspector: a wall tile, the focused worker or
@@ -2047,30 +2024,103 @@ struct CockpitScreen: View {
         let text = ui.drafts[request.id] ?? ""
         guard !request.isWorkerDisconnected,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let target = ui.returnFocusWorkerID ?? run?.coordinator?.id
+        // Where the keyboard goes back to is read now, while the reply still has it.
+        let anchor = focusReturn()
         Task {
             if await actions.reply(request.id, text) {
                 ui.drafts[request.id] = nil
                 if replyFocus == request.id { replyFocus = nil }
-                restorePaneFocus(target)
+                returnFocus(to: anchor)
             }
         }
     }
 
-    /// Returns keyboard focus to the pane that had it before a reply field took it. The answered
-    /// request's field is still being removed when the reply resolves, and AppKit clears the first
-    /// responder as it goes, which would discard a focus set in the same update. So focus is set
-    /// after the views settle, and once more if that did not hold. It never takes focus from a
-    /// reply field the developer has moved into meanwhile.
-    private func restorePaneFocus(_ target: String?) {
-        guard let target else { return }
-        Task {
-            for delay in [90, 220] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard replyFocus == nil, paneFocus != target else { return }
-                paneFocus = target
-            }
+    // MARK: Keyboard focus
+
+    /// The window's one focus value changed. The panes' history is kept here, in ordinary state,
+    /// from the leaf that has the keyboard now:
+    ///
+    /// - A pane is the return anchor and the pane that last held the keyboard.
+    /// - A reply inside a pane (the focused worker's inline form) makes that pane the return
+    ///   anchor. The pane itself was not focused, so `lastPaneFocusID` stays.
+    /// - A reply in the side panel or the PiP stack changes nothing: the keyboard goes back to
+    ///   where it was before the panel took it.
+    /// - A remote tile is the return anchor, and the panes' own history stays as it was.
+    private func focusMoved(from old: WindowFocusTarget?, to leaf: WindowFocusTarget?) {
+        let focus = focus
+        if let pane = focus.panes.key(of: leaf) {
+            ui.returnFocusWorkerID = pane
+            ui.lastPaneFocusID = pane
+            paneFocusLoss = nil
+            return
         }
+        if let lost = focus.panes.key(of: old) { paneFocusLoss = (lost, Date()) }
+        if let remote = focus.remoteTiles.key(of: leaf) {
+            ui.anchorReturnFocus(toRemoteTile: remote)
+        } else if let reply = focus.replies.key(of: leaf), reply == inlineRequestID, let pane = ui.zoomedWorkerID {
+            ui.returnFocusWorkerID = pane
+        }
+    }
+
+    /// Where the keyboard returns to, and what must still be true when it does.
+    private struct FocusReturn {
+        /// The leaves to try, the anchor first. The first one that is drawn gets the keyboard.
+        let leaves: [WindowFocusTarget]
+        let runEpoch: Int
+        /// The cockpit's window had the keyboard when the return was asked for.
+        let windowWasKey: Bool
+    }
+
+    /// The return anchor now: the remote tile when one is the anchor, then the pane, which is
+    /// also where the keyboard goes when the tile is no longer drawn.
+    private func focusReturn() -> FocusReturn {
+        let focus = focus
+        let remote = ui.returnFocusRemoteID.map { focus.remoteTiles.target($0) }
+        let pane = (ui.returnFocusWorkerID ?? run?.coordinator?.id).map { focus.panes.target($0) }
+        return FocusReturn(leaves: [remote, pane].compactMap { $0 }, runEpoch: runEpoch,
+                           windowWasKey: ui.workspace.window?.isKeyWindow ?? false)
+    }
+
+    /// Returns keyboard focus to where it was before a reply field took it. The answered
+    /// request's field is still being removed when the reply resolves, so the window's focus sets
+    /// it after the views settle and once more if that did not hold (`WindowFocus.restore`). The
+    /// keyboard stays where it is when another tracked leaf has it, when a text field has it,
+    /// when another run is in front, or when the keyboard has left this window since.
+    private func returnFocus(to anchor: FocusReturn) {
+        focus.restore({ anchor.leaves.first { isDrawn($0) } },
+                      unless: {
+                          runEpoch != anchor.runEpoch || textHasKeyboard
+                              || (anchor.windowWasKey && ui.workspace.window?.isKeyWindow == false)
+                      })
+    }
+
+    /// Returns keyboard focus to one pane, on the same terms.
+    private func restorePaneFocus(_ pane: String?) {
+        guard let pane else { return }
+        returnFocus(to: FocusReturn(leaves: [focus.panes.target(pane)], runEpoch: runEpoch,
+                                    windowWasKey: ui.workspace.window?.isKeyWindow ?? false))
+    }
+
+    /// The leaf is on screen now, so focus set to it lands on a view.
+    private func isDrawn(_ leaf: WindowFocusTarget) -> Bool {
+        let focus = focus
+        guard let run, !ui.composingRun, !ui.wallHidden else { return false }
+        if let pane = focus.panes.key(of: leaf) {
+            if pane == run.coordinator?.id { return true }
+            guard ui.zoomedRemoteWorkerID == nil, run.wall.workers.contains(where: { $0.id == pane }) else { return false }
+            // A zoomed worker or an open group fills the worker pane with its own tiles.
+            if let zoomed = ui.zoomedWorkerID { return zoomed == pane || !ui.groupPath.isEmpty }
+            if !ui.groupPath.isEmpty { return true }
+            return WallFocus.foldedGroup(hiding: pane, layout: run.wall, collapsed: ui.collapsedGroups) == nil
+        }
+        if let remote = focus.remoteTiles.key(of: leaf) {
+            return ui.zoomedWorkerID == nil && ui.zoomedRemoteWorkerID == nil && ui.groupPath.isEmpty
+                && WallFocus.remoteReturnTarget(remote, listed: remoteWorkerIDs) != nil
+        }
+        if let reply = focus.replies.key(of: leaf) {
+            return reply == content.shownInlineRequestID(ui) || overlays.draws(leaf)
+        }
+        return false
     }
 
     /// Deliberate move into a reply field. Arrival of a request never calls this.
@@ -2082,20 +2132,12 @@ struct CockpitScreen: View {
             ui.bringFloatingPanelForward?()
             return
         }
+        let epoch = runEpoch
         Task {
             try? await Task.sleep(for: .milliseconds(80))
+            // Only the reply that is on screen takes the keyboard, in the run it was asked in.
+            guard runEpoch == epoch, isDrawn(focus.replies.target(requestID)) else { return }
             replyFocus = requestID
-        }
-    }
-
-    /// Hides the side panel. Its requests stay pending and its drafts are kept. Keyboard focus
-    /// returns to the pane that had it if a reply field in the panel held it.
-    private func closeDrawer() {
-        ui.drawerClosed = true
-        ui.surfacedRequests.removeAll()
-        if replyFocus != nil, replyFocus != inlineRequestID {
-            replyFocus = nil
-            restorePaneFocus(ui.returnFocusWorkerID ?? run?.coordinator?.id)
         }
     }
 
@@ -2133,28 +2175,11 @@ struct CockpitScreen: View {
         }
     }
 
-    private func showNext(after request: RequestPresentation) {
-        let queue = stack
-        guard queue.count > 1, let index = queue.firstIndex(where: { $0.id == request.id }) else { return }
-        ui.show(requestID: queue[(index + 1) % queue.count].id)
-    }
-
-    private func expand(_ request: RequestPresentation) {
-        ui.reveal(request, from: run, selectRun: { id in actions.selectRun(id) })
-    }
-
     /// Goes back to the run and worker recorded before following a request.
     private func followReturn(_ target: ReturnTarget) {
         ui.returnTarget = nil
         ui.zoomAfterSelection = target.workerID
         actions.selectRun(target.runID)
-    }
-
-    private func close(_ request: RequestPresentation) {
-        ui.dismissedRequests.insert(request.id)
-        ui.surfacedRequests.remove(request.id)
-        if replyFocus == request.id { replyFocus = nil }
-        restorePaneFocus(ui.returnFocusWorkerID ?? run?.coordinator?.id)
     }
 
     private func toggleZoom(_ workerID: String) {
@@ -2345,6 +2370,7 @@ struct CockpitScreen: View {
     // MARK: Reactions to data
 
     private func runChanged() {
+        runEpoch += 1
         if ui.zoomAfterSelection != nil { ui.zoomedRemoteWorkerID = nil }
         ui.zoomedWorkerID = ui.zoomAfterSelection
         ui.zoomAfterSelection = nil
@@ -2384,8 +2410,9 @@ struct CockpitScreen: View {
             AccessibilityNotification.Announcement(
                 "\(request.workerName) in \(request.runTitle) is disconnected. Its request stays pending and cannot be answered until it reconnects.").post()
             if replyFocus == request.id {
+                let anchor = focusReturn()
                 replyFocus = nil
-                restorePaneFocus(ui.returnFocusWorkerID ?? run?.coordinator?.id)
+                returnFocus(to: anchor)
             }
         }
     }
@@ -2405,8 +2432,18 @@ struct CockpitScreen: View {
         guard ui.initialPaneFocus != nil || ui.initialReplyFocus != nil else { return }
         Task {
             try? await Task.sleep(for: .milliseconds(450))
-            if let id = ui.initialPaneFocus { paneFocus = id }
-            if let id = ui.initialReplyFocus { replyFocus = id }
+            // The window has one focus value, so a fixture that names both a pane and a reply
+            // gets the pane as its history and the reply as its leaf. The history is written
+            // first, as a pane that had the keyboard would have left it.
+            if let id = ui.initialPaneFocus {
+                ui.returnFocusWorkerID = id
+                ui.lastPaneFocusID = id
+            }
+            if let id = ui.initialReplyFocus {
+                replyFocus = id
+            } else if let id = ui.initialPaneFocus {
+                paneFocus = id
+            }
             ui.initialPaneFocus = nil
             ui.initialReplyFocus = nil
         }
@@ -2522,6 +2559,9 @@ final class WorkspaceAnchor {
     /// closed, minimized or hidden, or before a probe has attached.
     var frame: NSRect? { probe?.screenFrame }
 
+    /// The window that draws the workspace, while a probe is attached.
+    var window: NSWindow? { probe?.window }
+
     func attach(_ probe: WorkspaceScreenProbe.Probe) {
         self.probe = probe
         changed()
@@ -2618,15 +2658,16 @@ struct WorkspaceScreenProbe: NSViewRepresentable {
 /// routes each intent back to the model by run or request ID.
 struct CockpitView: View {
     @Environment(ConsoleDisclosureStore.self) private var disclosures
-    let model: CockpitModel
+    let model: CommanderWindowServices
     /// The network tray's model. The main window reads it and calls its intents; it owns nothing
     /// of the network's.
     private let network = MultiplayerModel.shared
     @State private var ui = CockpitView.initialState()
     /// Each system plugin's state for this window (WindowSessions.swift), filled once in `body`.
     @State private var sessions = WindowSessions()
-    /// The floating window for the PiP presentation. It lives as long as the live page.
-    @State private var floatingPanel: FloatingAttentionController?
+    /// The windows the system plugins keep beside this one (the floating request panel), started
+    /// once. They live as long as the live page.
+    @State private var companions = WindowCompanions()
     /// This window's place with the open-in-window router, while it shows.
     @State private var routerAttachment: Int?
 
@@ -2663,8 +2704,7 @@ struct CockpitView: View {
     }
 
     var body: some View {
-        CockpitScreen(content: CockpitContent(model: model), ui: ui, actions: actions,
-                      adapterUpdates: model.adapterUpdates,
+        CockpitScreen(content: model.workspacePresentation, ui: ui, actions: actions,
                       shell: ShellContext(sessions: installedSessions(),
                                           registry: model.contributions.registry,
                                           pluginPages: PluginPagesContext(feeds: model.pluginPages,
@@ -2691,9 +2731,10 @@ struct CockpitView: View {
             // The tray's "Open in Agent Commander" arrives here (CommanderWindowRouter.swift). A
             // request sent while the window was closed is handed over as it reopens.
             .onAppear {
-                let ui = ui, network = network, model = model
+                let ui = ui, network = network, model = model, sessions = sessions
                 routerAttachment = CommanderWindowRouter.shared.attach({ request in
-                    let places = LiveShell.places(network: ShellNetwork(model: network))
+                    // The sessions' own inputs say whether the person is an admin, so Admin is a place.
+                    let places = LiveShell.places(network: ShellNetwork(model: network), inputs: sessions.navigationInputs)
                     request.destination(in: CommanderOpenCatalog(places: places, model: network)).show(in: ui, model: network)
                 }, follow: { link in
                     // An agentcommander://run/… or …/project/… link, also one that waited for a cold launch.
@@ -2753,10 +2794,9 @@ struct CockpitView: View {
                 model.refreshProjectsOnActivation()
             }
             .onAppear {
-                guard floatingPanel == nil else { return }
-                let controller = FloatingAttentionController(model: model, ui: ui, actions: actions, disclosures: disclosures)
-                controller.start()
-                floatingPanel = controller
+                // Each plugin's companion is started once, however often the window appears.
+                companions.start(model.contributions.registry.windowCompanions(
+                    in: .window(model: model, ui: ui, actions: actions, disclosures: disclosures)))
             }
             // Written only when the developer changes it from the menu.
             .onChange(of: ui.attentionPresentation) { _, mode in
@@ -2778,7 +2818,7 @@ struct CockpitView: View {
     /// one that never shows leaves the window where it is and says so. A newer link takes over.
     /// The lookup is the window's Agents session's one task, so it ends when the window leaves the
     /// router and never outlives the window.
-    @MainActor static func follow(_ link: CommanderLink, in ui: CockpitPresentationState, model: CockpitModel) {
+    @MainActor static func follow(_ link: CommanderLink, in ui: CockpitPresentationState, model: CommanderWindowServices) {
         model.agentsSession.follow(link) { [weak model] result in
             guard let model else { return }
             switch result {
@@ -2808,7 +2848,7 @@ struct CockpitView: View {
                                             openPanel: actions.openNetworkPanel))
                 },
                 // The wall's live work, read from the network model as values.
-                wall: { WallLiveWork(model: network, workers: CockpitContent(model: model).selected?.wall.workers.map(\.id) ?? []) },
+                wall: { WallLiveWork(model: network, workers: model.workspacePresentation.selected?.wall.workers.map(\.id) ?? []) },
                 wallActions: .live(network, pages: ui.networkPages)),
             teamsPage: { place, go in
                 AnyView(LiveTeamsPage(place: place, model: network, state: ui.teamsPages, go: go,
@@ -2820,14 +2860,11 @@ struct CockpitView: View {
                                       },
                                       recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
             },
-            hosts: {
-                CommanderHostsContext(entries: model.hosts.entries(local: .init(model.connection)),
-                                      listError: model.hosts.listError,
-                                      use: { model.hosts.use($0) },
-                                      refresh: { await model.hosts.refresh() })
-            },
+            hosts: { model.hostsContext },
             harnesses: { HarnessesContext(feed: model.harnesses) },
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
+            // Staged adapter updates, for the Harnesses plugin's title-bar notice.
+            adapterUpdates: model.adapterUpdates,
             plugins: { PluginsContext(feed: model.plugins, releases: model.pluginReleases, registry: model.contributions.registry) },
             mqtt: {
                 MQTTContext(feed: model.mqtt, openWebUI: { [address = model.mqtt.address] in
@@ -2840,11 +2877,13 @@ struct CockpitView: View {
     /// The network intents the shell may ask for: the same model methods the tray calls.
     private var networkActions: ShellNetworkActions {
         // Both are references, so the actions outlive this value of the view in the window's session.
-        let network = network, ui = ui
+        let network = network, ui = ui, sessions = sessions
+        // The network panel's window belongs to the session that owns it, asked for when it is used.
+        // The sessions keep these actions, so the opener holds them weakly: the window owns them.
+        let showPanel: @MainActor () -> Void = { [weak sessions] in sessions?.showNetworkPanel() }
         var panel: (@MainActor () -> Void)?
-        if network.client != nil { panel = { MultiplayerLinkWindow.show(network) } }
+        if network.client != nil { panel = showPanel }
         return ShellNetworkActions(
-            setPresence: { choice in _ = network.setPresence(choice) },
             answers: .live(network),
             openNetworkPanel: panel,
             // The window opens the approval on its own page. The tray stays where it is.
@@ -2865,83 +2904,19 @@ struct CockpitView: View {
                 stop: { network.host.stop() },
                 addHosted: {
                     network.addHostedServer()
-                    MultiplayerLinkWindow.show(network)
+                    showPanel()
                 },
                 addServer: {
                     network.startAddServer()
-                    MultiplayerLinkWindow.show(network)
+                    showPanel()
                 },
                 openHosting: {
                     network.go(.hosting)
-                    MultiplayerLinkWindow.show(network)
+                    showPanel()
                 }))
     }
 
-    private var actions: CockpitActions {
-        CockpitActions(
-            selectRun: { id in model.select(id) },
-            // By exact ID. The model checks who answers the request now, at the moment of sending.
-            reply: { requestID, answer in await model.reply(requestID: requestID, text: answer) },
-            stopRun: { runID in
-                guard let run = model.runs.first(where: { $0.id == runID }) else { return }
-                Task { await model.stop(run) }
-            },
-            reconnect: { Task { await model.refresh(allowStart: true) } },
-            dismissNotice: { model.notice = nil },
-            createRun: { path, task, title, key in
-                try await model.create(path: path, task: task, title: title, operationID: key)
-            },
-            // A run in a recorded project names the project. The service supplies its folder.
-            createRunInProject: { projectID, task, title, key in
-                try await model.create(projectID: projectID, task: task, title: title, operationID: key)
-            },
-            // A plugin's harness: the same two routes, with the harness ID as the client.
-            createRunWithHarness: { run in
-                if let projectID = run.projectID {
-                    try await model.create(projectID: projectID, task: run.task, title: run.title, client: run.harness, operationID: run.operationID)
-                } else {
-                    try await model.create(path: run.path, task: run.task, title: run.title, client: run.harness, operationID: run.operationID)
-                }
-            },
-            openProject: { path in
-                if let project = await model.openProject(path: path) { return .opened(project) }
-                return model.projectCatalog == .unsupported ? .noCatalog : .refused
-            },
-            // Per-worker control. Each call names its worker; the model decides, per worker, which
-            // of them apply (see the `can…` queries below).
-            handBack: { workerID in Task { await model.handBack(workerID) } },
-            sendFollowUp: { workerID, text in await model.sendFollowUp(to: workerID, text: text) },
-            sendFollowUpWithContext: { workerID, text, context in
-                await model.sendFollowUp(to: workerID, text: text, context: context)
-            },
-            // The chosen file is read on this Mac, for the named worker's scope only.
-            prepareFollowUpContext: { url, kind, scope in FollowUpContextReader.prepare(url, kind: kind, scope: scope) },
-            // Status, discovery and reattach name the worker only. The model owns every request.
-            providerSession: model.providerSessionIntents,
-            // Input requests name the worker; the model checks its bound session and owns replies.
-            elicitations: model.elicitationIntents,
-            takeControl: { workerID in Task { await model.takeControl(workerID) } },
-            interruptWorker: { workerID in Task { await model.interruptWorker(workerID) } },
-            stopWorker: { workerID in Task { await model.stopWorker(workerID) } },
-            cancelFollowUp: { workerID, messageID in Task { await model.cancelFollowUp(workerID, messageID: messageID) } },
-            canControlWorker: { workerID in model.canControlWorker(workerID) },
-            canInterruptWorker: { workerID in model.canInterruptWorker(workerID) },
-            canStopWorker: { workerID in model.canStopWorker(workerID) },
-            // The model's one gate for the owner's text to a recovered coordinator.
-            canSendCoordinatorFollowUp: { workerID in model.canSendCoordinatorFollowUp(workerID) },
-            workerIsBusy: { workerID in model.workerActions.contains(workerID) },
-            // Source reads name only the worker. The service resolves its bound session.
-            source: ConsoleSourceIntents(
-                inspect: { workerID in model.source.inspect(workerID) },
-                select: { source in model.source.select(source) },
-                loadMore: { model.source.loadMore() },
-                retry: { model.source.retry() },
-                follow: { model.source.follow() }),
-            // Entry fields come from the state the app already holds, for the named worker only.
-            recordDetail: { workerID, entryID in model.recordDetail(workerID: workerID, entryID: entryID) },
-            // A prompt's media is read by its own worker and turn. The model owns the read.
-            promptAttachments: model.promptAttachmentIntents,
-            // A reported file is opened for the named worker only, and only on this Mac.
-            toolLocation: model.toolLocationIntents)
+    private var actions: WorkspaceIntents {
+        model.workspaceIntents
     }
 }

@@ -56,7 +56,7 @@ enum ShellConcept: String, CaseIterable, Identifiable, Sendable {
 enum ShellSample {
     static let servers = CommanderServerHealth(online: 2, total: 3)
 
-    static let profile = CommanderProfile(name: "Ryan", handle: "ryan", presence: .online, choice: .auto)
+    static let profile = PeoplePresence.profile(name: "Ryan", handle: "ryan", presence: .online, choice: .auto)
 
     /// The sample inbox: two questions and an approval from local workers, then two approvals, an
     /// access request and a friend request from the network. Q-018 and Q-021 are the Attention
@@ -590,8 +590,13 @@ struct ShellPreviewCanvas: View {
             HarnessesPage(place: place, crumbs: navigation.crumbs, context: harnesses,
                           shown: Binding(get: { state.harnessShown }, set: { state.harnessShown = $0 }))
                 // The sample sign-in: the same sheet over sample text, with no terminal behind it.
-                .sheet(item: Binding(get: { harnesses.session }, set: { if $0 == nil { harnesses.actions.endSession(nil, nil) } })) { session in
-                    HarnessSessionSheet(session: session) { code, line in harnesses.actions.endSession(code, line) }
+                // As in the window: each callback names the session it was built for.
+                .sheet(item: Binding(get: { harnesses.session },
+                                     set: { item in
+                                         guard item == nil, let session = harnesses.session else { return }
+                                         harnesses.actions.endSession(session.id, nil, nil)
+                                     })) { session in
+                    HarnessSessionSheet(session: session) { code, line in harnesses.actions.endSession(session.id, code, line) }
                 }
         case ChatPlace.inbox:
             ChatInboxPreviewHost(crumbs: navigation.crumbs, model: state.chat, opensLead: state.chatOpensLead)

@@ -2,9 +2,8 @@ import AppKit
 import SwiftUI
 
 // COMPONENT CONTRACTS and the terminal leaf.
-// Components receive these values and emit targeted actions. The mapping from the service types
-// (Run, Worker, Question) lives at the bottom of this file, so no atom, molecule or organism reads
-// the API model or a global "current worker". Design fixtures build the same values directly.
+// Components receive these values and emit targeted actions. Feature adapters project them
+// from service state. Design fixtures build the same values directly.
 
 // MARK: - Shared vocabulary
 
@@ -268,6 +267,41 @@ struct TranscriptEntry: Identifiable, Equatable {
 }
 
 // MARK: - Presentation values
+
+/// One choice offered with a request: the ID the reply must carry and the label to show.
+struct QuestionChoice: Decodable, Identifiable, Hashable, Sendable {
+    let id: String
+    let label: String
+
+    init(id: String, label: String) {
+        self.id = id
+        self.label = label
+    }
+}
+
+/// The exact call a `tool_approval` request approves (Go: `service.ToolCallApproval`). The digest
+/// binds the approval to this one call: its run, worker, tool, version, project and arguments.
+struct QuestionToolCall: Equatable, Sendable {
+    /// The tool's ID, such as `acme.jira.create_issue`.
+    let tool: String
+    let version: Int
+    /// What the tool says it does. The plugin's own text.
+    let description: String
+    /// The absolute path of the checkout the call would write in.
+    let project: String
+    /// The arguments, exactly as the call carries them. An object.
+    let arguments: AGUIValue
+    let digest: String
+
+    init(tool: String, version: Int, description: String = "", project: String, arguments: AGUIValue, digest: String) {
+        self.tool = tool
+        self.version = version
+        self.description = description
+        self.project = project
+        self.arguments = arguments
+        self.digest = digest
+    }
+}
 
 struct RequestPresentation: Identifiable, Equatable {
     let id: String
@@ -537,8 +571,8 @@ struct RunContent: Identifiable, Equatable {
     let awaiting: [RequestPresentation]
 }
 
-struct CockpitContent {
-    var connection: CockpitModel.Connection
+struct WorkspacePresentation {
+    var connection: ServiceConnection.State
     var notice: String?
     var isStopping: Bool
     var runs: [RunSummary]
@@ -587,7 +621,7 @@ struct RunHarnessStart: Equatable, Sendable {
 }
 
 /// Targeted intents emitted by the cockpit. Each names its run or request by stable ID.
-struct CockpitActions {
+struct WorkspaceIntents {
     var selectRun: @MainActor (String) -> Void
     var reply: @MainActor (_ requestID: String, _ answer: String) async -> Bool
     var stopRun: @MainActor (_ runID: String) -> Void
@@ -846,231 +880,5 @@ extension TranscriptEntry {
         guard let object = try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any],
               let detail = object["detail"] as? String, !detail.isEmpty else { return nil }
         return detail
-    }
-}
-
-extension RunSummary {
-    init(run: Run) {
-        self.init(id: run.id, project: run.project, path: run.path, title: run.title,
-                  status: TaskState(api: run.status), projectID: run.projectID)
-    }
-}
-
-extension RunContent {
-    init(run: Run) {
-        let workers = run.workers ?? []
-        let byID = Dictionary(workers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let pending = (run.requests ?? []).filter { $0.status == "pending" }
-        // Every pending request per worker, in the service's stable order. The first is the one the
-        // worker's inline form answers; all of them are projected by ID into Attention.
-        let requestsByWorker = Dictionary(grouping: pending, by: \.workerID)
-        // Answers the service accepted and could not confirm as delivered: the latest one per worker.
-        let unconfirmed = (run.requests ?? []).filter { $0.status != "pending" && $0.deliveryIsUnknown }
-        let unconfirmedByWorker = Dictionary(unconfirmed.map { ($0.workerID, $0) }, uniquingKeysWith: { _, last in last })
-        let runClient = run.client
-        let runTitle = run.title
-        let coordinatorID = run.coordinatorID
-        let live = CommanderLiveState(run: run)
-
-        func parents(of worker: Worker) -> [String] {
-            var names: [String] = []
-            var seen: Set<String> = [worker.id]
-            var current = worker
-            while let parent = byID[current.parentID], parent.id != coordinatorID, seen.insert(parent.id).inserted {
-                names.insert(parent.name, at: 0)
-                current = parent
-            }
-            return names
-        }
-
-        // Each worker's entries are built once: for its own console, and for the background
-        // line of the console that delegated it.
-        var transcripts: [String: [TranscriptEntry]] = [:]
-        func transcript(of worker: Worker) -> [TranscriptEntry] {
-            if let built = transcripts[worker.id] { return built }
-            let built = CommanderActivity.annotate(TranscriptEntry.entries(from: worker.messages ?? []), live: live)
-            transcripts[worker.id] = built
-            return built
-        }
-        // Who answers each worker's pending input, by the one rule `CockpitModel.pending` reads.
-        let routes = Dictionary(workers.map { ($0.id, run.inputRoute(of: $0)) }, uniquingKeysWith: { first, _ in first })
-        let records = BackgroundJobs.Records(workers: byID, requests: run.requests ?? [], integrations: live.integrations,
-                                             transcript: { transcript(of: $0) },
-                                             questionOwner: { worker in
-                                                 routes[worker.id]?.isDeveloper == false ? run.inputOwner(of: worker) : nil
-                                             })
-
-        func present(_ worker: Worker) -> WorkerPresentation {
-            let isCoordinator = worker.id == coordinatorID
-            let ancestors = parents(of: worker)
-            let holder = ancestors.last ?? runTitle
-            let client = AgentClient(worker.client, fallback: runClient)
-            let branch = worker.branch?.trimmingCharacters(in: .whitespaces) ?? ""
-            let platform = HostPlatform(serviceHost: worker.host)
-            // Commander calls carry the current state of their request, follow-up or integration
-            // from this run, by exact ID, so Pretty never shows a pending request as done or a
-            // finished follow-up as queued. No polling: the workspace projection holds it all.
-            let transcript = transcript(of: worker)
-            let background = BackgroundJobs.jobs(entries: transcript, records: records)
-            let questions = requestsByWorker[worker.id] ?? []
-            let state = TaskState(api: worker.state, hasPendingRequest: !questions.isEmpty)
-            // The service's own explanation, or a plain statement when it sent none.
-            let explanation = worker.error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let disconnectReason: String? = state == .disconnected
-                ? (explanation.isEmpty ? "The connection to \(worker.host) was lost." : explanation) : nil
-            // A persistent link that is reconnecting. A disconnected worker is reported as that alone.
-            let reconnecting = state != .disconnected
-                && worker.connection?.lowercased() == Worker.connectionReconnecting
-            let telemetry = worker.boundSession.map { _ in
-                ProviderTelemetry.reported(fields: worker.allFields, messages: worker.messages ?? [])
-            }
-            let asked = questions.map { question in
-                // From the full transcript: the PiP's window could hide a competing open call.
-                let status = PrettyRunStatus(state: state, entries: transcript)
-                let offersChoices = !(question.choices ?? []).isEmpty
-                // A permission that names its call marks that call or none: the one-open-call
-                // rule is only for a request that names none.
-                let exactToolID = offersChoices ? question.providerToolCallID.flatMap {
-                    status.approvalToolID(worker: worker.id, providerToolCallID: $0)
-                } : nil
-                let awaitingToolID = question.providerToolCallID == nil
-                    ? status.awaitingToolID(choiceRequestPending: offersChoices) : exactToolID
-                return RequestPresentation(
-                    id: question.id, shortID: Identifier.short(question.id), question: question.question,
-                    workerID: worker.id, workerName: worker.name, workerIsCoordinator: isCoordinator,
-                    client: client, runID: run.id, runTitle: runTitle, project: run.project, host: worker.host,
-                    platform: platform, inputHolder: isCoordinator ? worker.name : holder,
-                    contextTail: Self.tail(of: worker.output),
-                    contextEntries: TranscriptEntry.recent(transcript),
-                    turnEntries: TranscriptEntry.currentTurn(transcript),
-                    disconnectReason: disconnectReason,
-                    hostIsReconnecting: reconnecting,
-                    workerBackgroundJobs: background,
-                    workerTurnIsRunning: TaskState(api: worker.state).isActiveTurn,
-                    workerSession: worker.boundSession,
-                    choices: question.choices ?? [],
-                    toolCall: question.toolCall,
-                    workerTelemetry: telemetry,
-                    awaitingApprovalToolID: awaitingToolID,
-                    exactApprovalToolID: exactToolID,
-                    // Also from the full transcript: the window could cut off the request's Ask.
-                    requestWorkflow: CommanderActivity.workflow(request: question.id, in: transcript,
-                                                                awaitingToolID: awaitingToolID))
-            }
-            // The developer's requests are the worker's actionable ones. The rest stay with the
-            // worker as observed status, by the same IDs, until the developer takes control.
-            let developerAnswers = routes[worker.id]?.isDeveloper ?? true
-            let observed = developerAnswers ? [] : asked
-            let requests = developerAnswers ? asked : []
-            let request = requests.first
-            let claudeProgress = ClaudeProgressTrack.eligible(worker, isCoordinator: isCoordinator)
-            return WorkerPresentation(
-                id: worker.id, shortID: Identifier.short(worker.id), name: worker.name, client: client,
-                host: worker.host, platform: platform,
-                location: branch.isEmpty ? URL(filePath: worker.worktree).lastPathComponent : branch,
-                locationIsBranch: !branch.isEmpty,
-                task: worker.task, output: worker.output, error: worker.error,
-                state: state,
-                isCoordinator: isCoordinator,
-                lineage: isCoordinator ? [runTitle] : [runTitle] + ancestors + [worker.name],
-                parentID: isCoordinator || worker.parentID.isEmpty ? nil : worker.parentID,
-                // The service's control record is the authority on who directs a worker. The
-                // coordinator is never taken over.
-                control: !isCoordinator && worker.control?.held == true
-                    ? .held : .observing(holder: isCoordinator ? worker.name : holder),
-                request: request,
-                startedAt: Timestamp.clock(worker.createdAt, seconds: true),
-                transcript: transcript,
-                queuedFollowUps: (worker.control?.messages ?? []).filter { $0.status == "queued" }.count,
-                queuedMessages: isCoordinator ? [] : QueuedFollowUp.queued(worker.control),
-                // Only a managed local Claude worker, the same scope as its progress track.
-                followUpReceipts: claudeProgress == nil ? nil
-                    : FollowUpReceipts(control: worker.control, workerID: worker.id, workerName: worker.name,
-                                       requests: requests),
-                interruptRequested: worker.control?.interruptRequested == true,
-                interruptReceipt: isCoordinator ? nil : worker.control.flatMap { control in
-                    control.interrupt.map {
-                        InterruptReceiptStatement(receipt: $0, workerName: worker.name,
-                                                  activeTurnID: control.activeTurnID)
-                    }
-                },
-                unconfirmedReply: unconfirmedByWorker[worker.id].map { Identifier.short($0.id) },
-                hostIsReconnecting: reconnecting,
-                session: worker.boundSession,
-                telemetry: telemetry,
-                claudeProgress: claudeProgress,
-                providerAvailability: isCoordinator ? nil : ProviderAvailability(worker: worker),
-                pendingRequests: requests,
-                checkout: worker.worktree,
-                promptCapabilities: isCoordinator ? nil : worker.control?.promptCapabilities,
-                backgroundJobs: background,
-                turnIsRunning: TaskState(api: worker.state).isActiveTurn,
-                observedRequests: observed,
-                inputOwner: developerAnswers || isCoordinator ? nil : run.inputOwner(of: worker))
-        }
-
-        // Wall: root workers without children fill the top rows; a root with nested workers becomes a group.
-        let delegates = run.delegates
-        let delegateIDs = Set(delegates.map(\.id))
-        let children = Dictionary(grouping: delegates, by: \.parentID)
-        var layout = WallLayout()
-        var visited = Set<String>()
-        func descendants(of worker: Worker) -> [Worker] {
-            var found: [Worker] = []
-            for child in children[worker.id] ?? [] where visited.insert(child.id).inserted {
-                found.append(child)
-                found += descendants(of: child)
-            }
-            return found
-        }
-        for root in delegates where !delegateIDs.contains(root.parentID) {
-            guard visited.insert(root.id).inserted else { continue }
-            let nested = descendants(of: root)
-            if nested.isEmpty {
-                layout.leaves.append(present(root))
-            } else {
-                layout.groups.append(WorkerGroup(parent: present(root), members: nested.map(present)))
-            }
-        }
-        // A parent cycle would leave workers unvisited; show them as leaves so nothing disappears.
-        for worker in delegates where visited.insert(worker.id).inserted {
-            layout.leaves.append(present(worker))
-        }
-
-        let coordinator = run.coordinator.map(present)
-        let everyone = (coordinator.map { [$0] } ?? []) + layout.workers
-        self.init(
-            id: run.id, shortID: Identifier.short(run.id), project: run.project, path: run.path,
-            title: runTitle, task: run.task, client: AgentClient(runClient),
-            branch: run.branch.flatMap { $0.isEmpty ? nil : $0 },
-            startedAt: Timestamp.clock(run.createdAt),
-            status: TaskState(api: run.status), canStop: run.canStop,
-            coordinator: coordinator, wall: layout,
-            awaiting: everyone.flatMap(\.allRequests))
-    }
-
-    /// Last two non-empty lines of terminal output, used as context beside a pending question.
-    static func tail(of output: String) -> [String] {
-        let lines = output.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        return lines.suffix(2).map { $0.count > 90 ? String($0.prefix(90)) + "…" : $0 }
-    }
-}
-
-extension CockpitContent {
-    @MainActor init(model: CockpitModel) {
-        let contents = model.runs.map(RunContent.init(run:))
-        let summaries = model.runs.map(RunSummary.init(run:))
-        self.init(connection: model.connection, notice: model.notice, isStopping: model.isStopping,
-                  runs: summaries,
-                  selected: contents.first { $0.id == model.selectedID },
-                  pending: contents.flatMap(\.awaiting),
-                  sending: model.sending,
-                  sourceInspection: model.source.inspection,
-                  projects: ProjectEntry.list(catalog: model.projects, runs: summaries),
-                  allRuns: contents,
-                  projectCatalog: model.projectCatalog,
-                  isOpeningProject: model.isOpeningProject)
     }
 }

@@ -5,7 +5,8 @@ import Foundation
 // contributes from the live state; a third-party plugin's contribution is a value read from its
 // manifest. One function merges them into the `CommanderNavigation` the templates draw.
 // A system plugin also registers its pages (ShellPages.swift), its commands with their default
-// keys (CockpitShortcuts.swift) and its preference sections (ShellPreferences.swift).
+// keys (CockpitShortcuts.swift) and its preference sections (ShellPreferences.swift). It supplies
+// what it adds to a window's frame (ShellWindowSurfaces.swift), and its launch work and links.
 //
 //   NavigationContribution   one plugin's nav.modes, nav.groups and nav.places, plus the pinned
 //                            inbox and the profile a system plugin may supply
@@ -167,6 +168,19 @@ protocol CommanderSystemPlugin: Sendable {
     var layouts: [LayoutContribution] { get }
     /// The sections the plugin adds to the Preferences page (ShellPreferences.swift).
     var preferenceSections: [PreferenceSectionContribution] { get }
+    /// The toolbar items, sheets and environment values the plugin adds to `window`, built from
+    /// its own window session (ShellWindowSurfaces.swift). The window asks each time it draws.
+    @MainActor func windowSurfaces(in window: WindowSurfaceContext) -> WindowSurfaces
+    /// What the plugin draws over the window's workspace now, each in a slot the workspace's
+    /// template keeps (ShellWindowOverlays.swift). The window asks each time it draws.
+    @MainActor func windowOverlays(in workspace: WindowWorkspace) -> [WindowOverlay]
+    /// The windows of its own the plugin keeps beside a live window. Each is started once.
+    @MainActor func windowCompanions(in window: WindowCompanionContext) -> [WindowCompanion]
+    /// Work the plugin starts once the app has launched, whether or not a window shows.
+    @MainActor func applicationDidFinishLaunching()
+    /// Opens the plugin's own links among `urls`, on a warm or a cold start. The app asks every
+    /// plugin in registration order, after the window's own links (SingleInstanceLaunch.swift).
+    @MainActor func open(urls: [URL])
 }
 
 extension CommanderSystemPlugin {
@@ -186,6 +200,16 @@ extension CommanderSystemPlugin {
     var layouts: [LayoutContribution] { [] }
     /// A plugin without a preference section adds none.
     var preferenceSections: [PreferenceSectionContribution] { [] }
+    /// A plugin without a toolbar item, sheet or environment value adds none.
+    @MainActor func windowSurfaces(in window: WindowSurfaceContext) -> WindowSurfaces { WindowSurfaces() }
+    /// A plugin without an overlay draws none.
+    @MainActor func windowOverlays(in workspace: WindowWorkspace) -> [WindowOverlay] { [] }
+    /// A plugin without a window of its own keeps none.
+    @MainActor func windowCompanions(in window: WindowCompanionContext) -> [WindowCompanion] { [] }
+    /// A plugin with nothing to start at launch starts nothing.
+    @MainActor func applicationDidFinishLaunching() {}
+    /// A plugin without a link of its own opens none.
+    @MainActor func open(urls: [URL]) {}
 
     func contributions(_ state: ShellNavigationState) -> PluginContributions {
         PluginContributions(id: id, name: name, source: .system, navigation: navigation(state))

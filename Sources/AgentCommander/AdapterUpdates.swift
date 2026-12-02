@@ -18,8 +18,9 @@ import SwiftUI
 //
 //   AdapterUpdateNotice      compact toolbar button. Opens AdapterUpdateList in a popover.
 //   AdapterUpdateList        the staged updates, each an AdapterUpdateRow.
-//   AdapterUpdateToolbarItem binds the feed to the notice in the window toolbar. It reads the feed
-//                            itself, so a change of the set never re-projects the conversations.
+//   AdapterUpdateToolbarItem binds the feed to the notice as a window toolbar item. The toolbar
+//                            reads the feed through it, so a change of the set never re-projects
+//                            the conversations.
 
 /// One staged adapter version. The service sends the whole set on every change.
 struct AdapterUpdate: Identifiable, Equatable, Sendable {
@@ -375,14 +376,12 @@ struct AdapterUpdateRow: View {
 }
 
 /// Title-bar slot for the notice. It is absent while there is nothing staged.
-struct AdapterUpdateToolbarItem: ToolbarContent {
-    let feed: AdapterUpdateFeed
-
-    var body: some ToolbarContent {
-        if !feed.updates.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
-                AdapterUpdateNotice(updates: feed.updates, isReconnecting: feed.link == .reconnecting)
-            }
+/// The Harnesses plugin hands it to the window (HarnessSystemPlugin.swift), which places it
+/// beside the service state. The toolbar alone reads the feed through it.
+enum AdapterUpdateToolbarItem {
+    @MainActor static func item(id: String, feed: AdapterUpdateFeed) -> WindowToolbarItem {
+        WindowToolbarItem(id: id, isShown: { !feed.updates.isEmpty }) {
+            AnyView(AdapterUpdateNotice(updates: feed.updates, isReconnecting: feed.link == .reconnecting))
         }
     }
 }

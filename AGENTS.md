@@ -26,7 +26,7 @@ Before every code change, read and follow the [shared design pattern rules](.cod
 
 Before adding, moving, renaming, or deleting a project rule, follow the [shared rule authoring requirements](.codex/rules/SHARED-RULES.md).
 
-Before coordinating parallel work, preparing a PR for merge, running native QA, reloading the live app, or addressing recurring workflow friction, read the [shared workflow rules](.codex/rules/WORKFLOW.md).
+Before coordinating parallel work, selecting verification for a change, preparing a PR for merge, running native QA, reloading the live app, or addressing recurring workflow friction, read the [shared workflow rules](.codex/rules/WORKFLOW.md).
 
 @.codex/rules/AGENT-FIRST.md
 @.codex/rules/DESIGN.md

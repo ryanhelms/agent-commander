@@ -160,7 +160,7 @@ private func delta(_ operations: String...) -> String {
         // The same request is the focused worker's inline form, so activation focuses it there.
         let ui = CockpitPresentationState()
         ui.zoomedWorkerID = "w"
-        let cockpit = CockpitContent(connection: .online, notice: nil, isStopping: false, runs: [], selected: run,
+        let cockpit = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [], selected: run,
                                      pending: run.awaiting, sending: [])
         #expect(cockpit.inlineRequestID(ui) == receipts.blockingRequest?.id)
         // On the wall it is an Attention request, reachable by its own ID.
