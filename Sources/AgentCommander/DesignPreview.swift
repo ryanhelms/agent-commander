@@ -1218,8 +1218,7 @@ enum DesignFixture {
             ],
             selected: all.first { $0.id == store.selectedRunID } ?? all.first,
             pending: pending(for: store),
-            sending: [],
-            sourceInspection: store.source.inspection)
+            sending: [])
     }
 
     /// In-memory intents. Each changes the sample workspace the way the service would report it.
@@ -1253,6 +1252,7 @@ enum DesignFixture {
 
     static func consoleIntents(source: ConsoleSourceModel) -> AgentsConsoleIntents {
         AgentsConsoleIntents(source: ConsoleSourceIntents(
+            inspection: { source.inspection },
             inspect: { workerID in source.inspect(workerID) },
             select: { kind in source.select(kind) },
             loadMore: { source.loadMore() },

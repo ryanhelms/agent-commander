@@ -74,6 +74,8 @@ The worker tile and its action menu use the same Agents ownership boundary in `A
 
 The Agents transcript translator builds entries from the existing AG-UI messages in `ConversationChunks.swift`. It uses exact tool-call IDs to attach the last matching result to its call and keeps unmatched results in message order. The same file owns live reply boundaries and the recent-context limit. Shared entry fields retain their existing representation. [Chunk tests](../../Tests/AgentCommanderTests/ConversationChunkTests.swift) · [Tool result tests](../../Tests/AgentCommanderTests/ToolResultRecordTests.swift)
 
+The Agents window session supplies source inspection from the live store and the console displays it only for the selected worker. Agents owns the console-specific follow-up, interrupt, approval, and availability projections. Needs You owns the attention stack shared by the focused panel and picture-in-picture.
+
 ## Phase 5 New Run ownership
 
 Agents assembles the form and keeps one draft seed in the window's presentation sessions. The mounted form keeps edits and the launch key across service updates. The cockpit keeps navigation state for the return place and hands off through `SystemPluginList.swift`. The form reads the selected host and live Harnesses readiness on each render. A successful launch shows the selected run's wall. Cancel returns to the original place, and a failed launch stays in the form. The project launch regression is in `ProjectsTests`. Native verification is pending. [Form and launch transitions](../../Sources/AgentCommander/RunViews.swift)

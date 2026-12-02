@@ -493,39 +493,16 @@ struct WorkerPresentation: Identifiable, Equatable {
     /// owner answers, otherwise the task state's own label.
     var statusLabel: String { waitsOnOwner?.waitingLabel ?? state.label }
 
-    /// The request this worker's open approval call is anchored to: the developer's when there is
-    /// one, otherwise the first its owner answers. The call reads the same whoever answers.
-    var anchoringRequest: RequestPresentation? { request ?? observedRequests.first }
-
     var isDisconnected: Bool { state == .disconnected }
+
     /// A turn is in progress: the message box queues and offers Stop. A disconnected or finished
     /// worker is never in a turn.
     var isInTurn: Bool { state.isActiveTurn || (state == .needsInput && turnIsRunning) }
-
-    /// The scope a follow-up's file context is prepared in. Nil when the session accepts neither a
-    /// file link nor a snapshot.
-    var followUpContextScope: FollowUpContextScope? {
-        guard let promptCapabilities, promptCapabilities.acceptsFileContext else { return nil }
-        return FollowUpContextScope(workerID: id, host: host, checkout: checkout, capabilities: promptCapabilities)
-    }
-
-    /// An interrupt of this worker's current turn is waiting: the legacy flag, or an unresolved
-    /// receipt for the turn the worker is in now. The action list shows it as requested.
-    var interruptPending: Bool {
-        if interruptRequested { return true }
-        guard let receipt = interruptReceipt, receipt.receipt.isUnresolved else { return false }
-        return receipt.activeTurnID == receipt.receipt.turnID
-    }
 
     /// Every pending request from this worker, oldest first. Attention counts and navigates these
     /// by request ID, so a second approval stays reachable while the first is answered inline.
     var allRequests: [RequestPresentation] {
         pendingRequests.isEmpty ? (request.map { [$0] } ?? []) : pendingRequests
-    }
-
-    /// What the worker's surfaces say about its availability. Nil while it is normal.
-    var availabilityStatement: ProviderAvailabilityStatement? {
-        providerAvailability.map { ProviderAvailabilityStatement(availability: $0, serviceError: error, workerName: name) }
     }
 }
 
@@ -580,8 +557,6 @@ struct WorkspacePresentation {
     /// Pending requests across every run, oldest first.
     var pending: [RequestPresentation]
     var sending: Set<String>
-    /// The open source inspection, for the one worker whose source is being read.
-    var sourceInspection: SourceInspection? = nil
     /// Navigation inputs filed by the features that supply them.
     var navigationInputs = ShellNavigationState()
     /// Every run as a project overview draws it, oldest first. Empty where no overview is shown.

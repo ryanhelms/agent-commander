@@ -27,8 +27,7 @@ final class AgentsConsoleInspectors {
     /// the coordinator. Nil for a worker without a provider session, and where no source can be
     /// read, so those consoles are unchanged. The inspection is handed over only when it is this
     /// worker's, so another worker's records are never drawn here.
-    func sourceAccess(_ worker: WorkerPresentation, content: WorkspacePresentation,
-                      intents: AgentsConsoleIntents) -> ConsoleSourceAccess? {
+    func sourceAccess(_ worker: WorkerPresentation, intents: AgentsConsoleIntents) -> ConsoleSourceAccess? {
         guard let session = worker.session, let intents = intents.source else { return nil }
         let id = worker.id
         let isPresented = Binding(
@@ -39,7 +38,7 @@ final class AgentsConsoleInspectors {
             })
         let panel = ConsoleSourceAccess.Panel(
             isPresented: isPresented,
-            inspection: content.sourceInspection.flatMap { $0.workerID == id ? $0 : nil },
+            inspection: intents.inspection().flatMap { $0.workerID == id ? $0 : nil },
             select: { source in intents.select(source) },
             loadMore: { intents.loadMore() },
             retry: { intents.retry() },

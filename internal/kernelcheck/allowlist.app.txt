@@ -16,7 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 24 entries in 5 files
+[5.2] Agents and Projects, app half: 15 entries in 4 files
 Sources/AgentCommander/CockpitView.swift
     WallLiveWork
 Sources/AgentCommander/CommanderWindowRouter.swift
@@ -26,23 +26,13 @@ Sources/AgentCommander/Components.swift
     ClaudeProgressTrack
     CommanderCallFacts
     CommanderWorkflow
-    FollowUpContextScope
     FollowUpReceipts
     InterruptReceiptStatement
     ProviderTelemetry
     QueuedFollowUp
-    SourceInspection
     TranscriptOrigin
     WorkerInputOwner
     WorkerPromptCapabilities
-Sources/AgentCommander/Organisms.swift
-    ConsoleHost
-    ConsoleSourceAccess
-    ConsoleTitlebarMenu
-    PrettyACPConsole
-    PrettyACPScope
-    PrettyLive
-    ProviderUsageStatus
 Sources/AgentCommander/ShellLive.swift
     WallLiveWork
     WallLiveWorkActions
@@ -141,7 +131,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 17 entries in 6 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 15 entries in 5 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -155,13 +145,10 @@ Sources/AgentCommander/CockpitView.swift
 Sources/AgentCommander/Components.swift
     ContributedHarnessNames
     ProviderAvailability
-    ProviderAvailabilityStatement
 Sources/AgentCommander/Molecules.swift
     HarnessAccent.headerRule
     HarnessAccentStore
     View.harnessHeaderFill
-Sources/AgentCommander/Organisms.swift
-    View.harnessConsoleSurface
 Sources/AgentCommander/ShellLive.swift
     HarnessAlert
     HarnessTally

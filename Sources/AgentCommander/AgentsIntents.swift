@@ -63,6 +63,7 @@ extension AgentsStore {
     var consoleIntents: AgentsConsoleIntents {
         AgentsConsoleIntents(
             source: ConsoleSourceIntents(
+                inspection: { [self] in source.inspection },
                 inspect: { [self] workerID in source.inspect(workerID) },
                 select: { [self] kind in source.select(kind) },
                 loadMore: { [self] in source.loadMore() },

@@ -138,7 +138,7 @@ struct AgentsWall: View {
                 CoordinatorConsole(coordinator: coordinator, assignment: run.task, startedAt: run.startedAt,
                                    awaiting: run.awaiting, isKeyFocused: paneFocus == coordinator.id,
                                    sendMessage: sendMessage, sendFollowUp: coordinatorFollowUp(coordinator),
-                                   source: inspectors.sourceAccess(coordinator, content: content, intents: consoleIntents),
+                                   source: inspectors.sourceAccess(coordinator, intents: consoleIntents),
                                    providerSession: inspectors.providerSessionAccess(coordinator, intents: consoleIntents)) { request in
                     window.open(request)
                 }

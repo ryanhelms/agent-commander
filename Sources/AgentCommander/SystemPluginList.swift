@@ -112,7 +112,7 @@ extension SystemPlugins {
 
 extension CockpitScreen {
     func consoleSource(for worker: WorkerPresentation) -> ConsoleSourceAccess? {
-        SystemPlugins.consoleInspectors(for: ui).sourceAccess(worker, content: content, intents: SystemPlugins.consoleIntents(in: ui))
+        SystemPlugins.consoleInspectors(for: ui).sourceAccess(worker, intents: SystemPlugins.consoleIntents(in: ui))
     }
 
     func consoleProviderSession(for worker: WorkerPresentation) -> ProviderSessionAccess? {

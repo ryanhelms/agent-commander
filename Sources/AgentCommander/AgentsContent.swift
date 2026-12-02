@@ -12,7 +12,6 @@ extension WorkspacePresentation {
                   selected: contents.first { $0.id == agents.selectedID },
                   pending: contents.flatMap(\.awaiting),
                   sending: needsYou.sending,
-                  sourceInspection: agents.source.inspection,
                   navigationInputs: inputs, allRuns: contents)
     }
 

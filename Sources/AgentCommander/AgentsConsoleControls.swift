@@ -1,5 +1,31 @@
 import Foundation
 
+extension WorkerPresentation {
+    /// The request this worker's open approval call is anchored to: the developer's when there is
+    /// one, otherwise the first its owner answers. The call reads the same whoever answers.
+    var anchoringRequest: RequestPresentation? { request ?? observedRequests.first }
+
+    /// What the worker's surfaces say about its availability. Nil while it is normal.
+    var availabilityStatement: ProviderAvailabilityStatement? {
+        providerAvailability.map { ProviderAvailabilityStatement(availability: $0, serviceError: error, workerName: name) }
+    }
+
+    /// The scope a follow-up's file context is prepared in. Nil when the session accepts neither a
+    /// file link nor a snapshot.
+    var followUpContextScope: FollowUpContextScope? {
+        guard let promptCapabilities, promptCapabilities.acceptsFileContext else { return nil }
+        return FollowUpContextScope(workerID: id, host: host, checkout: checkout, capabilities: promptCapabilities)
+    }
+
+    /// An interrupt of this worker's current turn is waiting: the legacy flag, or an unresolved
+    /// receipt for the turn the worker is in now. The action list shows it as requested.
+    var interruptPending: Bool {
+        if interruptRequested { return true }
+        guard let receipt = interruptReceipt, receipt.receipt.isUnresolved else { return false }
+        return receipt.activeTurnID == receipt.receipt.turnID
+    }
+}
+
 extension WorkerTileActions {
     /// Binds the live operations to this worker. The host still supplies navigation, confirmation,
     /// reply and Share actions so the same console can be drawn in other windows.
