@@ -121,23 +121,23 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
     }
 
     @Test func modelOffersNoControlToExitedOrCheckingWorkers() async throws {
-        let model = CockpitModel()
-        model.runs = try Run.list(json: Data(#"{"runs":[\#(runJSON(fixtureWorkers))]}"#.utf8))
+        let model = CommanderWindowServices()
+        model.agents.runs = try Run.list(json: Data(#"{"runs":[\#(runJSON(fixtureWorkers))]}"#.utf8))
 
         // Neither taking nor handing back control is offered while exited or checking, whether or
         // not a lease is held; the service rejects every control change in both.
         for id in ["exited", "idleExited", "checking", "checkingIdle"] {
-            #expect(!model.canControlWorker(id), "\(id)")
-            #expect(!model.canInterruptWorker(id), "\(id)")
+            #expect(!model.agents.canControlWorker(id), "\(id)")
+            #expect(!model.agents.canInterruptWorker(id), "\(id)")
             // Refused before any request is made.
-            #expect(await model.sendFollowUp(to: id, text: "continue") == false, "\(id)")
+            #expect(await model.agents.sendFollowUp(to: id, text: "continue") == false, "\(id)")
             // Stopping is not a control action and is decided as before.
-            #expect(model.canStopWorker(id), "\(id)")
+            #expect(model.agents.canStopWorker(id), "\(id)")
         }
 
         // Every other worker is decided as before.
         for id in normalWorkers {
-            #expect(model.canControlWorker(id), "\(id)")
+            #expect(model.agents.canControlWorker(id), "\(id)")
         }
     }
 
@@ -146,15 +146,15 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
         let first = runJSON([workerJSON(id: "lead", role: "coordinator", state: "working"),
                              workerJSON(id: "w", state: "completed", held: true)])
         #expect(try reducer.apply(frame: #"{"type":"STATE_SNAPSHOT","snapshot":{"runs":[\#(first)]}}"#) == .snapshot)
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         func current() throws -> WorkerPresentation? {
-            model.runs = reducer.runs
+            model.agents.runs = reducer.runs
             return try RunContent(run: #require(reducer.runs.first)).wall.workers.first { $0.id == "w" }
         }
         func delta(_ operation: String) -> String { #"{"type":"STATE_DELTA","delta":[\#(operation)]}"# }
 
         #expect(try current()?.providerAvailability == nil)
-        #expect(model.canControlWorker("w"))
+        #expect(model.agents.canControlWorker("w"))
 
         // The adapter's stream ends after a completed turn: the state stays Completed, the service
         // releases the lease, and neither taking nor handing back control is offered.
@@ -162,7 +162,7 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
         try reducer.apply(frame: delta(#"{"op":"replace","path":"/runs/0/workers/1/control/held","value":false}"#))
         #expect(try current()?.providerAvailability == .exited)
         #expect(try current()?.state == .completed)
-        #expect(!model.canControlWorker("w"))
+        #expect(!model.agents.canControlWorker("w"))
     }
 
     @Test func recoversFromCheckingThroughTheIncrementalFeed() throws {
@@ -170,9 +170,9 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
         let first = runJSON([workerJSON(id: "lead", role: "coordinator", state: "working"),
                              workerJSON(id: "w", state: "idle", held: true)])
         #expect(try reducer.apply(frame: #"{"type":"STATE_SNAPSHOT","snapshot":{"runs":[\#(first)]}}"#) == .snapshot)
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         func current() throws -> WorkerPresentation? {
-            model.runs = reducer.runs
+            model.agents.runs = reducer.runs
             return try RunContent(run: #require(reducer.runs.first)).wall.workers.first { $0.id == "w" }
         }
         func delta(_ operations: String...) -> String {
@@ -189,7 +189,7 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
         #expect(checking.providerAvailability == .checking)
         #expect(checking.availabilityStatement?.reason == restartReason)
         #expect(checking.availabilityStatement?.suppressesConsoleNotice == true)
-        #expect(!model.canControlWorker("w"))
+        #expect(!model.agents.canControlWorker("w"))
 
         // The checks succeed: the service publishes the literal `available`, clears its reason and
         // restores the state. That is the normal state: no notice, and control is offered again.
@@ -202,6 +202,6 @@ private let normalWorkers = ["normal", "available", "future", "nulled"]
         #expect(recovered.providerAvailability == nil)
         #expect(recovered.availabilityStatement == nil)
         #expect(recovered.state == .idle)
-        #expect(model.canControlWorker("w"))
+        #expect(model.agents.canControlWorker("w"))
     }
 }

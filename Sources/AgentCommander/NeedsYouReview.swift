@@ -13,7 +13,7 @@ import SwiftUI
 //   NeedsYouReviewBar       back or title, the mode, the link and close
 //   NeedsYouReviewAnswer    a worker's answer: one button per choice, or a field and Send reply
 //   (NeedsYouToolCallCard   the exact write tool call an approval is about: NeedsYouToolCall.swift)
-//   NeedsYouRowFocus        the list's keyboard and VoiceOver focus, by request
+//   NeedsYouRowFocus        the rows' keyboard focus (a scope of the window's) and VoiceOver focus, by request
 //   NeedsYouRowOpening      makes a row's one button the way into its request
 //   NeedsYouReviewCue       "Review", drawn as a row's one primary action
 //   NeedsYouOpenRow         a full-width row of a list that opens requests in place
@@ -186,9 +186,14 @@ struct NeedsYouReviewAnswer: View {
     var held: String? = nil
     /// Why the last answer didn't go through.
     var failure: String? = nil
+    /// The free-form field's leaf in the window's keyboard focus, by the full request ID. The
+    /// choice buttons bind nothing: they keep the native control order.
+    let requestID: String
+    let focus: WindowFocusScope
     let answer: (String) -> Void
-    @FocusState private var focused: Bool
 
+    /// The free-form field has the keyboard.
+    private var focused: Bool { focus.wrappedValue == requestID }
     private var closed: String? { unavailable ?? (isOnline ? nil : "The local service is offline. Reconnect to answer.") }
     private var blocked: Bool { closed != nil || isSending }
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -257,7 +262,7 @@ struct NeedsYouReviewAnswer: View {
                 .themeType(theme.type.body)
                 .lineLimit(1...5)
                 .padding(.vertical, Space.s - 2)
-                .focused($focused)
+                .focused(focus, equals: requestID)
                 .disabled(blocked)
                 .onSubmit { if !blocked, !isEmpty { answer(draft) } }
                 .themeField(focused: focused)
@@ -278,11 +283,23 @@ struct NeedsYouReviewAnswer: View {
     }
 }
 
-/// Where focus is on the list's rows, by request ID: the keyboard's and VoiceOver's. The list owns
-/// both; each row binds them to its one opening control, so focus can be sent back to a row.
+/// Where focus is on the list's rows, by request ID: the keyboard's and VoiceOver's. The keyboard's
+/// is the row scope of the window's one focus holder; VoiceOver's is the list's own. Each row
+/// binds both to its one opening control, so focus can be sent back to a row.
 struct NeedsYouRowFocus {
-    let keyboard: FocusState<String?>.Binding
+    let keyboard: WindowFocusScope
     let voiceOver: AccessibilityFocusState<String?>.Binding
+}
+
+extension WindowFocus {
+    /// Needs you's keyboard leaves in the window that draws its page (ShellWindowFocus.swift).
+    /// A row of the list, by the full request ID.
+    var needsYouRows: WindowFocusScope { scope(plugin: NeedsYouSystemPlugin.pluginID, kind: "row") }
+    /// A request's free-form reply field on the page, by the full request ID: the review's, or
+    /// the one under a row where a fixture's rows keep their own answers. One request never draws
+    /// both. Its own kind, so it is never read as a workspace reply (`replies`), which the window
+    /// returns focus from.
+    var needsYouReplies: WindowFocusScope { scope(plugin: NeedsYouSystemPlugin.pluginID, kind: "page-reply") }
 }
 
 /// What makes a row's one button the way into its request: it takes keyboard focus whether or not
@@ -459,6 +476,8 @@ struct NeedsYouReview: View {
     let offersAside: Bool
     /// The link that opens this request from outside the app.
     let link: String?
+    /// The reply field's scope in the keyboard focus of the window that draws the review.
+    let replyFocus: WindowFocusScope
     @Binding var draft: String
     var isSending = false
     var isOnline = true
@@ -663,6 +682,7 @@ struct NeedsYouReview: View {
                 NeedsYouReviewAnswer(reference: detail.reference, asker: item.origin.name, choices: detail.choices,
                                      draft: $draft, isSending: isSending, isOnline: isOnline,
                                      unavailable: detail.unavailable, held: detail.held, failure: item.failure,
+                                     requestID: subject.id, focus: replyFocus,
                                      answer: { act(.answer($0)) })
                     .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
                 if let title = detail.sourceTitle { source(title) }

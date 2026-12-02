@@ -16,47 +16,14 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 132 entries in 10 files
-Sources/AgentCommander/AgentCommander.swift
-    ConsoleDisclosureStore
-Sources/AgentCommander/CockpitModel.swift
-    CommanderLink
-    CompactionFixture
-    CompactionSummaryStore
-    ConsoleSourceModel
-    FollowUpContent
-    FollowUpContextItem
-    Project
-    ProjectCatalogState
-    PromptAttachmentModel
-    ProviderSessionModel
-    ReplyAttachmentStore
-    Run.inputOwner
-    Run.inputRoute
-    ServiceClient.projects
-    ServiceClient.setTranscriptSettings
-    ServiceClient.toolDetail
-    ServiceClient.toolDetails
-    ServiceClient.transcriptSettings
-    ServiceClient.watchRuns
-    SessionMessageStore
-    ToolDetailSource
-    ToolDetailStore
-    WorkerControl.interruptPendsOnActiveTurn
-    WorkerInputOwner
-    WorkerInterruptTarget
-    WorkerPromptCapabilities
+[5.2] Agents and Projects, app half: 93 entries in 7 files
 Sources/AgentCommander/CockpitView.swift
     BackgroundWorkAccess
-    CockpitModel.promptAttachmentIntents
-    CockpitModel.providerSessionIntents
-    CockpitModel.toolLocationIntents
     CommanderLink
     ConsoleDisclosureStore
     ConsoleSourceAccess
     ConsoleSourceIntents
     FollowUpContextAccess
-    FollowUpContextReader
     GroupBranchStatus
     GroupInside
     GroupZoomFrame
@@ -89,11 +56,8 @@ Sources/AgentCommander/CommanderWindowRouter.swift
 Sources/AgentCommander/Components.swift
     AGUIMessage
     BackgroundJob
-    BackgroundJobs
     ClaudeProgressTrack
-    CommanderActivity
     CommanderCallFacts
-    CommanderLiveState
     CommanderWorkflow
     ConsoleRecordDetail
     ConsoleSourceIntents
@@ -104,7 +68,6 @@ Sources/AgentCommander/Components.swift
     FollowUpContextScope
     FollowUpReceipts
     InterruptReceiptStatement
-    PrettyRunStatus
     ProjectCatalogState
     ProjectEntry
     ProjectOpenOutcome
@@ -112,11 +75,8 @@ Sources/AgentCommander/Components.swift
     ProviderSessionIntents
     ProviderTelemetry
     QueuedFollowUp
-    Run.inputOwner
-    Run.inputRoute
     SourceInspection
     ToolLocationIntents
-    TranscriptEntry.currentTurn
     TranscriptOrigin
     WorkerInputOwner
     WorkerPromptCapabilities
@@ -151,8 +111,6 @@ Sources/AgentCommander/Organisms.swift
     WallFrames
     WallPlan
     WallReveal
-Sources/AgentCommander/ShellContributions.swift
-    ProjectEntry
 Sources/AgentCommander/ShellLive.swift
     ProjectEntry
     WallLiveWork
@@ -160,14 +118,9 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
-[5.4] Needs you, app half: 23 entries in 7 files
-Sources/AgentCommander/CockpitModel.swift
-    ElicitationModel
-    ElicitationScope
+[5.4] Needs you, app half: 18 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
-    CockpitModel.elicitationIntents
     ElicitationAccess
-    FloatingAttentionController
     NeedsYouDecision
     NeedsYouInbox
     NeedsYouItem
@@ -189,19 +142,9 @@ Sources/AgentCommander/ShellLive.swift
     NeedsYouPage
     NeedsYouReviewContext
     QuestionToolCall.waitingLine
-Sources/AgentCommander/SingleInstanceLaunch.swift
-    CommanderExternalLink
 
-[5.6] Network and the tray, app half: 55 entries in 9 files
-Sources/AgentCommander/AgentCommander.swift
-    MultiplayerLaunch
-    MultiplayerMenuBarLabel
-    MultiplayerModel
-    MultiplayerPanel
-    MultiplayerPanelStage
-    View.multiplayerMenuBarPanel
+[5.6] Network and the tray, app half: 47 entries in 7 files
 Sources/AgentCommander/CockpitView.swift
-    EnvironmentValues.multiplayerFixedNow
     LiveNetworkPage
     MultiplayerModel
     MultiplayerModel.acceptFriend
@@ -255,26 +198,8 @@ Sources/AgentCommander/ShellMolecules.swift
     MultiplayerHostSummary
 Sources/AgentCommander/ShellPages.swift
     NetworkPlace
-Sources/AgentCommander/SingleInstanceLaunch.swift
-    MultiplayerModel
 
-[5.8] People: 11 entries in 5 files
-Sources/AgentCommander/CockpitView.swift
-    MultiplayerLinkWindow
-Sources/AgentCommander/ShellLive.swift
-    MultiplayerModel.effectivePresenceChoice
-    MultiplayerModel.isAdmin
-    MultiplayerModel.shownPresence
-    MultiplayerPersonPresence
-    MultiplayerPresenceChoice
-Sources/AgentCommander/ShellMolecules.swift
-    MultiplayerPresenceChoice
-Sources/AgentCommander/ShellNavigation.swift
-    MultiplayerPersonPresence
-    MultiplayerPresenceChoice
-Sources/AgentCommander/SingleInstanceLaunch.swift
-    MultiplayerLinkWindow
-    MultiplayerModel.startActivityWatch
+[5.8] People: 0 entries in 0 files
 
 [5.9] Teams, app half: 7 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
@@ -288,93 +213,32 @@ Sources/AgentCommander/ShellLive.swift
     LiveShell.isTeamsPlace
     MultiplayerWorkspace
 
-[5.11] Hosts, app half: 3 entries in 3 files
-Sources/AgentCommander/CockpitModel.swift
-    CommanderHostsModel
-Sources/AgentCommander/CockpitView.swift
-    CommanderHostsContext
-Sources/AgentCommander/ShellLive.swift
-    CommanderHostsContext
+[5.11] Hosts, app half: 0 entries in 0 files
 
-[5.13] Plugins, Settings and Appearance: 34 entries in 7 files
-Sources/AgentCommander/AgentCommander.swift
-    SingleInstanceSettingsPage
-Sources/AgentCommander/CockpitModel.swift
-    PluginAPI
-    PluginFeed
-    PluginReleaseAPI
-    PluginReleaseFeed
-    ServiceClient.checkPluginUpdates
-    ServiceClient.consentPluginRelease
-    ServiceClient.discardPluginRelease
-    ServiceClient.grantPluginTool
-    ServiceClient.pluginLog
-    ServiceClient.pluginUpdateChecks
-    ServiceClient.revokePluginTool
-    ServiceClient.rollbackPlugin
-    ServiceClient.setPluginEnabled
-    ServiceClient.setPluginSharing
-    ServiceClient.stagePluginRelease
-    ServiceClient.stagedPluginReleases
-    ServiceClient.watchPluginNotices
+[5.13] Plugins, Settings and Appearance: 9 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
-    PluginActions
-    PluginConsentSheet
-    PluginGrantSheet
     PluginPlace
     PluginPlace.afterWithdrawal
     PluginProject
-    PluginReleasesContext
     PluginTally
     PluginsContext
     PluginsPage
 Sources/AgentCommander/ContributionMirror.swift
     Plugin
-Sources/AgentCommander/ShellContributions.swift
-    PluginTally
 Sources/AgentCommander/ShellLive.swift
     PluginPlace
     PluginTally
-    PluginsContext
-Sources/AgentCommander/SingleInstanceLaunch.swift
-    SingleInstancePreference
 
-[5.16] One generated service client and one stream client: 11 entries in 1 files
-Sources/AgentCommander/ServiceClient.swift
-    AGUIMessage
-    AGUINode
-    AGUIRunNode
-    AGUIStamp
-    AGUIWorkerNode
-    Dictionary.optionalBool
-    Dictionary.optionalInt
-    Dictionary.optionalList
-    Dictionary.optionalString
-    WorkerInterruptReceipt
-    WorkerPromptCapabilities
+[5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 36 entries in 8 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 21 entries in 6 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
     View.registersHarness
-Sources/AgentCommander/CockpitModel.swift
-    AdapterUpdateFeed
-    HarnessAPI
-    HarnessFeed
-    HarnessFeed.notifyOutsideWindow
-    ProviderAvailability
-    ServiceClient.checkHarness
-    ServiceClient.saveHarnessSettings
-    ServiceClient.startHarnessSession
-    ServiceClient.watchAdapterUpdates
-    ServiceClient.watchHarnesses
 Sources/AgentCommander/CockpitView.swift
-    AdapterUpdateFeed
-    AdapterUpdateToolbarItem
     HarnessAlert
     HarnessPlace
-    HarnessSessionSheet
     HarnessTally
     HarnessesContext
     ProviderAvailability
@@ -392,19 +256,12 @@ Sources/AgentCommander/Organisms.swift
     ReservedInputCue
     ShapeStyle.consoleHeaderControlInk
     View.harnessConsoleSurface
-Sources/AgentCommander/ShellContributions.swift
-    HarnessTally
 Sources/AgentCommander/ShellLive.swift
     HarnessAlert
     HarnessTally
-    HarnessesContext
 
-[3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 5 entries in 3 files
-Sources/AgentCommander/CockpitModel.swift
-    MQTTBridgeFeed
+[3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 3 entries in 1 files
 Sources/AgentCommander/CockpitView.swift
     MQTTBridge
     MQTTContext
     MQTTFollow
-Sources/AgentCommander/ShellLive.swift
-    MQTTContext

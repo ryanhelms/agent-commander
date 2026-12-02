@@ -14,6 +14,7 @@ import (
 )
 
 const pluginUsage = `usage:
+  agentctl plugin index LOCATION          Read a local file or HTTPS index and print JSON
   agentctl plugin install DIRECTORY       Install or upgrade a plugin package
   agentctl plugin install OWNER/REPO[@TAG]
                                           Stage a signed GitHub release through gh;
@@ -51,6 +52,15 @@ func pluginCommand(ctx context.Context, stateDir string, args []string) error {
 	out := json.NewEncoder(os.Stdout)
 	out.SetIndent("", "  ")
 	switch args[0] {
+	case "index":
+		if len(args) != 2 {
+			return errors.New("usage: agentctl plugin index LOCATION")
+		}
+		index, err := plugins.ReadIndex(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		return out.Encode(index)
 	case "install":
 		if len(args) != 2 {
 			return errors.New("usage: agentctl plugin install DIRECTORY | OWNER/REPO[@TAG]")

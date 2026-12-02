@@ -70,18 +70,21 @@ struct PageContribution: Identifiable, Sendable {
 }
 
 /// The pages the cockpit window still draws from its own state: the run, the requests, the
-/// window's selections. Each one moves into its plugin when the feature does.
+/// window's selections. The window files a builder under the ID of the page a plugin contributes,
+/// and the plugin's page asks for it by that ID. Each one moves into its plugin when the feature does.
 @MainActor struct CockpitPages {
-    /// The coordinator wall, the new-run form or the empty state.
-    var wall: () -> AnyView
-    /// The overview of the project the window shows. Nil on the wall of one of its runs.
-    var project: () -> AnyView?
-    var needsYou: () -> AnyView
-    /// What the Preferences page reads: the window's choices, and the way to change them.
-    var preferences: PreferencesContext
-    /// The harness the Harnesses page inspects: the window's selection, which the inbox also sets.
-    var harnessShown: Binding<String?>
-    var plugins: () -> AnyView
+    private var builders: [String: () -> AnyView?] = [:]
+
+    init() {}
+
+    /// Files the window's builder for a page. The first one for an ID stays.
+    mutating func register(_ page: String, _ build: @escaping () -> AnyView?) {
+        guard builders[page] == nil else { return }
+        builders[page] = build
+    }
+
+    /// The window's page under this ID. Nil when the window files none, or it has nothing to draw now.
+    func page(_ id: String) -> AnyView? { builders[id]?() }
 }
 
 extension ContributionRegistry {
@@ -129,11 +132,12 @@ extension ContributionRegistry {
         if let note = thirdPartyNote(for: context.place) {
             return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title, note: note)))
         }
-        let shell = context.shell
+        let sessions = context.shell.sessions
+        let openPanel = sessions.networkActions.openNetworkPanel
         return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title,
-                                                  note: LiveShell.note(for: context.place, network: shell.network),
-                                                  actionTitle: shell.actions.openNetworkPanel == nil ? nil : "Open network panel",
-                                                  action: { shell.actions.openNetworkPanel?() })))
+                                                  note: LiveShell.note(for: context.place, network: sessions.network),
+                                                  actionTitle: openPanel == nil ? nil : "Open network panel",
+                                                  action: { openPanel?() })))
     }
 }
 
@@ -161,7 +165,7 @@ extension ContributionRegistry {
 
 extension NeedsYouSystemPlugin {
     var pages: [PageContribution] {
-        [PageContribution("\(id).inbox", places: [LiveShell.needsYou]) { $0.cockpit.needsYou() }]
+        [PageContribution(Self.inboxPage, places: [LiveShell.needsYou]) { $0.cockpit.page(Self.inboxPage) }]
     }
 }
 
@@ -169,7 +173,7 @@ extension NetworkSystemPlugin {
     /// Every network place but People. Without a network page the places keep the placeholder.
     var pages: [PageContribution] {
         [PageContribution("\(id).pages", draws: { NetworkPlace.hasPage($0) && $0 != NetworkPlace.people }) { context in
-            context.shell.networkPage.map { $0(context.place, context.show) }
+            context.shell.sessions.networkSession?.page.map { $0(context.place, context.show) }
         }]
     }
 }

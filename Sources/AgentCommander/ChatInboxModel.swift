@@ -472,7 +472,9 @@ enum ChatInbox {
         let leftGroup = joins.first { $0.contains(primary) } ?? [primary]
         let rightGroup = joins.first { $0.contains(added) } ?? [added]
         guard leftGroup != rightGroup else { return joins }
-        return joins.filter { $0 != leftGroup && $0 != rightGroup } + [leftGroup + rightGroup]
+        let merged: [String] = leftGroup + rightGroup
+        let kept: [[String]] = joins.filter { $0 != leftGroup && $0 != rightGroup }
+        return kept + [merged]
     }
 
     // MARK: Search

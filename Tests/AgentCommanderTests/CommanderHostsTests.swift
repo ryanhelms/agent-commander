@@ -38,16 +38,19 @@ private final class FakeConnect: @unchecked Sendable {
     func exit(_ destination: String) { lock.withLock { continuations[destination] }?.finish() }
 }
 
-/// A Unix socket that records the path of each HTTP request it is sent, then refuses it.
+/// A Unix socket that records each request and can hold its reply until the test switches hosts.
 private final class RecordingSocket: @unchecked Sendable {
     let path: String
     private let descriptor: Int32
     private let lock = NSLock()
     private var seen: [String] = []
 
-    var paths: [String] { lock.withLock { seen } }
+    var requests: [String] { lock.withLock { seen } }
+    var paths: [String] { requests.compactMap { $0.split(separator: " ").dropFirst().first.map(String.init) } }
 
-    init() throws {
+    init(response: @escaping @Sendable (String) -> String? = { _ in
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    }) throws {
         path = NSTemporaryDirectory() + "ach-\(getpid())-\(UInt32.random(in: 0..<999_999)).sock"
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
         descriptor = listener
@@ -61,7 +64,12 @@ private final class RecordingSocket: @unchecked Sendable {
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        try #require(bound == 0 && listen(listener, 16) == 0)
+        guard bound == 0 && listen(listener, 16) == 0 else {
+            let error = POSIXError(.init(rawValue: errno) ?? .EIO)
+            close(listener)
+            if bound == 0 { unlink(path) }
+            throw error
+        }
         Thread.detachNewThread { [weak self] in
             while true {
                 let client = accept(listener, nil, nil)
@@ -74,16 +82,19 @@ private final class RecordingSocket: @unchecked Sendable {
                     head.append(contentsOf: byte[0..<count])
                 }
                 let line = String(decoding: head, as: UTF8.self).split(separator: "\r\n").first.map(String.init) ?? ""
-                let parts = line.split(separator: " ")
-                if parts.count > 1 { self?.lock.withLock { self?.seen.append(String(parts[1])) } }
-                let reply = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                _ = reply.withCString { write(client, $0, strlen($0)) }
+                if !line.isEmpty { self?.lock.withLock { self?.seen.append(line) } }
+                if let reply = response(line) {
+                    var enabled: Int32 = 1
+                    setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+                    _ = reply.withCString { write(client, $0, strlen($0)) }
+                }
                 close(client)
             }
         }
     }
 
     deinit {
+        shutdown(descriptor, SHUT_RDWR)
         close(descriptor)
         unlink(path)
     }
@@ -96,6 +107,12 @@ private final class RecordingSocket: @unchecked Sendable {
     static let ready = #"{"event":"ready","destination":"acx-headless","socket":"/tmp/hosts/7904df2629a0.sock","version":"v0.0.6-test.1","api":1}"#
     static let disconnected = #"{"event":"disconnected","destination":"acx-headless","detail":"ssh: connection reset"}"#
     static let failed = #"{"event":"failed","destination":"acx-headless","detail":"host API 2 is newer than this app's API 1"}"#
+
+    private static let runJSON = #"{"id":"r-created","project":"Project","path":"/project","task":"t","client":"claude","coordinator_id":"w","status":"running"}"#
+
+    private nonisolated static func ok(_ body: String) -> String {
+        "HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+    }
 
     /// Waits for the model's listener to take what the fake sent.
     static func settle(_ condition: @MainActor () -> Bool) async {
@@ -292,7 +309,7 @@ private final class RecordingSocket: @unchecked Sendable {
             _ = try? await client.runs()
             _ = try? await client.workerHistory("w-1", source: .live)
             _ = try? await client.elicitations("w-1")
-            _ = try? await client.stop(runID: "r-1")
+            _ = try? await client.stop(runID: "r-1", expecting: endpoint.selection)
             do { for try await _ in await client.watchRuns() {} } catch {}
             do { for try await _ in client.watchAdapterUpdates() {} } catch {}
         }
@@ -313,7 +330,48 @@ private final class RecordingSocket: @unchecked Sendable {
         #expect(kinds(remote) == all)
         #expect(local.paths.count == before)
         // A host's service is never started from this Mac.
-        await #expect(throws: ServiceError.self) { try await client.startService() }
+        await #expect(throws: ServiceError.self) { try await client.startService(expecting: endpoint.selection) }
+    }
+
+    @Test(arguments: [false, true])
+    func elicitationReplyDispatchRejectsAStaleSelection(returnToOriginal: Bool) async {
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/dev/null/local.sock"])
+        let client = ServiceClient(endpoint: endpoint)
+        let selection = client.endpointSelection
+        endpoint.select(.init(destination: "fixture", socket: "/dev/null/remote.sock"))
+        if returnToOriginal {
+            endpoint.select(nil)
+            #expect(client.endpointSelection.socket == selection.socket)
+        }
+
+        let body = ElicitationReply.body(action: .decline, content: nil)
+        await #expect(throws: CancellationError.self) {
+            try await client.replyToElicitation("w-1", id: "e-1", body: body, expecting: selection)
+        }
+    }
+
+    @Test func elicitationReplyDispatchUsesTheUnchangedSelectionAndReportsRefusals() async throws {
+        let remote = try RecordingSocket { line in
+            if line.contains("/withdrawn/reply") {
+                let body = #"{"error":"Withdrawn"}"#
+                return "HTTP/1.1 409 Conflict\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+            }
+            return Self.ok("{}")
+        }
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/dev/null/local.sock"])
+        let host = ServiceEndpoint.Remote(destination: "fixture", socket: remote.path)
+        endpoint.select(host)
+        let client = ServiceClient(endpoint: endpoint)
+        let selection = client.endpointSelection
+        endpoint.select(host)
+
+        let body = ElicitationReply.body(action: .decline, content: nil)
+        try await client.replyToElicitation("w 1", id: "e/2", body: body, expecting: selection)
+        await #expect(throws: ServiceStatusError(status: 409, message: "Withdrawn")) {
+            try await client.replyToElicitation("w 1", id: "withdrawn", body: body, expecting: selection)
+        }
+        #expect(remote.requests == ["POST /v1/workers/w%201/elicitations/e%2F2/reply HTTP/1.1",
+                                    "POST /v1/workers/w%201/elicitations/withdrawn/reply HTTP/1.1"])
     }
 
     // MARK: A dropped connection and the event streams
@@ -383,20 +441,377 @@ private final class RecordingSocket: @unchecked Sendable {
         #expect(read == ["one", "two", "three"])
     }
 
-    @Test func aDropTakesTheServiceOfflineAndAnAnswerStartsTheStreamsAgain() {
-        let model = CockpitModel(endpoint: ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/local.sock"]))
-        model.connection = .online
-        let generation = model.serviceGeneration
+    @Test func aDropKeepsTheWorkspaceUntilAServiceSwitch() async {
+        let fake = FakeConnect()
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/local.sock"])
+        let model = CommanderWindowServices(endpoint: endpoint, hostsService: .init(list: { [] }, connect: { fake.open($0) }))
+        let service = model.service
+        let agents = model.agents
+        let hosts = model.hosts
+        let run = Run(id: "remote-run", project: "Remote", path: "/remote", task: "", client: "claude",
+                      coordinatorID: "", status: "running", workers: nil, requests: nil)
+        let project = Project(id: "remote-project", path: "/remote", name: "Remote")
 
-        model.serviceInterrupted(host: "acx-headless")
-        #expect(model.connection == .offline("The connection to acx-headless dropped. Reconnecting."))
-        // The streams are not restarted while the host is away, and the runs stay.
-        #expect(model.serviceGeneration == generation)
+        hosts.use("acx-headless")
+        fake.send(Self.ready, to: "acx-headless")
+        await Self.settle { service.host == "acx-headless" }
+        #expect(service.generation == 1)
+        #expect(service.writer.currentSocket == service.reader.currentSocket)
+        #expect(service.reader.currentSocket == "/tmp/hosts/7904df2629a0.sock")
 
-        model.serviceResumed()
-        // The window restarts both subscriptions on a new generation, and the next answer shows.
-        #expect(model.serviceGeneration == generation + 1)
-        #expect(model.connection == .connecting)
+        service.markOnline()
+        agents.runs = [run]
+        agents.readProjects = { [project] }
+        await agents.refreshProjects()
+        agents.notice = "Remote notice"
+
+        fake.send(Self.disconnected, to: "acx-headless")
+        await Self.settle { hosts.link == .disconnected(detail: "ssh: connection reset") }
+        service.reportFailure("Generic stream failure")
+        #expect(service.state == .offline("The connection to acx-headless dropped. Reconnecting."))
+        #expect(service.generation == 1)
+        #expect(agents.runs == [run] && agents.projects == [project])
+
+        fake.send(Self.ready, to: "acx-headless")
+        await Self.settle { service.generation == 2 }
+        #expect(service.state == .connecting)
+        #expect(agents.runs == [run] && agents.projects == [project] && agents.notice == "Remote notice")
+
+        hosts.use(nil)
+        #expect(service.generation == 3 && service.host == nil)
+        #expect(service.writer.currentSocket == "/tmp/local.sock" && service.reader.currentSocket == "/tmp/local.sock")
+        #expect(agents.runs.isEmpty && agents.projects.isEmpty && agents.notice == nil)
+        #expect(agents.projectCatalog == .unknown)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func gatedCreateCompletesOnlyForTheSameHost(inProject: Bool, resumes: Bool) async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let response = Self.ok(Self.runJSON)
+        let old = try RecordingSocket { _ in
+            guard gate.wait(timeout: .now() + 5) == .success else { return nil }
+            return response
+        }
+        defer { gate.signal() }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/unused-ac-\(suite).sock"])
+        endpoint.select(.init(destination: "old", socket: old.path))
+        let model = CommanderWindowServices(endpoint: endpoint, selectionDefaults: defaults)
+        let agents = model.agents
+
+        await confirmation(expectedCount: resumes ? 1 : 0) { succeeded in
+            let start = Task {
+                if inProject {
+                    try await agents.create(projectID: "project", task: "t", operationID: "key")
+                } else {
+                    try await agents.create(path: "/project", task: "t", operationID: "key")
+                }
+                succeeded()
+            }
+            await Self.settle { !old.requests.isEmpty }
+            #expect(old.requests == ["POST /v1/runs HTTP/1.1"])
+            if resumes {
+                model.service.serviceInterrupted(host: "old")
+                model.service.serviceResumed()
+            } else {
+                endpoint.select(nil)
+                model.service.serviceSwitched()
+                agents.select("current")
+                agents.notice = "Current host"
+            }
+            gate.signal()
+            if resumes {
+                await #expect(throws: Never.self) { try await start.value }
+                #expect(agents.runs.map(\.id) == ["r-created"])
+                #expect(defaults.string(forKey: "selectedRun") == "r-created")
+            } else {
+                await #expect(throws: CancellationError.self) { try await start.value }
+                #expect(agents.runs.isEmpty)
+                #expect(agents.selectedID == "current")
+                #expect(defaults.string(forKey: "selectedRun") == "current")
+                #expect(agents.notice == "Current host")
+                #expect(model.service.state == .connecting)
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func queuedWorkerStopStaysWithItsService(resumes: Bool) async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let old = try RecordingSocket { line in
+            if line == "GET /v1/runs HTTP/1.1" {
+                guard gate.wait(timeout: .now() + 5) == .success else { return nil }
+                return Self.ok(#"{"runs":[]}"#)
+            }
+            return Self.ok("{}")
+        }
+        defer { gate.signal() }
+        let current = try RecordingSocket { _ in Self.ok("{}") }
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": current.path])
+        endpoint.select(.init(destination: "old", socket: old.path))
+        let model = CommanderWindowServices(endpoint: endpoint)
+        let service = model.service
+        let agents = model.agents
+        func run(on host: String) -> Run {
+            let worker = Worker(id: "w-1", name: "Worker", role: "worker", parentID: "lead", runID: "r-1",
+                                state: "working", host: host, worktree: "", task: "", output: "")
+            return Run(id: "r-1", project: host, path: "/project", task: "", client: "claude",
+                       coordinatorID: "lead", status: "running", workers: [worker], requests: nil)
+        }
+        service.markOnline()
+        agents.runs = [run(on: "old")]
+
+        // Occupy the writer until after the stop has entered the store and suspended.
+        let read = Task { try await service.writer.runs() }
+        await Self.settle { old.paths == ["/v1/runs"] }
+        try #require(old.paths == ["/v1/runs"])
+        let stop = Task { await agents.stopWorker("w-1") }
+        await Self.settle { agents.workerActions.contains("w-1") }
+        #expect(agents.workerActions == ["w-1"])
+        if resumes {
+            service.serviceInterrupted(host: "old")
+            service.serviceResumed()
+        } else {
+            endpoint.select(nil)
+            service.serviceSwitched()
+            agents.runs = [run(on: "current")]
+        }
+        service.markOnline()
+        gate.signal()
+        _ = try await read.value
+        await stop.value
+
+        let stopRequest = "POST /v1/workers/w-1/stop HTTP/1.1"
+        #expect(old.requests == (resumes ? ["GET /v1/runs HTTP/1.1", stopRequest] : ["GET /v1/runs HTTP/1.1"]))
+        #expect(current.requests.isEmpty)
+        #expect(agents.workerActions.isEmpty && agents.notice == nil)
+        if !resumes {
+            await agents.stopWorker("w-1")
+            #expect(current.requests == [stopRequest])
+        }
+    }
+
+    @Test func workerStopRejectsAnEndpointThatWasLeftAndReselected() async {
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/unused-ac-\(UUID()).sock"])
+        let service = ServiceConnection(endpoint: endpoint)
+        let initial = endpoint.selection
+        endpoint.select(.init(destination: "old", socket: "/tmp/unused-ac-\(UUID()).sock"))
+        endpoint.select(nil)
+
+        await #expect(throws: CancellationError.self) {
+            try await service.writer.stopWorker("w-1", expecting: initial)
+        }
+    }
+
+    @Test func queuedAgentsMutationsStayWithTheirService() async throws {
+        let mutations: [(
+            path: String,
+            isPending: @MainActor (AgentsStore) -> Bool,
+            perform: @MainActor (AgentsStore, Run) async -> Void
+        )] = [
+            ("/v1/runs/r-1/stop", { $0.isStopping }, { agents, run in
+                await agents.stop(run)
+            }),
+            ("/v1/workers/w-1/control", { $0.workerActions.contains("w-1") }, { agents, _ in
+                await agents.handBack("w-1")
+            }),
+            ("/v1/projects", { $0.isOpeningProject }, { agents, _ in
+                _ = await agents.openProject(path: "/project")
+            })
+        ]
+
+        // Give each queued mutation its own writer, sockets and preferences.
+        for mutation in mutations {
+            for resumes in [false, true] {
+                let gate = DispatchSemaphore(value: 0)
+                let readRequest = "GET /v1/runs HTTP/1.1"
+                let mutationRequest = "POST \(mutation.path) HTTP/1.1"
+                let response = Self.ok(mutation.path == "/v1/projects"
+                    ? #"{"id":"p-1","path":"/project","name":"Project"}"# : "{}")
+                let old = try RecordingSocket { line in
+                    if line == readRequest {
+                        guard gate.wait(timeout: .now() + 5) == .success else { return nil }
+                        return Self.ok(#"{"runs":[]}"#)
+                    }
+                    return response
+                }
+                defer { gate.signal() }
+                let current = try RecordingSocket { _ in response }
+                let suite = UUID().uuidString
+                let defaults = try #require(UserDefaults(suiteName: suite))
+                defer { defaults.removePersistentDomain(forName: suite) }
+                let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": current.path])
+                endpoint.select(.init(destination: "old", socket: old.path))
+                let service = ServiceConnection(endpoint: endpoint)
+                let agents = AgentsStore(service: service, selectionDefaults: defaults)
+                service.didChange = { [weak agents] change in agents?.serviceDidChange(change) }
+                func run(on host: String) -> Run {
+                    let control = WorkerControl(held: true, generation: 3, interruptRequested: nil, messages: nil)
+                    let worker = Worker(id: "w-1", name: "Worker", role: "worker", parentID: "lead", runID: "r-1",
+                                        state: "working", host: host, worktree: "", task: "", output: "", control: control)
+                    return Run(id: "r-1", project: host, path: "/project", task: "", client: "claude",
+                               coordinatorID: "lead", status: "running", workers: [worker], requests: nil)
+                }
+                let oldRun = run(on: "old")
+                agents.runs = [oldRun]
+                service.markOnline()
+                let read = Task { try await service.writer.runs() }
+                await Self.settle { old.requests == [readRequest] }
+                try #require(old.requests == [readRequest])
+                let queued = Task { await mutation.perform(agents, oldRun) }
+                await Self.settle { mutation.isPending(agents) }
+                #expect(mutation.isPending(agents), "\(mutation.path)")
+
+                let currentRun = run(on: "current")
+                if resumes {
+                    service.serviceInterrupted(host: "old")
+                    service.serviceResumed()
+                } else {
+                    endpoint.select(nil)
+                    service.serviceSwitched()
+                    agents.runs = [currentRun]
+                    agents.notice = "Current host"
+                }
+                service.markOnline()
+                gate.signal()
+                _ = try await read.value
+                await queued.value
+
+                #expect(old.requests == (resumes ? [readRequest, mutationRequest] : [readRequest]))
+                #expect(current.requests.isEmpty)
+                #expect(!mutation.isPending(agents))
+                #expect(agents.notice == (resumes ? nil : "Current host"))
+                if !resumes {
+                    #expect(agents.projects.isEmpty)
+                    await mutation.perform(agents, currentRun)
+                    #expect(current.requests == [mutationRequest])
+                    if mutation.path == "/v1/projects" { #expect(agents.projects.map(\.id) == ["p-1"]) }
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func queuedNeedsYouReplyStaysWithItsService(resumes: Bool) async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let readRequest = "GET /v1/runs HTTP/1.1"
+        let replyRequest = "POST /v1/requests/q-1/reply HTTP/1.1"
+        let old = try RecordingSocket { line in
+            if line == readRequest {
+                guard gate.wait(timeout: .now() + 5) == .success else { return nil }
+                return Self.ok(#"{"runs":[]}"#)
+            }
+            return Self.ok("{}")
+        }
+        defer { gate.signal() }
+        let current = try RecordingSocket { _ in Self.ok("{}") }
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": current.path])
+        endpoint.select(.init(destination: "old", socket: old.path))
+        let model = CommanderWindowServices(endpoint: endpoint, selectionDefaults: defaults)
+        func run(on host: String) -> Run {
+            let coordinator = Worker(id: "w-1", name: "Coordinator", role: "coordinator", parentID: "", runID: "r-1",
+                                     state: "waiting", host: host, worktree: "", task: "", output: "")
+            let question = Question(id: "q-1", workerID: coordinator.id, question: "Continue?", status: "pending", answer: "")
+            return Run(id: "r-1", project: host, path: "/project", task: "", client: "claude",
+                       coordinatorID: coordinator.id, status: "running", workers: [coordinator], requests: [question])
+        }
+        model.agents.runs = [run(on: "old")]
+        model.service.markOnline()
+        let read = Task { try await model.service.writer.runs() }
+        await Self.settle { old.requests == [readRequest] }
+        try #require(old.requests == [readRequest])
+        let queued = Task { await model.needsYou.reply(requestID: "q-1", text: "Old answer") }
+        await Self.settle { model.needsYou.sending.contains("q-1") }
+        try #require(model.needsYou.sending == ["q-1"])
+        if resumes {
+            model.service.serviceInterrupted(host: "old")
+            model.service.serviceResumed()
+        } else {
+            endpoint.select(nil)
+            model.service.serviceSwitched()
+            model.agents.runs = [run(on: "current")]
+            model.agents.notice = "Current host"
+        }
+        model.service.markOnline()
+        gate.signal()
+        _ = try await read.value
+        #expect(await queued.value == resumes)
+        #expect(old.requests == (resumes ? [readRequest, replyRequest] : [readRequest]))
+        #expect(current.requests.isEmpty && model.needsYou.sending.isEmpty)
+        #expect(model.agents.notice == (resumes ? nil : "Current host"))
+        if !resumes {
+            #expect(await model.needsYou.reply(requestID: "q-1", text: "Current answer"))
+            #expect(current.requests == [replyRequest])
+        }
+    }
+
+    @Test func aSupersededOfflineRefreshCannotStartOrReadTheLocalService() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let remote = try RecordingSocket { _ in
+            _ = gate.wait(timeout: .now() + 5)
+            return nil
+        }
+        defer { gate.signal() }
+        let response = Self.ok("{\"runs\":[\(Self.runJSON)]}")
+        let local = try RecordingSocket { _ in response }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let command = folder.appending(path: "agentctl")
+        let marker = folder.appending(path: "agentctl.started")
+        try Data("#!/bin/sh\n/usr/bin/touch \"$0.started\"\n".utf8).write(to: command)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": local.path])
+        endpoint.select(.init(destination: "old", socket: remote.path))
+        let service = ServiceConnection(endpoint: endpoint, environment: ["AGENT_COMMANDER_CLI": command.path])
+        let agents = AgentsStore(service: service, selectionDefaults: defaults)
+        agents.readProjects = { [] }
+        let refresh = Task { await agents.refresh(allowStart: true) }
+        await Self.settle { !remote.requests.isEmpty }
+        #expect(remote.requests == ["GET /v1/runs HTTP/1.1"])
+
+        endpoint.select(nil)
+        service.serviceSwitched()
+        gate.signal()
+        await refresh.value
+        #expect(local.requests.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        #expect(agents.runs.isEmpty)
+        #expect(service.state == .connecting)
+
+        await agents.refresh(allowStart: true)
+        #expect(local.paths.filter { $0 == "/v1/runs" }.count == 1)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        #expect(agents.runs.map(\.id) == ["r-created"])
+        #expect(service.state == .online)
+    }
+
+    @Test func localStartRequiresTheCapturedEndpoint() async {
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/local.sock"])
+        let client = ServiceClient(environment: ["AGENT_COMMANDER_CLI": "/usr/bin/false"], endpoint: endpoint)
+        let firstLocal = endpoint.selection
+        endpoint.select(.init(destination: "old", socket: "/tmp/remote.sock"))
+        let oldRemote = endpoint.selection
+        endpoint.select(nil)
+
+        await #expect(throws: CancellationError.self) { try await client.startService(expecting: oldRemote) }
+        await #expect(throws: CancellationError.self) { try await client.startService(expecting: firstLocal) }
+        let current = endpoint.selection
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await client.startService(expecting: current)
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        // A current local start reaches the supplied command and surfaces its failure.
+        await #expect(throws: ServiceError.self) { try await client.startService(expecting: current) }
     }
 
     // MARK: Where the choice sits

@@ -181,6 +181,48 @@ private func model(_ service: ScriptedService) -> ProviderSessionModel {
 }
 
 @Suite @MainActor struct ProviderSessionModelTests {
+    @Test(arguments: [false, true])
+    func overlappingReattachesLeaveTheReopenedInspectorAlone(switchHost: Bool) async throws {
+        let first = InspectorMutationGate()
+        let second = InspectorMutationGate()
+        let offered = try status(reattachable)
+        let service = ScriptedService(statuses: Array(repeating: .success(offered), count: 5))
+        let model = ProviderSessionModel(service: .init(
+            status: { try await service.status($0) },
+            sessions: { _, _ in .init(sessions: []) },
+            reattach: { worker, _, _ in try await (worker == "first" ? first : second).hold() }))
+        model.inspect("first")
+        await model.statusTask?.value
+        model.reattach("first", acknowledgeDeliveryUnknown: false)
+        let earlier = try #require(model.reattachTask)
+        await first.waitForStart()
+
+        model.inspect("second")
+        await model.statusTask?.value
+        model.reattach("second", acknowledgeDeliveryUnknown: false)
+        let later = try #require(model.reattachTask)
+        await second.waitForStart()
+
+        if switchHost { model.serviceChanged() }
+        model.inspect("first")
+        await model.statusTask?.value
+        let reopened = model.inspection
+        let retry = model.pendingReattach
+        #expect(reopened?.loadedStatus == offered)
+
+        await first.finish()
+        await earlier.value
+        await model.statusTask?.value
+        #expect(model.inspection == reopened)
+        #expect(model.pendingReattach == retry)
+        #expect(await service.statusCalls == ["first", "second", "first"])
+
+        await second.finish(.failure(Failure("Earlier reattach failed")))
+        await later.value
+        #expect(model.inspection == reopened)
+        #expect(model.pendingReattach == retry)
+    }
+
     @Test func readsTheStatusOfTheOpenWorker() async throws {
         let service = ScriptedService(statuses: [.success(try status(reattachable))])
         let model = model(service)

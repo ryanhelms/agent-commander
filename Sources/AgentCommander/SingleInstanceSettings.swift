@@ -9,22 +9,8 @@ import SwiftUI
 //   LaunchSettingsSection         organism: kicker, heading, SettingRow panel
 //   SingleInstanceSettingsPage    page: binds UserDefaults.standard
 //
-// The section takes a binding only. It knows nothing about leases or markers.
-
-enum SingleInstancePreference {
-    static let key = "AllowOnlyOneInstance"
-    static let defaultValue = true
-
-    static func isEnabled(in defaults: UserDefaults) -> Bool {
-        defaults.object(forKey: key) as? Bool ?? defaultValue
-    }
-
-    /// Hands the current app's pending preference writes to cfprefsd now, so a launch started a
-    /// moment after the switch changes reads the new value.
-    static func commit() {
-        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
-    }
-}
+// The section takes a binding only. It knows nothing about leases or markers. The preference's
+// key and default are the launch's own (`SingleInstancePreference`, SingleInstanceLaunch.swift).
 
 /// The state word beside a native switch. The switch carries the name and value for VoiceOver.
 struct SettingStateSwitch: View {

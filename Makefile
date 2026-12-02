@@ -2,6 +2,7 @@ APP = dist/Agent Commander.app
 MACOS = $(APP)/Contents/MacOS
 RESOURCES = $(APP)/Contents/Resources
 SWIFT_RESOURCES = AgentCommander_AgentCommander.bundle
+APP_INPUTS ?= dist
 CONFIG ?= debug
 CODE_SIGN_IDENTITY ?= -
 
@@ -20,60 +21,95 @@ PG_FORMULA ?= postgresql@17
 # Resolves the agent-acp SDK checkouts from any checkout or worktree.
 SDK_GOWORK := $(shell sh packaging/sdk-workspace.sh)
 
-.PHONY: app cli network network-package relay postgres sdk-paths pilot-macos test test-native test-native-ci test-multiplayer-docker smoke run reload dev generate
+.PHONY: app cli network network-package relay postgres sdk-paths pilot-macos test test-contracts test-native test-native-ci test-native-focus test-multiplayer-docker smoke run reload dev generate \
+	qa-native qa-native-build qa-native-status qa-native-stop qa-native-refresh
 
-app: cli network-package relay postgres
+define build-app-ui
 	swift build -c $(CONFIG) --product AgentCommander
 	mkdir -p "$(MACOS)" "$(RESOURCES)"
 	bin_path="$$(swift build -c $(CONFIG) --show-bin-path)" && \
 		cp "$$bin_path/AgentCommander" "$(MACOS)/AgentCommander" && \
 		ditto "$$bin_path/$(SWIFT_RESOURCES)" "$(RESOURCES)/$(SWIFT_RESOURCES)" && \
 		ditto "$$bin_path/SwiftTerm_SwiftTerm.bundle" "$(RESOURCES)/SwiftTerm_SwiftTerm.bundle"
-	cp dist/agentctl "$(MACOS)/agentctl"
-	cp dist/commander-network "$(MACOS)/commander-network"
-	cp dist/commander-relay "$(MACOS)/commander-relay"
-	rm -rf "$(RESOURCES)/postgres" && ditto dist/postgres "$(RESOURCES)/postgres"
+endef
+
+define sign-app
 	cp packaging/Info.plist "$(APP)/Contents/Info.plist"
 	sh packaging/stamp-version.sh "$(APP)/Contents/Info.plist"
+	if [ -n "$(APP_QA_ID)" ]; then \
+		plutil -replace CFBundleName -string 'Agent Commander QA' "$(APP)/Contents/Info.plist" && \
+		plutil -replace CFBundleDisplayName -string 'Agent Commander QA' "$(APP)/Contents/Info.plist" && \
+		plutil -replace CFBundleIdentifier -string "$(APP_QA_ID)" "$(APP)/Contents/Info.plist" && \
+		plutil -remove CFBundleURLTypes "$(APP)/Contents/Info.plist" && \
+		plutil -insert AgentCommanderQAHelperKey -string "$(APP_QA_HELPER_KEY)" "$(APP)/Contents/Info.plist" && \
+		plutil -insert AgentCommanderQAHelperRevision -string "$(APP_QA_HELPER_REVISION)" "$(APP)/Contents/Info.plist"; \
+	fi
+	codesign --force --sign "$(CODE_SIGN_IDENTITY)" "$(APP)"
+endef
+
+app: cli network-package relay postgres
+	$(build-app-ui)
+	cp "$(APP_INPUTS)/agentctl" "$(MACOS)/agentctl"
+	cp "$(APP_INPUTS)/commander-network" "$(MACOS)/commander-network"
+	cp "$(APP_INPUTS)/commander-relay" "$(MACOS)/commander-relay"
+	rm -rf "$(RESOURCES)/postgres" && ditto "$(APP_INPUTS)/postgres" "$(RESOURCES)/postgres"
 	codesign --force --sign "$(CODE_SIGN_IDENTITY)" "$(MACOS)/agentctl"
 	codesign --force --sign "$(CODE_SIGN_IDENTITY)" "$(MACOS)/commander-relay"
-	codesign --force --sign "$(CODE_SIGN_IDENTITY)" "$(APP)"
+	$(sign-app)
+
+# Used by native-qa.py only after verifying its private staged bundle and helper inputs.
+qa-native-refresh:
+	@test -n "$(APP_QA_ID)" && test -x "$(MACOS)/agentctl"
+	$(build-app-ui)
+	$(sign-app)
+
+qa-native qa-native-build: export QA_MAKE = $(MAKE)
+qa-native qa-native-build: export QA_SDK_GOWORK = $(SDK_GOWORK)
+qa-native qa-native-build: export QA_CONFIG = $(CONFIG)
+qa-native qa-native-build: export QA_SIGN_IDENTITY = $(CODE_SIGN_IDENTITY)
+qa-native qa-native-build: export QA_NETWORK_SIGN_IDENTITY = $(NETWORK_CODE_SIGN_IDENTITY)
+qa-native qa-native-build: export QA_NETWORK_SIGN_KEYCHAIN = $(NETWORK_CODE_SIGN_KEYCHAIN)
+qa-native qa-native-build: export QA_SDK_RELEASE = $(SDK_RELEASE)
+qa-native qa-native-build: export QA_PG_FORMULA = $(PG_FORMULA)
+
+qa-native qa-native-build qa-native-status qa-native-stop:
+	@python3 -I packaging/native-qa.py "$@"
 
 pilot-macos:
 	python3 packaging/macos-pilot.py --sign "$(CODE_SIGN_IDENTITY)" --sdk-release "$(SDK_RELEASE)" --notary-profile "$(PILOT_NOTARY_PROFILE)"
 
 network:
-	mkdir -p dist
-	cd multiplayer && go build -o ../dist/commander-network ./cmd/commander-network
+	mkdir -p "$(APP_INPUTS)"
+	cd multiplayer && go build -o "$(abspath $(APP_INPUTS))/commander-network" ./cmd/commander-network
 
 # Keychain can pin this helper to its code hash. Omit checkout-specific build data.
 network-package:
-	mkdir -p dist
-	cd multiplayer && go build -trimpath -buildvcs=false -o ../dist/commander-network ./cmd/commander-network
+	mkdir -p "$(APP_INPUTS)"
+	cd multiplayer && go build -trimpath -buildvcs=false -o "$(abspath $(APP_INPUTS))/commander-network" ./cmd/commander-network
 	codesign --force --identifier local.agentcommander.network --sign "$(NETWORK_CODE_SIGN_IDENTITY)" \
-		$(if $(strip $(NETWORK_CODE_SIGN_KEYCHAIN)),--keychain "$(NETWORK_CODE_SIGN_KEYCHAIN)") dist/commander-network
+		$(if $(strip $(NETWORK_CODE_SIGN_KEYCHAIN)),--keychain "$(NETWORK_CODE_SIGN_KEYCHAIN)") "$(APP_INPUTS)/commander-network"
 
 relay:
-	mkdir -p dist
-	cd multiplayer && go build -o ../dist/commander-relay ./cmd/commander-relay
+	mkdir -p "$(APP_INPUTS)"
+	cd multiplayer && go build -o "$(abspath $(APP_INPUTS))/commander-relay" ./cmd/commander-relay
 
 # The host-mode relay's database: a relocated copy of Homebrew PostgreSQL.
-postgres: dist/postgres/bin/postgres
+postgres: $(APP_INPUTS)/postgres/bin/postgres
 
-dist/postgres/bin/postgres:
-	python3 -I packaging/bundle-postgres.py "$(CURDIR)/dist/postgres" --formula $(PG_FORMULA)
+$(APP_INPUTS)/postgres/bin/postgres:
+	python3 -I packaging/bundle-postgres.py "$(abspath $(APP_INPUTS))/postgres" --formula $(PG_FORMULA)
 
 sdk-paths:
 	@echo 'export GOWORK="$(SDK_GOWORK)"'
 
 cli:
-	mkdir -p dist
+	mkdir -p "$(APP_INPUTS)"
 ifneq ($(strip $(SDK_RELEASE)),)
-	python3 packaging/go-with-sdk.py --release "$(SDK_RELEASE)" build -o dist/agentctl ./cmd/agentctl
+	python3 packaging/go-with-sdk.py --release "$(SDK_RELEASE)" build -o "$(APP_INPUTS)/agentctl" ./cmd/agentctl
 else ifeq ($(CONFIG),release)
-	python3 packaging/go-with-sdk.py build -o dist/agentctl ./cmd/agentctl
+	python3 packaging/go-with-sdk.py build -o "$(APP_INPUTS)/agentctl" ./cmd/agentctl
 else
-	GOWORK="$(SDK_GOWORK)" go build -o dist/agentctl ./cmd/agentctl
+	GOWORK="$(SDK_GOWORK)" go build -o "$(APP_INPUTS)/agentctl" ./cmd/agentctl
 endif
 
 # Writes the plugin contract's Go and Swift types from plugin-api/*.schema.json,
@@ -86,12 +122,19 @@ test:
 	GOWORK="$(SDK_GOWORK)" go test ./...
 	cd multiplayer && go test ./...
 
+test-contracts:
+	GOWORK="$(SDK_GOWORK)" go test -count=1 ./plugin-api ./plugin-api/gen
+
 test-multiplayer-docker:
 	python3 multiplayer/deploy/rehearsal/acceptance.py
 
 # Hosted CI runs deadline-sensitive and WebKit integration suites in a separate process.
-test-native test-native-ci:
+test-native-focus: export COMMANDER_TEST_FILTER = $(FILTER)
+test-native test-native-ci test-native-focus:
 	@set -eu; \
+	if [ "$@" = test-native-focus ] && [ -z "$${COMMANDER_TEST_FILTER:-}" ]; then \
+		echo 'Usage: make test-native-focus FILTER=CommanderHostsTests' >&2; exit 2; \
+	fi; \
 	dev="$${DEVELOPER_DIR:-$$(xcode-select -p)}"; \
 	frameworks="$$dev/Library/Developer/Frameworks"; \
 	set -- --enable-swift-testing --disable-xctest --jobs "$(NATIVE_TEST_JOBS)"; \
@@ -102,9 +145,16 @@ test-native test-native-ci:
 			-Xlinker -rpath -Xlinker "$$dev/Library/Developer/usr/lib"; \
 	fi; \
 	if [ "$@" = test-native-ci ]; then \
-		isolated_suites='AdapterUpdateFeedTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests|WebPanelHostTests'; \
+		isolated_suites='AdapterUpdateFeedTests|AgentsWindowSessionTests|CommanderHostsTests|MultiplayerLiveModelTests|NeedsYouReviewFocusTests|WebPanelHostTests'; \
 		swift test "$$@" --skip "$$isolated_suites"; \
 		exec swift test "$$@" --skip-build --no-parallel --filter "$$isolated_suites"; \
+	fi; \
+	if [ "$@" = test-native-focus ]; then \
+		result=$$(mktemp "$${TMPDIR:-/tmp}/commander-focus.XXXXXX"); \
+		trap 'rm -f "$$result"' EXIT; \
+		swift test "$$@" --no-parallel --filter "$$COMMANDER_TEST_FILTER" --xunit-output "$$result"; \
+		python3 -I -c 'import sys, xml.etree.ElementTree as ET; from pathlib import Path; raw = Path(sys.argv[1]).read_bytes(); done = raw.strip() and any(case.find("skipped") is None for case in ET.fromstring(raw).iter("testcase")); sys.exit(0 if done else "The filter did not run any native tests.")' "$$result"; \
+		exit 0; \
 	fi; \
 	exec swift test "$$@"
 

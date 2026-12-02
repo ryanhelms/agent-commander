@@ -52,6 +52,8 @@ Sources/AgentCommander/DesignPreview.swift  root        # the design gallery
 Sources/AgentCommander/ShellPreview.swift   root        # the design gallery
 Sources/AgentCommander/PreviewSamples.swift root        # the design gallery's sample values
 Sources/AgentCommander/SystemPluginList.swift root      # SystemPlugins.all: the one list of the compiled-in system plugins
+Sources/AgentCommander/SystemSceneList.swift root       # SystemScenes: the one list of the app's scenes
+Sources/AgentCommander/CommanderWindowServices.swift root # binds the feature stores to one service endpoint
 
 # Swift kernel: the window shell, registry, themes and layouts, renderer, client, components.
 Sources/AgentCommander/AgentCommander.swift         kernel   # the app's scenes
@@ -59,9 +61,10 @@ Sources/AgentCommander/AppRestart.swift             kernel
 Sources/AgentCommander/SingleInstanceLaunch.swift   kernel
 Sources/AgentCommander/SingleInstanceStore.swift    kernel
 Sources/AgentCommander/LaunchEvidence.swift         kernel
-Sources/AgentCommander/CockpitModel.swift           kernel   # the window's model
+Sources/AgentCommander/ServiceConnection.swift      kernel   # shared endpoint and service lifecycle
 Sources/AgentCommander/CockpitView.swift            kernel   # the window
 Sources/AgentCommander/CockpitCommandRegistry.swift kernel   # command identities and window action contract
+Sources/AgentCommander/WindowSessions.swift        kernel   # per-window plugin state and navigation inputs
 Sources/AgentCommander/CockpitShortcuts.swift       kernel   # commands and shortcuts
 Sources/AgentCommander/CommanderWindowRouter.swift  kernel
 Sources/AgentCommander/Shell*.swift                 kernel   # navigation, templates, page router, system plugin list
@@ -88,6 +91,7 @@ Sources/AgentCommander/PluginPlacePage.swift        kernel
 Sources/AgentCommander/WebPanel*.swift              kernel   # the web panel host (item 6.8)
 Sources/AgentCommander/ServiceClient.swift          kernel   # the service client (item 5.16)
 Sources/AgentCommander/ServiceEventStream.swift     kernel   # the stream client (item 5.16)
+Sources/AgentCommander/NativeSession.swift          kernel   # opaque ACP harness and session identifiers
 
 # Swift features.
 Sources/AgentCommander/ChatInbox*.swift             inbox    # the Inbox plugin's model, presentation and preview
@@ -115,7 +119,7 @@ Sources/AgentCommander/Network*.swift               network
 Sources/AgentCommander/Multiplayer*.swift           network  # the tray and the relay session
 Sources/AgentCommander/Activity*.swift              agents
 Sources/AgentCommander/AGUI*.swift                  agents
-Sources/AgentCommander/AgentsSystemPlugin.swift     agents   # the Agents plugin: its navigation, pages and commands (item 5.2)
+Sources/AgentCommander/Agents*.swift                agents   # Agents stores, models, intents and contributions
 Sources/AgentCommander/Background*.swift            agents
 Sources/AgentCommander/ClaudeProgress.swift         agents
 Sources/AgentCommander/CommanderActivity*.swift     agents

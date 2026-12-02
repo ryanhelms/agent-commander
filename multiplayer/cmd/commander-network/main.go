@@ -69,6 +69,20 @@ func issuerClient() (*http.Client, error) {
 	}, nil
 }
 
+func openBrowser(url string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("/usr/bin/open", url).Run()
+	case "linux":
+		browser := setting("COMMANDER_NETWORK_BROWSER", "xdg-open")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, browser, url).Run()
+	default:
+		return errors.New("this operating system has no Commander browser opener")
+	}
+}
+
 func paths() (dir, socket, commander string, err error) {
 	home, e := os.UserHomeDir()
 	if e != nil {
@@ -191,9 +205,9 @@ func daemon(ctx context.Context, dir, socket, commander string) error {
 		Log:          log.Logger, LogPath: logPath,
 		Secrets: func(relay string) (devicekeys.Store, error) {
 			sum := sha256.Sum256([]byte(relay))
-			return devicekeys.Keychain("device-" + hex.EncodeToString(sum[:]))
+			return devicekeys.System("device-" + hex.EncodeToString(sum[:]))
 		},
-		OpenBrowser: func(u string) error { return exec.Command("/usr/bin/open", u).Run() },
+		OpenBrowser: openBrowser,
 	})
 	if e != nil {
 		log.Error("daemon_start_failed", "err", e.Error())
