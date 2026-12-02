@@ -160,13 +160,22 @@ struct MultiplayerCardHost: View {
     let card: String
     var scrolls = true
     var onCancel: (() -> Void)? = nil
+    var releaseConfirmation: Binding<Bool>? = nil
     let onFinish: (MultiplayerActionResult) -> Void
     /// The holder and the blocking claim, so the caller can mark that row.
     var onRefused: ((MultiplayerClaimRefusal) -> Void)? = nil
     @State private var cards = MultiplayerLoad<[MultiplayerCard]>.loading
     @State private var result = ""
-    @State private var confirmingRelease = false
+    @State private var localReleaseConfirmation = false
     @State private var refusal: String?
+
+    private var confirmingRelease: Bool {
+        get { releaseConfirmation?.wrappedValue ?? localReleaseConfirmation }
+        nonmutating set {
+            if let releaseConfirmation { releaseConfirmation.wrappedValue = newValue }
+            else { localReleaseConfirmation = newValue }
+        }
+    }
 
     private var found: MultiplayerCard? { cards.value?.first { $0.id == card } }
 
@@ -218,7 +227,7 @@ struct MultiplayerCardHost: View {
         }
         .task(id: "\(server)/\(workspace)/\(card)") {
             result = ""
-            confirmingRelease = false
+            localReleaseConfirmation = false
             await load(showingProgress: true)
             result = found?.result ?? ""
         }

@@ -2,7 +2,7 @@ import SwiftUI
 
 // ATOMIC LEVEL: Organisms and the page (Teams, a workspace).
 // One workspace: what it is for, then one of four bands, chosen by the band tabs.
-//   Board           open, claimed and done columns, with the open card beside them
+//   Board           open, claimed and done columns, with an exact card review
 //   Combined view   each member's workers, what each holds, its branch and its checks
 //   Integration     the merge queue with Run merge, or the open pull requests
 //   Claims          issue, path and card claims with their holders
@@ -29,17 +29,17 @@ struct TeamsWorkspaceContext {
 
 // MARK: - Board
 
-/// The board at the page's full width. A chosen card, or the New card form, opens in the page's
-/// trailing aside, over the board, without moving it.
+/// The full Board, with the New card form in its trailing aside.
 struct TeamsBoardBand: View {
     let context: TeamsWorkspaceContext
+    let review: NetworkApprovalReviewState
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
 
-    /// The width key of the board's aside: the card and the New card form share it.
     static let asideKey = "teams.board.card"
 
     var body: some View {
         let pages = context.pages, state = pages.content, key = context.key
-        let openID = pages.selection.card.flatMap { $0.hasPrefix(key + "/") ? String($0.dropFirst(key.count + 1)) : nil }
         let composing = pages.selection.composer == .card(workspace: key)
         let total = state.cards[key]?.count ?? 0
         VStack(alignment: .leading, spacing: Space.s) {
@@ -53,37 +53,15 @@ struct TeamsBoardBand: View {
                 ShellNote(text: "Reading the board…", lamp: .waiting).themePanel()
             } else {
                 TeamsBoardColumns(columns: MultiplayerCard.State.allCases.map { ($0, state.boardCards($0, in: key)) },
-                                  selected: openID,
+                                  selected: TeamsBoardReviewTarget.opened(pages.selection, in: key)?.id,
+                                  returnTo: review.returnTo, focus: focus, spokenRow: spokenRow,
                                   open: { pages.send(.openCard($0.id, workspace: key)) },
                                   claim: { pages.send(.claimCard($0, workspace: key)) })
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .pageAside(widthKey: Self.asideKey, isPresented: composing || openID != nil,
-                   label: composing ? "New card" : "Card") {
-            aside(openID: openID, composing: composing)
-        }
-    }
-
-    @ViewBuilder private func aside(openID: String?, composing: Bool) -> some View {
-        let pages = context.pages, state = pages.content, key = context.key
-        if composing {
+        .pageAside(widthKey: Self.asideKey, isPresented: composing, label: "New card") {
             cardForm
-        } else if let openID, let host = pages.host {
-            // The network model's own card host: it reads the card and changes it itself.
-            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
-                             close: { pages.send(.openCard(nil, workspace: key)) }) {
-                host(.card(openID, workspace: key))
-            }
-            .id(openID)
-        } else if let openID, let card = state.card(openID, in: key) {
-            cardInspector(card)
-        } else if openID != nil {
-            // The card left the board while it was open.
-            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
-                             close: { pages.send(.openCard(nil, workspace: key)) }) {
-                ShellNote(text: "This card is no longer on the board.", lamp: .off)
-            }
         }
     }
 
@@ -110,15 +88,142 @@ struct TeamsBoardBand: View {
         }
     }
 
-    private func cardInspector(_ card: MultiplayerCard) -> some View {
+}
+
+// MARK: - Board review
+
+extension WindowFocus {
+    var boardCardRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "board-card") }
+    var boardCardPicker: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "board-card-picker") }
+}
+
+private struct TeamsBoardReview: View {
+    @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenCard: String?
+    let context: TeamsWorkspaceContext
+    let target: TeamsBoardReviewTarget
+    let review: NetworkApprovalReviewState
+    let rows: [TeamsBoardCard]
+    let shown: NeedsYouReviewMode
+    let focus: WindowFocusScope
+    let width: CGFloat
+
+    private static let cardColumn = ShellColumn(title: "card")
+    private static let stateColumn = ShellColumn(title: "state", width: 86)
+
+    var body: some View {
+        let pages = context.pages
+        HStack(spacing: 0) {
+            if shown == .aside {
+                compactBoard.frame(width: NeedsYouReviewLayout.listWidth)
+                ThemeRule(vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                NeedsYouReviewBar(shown: shown, mode: review.mode(for: target.key),
+                                 offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                                 origin: "Board", identifier: "teams-card-review", subject: "card") { action in
+                    switch action {
+                    case .close: pages.send(.closeCardReview(target))
+                    case .setMode(let mode): pages.send(.showCardReview(mode, target: target))
+                    case .copy, .answer, .choose, .openSource: break
+                    }
+                }
+                .id(pages.selection.confirming == .releaseCard(card: target.id, workspace: target.workspace))
+                ThemeRule()
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        if let working = pages.content.working {
+                            ShellAlertBand(kind: .progress, text: working)
+                        } else if let failure = pages.content.failure {
+                            ShellAlertBand(kind: .failure, text: failure, dismiss: { pages.send(.dismissFailure) })
+                        } else if let notice = pages.content.notice {
+                            ShellAlertBand(kind: .success, text: notice, dismiss: { pages.send(.dismissNotice) })
+                        }
+                        inspector
+                    }
+                    .frame(maxWidth: shown == .full ? NeedsYouReviewLayout.measure : .infinity, alignment: .topLeading)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("teams-card-detail")
+            .id(target.key)
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+    }
+
+    private var compactBoard: some View {
+        let pages = context.pages
+        return VStack(alignment: .leading, spacing: 0) {
+            ShellBandHeading(title: "Board", count: "\(rows.count)") {
+                Button("New card…") { pages.send(.newCard(workspace: context.key)) }
+                    .buttonStyle(ThemeButtonStyle(compact: true))
+                    .accessibilityIdentifier("teams-new-card-compact")
+            }
+            .padding(theme.space.sectionInset)
+            ThemeRule()
+            ScrollViewReader { scroll in
+                ScrollView(.vertical) {
+                    ShellTable(columns: [Self.cardColumn, Self.stateColumn], items: rows, empty: "The board has no cards.") { row in
+                        let card = row.card
+                        ShellTableRow(isSelected: row.key == target.key,
+                                      spoken: "\(card.title.multiplayerDisplay), \(card.known.title)",
+                                      hint: "Shows this card", select: { pages.send(.openCard(card.id, workspace: context.key)) },
+                                      focus: (scope: focus, voiceOver: $spokenCard, key: row.key)) {
+                            ShellCellText(title: card.title.multiplayerDisplay).shellCell(Self.cardColumn)
+                            MultiplayerStateLabel(lamp: card.known.lamp, text: card.known.title, tone: card.known.tone)
+                                .shellCell(Self.stateColumn)
+                        }
+                        .accessibilityIdentifier("teams-card-row-\(card.id)")
+                        .id(row.key)
+                    }
+                    .padding(theme.space.sectionInset)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: target.key, initial: true) { _, key in scroll.scrollTo(key) }
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityIdentifier("teams-board-compact")
+    }
+
+    @ViewBuilder private var inspector: some View {
+        let pages = context.pages
+        let state = pages.content
+        if let card = state.card(target.id, in: target.workspace) {
+            if let host = pages.host {
+                NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name) {
+                    host(.card(target.id, workspace: target.workspace))
+                }
+            } else {
+                previewInspector(card)
+            }
+        } else {
+            NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name) {
+                if state.readingCards.contains(target.workspace) {
+                    ShellNote(text: "Reading the board…", lamp: .waiting).themePanel()
+                } else if let problem = state.cardProblems[target.workspace] {
+                    ShellNote(text: problem, lamp: .error).themePanel()
+                } else {
+                    ShellNote(text: "This card is no longer on the board.", lamp: .off).themePanel()
+                }
+            }
+        }
+    }
+
+    private func previewInspector(_ card: MultiplayerCard) -> some View {
         let pages = context.pages, key = context.key
         let state = card.known, mine = card.isAssigned(to: context.handle)
         let busy = pages.isRunning("card", TeamsKey.make(card.id, on: key))
         let releasing = pages.selection.confirming == .releaseCard(card: card.id, workspace: key)
         return NetworkInspector(title: "Card", serverID: context.server.id, serverName: context.name,
                                 state: (state.lamp, state.title, state.tone),
-                                note: state == .claimed && mine ? "Completing it releases your claim." : nil,
-                                close: { pages.send(.openCard(nil, workspace: key)) }) {
+                                note: state == .claimed && mine ? "Completing it releases your claim." : nil) {
             MultiplayerCardPage(card: card, handle: context.handle, result: pages.drafts.cardResult,
                                 confirmingRelease: releasing, isBusy: busy,
                                 onCancelRelease: { pages.send(.cancelConfirmation) }, onConfirmRelease: { pages.send(.confirm) })
@@ -515,6 +620,8 @@ struct TeamsWorkspaceEditForm: View {
 
 /// Teams, one workspace.
 struct TeamsWorkspacePage: View {
+    @Environment(\.windowFocus) private var windowFocus
+    @AccessibilityFocusState private var spokenCard: String?
     let place: String
     let pages: TeamsPages
 
@@ -522,49 +629,10 @@ struct TeamsWorkspacePage: View {
         let state = pages.content
         if let key = TeamsPlace.workspaceKey(of: place), let found = state.workspace(key) {
             let context = TeamsWorkspaceContext(key: key, server: found.server, workspace: found.workspace, pages: pages)
-            let band = pages.selection.band(of: key)
-            TeamsPageScaffold(place: place, pages: pages) {
-                HStack(spacing: Space.s) {
-                    // The owner edits; a member leaves. The relay lets the owner do the first only,
-                    // and refuses an owner who tries to leave.
-                    if context.isOwner {
-                        Button("Edit…") { pages.send(.startEdit(workspace: key)) }.buttonStyle(ThemeButtonStyle())
-                            .disabled(pages.selection.composer == .editWorkspace(key))
-                            .accessibilityLabel("Edit \(context.name)")
-                            .accessibilityIdentifier("teams-edit-workspace")
-                    } else {
-                        Button("Leave…") { pages.send(.askLeave(workspace: key)) }.buttonStyle(ThemeButtonStyle())
-                            .disabled(pages.selection.confirming == .leaveWorkspace(workspace: key) || pages.isRunning("workspace", key))
-                            .accessibilityLabel("Leave \(context.name)")
-                            .accessibilityIdentifier("teams-leave-workspace")
-                    }
-                    newWorkspace
-                }
-            } content: {
-                if pages.selection.composer == .editWorkspace(key) { TeamsWorkspaceEditForm(context: context) }
-                if pages.selection.confirming == .leaveWorkspace(workspace: key) {
-                    TeamsConfirmWell(question: "Leave \(context.name)?",
-                                     consequence: "Your live claims in it end, and it leaves your Teams list. You stay in its group and keep the group’s other workspaces. To come back, the group’s owner removes you from the group and adds you again.",
-                                     keepTitle: "Stay", confirmTitle: "Leave \(context.name)",
-                                     cancel: { pages.send(.cancelConfirmation) }, confirm: { pages.send(.confirm) })
-                        .frame(maxWidth: TeamsLayout.rowPanel, alignment: .leading)
-                }
-                // What the workspace's owner recommends leads the page while this Mac lacks one of
-                // them, and closes it once it has them all.
-                let recommended = pages.recommendations
-                let prompts = recommended.map { !$0.missing(key).isEmpty } ?? false
-                if let recommended, prompts { PluginRecommendationBand(key: key, context: recommended) }
-                VStack(alignment: .leading, spacing: Space.m) {
-                    TeamsFacts(facts: facts(context))
-                    TeamsBandTabs(cells: cells(context), selection: band, choose: { pages.send(.showBand($0, workspace: key)) })
-                }
-                switch band {
-                case .board: TeamsBoardBand(context: context)
-                case .combined: TeamsCombinedBand(context: context)
-                case .integration: TeamsIntegrationBand(context: context)
-                case .claims: TeamsClaimsBand(context: context)
-                }
-                if let recommended, !prompts { PluginRecommendationBand(key: key, context: recommended) }
+            if let windowFocus {
+                reviewed(context, focus: windowFocus)
+            } else {
+                WindowFocusHolder { reviewed(context, focus: $0) }
             }
         } else {
             TeamsPageScaffold(place: place, pages: pages) {
@@ -574,6 +642,77 @@ struct TeamsWorkspacePage: View {
                               ? "You work in no workspace yet. A workspace is a goal, a repository and a group; its owner adds your group to it."
                               : "This workspace is gone, or you are no longer in its group.")
             }
+        }
+    }
+
+    private func reviewed(_ context: TeamsWorkspaceContext, focus: WindowFocus) -> some View {
+        let target = TeamsBoardReviewTarget.opened(pages.selection, in: context.key)
+        let rows = TeamsBoardReviewTarget.rows(pages.content, in: context.key)
+        let review = pages.selection.cardReviews[context.key] ?? NetworkApprovalReviewState()
+        return GeometryReader { geometry in
+            let width = geometry.size.width
+            overview(context, review: review, focus: focus.boardCardRows)
+                .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.key),
+                                                   isCovered: target != nil || TeamsBoardReviewTarget.isCovered(pages.selection, in: context.key),
+                                                   rows: focus.boardCardRows, voiceOver: $spokenCard))
+                .disabled(target != nil)
+                .accessibilityHidden(target != nil)
+                .overlay(alignment: .topLeading) {
+                    if let target {
+                        TeamsBoardReview(context: context, target: target, review: review, rows: rows,
+                                         shown: NeedsYouReviewLayout.shown(review.mode(for: target.key), width: width),
+                                         focus: focus.boardCardPicker, width: width)
+                    }
+                }
+        }
+    }
+
+    private func overview(_ context: TeamsWorkspaceContext, review: NetworkApprovalReviewState,
+                          focus: WindowFocusScope) -> some View {
+        let key = context.key
+        let band = pages.selection.band(of: key)
+        return TeamsPageScaffold(place: place, pages: pages) {
+            HStack(spacing: Space.s) {
+                // The owner edits; a member leaves. The relay lets the owner do the first only,
+                // and refuses an owner who tries to leave.
+                if context.isOwner {
+                    Button("Edit…") { pages.send(.startEdit(workspace: key)) }.buttonStyle(ThemeButtonStyle())
+                        .disabled(pages.selection.composer == .editWorkspace(key))
+                        .accessibilityLabel("Edit \(context.name)")
+                        .accessibilityIdentifier("teams-edit-workspace")
+                } else {
+                    Button("Leave…") { pages.send(.askLeave(workspace: key)) }.buttonStyle(ThemeButtonStyle())
+                        .disabled(pages.selection.confirming == .leaveWorkspace(workspace: key) || pages.isRunning("workspace", key))
+                        .accessibilityLabel("Leave \(context.name)")
+                        .accessibilityIdentifier("teams-leave-workspace")
+                }
+                newWorkspace
+            }
+        } content: {
+            if pages.selection.composer == .editWorkspace(key) { TeamsWorkspaceEditForm(context: context) }
+            if pages.selection.confirming == .leaveWorkspace(workspace: key) {
+                TeamsConfirmWell(question: "Leave \(context.name)?",
+                                 consequence: "Your live claims in it end, and it leaves your Teams list. You stay in its group and keep the group’s other workspaces. To come back, the group’s owner removes you from the group and adds you again.",
+                                 keepTitle: "Stay", confirmTitle: "Leave \(context.name)",
+                                 cancel: { pages.send(.cancelConfirmation) }, confirm: { pages.send(.confirm) })
+                    .frame(maxWidth: TeamsLayout.rowPanel, alignment: .leading)
+            }
+            // What the workspace's owner recommends leads the page while this Mac lacks one of
+            // them, and closes it once it has them all.
+            let recommended = pages.recommendations
+            let prompts = recommended.map { !$0.missing(key).isEmpty } ?? false
+            if let recommended, prompts { PluginRecommendationBand(key: key, context: recommended) }
+            VStack(alignment: .leading, spacing: Space.m) {
+                TeamsFacts(facts: facts(context))
+                TeamsBandTabs(cells: cells(context), selection: band, choose: { pages.send(.showBand($0, workspace: key)) })
+            }
+            switch band {
+            case .board: TeamsBoardBand(context: context, review: review, focus: focus, spokenRow: $spokenCard)
+            case .combined: TeamsCombinedBand(context: context)
+            case .integration: TeamsIntegrationBand(context: context)
+            case .claims: TeamsClaimsBand(context: context)
+            }
+            if let recommended, !prompts { PluginRecommendationBand(key: key, context: recommended) }
         }
     }
 

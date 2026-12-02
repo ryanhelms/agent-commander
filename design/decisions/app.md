@@ -58,9 +58,15 @@ Policy, membership requests and the member/device roster start together and publ
 
 Source: `TeamsPagesLive.swift`, `TeamsPagesModel.swift`, `TeamsPagesTools.swift`, `MultiplayerMembershipRequests.swift`. Regression evidence: `TeamsAdminReadTests` and `MembershipRequestAdminTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
 
+## Teams Board review
+
+Open a Board card to review it beside the compact list when both fit, or in Full when space is tight. The Board remembers the layout for each card. Back or Escape returns keyboard focus to that card, or to the first card if it has left the Board. During Release confirmation, the first Back or Escape keeps the claim and leaves the review open. Card changes use the existing Teams host.
+
 ## Teams Directory search
 
 `TeamsPagesState` binds each read to a submitted query, relay and signed-in account. A generation counter holds only the newest answer, including a repeated query. Changing the selected relay invalidates the old generation. The live boundary checks the relay and account before and after its read, and the page displays results only for the current scope. The same-account, same-relay last success stays in the search state as a distinct snapshot and is marked as earlier results on failure. Retry uses the failed request and leaves the current draft field alone. The selected result’s endorsement and access actions keep their existing authorities. Endorsement completion updates its own search snapshot without replacing a newer failure or draft.
+
+Teams Directory shows the selected resource from those results beside the compact list or in Full. The window remembers each resource’s layout. Close, Back and Escape return focus to the exact row when the current results still list it. The search page stays mounted and keeps its draft and scroll. Earlier results remain available for review after a failed search.
 
 Source: `TeamsPagesModel.swift`, `TeamsPagesLive.swift`, `TeamsPagesTools.swift`, `TeamsPagesPreview.swift`. Regression evidence: `TeamsDirectorySearchTests` controls the reply order and covers cross-server and account changes, Retry and a stale row’s endorsement. Native checks are tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
 

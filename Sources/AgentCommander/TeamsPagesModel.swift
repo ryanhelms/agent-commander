@@ -674,7 +674,7 @@ enum TeamsHosted: Hashable {
 }
 
 /// A submitted query and the relay account whose directory was searched.
-struct TeamsSearchRequest: Equatable {
+struct TeamsSearchRequest: Hashable {
     let server: String
     let viewer: String
     let query: String
@@ -828,11 +828,48 @@ enum TeamsConfirmation: Equatable {
     case revokeDevice(device: String, server: String)
 }
 
+/// The exact card and workspace named by the Board's selection.
+struct TeamsBoardReviewTarget: Equatable {
+    let workspace: String
+    let id: String
+
+    var key: String { TeamsKey.make(id, on: workspace) }
+
+    init(workspace: String, id: String) {
+        self.workspace = workspace
+        self.id = id
+    }
+
+    init?(selection: String?, workspace: String) {
+        let prefix = workspace + "/"
+        guard let selection, selection.hasPrefix(prefix), selection.count > prefix.count else { return nil }
+        self.init(workspace: workspace, id: String(selection.dropFirst(prefix.count)))
+    }
+
+    static func opened(_ selection: TeamsPagesSelection, in workspace: String) -> Self? {
+        guard !isCovered(selection, in: workspace) else { return nil }
+        return Self(selection: selection.card, workspace: workspace)
+    }
+
+    static func isCovered(_ selection: TeamsPagesSelection, in workspace: String) -> Bool {
+        if case .workspace? = selection.composer { return true }
+        return selection.band(of: workspace) != .board
+            || selection.composer == .card(workspace: workspace)
+            || selection.composer == .editWorkspace(workspace)
+            || selection.confirming == .leaveWorkspace(workspace: workspace)
+    }
+
+    static func rows(_ content: TeamsPagesContent, in workspace: String) -> [TeamsBoardCard] {
+        MultiplayerCard.State.allCases.flatMap { content.boardCards($0, in: workspace) }
+    }
+}
+
 struct TeamsPagesSelection: Equatable {
     /// The band showing, by workspace key. Board when none is chosen.
     var band: [String: TeamsBand] = [:]
     /// The open card, as `workspace key/card`.
     var card: String? = nil
+    var cardReviews: [String: NetworkApprovalReviewState] = [:]
     var composer: TeamsComposer? = nil
     var confirming: TeamsConfirmation? = nil
     /// The claim that stopped the last claim, so its row can be found.
@@ -850,6 +887,7 @@ struct TeamsPagesSelection: Equatable {
     var knowledgeReview = NetworkApprovalReviewState()
     /// The search result whose reputation is open, by resource key.
     var hit: String? = nil
+    var directoryReview = NetworkApprovalReviewState()
     var searchServer: String? = nil
     var adminServer: String? = nil
 
@@ -897,6 +935,8 @@ enum TeamsIntent {
     case askLeave(workspace: String)
     case showBand(TeamsBand, workspace: String)
     case openCard(String?, workspace: String)
+    case showCardReview(NeedsYouReviewMode, target: TeamsBoardReviewTarget)
+    case closeCardReview(TeamsBoardReviewTarget)
     case newCard(workspace: String), sendCard
     case claimCard(MultiplayerCard, workspace: String)
     case askReleaseCard(MultiplayerCard, workspace: String)
@@ -938,6 +978,7 @@ enum TeamsIntent {
     case search
     case retrySearch
     case openHit(String?)
+    case showHit(NeedsYouReviewMode, resource: String)
     case endorse(resource: String, server: String)
     case requestAccess(resource: String, server: String)
 
@@ -1308,9 +1349,26 @@ final class TeamsPagesState {
             selection.confirming = nil
             refusal = nil
         case .openCard(let card, let workspace):
-            selection.card = card.map { TeamsKey.make($0, on: workspace) }
+            let key = card.map { TeamsKey.make($0, on: workspace) }
+            if key != nil, selection.card == key, selection.composer == nil { return }
+            selection.card = key
             selection.composer = nil
             selection.confirming = nil
+            drafts.cardResult = ""
+        case .showCardReview(let mode, let target):
+            guard TeamsBoardReviewTarget.opened(selection, in: target.workspace) == target else { return }
+            selection.cardReviews[target.workspace, default: NetworkApprovalReviewState()].setMode(mode, for: target.key)
+        case .closeCardReview(let target):
+            guard TeamsBoardReviewTarget.opened(selection, in: target.workspace) == target else { return }
+            if selection.confirming == .releaseCard(card: target.id, workspace: target.workspace) {
+                selection.confirming = nil
+                return
+            }
+            let rows = TeamsBoardReviewTarget.rows(content, in: target.workspace)
+            if let returning = rows.first(where: { $0.key == target.key }) ?? rows.first {
+                selection.cardReviews[target.workspace, default: NetworkApprovalReviewState()].close(returning.key)
+            }
+            selection.card = nil
             drafts.cardResult = ""
         case .newCard(let workspace):
             drafts.card = MultiplayerCardDraft()
@@ -1502,12 +1560,19 @@ final class TeamsPagesState {
             guard let failed = directorySearch(in: content), failed.load.failure != nil else { return }
             beginSearch(failed.request, through: actions)
         case .openHit(let key):
+            guard selection.hit != key else { return }
             if let key {
                 guard let parts = TeamsKey.split(key), directoryHit(parts.id, on: parts.server, in: content) != nil else { return }
+            } else if let closed = selection.hit, let parts = TeamsKey.split(closed),
+                      directoryHit(parts.id, on: parts.server, in: content) != nil {
+                selection.directoryReview.close(closed)
             }
-            guard selection.hit != key else { return }
             selection.hit = key
             drafts.skill = ""
+        case .showHit(let mode, let key):
+            guard selection.hit == key, let parts = TeamsKey.split(key),
+                  directoryHit(parts.id, on: parts.server, in: content) != nil else { return }
+            selection.directoryReview.setMode(mode, for: key)
         case .requestAccess(let resource, let server):
             guard selection.hit == TeamsKey.make(resource, on: server),
                   directoryHit(resource, on: server, in: content) != nil else { return }

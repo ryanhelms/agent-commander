@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import AgentCommander
 
-@MainActor @Suite struct TeamsDirectorySearchTests {
+@MainActor @Suite(.serialized) struct TeamsDirectorySearchTests {
     private let studio = "studio", lab = "lab", resource = "shared-id"
 
     @Test func lateReadsCannotReplaceANewerQueryEvenWithTheSameSpelling() async throws {
@@ -158,6 +158,36 @@ import Testing
         #expect(state.drafts.skill.isEmpty)
     }
 
+    @Test func reviewModeAndFocusReturnBelongToTheVisibleResource() throws {
+        let preview = TeamsPreviewState(place: TeamsPlace.directory)
+        let first = try #require(preview.state.selection.hit)
+        let found = try #require(preview.state.search?.visible)
+        let next = try #require(found.found.resources.first { TeamsKey.make($0.id, on: found.request.server) != first })
+        let second = TeamsKey.make(next.id, on: found.request.server)
+        func send(_ intent: TeamsIntent) { preview.pages(go: { _ in }).send(intent) }
+
+        send(.showHit(.full, resource: first))
+        preview.state.drafts.skill = "A draft skill"
+        send(.openHit(first))
+        #expect(preview.state.drafts.skill == "A draft skill")
+        #expect(preview.state.selection.directoryReview.mode(for: first) == .full)
+        send(.openHit(second))
+        send(.showHit(.full, resource: first))
+        #expect(preview.state.selection.directoryReview.mode(for: second) == .aside)
+        send(.openHit(nil))
+        let returned = try #require(preview.state.selection.directoryReview.returnTo)
+        #expect(returned.id == second)
+        #expect(preview.state.selection.hit == nil)
+
+        send(.openHit(first))
+        #expect(preview.state.selection.directoryReview.mode(for: first) == .full)
+        preview.state.search = TeamsSearchState(request: found.request, load: .loading, previous: found)
+        send(.showHit(.aside, resource: first))
+        send(.openHit(nil))
+        #expect(preview.state.selection.directoryReview.mode(for: first) == .full)
+        #expect(preview.state.selection.directoryReview.returnTo == returned)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["TEAMS_DIRECTORY_RENDER_DIR"] != nil))
     func drawsTheRecoverableFailureOverEarlierResults() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["TEAMS_DIRECTORY_RENDER_DIR"])
@@ -177,6 +207,30 @@ import Testing
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["TEAMS_DIRECTORY_RENDER_DIR"] != nil))
+    func drawsDirectoryBesideAndFullAtTheirActualWidths() async throws {
+        let path = try #require(ProcessInfo.processInfo.environment["TEAMS_DIRECTORY_RENDER_DIR"])
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let preview = TeamsPreviewState(place: TeamsPlace.directory)
+        let key = try #require(preview.state.selection.hit)
+        let wide = CGSize(width: 1_280, height: 800)
+        let narrow = CGSize(width: 720, height: 650)
+        func page() -> some View { TeamsDirectoryPage(pages: preview.pages(go: { _ in })) }
+
+        try await ShellRenderTests.write(page(), "teams-directory-beside", theme: .console, to: folder, size: wide)
+        try await ShellRenderTests.write(page(), "teams-directory-narrow", theme: .console, to: folder, size: narrow)
+        preview.pages(go: { _ in }).send(.showHit(.full, resource: key))
+        try await ShellRenderTests.write(page(), "teams-directory-full", theme: .console, to: folder, size: wide)
+
+        let previous = try #require(preview.state.search?.lastGood)
+        let failed = TeamsSearchRequest(server: previous.request.server, viewer: previous.request.viewer, query: "rust")
+        preview.state.search = TeamsSearchState(request: failed, load: .failed("The relay timed out."), previous: previous)
+        preview.pages(go: { _ in }).send(.showHit(.aside, resource: key))
+        try await ShellRenderTests.write(page(), "teams-directory-beside-earlier", theme: .console, to: folder, size: wide)
+    }
+
     private func send(_ intent: TeamsIntent, _ state: TeamsPagesState, _ reads: DirectorySearchHarness, _ content: TeamsPagesContent) {
         state.pages(content, place: TeamsPlace.directory, through: reads.actions, go: { _ in }).send(intent)
     }
@@ -192,6 +246,34 @@ import Testing
         MultiplayerDirectorySearch(query: query, resources: [
             MultiplayerDirectoryHit(id: resource, handle: "friend", name: name, kind: "agent", actions: [])
         ])
+    }
+}
+
+extension NeedsYouReviewFocusTests {
+    @Test(arguments: [720.0, 1_280.0])
+    func closingDirectoryReviewReturnsToTheExactResource(_ width: Double) async throws {
+        let preview = TeamsPreviewState(place: TeamsPlace.directory)
+        let found = try #require(preview.state.search?.visible)
+        let hit = try #require(found.found.resources.last)
+        let key = TeamsKey.make(hit.id, on: found.request.server)
+        preview.pages(go: { _ in }).send(.openHit(key))
+        let window = try await Self.host(DirectoryReviewFixture(preview: preview), width: CGFloat(width))
+        defer { window.close() }
+
+        preview.pages(go: { _ in }).send(.openHit(nil))
+        #expect(preview.state.selection.directoryReview.returnTo?.id == key)
+        let returned = try await Self.wait(in: window) { window.firstResponder !== window }
+        try #require(returned)
+        try Self.pressSpace(in: window)
+        #expect(try await Self.wait(in: window, upTo: .seconds(10)) { preview.state.selection.hit == key })
+    }
+}
+
+private struct DirectoryReviewFixture: View {
+    let preview: TeamsPreviewState
+
+    var body: some View {
+        TeamsDirectoryPage(pages: preview.pages(go: { _ in }))
     }
 }
 

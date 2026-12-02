@@ -559,7 +559,7 @@ final class TeamsPagesLiveState {
     /// `place` is the page the hosts are shown on: what a host confirms is said there alone.
     func host(_ model: MultiplayerModel, place: String? = nil) -> (TeamsHosted) -> AnyView {
         { [self] hosted in
-            // Every host is given `onCancel`, so Cancel puts it away and the page is as it was.
+            // Form hosts close themselves. The Board review owns the card's Back and Escape.
             let cancel = { [self] in pages.hostCancelled(hosted) }
             let finish: (MultiplayerActionResult) -> Void = { [self] result in
                 pages.hostFinished(hosted, NetworkActionResult(result), from: place)
@@ -579,8 +579,19 @@ final class TeamsPagesLiveState {
                                                     onCancel: cancel, onFinish: finish))
             case .card(let card, let key):
                 let parts = TeamsKey.split(key) ?? ("", "")
+                let target = TeamsBoardReviewTarget(workspace: key, id: card)
+                let confirmation = TeamsConfirmation.releaseCard(card: card, workspace: key)
+                let release = Binding(
+                    get: { self.pages.selection.confirming == confirmation },
+                    set: { waiting in
+                        if waiting, self.pages.selection.card == target.key {
+                            self.pages.selection.confirming = confirmation
+                        } else if !waiting, self.pages.selection.confirming == confirmation {
+                            self.pages.selection.confirming = nil
+                        }
+                    })
                 return AnyView(MultiplayerCardHost(model: model, server: parts.server, workspace: parts.id, card: card, scrolls: false,
-                                                   onCancel: cancel, onFinish: finish))
+                                                   releaseConfirmation: release, onFinish: finish))
             case .queue(let key):
                 let parts = TeamsKey.split(key) ?? ("", "")
                 return AnyView(MultiplayerQueueHost(model: model, server: parts.server, workspace: parts.id, scrolls: false,

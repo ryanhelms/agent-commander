@@ -627,21 +627,71 @@ struct TeamsKnowledgePage: View {
 
 // MARK: - Directory
 
+extension WindowFocus {
+    var directoryQuery: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "directory-query") }
+    var directoryRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "directory-row") }
+    var directoryCompactRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "directory-compact-row") }
+}
+
 struct TeamsDirectoryPage: View {
     @Environment(\.theme) private var theme
     let pages: TeamsPages
-    @FocusState private var searching: Bool
+    @AccessibilityFocusState private var spokenRow: String?
 
     private static let resource = ShellColumn(title: "resource")
     private static let endorsed = ShellColumn(title: "endorsed for")
     private static let actions = ShellColumn(title: "actions", width: 52, alignment: .trailing)
 
     var body: some View {
+        if let focus = pages.focus {
+            page(focus)
+        } else {
+            WindowFocusHolder { page($0) }
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in reviewed(width: geometry.size.width, focus: focus) }
+    }
+
+    private func reviewed(width: CGFloat, focus: WindowFocus) -> some View {
+        let search = pages.content.search
+        let found = pages.content.isUnavailable ? nil : search?.visible
+        let review = pages.selection.directoryReview
+        let hit = found.flatMap { results in
+            results.found.resources.first { TeamsKey.make($0.id, on: results.request.server) == pages.selection.hit }
+        }
+        let key = hit.flatMap { _ in pages.selection.hit }
+        let shown = key.map { NeedsYouReviewLayout.shown(review.mode(for: $0), width: width) }
+        return overview(search, focus: focus, covered: shown != nil)
+            .disabled(shown != nil)
+            .accessibilityHidden(shown != nil)
+            .overlay(alignment: .topLeading) {
+                if let shown, let hit, let found, let key {
+                    HStack(spacing: 0) {
+                        if shown == .aside {
+                            compactList(found, search: search, focus: focus.directoryCompactRows)
+                                .frame(width: NeedsYouReviewLayout.listWidth)
+                            ThemeRule(vertical: true)
+                        }
+                        detail(hit, key: key, server: found.request.server, shown: shown, width: width)
+                            .id(key)
+                    }
+                    .frame(width: width)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                    .background(theme.color.window.color)
+                    .transition(.opacity)
+                }
+            }
+            .animation(theme.motion.animation(theme.motion.standard), value: shown)
+    }
+
+    private func overview(_ search: TeamsSearchState?, focus: WindowFocus, covered: Bool) -> some View {
         let state = pages.content
         let server = pages.selection.searchServer ?? state.servers.first?.id ?? ""
-        let search = state.search
         let found = search?.visible
-        TeamsPageScaffold(place: TeamsPlace.directory, pages: pages) {
+        let returnTo = pages.selection.directoryReview.returnTo
+        return TeamsPageScaffold(place: TeamsPlace.directory, pages: pages) {
             HStack(spacing: Space.s) {
                 if state.servers.count > 1 || (!state.servers.isEmpty && state.server(server) == nil) {
                     ShellSegments(options: state.servers.map { (value: $0.id, title: $0.name, help: "Search \($0.name)") },
@@ -652,8 +702,8 @@ struct TeamsDirectoryPage: View {
                 TextField("A handle, a name, a tool or an environment", text: pages.drafts.query)
                     .textFieldStyle(.plain)
                     .themeType(theme.type.body)
-                    .focused($searching)
-                    .themeField(focused: searching)
+                    .focused(focus.directoryQuery, equals: "query")
+                    .themeField(focused: focus.directoryQuery.wrappedValue == "query")
                     .onSubmit { pages.send(.search) }
                     .accessibilityLabel("Search the directory")
                     .accessibilityIdentifier("teams-directory-query")
@@ -666,33 +716,81 @@ struct TeamsDirectoryPage: View {
                     ShellBandHeading(title: "Resources", count: found.map { "\($0.found.resources.count)" },
                                      note: "Only what owners chose to list.")
                     searchNote(search, server: server)
-                    if let found { results(found, isStale: search?.stale != nil) }
+                    if let found {
+                        results(found, isStale: search?.stale != nil, focus: focus.directoryRows, returnTo: returnTo)
+                            .modifier(NetworkApprovalRowReturn(returnTo: returnTo,
+                                                               listed: found.found.resources.map { TeamsKey.make($0.id, on: found.request.server) },
+                                                               isCovered: covered, rows: focus.directoryRows, voiceOver: $spokenRow))
+                            .id(found.request)
+                    }
                 }
             } inspector: {
-                if let key = pages.selection.hit, let found,
-                   let hit = found.found.resources.first(where: { TeamsKey.make($0.id, on: found.request.server) == key }) {
-                    let server = found.request.server
-                    let busy = pages.isRunning("endorse", key)
-                    NetworkInspector(title: "Reputation", serverID: server, serverName: state.serverName(server),
-                                     note: "An endorsement is listed with the resource.", close: { pages.send(.openHit(nil)) }) {
+                NetworkInspectorNote(text: "Choose a resource to see how its finished requests went and who vouches for it.")
+            }
+        }
+    }
+
+    private func compactList(_ found: TeamsSearchResults, search: TeamsSearchState?, focus: WindowFocusScope) -> some View {
+        WorkspacePage {
+            PageHeader(kicker: pages.content.kicker(for: TeamsPlace.directory), title: TeamsPlace.title(TeamsPlace.directory)) { EmptyView() }
+        } content: {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Resources", count: "\(found.found.resources.count)")
+                searchNote(search, server: found.request.server)
+                table(found, isStale: search?.stale != nil, compact: true, focus: focus)
+            }
+        }
+        .accessibilityIdentifier("teams-directory-compact")
+    }
+
+    private func detail(_ hit: MultiplayerDirectoryHit, key: String, server: String,
+                        shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        let state = pages.content
+        return VStack(alignment: .leading, spacing: 0) {
+            NeedsYouReviewBar(shown: shown, mode: pages.selection.directoryReview.mode(for: key),
+                              offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                              origin: TeamsPlace.title(TeamsPlace.directory), identifier: "teams-directory-review",
+                              subject: "resource") { action in
+                switch action {
+                case .close: pages.send(.openHit(nil))
+                case .setMode(let mode): pages.send(.showHit(mode, resource: key))
+                case .copy, .answer, .choose, .openSource: break
+                }
+            }
+            ThemeRule()
+            if let working = state.working {
+                ShellAlertBand(kind: .progress, text: working)
+            } else if let failure = state.failure {
+                ShellAlertBand(kind: .failure, text: failure, dismiss: { pages.send(.dismissFailure) })
+            } else if let notice = state.notice {
+                ShellAlertBand(kind: .success, text: notice, dismiss: { pages.send(.dismissNotice) })
+            }
+            NetworkInspector(title: "Reputation", serverID: server, serverName: state.serverName(server),
+                             note: "An endorsement is listed with the resource.") {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
                         MultiplayerReputationPage(name: hit.name, owner: hit.handle, kind: hit.kind,
                                                   state: state.reputation[key] ?? .loading,
                                                   endorsements: hit.endorsements, judgeable: [], outcomes: [:],
                                                   skill: pages.drafts.skill,
                                                   canEndorse: !pages.drafts.wrappedValue.skill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                                  now: state.now, isBusy: busy,
+                                                  now: state.now, isBusy: pages.isRunning("endorse", key),
                                                   onEndorse: { pages.send(.endorse(resource: hit.id, server: server)) },
                                                   onReport: { _, _ in }, onRetry: {})
-                    } footer: {
-                        Button("Request access") { pages.send(.requestAccess(resource: hit.id, server: server)) }
-                            .buttonStyle(MultiplayerTrayButtonStyle())
                     }
-                    .id(key)
-                } else {
-                    NetworkInspectorNote(text: "Choose a resource to see how its finished requests went and who vouches for it.")
+                    .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+            } footer: {
+                Button("Request access") { pages.send(.requestAccess(resource: hit.id, server: server)) }
+                    .buttonStyle(MultiplayerTrayButtonStyle())
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Details of \(hit.name.multiplayerDisplay)")
+        .accessibilityIdentifier("teams-directory-review")
     }
 
     @ViewBuilder private func searchNote(_ search: TeamsSearchState?, server: String) -> some View {
@@ -730,34 +828,47 @@ struct TeamsDirectoryPage: View {
         }
     }
 
-    @ViewBuilder private func results(_ results: TeamsSearchResults, isStale: Bool) -> some View {
-        let result = results.found
-        let earlier = isStale ? ", from an earlier search" : ""
-        ShellTable(columns: [Self.resource, Self.endorsed, Self.actions], items: result.resources,
-                   empty: "No listed resource matches “\(results.request.query)”.") { hit in
+    private func table(_ results: TeamsSearchResults, isStale: Bool, compact: Bool = false,
+                       focus: WindowFocusScope, returnTo: NeedsYouReviewState.Return? = nil) -> some View {
+        ShellTable(columns: compact ? [Self.resource, Self.actions] : [Self.resource, Self.endorsed, Self.actions],
+                   items: results.found.resources, empty: "No listed resource matches “\(results.request.query)”.") { hit in
             let key = TeamsKey.make(hit.id, on: results.request.server)
+            let selected = pages.selection.hit == key
             let description = "\(hit.name.multiplayerDisplay), \(MultiplayerResourceKind.title(for: hit.kind)) of \(hit.handle.multiplayerDisplay)"
             let endorsements = MultiplayerPlural.count(hit.endorsements.count, "endorsement")
-            ShellTableRow(isSelected: pages.selection.hit == key,
-                          spoken: "\(description), \(endorsements)\(earlier)",
-                          hint: "Shows how it has done", select: { pages.send(.openHit(key)) }) {
+            let earlier = isStale ? ", from an earlier search" : ""
+            let reveal = compact && selected ? "teams-directory-open-\(key)"
+                : returnTo.flatMap { $0.id == key ? "teams-directory-return-\(key)-\($0.token)" : nil }
+            ShellTableRow(isSelected: selected, spoken: "\(description), \(endorsements)\(earlier)",
+                          hint: "Shows how it has done", select: { pages.send(.openHit(key)) },
+                          focus: (scope: focus, voiceOver: $spokenRow, key: key)) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: hit.kind), size: 22)
                     ShellCellText(title: hit.name.multiplayerDisplay,
                                   detail: "\(MultiplayerResourceKind.title(for: hit.kind)), \(hit.handle.multiplayerDisplay)")
                 }
                 .shellCell(Self.resource)
-                Group {
-                    if hit.endorsements.isEmpty { ShellCellFigure(text: "–") } else {
-                        MultiplayerEndorsementChips(endorsements: hit.endorsements, limit: 2)
+                if !compact {
+                    Group {
+                        if hit.endorsements.isEmpty { ShellCellFigure(text: "–") } else {
+                            MultiplayerEndorsementChips(endorsements: hit.endorsements, limit: 2)
+                        }
                     }
+                    .shellCell(Self.endorsed)
                 }
-                .shellCell(Self.endorsed)
                 ShellCellFigure(text: "\(hit.actions.count)").shellCell(Self.actions)
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("teams-hit-\(hit.id)")
+            .modifier(NeedsYouRowReveal(id: reveal))
         }
+    }
+
+    @ViewBuilder private func results(_ results: TeamsSearchResults, isStale: Bool, focus: WindowFocusScope,
+                                      returnTo: NeedsYouReviewState.Return?) -> some View {
+        let result = results.found
+        let earlier = isStale ? ", from an earlier search" : ""
+        table(results, isStale: isStale, focus: focus, returnTo: returnTo)
         if !result.handles.isEmpty {
             ShellBandHeading(title: "People", count: "\(result.handles.count)")
             HStack(spacing: Space.s) {

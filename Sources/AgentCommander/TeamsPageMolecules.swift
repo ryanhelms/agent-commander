@@ -121,6 +121,8 @@ struct TeamsBoardCardView: View {
     @Environment(\.theme) private var theme
     let item: TeamsBoardCard
     let isSelected: Bool
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
     let open: () -> Void
     let claim: () -> Void
 
@@ -150,8 +152,12 @@ struct TeamsBoardCardView: View {
             .accessibilityLabel(spoken)
             .accessibilityHint("Opens the card")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
-            // The card's own button: it gets the keyboard back when the card's aside closes.
-            .pageAsideOpener(widthKey: TeamsBoardBand.asideKey, id: "teams-card-\(card.id)", isOpen: isSelected, open: open)
+            .focusable(true, interactions: [.activate, .edit])
+            .focused(focus, equals: item.key)
+            .accessibilityFocused(spokenRow, equals: item.key)
+            .onKeyPress(.space) { open(); return .handled }
+            .onKeyPress(.return) { open(); return .handled }
+            .accessibilityIdentifier("teams-card-\(card.id)")
             if item.isRunning {
                 MultiplayerSpinner().accessibilityLabel("In progress")
             } else if state == .open {
@@ -193,6 +199,9 @@ struct TeamsBoardColumns: View {
     let columns: [(state: MultiplayerCard.State, cards: [TeamsBoardCard])]
     /// The open card's ID.
     let selected: String?
+    let returnTo: NeedsYouReviewState.Return?
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
     let open: (MultiplayerCard) -> Void
     let claim: (MultiplayerCard) -> Void
 
@@ -221,7 +230,11 @@ struct TeamsBoardColumns: View {
                         }
                         ForEach(column.cards) { item in
                             TeamsBoardCardView(item: item, isSelected: item.id == selected,
+                                               focus: focus, spokenRow: spokenRow,
                                                open: { open(item.card) }, claim: { claim(item.card) })
+                                .modifier(NeedsYouRowReveal(id: returnTo.flatMap {
+                                    $0.id == item.key ? "teams-board-return-\($0.token)" : nil
+                                }))
                                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -theme.motion.travel)))
                         }
                     }
