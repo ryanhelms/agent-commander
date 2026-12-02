@@ -56,7 +56,7 @@ enum ShellConcept: String, CaseIterable, Identifiable, Sendable {
 enum ShellSample {
     static let servers = CommanderServerHealth(online: 2, total: 3)
 
-    static let profile = CommanderProfile(name: "Ryan", handle: "ryan", presence: .online, choice: .auto)
+    static let profile = PeoplePresence.profile(name: "Ryan", handle: "ryan", presence: .online, choice: .auto)
 
     /// The sample inbox: two questions and an approval from local workers, then two approvals, an
     /// access request and a friend request from the network. Q-018 and Q-021 are the Attention
