@@ -124,6 +124,12 @@ test:
 
 test-contracts:
 	GOWORK="$(SDK_GOWORK)" go test -count=1 ./plugin-api ./plugin-api/gen
+	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegationOperationMatchesManagedMCPSchema$$' ./internal/service)"; \
+		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegationOperationMatchesManagedMCPSchema'
+	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegationOperationMatchesManagedMCPSchema$$' ./internal/service
+	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegateCLIImplementsAdvertisedMCPFields$$' ./cmd/agentctl)"; \
+		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegateCLIImplementsAdvertisedMCPFields'
+	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegateCLIImplementsAdvertisedMCPFields$$' ./cmd/agentctl
 
 test-multiplayer-docker:
 	python3 multiplayer/deploy/rehearsal/acceptance.py
