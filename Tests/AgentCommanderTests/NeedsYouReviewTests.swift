@@ -230,7 +230,7 @@ import Testing
 
     @Test func aNetworkRequestsDetailNamesWhoAsksAndWhatItReaches() throws {
         let network = ShellLiveTests.network
-        let approval = try #require(LiveShell.detail(for: "approval:srv-studio/ap-1", pending: [], network: network))
+        let approval = try #require(NeedsYouLiveInbox.detail(for: "approval:srv-studio/ap-1", pending: [], network: network))
         #expect(approval.reference == "ap-1" && approval.prompt.contains("Read docs/retries.md"))
         #expect(approval.identity.first { $0.label == "From" }?.value.contains("jonah") == true)
         #expect(approval.identity.contains { $0.label == "Request ID" && $0.value == "ap-1" && $0.isData })
@@ -239,17 +239,17 @@ import Testing
         #expect(approval.sourceTitle == "Open in Approvals")
 
         // Review leaves the page for the grant sheet, and the review says so.
-        let access = try #require(LiveShell.detail(for: "access:srv-studio/ac-1", pending: [], network: network))
+        let access = try #require(NeedsYouLiveInbox.detail(for: "access:srv-studio/ac-1", pending: [], network: network))
         #expect(access.leavesNote?.contains("grant sheet") == true && !access.answersHere)
 
-        let friend = try #require(LiveShell.detail(for: "friend:srv-studio/fr-1", pending: [], network: network))
+        let friend = try #require(NeedsYouLiveInbox.detail(for: "friend:srv-studio/fr-1", pending: [], network: network))
         #expect(friend.sourceTitle == "Open in People" && friend.prompt.contains("tomas"))
 
         let alert = HarnessAlert(harnessID: "claude", name: "Claude Code", expired: true, since: ShellLiveTests.now)
-        let signIn = try #require(LiveShell.detail(for: alert.inboxID, pending: [], network: network, harnessAlerts: [alert]))
+        let signIn = try #require(NeedsYouLiveInbox.detail(for: alert.inboxID, pending: [], network: network, harnessAlerts: [alert]))
         #expect(signIn.leavesNote?.contains("stays selected") == true && !signIn.answersHere)
 
-        #expect(LiveShell.detail(for: "approval:srv-studio/gone", pending: [], network: network) == nil)
+        #expect(NeedsYouLiveInbox.detail(for: "approval:srv-studio/gone", pending: [], network: network) == nil)
     }
 
     @Test func theSampleInboxHasADetailForEveryRow() {

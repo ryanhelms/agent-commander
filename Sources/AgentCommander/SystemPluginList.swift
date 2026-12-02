@@ -177,3 +177,31 @@ extension CockpitPages {
         return pages
     }
 }
+
+@MainActor
+extension SystemPlugins {
+    /// The inbox figures the window places in navigation.
+    static func inboxReadout(pending: [RequestPresentation], shell: ShellContext,
+                             decided: [NeedsYouItem]) -> (pendingCount: Int, summary: String?) {
+        let inbox = NeedsYouLiveInbox.inbox(pending: pending, network: shell.sessions.network, now: shell.now ?? Date(),
+                                           decided: decided, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
+                                           extra: shell.sessions.plugins?.hooks.inboxItems(now: shell.now ?? Date()) ?? [])
+        return (inbox.pendingCount, inbox.summary)
+    }
+
+    static func inboxDetail(for id: String, pending: [RequestPresentation], shell: ShellContext) -> NeedsYouDetail? {
+        NeedsYouLiveInbox.detail(for: id, pending: pending, network: shell.sessions.network,
+                                 harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
+                                 extra: { shell.sessions.plugins?.hooks.detail(for: $0) })
+    }
+
+    static func inboxPage(pending: [RequestPresentation], shell: ShellContext, decided: [NeedsYouItem],
+                          failures: [String: String], decide: @escaping (NeedsYouInbox, String, NeedsYouDecision) -> Void,
+                          open: @escaping (String) -> Void, reply: @escaping (String) -> Void,
+                          focus: WindowFocus, review: () -> NeedsYouReviewContext) -> AnyView {
+        AnyView(LiveNeedsYouPage(pending: pending, network: shell.sessions.network, decided: decided,
+                                failures: failures, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
+                                extra: { shell.sessions.plugins?.hooks.inboxItems(now: $0) ?? [] }, now: shell.now,
+                                decide: decide, open: open, reply: reply, focus: focus, review: review()))
+    }
+}

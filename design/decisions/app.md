@@ -45,3 +45,7 @@ The Agents and Needs You writer calls capture the selected endpoint before queue
 ## Phase 5 People window session
 
 People owns the live presence choices, the local profile, and the invite panel. Its window session contributes the profile and admin visibility through the existing composition root. The shell renders the profile's label and lamp and passes back the chosen ID, so the optimistic choice and the device’s confirmed state use the same presentation. Teams reads the admin visibility from the composed navigation input. Fixtures supply that input directly. See `PeopleSystemPlugin.swift`, `SystemPluginList.swift` and `PeopleWindowSessionTests` for plugin platform item 5.8.
+
+## Phase 5 Needs You inbox ownership
+
+The Needs You plugin builds the live inbox and the detail for each request. The same builder provides the count, the request detail, and the visible list from the window's current values. The window keeps drafts and exact request IDs and forwards actions through the same handlers. Network and Harness data retain their existing decision and display rules. See `NeedsYouLiveInbox.swift` and the inbox fixtures in `ShellLiveTests` and `NeedsYouReviewTests`.

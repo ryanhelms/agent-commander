@@ -24,7 +24,7 @@ import SwiftUI
 //                                  (+ RunChooser popover), from LiveShell.navigation
 //                      toolbar     ShellToolbarTitle, service state, the plugins' readouts
 //                                  (WindowSurfaces.readouts, ShellWindowSurfaces.swift)
-//                      canvas      banners over the wall above, LiveNeedsYouPage, PreferencesPage
+//                      canvas      banners over the wall above, inbox, PreferencesPage
 //                                  or ShellPlaceholderPage, by the selected place
 //   CockpitView    the live page: binds the window services to CockpitScreen and owns the subscription.
 
@@ -852,9 +852,7 @@ struct CockpitScreen: View {
 
     /// The inbox as the navigation counts it: what waits now, without rows showing an outcome.
     private func shellNavigation(_ shell: ShellContext) -> CommanderNavigation {
-        let inbox = LiveShell.inbox(pending: content.pending, network: shell.sessions.network, now: shell.now ?? Date(),
-                                    decided: ui.needsYouDecided, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                    extra: shell.sessions.plugins?.hooks.inboxItems(now: shell.now ?? Date()) ?? [])
+        let inbox = SystemPlugins.inboxReadout(pending: content.pending, shell: shell, decided: ui.needsYouDecided)
         var navigation = LiveShell.navigation(runs: content.runs, openRunPath: run?.path, composing: ui.composingRun,
                                     place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.sessions.network,
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
@@ -969,23 +967,21 @@ struct CockpitScreen: View {
             project: { shownProject.map { AnyView(projectPage($0, shell)) } },
             // The inbox, with the drafts, outcomes and review the window keeps for it.
             needsYou: {
-                AnyView(LiveNeedsYouPage(pending: content.pending, network: shell.sessions.network, decided: ui.needsYouDecided,
-                                         failures: ui.needsYouFailures, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                         // Operations a plugin's hook blocked, listed by the plugins' own model.
-                                         extra: { shell.sessions.plugins?.hooks.inboxItems(now: $0) ?? [] }, now: shell.now,
-                                         decide: { inbox, id, decision in decide(id, decision, in: inbox, shell) },
-                                         open: { id in openFromInbox(id, shell) },
-                                         reply: { id in
-                                             // A signed-out harness's one answer opens its own sign-in.
-                                             if let harness = HarnessAlert.harnessID(inboxID: id) {
-                                                 shell.sessions.harnesses?.actions.signIn(harness)
-                                             } else {
-                                                 openFromInbox(id, shell)
-                                             }
-                                         },
-                                         // The inbox's rows and review reply bind this window's focus.
-                                         focus: focus,
-                                         review: needsYouReview(shell)))
+                SystemPlugins.inboxPage(pending: content.pending, shell: shell, decided: ui.needsYouDecided,
+                                        failures: ui.needsYouFailures,
+                                        decide: { inbox, id, decision in decide(id, decision, in: inbox, shell) },
+                                        open: { id in openFromInbox(id, shell) },
+                                        reply: { id in
+                                            // A signed-out harness's one answer opens its own sign-in.
+                                            if let harness = HarnessAlert.harnessID(inboxID: id) {
+                                                shell.sessions.harnesses?.actions.signIn(harness)
+                                            } else {
+                                                openFromInbox(id, shell)
+                                            }
+                                        },
+                                        // The inbox's rows and review reply bind this window's focus.
+                                        focus: focus,
+                                        review: { needsYouReview(shell) })
             },
             // What the Preferences page reads: the window's choices, and the way to change them.
             preferences: {
@@ -1159,9 +1155,7 @@ struct CockpitScreen: View {
         let id = state.selectedID
         return NeedsYouReviewContext(
             state: state,
-            detail: id.flatMap { LiveShell.detail(for: $0, pending: content.pending, network: shell.sessions.network,
-                                                  harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                                  extra: { shell.sessions.plugins?.hooks.detail(for: $0) }) },
+            detail: id.flatMap { SystemPlugins.inboxDetail(for: $0, pending: content.pending, shell: shell) },
             now: shell.now ?? Date(),
             // The request's one draft, by its ID: the same text the Attention surfaces hold.
             draft: Binding(get: { id.flatMap { ui.drafts[$0] } ?? "" }, set: { if let id { ui.drafts[id] = $0 } }),
