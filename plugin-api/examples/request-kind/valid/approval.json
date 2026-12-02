@@ -1,0 +1,5 @@
+{
+  "tool": "qa.guard.note_write",
+  "urgency": "urgent",
+  "verbs": { "allow": "Write QA note", "deny": "Keep notes unchanged" }
+}

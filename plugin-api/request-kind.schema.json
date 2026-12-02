@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/request-kind.schema.json",
+  "title": "needs_you.request_kinds entry",
+  "description": "Display metadata for a per-call write tool approval. Needs You declares this point. The schema is self-contained for the contribution registry.",
+  "type": "object",
+  "required": ["tool"],
+  "additionalProperties": false,
+  "properties": {
+    "tool": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "description": "The exact ID of a write tool declared by the contributing plugin."
+    },
+    "urgency": {
+      "enum": ["normal", "urgent"],
+      "description": "The display urgency. Omit to keep the host's default."
+    },
+    "verbs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": { "$ref": "#/$defs/label" },
+        "deny": { "$ref": "#/$defs/label" }
+      },
+      "description": "Display labels for the existing approval choices. Omitted labels keep the host's defaults."
+    }
+  },
+  "$defs": {
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "allOf": [
+        { "pattern": "[^\\s\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]" },
+        { "not": { "pattern": "[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]" } }
+      ]
+    }
+  }
+}

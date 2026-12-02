@@ -70,8 +70,12 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 	}
 	// The coordinator keeps the tools bound when it was created, including
 	// for the recheck after the call.
-	registry := s.tools.forWorker(scope.WorkerID)
-	project := registry.Project(scope.ProjectPath)
+	generation := s.tools.generationForWorker(scope.WorkerID)
+	if generation == nil {
+		respondError(w, denied())
+		return
+	}
+	project := generation.registry.Project(scope.ProjectPath)
 	tool, ok := project.Lookup(invocation.ID, invocation.Version)
 	if !ok {
 		respondError(w, denied())
@@ -107,7 +111,7 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 			writeToolRefusal(w, refusedBy("commander", "Nothing here can approve a write tool, so the call did not run.", ""))
 			return
 		}
-		approved, refusal := approve(r.Context(), bound, descriptor, args)
+		approved, refusal := approve(r.Context(), bound, generation, descriptor, args)
 		if !approved {
 			if r.Context().Err() == nil {
 				writeToolRefusal(w, refusal)
@@ -128,7 +132,7 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 	outcome := hookFailed
 	defer func() { s.hooks.observe(hookToolCall, subject, outcome, nil) }()
 	current, err := s.scopedToolScope(r)
-	if err != nil || current != scope || registry.Project(scope.ProjectPath).Path != project.Path {
+	if err != nil || current != scope || generation.registry.Project(scope.ProjectPath).Path != project.Path {
 		respondError(w, denied())
 		return
 	}
@@ -155,18 +159,7 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 // writeApprover asks the local owner to approve one write tool call and
 // reports whether they allowed exactly this call. The Needs you plugin
 // supplies it (service.approveWrite).
-type writeApprover func(ctx context.Context, scope toolregistry.Scope, d toolregistry.Descriptor, args map[string]any) (bool, ToolRefusal)
-
-// ToolCallApproval is the exact call a tool_approval request approves. The
-// digest covers the run, worker, tool, version, project and arguments.
-type ToolCallApproval struct {
-	Tool        string          `json:"tool"`
-	Version     int             `json:"version"`
-	Description string          `json:"description"`
-	Project     string          `json:"project"`
-	Arguments   json.RawMessage `json:"arguments"`
-	Digest      string          `json:"digest"`
-}
+type writeApprover func(ctx context.Context, scope toolregistry.Scope, generation *toolGeneration, d toolregistry.Descriptor, args map[string]any) (bool, ToolRefusal)
 
 // ToolRefusal is the body of a scoped tool call that did not run, sent with
 // 200 so the agent reads it as the call's result, not as a transport error.

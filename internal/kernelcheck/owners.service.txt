@@ -110,6 +110,7 @@ internal/service/provider_availability.go   harnesses
 internal/service/elicitation.go             needs-you
 internal/service/control_watch.go           needs-you   # ACP permission requests
 internal/service/needs_you_plugin.go        needs-you   # the Needs you plugin's routes
+internal/service/needs_you_points.go        needs-you   # display contracts for write approvals
 internal/service/needs_you_tool_approval.go needs-you  # write tool approvals in Needs you (item 6.4)
 internal/service/questions.go               needs-you   # question endpoints: ask, read, withdraw, reply
 internal/service/network_coordinator.go     network

@@ -190,9 +190,16 @@ func (b *toolBinding) pin(worker string) {
 	b.mu.Unlock()
 }
 
-// forWorker returns the registry the worker was pinned to. A worker the
-// service has not pinned receives the current generation and keeps it.
+// forWorker returns the registry the worker was pinned to.
 func (b *toolBinding) forWorker(worker string) *toolregistry.Registry {
+	if generation := b.generationForWorker(worker); generation != nil {
+		return generation.registry
+	}
+	return nil
+}
+
+// generationForWorker pins the current generation for workers that have none.
+func (b *toolBinding) generationForWorker(worker string) *toolGeneration {
 	if b == nil {
 		return nil
 	}
@@ -203,7 +210,7 @@ func (b *toolBinding) forWorker(worker string) *toolregistry.Registry {
 		generation = b.current
 		b.pins[worker] = generation
 	}
-	return generation.registry
+	return generation
 }
 
 // state returns the current generation and the error of the last load, if
