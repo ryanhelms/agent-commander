@@ -266,6 +266,21 @@ import Testing
                                            temporary: temporary).path == "/tmp/own/app/plugin-contributions.json")
     }
 
+    @Test func aFixtureCacheRejectsAnOverrideThatLinksIntoLiveState() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let support = folder.appending(path: "live", directoryHint: .isDirectory)
+        let linkedOverride = folder.appending(path: "linked")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createSymbolicLink(at: linkedOverride, withDestinationURL: support)
+        let environment = ["AGENT_COMMANDER_HOME": linkedOverride.path]
+
+        #expect(ContributionCache.location(isFixture: true, environment: environment, support: support, temporary: folder).path
+            == folder.appending(path: "agent-commander-fixture/app/plugin-contributions.json").path)
+        #expect(ContributionCache.location(isFixture: false, environment: environment, support: support, temporary: folder).path
+            == linkedOverride.appending(path: "app/plugin-contributions.json").path)
+    }
+
     // MARK: The service stopped
 
     @Test func withTheServiceStoppedTheCachedPlacesStayMarkedOfflineAndSystemPagesDraw() async throws {

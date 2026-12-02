@@ -143,7 +143,7 @@ Sources/AgentCommander/ShellLive.swift
     NeedsYouReviewContext
     QuestionToolCall.waitingLine
 
-[5.6] Network and the tray, app half: 47 entries in 7 files
+[5.6] Network and the tray, app half: 37 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
     LiveNetworkPage
     MultiplayerModel
@@ -164,18 +164,6 @@ Sources/AgentCommander/CommanderWindowRouter.swift
     MultiplayerModel
     MultiplayerRemoteWorker
     MultiplayerSharePage
-    NetworkPlace
-Sources/AgentCommander/ContributionMirror.swift
-    MultiplayerHelperLocator
-Sources/AgentCommander/NetworkPageMolecules.swift
-    MultiplayerAnswer
-    MultiplayerRowVerb
-    MultiplayerSpinner
-    MultiplayerStateLabel
-    MultiplayerSwatch
-    MultiplayerVerbStrip
-    NetworkActionResult
-    NetworkPages
     NetworkPlace
 Sources/AgentCommander/ShellLive.swift
     MultiplayerAccessRequest
