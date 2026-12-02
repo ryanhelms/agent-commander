@@ -52,16 +52,18 @@ func (p *acpV2Inputs) observe(ctx context.Context, source *acpSourcePublisher, s
 		return errors.New("provider permission omitted its offered choices")
 	}
 	choices := acpPermissionChoices(event)
+	approvalTool := acpApprovalTool(event, true)
 	var question service.Question
 	if err := p.api.requestContext(ctx, "POST", p.path+"/questions", map[string]any{
 		"question": request.Prompt, "choices": choices, "provider_turn": service.ACPSessionPermissionScope,
 		"provider_request": request.RequestId, "idempotency_key": request.RequestId,
 		"provider_tool_call_id": acpPermissionToolCallID(event, true),
+		"provider_plan_digest":  acpApprovalPlanDigest(approvalTool),
 	}, &question); err != nil {
 		return err
 	}
 	screen.line(question.ID + " · " + question.Question)
-	recordACPApprovalTool(screen, event, true, question, activity)
+	recordACPApprovalTool(screen, approvalTool, question, activity)
 	if activity != nil {
 		screen.recordEvent(service.ConsoleEvent{Kind: "output", Text: "[Provider event: Permission requested] " + question.Question, ACP: activity})
 	}

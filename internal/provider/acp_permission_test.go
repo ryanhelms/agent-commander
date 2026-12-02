@@ -167,7 +167,17 @@ func TestACPApprovalToolKeepsOnlyExactPendingPlanEvidence(t *testing.T) {
 				q.ProviderToolCallID = "plan-call"
 			}
 			screen := &screen{}
-			recordACPApprovalTool(screen, observation, tc.v2, q, nil)
+			approvalTool := acpApprovalTool(observation, tc.v2)
+			digest := acpApprovalPlanDigest(approvalTool)
+			if tc.wantInput != "" {
+				want := fmt.Sprintf("%x", sha256.Sum256([]byte("# Test the change\nRun the focused suite.")))
+				if digest != want {
+					t.Fatalf("plan digest = %q, want %q", digest, want)
+				}
+			} else if tc.wantName == "ExitPlanMode" && digest != "" {
+				t.Fatalf("observation without plan evidence supplied a digest: %q", digest)
+			}
+			recordACPApprovalTool(screen, approvalTool, q, nil)
 			if tc.wantName == "" {
 				if len(screen.events) != 0 || len(screen.details) != 0 {
 					t.Fatalf("unbound or unrecognized record supplied tool evidence: %+v %+v", screen.events, screen.details)
@@ -195,5 +205,18 @@ func TestACPApprovalToolKeepsOnlyExactPendingPlanEvidence(t *testing.T) {
 				t.Fatalf("approval evidence changed the portable offer: %+v", got)
 			}
 		})
+	}
+}
+
+func TestACPApprovalPlanDigestUsesTheUnchangedMarkdown(t *testing.T) {
+	markdown := "  # Plan café\n\n"
+	detail := &service.ToolDetail{Name: "ExitPlanMode", Input: `{"plan":"  # Plan café\n\n"}`}
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte(markdown)))
+	if got := acpApprovalPlanDigest(detail); got != want {
+		t.Fatalf("plan digest = %q, want %q", got, want)
+	}
+	detail.Input = ""
+	if got := acpApprovalPlanDigest(detail); got != "" {
+		t.Fatalf("permission without a plan supplied a digest: %q", got)
 	}
 }

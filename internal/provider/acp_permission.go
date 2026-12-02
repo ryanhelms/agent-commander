@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"unicode"
@@ -66,20 +68,16 @@ func acpPermissionKinds(event *model.Observation) map[string]string {
 }
 
 // An approval subject can supply a plan that was absent from the earlier tool
-// update. Record it on the existing tool only after the service binds the
-// pending question to that tool.
-func recordACPApprovalTool(screen *screen, event *model.Observation, v2 bool, question service.Question, ref *acpprocessor.Activity) {
-	if question.Status != "pending" || question.ProviderToolCallID == "" {
-		return
-	}
+// update. Read its exact scoped payload before posting the question.
+func acpApprovalTool(event *model.Observation, v2 bool) *service.ToolDetail {
 	request := readScopedACPPermission(event)
 	if request == nil {
-		return
+		return nil
 	}
 	raw := request.ToolCall
 	if v2 {
 		if request.Subject.Type != "tool_call" {
-			return
+			return nil
 		}
 		raw = request.Subject.ToolCall
 	}
@@ -88,19 +86,41 @@ func recordACPApprovalTool(screen *screen, event *model.Observation, v2 bool, qu
 		RawInput               json.RawMessage
 	}
 	if json.Unmarshal(raw, &tool) != nil || strings.TrimSpace(tool.ToolCallID) == "" ||
-		strings.ContainsFunc(tool.ToolCallID, unicode.IsControl) ||
-		consoleToolID(tool.ToolCallID) != question.ProviderToolCallID {
-		return
+		strings.ContainsFunc(tool.ToolCallID, unicode.IsControl) {
+		return nil
 	}
 	name := acpNativeFormToolName(tool.Name, tool.Kind)
 	if name == "" {
-		return
+		return nil
 	}
 	detail := &service.ToolDetail{Kind: "tool", Key: tool.ToolCallID, Name: name, ToolKind: tool.Kind}
 	if name == "ExitPlanMode" {
 		detail.Input = acpApprovalPlanInput(tool.RawInput)
 	}
-	screen.recordDetailed(service.ConsoleEvent{Kind: "tool_update", ToolID: tool.ToolCallID, Name: name, ACP: ref}, detail)
+	return detail
+}
+
+// The question carries a digest of the exact displayed Markdown. The text
+// itself stays in the owner-scoped tool detail.
+func acpApprovalPlanDigest(detail *service.ToolDetail) string {
+	if detail == nil || detail.Name != "ExitPlanMode" || detail.Input == "" {
+		return ""
+	}
+	var plan struct {
+		Markdown string `json:"plan"`
+	}
+	if json.Unmarshal([]byte(detail.Input), &plan) != nil || strings.TrimSpace(plan.Markdown) == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(plan.Markdown))
+	return hex.EncodeToString(sum[:])
+}
+
+func recordACPApprovalTool(screen *screen, detail *service.ToolDetail, question service.Question, ref *acpprocessor.Activity) {
+	if detail == nil || question.Status != "pending" || consoleToolID(detail.Key) != question.ProviderToolCallID {
+		return
+	}
+	screen.recordDetailed(service.ConsoleEvent{Kind: "tool_update", ToolID: detail.Key, Name: detail.Name, ACP: ref}, detail)
 }
 
 // Only the explicitly supplied plan enters the owner-scoped detail. Keep

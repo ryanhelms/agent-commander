@@ -2,10 +2,57 @@ package service
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"agentcommander/internal/acpprocessor"
 )
+
+func TestPermissionPlanDigestBelongsToOneQuestion(t *testing.T) {
+	f := newFixture(t)
+	worker := f.delegate(f.run(), "plan-worker")
+	path := "/v1/workers/" + worker.ID
+	f.call("POST", path+"/state", worker.Token, map[string]string{"state": "working"}, 200, "")
+	f.call("POST", path+"/native-session", "", map[string]any{
+		"session_id": "peer", "harness_instance": "fixture", "peer_capabilities": SessionCapabilities{ProtocolVersion: 2},
+	}, 200, "")
+
+	submit := func(id, digest string, status int) Question {
+		t.Helper()
+		body := f.call("POST", path+"/questions", worker.Token, map[string]any{
+			"question": "Approve this plan?", "choices": []QuestionChoice{{ID: "once", Label: "Allow once"}},
+			"idempotency_key": id, "provider_turn": ACPSessionPermissionScope, "provider_request": id,
+			"provider_tool_call_id": "reused-plan-tool", "provider_plan_digest": digest,
+		}, status, "")
+		var q Question
+		if status < 300 {
+			if err := json.Unmarshal(body, &q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return q
+	}
+
+	legacy := submit("legacy", "", 201)
+	one, two := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	if q := submit("legacy", one, 200); q.ID != legacy.ID || q.ProviderPlanDigest != "" {
+		t.Fatalf("retry changed a legacy permission's evidence: %+v", q)
+	}
+	current := submit("new-request", one, 201)
+	if current.ProviderPlanDigest != one || current.ProviderToolCallID != "reused-plan-tool" {
+		t.Fatalf("new permission lost its own evidence: %+v", current)
+	}
+	if retry := submit("new-request", one, 200); retry.ID != current.ID || retry.ProviderPlanDigest != one {
+		t.Fatalf("identical retry changed permission identity: %+v", retry)
+	}
+	submit("new-request", two, 409)
+	submit("new-request", "", 409)
+	next := submit("next-request", "", 201)
+	if next.ID == current.ID || next.ProviderToolCallID != current.ProviderToolCallID || next.ProviderPlanDigest != "" {
+		t.Fatalf("reused tool inherited a different permission's plan: %+v", next)
+	}
+	submit("invalid", strings.ToUpper(one), 400)
+}
 
 func TestV2PermissionSurvivesForegroundAndDismissesByIdentity(t *testing.T) {
 	f := newFixture(t)
