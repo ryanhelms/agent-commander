@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 // RESULT IMAGES
-// The PNG and GIF images a stored tool record holds, for the opened Pretty line's thumbnail row
+// The retained raster images for the opened Pretty line's thumbnail row
 // and the sentence's `image` tag (DESIGN.md, "Pretty transcript"; spec section H, "Images in
 // results"). Pure values, and the bounded preview decode; the row is `ResultImageRow` in
 // ActivityResultViews.swift.
@@ -16,9 +16,9 @@ import UniformTypeIdentifiers
 //   content   [{"type":"content","content":{"type":"image","mimeType":"image/png","data":"…"}}]
 //             the ACP tool content of the same call, which carries the same bytes again
 //
-// `media_type` and `mimeType` are `image/png` or `image/gif` exactly (`Format`). Each part's
-// bytes must be that format: a GIF labelled `image/png` is a part Commander did not keep, named
-// by the type it states. A GIF is drawn as a still of its first frame.
+// Each part's stated media type must match its bytes. A GIF is drawn as a still of its first
+// frame. When the service writes only the exact ACP image markers into the result, the
+// matching retained content supplies the image data.
 //
 // Nothing is inferred: text that mentions an image, a `type` field in other JSON, another media
 // type and a list that mixes in any other part are all left to the existing renderers. Nothing
@@ -40,11 +40,11 @@ struct ResultImages: Equatable, Sendable {
         var pixels = 32_000_000
     }
 
-    /// A raster format read from a result. Only formats a real provider record has supplied are
-    /// listed: PNG from a Claude ACP Read (#126), GIF from a stock Claude ACP Read (#237).
+    /// A raster format accepted from a typed image part.
     enum Format: String, CaseIterable, Sendable {
         case png = "image/png"
         case gif = "image/gif"
+        case jpeg = "image/jpeg"
 
         var mediaType: String { rawValue }
 
@@ -53,6 +53,7 @@ struct ResultImages: Equatable, Sendable {
             switch self {
             case .png: UTType.png.identifier
             case .gif: UTType.gif.identifier
+            case .jpeg: UTType.jpeg.identifier
             }
         }
 
@@ -87,16 +88,21 @@ struct ResultImages: Equatable, Sendable {
     var isEmpty: Bool { images.isEmpty && unkept.isEmpty }
 
     /// The images of one stored record. The result decides: when it is the exact form, the
-    /// content adds its copy of each part by position. The content alone is read only when the
-    /// record holds no result text.
+    /// content adds its copy of each part by position. Content alone can also supply all parts
+    /// when the result is empty or contains only their exact ACP markers.
     static func read(result: String?, content: String?, limits: Limits = Limits()) -> ResultImages {
         var budget = limits.textBytes
         let resultText = result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let fromResult = parts(resultText, form: .result, limits: limits, budget: &budget)
-        if fromResult == nil, !resultText.isEmpty { return .none }
+        if fromResult == nil, !resultText.isEmpty, !resultText.hasPrefix("[ACP image] ") { return .none }
         let fromContent = parts(content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", form: .content,
                                 limits: limits, budget: &budget)
         guard fromResult != nil || fromContent != nil else { return .none }
+        if fromResult == nil, !resultText.isEmpty {
+            let markers = fromContent?.compactMap(\.resultMarker).joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard resultText == markers else { return .none }
+        }
 
         var images: [Image] = []
         var unkept: [Format] = []
@@ -118,6 +124,7 @@ struct ResultImages: Equatable, Sendable {
     private struct Part {
         var format: Format
         var image: Image?
+        var resultMarker: String?
     }
 
     private enum Form {
@@ -135,11 +142,19 @@ struct ResultImages: Equatable, Sendable {
                 return (source, format)
             case .content:
                 guard Self.has(part, only: ["type", "content"]), part["type"]?.string == "content",
-                      let content = part["content"], Self.has(content, only: ["type", "mimeType", "data", "uri"]),
+                      let content = part["content"], Self.has(content, only: ["type", "mimeType", "data", "uri", "annotations", "_meta"]),
                       content["type"]?.string == "image", let format = Format(stated: content["mimeType"])
                 else { return nil }
                 return (content, format)
             }
+        }
+
+        /// The SDK's content preview joins the non-empty type, MIME and URI with spaces.
+        /// The address is used only to match the preview and never becomes an action here.
+        func resultMarker(_ object: OrderedJSON) -> String? {
+            guard case .content = self, let mimeType = object["mimeType"]?.string else { return nil }
+            return ["[ACP image]", mimeType, object["uri"]?.string ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: " ")
         }
 
         private static func has(_ value: OrderedJSON, only keys: Set<String>) -> Bool {
@@ -165,7 +180,8 @@ struct ResultImages: Equatable, Sendable {
             // A text that ends early ends inside its last part: those bytes are not whole.
             let isCut = reading.isCut && index == items.count - 1
             let data = isCut ? nil : bytes(object["data"]?.string, format: format, limits: limits)
-            found.append(Part(format: format, image: data.map { Image(format: format, data: $0) }))
+            found.append(Part(format: format, image: data.map { Image(format: format, data: $0) },
+                              resultMarker: form.resultMarker(object)))
         }
         return found
     }
@@ -177,28 +193,27 @@ struct ResultImages: Equatable, Sendable {
     private static let pngEndChunk: [UInt8] = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]
     private static let gifSignatures: [[UInt8]] = [Array("GIF87a".utf8), Array("GIF89a".utf8)]
     private static let gifTrailer: UInt8 = 0x3B
+    private static let jpegSignature: [UInt8] = [0xFF, 0xD8, 0xFF]
+    private static let jpegEnd: [UInt8] = [0xFF, 0xD9]
 
     /// The bytes of base64 text when they are a whole image of `format` within the limits.
     /// Nil for anything else, so a shortened, blanked or mislabelled value is never handed to a
     /// decoder.
     static func bytes(_ encoded: String?, format: Format, limits: Limits = Limits()) -> Data? {
-        switch format {
-        case .png: png(encoded, limits: limits)
-        case .gif: gif(encoded, limits: limits)
-        }
+        guard let data = decoded(encoded, limits: limits), isWhole(data, format: format, limits: limits)
+        else { return nil }
+        return data
     }
 
     /// A whole PNG: its signature, a header that states a bounded size, and its closing chunk.
     static func png(_ encoded: String?, limits: Limits = Limits()) -> Data? {
-        guard let data = decoded(encoded, limits: limits) else { return nil }
-        return isWholePNG(data, limits: limits) ? data : nil
+        bytes(encoded, format: .png, limits: limits)
     }
 
     /// A whole GIF: its signature, a bounded logical screen, bounded frames inside that
     /// screen, and its trailer.
     static func gif(_ encoded: String?, limits: Limits = Limits()) -> Data? {
-        guard let data = decoded(encoded, limits: limits) else { return nil }
-        return isWholeGIF(data, limits: limits) ? data : nil
+        bytes(encoded, format: .gif, limits: limits)
     }
 
     /// Whether `data` passes the byte check of `format`. The preview runs it again, so an
@@ -207,6 +222,9 @@ struct ResultImages: Equatable, Sendable {
         switch format {
         case .png: isWholePNG(data, limits: limits)
         case .gif: isWholeGIF(data, limits: limits)
+        case .jpeg:
+            data.starts(with: jpegSignature) && data.suffix(jpegEnd.count).elementsEqual(jpegEnd)
+                && imageSource(data, format: format, limits: limits) != nil
         }
     }
 
@@ -279,6 +297,20 @@ struct ResultImages: Equatable, Sendable {
 
     // MARK: Preview
 
+    /// A format-checked source with bounded dimensions. JPEG must have a complete first image,
+    /// since its start and end markers alone do not validate the intervening segments.
+    private static func imageSource(_ data: Data, format: Format, limits: Limits) -> CGImageSource? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let type = CGImageSourceGetType(source), type as String == format.typeIdentifier,
+              format != .jpeg || CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              isBounded(width: width, height: height, limits: limits)
+        else { return nil }
+        return source
+    }
+
     /// A reduced still of the image's first frame, decoded on this Mac. Nil unless the bytes pass
     /// their format's byte check again, and ImageIO reads them as that format and states a
     /// bounded first frame, so the decoder never builds an image larger than the header said.
@@ -286,12 +318,7 @@ struct ResultImages: Equatable, Sendable {
     @MainActor static func preview(_ image: Image, maxPixel: Int, limits: Limits = Limits()) -> NSImage? {
         let data = image.data
         guard data.count <= SourceAttachment.maximumImageBytes, isWhole(data, format: image.format, limits: limits),
-              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let type = CGImageSourceGetType(source), type as String == image.format.typeIdentifier,
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              isBounded(width: width, height: height, limits: limits)
+              let source = imageSource(data, format: image.format, limits: limits)
         else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -305,7 +332,7 @@ struct ResultImages: Equatable, Sendable {
 }
 
 extension ToolDetailRecord {
-    /// The PNG and GIF images of this record's result, or nil when it holds none. The store
+    /// The usable raster images or fallback descriptors in this result. The store
     /// reads them once when it keeps the record (`images`); a record built elsewhere is read here.
     var resultImages: ResultImages? {
         guard kind == "tool" else { return nil }

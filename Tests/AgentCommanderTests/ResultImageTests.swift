@@ -187,7 +187,7 @@ import UniformTypeIdentifiers
             #"[{"name":"swatch","type":"image","media_type":"image/png"}]"#,
             #"{"result":"# + Self.list(Self.resultPart(data)) + "}",
             // Other media types, and a source that is not base64.
-            #"[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":""# + data + #""}}]"#,
+            #"[{"type":"image","source":{"type":"base64","media_type":"image/svg+xml","data":""# + data + #""}}]"#,
             #"[{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":""# + data + #""}}]"#,
             #"[{"type":"image","source":{"type":"url","media_type":"image/png","url":"https://example.org/a.png"}}]"#,
             // A list that mixes in another part, and a part with a member the form does not have.
@@ -379,15 +379,62 @@ import UniformTypeIdentifiers
         #expect(ResultImages.gif(Self.encoded(badAnimation)) == nil)
     }
 
+    static func jpeg() throws -> Data {
+        let image = try #require(NSBitmapImageRep(data: Self.plum))
+        return try #require(image.representation(using: .jpeg, properties: [:]))
+    }
+
+    @MainActor @Test func aJPEGIsDrawnFromTheExactRetainedContentBesideItsServiceMarker() throws {
+        let jpeg = try Self.jpeg()
+        let marker = "[ACP image] image/jpeg"
+        let content = Self.list(Self.contentPart(Self.encoded(jpeg), mediaType: "image/jpeg"))
+        let record = Self.record(result: marker, content: content)
+        let image = Self.kept(jpeg, .jpeg)
+        #expect(record.resultImages == ResultImages(images: [image], unkept: []))
+        #expect(ResultImages.preview(image, maxPixel: 176)?.size == NSSize(width: 2, height: 2))
+        let (entry, step) = Self.read(record)
+        #expect(step.tag == .image)
+        #expect(ActivityResultSource(entry: entry, step: step, record: record).resultText == marker)
+        #expect(Self.record(result: "[ACP image] image/png", content: content).resultImages == nil)
+        #expect(Self.record(result: marker + "\nAdditional result text.", content: content).resultImages == nil)
+        #expect(Self.record(result: marker, content: nil).resultImages == nil)
+    }
+
+    @Test func exactImageMarkersFollowTheEntireContentListAndItsDeclaredAddresses() throws {
+        let data = try Self.jpeg()
+        let encoded = Self.encoded(data)
+        let jpeg = #"{"type":"content","content":{"type":"image","mimeType":"image/jpeg","uri":"fixture://sample.jpg","data":"\#(encoded)"}}"#
+        let png = Self.contentPart(Self.encoded(Self.plum))
+        let markers = "[ACP image] image/jpeg fixture://sample.jpg\n[ACP image] image/png"
+        let content = Self.list(jpeg, png)
+        let expected = ResultImages(images: [Self.kept(data, .jpeg), Self.kept(Self.plum)], unkept: [])
+        #expect(Self.record(result: markers, content: content).resultImages == expected)
+        #expect(Self.record(result: markers.replacingOccurrences(of: "sample.jpg", with: "other.jpg"),
+                            content: content).resultImages == nil)
+        #expect(Self.record(result: markers, content: Self.list(png, jpeg)).resultImages == nil)
+    }
+
+    @Test func aShortenedMislabeledOrOversizedJPEGUsesTheDeclaredFallback() throws {
+        let jpeg = try Self.jpeg()
+        let invalid = [Self.plum, Data(jpeg.dropLast()), Data([0xFF, 0xD8, 0xFF, 0xFF, 0xD9])]
+        for bytes in invalid {
+            let record = Self.record(result: Self.list(Self.resultPart(Self.encoded(bytes), mediaType: "image/jpeg")))
+            #expect(record.resultImages == ResultImages(images: [], unkept: [.jpeg]))
+        }
+        var limits = ResultImages.Limits()
+        limits.side = 1
+        #expect(ResultImages.bytes(Self.encoded(jpeg), format: .jpeg, limits: limits) == nil)
+    }
+
     @Test func otherImageTypesAndAudioStayWithTheExistingRenderers() {
         let data = Self.encoded(Self.plum)
-        for type in ["image/jpeg", "image/webp", "image/heic", "image/svg+xml", "image/gif; charset=x", "audio/wav"] {
+        for type in ["image/webp", "image/heic", "image/svg+xml", "image/gif; charset=x", "audio/wav"] {
             #expect(Self.record(result: Self.list(Self.resultPart(data, mediaType: type))).resultImages == nil, "\(type)")
             #expect(Self.record(result: nil, content: Self.list(Self.contentPart(data, mediaType: type))).resultImages == nil, "\(type)")
         }
         // One unsupported part makes the whole list not the form.
         let gif = Self.resultPart(Self.encoded(Self.swatchGIF), mediaType: "image/gif")
-        #expect(Self.record(result: Self.list(gif, Self.resultPart(data, mediaType: "image/jpeg"))).resultImages == nil)
+        #expect(Self.record(result: Self.list(gif, Self.resultPart(data, mediaType: "image/svg+xml"))).resultImages == nil)
     }
 
     @Test @MainActor func unkeptPartsGroupByStatedType() {

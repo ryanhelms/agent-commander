@@ -51,7 +51,7 @@ struct ActivityResultSource: Equatable {
     var fields: [String: AGUIValue]? = nil
     /// `callText` is the stored record's full input.
     var callIsStored = false
-    /// The PNG images of the stored record's result, when it is exactly an image result.
+    /// The raster images when the stored record holds an image result.
     var images: ResultImages? = nil
     var audio: ResultAudio? = nil
     /// The typed diff blocks of the stored record's tool content (`ResultChanges.swift`).
@@ -409,7 +409,7 @@ private struct ResultWellLineVoice: ViewModifier {
     }
 }
 
-/// The images of an image result: one thumbnail per distinct PNG or GIF over its media type, then
+/// The images of an image result: one thumbnail per distinct raster over its media type, then
 /// the fallback sentence, naming the stated type, for each part whose bytes were not kept. Each
 /// thumbnail is decoded on this Mac from the bytes in the record, reduced as it is read; a GIF
 /// shows its first frame, still. Nothing is fetched.

@@ -223,6 +223,16 @@ private actor Reads {
         #expect(pretty(messages).map(\.id) == ["w:2", "w:3#group", "w:4"])
     }
 
+    @Test func aJPEGRetainedByItsOriginalReplyChunkIsAvailableForPreview() throws {
+        let image = try mark("image")
+        let bytes = try ResultImageTests.jpeg()
+        let jpeg = bytes.base64EncodedString()
+        let content = #"{"type":"image","mimeType":"image/jpeg","data":"\#(jpeg)"}"#
+        let records = try page([observation(cursor: "c-3", content: content)]).observations
+        let expected = ResultImages(images: [.init(format: .jpeg, data: bytes)], unkept: [])
+        #expect(ReplyAttachment.find(image, in: records) == .image(expected))
+    }
+
     @Test func unusableOriginalImageBytesKeepTheDeclaredFormatAndNeverUseAURL() throws {
         let image = try mark("image")
         for content in [
