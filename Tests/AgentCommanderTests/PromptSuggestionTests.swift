@@ -264,6 +264,14 @@ private func store(_ source: Source) -> PromptSuggestionStore {
             let folder = URL(fileURLWithPath: path, isDirectory: true)
             try await ShellRenderTests.write(composer(), "pretty-suggestions", theme: .console, to: folder,
                                             size: CGSize(width: 340, height: 170))
+            let many = (1...18).map { "Inspect saved fixture result \($0)" }
+            let crowded = VStack {
+                PrettySuggestionChips(prompts: many, metrics: PrettyMetrics(.regular), choose: { _ in })
+                TextField("Follow-up draft", text: .constant(""))
+            }
+            .padding().background(Term.background)
+            try await ShellRenderTests.write(crowded, "pretty-suggestions-many", theme: .console, to: folder,
+                                            size: CGSize(width: 340, height: 165))
         }
     }
 

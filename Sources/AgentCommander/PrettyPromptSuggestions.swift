@@ -334,11 +334,25 @@ struct PrettySuggestionChips: View {
     let prompts: [String]
     let metrics: PrettyMetrics
     let choose: (String) -> Void
+    @State private var chipHeight: CGFloat = 0
 
     static let groupLabel = "Suggested prompts"
     static let hint = "Fills the message box. It does not send."
 
     var body: some View {
+        let rowHeight = metrics.detailSize + 12
+        let limit = 3 * rowHeight + 12
+        ScrollView(.vertical) {
+            chips.frame(maxWidth: .infinity, alignment: .topLeading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chipHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(limit, max(chipHeight, rowHeight)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Self.groupLabel)
+    }
+
+    private var chips: some View {
         PrettyChipFlow(spacing: 6) {
             ForEach(Array(prompts.enumerated()), id: \.offset) { _, prompt in
                 Button { choose(prompt) } label: {
@@ -351,8 +365,6 @@ struct PrettySuggestionChips: View {
                 .accessibilityHint(Self.hint)
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Self.groupLabel)
     }
 }
 
