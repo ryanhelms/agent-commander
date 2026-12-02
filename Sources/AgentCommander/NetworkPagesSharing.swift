@@ -591,7 +591,7 @@ struct NetworkApprovalsPage: View {
         .accessibilityHidden(shown == .full)
         .overlay {
             if shown == .full, let key {
-                fullReview(opened, key: key, width: width).transition(.opacity)
+                fullReview(opened, key: key, width: width).id(key).transition(.opacity)
             }
         }
         .animation(theme.motion.animation(theme.motion.standard), value: shown)
@@ -682,6 +682,7 @@ struct NetworkApprovalsPage: View {
                 bar(opened, key: key, shown: .aside, width: width).themePanel()
                 inspector(opened)
             }
+            .id(key)
         }
     }
 
