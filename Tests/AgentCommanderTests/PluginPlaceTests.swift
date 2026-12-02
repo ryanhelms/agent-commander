@@ -88,7 +88,7 @@ let pluginPlaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_PLA
         #expect(listed.place("example.pages.place")?.mark == .symbol("list.bullet.rectangle"))
         #expect(mirror.registry.thirdPartyPlaces == ["example.pages.place"])
         // A window elsewhere stays where it is.
-        #expect(PluginPlace.afterWithdrawal(of: PluginPlace.installed, from: before, to: mirror.registry.thirdPartyPlaces) == nil)
+        #expect(SystemPlugins.placeAfterWithdrawal(of: PluginPlace.installed, from: before, to: mirror.registry.thirdPartyPlaces) == nil)
 
         let target = try #require(mirror.registry.thirdPartyPage(for: "example.pages.place"))
         #expect(target == PluginPlaceTarget(place: "example.pages.place", plugin: "example.pages", pluginName: "Page example",
@@ -102,8 +102,8 @@ let pluginPlaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_PLA
         #expect(Self.pluginSections(ShellContributionsTests.live(mirror.registry)).isEmpty)
         #expect(mirror.registry.thirdPartyPage(for: "example.pages.place") == nil)
         #expect(mirror.registry.pages(for: "example.pages.place").isEmpty)
-        #expect(PluginPlace.afterWithdrawal(of: "example.pages.place", from: enabled, to: mirror.registry.thirdPartyPlaces) == PluginPlace.installed)
-        #expect(PluginPlace.afterWithdrawal(of: LiveShell.wall, from: enabled, to: mirror.registry.thirdPartyPlaces) == nil)
+        #expect(SystemPlugins.placeAfterWithdrawal(of: "example.pages.place", from: enabled, to: mirror.registry.thirdPartyPlaces) == PluginPlace.installed)
+        #expect(SystemPlugins.placeAfterWithdrawal(of: LiveShell.wall, from: enabled, to: mirror.registry.thirdPartyPlaces) == nil)
 
         // Enabled again: it is back in the same place.
         mirror.apply(Self.frame(example.entries, revision: 3))

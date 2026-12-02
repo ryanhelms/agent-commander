@@ -17,12 +17,26 @@ import SwiftUI
         readMQTT = mqtt
     }
 
+    convenience init(store: PluginsWindowStore, mqtt: @escaping @MainActor () -> MQTTContext?) {
+        self.init(plugins: {
+            PluginsContext(feed: store.plugins, releases: store.pluginReleases, registry: store.contributions.registry)
+        }, mqtt: mqtt)
+    }
+
     var plugins: PluginsContext? { readPlugins() }
     var mqtt: MQTTContext? { readMQTT() }
+
+    /// Uses the window's checkouts in run order, then adds the projects with existing grants.
+    func context(checkouts: [(path: String, name: String)]) -> PluginsContext? {
+        guard var context = plugins else { return nil }
+        let known = checkouts.map { PluginProject(path: $0.path, name: $0.name) }
+        context.projects = PluginProject.choices(known: known, plugins: context.plugins)
+        return context
+    }
 }
 
 extension WindowSessions {
-    private var pluginsSession: PluginsWindowSession? { session(PluginsWindowSession.self, for: PluginsSystemPlugin.pluginID) }
+    fileprivate var pluginsSession: PluginsWindowSession? { session(PluginsWindowSession.self, for: PluginsSystemPlugin.pluginID) }
     /// The installed tool plugins, with the grant intents. Nil shows the Plugins mode as unavailable.
     var plugins: PluginsContext? { pluginsSession?.plugins }
     /// The MQTT Bridge plugin's panel. Nil leaves its place without a page.
@@ -31,7 +45,7 @@ extension WindowSessions {
 
 struct PluginsSystemPlugin: CommanderSystemPlugin {
     static let pluginID = "commander.plugins"
-    /// The Plugins page. The window draws it with its own checkouts and selection (CockpitPages).
+    /// The inventory page, built with the window's checkouts and selection (CockpitPages).
     static let pluginsPage = "\(pluginID).plugins"
     let id = PluginsSystemPlugin.pluginID
     let name = "Plugins"
@@ -52,6 +66,22 @@ struct PluginsSystemPlugin: CommanderSystemPlugin {
          PageContribution(Self.pluginsPage, draws: { PluginPlace.hasPage($0) }) { $0.cockpit.page(Self.pluginsPage) }]
     }
 
+    @MainActor static func inventoryPage(sessions: WindowSessions, place: String, crumbs: [String],
+                                         checkouts: [(path: String, name: String)], shown: Binding<String?>,
+                                         openPanel: @escaping (String) -> Void) -> AnyView {
+        var unavailable = PluginsContext()
+        unavailable.link = .unavailable
+        return AnyView(PluginsPage(place: place, crumbs: crumbs,
+                                   context: sessions.pluginsSession?.context(checkouts: checkouts) ?? unavailable,
+                                   shown: shown, openPanel: openPanel))
+    }
+
+    /// Problems leaves the list once every plugin passes, and a panel when its plugin is removed.
+    /// The mode stays open.
+    func fallbackPlace(for place: String) -> String? {
+        PluginPlace.hasPage(place) ? PluginPlace.installed : nil
+    }
+
     // MARK: Commands
 
     var commands: [CockpitShortcut] { [.mode(5, name)] }
@@ -68,8 +98,9 @@ struct PluginsSystemPlugin: CommanderSystemPlugin {
         let grant = WindowSheetSlot(id: "\(id).grant", order: 100, item: {
             sessions.plugins?.draft.map { draft in
                 WindowSheet(id: "\(draft.id)") {
-                    AnyView(PluginGrantSheet(draft: draft, projects: input?.context().projects ?? [],
-                                             actions: sessions.plugins?.actions ?? PluginActions()))
+                    let projects = input.flatMap { sessions.pluginsSession?.context(checkouts: $0.checkouts())?.projects } ?? []
+                    return AnyView(PluginGrantSheet(draft: draft, projects: projects,
+                                                    actions: sessions.plugins?.actions ?? PluginActions()))
                 }
             }
         }, dismiss: { sessions.plugins?.actions.closeGrant() })
@@ -87,10 +118,9 @@ struct PluginsSystemPlugin: CommanderSystemPlugin {
     }
 }
 
-/// What the window keeps for the Plugins sheets: the plugins as its page shows them, with the
-/// window's own checkouts offered first in the grant form. Read only while the grant shows.
+/// The window's own checkouts, read only while the grant shows.
 struct PluginsSurfaceInput {
-    let context: @MainActor () -> PluginsContext
+    let checkouts: @MainActor () -> [(path: String, name: String)]
 }
 
 extension PluginPlace {
