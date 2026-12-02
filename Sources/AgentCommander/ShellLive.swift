@@ -249,7 +249,6 @@ enum LiveShell {
     static func navigation(runs: [RunSummary], openRunPath: String?, composing: Bool, place: String,
                            needsYou: Int, network: ShellNetwork, isOnline: Bool = true,
                            showsHosts: Bool = false, serviceHost: String? = nil,
-                           harnesses: HarnessTally = HarnessTally(),
                            plugins: PluginTally = PluginTally(),
                            projects entries: [ProjectEntry]? = nil, openRunID: String? = nil,
                            canOpenFolder: Bool = false,
@@ -263,7 +262,7 @@ enum LiveShell {
         let state = ShellNavigationState.system(isOnline: isOnline, runCount: runs.count, projects: entries,
                                                 canOpenFolder: canOpenFolder, needsYou: needsYou, network: network,
                                                 showsHosts: showsHosts, serviceHost: serviceHost,
-                                                harnesses: harnesses, plugins: plugins, inputs: inputs)
+                                                plugins: plugins, inputs: inputs)
         var navigation = registry.navigation(state, selection: place)
 
         let known = Set(navigation.places.map(\.id))

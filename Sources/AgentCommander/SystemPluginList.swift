@@ -18,6 +18,11 @@ extension SystemPlugins {
         InboxSystemPlugin(source: ChatMailboxSource.live),
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
+
+    /// Opens an inbox sign-in item at the place and harness the feature owns.
+    static func harnessSignInDestination(for inboxID: String) -> (harness: String, place: String)? {
+        HarnessAlert.harnessID(inboxID: inboxID).map { ($0, HarnessPlace.signIn) }
+    }
 }
 
 extension WindowSessions {
@@ -76,11 +81,11 @@ extension WindowSessions {
     }
 
     /// What the window's sessions give its navigation themselves, each filed under the ID of the
-    /// plugin that reads it: the person's profile and whether they administer a server. The shell
-    /// passes it on unread (`LiveShell.navigation`).
+    /// plugin that reads it. The shell passes it on unread (`LiveShell.navigation`).
     var navigationInputs: ShellNavigationState {
         var state = ShellNavigationState()
         state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
+        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses?.tally
         return state
     }
 
@@ -139,7 +144,7 @@ extension ShellNavigationState {
     /// and its admin fact goes into the network's input, where Teams reads it.
     static func system(isOnline: Bool, runCount: Int, projects: [ProjectEntry], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
-                       harnesses: HarnessTally, plugins: PluginTally,
+                       plugins: PluginTally,
                        inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
         var state = inputs
         state.isOnline = isOnline
@@ -151,7 +156,6 @@ extension ShellNavigationState {
         state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] = network
         state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
             HostsNavigationInput(showsHosts: showsHosts, serviceHost: serviceHost)
-        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
         state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins
         return state
     }

@@ -51,9 +51,11 @@ import Testing
         plugins.problems = 1
         plugins.hasMQTT = true
         network.isAdmin = true
+        var inputs = ShellNavigationState()
+        inputs[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
         return LiveShell.navigation(runs: ShellLiveTests.runs, openRunPath: nil, composing: false, place: LiveShell.wall,
-                                    needsYou: 2, network: network, showsHosts: true, harnesses: harnesses, plugins: plugins,
-                                    canOpenFolder: true)
+                                    needsYou: 2, network: network, showsHosts: true, plugins: plugins,
+                                    canOpenFolder: true, inputs: inputs)
     }
 
     /// The page the `if`/`else` chain in `CockpitView.shellCanvas` gave a place, in its order.

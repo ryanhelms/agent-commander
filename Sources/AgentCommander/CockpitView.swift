@@ -859,7 +859,6 @@ struct CockpitScreen: View {
                                     place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.sessions.network,
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
                                     serviceHost: shell.sessions.hosts?.serviceName,
-                                    harnesses: shell.sessions.harnesses?.tally ?? HarnessTally(),
                                     plugins: shell.sessions.plugins?.tally ?? PluginTally(),
                                     // Without a project list (a fixture) the group is the runs' directories.
                                     projects: content.projects.isEmpty ? nil : content.projects,
@@ -977,8 +976,8 @@ struct CockpitScreen: View {
                                          open: { id in openFromInbox(id, shell) },
                                          reply: { id in
                                              // A signed-out harness's one answer opens its own sign-in.
-                                             if let harness = HarnessAlert.harnessID(inboxID: id) {
-                                                 shell.sessions.harnesses?.actions.signIn(harness)
+                                             if let destination = SystemPlugins.harnessSignInDestination(for: id) {
+                                                 shell.sessions.harnesses?.actions.signIn(destination.harness)
                                              } else {
                                                  openFromInbox(id, shell)
                                              }
@@ -1127,10 +1126,10 @@ struct CockpitScreen: View {
     /// its page: an approval in Approvals with its review beside it, an access request in
     /// Approvals, a friend request in People.
     private func openFromInbox(_ id: String, _ shell: ShellContext) {
-        if let harness = HarnessAlert.harnessID(inboxID: id) {
+        if let destination = SystemPlugins.harnessSignInDestination(for: id) {
             // A signed-out harness opens in the Harnesses mode, shown in the inspector.
-            ui.harnessShown = harness
-            show(place: HarnessPlace.signIn)
+            ui.harnessShown = destination.harness
+            show(place: destination.place)
             return
         }
         if let link = NetworkDeepLink(inboxID: id) {
