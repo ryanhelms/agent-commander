@@ -164,6 +164,11 @@
       "in_usage": true
     },
     {
+      "name": "network-receipt",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
       "name": "persistent-acp",
       "dispatcher": "run",
       "in_usage": false
@@ -1954,6 +1959,10 @@
     },
     {
       "scope": "cli/network-online",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/network-receipt",
       "reason": "subcommands and options are opaque"
     },
     {
