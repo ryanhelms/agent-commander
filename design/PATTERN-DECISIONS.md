@@ -183,6 +183,8 @@ These scenarios group later work by milestone. Pick the relevant case as a featu
 
 An ordinary question can be withdrawn by its authenticated requester using the existing Correlation Identifier. The Message Store retains the question as cancelled so history and retries can still resolve it. A wait timeout leaves the question pending. Provider approvals and answered questions keep their own lifecycle.
 
+Managed CLI and MCP question waits share the Needs You Polling Consumer over the existing addressed question route. The same bounded deadline, caller cancellation and persistent SSH behavior apply to both adapters. A pending result after an interruption is an earlier service-authorized observation, not delivery-time policy reauthorization. [Shared wait](../internal/needsyou/question_wait.go) · [MCP deadline regression](../internal/mcpbridge/wait_deadline_test.go)
+
 ## Local SDK runtime
 
 For new built-in sessions the local launcher prefers the installed ACP adapter. A service can require ACP or select the legacy Claude runner for future assignments. A configured adapter that cannot start reports an error. The job record binds each existing worker to the executable, runner and native session selected for that assignment.

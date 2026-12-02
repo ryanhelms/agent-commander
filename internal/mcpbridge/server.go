@@ -6,11 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"time"
 
 	"agentcommander/internal/localapi"
+	"agentcommander/internal/needsyou"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -131,67 +131,7 @@ func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, a
 		return c.Do(ctx, "POST", workerPath+"/questions", in)
 	})
 	register(s, "commander_wait", "Wait for your question to be answered or cancelled. A pending result means it is still open.", func(ctx context.Context, in waitInput) (json.RawMessage, error) {
-		id, err := localapi.Segment(in.Request)
-		if err != nil {
-			return nil, err
-		}
-		seconds := in.Seconds
-		if seconds <= 0 {
-			seconds = 15
-		}
-		if seconds > 45 {
-			seconds = 45
-		}
-		waitCtx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
-		defer cancel()
-		ticker := time.NewTicker(450 * time.Millisecond)
-		defer ticker.Stop()
-		var last json.RawMessage
-		finish := func() (json.RawMessage, error) {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if last != nil {
-				// Preserve the last service-authorized pending snapshot. This
-				// legacy behavior is not delivery-time policy reauthorization.
-				return last, nil
-			}
-			return nil, waitCtx.Err()
-		}
-		for {
-			// The deadline also applies during the GET. Check before starting a
-			// new request, and give caller cancellation precedence over the last
-			// pending response.
-			if waitCtx.Err() != nil {
-				return finish()
-			}
-			b, err := c.Do(waitCtx, "GET", workerPath+"/questions/"+id, nil)
-			if waitCtx.Err() != nil {
-				return finish()
-			}
-			if err != nil {
-				var transport *url.Error
-				if !persistentWait || !errors.As(err, &transport) {
-					return nil, err
-				}
-			} else {
-				var q struct {
-					Status string `json:"status"`
-				}
-				if decodeErr := json.Unmarshal(b, &q); decodeErr != nil {
-					return nil, decodeErr
-				}
-				if q.Status != "pending" {
-					return b, nil
-				}
-				last = b
-			}
-			select {
-			case <-waitCtx.Done():
-				return finish()
-			case <-ticker.C:
-			}
-		}
+		return needsyou.WaitQuestion(ctx, c, workerPath, in.Request, in.Seconds, persistentWait)
 	})
 	register(s, "commander_withdraw_question", "Withdraw your own pending ordinary question when developer input is no longer needed. Keeps the original question in history.", func(ctx context.Context, in withdrawInput) (json.RawMessage, error) {
 		id, err := localapi.Segment(in.Request)
