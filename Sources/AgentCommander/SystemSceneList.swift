@@ -42,6 +42,7 @@ struct SystemScenes: Scene {
             .environment(model.compactions)
             .environment(model.replyAttachments)
             .environment(model.sessionMessages)
+            .environment(model.promptSuggestions)
             // The registry and what its contributed surfaces share, for the views that draw them.
             .environment(model.contributions)
             .environment(model.contributionHost)

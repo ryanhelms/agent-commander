@@ -104,6 +104,7 @@ enum PrettyContent {
     }
 
     static func isSubstantive(_ entry: TranscriptEntry) -> Bool {
+        guard !entry.isPromptSuggestions else { return false }
         switch entry.kind {
         case .prose(let text, _): return !isBlank(text)
         case .tool: return true

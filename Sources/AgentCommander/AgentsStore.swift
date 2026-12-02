@@ -50,6 +50,8 @@ final class AgentsStore {
     let replyAttachments: ReplyAttachmentStore
     /// The sender and text of each message from another session, read from its source records.
     let sessionMessages: SessionMessageStore
+    /// The focused composer's prompts from the worker's exact live suggestion update.
+    let promptSuggestions: PromptSuggestionStore
 
     init(service: ServiceConnection, selectionDefaults: UserDefaults) {
         self.service = service
@@ -60,6 +62,7 @@ final class AgentsStore {
         compactions = CompactionFixture.isRequested ? CompactionFixture.store : .live(reader: reader)
         replyAttachments = .live(reader: reader)
         sessionMessages = .live(reader: reader)
+        promptSuggestions = .live(reader: reader)
         toolDetails = ToolDetailStore(source: ToolDetailSource(
             page: { try await reader.toolDetails($0, after: $1) },
             record: { try await reader.toolDetail($0, key: $1) },
@@ -88,6 +91,7 @@ final class AgentsStore {
         compactions.serviceChanged()
         replyAttachments.serviceChanged()
         sessionMessages.serviceChanged()
+        promptSuggestions.serviceChanged()
         followUpAttempts = [:]
         workerActions = []
         isStopping = false

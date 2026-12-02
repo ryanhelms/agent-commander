@@ -141,7 +141,7 @@ struct WorkerTile: View {
                 // The message box: it queues while a turn runs, and Stop interrupts the turn.
                 PrettyComposer(workerName: worker.name, isWorking: worker.isInTurn,
                                queued: worker.queuedMessages, send: sendInput, context: actions.followUpContext,
-                               removeQueued: actions.removeQueued, stop: actions.interrupt)
+                               removeQueued: actions.removeQueued, stop: actions.interrupt, suggestionWorker: worker)
             }
         }
         .harnessConsoleSurface(worker.client, attention: isPending)

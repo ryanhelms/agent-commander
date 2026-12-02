@@ -65,6 +65,8 @@ struct TranscriptOrigin: Equatable, Sendable {
     /// for, in the order they arrived. Pretty draws the message those records hold; see
     /// `SessionMessage`.
     var sessionMessages: [SessionMessageMark] = []
+    /// The exact live record whose prompts the focused composer can offer.
+    var promptSuggestions: PromptSuggestionMark? = nil
     /// Set on a provider notice: the level its reference states, when it states one. Pretty keeps
     /// a warning, an error and a notice with no level in the open; see `NoticeMark`.
     var notice: NoticeMark? = nil
@@ -248,6 +250,7 @@ extension TranscriptOrigin {
         compaction = CompactionMark(message: message, acp: acp)
         replyAttachment = ReplyAttachmentMark(message: message, acp: acp)
         sessionMessages = SessionMessageMark.marks(message: message, acp: acp)
+        promptSuggestions = PromptSuggestionMark(message: message, acp: acp)
         notice = NoticeMark(message: message, acp: acp)
         planIdentity = Self.planIdentity(kind: kind, acp: acp)
         planIsLive = planIdentity != nil && acp["source"]?.stringValue == ConversationChunks.liveSource

@@ -4,6 +4,10 @@ This chapter is part of the [canonical pattern decision record](../PATTERN-DECIS
 
 Follow the [shared pattern rules](../../.codex/rules/DESIGN-PATTERNS.md) when adding or changing a decision. The app owns its [kernel owner map](../../internal/kernelcheck/owners.app.txt) and [allow-list](../../internal/kernelcheck/allowlist.app.txt). The service owns the generated Swift exemption.
 
+## Pretty prompt suggestions
+
+The focused worker’s composer offers suggestions from the latest live update. Its source record must match the worker’s bound ACP session, cursor, turn and reported count. A newer update replaces the previous prompts. A zero count or a newer update without readable source clears the chips. Selecting a chip fills the empty draft and focuses the editor. Sending remains a separate action and an accepted send retires that update. The composer keeps drafts and attachments the developer has already entered.
+
 ## Phase 5 shared vocabulary
 
 The native shell and declarative page renderer share direct, theme-resolved components for status lamps, avatars, bands, fields, and output wells. The `Theme` prefix distinguishes this vocabulary from existing cockpit components that draw differently. Each component retains its dimensions, accessibility labels, and focus behavior. Network-specific row actions stay in the Network feature.
