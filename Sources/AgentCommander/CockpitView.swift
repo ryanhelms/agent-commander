@@ -26,7 +26,7 @@ import SwiftUI
 //                                  (WindowSurfaces.readouts, ShellWindowSurfaces.swift)
 //                      canvas      banners over the wall above, LiveNeedsYouPage, PreferencesPage
 //                                  or ShellPlaceholderPage, by the selected place
-//   CockpitView    the live page: binds CockpitModel to CockpitScreen and owns the subscription.
+//   CockpitView    the live page: binds the window services to CockpitScreen and owns the subscription.
 
 /// Presentation state keyed by stable IDs. It survives data refreshes and belongs to the feature
 /// layer, never to a component: zoom, collapsed groups, the split, and one draft per request.
@@ -447,7 +447,7 @@ struct FixtureNavigation {
 struct WorkspaceToolbar: ToolbarContent {
     @Binding var sidebarExpanded: Bool
     let crumbs: [String]
-    let connection: CockpitModel.Connection
+    let connection: ServiceConnection.State
     /// The headless host whose service is in use. Nil for this Mac's.
     var serviceHost: String? = nil
     /// Workspace search is offered only where a search action exists.

@@ -38,9 +38,6 @@ final class CommanderWindowServices {
     }
 }
 
-// The existing scene still constructs the window's services through this name during #381.
-typealias CockpitModel = CommanderWindowServices
-
 extension CommanderWindowServices {
     var workspacePresentation: WorkspacePresentation {
         WorkspacePresentation(agents: agents, needsYou: needsYou)
@@ -70,8 +67,6 @@ extension CommanderWindowServices {
     var agentsSession: AgentsWindowSession { agents.agentsSession }
     var selectedID: String? { agents.selectedID }
     var serviceGeneration: Int { service.generation }
-    // Used by the existing toolbar declarations during #381.
-    typealias Connection = ServiceConnection.State
     var connection: ServiceConnection.State { service.state }
     var notice: String? {
         get { agents.notice }
