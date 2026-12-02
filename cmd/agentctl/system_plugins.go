@@ -21,6 +21,7 @@ func systemCommands() []command {
 		projectCommand,
 		catalogCommand,
 		pluginsCommand,
+		listToolsCommand,
 		listCommand,
 		showCommand,
 		statusCommand,
