@@ -29,22 +29,31 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
     @Test func openingAndReadingNeverMovesTheTray() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-read")
         defer { model.close() }
+        let ui = CockpitPresentationState()
         let state = NetworkPagesLiveState()
+        let sessions = Self.window(model, pages: state)
         let (intents, actions) = Self.pages(model, state)
+        func open(_ place: String, _ item: CommanderOpenRequest.Item, on server: String) {
+            sessions.openWindowRequest(.init(place: place, server: server, item: item), in: ui)
+            #expect(ui.shellPlace == place)
+        }
         // The tray is on a form the person is filling in.
         model.startAddServer()
         let tray = model.route
 
         let handoff = try #require(model.share.allHandoffs.first)
-        actions.openHandoff(handoff.item.request, handoff.server)
-        #expect(state.route == .share(handoff.server, .handoffDetail(request: handoff.item.request)))
+        open(NetworkPlace.handoffs, .handoff(request: handoff.item.request), on: handoff.server)
+        let route = MultiplayerTrayRoute.share(handoff.server, .handoffDetail(request: handoff.item.request))
+        #expect(state.route == route)
+        open(NetworkPlace.handoffs, .handoff(request: handoff.item.request), on: "unknown-server")
+        #expect(state.route == route)
 
-        actions.openThread(handoff.item.request, handoff.item.title, handoff.server)
+        open(NetworkPlace.threads, .thread(request: handoff.item.request, title: handoff.item.title), on: handoff.server)
         #expect(state.thread == .loading)
         await Self.settle(model) { state.thread != .loading }
         #expect(state.thread.value != nil)
 
-        actions.openAudit("", Self.home)
+        open(NetworkPlace.audit, .audit(resource: ""), on: Self.home)
         await Self.settle(model) { state.audit != .loading }
         #expect(state.audit.value != nil)
 
@@ -58,6 +67,188 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         let content = NetworkPagesContent(model: model, state: state)
         #expect(content.route == .home && content.audit == state.audit)
         #expect(model.route == tray)
+    }
+
+    private static func window(_ model: MultiplayerModel, pages: NetworkPagesLiveState = NetworkPagesLiveState()) -> WindowSessions {
+        let sessions = WindowSessions()
+        sessions.install(NetworkWindowSession.live(model: model, pages: pages, workerIDs: { [] }, showPanel: {}),
+                         for: NetworkSystemPlugin.pluginID)
+        return sessions
+    }
+
+    @Test func eachNetworkWindowOwnsOneViewerAndLeavesOtherViewersOpen() {
+        let model = MultiplayerModel(client: nil)
+        let first = Self.window(model)
+        let second = Self.window(model)
+
+        model.open()
+        first.setNetworkVisible(true)
+        first.setNetworkVisible(true)
+        second.setNetworkVisible(true)
+        #expect(model.viewers == 3)
+
+        first.setNetworkVisible(false)
+        first.setNetworkVisible(false)
+        #expect(model.viewers == 2)
+        first.setNetworkVisible(true)
+        #expect(model.viewers == 3)
+
+        second.setNetworkVisible(false)
+        first.setNetworkVisible(false)
+        #expect(model.viewers == 1)
+        model.close()
+        #expect(model.viewers == 0)
+    }
+
+    @Test func shareMenusUseTheWindowNetworkModelAndRequireAnExactTarget() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-share-menu")
+        defer { model.close() }
+        let available = Self.window(model)
+        let unavailable = Self.window(MultiplayerModel(client: nil))
+        #expect(SystemPlugins.networkRepositoryShare(path: "/fixture/repo", name: "Repo", in: available) != nil)
+        #expect(SystemPlugins.networkWorkerShare(id: "worker-1", name: "Worker", in: available) != nil)
+        #expect(SystemPlugins.networkRepositoryShare(path: "", name: "Repo", in: available) == nil)
+        #expect(SystemPlugins.networkWorkerShare(id: "", name: "Worker", in: available) == nil)
+        #expect(SystemPlugins.networkRepositoryShare(path: "/fixture/repo", name: "Repo", in: unavailable) == nil)
+        #expect(SystemPlugins.networkWorkerShare(id: "worker-1", name: "Worker", in: unavailable) == nil)
+    }
+
+    @Test func teamsGrantOpensSharedOnlyInItsOwningWindow() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-teams-grant")
+        defer { model.close() }
+        let own = NetworkPagesLiveState()
+        let other = NetworkPagesLiveState()
+        let session = try #require(Self.window(model, pages: own).networkSession)
+        let otherSession = try #require(Self.window(model, pages: other).networkSession)
+        let resource = try #require(model.session(Self.home)?.status?.resources.first?.id)
+
+        model.startAddServer()
+        let tray = model.route
+        let original = model.share.grantDraft
+        #expect(otherSession.shareTeamsResource(resource, on: "unknown-server") == nil)
+        #expect(model.share.grantDraft == original)
+        #expect(other.selection.grant == nil)
+
+        #expect(session.shareTeamsResource(resource, on: Self.home) == NetworkPlace.shared)
+        #expect(model.share.grantDraft.server == Self.home)
+        #expect(model.share.grantDraft.resourceID == resource)
+        #expect(model.share.grantDraft.approval == .ask)
+        #expect(own.selection.grant == Self.home)
+        #expect(other.selection.grant == nil)
+        #expect(model.route == tray)
+    }
+
+    @Test func remoteWallFocusKeysFollowTheWindowsOwnNetworkState() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-remote-wall")
+        defer { model.close() }
+
+        let live = Self.window(model)
+        let workers = model.share.remoteWorkers
+        try #require(workers.count > 1)
+        #expect(SystemPlugins.remoteWallWorkerIDs(in: live) == workers.map(\.id))
+
+        var fixedWall = WallLiveWork()
+        fixedWall.remoteWorkers = Array(workers.reversed())
+        let fixed = WindowSessions.values(wall: fixedWall)
+        #expect(SystemPlugins.remoteWallWorkerIDs(in: fixed) == fixedWall.remoteWorkers.map(\.id))
+        #expect(SystemPlugins.remoteWallWorkerIDs(in: WindowSessions()).isEmpty)
+    }
+
+    @Test func inboxAndWallApprovalLinksOpenTheWindowsExactReview() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-inbox")
+        defer { model.close() }
+        let pages = NetworkPagesLiveState()
+        let sessions = Self.window(model, pages: pages)
+
+        model.startAddServer()
+        let tray = model.route
+        let waiting = model.share.waitingApprovals
+        let pending = try #require(waiting.first)
+        #expect(sessions.openNetworkInboxSource(LiveShell.id(pending)) == NetworkPlace.approvals)
+        #expect(pages.route == .share(pending.server, .approval(pending.item.id)))
+
+        // The same approval ID can occur on a different server. The wall supplies its own server.
+        let other = "other-server"
+        #expect(NetworkWindowSession.openApproval(pending.item.id, on: other, in: sessions.networkSession) == NetworkPlace.approvals)
+        let review = MultiplayerTrayRoute.share(other, .approval(pending.item.id))
+        #expect(pages.route == review)
+
+        #expect(sessions.openNetworkInboxSource("access:\(pending.server)/request") == NetworkPlace.approvals)
+        #expect(sessions.openNetworkInboxSource("friend:\(pending.server)/request") == NetworkPlace.people)
+        #expect(sessions.openNetworkInboxSource("approval:\(pending.server)/") == nil)
+        #expect(sessions.openNetworkInboxSource("Q-021") == nil)
+        #expect(pages.route == review)
+        #expect(model.share.waitingApprovals == waiting)
+        #expect(model.route == tray)
+
+        // The shell can still navigate to the source place without a live Network session.
+        #expect(WindowSessions().openNetworkInboxSource(LiveShell.id(pending)) == NetworkPlace.approvals)
+    }
+
+    @Test func inboxAnswersResolveTheExactServerAndRetainOnlyFriendOutcomes() async throws {
+        var snapshot = ShellLiveTests.inboxNetwork
+        let approval = try #require(snapshot.approvals.first)
+        let otherServer = "srv-lab"
+        let duplicate = MultiplayerPending(server: otherServer, item: approval.item)
+        snapshot.approvals.append(duplicate)
+        let access = try #require(snapshot.access.first)
+        let friend = try #require(snapshot.friendRequests.first)
+        var approvalCalls: [String] = []
+        var reviewCalls: [String] = []
+        var friendCalls: [String] = []
+        let sessions = WindowSessions.values(networkInbox: snapshot, actions: ShellNetworkActions(
+            answers: NetworkPageActions(
+                acceptFriend: { request, server in
+                    friendCalls.append("\(server)/\(request.id)")
+                    return .done(id: request.id, server: server, message: nil)
+                },
+                decide: { approval, server, approve in
+                    approvalCalls.append("\(server)/\(approval.id)/\(approve)")
+                    return .failed(id: approval.id, server: server, reason: "Approval refused.")
+                }),
+            reviewAccess: { pending in
+                reviewCalls.append(pending.id)
+                return true
+            }))
+
+        let otherWindow = WindowSessions.values(networkInbox: ShellLiveTests.inboxNetwork)
+        let now = ShellLiveTests.now
+        let duplicateID = LiveShell.id(duplicate)
+        #expect(sessions.inboxContributions(at: now).first { $0.id == duplicateID }?.expiresIn == 700)
+        #expect(sessions.inboxContributions(at: now.addingTimeInterval(4)).first { $0.id == duplicateID }?.expiresIn == 696)
+        #expect(sessions.inboxContributionDetail(for: duplicateID)?.identity.contains { $0.value == "lab" } == true)
+        #expect(otherWindow.inboxContributions(at: now).contains { $0.id == duplicateID } == false)
+        #expect(otherWindow.inboxContributionDetail(for: duplicateID) == nil)
+        #expect(sessions.network.pendingApprovalCount == 3 && otherWindow.network.pendingApprovalCount == 2)
+
+        guard case let .submit(approvalHold, submitApproval) = sessions.networkInboxDecision(
+            LiveShell.id(duplicate), kind: .networkApproval, decision: .startRequested
+        ) else { Issue.record("Expected an approval submission"); return }
+        #expect(approvalHold == nil)
+        #expect(approvalCalls.isEmpty)
+        #expect(await submitApproval() == .failed(id: approval.item.id, server: otherServer, reason: "Approval refused."))
+        #expect(approvalCalls == ["\(duplicate.id)/true"])
+
+        guard case let .open(place) = sessions.networkInboxDecision(
+            LiveShell.id(access), kind: .accessRequest, decision: .inReview
+        ) else { Issue.record("Expected the grant review"); return }
+        #expect(place == NetworkPlace.approvals)
+        #expect(reviewCalls == [access.id])
+
+        guard case let .submit(friendHold, submitFriend) = sessions.networkInboxDecision(
+            LiveShell.id(friend), kind: .friendRequest, decision: .accepted
+        ) else { Issue.record("Expected a friend answer"); return }
+        #expect(friendHold == MultiplayerShareModel.answeredHold)
+        #expect(await submitFriend() == .done(id: friend.request.id, server: friend.server, message: nil))
+        #expect(friendCalls == [friend.id])
+
+        if case .some = sessions.networkInboxDecision(LiveShell.id(friend), kind: .friendRequest, decision: .declined) {
+            Issue.record("A fixture without a decline action must not submit")
+        }
+        if case .some = sessions.networkInboxDecision(LiveShell.id(duplicate), kind: .accessRequest, decision: .inReview) {
+            Issue.record("A different request kind must not open a grant")
+        }
+        #expect(reviewCalls == [access.id])
     }
 
     @Test func aCommentIsPostedToTheThreadTheWindowHasOpen() async throws {
@@ -104,7 +295,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         let state = NetworkPagesLiveState()
         let waiting = model.share.waitingApprovals.count
         let pending = try #require(model.share.waitingApprovals.first)
-        #expect(ShellNetwork(model: model).waitingApprovals.count == waiting)
+        #expect(ShellNetwork(model: model).pendingApprovalCount == waiting)
         _ = await model.decide(pending.item, on: pending.server, approve: false)
         let content = NetworkPagesContent(model: model, state: state)
         let key = NetworkActionResult.key(.approval, pending.item.id, on: pending.server)
@@ -112,7 +303,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
             // Held: the row says how it came out.
             #expect(row.answer == .denied && content.answered[key] == .denied)
         }
-        #expect(ShellNetwork(model: model).waitingApprovals.count == waiting - 1)
+        #expect(ShellNetwork(model: model).pendingApprovalCount == waiting - 1)
         #expect(content.readouts(for: NetworkPlace.approvals).first { $0.id == "approvals" }?.value == "\(waiting - 1)")
     }
 
@@ -122,7 +313,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-queue")
         defer { model.close() }
         let approval = try #require(model.share.waitingApprovals.first)
-        let friend = try #require(ShellNetwork(model: model).friendRequests.first)
+        let friend = try #require(NetworkInboxSnapshot(model: model).friendRequests.first)
 
         // Sent straight to the model, the second is refused while the first runs.
         let actions = NetworkPageActions.live(model, queue: NetworkAnswerQueue())
@@ -232,6 +423,22 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         }
         try await ShellRenderTests.write(page(NetworkPlace.shared, grant), "live-shared-grant", theme: .console, to: folder, size: size)
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("live-directory-consult-console.png").path))
+    }
+
+    @Test func theServerProjectionPreservesNamesHealthAndTheFixtureProfile() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-server-projection")
+        defer { model.close() }
+        let network = ShellNetwork(model: model)
+        let servers = model.servers
+
+        #expect(!servers.isEmpty)
+        #expect(network.servers.map(\.id) == servers.map(\.id))
+        #expect(network.servers.map(\.displayName) == servers.map(\.displayName))
+        #expect(network.health == CommanderServerHealth(online: servers.filter { $0.state == .online }.count,
+                                                        total: servers.count))
+        #expect(NetworkInboxSnapshot(model: model).serverName("missing-server") == "missing-server")
+        #expect(WindowSessions.values(network: network).peopleSession?.profile
+                == PeoplePresence.profile(servers: servers, presence: nil, choice: nil))
     }
 
     @Test func theNavigationCountsWhatTheHandOffsPageHeads() async throws {

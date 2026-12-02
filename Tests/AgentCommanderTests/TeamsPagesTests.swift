@@ -628,7 +628,7 @@ import Testing
         let state = NetworkPagesLiveState()
         let before = NetworkPagesContent(model: model, state: state)
         #expect(before.approvalRows.allSatisfy { $0.answer == nil && $0.expiresIn != nil })
-        #expect(ShellNetwork(model: model).waitingApprovals.count == 2)
+        #expect(ShellNetwork(model: model).pendingApprovalCount == 2)
 
         #expect(await model.decide(listed[0].item, on: listed[0].server, approve: true).isDone)
         #expect(await model.decide(listed[1].item, on: listed[1].server, approve: false).isDone)
@@ -648,8 +648,9 @@ import Testing
 
         // Needs you and the navigation read the same rows and the same counts.
         let network = ShellNetwork(model: model)
-        #expect(network.approvals.count == 2 && network.waitingApprovals.isEmpty && network.waitingAccess.count == model.share.waitingAccess.count)
-        let inbox = NeedsYouLiveInbox.inbox(pending: [], network: network, now: model.currentDate())
+        let snapshot = NetworkInboxSnapshot(model: model)
+        #expect(snapshot.approvals.count == 2 && snapshot.waitingApprovals.isEmpty && snapshot.waitingAccess.count == model.share.waitingAccess.count)
+        let inbox = NeedsYouLiveInbox.inbox(pending: [], network: snapshot, now: model.currentDate())
         let items = inbox.items.filter { $0.kind == .networkApproval }.sorted { $0.id < $1.id }
         #expect(items.map(\.decision) == [.approved, .denied] && items.allSatisfy { $0.expiresIn == nil })
         #expect(inbox.pendingCount(of: .networkApproval) == 0)
