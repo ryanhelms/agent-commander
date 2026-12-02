@@ -124,33 +124,19 @@ test:
 
 test-contracts:
 	GOWORK="$(SDK_GOWORK)" go test -count=1 ./plugin-api ./plugin-api/gen
-	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegationOperationMatchesManagedMCPSchema$$' ./internal/service)"; \
-		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegationOperationMatchesManagedMCPSchema'
-	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegationOperationMatchesManagedMCPSchema$$' ./internal/service
-	@set -e; for name in TestDelegationOperationHasRegisteredRoute TestDelegationDescriptorMatchesWorkerReceipt; do \
-		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^$$name$$" ./internal/service)"; \
-		printf '%s\n' "$$names" | grep -F -x -q "$$name"; done
-	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegation(OperationHasRegisteredRoute|DescriptorMatchesWorkerReceipt)$$' ./internal/service
-	@set -e; for name in TestVerifiedOperationBindingUsesRegisteredHandler TestOperationBindingsRejectIncompatibleRegistrations TestThirdPartyOperationIsMetadataOnly TestOperationBindingsRejectThirdPartySpoof TestThirdPartyUnsupportedBindingDoesNotDegradePlugin; do \
-		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^$$name$$" ./internal/service)"; \
-		printf '%s\n' "$$names" | grep -F -x -q "$$name"; done
-	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^Test(VerifiedOperationBindingUsesRegisteredHandler|OperationBindingsRejectIncompatibleRegistrations|ThirdPartyOperationIsMetadataOnly|OperationBindingsRejectThirdPartySpoof|ThirdPartyUnsupportedBindingDoesNotDegradePlugin)$$' ./internal/service
-	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegateRegisteredToolForwardsAdvertisedOptions$$' ./internal/mcpbridge)"; \
-		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegateRegisteredToolForwardsAdvertisedOptions'
-	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegateRegisteredToolForwardsAdvertisedOptions$$' ./internal/mcpbridge
-	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestToolDescriptorsPreserveAdvertisedOutputSchemas$$' ./internal/mcpbridge)"; \
-		printf '%s\n' "$$names" | grep -F -x -q 'TestToolDescriptorsPreserveAdvertisedOutputSchemas'
-	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestToolDescriptorsPreserveAdvertisedOutputSchemas$$' ./internal/mcpbridge
-	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegateCLIImplementsAdvertisedMCPFields$$' ./cmd/agentctl)"; \
-		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegateCLIImplementsAdvertisedMCPFields'
-	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegateCLIImplementsAdvertisedMCPFields$$' ./cmd/agentctl
-	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegateRegisteredCommandMapsRoute$$' ./cmd/agentctl)"; \
-		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegateRegisteredCommandMapsRoute'
-	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegateRegisteredCommandMapsRoute$$' ./cmd/agentctl
-	@set -e; for name in TestOperationInventoryMatchesBaseline TestOperationInventoryDetectsRegistrationAndSchemaChanges TestOperationInventoryCanonicalizesSchemaObjects; do \
-		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^$$name$$" ./cmd/agentctl)"; \
-		printf '%s\n' "$$names" | grep -F -x -q "$$name"; done
-	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestOperationInventory' ./cmd/agentctl
+	@set -e; \
+	for spec in \
+		'./internal/service:TestDelegationOperationMatchesManagedMCPSchema TestDelegationOperationHasRegisteredRoute TestDelegationDescriptorMatchesWorkerReceipt TestVerifiedOperationBindingUsesRegisteredHandler TestOperationBindingsRejectIncompatibleRegistrations TestThirdPartyOperationIsMetadataOnly TestOperationBindingsRejectThirdPartySpoof TestThirdPartyUnsupportedBindingDoesNotDegradePlugin' \
+		'./internal/mcpbridge:TestDelegateRegisteredToolForwardsAdvertisedOptions TestToolDescriptorsPreserveAdvertisedOutputSchemas' \
+		'./cmd/agentctl:TestDelegateCLIImplementsAdvertisedMCPFields TestDelegateRegisteredCommandMapsRoute TestOperationInventoryMatchesBaseline TestOperationInventoryDetectsRegistrationAndSchemaChanges TestOperationInventoryCanonicalizesSchemaObjects'; do \
+		package="$${spec%%:*}"; expected="$${spec#*:}"; \
+		pattern="$$(printf '%s\n' $$expected | paste -sd '|' -)"; \
+		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^($$pattern)$$" "$$package")"; \
+		for name in $$expected; do \
+			printf '%s\n' "$$names" | grep -F -x -q "$$name" || { echo "missing contract test $$name in $$package" >&2; exit 1; }; \
+		done; \
+		GOWORK="$(SDK_GOWORK)" go test -count=1 -run "^($$pattern)$$" "$$package"; \
+	done
 
 test-multiplayer-docker:
 	python3 multiplayer/deploy/rehearsal/acceptance.py
