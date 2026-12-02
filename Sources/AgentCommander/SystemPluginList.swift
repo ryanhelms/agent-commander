@@ -5,7 +5,8 @@ import SwiftUI
 // feature; the shell reads this list through the contribution registry and names none of them.
 // It also files, under each plugin's ID, what a window hands its plugins: the window sessions
 // (from fixed values, or the live window's), the navigation inputs, the window's own pages and
-// what the window keeps for a plugin's sheets. The app's scenes are listed in SystemSceneList.swift.
+// what the window keeps for a plugin's sheets and companions, and the scope each plugin's views
+// bind in the window's keyboard focus. The app's scenes are listed in SystemSceneList.swift.
 
 extension SystemPlugins {
     /// The compiled-in plugins, in registration order.
@@ -79,6 +80,29 @@ extension WindowSurfaceContext {
         context[NetworkSystemPlugin.pluginID, as: NetworkSurfaceInput.self] =
             NetworkSurfaceInput(go: go, profileInSidebar: profileInSidebar)
         context[PluginsSystemPlugin.pluginID, as: PluginsSurfaceInput.self] = PluginsSurfaceInput(context: plugins)
+        return context
+    }
+}
+
+extension WindowFocus {
+    /// The keyboard leaves of a window, each scope under the ID of the plugin whose views bind
+    /// it (ShellWindowFocus.swift). The workspace's panes: the coordinator and each worker, by
+    /// worker ID.
+    var panes: WindowFocusScope { scope(plugin: AgentsSystemPlugin.pluginID, kind: "pane") }
+    /// A request's reply field or choices, by request ID, wherever the request is answered.
+    var replies: WindowFocusScope { scope(plugin: NeedsYouSystemPlugin.pluginID, kind: "reply") }
+    /// The wall's remote tiles, by remote worker ID. Each is a native button and a leaf of its own.
+    var remoteTiles: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "remote-worker") }
+}
+
+extension WindowCompanionContext {
+    /// What a live window hands the plugins that keep a window beside it (ShellWindowOverlays.swift),
+    /// with the values it keeps for one plugin filed under that plugin's ID. `disclosures` is the
+    /// window's console store: the floating request panel draws its conversation with it.
+    static func window(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions,
+                       disclosures: ConsoleDisclosureStore) -> WindowCompanionContext {
+        var context = WindowCompanionContext(model: model, ui: ui, actions: actions)
+        context[NeedsYouSystemPlugin.pluginID, as: ConsoleDisclosureStore.self] = disclosures
         return context
     }
 }

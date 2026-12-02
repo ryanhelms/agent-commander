@@ -171,6 +171,11 @@ protocol CommanderSystemPlugin: Sendable {
     /// The toolbar items, sheets and environment values the plugin adds to `window`, built from
     /// its own window session (ShellWindowSurfaces.swift). The window asks each time it draws.
     @MainActor func windowSurfaces(in window: WindowSurfaceContext) -> WindowSurfaces
+    /// What the plugin draws over the window's workspace now, each in a slot the workspace's
+    /// template keeps (ShellWindowOverlays.swift). The window asks each time it draws.
+    @MainActor func windowOverlays(in workspace: WindowWorkspace) -> [WindowOverlay]
+    /// The windows of its own the plugin keeps beside a live window. Each is started once.
+    @MainActor func windowCompanions(in window: WindowCompanionContext) -> [WindowCompanion]
     /// Work the plugin starts once the app has launched, whether or not a window shows.
     @MainActor func applicationDidFinishLaunching()
     /// Opens the plugin's own links among `urls`, on a warm or a cold start. The app asks every
@@ -197,6 +202,10 @@ extension CommanderSystemPlugin {
     var preferenceSections: [PreferenceSectionContribution] { [] }
     /// A plugin without a toolbar item, sheet or environment value adds none.
     @MainActor func windowSurfaces(in window: WindowSurfaceContext) -> WindowSurfaces { WindowSurfaces() }
+    /// A plugin without an overlay draws none.
+    @MainActor func windowOverlays(in workspace: WindowWorkspace) -> [WindowOverlay] { [] }
+    /// A plugin without a window of its own keeps none.
+    @MainActor func windowCompanions(in window: WindowCompanionContext) -> [WindowCompanion] { [] }
     /// A plugin with nothing to start at launch starts nothing.
     @MainActor func applicationDidFinishLaunching() {}
     /// A plugin without a link of its own opens none.

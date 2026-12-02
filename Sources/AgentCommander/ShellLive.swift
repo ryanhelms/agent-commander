@@ -542,6 +542,9 @@ struct LiveNeedsYouPage: View {
     let decide: (NeedsYouInbox, String, NeedsYouDecision) -> Void
     let open: (String) -> Void
     let reply: (String) -> Void
+    /// The keyboard focus of the window that draws the page. Required: the live page never keeps
+    /// a holder of its own.
+    let focus: WindowFocus
     /// Opens a request in place. Its time is set to the page's own each second.
     var review: NeedsYouReviewContext? = nil
 
@@ -559,6 +562,6 @@ struct LiveNeedsYouPage: View {
         var review = review
         review?.now = date
         return NeedsYouPage(inbox: inbox, decide: { id, decision in decide(inbox, id, decision) }, open: open,
-                            reply: reply, notice: nil, review: review)
+                            reply: reply, notice: nil, review: review, focus: focus)
     }
 }
