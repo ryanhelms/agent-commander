@@ -2,7 +2,7 @@
 
 Status: active. The original redesign was planned against `develop` at `30a8bd9`. Tracking: [#358](https://github.com/ryanhelms/agent-commander/issues/358). It replaces the "re-planning needed" steps in the [implementation plan](PLUGIN-PLATFORM-IMPLEMENTATION.md#phase-5-stopped-at-the-cockpit-screen-re-planning-needed-plan-only). The owner has authorized the redesign.
 
-**One Codex coordinator owns both lanes.** Lane A owns the Mac app. Lane B owns the service, tools, relay, releases and verification. The coordinator assigns independent work to Codex engineering subagents and tmux sessions, and assigns UI and design to Claude sessions. Each issue starts in its own worktree from current `origin/develop`. The coordinator integrates completed items after verification and final CI, using one PR per issue. Section 4 defines exclusive file ownership and the coordinated exceptions.
+**One Codex coordinator owns both lanes.** Lane A owns the Mac app. Lane B owns the service, tools, relay, releases and verification. The coordinator assigns independent work to Codex engineering subagents and tmux sessions, and assigns UI and design to Claude sessions. Each issue starts in its own worktree from current `origin/develop`. The coordinator integrates completed items after the appropriate [verification gate](../.codex/rules/WORKFLOW.md#develop-verification), using one PR per issue. Apply fast develop verification to eligible remaining Phase 5 work and run the full gate on the final integrated revision. Section 4 defines exclusive file ownership and the coordinated exceptions.
 
 The Phase 5 issues are linked below and in the [tracking checklist](https://github.com/ryanhelms/agent-commander/issues/358#phase-5-coordination).
 
@@ -218,7 +218,7 @@ It needs the dedicated Codex profile in the README ("Opt in to managed Codex"), 
 2. Open the PR into `develop`.
 3. Send a workspace hand-off asking the other developer to verify, with the full PR commit as `expectedHead`. The receiving coordinator must be bound to a checkout at that exact commit. If its current profile cannot switch to the expected checkout, record it as a blocker under #389.
 4. The recipient verifies and supplies a report. The sender reads status and retrieves the result by hand-off ID. For commit-bound work, record whether the receiving coordinator’s own checkout produced the expected-head proof.
-5. Record the result on the PR. The authorized coordinator handles integration under repository policy after CI and verification pass. Record fixture evidence and physical two-Mac evidence separately.
+5. Record the result on the PR. The authorized coordinator handles integration under the shared verification and merge rules. Record fixture evidence and physical two-Mac evidence separately.
 
 ### Record defects as they happen
 
