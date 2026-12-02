@@ -23,6 +23,11 @@ extension WindowSessions {
     var agents: AgentsWindowSession? { session(AgentsWindowSession.self, for: AgentsSystemPlugin.pluginID) }
 }
 
+extension EnvironmentValues {
+    @Entry var agentsWindowSession: AgentsWindowSession? = nil
+    @Entry var projectRunReviewKey: String? = nil
+}
+
 struct AgentsSystemPlugin: CommanderSystemPlugin {
     static let pluginID = "commander.agents"
     /// The pages the window draws from its own state (CockpitPages): a project's overview, and
@@ -65,8 +70,11 @@ struct AgentsSystemPlugin: CommanderSystemPlugin {
     /// A project's row is selected on its overview and on the wall of one of its runs, so the
     /// overview is asked first and the wall draws when the window shows no overview.
     var pages: [PageContribution] {
-        [PageContribution(Self.projectPage, draws: { LiveShell.projectKey(of: $0) != nil }) { $0.cockpit.page(Self.projectPage) },
-         PageContribution(Self.wallPage, draws: { LiveShell.showsWall($0) }) { $0.cockpit.page(Self.wallPage) }]
+        [PageContribution(Self.projectPage, draws: { LiveShell.projectKey(of: $0) != nil }) { context in
+            guard let key = LiveShell.projectKey(of: context.place), let page = context.cockpit.page(Self.projectPage) else { return nil }
+            return AnyView(page.environment(\.agentsWindowSession, context.shell.sessions.agents)
+                .environment(\.projectRunReviewKey, key))
+        }, PageContribution(Self.wallPage, draws: { LiveShell.showsWall($0) }) { $0.cockpit.page(Self.wallPage) }]
     }
 
     // MARK: Commands

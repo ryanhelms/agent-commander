@@ -46,6 +46,12 @@ The Needs You page binds the same window target. Its rows and its review's free-
 
 Needs You supplies the drawer, in-window stack, and floating companion. The workspace template places the side and floating overlays in its existing slots, including their sizing and ordering. The window shell starts the companion once per live window. Production keyboard and visual comparison is tracked against the Phase 5 baseline.
 
+## Project run details
+
+The Agents system plugin supplies the window session and exact navigation key through its project page contribution. Within that session, each project has a selected run and per-run presentation. The state lives for the window and is scoped to the selected service. A reconnect keeps it, while switching services drops the previous selection and presentation. The inspector reads the named run from the project’s current list; if it leaves the list, only its selected ID remains. The overview stays mounted underneath the detail so its scroll and exact Details focus can return. Both presentations use the Needs You review bar, width rule, fact lines and existing row return modifier. The row, Open coordinator and Open worker use the project’s existing wall actions, and Copy link uses the existing wall address. The global run chooser is a separate surface.
+
+Source: `WorkspacePages.swift`, `WorkspaceOrganisms.swift`, `AgentsProjectRunDetails.swift`, `AgentsStore.swift`, `AgentsSystemPlugin.swift`. Regression evidence: `ProjectRunDetailsTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
 ## New run draft retention
 
 The New run form's fields are window presentation state (`CockpitPresentationState.newRunDraft`), a Memento the form writes on each change through `keep` and reads when it opens. Nothing stores them: they last for the window in this launch. `composeRun` is the one place the form opens. It gives the kept fields back only for the same service and the same project (catalog ID; a directory draft only for a directory draft). With no catalog ID, opening the ordinary New run form keeps the draft whatever directory it would suggest, and Open folder keeps it only for the same directory: a different folder named there is a different project and gets a clean form with a new `newRunFormID`. Any other service or project gets a clean form and the kept fields are dropped, so a draft is never shown or sent elsewhere. Cancel and a started run discard the fields. A form nobody wrote in is not kept, so it still opens on the open run's directory.

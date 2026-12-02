@@ -547,6 +547,8 @@ final class AgentsWindowSession {
     private(set) var selectedID: String?
     @ObservationIgnored fileprivate weak var store: AgentsStore?
     @ObservationIgnored private var linkTask: Task<Void, Never>?
+    private var reviewServiceSelection = 0
+    private var projectRunReviews: [String: NeedsYouReviewState] = [:]
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -566,6 +568,24 @@ final class AgentsWindowSession {
 
     func reconcileSelection(in runs: [Run]) {
         if selectedRun(in: runs) == nil { select(runs.last?.id) }
+    }
+
+    var showsRemoteRunPaths: Bool { store?.service.host != nil }
+
+    /// Each project keeps its review by its navigation key on this service. A switch hides
+    /// the previous endpoint’s presentation, even if it lists the same project key.
+    func projectRunReview(for key: String) -> NeedsYouReviewState {
+        guard reviewServiceSelection == (store?.service.selection ?? 0) else { return NeedsYouReviewState() }
+        return projectRunReviews[key] ?? NeedsYouReviewState()
+    }
+
+    func setProjectRunReview(_ review: NeedsYouReviewState, for key: String) {
+        let selection = store?.service.selection ?? 0
+        if reviewServiceSelection != selection {
+            projectRunReviews.removeAll()
+            reviewServiceSelection = selection
+        }
+        projectRunReviews[key] = review
     }
 
     /// Resolves the newest routed link against this window's current service. The caller
