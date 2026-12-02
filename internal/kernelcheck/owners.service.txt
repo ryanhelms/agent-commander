@@ -152,6 +152,7 @@ cmd/agentctl/projects.go                    agents
 cmd/agentctl/terminal.go                    agents
 cmd/agentctl/system_plugins.go              root        # agentctl's composition root: lists each system plugin's commands, tools and companions
 cmd/agentctl/agents_commands.go             agents      # run, project, worker and launcher subcommands
+cmd/agentctl/agents_result*.go              agents      # managed result command and tests
 cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
 cmd/agentctl/needs_you_commands.go          needs-you   # reply
 cmd/agentctl/hosts_commands.go              hosts       # host and relay
