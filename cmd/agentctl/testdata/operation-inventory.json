@@ -39,12 +39,64 @@
     {
       "name": "delegate",
       "dispatcher": "call",
-      "in_usage": true
+      "in_usage": true,
+      "options": [
+        {
+          "field": "client",
+          "name": "client",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "host",
+          "name": "host",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "idempotency_key",
+          "name": "idempotency-key",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "kind",
+          "name": "kind",
+          "type": "string",
+          "default": ""
+        }
+      ]
     },
     {
       "name": "delegate-coding",
       "dispatcher": "call",
-      "in_usage": true
+      "in_usage": true,
+      "options": [
+        {
+          "field": "client",
+          "name": "client",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "host",
+          "name": "host",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "idempotency_key",
+          "name": "idempotency-key",
+          "type": "string",
+          "default": ""
+        },
+        {
+          "field": "kind",
+          "name": "kind",
+          "type": "string",
+          "default": ""
+        }
+      ]
     },
     {
       "name": "follow-up",

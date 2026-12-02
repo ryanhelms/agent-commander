@@ -106,6 +106,13 @@ these focused checks do not establish full parity.
 · [MCP binding test](../internal/mcpbridge/delegate_binding_test.go)
 · [Shared adapter](../internal/agentsoperations/delegate.go)
 
+The Agents delegation CLI derives its registered string flags from the same
+versioned descriptor contributed by Agents. Discovery inspects that parser,
+and the inventory records its option mappings and parser defaults. The service
+still applies effective launch defaults and authorizes each request. Other CLI
+parsers, result and error schemas, and dynamic contributions remain unresolved.
+[Descriptor](../internal/agentsoperations/delegate_descriptor.go) · [CLI](../cmd/agentctl/agents_commands.go)
+
 An in-process operation binding view joins a validated description to the
 route registered by its owning system feature at the same call that installs
 the handler. It omits incompatible or missing bindings; the route's existing

@@ -29,9 +29,10 @@ type operationInventory struct {
 }
 
 type inventoryCommand struct {
-	Name       string `json:"name"`
-	Dispatcher string `json:"dispatcher"`
-	InUsage    bool   `json:"in_usage"`
+	Name       string          `json:"name"`
+	Dispatcher string          `json:"dispatcher"`
+	InUsage    bool            `json:"in_usage"`
+	Options    []commandOption `json:"options,omitempty"`
 }
 
 type inventoryRoute struct {
@@ -94,7 +95,15 @@ func makeOperationInventory(commands []command, routes []service.Route, tools []
 		} else if cmd.call == nil || cmd.run != nil {
 			return out, fmt.Errorf("command %q must have exactly one dispatcher", cmd.name)
 		}
-		out.Commands = append(out.Commands, inventoryCommand{cmd.name, dispatch, cmd.usage != ""})
+		var options []commandOption
+		if cmd.options != nil {
+			var err error
+			options, err = cmd.options()
+			if err != nil {
+				return out, fmt.Errorf("command %q option discovery: %w", cmd.name, err)
+			}
+		}
+		out.Commands = append(out.Commands, inventoryCommand{Name: cmd.name, Dispatcher: dispatch, InUsage: cmd.usage != "", Options: options})
 		out.Unresolved = append(out.Unresolved, inventoryUnresolved{"cli/" + cmd.name, "subcommands and options are opaque"})
 	}
 	boundRoutes := map[string]bool{}

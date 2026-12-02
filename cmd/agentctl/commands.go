@@ -25,6 +25,16 @@ type command struct {
 	// call maps a command to one API call, whose result run prints as
 	// indented JSON. It receives every argument, the command's name first.
 	call func(args []string) (apiCall, error)
+	// options describes the flags registered by this command's actual parser.
+	// A nil function means option discovery has not been implemented.
+	options func() ([]commandOption, error)
+}
+
+type commandOption struct {
+	Field   string `json:"field"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Default string `json:"default"`
 }
 
 // commandEnv is what every command may use.

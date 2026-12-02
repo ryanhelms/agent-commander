@@ -126,9 +126,10 @@ test-contracts:
 	GOWORK="$(SDK_GOWORK)" go test -count=1 ./plugin-api ./plugin-api/gen
 	@set -e; \
 	for spec in \
+		'./internal/agentsoperations:TestDelegateOptionsFollowDescriptor TestDelegateOptionsRejectAddedInputAndDescriptorField' \
 		'./internal/service:TestDelegationOperationMatchesManagedMCPSchema TestDelegationOperationHasRegisteredRoute TestDelegationDescriptorMatchesWorkerReceipt TestVerifiedOperationBindingUsesRegisteredHandler TestOperationBindingsRejectIncompatibleRegistrations TestThirdPartyOperationIsMetadataOnly TestOperationBindingsRejectThirdPartySpoof TestThirdPartyUnsupportedBindingDoesNotDegradePlugin' \
 		'./internal/mcpbridge:TestDelegateRegisteredToolForwardsAdvertisedOptions TestToolDescriptorsPreserveAdvertisedOutputSchemas' \
-		'./cmd/agentctl:TestDelegateCLIImplementsAdvertisedMCPFields TestDelegateRegisteredCommandMapsRoute TestOperationInventoryMatchesBaseline TestOperationInventoryDetectsRegistrationAndSchemaChanges TestOperationInventoryCanonicalizesSchemaObjects TestOperationInventoryComparison TestOperationInventoryComparisonRejectsMalformedJSON TestInventoryJSONSurrogateValidation'; do \
+		'./cmd/agentctl:TestDelegateCLIImplementsAdvertisedMCPFields TestDelegateRegisteredCommandMapsRoute TestRegisteredDelegateOptionsDriveActualRequests TestOperationInventoryMatchesBaseline TestOperationInventoryDetectsRegistrationAndSchemaChanges TestOperationInventoryCanonicalizesSchemaObjects TestOperationInventoryComparison TestOperationInventoryComparisonProtectsDiscoveredOptions TestOperationInventoryComparisonRejectsMalformedJSON TestInventoryJSONSurrogateValidation'; do \
 		package="$${spec%%:*}"; expected="$${spec#*:}"; \
 		pattern="$$(printf '%s\n' $$expected | paste -sd '|' -)"; \
 		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^($$pattern)$$" "$$package")"; \

@@ -42,7 +42,7 @@ func compareOperationInventories(baseRaw, candidateRaw []byte) error {
 		label         string
 		before, after map[string]string
 	}{
-		{"command", base.commands, candidate.commands}, {"route", base.routes, candidate.routes},
+		{"command", base.commands, candidate.commands}, {"option", base.options, candidate.options}, {"route", base.routes, candidate.routes},
 		{"MCP tool", base.tools, candidate.tools}, {"binding", base.bindings, candidate.bindings},
 	} {
 		for id, old := range pair.before {
@@ -59,7 +59,7 @@ func compareOperationInventories(baseRaw, candidateRaw []byte) error {
 }
 
 type comparableInventory struct {
-	commands, routes, tools, bindings, gaps map[string]string
+	commands, options, routes, tools, bindings, gaps map[string]string
 }
 
 // rejectDuplicateJSON validates a single bounded document before any decoder
@@ -261,7 +261,7 @@ func objectSchema(raw json.RawMessage) (string, error) {
 }
 
 func parseComparableInventory(raw []byte) (comparableInventory, error) {
-	out := comparableInventory{map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}}
+	out := comparableInventory{map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}}
 	if err := rejectDuplicateJSON(raw); err != nil {
 		return out, err
 	}
@@ -295,7 +295,7 @@ func parseComparableInventory(raw []byte) (comparableInventory, error) {
 		return nil
 	}
 	for _, raw := range parts.Commands {
-		if err := requiredFields(raw, []string{"name", "dispatcher", "in_usage"}); err != nil {
+		if err := requiredFields(raw, []string{"name", "dispatcher", "in_usage"}, "options"); err != nil {
 			return out, err
 		}
 		var c inventoryCommand
@@ -305,6 +305,32 @@ func parseComparableInventory(raw []byte) (comparableInventory, error) {
 		if c.Dispatcher != "call" && c.Dispatcher != "run" {
 			return out, errors.New("invalid command dispatcher")
 		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return out, err
+		}
+		if value, ok := fields["options"]; ok {
+			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) || len(c.Options) == 0 {
+				return out, errors.New("invalid command options")
+			}
+			var rawOptions []json.RawMessage
+			if err := json.Unmarshal(value, &rawOptions); err != nil {
+				return out, err
+			}
+			for i, option := range c.Options {
+				if err := requiredFields(rawOptions[i], []string{"field", "name", "type", "default"}); err != nil {
+					return out, err
+				}
+				if !nonempty(option.Name) || !nonempty(option.Field) || option.Type != "string" {
+					return out, errors.New("invalid command option")
+				}
+				encoded, _ := json.Marshal(option)
+				if err := put(out.options, c.Name+"/"+option.Name, string(encoded)); err != nil {
+					return out, err
+				}
+			}
+		}
+		c.Options = nil
 		value, _ := json.Marshal(c)
 		if err := put(out.commands, c.Name, string(value)); err != nil {
 			return out, err
@@ -638,5 +664,64 @@ func TestOperationInventoryComparisonRejectsMalformedJSON(t *testing.T) {
 		if err := compareOperationInventories(base, invalid); err == nil {
 			t.Fatal("accepted malformed candidate")
 		}
+	}
+}
+
+func TestOperationInventoryComparisonProtectsDiscoveredOptions(t *testing.T) {
+	current := collectOperationInventory(t)
+	original, err := inventoryJSON(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacy operationInventory
+	if err := json.Unmarshal(original, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	for i := range legacy.Commands {
+		legacy.Commands[i].Options = nil
+	}
+	old, err := inventoryJSON(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := compareOperationInventories(old, original); err != nil {
+		t.Fatalf("adding option evidence to old baseline: %v", err)
+	}
+	if err := compareOperationInventories(original, old); err == nil {
+		t.Fatal("removed option evidence accepted")
+	}
+	for _, change := range []struct {
+		name  string
+		apply func(*inventoryCommand)
+	}{
+		{"remove", func(c *inventoryCommand) { c.Options = c.Options[1:] }},
+		{"default", func(c *inventoryCommand) { c.Options[0].Default = "different" }},
+		{"mapping", func(c *inventoryCommand) { c.Options[0].Field = "other" }},
+		{"duplicate", func(c *inventoryCommand) { c.Options = append(c.Options, c.Options[0]) }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			var modified operationInventory
+			if err := json.Unmarshal(original, &modified); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for i := range modified.Commands {
+				if modified.Commands[i].Name == "delegate" {
+					found = true
+					change.apply(&modified.Commands[i])
+					break
+				}
+			}
+			if !found {
+				t.Fatal("delegate missing")
+			}
+			raw, err := inventoryJSON(modified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := compareOperationInventories(original, raw); err == nil {
+				t.Fatal("changed existing option accepted")
+			}
+		})
 	}
 }
