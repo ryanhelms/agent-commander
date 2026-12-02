@@ -420,6 +420,8 @@ struct ShellReadout: Identifiable, Equatable {
     var tone: Tone = .neutral
     /// What VoiceOver says for the whole cell.
     var spoken: String? = nil
+    /// Whether this cell can use the strip's open action.
+    var isActionable = true
 }
 
 /// The label-over-figure cell that a readout and the presence menu share.
@@ -466,7 +468,7 @@ struct ShellReadoutStrip<Trailing: View>: View {
     let cells: [ShellReadout]
     /// The strip under a page header fills the width; the toolbar's hugs its content.
     var large = false
-    /// Called with a readout's ID when it is pressed. Nil leaves the readouts as text.
+    /// Called with an actionable readout's ID when it is pressed. Nil leaves all readouts as text.
     var open: ((String) -> Void)? = nil
     @ViewBuilder var trailing: Trailing
 
@@ -475,7 +477,7 @@ struct ShellReadoutStrip<Trailing: View>: View {
         HStack(spacing: 0) {
             ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
                 if index > 0 { ThemeRule(vertical: true) }
-                if let open {
+                if let open, cell.isActionable {
                     Button { open(cell.id) } label: { ShellReadoutCell(readout: cell, large: large) }
                         .buttonStyle(.plain)
                         .help(cell.spoken ?? "\(cell.label), \(cell.value)")
