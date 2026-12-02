@@ -91,7 +91,7 @@ extension CommanderOpenRequest {
     /// `landingCrumbs` names it, so the two can't differ.
     private func destination(of item: Item, on server: String, places: Set<String>) -> CommanderOpenDestination {
         if case .review = item {
-            let own = WallLiveWork.place(for: .review)
+            let own = SystemPlugins.networkReviewPlace
             guard places.contains(own) else { return CommanderOpenDestination(place: place) }
             return CommanderOpenDestination(place: own, server: server, item: item)
         }

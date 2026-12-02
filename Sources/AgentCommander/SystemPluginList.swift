@@ -32,6 +32,9 @@ extension SystemPlugins {
         PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
     }
 
+    /// The canonical destination shared by the wall review row and window links.
+    static var networkReviewPlace: String { WallLiveWork.place(for: .review) }
+
     static func showsMQTTPanel(at place: String) -> Bool { place == PluginPlace.mqtt }
 
     static func projectKeys(in content: WorkspacePresentation) -> [String] { content.projects.map(\.key) }
