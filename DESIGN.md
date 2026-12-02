@@ -1184,24 +1184,24 @@ Approved on 2026-11-26 as option C of the [app restyle proposal](design/mockups/
 
 The rest of this section is the approved target. Values marked proposed are as approved; where a built value differs, the table above gives it.
 
-**The rule.** A surface is for reading or for scanning, and each gets what it needs. Both share one type scale and one corner set.
+**The rule.** A surface is for reading or for scanning, and each gets what it needs. Both share one type scale and one corner set. Agent consoles retain their production styling.
 
 | Speed | Surfaces | Treatment |
 |---|---|---|
-| Reading | Transcripts (wall tile body, focused worker, PiP), Needs-you requests, page headers, forms in Setup, Hosts and Harnesses | No boxes round regions. One surface step, space between groups, prose in the system face |
-| Scanning | Data tables, the board, claims, the wall grid, the sidebar's rows, the tray | Columns and row height stay. Hairline row rules stay. Mono for values |
+| Reading | Needs-you requests and other review details, page headers, forms in Setup, Hosts and Harnesses | No boxes round regions. One surface step, space between groups, prose in the system face |
+| Scanning | Data tables, the board, claims, the sidebar's rows, the tray | Columns and row height stay. Hairline row rules stay. Mono for values |
 
 **Foundations (proposed).**
 
 | Token | `quiet` value |
 |---|---|
-| Type, system face | `pageTitle` 20 semibold, `body` 13, `control` 13 medium, `label` 12, transcript 14. Words are in sentence case: no uppercase, no tracking |
-| Type, mono | 12 for values a person would copy (IDs, paths, branches, commands, times, counts in a table); 12.5 in the harness sheet's terminal well |
+| Type, system face | `pageTitle` 20 semibold, `body` 13, `control` 13 medium, `label` 12. Words are in sentence case: no uppercase, no tracking |
+| Type, mono | 12 for values a person would copy (IDs, paths, branches, commands, times, counts in a table) |
 | Colour | `window` `#16171B`, content surface (`panel`) `#1D1E23`, `well` `#101114`, `foreground` `#ECEDF1`, `secondary` `#A6A9B4`, `hair` white at 8%. `focus`, `working`, `attention` and `failure` are unchanged. `live` `#D67B6A` |
 | `tertiary` (new role, all three themes) | Proposed `#7E818C` in `quiet`; built as `#8C8F9A` after measuring. Crumbs, group names, quiet counts. Console and Black glass hold `#7E818C` |
-| Corners | 12 pt tile and panel, 7 pt control, 5 pt chip, 13 pt bubble, 8 pt mode-rail cell and board card |
+| Corners | 12 pt panel, 7 pt control, 5 pt chip, 8 pt mode-rail cell and board card |
 | Spacing | The existing scale (4, 8, 12, 16, 24, 32). Page gutter 24, row padding 9 |
-| Dividers | A hairline between table rows, under a tab bar and round a wall tile. None round regions |
+| Dividers | A hairline between table rows and under a tab bar. No outline around reading regions |
 | Status lamp | A 7 pt dot plus the word in `body`. Chips are in secondary ink; colour is reserved for state. The spinner is unchanged |
 | Motion | Durations unchanged. A disclosure chevron turns 90° in `fast`. Only the spinner, the working mark, the shimmer and a countdown move by themselves |
 
@@ -1214,9 +1214,9 @@ The rest of this section is the approved target. Values marked proposed are as a
 | Page header | Sentence-case crumb in `tertiary`; 20 pt title; the readout is figures in a line, without cells; facts read as one sentence with mono values | The same figures and their tones |
 | Tabs | Text tabs on one hairline, 2 pt `focus` under the selected one | Counts, ⌘ numbers |
 | Data tables, board, claims | System face for names, mono for values, sentence-case headers, row rules at 8% | Columns, row height, selection, inline confirms |
-| Coordinator wall | Tiles on the content surface, 12 pt corners, one hairline edge. Header: name, harness chip, lamp and word. Body: the Pretty transcript. Footer: the ownership line | Group nesting, tile controls, the attention edge |
-| Focused worker | Transcript column as wide as the console (changed on 2026-11-29 from 760 pt; see Pretty transcript, Width); status line, request form and message box as in the Pretty section | Mode switch, source inspector, record fields |
-| PiP | The same parts at 11.5 pt: latest group, every failure of the current turn, request block, live line | Exact conversation height, arrival motion, attention edge |
+| Coordinator wall, worker tiles and group zoom | None | Production frames, transcript, group nesting, tile controls, ownership and attention cues |
+| Focused worker | None | Production Pretty console, its full-width column and existing insets, source inspector and record fields |
+| PiP | None | Production Pretty console, conversation height, arrival motion and attention edge |
 | Needs-you | Each item is the request block; queue order as a quiet count | Routing by exact request ID, keyboard next and previous |
 | Setup, Hosts, Harnesses | Forms as labelled lines without band boxes; one primary button per page; install and sign-in output in a terminal well | Field boxes, the secret field, state labels, confirm wells |
 | Network and Teams pages | As the tables and page header above; board cards get 8 pt corners and keep the 2 pt state rule | Badges, claims, holder cues, inline confirms |
@@ -1226,11 +1226,11 @@ The rest of this section is the approved target. Values marked proposed are as a
 
 **Not copied.** Anthropic's typeface, the Claude mark, their spinner glyph and their window layout. Orange is not a brand accent: `harness.claude` stays as the Claude harness's identity only. The target is the reading quality, drawn with the system face and this app's inks.
 
-**The terminal well.** The Console and Terminal views are removed (issue #371), so the only terminal left is the harness sheet's, where a sign-in or install runs. Its output is the harness's own and cannot be re-laid out. This approval covers that well and its frame: mono 12.5, more padding, the `quiet` `well` ground and default ink, and the 16 ANSI colours matched to the theme. Two things are unverified in the pinned SwiftTerm: setting the ANSI palette, and setting line height. Check both in step 5; drop whichever is unsupported.
+**The terminal well.** The harness session sheet shows setup, sign-in and install output at the same size and padding, with the same ground, default ink and ANSI colours in every theme. Agent consoles use Pretty (issue #371).
 
-**The Pretty transcript under `quiet`.** Its rules above apply unchanged in all three themes, and it keeps its own `Palette` and `Term` roles. `quiet` changes the frame round it: the tile and the ground. The column fills the console, as in every theme. Open question, to settle before step 4: Pretty says `body` (13 pt) and "no new colours", while `quiet` proposes a 14 pt transcript on a lifted ground. Until the user decides, build Pretty at 13 pt with its own inks, and check those inks on `#1D1E23`.
+**The Pretty transcript under `quiet`.** Pretty keeps its own `Palette`, `Term` and `PrettyMetrics` roles in all three themes. The agent console keeps its production frame and insets, and the Pretty column fills the available width.
 
-**Rollout.** Each step compares captures with the demo images, and Console and Black glass must come out unchanged.
+**Rollout.** Each step compares captures with the demo images. Console and Black glass keep their existing appearance. In Quiet, compare the production wall, group zoom, focused worker and PiP with their Console counterparts.
 
 1. **Done (issue #390).** Add the third theme to the Appearance system plugin with the values above. Add `tertiary` and the lamp-with-body-type status mark to all three themes. Find any view that branches on a theme: none does; views switch only on a theme's `style` roles. No view changes. Check: `ThemeTests`.
 2. **Verified (issue #390).** Main-window frame: mode rail, sidebar, page header, tabs. Draw them with `SHELL_RENDER_DIR` (`ShellRenderTests`) and compare Quiet with the mockup, and Console and Black glass with their stored captures.
