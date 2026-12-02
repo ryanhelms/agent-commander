@@ -94,8 +94,6 @@ final class CockpitPresentationState {
     var foldedNavigationGroups = Set<String>()
     /// Page sessions that must receive routes before the live providers are installed.
     let pageSessions: WindowSessions = .windowPageSessions()
-    /// The network pages' own selections and each row's last result.
-    let networkPages = NetworkPagesLiveState()
     /// The window's own place, reads and drafts on the Teams pages.
     let teamsPages = SystemPlugins.makeTeamsWindowState()
     /// The harness shown in the Harnesses inspector. Nil shows the place's first.
@@ -1010,7 +1008,7 @@ struct CockpitScreen: View {
             guard let key = LiveShell.projectKey(of: id), let name = navigation.place(id)?.title else { return }
             // A recorded project shares its folder; a row grouped by directory is keyed by it.
             let path = content.project(key)?.path ?? key
-            MultiplayerShareLauncher.action(.repo(path: path, name: name))?()
+            SystemPlugins.networkRepositoryShare(path: path, name: name, in: shell.sessions)?()
         case .toggleGroup(let id):
             guard navigation.groups.contains(where: { $0.id == id && $0.isCollapsible }) else { return }
             if ui.foldedNavigationGroups.contains(id) {
@@ -1078,9 +1076,8 @@ struct CockpitScreen: View {
             show(place: HarnessPlace.signIn)
             return
         }
-        if let link = NetworkDeepLink(inboxID: id) {
-            shell.sessions.networkActions.openLink(link)
-            show(place: link.place)
+        if let place = shell.sessions.openNetworkInboxSource(id) {
+            show(place: place)
             return
         }
         if let destination = shell.sessions.blockedPluginDestination(inboxID: id) {
@@ -1115,7 +1112,7 @@ struct CockpitScreen: View {
                 id: "project-\(path)", title: summary.project,
                 mark: .letter(String(summary.project.prefix(1)).uppercased()),
                 isActive: run?.path == path && !ui.composingRun,
-                share: MultiplayerShareLauncher.action(.repo(path: path, name: summary.project)),
+                share: SystemPlugins.networkRepositoryShare(path: path, name: summary.project, in: shell?.sessions),
                 action: {
                     ui.composingRun = false
                     actions.selectRun(latest)
@@ -1252,7 +1249,7 @@ struct CockpitScreen: View {
                               showProject: backToProject,
                               stop: { ui.showingStopConfirmation = true },
                               share: content.runs.first { $0.id == run.id }.flatMap {
-                                  MultiplayerShareLauncher.action(.repo(path: $0.path, name: $0.project))
+                                  SystemPlugins.networkRepositoryShare(path: $0.path, name: $0.project, in: shell?.sessions)
                               })
                     if let target = ui.returnTarget, target.runID != run.id {
                         Hairline()
@@ -1271,8 +1268,8 @@ struct CockpitScreen: View {
             }
             // The network's hand-offs, reviews and fan-outs are read while a run is in front,
             // with or without a wall, so their counts and pages stay current.
-            .onAppear { shell?.sessions.wallActions.appeared() }
-            .onDisappear { shell?.sessions.wallActions.disappeared() }
+            .onAppear { shell?.sessions.networkWallAppeared() }
+            .onDisappear { shell?.sessions.networkWallDisappeared() }
             // The last worker left: a pane that had the keyboard is gone, so it goes to the coordinator.
             .onChange(of: showsWorkerPane) { _, open in if !open { workerPaneClosed() } }
             // A worker moved into or out of a group: the keyboard stays with it.
@@ -1355,36 +1352,9 @@ struct CockpitScreen: View {
 
     @ViewBuilder private func workerRegion(_ run: RunContent) -> some View {
         if let remoteID = ui.zoomedRemoteWorkerID {
-            // A remote worker's output, read-only (network tray, increment 4 Watch).
-            let remote = shell?.sessions.wall.remoteWorkers.first { $0.id == remoteID }
-            let name = shell == nil
-                ? MultiplayerModel.shared.share.remoteWorkers.first { $0.id == remoteID }?.agent ?? "Remote worker"
-                : remote?.agent ?? "Remote worker"
-            VStack(spacing: 0) {
-                SectionBar {
-                    WallCrumb(name: name, back: { returnToWall() }) { MultiplayerReadOnlyBadge() }
-                } trailing: {
-                    HStack(spacing: 12) {
-                        // The hand-off's report, artifacts and thread are on its page.
-                        if let remote, shell != nil {
-                            Button("Open hand-off") { openWork(.handoff, request: remote.request, on: remote.server) }
-                                .buttonStyle(ThemeButtonStyle(compact: true))
-                                .help("Open this hand-off in Hand-offs: its report, what it left to apply, and its thread")
-                        }
-                        KeyHint(keys: "⌘[", title: "Return to wall") { returnToWall() }
-                        AttentionPresentationMenu(selection: presentationChoice)
-                    }
-                }
-                if let shell {
-                    if let zoom = shell.sessions.wallActions.zoom {
-                        zoom(remoteID) { returnToWall() }
-                    } else {
-                        Color.clear.onAppear { ui.zoomedRemoteWorkerID = nil }
-                    }
-                } else {
-                    MultiplayerRemoteWorkerZoomHost(model: .shared, workerID: remoteID) { returnToWall() }
-                }
-            }
+            SystemPlugins.remoteWorkerZoom(remoteID, in: shell?.sessions, presentation: presentationChoice,
+                                           back: returnToWall, closeUnavailable: { ui.zoomedRemoteWorkerID = nil },
+                                           go: { show(place: $0) })
         } else if let group = openGroup(in: run), zoomed.map({ group.hasChild($0.id) }) ?? true {
             // An opened group: its parent pinned over its direct children, or over one zoomed child.
             groupRegion(group)
@@ -1552,60 +1522,22 @@ struct CockpitScreen: View {
         .id(id)
     }
 
-    /// Hand-offs running on friends' Macs, as remote workers, and the reviews and fan-outs that
-    /// still need a look. The redesigned shell draws them from values in the wall's own frame;
-    /// without it the network's own band stands in.
-    @ViewBuilder private var remoteBand: some View {
-        if let shell {
-            let wall = shell.sessions.wall
-            Group {
-                // The band draws nothing, and takes no room, when it has nothing to show.
-                WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now,
-                               zoom: { worker in
-                                   ui.zoomedWorkerID = nil
-                                   ui.zoomedRemoteWorkerID = worker.id
-                               },
-                               openHandoffs: { show(place: NetworkPlace.handoffs) },
-                               openWork: { item in openWork(item.kind, request: item.request, on: item.server) },
-                               focus: focus.remoteTiles)
-                    .transition(.opacity)
-            }
-            .animation(theme.motion.animation(theme.motion.standard), value: wall.remoteWorkers.isEmpty && wall.work.isEmpty)
-            .onAppear { shell.sessions.wallActions.appeared() }
-            .onDisappear { shell.sessions.wallActions.disappeared() }
-        } else {
-            MultiplayerRemoteWorkerBand(model: .shared, onZoom: { worker in
-                ui.zoomedWorkerID = nil
-                ui.zoomedRemoteWorkerID = worker.id
-            }, focus: focus.remoteTiles)
-        }
+    /// The Network contribution in the wall's scroll, below the local worker tiles.
+    private var remoteBand: some View {
+        SystemPlugins.remoteWallBand(in: shell?.sessions, theme: theme, focus: focus.remoteTiles,
+                                    zoom: { workerID in
+                                        ui.zoomedWorkerID = nil
+                                        ui.zoomedRemoteWorkerID = workerID
+                                    }, go: { show(place: $0) })
     }
 
-    /// The remote workers the wall lists, in the order it draws their tiles.
+    /// The remote tiles supply their keys to the window's shared keyboard focus.
     private var remoteWorkerIDs: [String] {
-        (shell?.sessions.wall.remoteWorkers ?? MultiplayerModel.shared.share.remoteWorkers).map(\.id)
+        SystemPlugins.remoteWallWorkerIDs(in: shell?.sessions)
     }
 
-    /// Who holds control of this worker and what a friend suggests for it, under its tile.
-    @ViewBuilder private func controlDock(for worker: WorkerPresentation) -> some View {
-        if let shell {
-            let wall = shell.sessions.wall
-            WallControlDock(controls: wall.controls(forWorker: worker.id), suggestions: wall.suggestions(forWorker: worker.id),
-                            now: wall.now, isBusy: wall.isBusy,
-                            takeBack: { control in shell.sessions.wallActions.takeBack(control) },
-                            openShared: { show(place: NetworkPlace.shared) },
-                            review: { suggestion in
-                                shell.sessions.networkActions.openLink(.approval(id: suggestion.approval, server: suggestion.server))
-                                show(place: NetworkPlace.approvals)
-                            })
-        }
-    }
-
-    /// Opens a hand-off, a review or a fan-out in the network and goes to the page that shows it.
-    private func openWork(_ kind: MultiplayerRemoteWork.Kind, request: String, on server: String) {
-        guard let shell else { return }
-        shell.sessions.wallActions.openWork(kind, request, server)
-        show(place: WallLiveWork.place(for: kind))
+    private func controlDock(for worker: WorkerPresentation) -> some View {
+        SystemPlugins.remoteControlDock(for: worker.id, in: shell?.sessions, go: { show(place: $0) })
     }
 
     private func tile(_ worker: WorkerPresentation, variant: WorkerTile.Variant, identityOnly: Bool = false) -> some View {
@@ -1666,7 +1598,7 @@ struct CockpitScreen: View {
             takeControl: takeControl,
             interrupt: interrupt,
             stop: stop,
-            share: MultiplayerShareLauncher.action(.agent(id: worker.id, name: worker.name)))
+            share: SystemPlugins.networkWorkerShare(id: worker.id, name: worker.name, in: shell?.sessions))
         let menuPresented: Binding<Bool>? = rich ? Binding(
             get: { ui.actionMenuWorkerID == worker.id },
             set: { open in
@@ -2479,9 +2411,6 @@ struct WorkspaceScreenProbe: NSViewRepresentable {
 struct CockpitView: View {
     @Environment(ConsoleDisclosureStore.self) private var disclosures
     let model: CommanderWindowServices
-    /// The network tray's model. The main window reads it and calls its intents; it owns nothing
-    /// of the network's.
-    private let network = MultiplayerModel.shared
     @State private var ui = CockpitView.initialState()
     /// Each system plugin's state for this window (WindowSessions.swift), filled once in `body`.
     @State private var sessions = WindowSessions()
@@ -2533,8 +2462,8 @@ struct CockpitView: View {
             // Both subscriptions start again when the service changes, on the new socket.
             .task(id: model.serviceGeneration) { await model.follow() }
             // The window is one more viewer of the network model: it polls while the window shows.
-            .onAppear { network.open() }
-            .onDisappear { network.close() }
+            .onAppear { sessions.setNetworkVisible(true) }
+            .onDisappear { sessions.setNetworkVisible(false) }
             // A plugin's link says what it would open and waits here. Only Open opens it.
             .sheet(item: Binding(get: { model.contributionHost.pendingLink },
                                  set: { model.contributionHost.pendingLink = $0 })) { link in
@@ -2551,11 +2480,9 @@ struct CockpitView: View {
             // The tray's "Open in Agent Commander" arrives here (CommanderWindowRouter.swift). A
             // request sent while the window was closed is handed over as it reopens.
             .onAppear {
-                let ui = ui, network = network, model = model, sessions = sessions
+                let ui = ui, model = model, sessions = sessions
                 routerAttachment = CommanderWindowRouter.shared.attach({ request in
-                    // The sessions' own inputs say whether the person is an admin, so Admin is a place.
-                    let places = LiveShell.places(network: ShellNetwork(model: network), inputs: sessions.navigationInputs)
-                    request.destination(in: CommanderOpenCatalog(places: places, model: network)).show(in: ui, model: network)
+                    sessions.openWindowRequest(request, in: ui)
                 }, follow: { link in
                     // An agentcommander://run/… or …/project/… link, also one that waited for a cold launch.
                     Self.follow(link, in: ui, model: model)
@@ -2657,21 +2584,12 @@ struct CockpitView: View {
     private func installedSessions() -> WindowSessions {
         let sessions = sessions
         guard !sessions.holdsLiveSessions else { return sessions }
-        let ui = ui, model = model, network = network, actions = networkActions
+        let ui = ui, model = model
         ui.bindWorkerActionAccessory(using: self.actions)
         // Each is filed under its plugin's ID (SystemPluginList.swift).
         sessions.installLive(
             agents: model.agentsSession,
-            network: NetworkWindowSession(
-                network: { ShellNetwork(model: network) }, actions: actions,
-                page: { place, go in
-                    AnyView(LiveNetworkPage(place: place, model: network, state: ui.networkPages, go: go,
-                                            openPanel: actions.openNetworkPanel))
-                },
-                // The wall's live work, read from the network model as values.
-                wall: { WallLiveWork(model: network, workers: model.workspacePresentation.selected?.wall.workers.map(\.id) ?? []) },
-                wallActions: .live(network, pages: ui.networkPages)),
-            teamsPage: SystemPlugins.teamsPage(in: ui, model: model, network: network, actions: actions),
+            ui: ui,
             hosts: { model.hostsContext },
             harnesses: { HarnessesContext(feed: model.harnesses) },
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
@@ -2684,48 +2602,6 @@ struct CockpitView: View {
                 })
             })
         return sessions
-    }
-
-    /// The network intents the shell may ask for: the same model methods the tray calls.
-    private var networkActions: ShellNetworkActions {
-        // Both are references, so the actions outlive this value of the view in the window's session.
-        let network = network, ui = ui, sessions = sessions
-        // The network panel's window belongs to the session that owns it, asked for when it is used.
-        // The sessions keep these actions, so the opener holds them weakly: the window owns them.
-        let showPanel: @MainActor () -> Void = { [weak sessions] in sessions?.showNetworkPanel() }
-        var panel: (@MainActor () -> Void)?
-        if network.client != nil { panel = showPanel }
-        return ShellNetworkActions(
-            answers: .live(network),
-            openNetworkPanel: panel,
-            // The window opens the approval on its own page. The tray stays where it is.
-            openLink: { link in
-                if case .approval(let id, let server) = link { ui.networkPages.open(.share(server, .approval(id))) }
-            },
-            reviewAccess: { pending in
-                // Fills the grant sheet from the request; Approvals then hosts it beside the request.
-                guard network.share.prepareGrant(on: pending.server, handle: pending.item.requester,
-                                                 resourceID: pending.item.resource, actions: Set(pending.item.actions)) else { return false }
-                ui.networkPages.selection.grant = pending.server
-                return true
-            },
-            // The host menu acts on the shared model, and opens the network panel's own pages in
-            // its window, so the window and the tray show one hosting state.
-            hosting: ShellHostingActions(
-                start: { network.host.start() },
-                stop: { network.host.stop() },
-                addHosted: {
-                    network.addHostedServer()
-                    showPanel()
-                },
-                addServer: {
-                    network.startAddServer()
-                    showPanel()
-                },
-                openHosting: {
-                    network.go(.hosting)
-                    showPanel()
-                }))
     }
 
     private var actions: WorkspaceIntents {
