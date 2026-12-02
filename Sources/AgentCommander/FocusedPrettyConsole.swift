@@ -14,6 +14,10 @@ import SwiftUI
 //              PrettyACPMetrics             inset, type and status height for a density
 //   Molecules  PrettyRunStatusBar           harness chip, lamp and word, counts as a sentence, session
 //              PrettyEmptyConversation      a console with nothing to show yet, said plainly
+//              PrettyRequestLayout          the request form's limits for a density
+//              PrettyBoundedScroll          a region that scrolls inside itself past a limit,
+//                                           and shrinks to the room its surface has
+//              PrettyRequestText            the request's text behind the form's one disclosure
 //              PrettyRequestForm            the pending request answered by ID, as a bordered block
 //              PrettyFormButtonStyle        the form's and the message box's buttons
 //   Organism   PrettyACPConsole             = PrettyRunStatusBar + ConsoleHost (the registered view,
@@ -273,14 +277,22 @@ struct PrettyACPConsole: View {
                                      waitingOwner: waitingOwner)
         VStack(alignment: .leading, spacing: 0) {
             PrettyRunStatusBar(status: status, session: session, client: client, metrics: metrics)
+            let showsForm = request != nil && reply != nil
             conversation(status: status, metrics: metrics)
-                .frame(maxWidth: .infinity, maxHeight: conversationHeight == nil ? .infinity : nil)
+                // With a form under it, a filling transcript keeps this much before the form gives
+                // up any of its own height.
+                .frame(maxWidth: .infinity,
+                       minHeight: showsForm && conversationHeight == nil ? PrettyRequestLayout(density).transcriptFloor : nil,
+                       maxHeight: conversationHeight == nil ? .infinity : nil)
                 .frame(height: conversationHeight)
                 .layoutPriority(1)
             if let request, let reply {
+                // The form takes its own height when there is room, as before. In less room it
+                // is offered what the transcript's floor leaves and its text and choices shrink
+                // and scroll inside it, so its last choice stays inside the window.
                 PrettyRequestForm(request: request, context: reply, density: density)
                     .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(2)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: conversationHeight == nil ? .infinity : nil, alignment: .topLeading)
@@ -464,11 +476,167 @@ struct PrettyEmptyConversation: View {
     }
 }
 
+/// How tall the request form's text and choices grow on the surface that draws it: the focused
+/// worker (`.regular`) and the PiP (`.pip`). `.compact` is a wall tile, which draws no form today.
+struct PrettyRequestLayout: Equatable {
+    /// Lines of the request's text shown while the text is closed.
+    let closedLines: Int
+    /// Tallest the opened text grows. Longer text scrolls inside the form.
+    let textHeight: CGFloat
+    /// Tallest the choice list grows. A longer list scrolls inside the form, so a long choice
+    /// wraps onto further lines and is never cut.
+    let choicesHeight: CGFloat
+    /// The least the opened text and the choice list keep when the surface is short. The limits
+    /// above are maxima: in less room a region shrinks towards its floor and scrolls inside.
+    /// The two floors are equal on a surface, so neither region is shorted while both fit.
+    let textFloor: CGFloat
+    let choicesFloor: CGFloat
+    /// The least a filling transcript keeps above the form before the form shrinks.
+    let transcriptFloor: CGFloat
+    /// How far one Up or Down arrow moves the choice list.
+    let keyStep: CGFloat
+
+    init(_ density: PrettyDensity) {
+        switch density {
+        case .regular:
+            closedLines = 10; textHeight = 280; choicesHeight = 300
+            textFloor = 88; choicesFloor = 88; transcriptFloor = 120; keyStep = 56
+        case .compact:
+            closedLines = 4; textHeight = 150; choicesHeight = 160
+            textFloor = 60; choicesFloor = 60; transcriptFloor = 60; keyStep = 40
+        case .pip:
+            closedLines = 6; textHeight = 132; choicesHeight = 150
+            textFloor = 56; choicesFloor = 56; transcriptFloor = 60; keyStep = 40
+        }
+    }
+
+    /// Where a bounded region rests after a keyboard step: never before its start or past its end.
+    static func offset(from current: CGFloat, by delta: CGFloat, content: CGFloat, view: CGFloat) -> CGFloat {
+        min(max(current + delta, 0), max(content - view, 0))
+    }
+
+    /// The height a bounded region takes: its content's own, up to the limit.
+    static func height(content: CGFloat, limit: CGFloat) -> CGFloat { min(max(content, 0), limit) }
+
+    /// Whether a bounded region scrolls: only when its content is taller than the limit.
+    static func scrolls(content: CGFloat, limit: CGFloat) -> Bool { content > limit + 0.5 }
+
+    /// Whether the closed text is cut, so the form offers its one disclosure. A rounding
+    /// difference is not a cut.
+    static func isCut(full: CGFloat, shown: CGFloat) -> Bool { full > shown + 1 }
+}
+
+/// One keyboard step for a bounded region: the serial changes on every press.
+struct PrettyScrollStep: Equatable {
+    var serial = 0
+    var delta: CGFloat = 0
+
+    mutating func move(by delta: CGFloat) { self.delta = delta; serial += 1 }
+}
+
+/// A region that takes its content's height up to a limit and scrolls inside itself beyond it.
+/// The limit is a maximum: offered less room, the region shrinks towards `minHeight` and scrolls
+/// what no longer fits, so its last line is always reachable. It is outside the transcript's
+/// scroll view, so scrolling it never moves the transcript.
+struct PrettyBoundedScroll<Content: View>: View {
+    let maxHeight: CGFloat
+    /// The least the region keeps when its surface is short. Shorter content keeps its own height.
+    var minHeight: CGFloat = 0
+    /// A keyboard step from the region's focus owner. The region clamps it to its own ends.
+    var step = PrettyScrollStep()
+    @ViewBuilder let content: () -> Content
+    @State private var contentHeight: CGFloat = 0
+    @State private var viewHeight: CGFloat = 0
+    @State private var offset: CGFloat = 0
+    @State private var position = ScrollPosition(edge: .top)
+
+    var body: some View {
+        let ideal = PrettyRequestLayout.height(content: contentHeight, limit: maxHeight)
+        let room = viewHeight > 0 ? min(viewHeight, maxHeight) : maxHeight
+        let scrolls = PrettyRequestLayout.scrolls(content: contentHeight, limit: room)
+        ScrollView(.vertical) {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { contentHeight = $0 }
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in offset = new }
+        .scrollIndicators(scrolls ? .visible : .hidden)
+        .scrollDisabled(!scrolls)
+        .frame(minHeight: contentHeight > 0 ? min(minHeight, ideal) : nil,
+               idealHeight: contentHeight > 0 ? ideal : nil,
+               maxHeight: contentHeight > 0 ? ideal : nil)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewHeight = $0 }
+        .onChange(of: step) { _, step in
+            guard scrolls else { return }
+            position.scrollTo(y: PrettyRequestLayout.offset(from: offset, by: step.delta, content: contentHeight, view: viewHeight))
+        }
+    }
+}
+
+/// The request's own text. Closed, its first lines; open, all of it, wrapped, in a region that
+/// scrolls inside the form. The link shows only when the closed text is cut, so a short request
+/// has none. It is a button that changes this text alone: it sets no reply focus, sends nothing
+/// and edits no draft. Give it the request's ID as its identity, so a new request starts closed.
+struct PrettyRequestText: View {
+    let text: String
+    let metrics: PrettyMetrics
+    let layout: PrettyRequestLayout
+    @State private var isOpen = false
+    @State private var fullHeight: CGFloat = 0
+    @State private var shownHeight: CGFloat = 0
+
+    static let showTitle = "Show all"
+    static let hideTitle = "Show less"
+
+    private var prose: Text {
+        Text(verbatim: text).font(metrics.body).foregroundStyle(Palette.foreground)
+    }
+    private var spacing: CGFloat { metrics.density == .regular ? 3 : 1.5 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if isOpen {
+                PrettyBoundedScroll(maxHeight: layout.textHeight, minHeight: layout.textFloor) {
+                    prose.lineSpacing(spacing).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                // No fixed height: on a short surface the closed text gives up whole lines, and
+                // the link below then offers the rest.
+                prose.lineSpacing(spacing).lineLimit(layout.closedLines).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+                    // The whole text at this width, measured and never drawn.
+                    .background(alignment: .topLeading) {
+                        prose.lineSpacing(spacing).fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                            .hidden().accessibilityHidden(true)
+                    }
+            }
+            if isOpen || PrettyRequestLayout.isCut(full: fullHeight, shown: shownHeight) {
+                PrettyLinkButton(title: isOpen ? Self.hideTitle : Self.showTitle, size: metrics.detailSize) { isOpen.toggle() }
+                    .prettyDisclosureKeys(isExpanded: isOpen, radius: metrics.chipRadius) { isOpen.toggle() }
+                    .accessibilityLabel("Whole request text")
+                    .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                    .accessibilityHint("Shows all of the request inside this form")
+            }
+        }
+    }
+}
+
 /// The pending request as a bordered block: who asks and the short request ID, the question as
 /// prose, the provider's choices as full-width buttons with the first one primary, or a reply
 /// field. It answers exactly one request by ID with the same reply context as `RequestReply`: the
 /// same draft, focus target and send action. Offline, held, closed and sending states keep the
 /// form visible, disable input and say why in one line.
+///
+/// Long content stays inside the form (`PrettyRequestLayout`). The text shows its first lines
+/// with "Show all" when it is cut, and opened it wraps and scrolls inside the form. A choice's
+/// label wraps and is never cut; a list taller than its limit scrolls inside the form. The limits
+/// are maxima. Its parent lays the form out without a fixed height, so on a short surface the
+/// regions shrink towards their floors and the last choice is still reached by scrolling the list,
+/// with the pointer or with Up and Down on the focused choice group.
 ///
 /// A choice's click sends that choice's exact ID through the request's own draft and reply
 /// action, because the service accepts only an offered ID. The free-form field is shown only for
@@ -479,6 +647,9 @@ struct PrettyRequestForm: View {
     let context: ReplyContext
     /// `.regular` on the focused worker; `.pip` in the attention stack.
     var density: PrettyDensity = .regular
+
+    /// Up and Down on the focused choice group scroll its list; they select and send nothing.
+    @State private var choiceStep = PrettyScrollStep()
 
     private var isRegular: Bool { density == .regular }
 
@@ -493,6 +664,7 @@ struct PrettyRequestForm: View {
         let isFocused = context.focus.wrappedValue == request.id && unavailable == nil
         let shape = RoundedRectangle(cornerRadius: metrics.blockRadius, style: .continuous)
         let approval = !request.choices.isEmpty
+        let layout = PrettyRequestLayout(density)
 
         VStack(alignment: .leading, spacing: isRegular ? 8 : 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -501,10 +673,8 @@ struct PrettyRequestForm: View {
                 IDChip(id: request.id, size: metrics.tagSize + 0.5)
                     .help("Request \(request.id)")
             }
-            Text(request.promptWithoutChoiceList)
-                .font(metrics.body).foregroundStyle(Palette.foreground)
-                .lineSpacing(isRegular ? 3 : 1.5).lineLimit(isRegular ? 10 : 6).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            PrettyRequestText(text: request.promptWithoutChoiceList, metrics: metrics, layout: layout)
+                .id(request.id)
             if let reason = stateLine(isSending: isSending, unavailable: unavailable, held: held) {
                 Text(verbatim: reason.text)
                     .font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
@@ -512,7 +682,7 @@ struct PrettyRequestForm: View {
                     .help(reason.help).accessibilityValue(reason.help)
             }
             if approval {
-                choices(blocked: blocked, isFocused: isFocused, unavailable: unavailable, metrics: metrics)
+                choices(blocked: blocked, isFocused: isFocused, unavailable: unavailable, metrics: metrics, layout: layout)
             } else {
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField("Reply to \(request.workerName)", text: draft, axis: .vertical)
@@ -562,24 +732,29 @@ struct PrettyRequestForm: View {
         return nil
     }
 
-    /// One full-width button per choice, the first one primary. The group is the request's focus
-    /// target; it never selects or sends a choice by itself.
-    private func choices(blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
-                Button {
-                    guard !blocked else { return }
-                    context.draft(request.id).wrappedValue = RequestChoiceButtons.answer(for: choice)
-                    context.send(request)
-                } label: {
-                    Text(verbatim: choice.label).lineLimit(2).multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+    /// One full-width button per choice, the first one primary, each label in full. A list taller
+    /// than its limit scrolls inside the form. The group is the request's focus target; it never
+    /// selects or sends a choice by itself.
+    private func choices(blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics,
+                         layout: PrettyRequestLayout) -> some View {
+        PrettyBoundedScroll(maxHeight: layout.choicesHeight, minHeight: layout.choicesFloor, step: choiceStep) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
+                    Button {
+                        guard !blocked else { return }
+                        context.draft(request.id).wrappedValue = RequestChoiceButtons.answer(for: choice)
+                        context.send(request)
+                    } label: {
+                        Text(verbatim: choice.label).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(PrettyFormButtonStyle(isPrimary: index == 0, metrics: metrics, fillsWidth: true))
+                    .disabled(blocked)
+                    .help(unavailable ?? "Reply with \(choice.id)")
+                    .accessibilityLabel(choice.label)
+                    .accessibilityHint("Replies to request \(request.shortID) with \(choice.id)")
                 }
-                .buttonStyle(PrettyFormButtonStyle(isPrimary: index == 0, metrics: metrics, fillsWidth: true))
-                .disabled(blocked)
-                .help(unavailable ?? "Reply with \(choice.id)")
-                .accessibilityLabel(choice.label)
-                .accessibilityHint("Replies to request \(request.shortID) with \(choice.id)")
             }
         }
         .padding(3)
@@ -592,6 +767,8 @@ struct PrettyRequestForm: View {
         .focusable()
         .focusEffectDisabled()
         .focused(context.focus, equals: request.id)
+        .onKeyPress(.downArrow) { choiceStep.move(by: layout.keyStep); return .handled }
+        .onKeyPress(.upArrow) { choiceStep.move(by: -layout.keyStep); return .handled }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Choices for request \(request.shortID)")
     }
