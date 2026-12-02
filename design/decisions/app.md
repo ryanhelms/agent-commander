@@ -10,17 +10,17 @@ The native shell and declarative page renderer share direct, theme-resolved comp
 
 The kernel also owns the existing JSON value, event framing and retry timing, declarative settings validation, and bounded display text. Feature owners continue to supply their own projection data, routes, decisions, and event subscriptions. A direct call to the shared type or function is sufficient for these responsibilities. [Phase 5 plan](https://github.com/ryanhelms/agent-commander/pull/372) · [Baseline captures and keyboard observations](../verification/phase5-baseline/README.md)
 
-## Pretty request choices and stopped sessions
-
-Pretty request forms keep the choice list as the window's reply focus target. Within that list, Up and Down move the visible focus to an offered choice by its ID. Page Up and Page Down expose more of an exceptionally long choice. Space and Return send the focused ID through the same reply action as its button. Entering the list leaves all choices unanswered. Leaving the list or replacing the offered choices clears the keyboard selection. [Pretty request form](../../Sources/AgentCommander/FocusedPrettyConsole.swift) · [Request form tests](../../Tests/AgentCommanderTests/PrettyRequestBlockTests.swift)
-
-The Pretty host can use the same owner-only, worker-scoped detail read to show a stopped ACP session's last retained stop reason when its full transcript is empty. The service binds a worker to one native session and keeps that binding on reattach. A direct lookup uses the unique latest positioned turn-end record and displays only its recognized provider reason. Normal placement still depends on transcript events. [Pretty host](../../Sources/AgentCommander/ConsoleDisplay.swift) · [Console tests](../../Tests/AgentCommanderTests/ConsoleViewTests.swift)
-
 ## Phase 5 window sessions
 
 The cockpit window keeps one session registry for its lifetime. Each system plugin supplies its own session through the composition root, where the window also registers page builders. The shell reads page builders by contributed page ID and carries navigation input under plugin IDs. The result keeps the existing window, routes, and third-party page renderer.
 
 The Agents session owns selected-run restoration and the active run or project link lookup. It reuses the existing `selectedRun` preference and cancels lookup on a newer link or window close. A service generation change drops the previous catalog response so the lookup can continue against the selected host. Inbox polling remains owner-local and visibility-scoped. Scene and toolbar extraction, overlay focus, and visual wall changes follow in their own items.
+
+## Pretty request choices and stopped sessions
+
+Pretty request forms keep the choice list as the window's reply focus target. Within that list, Up and Down move the visible focus to an offered choice by its ID. Page Up and Page Down expose more of an exceptionally long choice. Space and Return send the focused ID through the same reply action as its button. Entering the list leaves all choices unanswered. Leaving the list or replacing the offered choices clears the keyboard selection. [Pretty request form](../../Sources/AgentCommander/FocusedPrettyConsole.swift) · [Request form tests](../../Tests/AgentCommanderTests/PrettyRequestBlockTests.swift)
+
+The Pretty host can use the same owner-only, worker-scoped detail read to show a stopped ACP session's last retained stop reason when its full transcript is empty. The service binds a worker to one native session and keeps that binding on reattach. A direct lookup uses the unique latest positioned turn-end record and displays only its recognized provider reason. Normal placement still depends on transcript events. [Pretty host](../../Sources/AgentCommander/ConsoleDisplay.swift) · [Console tests](../../Tests/AgentCommanderTests/ConsoleViewTests.swift)
 
 ## Phase 5 scene and surface composition
 
