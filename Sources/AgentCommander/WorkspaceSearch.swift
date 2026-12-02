@@ -56,10 +56,7 @@ struct WorkspaceSearchControl: View {
                     session.cancelSearch()
                     guard restoreFocus else { return }
                     restoreFocus = false
-                    Task { @MainActor in
-                        guard !isOpen else { return }
-                        buttonFocused = true
-                    }
+                    returnToButton()
                 }
         }
         .onChange(of: providers, initial: true) { _, providers in session.updateProviders(providers) }
@@ -77,6 +74,26 @@ struct WorkspaceSearchControl: View {
     private func dismissToButton() {
         restoreFocus = true
         isOpen = false
+    }
+
+    /// Returns the keyboard to the button after the popover has gone. The window that gets the
+    /// keyboard back can give it to a control of its own choosing after the first attempt: with
+    /// the system's keyboard navigation on, the first control in the toolbar. So the button is
+    /// asked for again while it does not hold the keyboard, and never once the person has pressed
+    /// a key or the mouse, reopened search, or started typing (`WindowFocusReturn`).
+    private func returnToButton() {
+        let focused = $buttonFocused
+        Task { @MainActor in
+            guard !isOpen else { return }
+            focused.wrappedValue = true
+            let button = WindowFocusTarget(plugin: "", key: "workspace-search")
+            let watch = WindowFocusPressWatch(followsKeyWindow: false)
+            defer { watch.stop() }
+            await WindowFocusReturn.run(to: button, leaf: { focused.wrappedValue ? button : nil },
+                                        set: { _ in focused.wrappedValue = true },
+                                        automatic: { _ in false }, personActed: { watch.personActed },
+                                        blocked: { isOpen || WindowFocusReturn.textHasKeyboard })
+        }
     }
 }
 

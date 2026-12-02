@@ -231,6 +231,9 @@ enum WindowFocusReturn {
 /// that is in the background when the return begins has nothing to leave, so a return driven
 /// there (a native check, an agent) runs as before. Made when the return is asked for and stopped
 /// when it ends.
+///
+/// A return that itself moves the keyboard between windows (a popover that closes back to its
+/// window) passes `followsKeyWindow: false`: the key window changes with no word from the person.
 @MainActor
 final class WindowFocusPressWatch {
     private var monitor: Any?
@@ -239,8 +242,8 @@ final class WindowFocusPressWatch {
     private weak var keyWindow: NSWindow?
     private let hadKeyWindow: Bool
 
-    init() {
-        let key = NSApp?.keyWindow
+    init(followsKeyWindow: Bool = true) {
+        let key = followsKeyWindow ? NSApp?.keyWindow : nil
         keyWindow = key
         hadKeyWindow = key != nil
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
