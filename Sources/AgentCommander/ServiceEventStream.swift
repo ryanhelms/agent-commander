@@ -9,7 +9,7 @@ import Foundation
 // reader, which turns the bytes into its values, and its own reconnect rule.
 
 enum ServiceEventStream {
-    /// Reads `path` on the service's owner socket until the connection ends, handing every byte
+    /// Reads the route on the service's owner socket until the connection ends, handing every byte
     /// of the body to `consume`. The transport appends the HTTP status as a
     /// `commander-http-status` line, which `AGUIEventStreamParser` reads. It returns when the
     /// service closes the feed and throws when `consume` throws, when the task is cancelled or
@@ -17,8 +17,9 @@ enum ServiceEventStream {
     ///
     /// No bearer credential: the owner socket is the boundary. The service heartbeats with
     /// comments, so a feed silent for `silence` seconds is treated as gone.
-    static func read(socket: String, path: String, silence: Int = 60, consume: (UInt8) throws -> Void) async throws {
-        try await read(arguments: arguments(socket: socket, path: path, silence: silence), consume: consume)
+    static func read(socket: String, route: ServiceRoute, silence: Int = 60, consume: (UInt8) throws -> Void) async throws {
+        try await read(arguments: arguments(socket: socket, path: route.path, silence: silence, method: route.method),
+                       consume: consume)
     }
 
     /// Reads `path` at a loopback or tailnet `address` the same way. No status line is appended:
@@ -28,14 +29,13 @@ enum ServiceEventStream {
     }
 
     /// What the transport is run with for a route on the owner socket.
-    static func arguments(socket: String, path: String, silence: Int) -> [String] {
+    static func arguments(socket: String, path: String, silence: Int, method: String = "GET") -> [String] {
         [
             "--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*",
             "--connect-timeout", "3", "--speed-limit", "1", "--speed-time", "\(silence)",
             "--unix-socket", socket, "--header", "Accept: text/event-stream",
-            "--write-out", "\ncommander-http-status: %{http_code}\n",
-            "http://localhost\(path)"
-        ]
+            "--write-out", "\ncommander-http-status: %{http_code}\n"
+        ] + (method == "GET" ? [] : ["--request", method]) + ["http://localhost\(path)"]
     }
 
     /// What the transport is run with for a route at an address.

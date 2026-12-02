@@ -1,47 +1,36 @@
 import SwiftUI
 
-// ATOMIC LEVEL: Values (main-window shell, live).
-// What the live main window needs from the network model, as plain values, and the builders
-// that turn live state into the shell's navigation. Nothing here reads a model except
-// `ShellNetwork.init(model:)`; the cockpit page passes the values on and routes every action back
-// to the model that owns it.
+// ATOMIC LEVEL: Values and the live page pieces (main-window shell, live).
+// What the live main window needs from the network model, as plain values, and the two builders
+// that turn live state into the shell's values: the navigation and the Needs you inbox. The
+// Network feature projects live model values before the shell reads them. Each action returns to
+// the model that owns it.
 //
 //   ShellNetwork          the network model's state the shell shows, as values
-//   ShellNetworkActions   the network model's intents the shell can ask for
-//   NetworkWindowSession  both for one window, with the network's page and the wall's live work
-//                         (WallLiveWork), filed under the Network plugin's ID
 //   ShellContext          the window's sessions, how the toolbar is drawn and the contribution
 //                         registry in force; given to CockpitScreen by the live page
 //   LiveShell             place IDs, navigation(…) assembled from the contribution registry and places(…)
 
 /// The network model's state as the main window shows it.
 struct ShellNetwork: Equatable {
-    /// A friend request waiting on the person, with the server it came through.
-    struct FriendRequest: Equatable, Identifiable {
-        let server: String
-        let request: MultiplayerIncoming
-
-        var id: String { "\(server)/\(request.id)" }
+    /// The server facts the shell uses for names, health, and the fixed preview profile.
+    struct Server: Equatable {
+        let id: String
+        let displayName: String
+        let isOnline: Bool
+        let signedInHandle: String?
     }
 
-    /// A workspace row with a server-qualified key, independent of the workspace record.
+    /// The Teams navigation facts for one workspace.
     struct Workspace: Equatable {
         let id: String
         let name: String
         let claimCount: Int
     }
 
-    var servers: [MultiplayerServerSummary] = []
-    /// Every approval and access request the network lists. One just answered stays listed for
-    /// the network's hold, and `answers` says how it came out.
-    var approvals: [MultiplayerPending<MultiplayerApproval>] = []
-    var access: [MultiplayerPending<MultiplayerAccessRequest>] = []
-    /// How a listed request was answered, by its inbox ID. A request without one still waits.
-    var answers: [String: MultiplayerAnswer] = [:]
-    var friendRequests: [FriendRequest] = []
+    var servers: [Server] = []
+    var pendingApprovalCount = 0
     var workspaces: [Workspace] = []
-    /// Resource names by `server/resource`, for the requests above.
-    var resourceNames: [String: String] = [:]
     /// Everything the person sent that Hand-offs lists: hand-offs and reviews together.
     var sent = 0
     var friendsOnline = 0
@@ -54,118 +43,17 @@ struct ShellNetwork: Equatable {
     var failure: String?
     /// The network helper is missing or the server list can't be read.
     var isUnavailable = false
-    /// This Mac's own relay, and whether it is already in the server list. Nil where nothing reads
-    /// the relay (a preview), which leaves the toolbar's host menu out.
-    var host: MultiplayerHostSummary?
-    var hostIsSaved = false
 
     init() {}
 
-    /// Reads the tray's model. Every property read here is observed by the view that calls it.
-    @MainActor init(model: MultiplayerModel) {
-        servers = model.servers
-        // Every listed row, with the network's own word on the answered ones. The network holds an
-        // answered row for a moment so its outcome can be read; the window filters nothing out.
-        approvals = model.share.pendingApprovals
-        access = model.share.pendingAccess
-        for pending in approvals {
-            if let answer = model.share.answer(for: pending.item, on: pending.server) { answers[LiveShell.id(pending)] = answer }
-        }
-        for pending in access {
-            if let answer = model.share.answer(for: pending.item, on: pending.server) { answers[LiveShell.id(pending)] = answer }
-        }
-        // The same rule as the tray's friend groups: a server's requests show only while its
-        // session is online and its certificate is the pinned one.
-        friendRequests = model.servers.flatMap { server -> [FriendRequest] in
-            guard server.state != .certChanged, let session = model.session(server.id), session.isOnline else { return [] }
-            return (session.status?.incoming ?? []).map { FriendRequest(server: server.id, request: $0) }
-        }
-        workspaces = SystemPlugins.workspaceNavigation(for: model)
-        membershipRequests = model.requests.waitingCount
-        for pending in approvals {
-            resourceNames["\(pending.server)/\(pending.item.resource)"] = model.share.resourceName(pending.item.resource, on: pending.server)
-        }
-        for pending in access {
-            resourceNames["\(pending.server)/\(pending.item.resource)"] = model.share.resourceName(pending.item.resource, on: pending.server)
-        }
-        // The same lists, server by server, that the Hand-offs page reads (NetworkPagesContent.init(model:state:)).
-        sent = model.servers.reduce(into: NetworkSentTally()) { tally, server in
-            tally.handoffs += model.share.handoffs[server.id]?.count ?? 0
-            tally.reviews += model.share.live.reviews[server.id]?.count ?? 0
-        }.total
-        friendsOnline = model.tally.friendsOnline
-        failure = model.failure
-        isUnavailable = model.unavailable != nil
-        // A build without the relay helper has nothing to host with, so the toolbar leaves it out.
-        host = model.host.control == nil ? nil : model.host.summary
-        hostIsSaved = model.hostedServer != nil
-    }
-
-    /// The requests that still wait: the listed ones without an answer. Every count uses these.
-    var waitingApprovals: [MultiplayerPending<MultiplayerApproval>] { approvals.filter { answers[LiveShell.id($0)] == nil } }
-    var waitingAccess: [MultiplayerPending<MultiplayerAccessRequest>] { access.filter { answers[LiveShell.id($0)] == nil } }
-
     var health: CommanderServerHealth {
-        CommanderServerHealth(online: servers.filter { $0.state == .online }.count, total: servers.count)
+        CommanderServerHealth(online: servers.filter(\.isOnline).count, total: servers.count)
     }
-
-    func serverName(_ id: String) -> String { servers.first { $0.id == id }?.displayName ?? id }
-
-    func resourceName(_ resource: String, on server: String) -> String {
-        (resourceNames["\(server)/\(resource)"] ?? resource).multiplayerDisplay
-    }
-}
-
-/// The network model's intents the shell can ask for. Answers go through `answers`, the same
-/// boundary the network pages use, and each comes back for its own request.
-struct ShellNetworkActions {
-    var answers = NetworkPageActions()
-    /// Shows the network panel in its own window. Nil where there is no network helper.
-    var openNetworkPanel: (@MainActor () -> Void)? = nil
-    /// Opens a network request in the model, so its page shows it: an approval's review.
-    var openLink: @MainActor (NetworkDeepLink) -> Void = { _ in }
-    /// Fills the grant sheet from a friend's access request. False when the server can't take it.
-    var reviewAccess: @MainActor (MultiplayerPending<MultiplayerAccessRequest>) -> Bool = { _ in false }
-    /// The toolbar's host menu: this Mac's relay, and Add server.
-    var hosting = ShellHostingActions()
-}
-
-/// The network as one window reads it: its state as values, its intents, the page that draws its
-/// places, and what it adds to the coordinator wall. The state is read from its source each time
-/// it is asked for, so a view that asks follows the model behind it.
-@MainActor final class NetworkWindowSession: WindowSession {
-    typealias Page = @MainActor (_ place: String, _ go: @escaping (String) -> Void) -> AnyView
-
-    private let readNetwork: @MainActor () -> ShellNetwork
-    private let readWall: @MainActor () -> WallLiveWork
-    let actions: ShellNetworkActions
-    /// The page for a network place. `go` takes the window to another place. Nil leaves the placeholder.
-    let page: Page?
-    let wallActions: WallLiveWorkActions
-
-    init(network: @escaping @MainActor () -> ShellNetwork, actions: ShellNetworkActions = ShellNetworkActions(),
-         page: Page? = nil, wall: @escaping @MainActor () -> WallLiveWork = { WallLiveWork() },
-         wallActions: WallLiveWorkActions = WallLiveWorkActions()) {
-        readNetwork = network
-        readWall = wall
-        self.actions = actions
-        self.page = page
-        self.wallActions = wallActions
-    }
-
-    var network: ShellNetwork { readNetwork() }
-    /// Remote workers, who holds control of a worker, and suggestions waiting. Empty leaves the
-    /// wall as it is without a network.
-    var wall: WallLiveWork { readWall() }
 }
 
 extension WindowSessions {
-    var networkSession: NetworkWindowSession? { session(NetworkWindowSession.self, for: NetworkSystemPlugin.pluginID) }
     /// The network's state now. Empty in a window without a network session.
     var network: ShellNetwork { networkSession?.network ?? ShellNetwork() }
-    var networkActions: ShellNetworkActions { networkSession?.actions ?? ShellNetworkActions() }
-    var wall: WallLiveWork { networkSession?.wall ?? WallLiveWork() }
-    var wallActions: WallLiveWorkActions { networkSession?.wallActions ?? WallLiveWorkActions() }
 }
 
 /// What the live page hands the cockpit so it draws the redesigned shell. It names no feature:
@@ -224,10 +112,6 @@ enum LiveShell {
         placeID.hasPrefix("project:") ? String(placeID.dropFirst("project:".count)) : nil
     }
 
-    static func id(_ approval: MultiplayerPending<MultiplayerApproval>) -> String { "approval:\(approval.id)" }
-    static func id(_ access: MultiplayerPending<MultiplayerAccessRequest>) -> String { "access:\(access.id)" }
-    static func id(_ friend: ShellNetwork.FriendRequest) -> String { "friend:\(friend.id)" }
-
     // MARK: Navigation
 
     /// The whole navigation of the live window.
@@ -244,8 +128,8 @@ enum LiveShell {
     /// selected row is the open run's project, and the new-run form selects New run.
     /// `serviceHost` is the headless host in use, shown as the Hosts row's figure; `showsHosts`
     /// lists the Hosts place.
-    /// `projects` is the Projects group (`ProjectEntry.list`); without it the group is the
-    /// directories the runs name. `openRunID` finds the open run's project by the run itself,
+    /// Without project inputs the group is the directories the runs name.
+    /// `openRunID` finds the open run's project by the run itself,
     /// before its directory. `canOpenFolder` lists Open folder.
     /// `inputs` holds what the window's sessions file for their own plugins, such as the person's
     /// profile and the plugin tally. Empty lets each plugin use its default.
@@ -254,20 +138,15 @@ enum LiveShell {
     static func navigation(runs: [RunSummary], openRunPath: String?, composing: Bool, place: String,
                            needsYou: Int, network: ShellNetwork, isOnline: Bool = true,
                            showsHosts: Bool = false, serviceHost: String? = nil,
-                           harnesses: HarnessTally = HarnessTally(),
-                           projects entries: [ProjectEntry]? = nil, openRunID: String? = nil,
+                           openRunID: String? = nil,
                            canOpenFolder: Bool = false,
                            inputs: ShellNavigationState = ShellNavigationState(),
                            registry: ContributionRegistry = .system) -> CommanderNavigation {
-        let entries = entries ?? ProjectEntry.list(catalog: [], runs: runs)
-        // The open run's project: the row that holds the run, else the row for its directory.
-        let openProject = openRunID.flatMap { id in entries.first { $0.runIDs.contains(id) } }
-            ?? openRunPath.flatMap { path in entries.first { $0.path == path } }
         // Each plugin reads the input filed under its own ID (SystemPluginList.swift).
-        let state = ShellNavigationState.system(isOnline: isOnline, runCount: runs.count, projects: entries,
+        let state = ShellNavigationState.system(isOnline: isOnline, runs: runs,
                                                 canOpenFolder: canOpenFolder, needsYou: needsYou, network: network,
                                                 showsHosts: showsHosts, serviceHost: serviceHost,
-                                                harnesses: harnesses, inputs: inputs)
+                                                inputs: inputs)
         var navigation = registry.navigation(state, selection: place)
 
         let known = Set(navigation.places.map(\.id))
@@ -279,7 +158,7 @@ enum LiveShell {
             selection = fallback
         } else if place == wall || place == openFolder || !known.contains(place) {
             // Open folder is an action, so it is never where the window is.
-            selection = openProject.map { project($0.key) } ?? wall
+            selection = state.selectedRunProjectPlace(runID: openRunID, path: openRunPath) ?? wall
         } else {
             selection = place
         }
@@ -299,13 +178,6 @@ enum LiveShell {
     /// and on the wall of one of its runs.
     static func showsWall(_ selection: String) -> Bool {
         selection == wall || selection == newRun || projectKey(of: selection) != nil
-    }
-
-    /// The project whose overview the window shows: the place names it and it is still listed.
-    /// Nil on the wall, in the new-run form and once the project is gone.
-    static func shownProject(place: String, composing: Bool, in projects: [ProjectEntry]) -> ProjectEntry? {
-        guard !composing, let key = projectKey(of: place) else { return nil }
-        return projects.first { $0.key == key }
     }
 
     /// What a place without a page yet says.

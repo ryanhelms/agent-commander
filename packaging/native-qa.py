@@ -23,7 +23,7 @@ APP_EXECUTABLE = APP / "Contents" / "MacOS" / "AgentCommander"
 SERVICE = QA / "agentctl"
 STATE = QA / "state"
 SOCKET = QA / "api.sock"
-BUNDLE_ID = "local.agentcommander.qa." + hashlib.sha256(os.fsencode(ROOT)).hexdigest()[:16]
+BUNDLE_ID = "local.agentcommander.qa"
 BUILD_SETTINGS = (
     "QA_CONFIG", "QA_SIGN_IDENTITY", "QA_NETWORK_SIGN_IDENTITY",
     "QA_NETWORK_SIGN_KEYCHAIN", "QA_SDK_RELEASE", "QA_PG_FORMULA",
@@ -280,7 +280,7 @@ def status():
     except FileNotFoundError:
         info = {}
     print(json.dumps({
-        "app": str(APP), "bundle_id": BUNDLE_ID, "socket": str(SOCKET),
+        "app": str(APP), "bundle_id": info.get("CFBundleIdentifier", BUNDLE_ID), "socket": str(SOCKET),
         "state": str(STATE), "revision": info.get("AgentCommanderGitRevision"),
         "tree": info.get("AgentCommanderGitTree"),
         "helper_revision": info.get("AgentCommanderQAHelperRevision"),

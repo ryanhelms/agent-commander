@@ -164,7 +164,7 @@ struct NetworkSurfaceInput {
 extension NetworkSystemPlugin {
     /// The network's readouts after the service state, and the fixed time its rows count from:
     /// a countdown drawn by the network's own rows counts from the window's fixed time, when it
-    /// has one. The plugin value is still declared with the shell (ShellSystemPlugins.swift).
+    /// has one. The plugin value is declared in NetworkSystemPlugin.swift.
     @MainActor func windowSurfaces(in window: WindowSurfaceContext) -> WindowSurfaces {
         let now = window.now
         return WindowSurfaces(readouts: [readouts(in: window)],
@@ -186,8 +186,7 @@ extension NetworkSystemPlugin {
             return ShellToolbarReadouts(part: part, servers: network.health, profile: showsPresence ? profile : nil,
                                         openServers: { input.go(LiveShell.servers) },
                                         pickPresence: { sessions.peopleSession?.pick($0) },
-                                        host: network.host, hostIsSaved: network.hostIsSaved,
-                                        hosting: sessions.networkActions.hosting)
+                                        host: sessions.networkSession?.toolbarHost)
         }
         // Toolbar items don't inherit the window's theme, so it is handed on.
         func item(_ name: String, _ part: ShellToolbarReadouts.Part,
@@ -198,7 +197,7 @@ extension NetworkSystemPlugin {
         }
         return WindowReadouts(id: "\(plugin).readouts",
                               items: [item("servers", .servers) { true },
-                                      item("host", .host) { sessions.network.host != nil },
+                                      item("host", .host) { sessions.networkSession?.toolbarHost != nil },
                                       item("presence", .presence) { !input.profileInSidebar }],
                               strip: { AnyView(draw(.both, showsPresence: !input.profileInSidebar)) })
     }

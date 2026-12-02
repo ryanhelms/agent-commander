@@ -535,6 +535,7 @@ enum PreviewWallStage: String, CaseIterable, Identifiable {
 final class PreviewStore {
     var scenario: DesignPreviewScenario
     var ui: CockpitPresentationState
+    private let runSetup: RunSetupCapabilities
     var sidebarExpanded = true
     var selectedRunID = "R-042"
     /// Bumped on every navigation so pages start from their sample state.
@@ -565,10 +566,12 @@ final class PreviewStore {
         try await SourceFixture.page(workerID: workerID, source: kind, cursor: cursor)
     }
 
-    init(scenario: DesignPreviewScenario) {
+    init(scenario: DesignPreviewScenario, runSetup: RunSetupCapabilities = RunSetupCapabilities()) {
         self.scenario = scenario
-        self.ui = DesignFixture.state(for: scenario)
+        self.runSetup = runSetup
+        self.ui = DesignFixture.state(for: scenario, runSetup: runSetup)
         self.selectedRunID = scenario == .attentionSwitch ? "R-039" : "R-042"
+        SystemPlugins.installConsoleIntents(DesignFixture.consoleIntents(source: source), in: ui)
     }
 
     /// Opens a view in its concept state and discards changes made to the sample workspace.
@@ -587,8 +590,9 @@ final class PreviewStore {
         agentProject = project ?? "All projects"
         self.scenario = scenario
         selectedRunID = run ?? (scenario == .attentionSwitch ? "R-039" : "R-042")
-        let state = DesignFixture.state(for: scenario)
+        let state = DesignFixture.state(for: scenario, runSetup: runSetup)
         if let workerID { state.zoomedWorkerID = workerID }
+        SystemPlugins.installConsoleIntents(DesignFixture.consoleIntents(source: source), in: state)
         ui = state
         sidebarExpanded = true
         visit += 1
@@ -675,7 +679,7 @@ final class PreviewStore {
         try? await Task.sleep(for: .milliseconds(700))
         guard !Task.isCancelled, self.visit == visit else { return }
         if scenario == .tileControls { ui.actionMenuWorkerID = "W-043" }
-        if let inspected { ui.sourceInspectorWorkerID = inspected }
+        if let inspected { SystemPlugins.consoleInspectors(for: ui).sourceWorkerID = inspected }
     }
 }
 
@@ -691,7 +695,7 @@ struct DesignPreviewPage: View {
     @Environment(SessionMessageStore.self) private var sessionMessages: SessionMessageStore?
 
     init(scenario: DesignPreviewScenario) {
-        _store = State(initialValue: PreviewStore(scenario: scenario))
+        _store = State(initialValue: PreviewStore(scenario: scenario, runSetup: DesignFixture.referenceRunSetup))
     }
 
     private var gallery: AnyView? {
@@ -732,7 +736,6 @@ struct DesignPreviewPage: View {
             CockpitScreen(content: DesignFixture.content(for: store), ui: store.ui,
                           actions: DesignFixture.actions(for: store),
                           fixtureNavigation: DesignFixture.navigation(for: store),
-                          runSetup: DesignFixture.referenceRunSetup,
                           toolbarAccessory: gallery)
         } else {
             WorkspaceScreen(crumbs: store.scenario.info.crumbs, connection: .online,
@@ -1072,16 +1075,18 @@ enum SourceFixture {
 enum DesignFixture {
     // MARK: Presentation state per scenario
 
-    static func state(for scenario: DesignPreviewScenario) -> CockpitPresentationState {
+    static func state(for scenario: DesignPreviewScenario, runSetup: RunSetupCapabilities) -> CockpitPresentationState {
         let ui = CockpitPresentationState()
         ui.offersReturnNavigation = true
         // The floating PiP fixture: the PiP presentation leaves the window for the live panel,
         // which DesignPreviewPage starts for the cockpit states only.
         ui.floatsPiP = FloatingPiPFixture.isRequested && scenario.isCockpit
+        let newRun = SystemPlugins.newRunSession(for: ui)
+        newRun.capabilities = runSetup
         switch scenario {
         case .coordinatorWall:
             ui.dismissedRequests = ["Q-018", "Q-021"]
-            ui.groupPath = PreviewWallStage.requestedGroups.map { GroupZoomLevel(groupID: $0) }
+            SystemPlugins.wallNavigation(for: ui).setPreviewGroups(PreviewWallStage.requestedGroups)
         case .focusedWorker, .accessibleWorker:
             ui.zoomedWorkerID = "W-047"
             ui.dismissedRequests = ["Q-021"]
@@ -1110,7 +1115,7 @@ enum DesignFixture {
         case .startRun:
             ui.sidebarExpanded = true
             ui.composingRun = true
-            ui.newRunDraft = NewRunDraft(
+            newRun.draft = NewRunDraft(
                 title: "Retry policy",
                 path: NSHomeDirectory() + "/Developer/relay",
                 task: "Plan and implement a retry policy for upstream requests. Keep non-idempotent calls safe.")
@@ -1204,8 +1209,7 @@ enum DesignFixture {
             ],
             selected: all.first { $0.id == store.selectedRunID } ?? all.first,
             pending: pending(for: store),
-            sending: [],
-            sourceInspection: store.source.inspection)
+            sending: [])
     }
 
     /// In-memory intents. Each changes the sample workspace the way the service would report it.
@@ -1234,15 +1238,18 @@ enum DesignFixture {
             chooseWallGrouping: {},
             takeControl: { workerID in store.take(workerID) },
             interruptWorker: { workerID in store.interrupted.insert(workerID) },
-            stopWorker: { workerID in store.stopped.insert(workerID) },
-            source: ConsoleSourceIntents(
-                inspect: { workerID in store.source.inspect(workerID) },
-                select: { source in store.source.select(source) },
-                loadMore: { store.source.loadMore() },
-                retry: { store.source.retry() },
-                follow: { store.source.follow() }),
-            // With the sample conversation on, an entry's fields come from its sample messages.
-            recordDetail: sampleRecordDetail)
+            stopWorker: { workerID in store.stopped.insert(workerID) })
+    }
+
+    static func consoleIntents(source: ConsoleSourceModel) -> AgentsConsoleIntents {
+        AgentsConsoleIntents(source: ConsoleSourceIntents(
+            inspection: { source.inspection },
+            inspect: { workerID in source.inspect(workerID) },
+            select: { kind in source.select(kind) },
+            loadMore: { source.loadMore() },
+            retry: { source.retry() },
+            follow: { source.follow() }),
+            records: sampleRecordDetail.map { ConsoleRecordAccess(detail: $0) })
     }
 
     private static var sampleRecordDetail: (@MainActor (String, String) -> ConsoleRecordDetail?)? {
@@ -1451,9 +1458,15 @@ enum DesignFixture {
         let holder = parents.last ?? run
         var output = output
         var state = state
-        var pending = request.map { withSampleConnection($0) }
-        pending?.contextEntries = TranscriptEntry.recent(ConversationFixture.transcript(workerID: id))
-        pending?.turnEntries = TranscriptEntry.currentTurn(ConversationFixture.transcript(workerID: id))
+        let transcript = ConversationFixture.transcript(workerID: id)
+        var pending = request.map { request in
+            var pending = withSampleConnection(request)
+            var console = pending.console
+            console.contextEntries = TranscriptEntry.recent(transcript)
+            console.turnEntries = TranscriptEntry.currentTurn(transcript)
+            pending.details = console.details
+            return pending
+        }
         var error: String? = nil
         if let asked = request, let answer = store.answers[asked.id] {
             pending = nil
@@ -1484,13 +1497,14 @@ enum DesignFixture {
             location: branch, locationIsBranch: true, task: task, output: output, error: error,
             state: state, isCoordinator: false, lineage: [run] + parents + [name], parentID: parentID,
             control: control, request: held ? pending : nil, startedAt: started,
-            transcript: ConversationFixture.transcript(workerID: id),
-            unconfirmedReply: id == unconfirmedWorkerID ? "Q-016" : nil,
             // Only the link changed: status, output and the pending request are as they were.
             hostIsReconnecting: id == reconnectingWorkerID && state != .stopped,
             session: SourceFixture.session(workerID: id, client: client),
             observedRequests: held ? [] : (pending.map { [$0] } ?? []),
-            inputOwner: held ? nil : WorkerInputOwner(parentName: parents.last))
+            details: WorkerConsolePresentation(
+                transcript: transcript,
+                unconfirmedReply: id == unconfirmedWorkerID ? "Q-016" : nil,
+                inputOwner: held ? nil : WorkerInputOwner(parentName: parents.last)).details)
     }
 
     private static func coordinator(_ store: PreviewStore, runID: String, id: String, name: String,
@@ -1504,8 +1518,8 @@ enum DesignFixture {
             location: "main", locationIsBranch: true, task: task, output: output, error: nil,
             state: .working, isCoordinator: true, lineage: [run],
             control: .observing(holder: name), request: nil, startedAt: started,
-            transcript: ConversationFixture.transcript(workerID: id),
-            session: SourceFixture.session(workerID: id, client: client))
+            session: SourceFixture.session(workerID: id, client: client),
+            details: WorkerConsolePresentation(transcript: ConversationFixture.transcript(workerID: id)).details)
     }
 
     /// Lines that arrive one at a time on working tiles while live activity is on.

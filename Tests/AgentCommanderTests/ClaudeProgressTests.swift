@@ -70,10 +70,10 @@ private func display(_ phase: ClaudeProgress.Phase?, state: TaskState, age: Time
     let codex = workerJSON(id: "w3", harness: "codex-acp", progress: progress("tool_running"))
     let json = #"{"runs":[{"id":"r1","project":"p","path":"/p","task":"t","client":"claude","coordinator_id":"w1","status":"running","requests":[],"workers":[\#(coordinator),\#(delegated),\#(codex)]}]}"#
     let content = try RunContent(run: #require(Run.list(json: Data(json.utf8)).first))
-    #expect(content.coordinator?.claudeProgress == nil)
+    #expect(content.coordinator?.console.claudeProgress == nil)
     let byID = Dictionary(uniqueKeysWithValues: content.wall.workers.map { ($0.id, $0) })
-    #expect(byID["w2"]?.claudeProgress?.evidence?.phase == .toolRunning)
-    #expect(byID["w3"]?.claudeProgress == nil)
+    #expect(byID["w2"]?.console.claudeProgress?.evidence?.phase == .toolRunning)
+    #expect(byID["w3"]?.console.claudeProgress == nil)
 }
 
 // MARK: - Display freshness policy

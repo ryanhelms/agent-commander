@@ -805,7 +805,7 @@ struct FloatingAttentionRoot: View {
             .overlay { if current != nil { WindowResizeFrame(intents: resize) } }
         }
         .padding(FloatingPiPGeometry.margin)
-        .consoleRecordAccess(actions)
+        .consoleRecordAccess(SystemPlugins.consoleIntents(in: ui).records)
         // The PiP names the jobs; a worker is opened from the main window.
         .environment(\.backgroundWork, BackgroundWorkAccess(isConnected: content.connection == .online))
         .onChange(of: ui.floatingReplyFocus) { _, requestID in
@@ -840,15 +840,14 @@ struct FloatingAttentionRoot: View {
         return AttentionStack(current: current,
                               next: queue.count > 1 ? queue[(index + 1) % queue.count] : nil,
                               position: index + 1, count: queue.count,
-                              reply: replyContext(content),
+                              reply: replyContext(content).showing(detail: NeedsYouToolCallCard.slot),
                               showNext: { ui.show(requestID: queue[(index + 1) % queue.count].id) },
                               expand: { reveal(current) },
                               close: { close(current) },
                               dragHandle: AnyView(WindowDragHandle(onEnd: dragEnded)),
                               // The floating stack points to the worker's console in the cockpit
                               // window, which is brought forward and opens the inspector there.
-                              source: ui.sourcePointer(for: current, intents: actions.source,
-                                                       reveal: { reveal(current) }),
+                              source: ui.sourcePointer(for: current, reveal: { reveal(current) }),
                               conversationHeight: conversation)
             // The stack's laid-out height less its exact conversation height is the rest of the
             // stack. Rounded up, so a stack sized from it always fits; changed only when it moves

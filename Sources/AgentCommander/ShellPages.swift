@@ -72,8 +72,13 @@ struct PageContribution: Identifiable, Sendable {
 /// The pages the cockpit window still draws from its own state: the run, the requests, the
 /// window's selections. The window files a builder under the ID of the page a plugin contributes,
 /// and the plugin's page asks for it by that ID. Each one moves into its plugin when the feature does.
+/// The run's workspace has moved: the window files its values (`run`) and the plugin composes the view.
 @MainActor struct CockpitPages {
     private var builders: [String: () -> AnyView?] = [:]
+    /// The run the window shows in its workspace, for the page that composes the run's view from
+    /// the window's values and actions. Nil while the window shows no run: the page then asks
+    /// for the window's own builder.
+    var run: WindowRunWorkspace?
 
     init() {}
 
@@ -133,7 +138,7 @@ extension ContributionRegistry {
             return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title, note: note)))
         }
         let sessions = context.shell.sessions
-        let openPanel = sessions.networkActions.openNetworkPanel
+        let openPanel = sessions.openNetworkPanel
         return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title,
                                                   note: LiveShell.note(for: context.place, network: sessions.network),
                                                   actionTitle: openPanel == nil ? nil : "Open network panel",
@@ -158,16 +163,5 @@ extension ContributionRegistry {
         case .native?:
             return "\(plugin.name) contributes this place as a native page, which only a built-in plugin can draw."
         }
-    }
-}
-
-// MARK: The system plugins' pages
-
-extension NetworkSystemPlugin {
-    /// Every network place but People. Without a network page the places keep the placeholder.
-    var pages: [PageContribution] {
-        [PageContribution("\(id).pages", draws: { NetworkPlace.hasPage($0) && $0 != NetworkPlace.people }) { context in
-            context.shell.sessions.networkSession?.page.map { $0(context.place, context.show) }
-        }]
     }
 }

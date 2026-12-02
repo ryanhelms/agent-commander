@@ -19,8 +19,253 @@ extension SystemPlugins {
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
 
+    @MainActor @discardableResult
+    static func openWindowLinks(_ urls: [URL], in router: CommanderWindowRouter) -> Bool {
+        AgentsSystemPlugin.openWindowLinks(urls, in: router)
+    }
+
+    @MainActor static func followWindowLink(_ url: URL, in ui: CockpitPresentationState, model: CommanderWindowServices) {
+        AgentsSystemPlugin.followWindowLink(url, in: ui, model: model)
+    }
+
+    /// Opens an inbox sign-in item at the place and harness the feature owns.
+    static func harnessSignInDestination(for inboxID: String) -> (harness: String, place: String)? {
+        HarnessAlert.harnessID(inboxID: inboxID).map { ($0, HarnessPlace.signIn) }
+    }
+
+    /// Whether the projected console restriction blocks the ordinary worker controls.
+    static func providerAllowsControl(for worker: WorkerPresentation) -> Bool {
+        worker.consoleRestriction == nil
+    }
+
     static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
         PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
+    }
+
+    /// The canonical destination shared by the wall review row and window links.
+    static var networkReviewPlace: String { WallLiveWork.place(for: .review) }
+
+    static func projectKeys(in content: WorkspacePresentation) -> [String] { content.projects.map(\.key) }
+
+    static func selectedProject(in content: WorkspacePresentation) -> (key: String, name: String)? {
+        content.selectedProject.map { ($0.key, $0.name) }
+    }
+
+    static func shownProjectKey(place: String, composing: Bool, in content: WorkspacePresentation) -> String? {
+        guard !composing, let key = LiveShell.projectKey(of: place) else { return nil }
+        return content.project(key)?.key
+    }
+
+    static func projectPath(for key: String, in content: WorkspacePresentation) -> String? {
+        content.project(key)?.path
+    }
+
+    static func projectRunIDs(for key: String, in content: WorkspacePresentation) -> [String]? {
+        content.project(key)?.runIDs
+    }
+
+    @MainActor static func projectOverview(_ key: String?, content: WorkspacePresentation,
+                                          serviceHost: String?, openRun: @escaping (String, String?) -> Void,
+                                          startCoordinator: @escaping (String) -> Void) -> AnyView? {
+        guard let key, let project = content.project(key) else { return nil }
+        return AnyView(AgentsSystemPlugin.projectOverview(project, content: content, serviceHost: serviceHost,
+                                                         openRun: openRun, startCoordinator: { startCoordinator($0.key) }))
+    }
+
+    /// The live and fixture cockpits share the same Agents presentation state.
+    @MainActor private static func agentsPresentation(for ui: CockpitPresentationState) -> AgentsPresentationSession {
+        let sessions = ui.presentationSessions
+        if let state = sessions.session(AgentsPresentationSession.self, for: AgentsSystemPlugin.pluginID) { return state }
+        let state = AgentsPresentationSession()
+        sessions.install(state, for: AgentsSystemPlugin.pluginID)
+        return state
+    }
+
+    @MainActor static func installLiveAgentsConsole(from model: CommanderWindowServices, in ui: CockpitPresentationState) {
+        installConsoleIntents(model.agents.consoleIntents, in: ui)
+    }
+
+    @MainActor static func installConsoleIntents(_ intents: AgentsConsoleIntents, in ui: CockpitPresentationState) {
+        agentsPresentation(for: ui).consoleIntents = intents
+    }
+
+    @MainActor static func consoleIntents(in ui: CockpitPresentationState) -> AgentsConsoleIntents {
+        agentsPresentation(for: ui).consoleIntents
+    }
+
+    @MainActor static func newRunSession(for ui: CockpitPresentationState) -> AgentsNewRunSession {
+        agentsPresentation(for: ui).newRun
+    }
+
+    @MainActor static func consoleAccess(for ui: CockpitPresentationState, content: WorkspacePresentation,
+                                         openRequest: @escaping @MainActor (RequestPresentation) -> Void) -> AgentsConsoleAccess {
+        let session = agentsPresentation(for: ui)
+        return AgentsConsoleAccess(inspectors: session.consoleInspectors, intents: session.consoleIntents,
+                                   backgroundWork: session.backgroundWorkAccess(content: content, ui: ui, openRequest: openRequest))
+    }
+
+    @MainActor static func consoleInspectors(for ui: CockpitPresentationState) -> AgentsConsoleInspectors {
+        agentsPresentation(for: ui).consoleInspectors
+    }
+
+    @MainActor static func wallNavigation(for ui: CockpitPresentationState) -> AgentsWallNavigation {
+        agentsPresentation(for: ui).wall
+    }
+
+    @MainActor static func remoteWallReturnTarget(_ id: String, listed: [String]) -> String? {
+        WallFocus.remoteReturnTarget(id, listed: listed)
+    }
+
+    static func localWallReturnTarget(_ id: String?, in run: RunContent) -> String? {
+        WallFocus.returnTarget(preferred: id, layout: run.wall, coordinator: run.coordinator?.id)
+    }
+}
+
+extension CockpitScreen {
+    func consoleSource(for worker: WorkerPresentation) -> ConsoleSourceAccess? {
+        SystemPlugins.consoleInspectors(for: ui).sourceAccess(worker, intents: SystemPlugins.consoleIntents(in: ui))
+    }
+
+    func consoleProviderSession(for worker: WorkerPresentation) -> ProviderSessionAccess? {
+        SystemPlugins.consoleInspectors(for: ui).providerSessionAccess(worker, intents: SystemPlugins.consoleIntents(in: ui))
+    }
+
+    func closeConsoleSource() {
+        SystemPlugins.consoleInspectors(for: ui).sourceWorkerID = nil
+    }
+}
+
+extension CockpitScreen {
+    private var wallNavigation: AgentsWallNavigation { SystemPlugins.wallNavigation(for: ui) }
+    var wallHasOpenGroup: Bool { wallNavigation.hasOpenGroup }
+
+    func wallGroupTrail(in run: RunContent) -> [String] {
+        let route = wallNavigation.route(in: run, zoomedWorkerID: ui.zoomedWorkerID)
+        return WallOpenGroup(route: route, in: run)?.trail ?? []
+    }
+
+    func localWallDrawsPane(_ id: String, in run: RunContent) -> Bool {
+        wallNavigation.drawsPane(id, in: run, ui: ui)
+    }
+
+    func openWallGroup(_ id: String, in run: RunContent, from pane: String?) {
+        wallNavigation.open(id, in: run, ui: ui, from: pane)
+    }
+
+    func backOnLocalWall(in run: RunContent, refocus: (String) -> Void, reveal: (String) -> Void) -> Bool {
+        wallNavigation.back(in: run, ui: ui, refocus: refocus, revealAfterReturn: reveal)
+    }
+
+    func regroupLocalWall(from old: [String: String], to new: [String: String], held: String?,
+                          focus: WindowFocus, textHasKeyboard: @escaping () -> Bool) {
+        wallNavigation.regrouped(from: old, to: new, held: held, ui: ui, focus: focus, textHasKeyboard: textHasKeyboard)
+    }
+
+    func toggleWallGroup(_ id: String) { wallNavigation.toggleGroup(id) }
+    func revealWallTile(_ id: String) { wallNavigation.revealTile(id) }
+    func resetLocalWall() { wallNavigation.resetForRun() }
+}
+
+extension CockpitScreen {
+    /// The prompt is attached at window level and the command is shared by both entry points.
+    var projectFolderPrompt: some ViewModifier { projectFolder }
+    var projectFolderCommand: CockpitCommandAction { projectFolder.command }
+
+    var canOpenProject: Bool { shell?.sessions.agents?.canOpenFolder ?? false }
+
+    private var projectFolder: AgentsProjectFolder {
+        let session = shell?.sessions.agents
+        let openProject: (@MainActor (String) async -> ProjectOpenOutcome)?
+        if let session, session.canOpenFolder {
+            openProject = { path in await session.openProject(path) }
+        } else {
+            openProject = nil
+        }
+        return AgentsProjectFolder(ui: ui, serviceHost: shell?.sessions.hosts?.serviceName,
+                                   isOnline: content.connection == .online,
+                                   isOpeningProject: session?.isOpeningProject ?? false,
+                                   openProject: openProject,
+                                   openLegacyRun: { newRun.openLegacyFolder($0) })
+    }
+}
+
+extension CockpitScreen {
+    var runForm: AnyView { AnyView(newRun.view) }
+    var runFormCrumbs: [String] { newRun.crumbs }
+
+    func openNewRun(in projectKey: String?) { newRun.open(in: projectKey.flatMap(content.project)) }
+    func startComposing(in projectKey: String? = nil) { newRun.compose(in: projectKey.flatMap(content.project)) }
+
+    private var newRun: AgentsNewRun {
+        AgentsNewRun(state: SystemPlugins.newRunSession(for: ui), ui: ui,
+                     content: content, actions: actions, sessions: shell?.sessions)
+    }
+}
+
+extension WindowSessions {
+    func inboxContributions(at now: Date) -> [NeedsYouItem] {
+        let harnessItems = harnessesSession?.inboxItems(at: now) ?? []
+        let networkItems = networkSession.map { NetworkInbox.items($0.inbox, at: now) } ?? []
+        return harnessItems + networkItems + (plugins?.hooks.inboxItems(now: now) ?? [])
+    }
+
+    func inboxContributionDetail(for id: String) -> NeedsYouDetail? {
+        if let detail = harnessesSession?.inboxDetail(for: id) { return detail }
+        let detail = networkSession.flatMap { NetworkInbox.detail(for: id, in: $0.inbox) }
+        return detail ?? plugins?.hooks.detail(for: id)
+    }
+
+    var openNetworkPanel: (@MainActor () -> Void)? { networkSession?.actions.openNetworkPanel }
+
+    func networkInboxDecision(_ id: String, kind: NeedsYouItem.Kind, decision: NeedsYouDecision) -> NetworkInboxDecision? {
+        networkSession?.inboxDecision(id, kind: kind, decision: decision)
+    }
+}
+
+extension ShellNetwork {
+    /// The live Network snapshot used by the shell and its window session.
+    @MainActor init(model: MultiplayerModel) { self.init(projecting: model) }
+}
+
+extension SystemPlugins {
+    /// Sends the tray's Teams pages through their own window routes.
+    static func teamsTrayWindowRequest(for page: MultiplayerSharePage, on server: String?) -> CommanderOpenRequest? {
+        CommanderOpenRequest.teamsTrayRequest(for: page, on: server)
+    }
+
+    @MainActor static func networkRepositoryShare(path: String, name: String, in sessions: WindowSessions?) -> (() -> Void)? {
+        NetworkWindowSession.shareAction(.repo(path: path, name: name), in: sessions?.networkSession)
+    }
+
+    @MainActor static func networkWorkerShare(id: String, name: String, in sessions: WindowSessions?) -> (() -> Void)? {
+        NetworkWindowSession.shareAction(.agent(id: id, name: name), in: sessions?.networkSession)
+    }
+
+    @MainActor private static func networkWall(in sessions: WindowSessions?) -> NetworkWallSurfaces {
+        NetworkWallSurfaces(session: sessions?.networkSession, isInShell: sessions != nil)
+    }
+
+    @MainActor static func remoteWallWorkerIDs(in sessions: WindowSessions?) -> [String] {
+        networkWall(in: sessions).workerIDs
+    }
+
+    @MainActor static func remoteWallBand(in sessions: WindowSessions?, theme: Theme, focus: WindowFocusScope,
+                                          zoom: @escaping (String) -> Void,
+                                          go: @escaping (String) -> Void) -> some View {
+        networkWall(in: sessions).band(theme: theme, focus: focus, zoom: zoom, go: go)
+    }
+
+    @MainActor static func remoteWorkerZoom(_ workerID: String, in sessions: WindowSessions?,
+                                             presentation: Binding<AttentionPresentation>,
+                                             back: @escaping () -> Void, closeUnavailable: @escaping () -> Void,
+                                             go: @escaping (String) -> Void) -> some View {
+        networkWall(in: sessions).zoom(workerID, presentation: presentation, back: back,
+                                       closeUnavailable: closeUnavailable, go: go)
+    }
+
+    @MainActor static func remoteControlDock(for workerID: String, in sessions: WindowSessions?,
+                                              go: @escaping (String) -> Void) -> some View {
+        networkWall(in: sessions).controlDock(for: workerID, go: go)
     }
 }
 
@@ -37,18 +282,24 @@ extension WindowSessions {
     /// no session, so its plugin shows what it shows with nothing to read. People's session reads
     /// the same fixed network: the person the first signed-in server names, signed out unless a
     /// `profile` is given, and an admin where the network says so.
-    static func values(network: ShellNetwork = ShellNetwork(), actions: ShellNetworkActions = ShellNetworkActions(),
+    static func values(network: ShellNetwork = ShellNetwork(), networkInbox: NetworkInboxSnapshot? = nil,
+                       actions: ShellNetworkActions = ShellNetworkActions(),
                        profile: CommanderProfile? = nil,
                        networkPage: NetworkWindowSession.Page? = nil, teamsPage: NetworkWindowSession.Page? = nil,
                        wall: WallLiveWork = WallLiveWork(), wallActions: WallLiveWorkActions = WallLiveWorkActions(),
                        hosts: CommanderHostsContext? = nil, harnesses: HarnessesContext? = nil,
                        harnessShown: Binding<String?> = .constant(nil),
                        plugins: PluginsContext? = nil) -> WindowSessions {
+        let inbox = networkInbox ?? NetworkInboxSnapshot()
+        var navigation = network
+        if networkInbox != nil { navigation.pendingApprovalCount = inbox.waitingApprovals.count }
         let sessions = WindowSessions()
-        sessions.install(NetworkWindowSession(network: { network }, actions: actions, page: networkPage,
+        sessions.install(NetworkWindowSession(network: { navigation }, inbox: { inbox }, actions: actions,
+                                              page: networkPage,
                                               wall: { wall }, wallActions: wallActions),
                          for: NetworkSystemPlugin.pluginID)
-        let person = profile ?? PeoplePresence.profile(servers: network.servers, presence: nil, choice: nil)
+        let handle = network.servers.lazy.compactMap(\.signedInHandle).first ?? ""
+        let person = profile ?? PeoplePresence.profile(name: handle, handle: handle, presence: nil, choice: nil)
         sessions.install(PeopleWindowSession(input: PeopleNavigationInput(profile: person, isAdmin: network.isAdmin)),
                          for: PeopleSystemPlugin.pluginID)
         if let teamsPage { sessions.install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID) }
@@ -63,35 +314,88 @@ extension WindowSessions {
         return sessions
     }
 
+    /// The Network session registered for this window.
+    var networkSession: NetworkWindowSession? { session(NetworkWindowSession.self, for: NetworkSystemPlugin.pluginID) }
+
+    func networkWallAppeared() {
+        networkSession?.wallActions.appeared()
+    }
+
+    func networkWallDisappeared() {
+        networkSession?.wallActions.disappeared()
+    }
+
+    func setNetworkVisible(_ visible: Bool) {
+        networkSession?.setVisible(visible)
+    }
+
+    func openNetworkInboxSource(_ id: String) -> String? {
+        NetworkWindowSession.openInboxSource(id, in: networkSession)
+    }
+
+    func openWindowRequest(_ request: CommanderOpenRequest, in ui: CockpitPresentationState) {
+        // The sessions' own inputs say whether the person is an admin, so Admin is a place.
+        let places = LiveShell.places(network: network, inputs: navigationInputs)
+        let catalog = CommanderOpenCatalog(places: places) { [self] item, server in
+            networkSession?.containsWindowItem(item, on: server) == true
+        }
+        request.destination(in: catalog).show(in: ui, sessions: self)
+    }
+
+    func openNetworkWindowItem(_ item: CommanderOpenRequest.Item, on server: String, in ui: CockpitPresentationState) {
+        networkSession?.openWindowItem(item, on: server, in: ui)
+    }
+
     /// True once the live window filed its sessions, so it files them once.
     var holdsLiveSessions: Bool { agents != nil }
 
     /// Files the live window's sessions, each under its plugin's ID. The window hands over what
     /// reads its models: a session it already holds, or the closures a plugin's session reads.
-    func installLive(agents: AgentsWindowSession, network: NetworkWindowSession,
-                     teamsPage: @escaping NetworkWindowSession.Page,
+    func installLive(agents: AgentsWindowSession, ui: CockpitPresentationState,
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
-                     harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
+                     harnesses: HarnessFeed, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
                      pluginSource: CommanderWindowServices) {
+        let model = MultiplayerModel.shared
+        let network = NetworkWindowSession.live(model: model, workerIDs: {
+            pluginSource.workspacePresentation.selected?.wall.workers.map(\.id) ?? []
+        }, showPanel: { [weak self] in self?.showNetworkPanel() })
         install(agents, for: AgentsSystemPlugin.pluginID)
         install(network, for: NetworkSystemPlugin.pluginID)
-        // People reads the network tray's model: the one model every window and the tray share.
-        install(PeopleWindowSession(model: .shared), for: PeopleSystemPlugin.pluginID)
-        install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID)
+        // People and Teams read the same model that every window and the tray share.
+        install(PeopleWindowSession(model: model), for: PeopleSystemPlugin.pluginID)
+        install(TeamsWindowSession { place, go in
+            AnyView(LiveTeamsPage(place: place, model: model, state: SystemPlugins.teamsWindowState(in: ui), go: go,
+                                  share: { resource, server in
+                                      if let destination = network.shareTeamsResource(resource, on: server) { go(destination) }
+                                  },
+                                  recommendations: pluginSource.pluginReleases.recommendationsContext(plugins: pluginSource.plugins)))
+        }, for: TeamsSystemPlugin.pluginID)
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
-        install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
+        install(HarnessesWindowSession(harnesses: { HarnessesContext(feed: harnesses) },
+                                       shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
         install(PluginsWindowSession(store: pluginSource.pluginStore), for: PluginsSystemPlugin.pluginID)
     }
 
-    /// The profile and installed plugin tally each go under the ID of the plugin that reads them.
-    /// The shell passes those inputs through to the registry (`LiveShell.navigation`).
+    /// What the window's sessions give its navigation themselves, each filed under the ID of the
+    /// plugin that reads it. The shell passes it on unread (`LiveShell.navigation`).
     var navigationInputs: ShellNavigationState {
         var state = ShellNavigationState()
         state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
+        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses?.tally
         state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins?.tally
         return state
+    }
+
+    /// Uses the live project catalog when present. Fixtures without it fall back to run directories.
+    func navigationInputs(for content: WorkspacePresentation) -> ShellNavigationState {
+        var inputs = navigationInputs
+        if !content.projects.isEmpty {
+            inputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] =
+                content.navigationInputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self]
+        }
+        return inputs
     }
 
     /// A blocked operation opens its plugin in Installed, where its hooks are listed.
@@ -136,6 +440,42 @@ extension WindowFocus {
     var remoteTiles: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "remote-worker") }
 }
 
+extension SystemPlugins {
+    @MainActor static func workerConsole(
+        for worker: WorkerPresentation, variant: WorkerPaneVariant, identityOnly: Bool,
+        isKeyFocused: Bool, reply: ReplyContext?, actions: WorkerTileActions,
+        menuPresented: Binding<Bool>?, source: ConsoleSourceAccess?, providerSession: ProviderSessionAccess?,
+        actionAccessory: WorkerActionAccessory?
+    ) -> some View {
+        WorkerTile(worker: worker, variant: variant, identityOnly: identityOnly,
+                   isKeyFocused: isKeyFocused, reply: reply, actions: actions, menuPresented: menuPresented,
+                   source: source, providerSession: providerSession, actionAccessory: actionAccessory)
+    }
+
+    @MainActor static func workerConsoleActions(
+        for worker: WorkerPresentation, variant: WorkerPaneVariant, in intents: WorkspaceIntents,
+        ui: CockpitPresentationState, allowsControl: Bool, openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
+        confirmStop: @escaping () -> Void, openBlockingRequest: ((RequestPresentation) -> Void)? = nil
+    ) -> WorkerTileActions {
+        WorkerTileActions(agentsWorker: worker, variant: variant, intents: intents,
+                          console: consoleIntents(in: ui), allowsControl: allowsControl, openWorker: openWorker,
+                          focusWorker: focusWorker, confirmStop: confirmStop, openBlockingRequest: openBlockingRequest)
+    }
+
+    static func showsWorkerRegion(in run: RunContent?, zoomedRemoteWorkerID: String?) -> Bool {
+        WorkspaceSplitGeometry.showsWorkers(localWorkers: run?.wall.workers.count ?? 0,
+                                            zoomsRemoteWorker: zoomedRemoteWorkerID != nil)
+    }
+
+    @MainActor static func restoreWorkerRegionSplit(in ui: CockpitPresentationState) {
+        if let fraction = WorkspaceSplitGeometry.storedFraction() { ui.splitFraction = fraction }
+    }
+
+    static func saveWorkerRegionSplit(_ fraction: Double) {
+        WorkspaceSplitGeometry.saveFraction(fraction)
+    }
+}
+
 extension WindowCompanionContext {
     /// What a live window hands the plugins that keep a window beside it (ShellWindowOverlays.swift),
     /// with the values it keeps for one plugin filed under that plugin's ID. `disclosures` is the
@@ -153,22 +493,26 @@ extension ShellNavigationState {
     /// People and Teams read the network's. `inputs` is what the window's sessions filed
     /// themselves (`WindowSessions.navigationInputs`). People's admin fact goes into the network's
     /// input, where Teams reads it.
-    static func system(isOnline: Bool, runCount: Int, projects: [ProjectEntry], canOpenFolder: Bool, needsYou: Int,
+    static func system(isOnline: Bool, runs: [RunSummary], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
-                       harnesses: HarnessTally,
                        inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
         var state = inputs
         state.isOnline = isOnline
         var network = network
         if let people = state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] { network.isAdmin = people.isAdmin }
+        let projects = inputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self]?.projects
+            ?? ProjectEntry.list(catalog: [], runs: runs)
         state[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] =
-            AgentsNavigationInput(runCount: runCount, projects: projects, canOpenFolder: canOpenFolder)
+            AgentsNavigationInput(runCount: runs.count, projects: projects, canOpenFolder: canOpenFolder)
         state[NeedsYouSystemPlugin.pluginID, as: NeedsYouNavigationInput.self] = NeedsYouNavigationInput(waiting: needsYou)
         state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] = network
         state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
             HostsNavigationInput(showsHosts: showsHosts, serviceHost: serviceHost)
-        state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
         return state
+    }
+
+    func selectedRunProjectPlace(runID: String?, path: String?) -> String? {
+        self[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self]?.selectedRunProjectPlace(runID: runID, path: path)
     }
 }
 
@@ -188,7 +532,7 @@ extension CockpitPages {
                        copy: @escaping (String) -> Void, preferences: @escaping () -> PreferencesContext,
                        plugins: @escaping () -> AnyView) -> CockpitPages {
         var pages = CockpitPages()
-        // The coordinator wall, the new-run form or the empty state.
+        // The new-run form or the empty state. A run's wall is the page's own, from `run`.
         pages.register(AgentsSystemPlugin.wallPage) { wall() }
         // The overview of the project the window shows. Nil on the wall of one of its runs.
         pages.register(AgentsSystemPlugin.projectPage, project)
@@ -207,33 +551,9 @@ extension SystemPlugins {
     /// The window owns this state before it installs page builders or follows its first route.
     @MainActor static func makeTeamsWindowState() -> any WindowSession { TeamsPagesLiveState() }
 
-    @MainActor private static func teamsWindowState(in ui: CockpitPresentationState) -> TeamsPagesLiveState {
+    @MainActor fileprivate static func teamsWindowState(in ui: CockpitPresentationState) -> TeamsPagesLiveState {
         // The presentation slot is immutable and only makeTeamsWindowState supplies it.
         ui.teamsPages as! TeamsPagesLiveState
-    }
-
-    @MainActor static func teamsPage(in ui: CockpitPresentationState, model: CommanderWindowServices,
-                                     network: MultiplayerModel, actions: ShellNetworkActions) -> NetworkWindowSession.Page {
-        let state = teamsWindowState(in: ui)
-        return { place, go in
-            AnyView(LiveTeamsPage(place: place, model: network, state: state, go: go,
-                                  share: { resource, server in
-                                      // The grant sheet is the network pages' own, on Shared.
-                                      guard actions.answers.prepareGrant(server, nil, resource, []) else { return }
-                                      ui.networkPages.selection.grant = server
-                                      go(NetworkPlace.shared)
-                                  },
-                                  recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
-        }
-    }
-
-    @MainActor static func workspaceNavigation(for model: MultiplayerModel) -> [ShellNetwork.Workspace] {
-        TeamsSystemPlugin.workspaceNavigation(model.share.teams.allWorkspaces)
-    }
-
-    /// Connects the tray pages owned by Teams to their window routes.
-    static func trayWindowRequest(for page: MultiplayerSharePage, on server: String?) -> CommanderOpenRequest? {
-        CommanderOpenRequest.teamsTrayRequest(for: page, on: server)
     }
 
     /// The window router keeps the catalog checks. Teams owns the place and selection identities.

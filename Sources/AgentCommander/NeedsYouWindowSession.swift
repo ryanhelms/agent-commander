@@ -86,31 +86,30 @@ final class NeedsYouWindowSession: WindowSession {
     }
 
     func readout(pending: [RequestPresentation], shell: ShellContext) -> (pendingCount: Int, summary: String?) {
-        let inbox = NeedsYouLiveInbox.inbox(pending: pending, network: shell.sessions.network, now: shell.now ?? Date(),
-                                           decided: decided, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                           extra: shell.sessions.plugins?.hooks.inboxItems(now: shell.now ?? Date()) ?? [])
+        let now = shell.now ?? Date()
+        let inbox = NeedsYouLiveInbox.inbox(pending: pending, decided: decided,
+                                           extra: shell.sessions.inboxContributions(at: now))
         return (inbox.pendingCount, inbox.summary)
     }
 
     private func detail(for id: String, pending: [RequestPresentation], shell: ShellContext) -> NeedsYouDetail? {
-        NeedsYouLiveInbox.detail(for: id, pending: pending, network: shell.sessions.network,
-                                 harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                 extra: { shell.sessions.plugins?.hooks.detail(for: $0) })
+        NeedsYouLiveInbox.detail(for: id, pending: pending,
+                                 extra: { shell.sessions.inboxContributionDetail(for: $0) })
     }
 
     func page(in workspace: WindowWorkspace, shell: ShellContext,
               openSource: @escaping (String) -> Void, show: @escaping (String) -> Void,
               copy: @escaping (String) -> Void) -> LiveNeedsYouPage {
         LiveNeedsYouPage(
-            pending: workspace.content.pending, network: shell.sessions.network, decided: decided,
-            failures: failures, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-            extra: { shell.sessions.plugins?.hooks.inboxItems(now: $0) ?? [] }, now: shell.now,
+            pending: workspace.content.pending, decided: decided,
+            failures: failures,
+            extra: { shell.sessions.inboxContributions(at: $0) }, now: shell.now,
             decide: { inbox, id, decision in self.decide(id, decision, in: inbox, shell: shell, show: show) },
             open: openSource,
             reply: { id in
                 // A signed-out harness's one answer opens its own sign-in.
-                if let harness = HarnessAlert.harnessID(inboxID: id) {
-                    shell.sessions.harnesses?.actions.signIn(harness)
+                if let destination = SystemPlugins.harnessSignInDestination(for: id) {
+                    shell.sessions.harnesses?.actions.signIn(destination.harness)
                 } else {
                     openSource(id)
                 }
@@ -177,53 +176,28 @@ final class NeedsYouWindowSession: WindowSession {
         guard var item = inbox.items.first(where: { $0.id == id }), item.isPending, !running.contains(id) else { return }
         // A blocked operation's answers belong to the plugins' own model, which shows how each ended.
         if shell.sessions.plugins?.hooks.decide(id, decision) == true { return }
-        let network = shell.sessions.network, answers = shell.sessions.networkActions.answers
-        let work: @MainActor () async -> NetworkActionResult
-        switch (item.kind, decision) {
-        case (.networkApproval, .approved), (.networkApproval, .denied),
-             (.networkApproval, .startRequested), (.networkApproval, .declined):
-            // A workspace hand-off's Start and Decline take the same approve and deny calls, for this row alone.
-            guard let approval = network.approvals.first(where: { LiveShell.id($0) == id }) else { return }
-            let approve = decision == .approved || decision == .startRequested
-            work = { await answers.decide(approval.item, approval.server, approve) }
-        case (.accessRequest, .declined):
-            guard let request = network.access.first(where: { LiveShell.id($0) == id }) else { return }
-            work = { await answers.removeAccess(request.item, request.server, true) }
-        case (.accessRequest, .inReview):
-            // The grant sheet is the review. It opens beside the request in Approvals.
-            guard let request = network.access.first(where: { LiveShell.id($0) == id }) else { return }
-            if shell.sessions.networkActions.reviewAccess(request) { show(NetworkPlace.approvals) }
-            return
-        case (.friendRequest, .accepted), (.friendRequest, .declined):
-            guard let friend = network.friendRequests.first(where: { LiveShell.id($0) == id }) else { return }
-            if decision == .accepted {
-                work = { await answers.acceptFriend(friend.request, friend.server) }
-            } else {
-                guard let decline = answers.declineFriend else { return }
-                work = { await decline(friend.request, friend.server) }
+        guard let plan = shell.sessions.networkInboxDecision(id, kind: item.kind, decision: decision) else { return }
+        switch plan {
+        case .open(let place):
+            show(place)
+        case .submit(let hold, let work):
+            running.insert(id)
+            failures[id] = nil
+            Task {
+                let result = await work()
+                running.remove(id)
+                guard result.isDone else {
+                    failures[id] = result.reason
+                    return
+                }
+                // Network holds answered approvals and access rows; only friends need a local hold.
+                guard let hold else { return }
+                item.decision = decision
+                item.failure = nil
+                decided.append(item)
+                try? await Task.sleep(for: hold)
+                decided.removeAll { $0.id == id }
             }
-        default:
-            return
-        }
-        running.insert(id)
-        failures[id] = nil
-        Task {
-            let result = await work()
-            running.remove(id)
-            guard result.isDone else {
-                failures[id] = result.reason
-                return
-            }
-            // The network holds an answered approval or access request itself, with its outcome
-            // (`ShellNetwork.answers`), so the window keeps no copy and adds no time of its own.
-            guard item.kind == .friendRequest else { return }
-            // A friend request leaves the network's list at once. The window shows its outcome
-            // for as long as the network holds an answered row.
-            item.decision = decision
-            item.failure = nil
-            decided.append(item)
-            try? await Task.sleep(for: MultiplayerShareModel.answeredHold)
-            decided.removeAll { $0.id == id }
         }
     }
 }

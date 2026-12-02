@@ -2,14 +2,14 @@ import Foundation
 
 extension ServiceClient {
     func runs(expecting expected: ServiceEndpoint.Selection? = nil) throws -> [Run] {
-        try Run.list(json: request("/v1/runs", expecting: expected))
+        try Run.list(json: request(ServiceRoutes.getRuns, expecting: expected))
     }
 
     /// `client` is the harness the run starts with: Claude Code, or the ID of a plugin's harness.
     func create(path: String, task: String, title: String? = nil, client: String = "claude", operationID: String,
                 expecting expected: ServiceEndpoint.Selection) throws -> Run {
         let fields = Self.runFields(path: path, task: task, title: title, client: client)
-        let data = try request("/v1/runs", fields: fields, operationID: operationID, expecting: expected)
+        let data = try request(ServiceRoutes.postRuns, fields: fields, operationID: operationID, expecting: expected)
         return try Run(projection: AGUIValue(json: data))
     }
 
@@ -18,7 +18,7 @@ extension ServiceClient {
     func create(projectID: String, task: String, title: String? = nil, client: String = "claude", operationID: String,
                 expecting expected: ServiceEndpoint.Selection) throws -> Run {
         let fields = Self.runFields(projectID: projectID, task: task, title: title, client: client)
-        let data = try request("/v1/runs", fields: fields, operationID: operationID, expecting: expected)
+        let data = try request(ServiceRoutes.postRuns, fields: fields, operationID: operationID, expecting: expected)
         return try Run(projection: AGUIValue(json: data))
     }
 
@@ -39,20 +39,20 @@ extension ServiceClient {
     }
 
     func stop(runID: String, expecting expected: ServiceEndpoint.Selection) throws {
-        _ = try request("/v1/runs/\(runID)/stop", fields: [String: String](), expecting: expected)
+        _ = try request(ServiceRoutes.postRunsRunStop(run: runID), fields: [String: String](), expecting: expected)
     }
 
     func setWorkerControl(_ workerID: String, held: Bool, generation: Int,
                           expecting expected: ServiceEndpoint.Selection) throws {
         struct Change: Encodable { let held: Bool; let generation: Int }
-        _ = try request("/v1/workers/\(workerID)/control", fields: Change(held: held, generation: generation),
+        _ = try request(ServiceRoutes.postWorkersWorkerControl(worker: workerID), fields: Change(held: held, generation: generation),
                         expecting: expected)
     }
 
     func sendFollowUp(to workerID: String, text: String, generation: Int, operationID: String,
                       expecting expected: ServiceEndpoint.Selection) throws {
         struct FollowUp: Encodable { let text: String; let generation: Int }
-        _ = try request("/v1/workers/\(workerID)/messages",
+        _ = try request(ServiceRoutes.postWorkersWorkerMessages(worker: workerID),
                         fields: FollowUp(text: text, generation: generation), operationID: operationID, expecting: expected)
     }
 
@@ -61,16 +61,17 @@ extension ServiceClient {
     /// request bound by `FollowUpContent.requestBody`. The same route and idempotency header as text.
     func sendFollowUp(to workerID: String, body: Data, operationID: String,
                       expecting expected: ServiceEndpoint.Selection) throws {
-        _ = try request("/v1/workers/\(workerID)/messages", body: body, operationID: operationID, expecting: expected)
+        _ = try request(ServiceRoutes.postWorkersWorkerMessages(worker: workerID),
+                        body: body, operationID: operationID, expecting: expected)
     }
 
     /// Takes back a follow-up that is still queued. The service refuses once it has started.
     func cancelFollowUp(_ workerID: String, messageID: String, expecting expected: ServiceEndpoint.Selection) throws {
-        _ = try request("/v1/workers/\(Self.percentEncoded(workerID))/messages/\(Self.percentEncoded(messageID))/cancel",
+        _ = try request(ServiceRoutes.postWorkersWorkerMessagesMessageCancel(worker: workerID, message: messageID),
                         fields: [String: String](), expecting: expected)
     }
 
     func stopWorker(_ workerID: String, expecting expected: ServiceEndpoint.Selection) throws {
-        _ = try request("/v1/workers/\(workerID)/stop", fields: [String: String](), expecting: expected)
+        _ = try request(ServiceRoutes.postWorkersWorkerStop(worker: workerID), fields: [String: String](), expecting: expected)
     }
 }

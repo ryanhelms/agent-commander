@@ -38,7 +38,13 @@ gh release create "$input_tag" dist/go-build-inputs.tar.gz \
 
 ## Build and distribute
 
-[Build and release](.github/workflows/build.yml) checks Go, Swift, and relay configuration. A manual run from a branch produces downloadable Actions artifacts. A prerelease tag on a commit in the default branch builds the same artifacts and publishes a GitHub prerelease with notes drawn from that exact version of the changelog. The publisher downloads the draft's assets and verifies `SHA256SUMS` before publishing.
+[Build and release](.github/workflows/build.yml) checks Go, Swift, and relay configuration. By default, a manual run from a branch produces downloadable Actions artifacts. A prerelease tag on a commit in the default branch builds the same artifacts and publishes a GitHub prerelease with notes drawn from that exact version of the changelog. The publisher downloads the draft's assets and verifies `SHA256SUMS` before publishing.
+
+To run the full changelog, Go, and Swift checks for a pushed branch without building release archives, dispatch the tests-only mode. Compare the resulting run’s head SHA with the revision you intend to verify.
+
+```sh
+gh workflow run build.yml --ref BRANCH -f tests_only=true
+```
 
 | Asset | Use |
 | --- | --- |

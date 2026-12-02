@@ -82,6 +82,7 @@ Sources/AgentCommander/Organisms.swift              kernel
 Sources/AgentCommander/Templates.swift              kernel
 Sources/AgentCommander/Components.swift             kernel
 Sources/AgentCommander/PageAside.swift              kernel
+Sources/AgentCommander/WorkspaceSearch.swift        kernel   # shell host for contributed search providers and results
 Sources/AgentCommander/WorkspaceMolecules.swift     kernel   # page header, callout, setting row, filter chip: the page vocabulary
 Sources/AgentCommander/NetworkPageMolecules.swift   kernel   # the shell's band heading, table row and note, shared by every mode's pages
 Sources/AgentCommander/PluginPage.swift             kernel   # the declarative page renderer

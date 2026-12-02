@@ -24,13 +24,12 @@ enum Tone: Equatable {
 enum AgentClient: Equatable {
     case claude, codex, mcp, other(String)
 
-    var displayName: String {
+    nonisolated var displayName: String {
         switch self {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .mcp: "MCP client"
-        // A plugin's harness is named by its ID in a run; it is shown by its own name.
-        case .other(let name): name.isEmpty ? "Agent" : ContributedHarnessNames.shared.name(for: name) ?? name
+        case .other(let id): id.isEmpty ? "Agent" : ClientIdentity.source?.displayName(forCustomID: id) ?? id
         }
     }
 }
@@ -172,100 +171,6 @@ enum HostPlatform: Equatable {
     }
 }
 
-/// What a tool call returned: its output and, when it did not succeed, the service's error. Either
-/// can be empty without the other.
-struct ToolResult: Equatable {
-    let output: String
-    /// The service's reason the call ended without succeeding, trimmed. Nil on success.
-    let error: String?
-
-    init(output: String, error: String? = nil) {
-        self.output = output
-        let reason = error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.error = reason.isEmpty ? nil : reason
-    }
-
-    /// True when there is an error or any output to read.
-    var hasText: Bool { error != nil || output.contains { !$0.isWhitespace } }
-}
-
-/// Where a tool call stands. This is the one mapping from a result to a status; every surface
-/// reads it.
-enum ToolStatus: Equatable {
-    case running, done, failed, declined, cancelled, interrupted
-    /// A call with no result whose worker is waiting for the developer's reply to a request. Never
-    /// read from a result: only the ACP Pretty console sets it, for the open call it can identify.
-    case awaitingApproval
-
-    /// No result yet is running, and a result without an error is done. The service's fixed
-    /// reasons name their own status, and any other error is a failure.
-    init(result: ToolResult?) {
-        guard let result else { self = .running; return }
-        guard let error = result.error else { self = .done; return }
-        var reason = error.lowercased()
-        while reason.hasSuffix(".") { reason.removeLast() }
-        switch reason {
-        case "tool declined": self = .declined
-        case "tool cancelled", "tool canceled": self = .cancelled
-        case "tool interrupted": self = .interrupted
-        default: self = .failed
-        }
-    }
-
-    var word: String {
-        switch self {
-        case .running: "running"
-        case .done: "done"
-        case .failed: "failed"
-        case .declined: "declined"
-        case .cancelled: "cancelled"
-        case .interrupted: "interrupted"
-        // Written as the status it is everywhere it is read, visible row and spoken label alike.
-        case .awaitingApproval: "Awaiting approval"
-        }
-    }
-}
-
-/// One entry of a console's structured transcript, built from the service's AG-UI messages. A
-/// tool call and its result are one entry, so showing a window of entries never leaves a result
-/// without its call. IDs are the service's message and tool-call IDs and stay stable as the
-/// transcript grows.
-struct TranscriptEntry: Identifiable, Equatable {
-    enum Kind: Equatable {
-        /// Text written by the agent, or by the developer when `fromUser` is set.
-        case prose(String, fromUser: Bool)
-        /// A tool call. `detail` is the call's own summary when it has one. `result` is nil while
-        /// the call is still running.
-        case tool(name: String, detail: String?, result: ToolResult?)
-        /// A tool result whose call the service did not send.
-        case output(ToolResult)
-        /// A message from any other role, named as the service names it. The text can be empty:
-        /// the entry then stands for a record whose content is only in its fields.
-        case other(role: String, text: String)
-    }
-
-    let id: String
-    let kind: Kind
-    /// What the service's ACP reference says about the entry's record. Nil without one. Pretty
-    /// uses it to read a run of live chunks as one turn; see `ConversationChunks`.
-    var origin: TranscriptOrigin? = nil
-    /// For a Commander tool call, the `commander` correlation object its arguments carried and
-    /// the live request state the projection matched to it. Nil for every other entry. Pretty
-    /// links Commander calls only through it and the calls' own exact IDs; see `CommanderActivity`.
-    var commander: CommanderCallFacts? = nil
-    /// For a result whose call the service did not send: the tool call ID the result names, when
-    /// it names one. Stored details are kept under it.
-    var toolCallID: String? = nil
-
-    /// The key the entry's stored details are kept under: the call's ID.
-    var detailKey: String { toolCallID ?? id }
-
-    var isFromUser: Bool {
-        if case .prose(_, let fromUser) = kind { return fromUser }
-        return false
-    }
-}
-
 // MARK: - Presentation values
 
 /// One choice offered with a request: the ID the reply must carry and the label to show.
@@ -292,14 +197,50 @@ struct QuestionToolCall: Equatable, Sendable {
     /// The arguments, exactly as the call carries them. An object.
     let arguments: AGUIValue
     let digest: String
+    /// How the plugin that owns the tool asks for the approval to be shown (Go:
+    /// `service.ToolApprovalPresentation`). Nil when the plugin gave none, and when what it gave
+    /// can't be read: the approval then shows with the host's own words.
+    var presentation: Presentation? = nil
 
-    init(tool: String, version: Int, description: String = "", project: String, arguments: AGUIValue, digest: String) {
+    /// The service's choices with the plugin's labels: `allow` and `deny` take the label given for
+    /// them. Every other choice, every ID and the order stay as the service sent them.
+    func labelled(_ choices: [QuestionChoice]) -> [QuestionChoice] {
+        guard let presentation else { return choices }
+        return choices.map { choice in
+            switch choice.id {
+            case Presentation.allowID: QuestionChoice(id: choice.id, label: presentation.allow ?? choice.label)
+            case Presentation.denyID: QuestionChoice(id: choice.id, label: presentation.deny ?? choice.label)
+            default: choice
+            }
+        }
+    }
+
+    /// Display metadata only. It never changes which answers exist or what an answer sends.
+    struct Presentation: Equatable, Sendable {
+        enum Urgency: String, Sendable { case normal, urgent }
+
+        /// The service's two decision IDs for a write approval. A label is matched to its choice
+        /// by these and nothing else.
+        static let allowID = "allow"
+        static let denyID = "deny"
+
+        /// Nil keeps the host's default, which is `normal`.
+        var urgency: Urgency? = nil
+        /// The plugin's label for the `allow` choice. Nil keeps the service's label.
+        var allow: String? = nil
+        /// The plugin's label for the `deny` choice. Nil keeps the service's label.
+        var deny: String? = nil
+    }
+
+    init(tool: String, version: Int, description: String = "", project: String, arguments: AGUIValue, digest: String,
+         presentation: Presentation? = nil) {
         self.tool = tool
         self.version = version
         self.description = description
         self.project = project
         self.arguments = arguments
         self.digest = digest
+        self.presentation = presentation
     }
 }
 
@@ -318,17 +259,6 @@ struct RequestPresentation: Identifiable, Equatable {
     let platform: HostPlatform
     let inputHolder: String
     let contextTail: [String]
-    /// The worker's most recent structured transcript entries, when the service sends structured
-    /// messages. Empty otherwise, and the surface shows `contextTail`.
-    var contextEntries: [TranscriptEntry] = []
-    /// The asking worker's current conversation turn (`TranscriptEntry.currentTurn`), from that
-    /// worker's own transcript. Pretty in the PiP groups it as the focused worker does and then
-    /// shows a bounded part (`ActivityConversation.recent`), so a failure or the latest group is
-    /// never lost to the four-entry cut.
-    var turnEntries: [TranscriptEntry] = []
-    /// What Pretty in the PiP reads: the current turn, or the recent entries where a request was
-    /// built without one.
-    var prettyEntries: [TranscriptEntry] { turnEntries.isEmpty ? contextEntries : turnEntries }
     /// Set while the worker that asked is disconnected, with the service's explanation. The
     /// request stays pending and readable. It cannot be answered until the service has reconciled
     /// the worker, so every reply surface is closed and says why.
@@ -340,10 +270,6 @@ struct RequestPresentation: Identifiable, Equatable {
     /// on that host and the request can be answered: Commander keeps one answer and the worker
     /// reads it when the link comes back. Never set together with `disconnectReason`.
     var hostIsReconnecting = false
-    /// The asking worker's background jobs, as on its own console.
-    var workerBackgroundJobs: [BackgroundJob] = []
-    /// The service says the asking worker's turn is still running (`WorkerPresentation.turnIsRunning`).
-    var workerTurnIsRunning = false
     /// The asking worker's provider session, when the service has bound one. A request surface
     /// uses it to point to that worker's source inspector.
     var workerSession: NativeSession? = nil
@@ -353,22 +279,16 @@ struct RequestPresentation: Identifiable, Equatable {
     /// The exact write tool call this request approves, when the service says it is one
     /// (`Question.toolCall`). Needs you shows it in full before the person allows it.
     var toolCall: QuestionToolCall? = nil
-    /// The asking worker's reported provider usage, as on its tile. Nil without a session.
-    var workerTelemetry: ProviderTelemetry? = nil
+    /// The choices as every answering surface labels them: the service's own, with the labels the
+    /// tool's plugin gave for a write approval. The IDs and their order are always the service's.
+    var answerChoices: [QuestionChoice] { toolCall?.labelled(choices) ?? choices }
     /// The asking worker's one tool call that is awaiting this request's approval, resolved from
-    /// its whole transcript before `contextEntries` is cut to a recent window. A request whose
+    /// its whole transcript before the console cuts it to a recent window. A request whose
     /// permission names its call marks that call alone, or none when the ID matches no single
     /// open call. A request that names none marks a call only when it offers choices and exactly
     /// one call is open; see `PrettyRunStatus.awaitingToolID`.
     var awaitingApprovalToolID: String? = nil
-    /// The same call, set only when the permission named it by exact ID
-    /// (`PrettyRunStatus.approvalToolID`). Never set from the one-open-call rule, so a proposed
-    /// plan is shown only for the call its permission names.
-    var exactApprovalToolID: String? = nil
-    /// This request's Commander workflow (its ask, waits and linked result), linked over the
-    /// asking worker's whole transcript before `contextEntries` is cut to a recent window, so the
-    /// PiP reads the request as one story with its Ask. Nil when no Commander call names it.
-    var requestWorkflow: CommanderWorkflow? = nil
+    var details: PresentationDetails? = nil
 
     /// The question without the choice list the service appends for text surfaces, when that
     /// list is exactly the one `choices` describes. Otherwise the question as sent.
@@ -399,6 +319,53 @@ struct RequestPresentation: Identifiable, Equatable {
     }
 }
 
+/// A feature-owned value carried alongside shared presentation fields. The shell can compare
+/// snapshots without knowing the concrete state; the owning feature reads its typed value.
+struct PresentationDetails: Equatable {
+    private let payload: any Equatable
+
+    init(_ value: some Equatable) {
+        payload = value
+    }
+
+    func value<Value>(as type: Value.Type) -> Value? {
+        payload as? Value
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        matches(lhs.payload, rhs.payload)
+    }
+
+    private static func matches<Value: Equatable>(_ lhs: Value, _ rhs: any Equatable) -> Bool {
+        guard Swift.type(of: rhs) == Value.self, let rhs = rhs as? Value else { return false }
+        return lhs == rhs
+    }
+}
+
+/// A worker console's display while its ordinary input controls are unavailable.
+struct WorkerConsoleRestriction: Equatable {
+    /// The feature's immutable inputs to both view producers and the summaries below.
+    private let displayIdentity: AnyHashable
+    let summary: String
+    let controlSummary: String?
+    let suppressesConsoleNotice: Bool
+    let notice: @MainActor (CGFloat, (() -> Void)?) -> AnyView
+    let inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?
+
+    init(displayIdentity: AnyHashable, summary: String, controlSummary: String?,
+         suppressesConsoleNotice: Bool, notice: @escaping @MainActor (CGFloat, (() -> Void)?) -> AnyView,
+         inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?) {
+        self.displayIdentity = displayIdentity
+        self.summary = summary
+        self.controlSummary = controlSummary
+        self.suppressesConsoleNotice = suppressesConsoleNotice
+        self.notice = notice
+        self.inputCue = inputCue
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.displayIdentity == rhs.displayIdentity }
+}
+
 struct WorkerPresentation: Identifiable, Equatable {
     let id: String
     let shortID: String
@@ -425,52 +392,19 @@ struct WorkerPresentation: Identifiable, Equatable {
     let request: RequestPresentation?
     /// Local clock time the worker started, when the service recorded it.
     let startedAt: String?
-    /// Structured transcript, when the service sends structured messages for this worker. Empty
-    /// otherwise, and the surface shows `output` in the terminal well.
-    var transcript: [TranscriptEntry] = []
-    /// Follow-ups the service has accepted for this worker and not yet delivered to it.
-    var queuedFollowUps = 0
-    /// The follow-ups the service holds for this worker's next turn, oldest first, as written.
-    var queuedMessages: [QueuedFollowUp] = []
-    /// Every follow-up receipt of a managed local Claude worker, from the service's durable
-    /// `control.messages`, with what a queued one waits for. Nil for every other worker and while
-    /// the service lists none; those keep the `queuedFollowUps` cue.
-    var followUpReceipts: FollowUpReceipts? = nil
-    /// The service has been asked to interrupt this worker's current turn and has not done so yet.
-    var interruptRequested = false
-    /// The service's receipt for the latest interrupt of this worker, with the last confirmed step
-    /// and outcome, addressed to its original turn. Nil from an older service and for a coordinator,
-    /// whose surfaces keep the `interruptRequested` cue.
-    var interruptReceipt: InterruptReceiptStatement? = nil
-    /// Short ID of this worker's most recent answered request whose delivery the service could not
-    /// confirm. The answer was accepted; whether the worker received it is unknown.
-    var unconfirmedReply: String? = nil
     /// The persistent SSH link to this worker's host is reconnecting. `state` is still the
     /// worker's own turn state, and a pending request can still be answered.
     var hostIsReconnecting = false
     /// The provider session the service has bound this worker to. Nil for a legacy or unbound
     /// worker, which has no source inspector and shows its console as before.
     var session: NativeSession? = nil
-    /// What the bound provider session last reported about its consumption. Nil for a worker
-    /// without a session, whose footer shows no usage cue; empty when it has reported nothing.
-    var telemetry: ProviderTelemetry? = nil
-    /// The service's reported progress for a delegated worker on the built-in local Claude
-    /// session. Nil for every other worker, whose footer and Pretty status are unchanged.
-    var claudeProgress: ClaudeProgressTrack? = nil
-    /// Whether the bound local Claude adapter has exited or is being checked after a service
-    /// restart. Nil for every other worker, whose surfaces and gates are unchanged. Independent of
-    /// `state`, which keeps the worker's own Completed, Idle or Unknown.
-    var providerAvailability: ProviderAvailability? = nil
+    /// A console restriction is independent of the worker's task state.
+    var consoleRestriction: WorkerConsoleRestriction? = nil
     /// Every pending request from this worker, in the service's order, each by its own ID. The
     /// first is `request`. Empty where a fixture sets only `request`; see `allRequests`.
     var pendingRequests: [RequestPresentation] = []
     /// The worker's checkout as the service reports it. A file link is offered only inside it.
     var checkout: String = ""
-    /// The prompt content the session accepts beyond text, from the service's control record.
-    /// Nil from an older service, and the follow-up then offers no file context.
-    var promptCapabilities: WorkerPromptCapabilities? = nil
-    /// The jobs this worker's calls started, each read from the run by exact ID.
-    var backgroundJobs: [BackgroundJob] = []
     /// The service's own state says a turn is in progress, whatever `state` reads. A worker that
     /// asked the developer a question and waits for the reply inside its turn reads needs-input,
     /// and its turn is still running: the live line spins and the message box queues.
@@ -480,52 +414,18 @@ struct WorkerPresentation: Identifiable, Equatable {
     /// never in `request`, `pendingRequests` or Attention, and no surface offers a reply to them.
     /// Taking control moves them to `pendingRequests` by the same IDs; handing back moves them here.
     var observedRequests: [RequestPresentation] = []
-    /// Who answers this delegated worker's input while the developer does not. Nil for a
-    /// coordinator, and while the developer answers.
-    var inputOwner: WorkerInputOwner? = nil
-
-    /// The owner this worker waits for: it needs input, and none of it is the developer's to give.
-    var waitsOnOwner: WorkerInputOwner? {
-        state == .needsInput && request == nil ? inputOwner : nil
-    }
-
-    /// The status word every surface of this worker reads: "Waiting for coordinator" while its
-    /// owner answers, otherwise the task state's own label.
-    var statusLabel: String { waitsOnOwner?.waitingLabel ?? state.label }
-
-    /// The request this worker's open approval call is anchored to: the developer's when there is
-    /// one, otherwise the first its owner answers. The call reads the same whoever answers.
-    var anchoringRequest: RequestPresentation? { request ?? observedRequests.first }
+    var details: PresentationDetails? = nil
 
     var isDisconnected: Bool { state == .disconnected }
+
     /// A turn is in progress: the message box queues and offers Stop. A disconnected or finished
     /// worker is never in a turn.
     var isInTurn: Bool { state.isActiveTurn || (state == .needsInput && turnIsRunning) }
-
-    /// The scope a follow-up's file context is prepared in. Nil when the session accepts neither a
-    /// file link nor a snapshot.
-    var followUpContextScope: FollowUpContextScope? {
-        guard let promptCapabilities, promptCapabilities.acceptsFileContext else { return nil }
-        return FollowUpContextScope(workerID: id, host: host, checkout: checkout, capabilities: promptCapabilities)
-    }
-
-    /// An interrupt of this worker's current turn is waiting: the legacy flag, or an unresolved
-    /// receipt for the turn the worker is in now. The action list shows it as requested.
-    var interruptPending: Bool {
-        if interruptRequested { return true }
-        guard let receipt = interruptReceipt, receipt.receipt.isUnresolved else { return false }
-        return receipt.activeTurnID == receipt.receipt.turnID
-    }
 
     /// Every pending request from this worker, oldest first. Attention counts and navigates these
     /// by request ID, so a second approval stays reachable while the first is answered inline.
     var allRequests: [RequestPresentation] {
         pendingRequests.isEmpty ? (request.map { [$0] } ?? []) : pendingRequests
-    }
-
-    /// What the worker's surfaces say about its availability. Nil while it is normal.
-    var availabilityStatement: ProviderAvailabilityStatement? {
-        providerAvailability.map { ProviderAvailabilityStatement(availability: $0, serviceError: error, workerName: name) }
     }
 }
 
@@ -580,32 +480,10 @@ struct WorkspacePresentation {
     /// Pending requests across every run, oldest first.
     var pending: [RequestPresentation]
     var sending: Set<String>
-    /// The open source inspection, for the one worker whose source is being read.
-    var sourceInspection: SourceInspection? = nil
-    /// The Projects group: recorded projects with their runs, then directories of runs that name
-    /// no project. Empty where a page supplies its own navigation (the design preview).
-    var projects: [ProjectEntry] = []
+    /// Navigation inputs filed by the features that supply them.
+    var navigationInputs = ShellNavigationState()
     /// Every run as a project overview draws it, oldest first. Empty where no overview is shown.
     var allRuns: [RunContent] = []
-    /// Whether the service in use records projects. An older service has runs only.
-    var projectCatalog = ProjectCatalogState.unknown
-    /// A folder is being recorded as a project.
-    var isOpeningProject = false
-
-    /// The project row the selected run belongs to.
-    var selectedProject: ProjectEntry? {
-        guard let selected else { return nil }
-        return projects.first { $0.runIDs.contains(selected.id) }
-    }
-
-    func project(_ key: String) -> ProjectEntry? { projects.first { $0.key == key } }
-
-    /// A project's runs for its overview, newest first: the ones still going, then the rest.
-    func runs(in entry: ProjectEntry) -> (active: [RunContent], earlier: [RunContent]) {
-        let members = Set(entry.runIDs)
-        let own = allRuns.filter { members.contains($0.id) }.reversed()
-        return (own.filter(\.isActive), own.filter { !$0.isActive })
-    }
 }
 
 /// A run to start with a named harness: in a recorded project, or else in a directory.
@@ -636,25 +514,11 @@ struct WorkspaceIntents {
     /// It names a recorded project by ID, or else a directory. Nil where no service starts one;
     /// the form then offers Claude Code alone.
     var createRunWithHarness: (@MainActor (_ run: RunHarnessStart) async throws -> Void)? = nil
-    /// Records a folder as a project of the service in use. A refusal leaves its reason in the
-    /// notice. Nil where nothing records projects, and Open folder is then not offered.
-    var openProject: (@MainActor (_ path: String) async -> ProjectOpenOutcome)? = nil
     /// Hands a worker the developer controls back to its owner.
     var handBack: (@MainActor (_ workerID: String) -> Void)? = nil
     /// Sends a follow-up message to one worker the developer controls. The text is passed exactly
     /// as written. Returns true once the service accepts it; false leaves the draft in place.
     var sendFollowUp: (@MainActor (_ workerID: String, _ text: String) async -> Bool)? = nil
-    /// Sends a follow-up whose content carries file context: the text exactly as written, then
-    /// each file in order. Nil where the service has no content route; the composer then offers
-    /// no file context. A draft without files always uses `sendFollowUp`.
-    var sendFollowUpWithContext: (@MainActor (_ workerID: String, _ text: String,
-                                              _ context: [FollowUpContextItem]) async -> Bool)? = nil
-    /// Prepares a chosen file for one worker's follow-up. The feature layer reads the file.
-    var prepareFollowUpContext: (@MainActor (_ url: URL, _ kind: FollowUpContextKind,
-                                             _ scope: FollowUpContextScope) -> Result<FollowUpContextItem, FollowUpContextError>)? = nil
-    /// A worker's provider session: status, discovery and reattach. Nil where the service offers
-    /// none, and no console offers the panel.
-    var providerSession: ProviderSessionIntents? = nil
     /// Binds a live worker accessory to the window's existing feature sessions.
     var elicitations: (@MainActor (WindowSessions) -> Void)? = nil
     // Feature capabilities drawn in the concepts. Each control appears only when its action exists,
@@ -679,19 +543,6 @@ struct WorkspaceIntents {
     var canSendCoordinatorFollowUp: (@MainActor (_ workerID: String) -> Bool)? = nil
     /// True while a control, interrupt or stop request for the worker is still in flight.
     var workerIsBusy: (@MainActor (_ workerID: String) -> Bool)? = nil
-    /// Reads a worker's provider source. Nil where no source can be read, and then no console
-    /// offers the inspector.
-    var source: ConsoleSourceIntents? = nil
-    /// Every field behind one transcript entry of one worker, from the state the app holds. Nil
-    /// where no service record backs the transcript, and an entry then shows the fields it holds.
-    var recordDetail: (@MainActor (_ workerID: String, _ entryID: String) -> ConsoleRecordDetail?)? = nil
-    /// Reads the images and audio one prompt carried, by its worker and turn. Nil where no
-    /// service backs the transcript, and a user entry then offers no attachments action.
-    var promptAttachments: PromptAttachmentIntents? = nil
-    /// Opens the file and line a worker's tool call reported, on this Mac. Nil where no service
-    /// backs the transcript, and an opened line then offers no "Open at line".
-    var toolLocation: ToolLocationIntents? = nil
-
     /// True when a worker's action list carries more than zoom, reply and copy.
     var offersWorkerOperations: Bool { takeControl != nil || interruptWorker != nil || stopWorker != nil }
 }
@@ -796,88 +647,5 @@ extension HostPlatform {
     /// every other value is `.unknown`. No name matching, DNS lookup or transport check is done.
     init(serviceHost: String) {
         self = serviceHost == Self.serviceLocalMarker ? .localMac : .unknown
-    }
-}
-
-extension TranscriptEntry {
-    /// How many recent entries a request surface (the PiP) shows as context.
-    static let recentWindow = 4
-
-    /// Builds transcript entries from AG-UI messages. Each tool call is paired with the `tool`
-    /// message that answers it by tool-call ID. When several answer one call, the row shows the
-    /// last and the call's fields list every one. `user` and `assistant` text is prose. Text from any
-    /// other role keeps its role, and a message with no text and no tool call still has an entry,
-    /// so its fields stay reachable.
-    static func entries(from messages: [AGUIMessage]) -> [TranscriptEntry] {
-        var results: [String: ToolResult] = [:]
-        var callIDs = Set<String>()
-        for message in messages {
-            if message.role == "tool", let callID = message.toolCallID {
-                results[callID] = ToolResult(output: message.content ?? "", error: message.error)
-            }
-            for call in message.toolCalls ?? [] { callIDs.insert(call.id) }
-        }
-        var entries: [TranscriptEntry] = []
-        // The live-chunk key of the message before this one, so a chunk knows whether it
-        // continues a reply. Any other message, a tool result included, ends the reply.
-        var previousChunk: ConversationChunks.Key?
-        // The reply open before this message, past quiet notes, and whether a boundary message
-        // came since its last chunk. An absorbed tool result builds no entry but still ends it.
-        var openReply: ConversationChunks.Key?
-        var boundary = false
-        for message in messages {
-            let chunk = ConversationChunks.key(of: message)
-            defer { previousChunk = chunk }
-            let followsBoundary = chunk != nil && boundary
-            if chunk != nil {
-                openReply = chunk
-                boundary = false
-            } else if !ConversationChunks.bridges(open: openReply, message: message) {
-                boundary = true
-            }
-            if message.role == "tool" {
-                // A result with a known call is shown inside that call's entry.
-                if let callID = message.toolCallID, callIDs.contains(callID) { continue }
-                // A result without its call stays readable, including a failure with no output.
-                // Each one is its own entry under its message ID, so several for one missing
-                // call all stay, in the order they arrived.
-                let result = ToolResult(output: message.content ?? "", error: message.error)
-                let origin = TranscriptOrigin(message: message, key: nil, previous: nil)
-                // With nothing to read it is still a record: its metadata and every other field
-                // are reached from the entry, which says that it has no text.
-                entries.append(TranscriptEntry(
-                    id: message.id, kind: result.hasText ? .output(result) : .other(role: message.role, text: ""),
-                    origin: origin, toolCallID: message.toolCallID))
-                continue
-            }
-            let text = (message.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let calls = message.toolCalls ?? []
-            var origin = TranscriptOrigin(message: message, key: chunk, previous: previousChunk)
-            origin?.chunk?.followsBoundary = followsBoundary
-            if message.role == "user" || message.role == "assistant" || message.role.isEmpty {
-                if !text.isEmpty {
-                    entries.append(TranscriptEntry(id: message.id, kind: .prose(text, fromUser: message.role == "user"), origin: origin))
-                } else if calls.isEmpty {
-                    entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: ""), origin: origin))
-                }
-            } else if !text.isEmpty || calls.isEmpty {
-                entries.append(TranscriptEntry(id: message.id, kind: .other(role: message.role, text: text), origin: origin))
-            }
-            for call in message.toolCalls ?? [] {
-                entries.append(TranscriptEntry(
-                    id: call.id,
-                    kind: .tool(name: call.function.name, detail: detail(of: call.function.arguments),
-                                result: results[call.id]),
-                    commander: CommanderCallFacts(arguments: call.function.arguments)))
-            }
-        }
-        return entries
-    }
-
-    /// The `detail` string of a tool call's JSON arguments, when the object carries one.
-    private static func detail(of arguments: String) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any],
-              let detail = object["detail"] as? String, !detail.isEmpty else { return nil }
-        return detail
     }
 }

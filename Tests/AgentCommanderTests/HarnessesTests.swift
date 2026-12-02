@@ -99,8 +99,11 @@ private actor HarnessReply<Value: Sendable> {
         let tally = HarnessTally(HarnessFixture.harnesses)
         #expect(tally.needsSignIn == 1 && tally.installed == 6 && tally.available == 5)
         #expect(tally.summary == "6 installed, 1 needs sign-in, 5 available")
+        var context = HarnessesContext()
+        context.harnesses = HarnessFixture.harnesses
+        let inputs = WindowSessions.values(harnesses: context).navigationInputs
         let navigation = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: HarnessPlace.installed,
-                                              needsYou: 0, network: ShellNetwork(), harnesses: tally)
+                                              needsYou: 0, network: ShellNetwork(), inputs: inputs)
         let mode = navigation.modeItems[4]
         #expect(mode.mode.title == "Harnesses" && mode.isSelected && mode.hotCount == 1 && mode.shortcut == 5)
         #expect(navigation.modeItems[6].mode.id == ChatPlace.inbox && navigation.modeItems[6].shortcut == 7)
@@ -118,6 +121,14 @@ private actor HarnessReply<Value: Sendable> {
         #expect(HarnessPlace.harnesses(HarnessFixture.harnesses, in: HarnessPlace.available).first?.group == .vendor)
     }
 
+    @Test func anInboxSignInDestinationKeepsTheExactHarnessID() {
+        let alert = HarnessAlert(harnessID: "acme:project/cli", name: "CLI", expired: false, since: HarnessFixture.now)
+        let destination = SystemPlugins.harnessSignInDestination(for: alert.inboxID)
+        #expect(destination?.harness == alert.harnessID)
+        #expect(destination?.place == HarnessPlace.signIn)
+        #expect(SystemPlugins.harnessSignInDestination(for: "request:acme:project/cli") == nil)
+    }
+
     @Test func aLapsedSignInRaisesOneAlertAndASignInClearsIt() {
         var list = HarnessFixture.harnesses
         let feed = HarnessFeed(fixture: list)
@@ -130,8 +141,10 @@ private actor HarnessReply<Value: Sendable> {
         feed.apply(list, now: HarnessFixture.now)
         feed.apply(list, now: HarnessFixture.now)
         #expect(feed.alerts.map(\.title) == ["Claude Code signed out"] && notified.count == 1)
-        let inbox = NeedsYouLiveInbox.inbox(pending: [], network: ShellNetwork(), now: HarnessFixture.now.addingTimeInterval(90),
-                                    harnessAlerts: feed.alerts)
+        let now = HarnessFixture.now.addingTimeInterval(90)
+        let sessions = WindowSessions.values(harnesses: HarnessesContext(feed: feed))
+        let inbox = NeedsYouLiveInbox.inbox(pending: [], extra: sessions.inboxContributions(at: now))
+        #expect(sessions.inboxContributions(at: HarnessFixture.now.addingTimeInterval(-1)).first?.waiting == 0)
         #expect(inbox.items.first?.kind == .harnessSignIn && inbox.items.first?.verbs == [.signIn])
         #expect(inbox.items.first?.waiting == 90 && inbox.summary == "1 sign-in")
         #expect(HarnessAlert.harnessID(inboxID: inbox.items[0].id) == "claude")
@@ -293,6 +306,51 @@ private actor HarnessReply<Value: Sendable> {
         #expect(setup.harnesses?.map(\.id) == ["codex"] && setup.coordinatorBlock?.contains("turned off") == true)
     }
 
+    @Test func theRunFormOffersReadyCodexAsCoordinatorAndExplainsWhenItIsNot() {
+        var list = HarnessFixture.harnesses
+        var context = HarnessesContext()
+        context.harnesses = list
+        var setup = RunSetupCapabilities()
+        setup.harnesses = context.runHarnesses
+        // The fixture's Codex is signed in but has no Agent Commander profile: no choice, and why.
+        #expect(setup.startChoices.map(\.id) == ["claude"])
+        #expect(setup.startBlock(harness: "codex")?.contains("profile") == true)
+        #expect(setup.startBlock(harness: "claude") == nil)
+
+        // With its profile in place, Codex is ready and is a coordinator choice beside Claude Code.
+        list[1].runBlocker = ""
+        list[1].acp = Harness.ACP(adapter: "codex-acp", installed: true, mode: .acp)
+        context.harnesses = list
+        setup.harnesses = context.runHarnesses
+        #expect(setup.harnesses?[1].isReady == true && !list[1].cantRun)
+        #expect(setup.startChoices.map(\.id) == ["claude", "codex"])
+        #expect(setup.startBlock(harness: "codex") == nil)
+
+        list[0].settings.enabled = false
+        context.harnesses = list
+        setup.harnesses = context.runHarnesses
+        #expect(setup.startChoices.map(\.id) == ["codex"])
+        #expect(setup.startBlock(harness: "codex") == nil)
+        #expect(setup.coordinatorBlock?.contains("turned off") == true)
+        list[0].settings.enabled = true
+
+        // Signed out with no service reason: the sentence says to sign in, and no run starts.
+        list[1].auth.state = .signedOut
+        context.harnesses = list
+        setup.harnesses = context.runHarnesses
+        #expect(setup.startChoices.map(\.id) == ["claude"])
+        let block = setup.startBlock(harness: "codex")
+        #expect(block?.contains("Codex") == true && block?.contains("not signed in") == true)
+
+        // Turned off under the open form: the chosen Codex is gone and holds the run back.
+        list[1].settings.enabled = false
+        context.harnesses = list
+        setup.harnesses = context.runHarnesses
+        #expect(setup.startBlock(harness: "codex")?.contains("no longer available") == true)
+        // Claude Code is untouched by any of it.
+        #expect(setup.coordinatorBlock == nil)
+    }
+
     @Test func aFixtureChangesItsSettingsInPlace() async throws {
         let feed = HarnessFixture.feed()
         await feed.setEnabled(false, "claude")
@@ -368,6 +426,22 @@ private actor HarnessReply<Value: Sendable> {
             NewRunView(connection: .online, draft: NewRunDraft(path: "/code/relay", task: "Tighten the retry budget."), projectName: "Relay",
                        capabilities: setup, create: { _, _, _, _ in }, cancel: {}, signIn: { _ in }),
             "new-run-gate", theme: .console, to: folder)
+        // Codex blocked by its missing profile, then ready and offered beside Claude Code.
+        list[0].auth.state = .signedIn
+        context.harnesses = list
+        setup.harnesses = context.runHarnesses
+        try await ShellRenderTests.write(
+            NewRunView(connection: .online, draft: NewRunDraft(path: "/code/relay", task: "Tighten the retry budget."), projectName: "Relay",
+                       capabilities: setup, create: { _, _, _, _ in }, cancel: {}, signIn: { _ in }, createWithHarness: { _ in }),
+            "new-run-codex-unavailable", theme: .console, to: folder)
+        list[1].runBlocker = ""
+        list[1].acp = Harness.ACP(adapter: "codex-acp", installed: true, mode: .acp)
+        context.harnesses = list
+        setup.harnesses = context.runHarnesses
+        try await ShellRenderTests.write(
+            NewRunView(connection: .online, draft: NewRunDraft(path: "/code/relay", task: "Tighten the retry budget."), projectName: "Relay",
+                       capabilities: setup, create: { _, _, _, _ in }, cancel: {}, signIn: { _ in }, createWithHarness: { _ in }),
+            "new-run-codex-ready", theme: .console, to: folder)
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("harnesses-installed-console.png").path))
     }
 }

@@ -89,7 +89,7 @@ func TestWriteToolCallWaitsForTheOwner(t *testing.T) {
 	done := f.startToolCall(context.Background(), coordinator, `{"text":"hello"}`)
 	q := f.pendingApproval(coordinator, "pending", nil)
 	if q.WorkerID != coordinator.ID || q.ToolCall == nil || q.ToolCall.Tool != "acme.test.note_create" || q.ToolCall.Version != 1 ||
-		string(q.ToolCall.Arguments) != `{"text":"hello"}` || q.ToolCall.Digest == "" || len(q.Choices) != 2 {
+		string(q.ToolCall.Arguments) != `{"text":"hello"}` || q.ToolCall.Digest == "" || q.ToolCall.Presentation != nil || len(q.Choices) != 2 {
 		t.Fatalf("approval request %+v", q)
 	}
 	select {
