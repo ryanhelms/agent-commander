@@ -444,6 +444,7 @@ struct PrettyToolCard: Identifiable, Equatable {
     /// call is always the failure line.
     static func kind(name: String, result: ToolResult?, summary: ToolDetailSummary?) -> Kind? {
         let status = ToolStatus(result: result)
+        if name == PrettyPullRequest.toolName { return status == .done ? .deliverable : nil }
         switch name.lowercased() {
         case "askuserquestion", "request_user_input": return result == nil ? .question : nil
         case "exitplanmode": return status == .done || result == nil ? .plan : nil
@@ -548,6 +549,67 @@ struct PrettyAnsweredQuestion: Equatable, Identifiable {
     }
 }
 
+/// An exact creation receipt from the GitHub MCP server, as retained by the ACP tool reporter.
+struct PrettyPullRequest: Equatable {
+    static let toolName = "mcp.github.create_pull_request"
+
+    let repository: String
+    let number: Int
+    let url: URL
+
+    static func callKey(for entry: TranscriptEntry, in entries: [TranscriptEntry], worker: String) -> String? {
+        guard !worker.isEmpty, case .tool(let name, _, let result) = entry.kind, name == toolName,
+              ToolStatus(result: result) == .done, entry.detailKey.hasPrefix(worker + ":"),
+              entries.lazy.filter({ $0.detailKey == entry.detailKey }).prefix(2).count == 1 else { return nil }
+        let key = String(entry.detailKey.dropFirst(worker.count + 1))
+        return key.isEmpty ? nil : key
+    }
+
+    static func read(entry: TranscriptEntry, in entries: [TranscriptEntry], worker: String,
+                     record: ToolDetailRecord?) -> Self? {
+        guard let key = callKey(for: entry, in: entries, worker: worker),
+              let record, record.kind == "tool", record.name == toolName, record.key == key,
+              record.endedAt.flatMap(ToolDetailSummary.date) != nil,
+              let input = completeObject(record.input, field: "input", record: record),
+              input["server"]?.string == "github", input["tool"]?.string == "create_pull_request",
+              let arguments = object(input["arguments"]),
+              let owner = arguments["owner"]?.string, let repo = arguments["repo"]?.string,
+              let output = completeObject(record.result, field: "result", record: record), output.count == 2,
+              output["error"] == .null,
+              let result = object(output["result"]), result["isError"] == nil || result["isError"] == .bool(false),
+              let structured = object(result["structuredContent"]), structured.count == 1,
+              let reference = object(structured["pull_request"]), reference.count == 2,
+              let id = reference["id"]?.string, id.wholeMatch(of: /[1-9][0-9]*/) != nil,
+              let address = reference["html_url"]?.string,
+              confirms(id: id, address: address, content: result["content"]) else { return nil }
+
+        guard let url = ResultRenderer.https(address),
+              let path = address.wholeMatch(of: /https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]+)\/pull\/([1-9][0-9]*)/),
+              path.1.lowercased() == owner.lowercased(), path.2.lowercased() == repo.lowercased(),
+              path.2 != ".", path.2 != "..", let number = Int(path.3) else { return nil }
+        return Self(repository: "\(path.1)/\(path.2)", number: number, url: url)
+    }
+
+    private static func confirms(id: String, address: String, content: OrderedJSON?) -> Bool {
+        guard let content = content?.items, content.count == 1,
+              let line = object(content.first), line["type"]?.string == "text",
+              let text = line["text"]?.string, let reading = OrderedJSON.read(text), !reading.isCut,
+              let confirmation = object(reading.value), confirmation.count == 2 else { return false }
+        return confirmation["id"]?.string == id && confirmation["url"]?.string == address
+    }
+
+    private static func completeObject(_ text: String?, field: String, record: ToolDetailRecord) -> [String: OrderedJSON]? {
+        guard let text, record.truncated?.contains(field) != true, record.shortened?[field] == nil,
+              let reading = OrderedJSON.read(text), !reading.isCut else { return nil }
+        return object(reading.value)
+    }
+
+    private static func object(_ value: OrderedJSON?) -> [String: OrderedJSON]? {
+        guard let members = value?.members, Set(members.map(\.key)).count == members.count else { return nil }
+        return Dictionary(uniqueKeysWithValues: members.map { ($0.key, $0.value) })
+    }
+}
+
 struct PrettyDeliverable: Equatable {
     struct File: Equatable, Identifiable {
         let name: String
@@ -560,6 +622,11 @@ struct PrettyDeliverable: Equatable {
 
     var files: [File] = []
     var caption: String? = nil
+
+    init(pullRequest: PrettyPullRequest, hidesSecrets: Bool) {
+        let repository = hidesSecrets ? SecretValues.masked(prose: pullRequest.repository).text : pullRequest.repository
+        files = [File(name: "\(repository) #\(pullRequest.number)", kind: "Pull request", url: pullRequest.url)]
+    }
 
     /// What a finished `Artifact` or `SendUserFile` call made, from its stored input. An
     /// artifact's link is the one address in that call's own result; with none, or more than

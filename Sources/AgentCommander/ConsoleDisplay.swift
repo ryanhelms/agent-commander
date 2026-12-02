@@ -401,6 +401,8 @@ struct PrettyConsoleView: View {
                 guard case .tool(let name, _, let result) = entry.kind,
                       PrettyToolCard.kind(name: name, result: result, summary: details?.summary(worker: consoleID, key: entry.detailKey)) != nil
                 else { return nil }
+                if name == PrettyPullRequest.toolName,
+                   PrettyPullRequest.callKey(for: entry, in: entries, worker: consoleID) == nil { return nil }
                 return entry.detailKey
             }
             for key in ProviderJobs.recordsToRead(records) + PrettyRecordPlacement.thoughtsToRead(records) + cards {
@@ -501,9 +503,11 @@ struct PrettyConsoleView: View {
             }
         case .card(let card):
             let key = card.entry?.detailKey ?? card.step.id
+            let record = details?.record(worker: consoleID, key: key)
+            let pullRequest = card.entry.flatMap { PrettyPullRequest.read(entry: $0, in: entries, worker: consoleID, record: record) }
             PrettyToolCardView(card: card, summary: details?.summary(worker: consoleID, key: key),
-                               record: details?.record(worker: consoleID, key: key), metrics: metrics,
-                               isExpanded: isExpanded(card.step.id), toggle: { toggle(card.step.id) }) {
+                               record: record, metrics: metrics, isExpanded: isExpanded(card.step.id),
+                               toggle: { toggle(card.step.id) }, pullRequest: pullRequest) {
                 detail(card.step, scope: scope, metrics: metrics)
             }
         case .approval(let step):

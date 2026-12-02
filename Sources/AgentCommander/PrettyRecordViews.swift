@@ -350,7 +350,13 @@ struct PrettyToolCardView<Detail: View>: View {
     let metrics: PrettyMetrics
     let isExpanded: Bool
     let toggle: () -> Void
+    var pullRequest: PrettyPullRequest? = nil
+    @Environment(ToolDetailStore.self) private var details: ToolDetailStore?
     @ViewBuilder let detail: () -> Detail
+
+    private var sentence: ActivitySentence {
+        pullRequest.map { ActivitySentence("Opened pull request #\($0.number)") } ?? card.step.sentence
+    }
 
     private var tag: ActivityTag? {
         // A finished plan call is the provider's word that the plan was accepted.
@@ -362,7 +368,7 @@ struct PrettyToolCardView<Detail: View>: View {
         VStack(alignment: .leading, spacing: metrics.blockSpacing * 0.8) {
             Button(action: toggle) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    ActivitySentenceText(sentence: card.step.sentence, metrics: metrics)
+                    ActivitySentenceText(sentence: sentence, metrics: metrics)
                     if let tag { ActivityTagView(tag: tag, metrics: metrics) }
                     ActivityChevron(isExpanded: isExpanded, size: metrics.bodySize)
                     Spacer(minLength: 0)
@@ -371,7 +377,7 @@ struct PrettyToolCardView<Detail: View>: View {
             }
             .buttonStyle(ActivityRowButtonStyle())
             .textSelection(.disabled)
-            .accessibilityLabel(([card.step.sentence.plain] + [tag?.word].compactMap { $0 }).joined(separator: ", "))
+            .accessibilityLabel(([sentence.plain] + [tag?.word].compactMap { $0 }).joined(separator: ", "))
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             if isExpanded { detail().padding(.leading, 14) }
             switch card.kind {
@@ -387,7 +393,11 @@ struct PrettyToolCardView<Detail: View>: View {
                     PrettyPlanDocument(plan: plan, metrics: metrics)
                 }
             case .deliverable:
-                if case .tool(let name, _, let result)? = card.entry?.kind {
+                if let pullRequest {
+                    PrettyDeliverableCard(
+                        deliverable: PrettyDeliverable(pullRequest: pullRequest, hidesSecrets: details?.hidesSecrets ?? false),
+                        metrics: metrics)
+                } else if case .tool(let name, _, let result)? = card.entry?.kind, name != PrettyPullRequest.toolName {
                     let made = PrettyDeliverable(name: name, input: record?.input, summary: summary, result: result)
                     if !made.files.isEmpty { PrettyDeliverableCard(deliverable: made, metrics: metrics) }
                 }
