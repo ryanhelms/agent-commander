@@ -10,6 +10,8 @@ The local API service and multiplayer device helper each take operating-system l
 
 The Agents CLI and managed MCP status adapters use the same projection and polling behavior over the existing run route. [Shared behavior](../internal/agents/status.go) · [CLI](../cmd/agentctl/agents_status_command.go)
 
+The Network CLI discovery command is an Adapter over the same coordinator device transport as managed MCP. Both resolve the device socket through the same Network-owned helper; the device and service retain identity and resource checks. [CLI](../cmd/agentctl/network_discover_command.go) · [Socket selection](../internal/networkclient/socket.go)
+
 The Agents CLI result command is a small Adapter over the existing worker-self result route, matching the managed MCP tool's findings, optional revision and test evidence. The service remains responsible for worker authorization and verifying coding revisions. [Command](../cmd/agentctl/agents_result_command.go) · [Parity tests](../cmd/agentctl/agents_result_parity_test.go)
 
 The canonical argument authentication utility defines a versioned Canonical Data Model for bounded JSON objects and a domain-separated HMAC. It rejects ambiguous or invalid input, including case-fold-equivalent object names, and preserves number spellings. Case-fold rejection uses the runtime Unicode tables, so a future table update may reject inputs previously accepted. It is a standalone primitive, not an approval evaluator: a future caller must resolve effective defaults, authenticate context, bind the exact same effective values to execution, and manage keys securely. Existing retry receipts are unchanged. [Primitive](../internal/argumentdigest/canonical.go) · [Security tests](../internal/argumentdigest/canonical_test.go)

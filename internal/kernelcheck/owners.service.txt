@@ -84,6 +84,7 @@ internal/provider/*.go                      agents      # run launch, runners, h
 internal/agents/*.go                        agents      # shared managed status behavior
 internal/worktrees/*.go                     agents      # run worktrees and integration
 internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
+internal/networkclient/*.go                 network     # network client socket selection
 internal/mcpbridge/network*.go              network     # the network tools
 internal/mcpbridge/*.go                     core-tools  # the core mcpbridge tools (item 5.14)
 internal/linear/*.go                        linear
@@ -161,6 +162,7 @@ cmd/agentctl/agents_commit*.go              agents      # managed coding commit 
 cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
 cmd/agentctl/needs_you_commands.go          needs-you   # reply
 cmd/agentctl/needs_you_wait_command.go      needs-you   # bounded question wait
+cmd/agentctl/network_discover*.go           network     # coordinator discovery command and tests
 cmd/agentctl/hosts_commands.go              hosts       # host and relay
 cmd/agentctl/core_tools_commands.go         core-tools  # mcp
 cmd/agentctl/*.go                           kernel      # main.go, the command type, and the plugin and conformance commands
