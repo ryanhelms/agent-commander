@@ -36,9 +36,9 @@ import Testing
         network.friendRequests = [
             ShellNetwork.FriendRequest(server: "srv-studio", request: MultiplayerIncoming(id: "fr-1", handle: "tomas"))
         ]
-        network.workspaces = [
+        network.workspaces = TeamsSystemPlugin.workspaceNavigation([
             MultiplayerPending(server: "srv-studio", item: MultiplayerWorkspace(id: "ws-1", name: "Relay launch"))
-        ]
+        ])
         network.resourceNames = ["srv-studio/res-docs": "docs-agent", "srv-studio/res-relay": "relay-worker"]
         network.sent = 3
         network.friendsOnline = 3
@@ -125,6 +125,30 @@ import Testing
         #expect(Self.navigation(place: "nowhere").selection == LiveShell.project("/code/relay"))
         for id in [LiveShell.wall, LiveShell.newRun, LiveShell.project("/code/relay")] { #expect(LiveShell.showsWall(id)) }
         for id in [LiveShell.needsYou, LiveShell.settings, LiveShell.servers] { #expect(!LiveShell.showsWall(id)) }
+    }
+
+    @Test func aMissingTeamsPlaceUsesTheEmptyWorkspaceRowWhenThereAreNoWorkspaces() {
+        let navigation = Self.navigation(place: TeamsPlace.admin, network: ShellNetwork())
+        #expect(navigation.place(TeamsPlace.admin) == nil)
+        #expect(navigation.selection == LiveShell.workspaces)
+        #expect(navigation.selectedModeID == "teams")
+    }
+
+    @Test func aMissingHarnessPlaceStillUsesTheStatelessFallback() {
+        let navigation = Self.navigation(place: HarnessPlace.signIn)
+        #expect(navigation.place(HarnessPlace.signIn) == nil)
+        #expect(navigation.selection == HarnessPlace.installed)
+        #expect(navigation.selectedModeID == "harnesses")
+    }
+
+    @Test func aRegistryWithoutTeamsUsesTheOrdinaryFallback() {
+        let registry = ContributionRegistry(system: SystemPlugins.all.filter { $0.id != TeamsSystemPlugin.pluginID })
+        let navigation = LiveShell.navigation(runs: [], openRunPath: nil, composing: false,
+                                              place: TeamsPlace.admin, needsYou: 0,
+                                              network: Self.network, registry: registry)
+        #expect(navigation.selection == LiveShell.wall)
+        #expect(navigation.place(TeamsPlace.admin) == nil)
+        #expect(navigation.place(LiveShell.team(Self.network.workspaces[0])) == nil)
     }
 
     @Test func switchingModeGoesToItsFirstPlaceAndTheCrumbsNameThePlace() {

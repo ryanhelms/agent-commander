@@ -172,17 +172,7 @@ Sources/AgentCommander/ShellPages.swift
 
 [5.8] People: 0 entries in 0 files
 
-[5.9] Teams, app half: 7 entries in 3 files
-Sources/AgentCommander/CockpitView.swift
-    LiveTeamsPage
-    TeamsPagesLiveState
-Sources/AgentCommander/CommanderWindowRouter.swift
-    TeamsBand
-    TeamsKey
-    TeamsPlace
-Sources/AgentCommander/ShellLive.swift
-    LiveShell.isTeamsPlace
-    MultiplayerWorkspace
+[5.9] Teams, app half: 0 entries in 0 files
 
 [5.11] Hosts, app half: 0 entries in 0 files
 

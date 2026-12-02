@@ -97,7 +97,7 @@ final class CockpitPresentationState {
     /// The network pages' own selections and each row's last result.
     let networkPages = NetworkPagesLiveState()
     /// The window's own place, reads and drafts on the Teams pages.
-    let teamsPages = TeamsPagesLiveState()
+    let teamsPages = SystemPlugins.makeTeamsWindowState()
     /// The harness shown in the Harnesses inspector. Nil shows the place's first.
     var harnessShown: String?
     /// The plugin shown in the Plugins inspector. Nil shows the place's first.
@@ -2657,16 +2657,7 @@ struct CockpitView: View {
                 // The wall's live work, read from the network model as values.
                 wall: { WallLiveWork(model: network, workers: model.workspacePresentation.selected?.wall.workers.map(\.id) ?? []) },
                 wallActions: .live(network, pages: ui.networkPages)),
-            teamsPage: { place, go in
-                AnyView(LiveTeamsPage(place: place, model: network, state: ui.teamsPages, go: go,
-                                      share: { resource, server in
-                                          // The grant sheet is the network pages' own, on Shared.
-                                          guard actions.answers.prepareGrant(server, nil, resource, []) else { return }
-                                          ui.networkPages.selection.grant = server
-                                          go(NetworkPlace.shared)
-                                      },
-                                      recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
-            },
+            teamsPage: SystemPlugins.teamsPage(in: ui, model: model, network: network, actions: actions),
             hosts: { model.hostsContext },
             harnesses: { HarnessesContext(feed: model.harnesses) },
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
