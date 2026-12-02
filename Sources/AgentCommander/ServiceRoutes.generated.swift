@@ -204,6 +204,29 @@ enum ServiceRoutes {
         ServiceRoute(method: "POST", path: "/v1/plugins/\(ServiceRoute.pathSegment(idValue))/sharing", isEventStream: false)
     }
 
+    /// GET /v1/workspaces
+    static let getWorkspaces = ServiceRoute(method: "GET", path: "/v1/workspaces", isEventStream: false)
+
+    /// GET /v1/workspaces/{workspace}/roots/{host}
+    static func getWorkspacesWorkspaceRootsHost(`workspace` workspaceValue: String, `host` hostValue: String) -> ServiceRoute {
+        ServiceRoute(method: "GET", path: "/v1/workspaces/\(ServiceRoute.pathSegment(workspaceValue))/roots/\(ServiceRoute.pathSegment(hostValue))", isEventStream: false)
+    }
+
+    /// POST /v1/workspaces/{workspace}/roots/{host}
+    static func postWorkspacesWorkspaceRootsHost(`workspace` workspaceValue: String, `host` hostValue: String) -> ServiceRoute {
+        ServiceRoute(method: "POST", path: "/v1/workspaces/\(ServiceRoute.pathSegment(workspaceValue))/roots/\(ServiceRoute.pathSegment(hostValue))", isEventStream: false)
+    }
+
+    /// GET /v1/projects/{project}/roots/{host}
+    static func getProjectsProjectRootsHost(`project` projectValue: String, `host` hostValue: String) -> ServiceRoute {
+        ServiceRoute(method: "GET", path: "/v1/projects/\(ServiceRoute.pathSegment(projectValue))/roots/\(ServiceRoute.pathSegment(hostValue))", isEventStream: false)
+    }
+
+    /// POST /v1/projects/{project}/roots/{host}
+    static func postProjectsProjectRootsHost(`project` projectValue: String, `host` hostValue: String) -> ServiceRoute {
+        ServiceRoute(method: "POST", path: "/v1/projects/\(ServiceRoute.pathSegment(projectValue))/roots/\(ServiceRoute.pathSegment(hostValue))", isEventStream: false)
+    }
+
     /// GET /v1/projects
     static let getProjects = ServiceRoute(method: "GET", path: "/v1/projects", isEventStream: false)
 

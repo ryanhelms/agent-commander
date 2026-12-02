@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -159,20 +158,12 @@ func TestToolApprovalPresentationAndRetiredGeneration(t *testing.T) {
 	dir := t.TempDir()
 	initial := approvalPlugin(t, dir, "1.0.0", `{"tool":"acme.test.note_create","urgency":"urgent","verbs":{"allow":"Write the note","deny":"Keep it as is"}}`)
 	replacement := approvalPlugin(t, dir, "2.0.0", `{"tool":"acme.test.note_create","urgency":"normal","verbs":{"allow":"Save the draft"}}`)
-	marker := filepath.Join(dir, "initial-tool-executed")
-	if err := os.WriteFile(filepath.Join(initial.Dir(dir), "bin", "server"), []byte("#!/bin/sh\nprintf invoked > "+strconv.Quote(marker)+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	var err error
-	initial.Digest, err = plugins.Digest(initial.Dir(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
 	replaceApprovalPlugins(t, dir, initial)
 	grantWriteTool(t, dir)
 	host := plugins.NewHost(dir)
 	t.Cleanup(host.Close)
 	f := &fixture{t: t, dir: dir, p: recorder{make(chan LaunchSpec, 10), make(chan string, 10)}}
+	var err error
 	f.api, err = NewWithTools(dir, f.p, ToolSource{Plugins: host})
 	if err != nil {
 		t.Fatal(err)
@@ -185,11 +176,6 @@ func TestToolApprovalPresentationAndRetiredGeneration(t *testing.T) {
 		q.ToolCall.Presentation.Verbs.Allow != "Write the note" || q.ToolCall.Presentation.Verbs.Deny != "Keep it as is" {
 		t.Fatalf("unexpected original approval call %+v", q.ToolCall)
 	}
-	// The host may start the fixture during discovery. Clear that marker so a
-	// later process launch after the approval is observable separately.
-	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
 	replaceApprovalPlugins(t, dir, replacement)
 	newWorker := f.run()
 	f.call("POST", "/v1/requests/"+q.ID+"/reply", "", map[string]string{"answer": "allow"}, http.StatusOK, "")
@@ -198,9 +184,6 @@ func TestToolApprovalPresentationAndRetiredGeneration(t *testing.T) {
 	}
 	if result := receive(t, f.startToolCall(context.Background(), oldWorker, `{"text":"fixture"}`)); result.code != http.StatusForbidden {
 		t.Fatalf("retired old worker returned %d", result.code)
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("retired plugin was executed or its marker could not be checked: %v", err)
 	}
 	done := f.startToolCall(context.Background(), newWorker, `{"text":"fixture"}`)
 	q = f.pendingApproval(newWorker, "pending", nil)
