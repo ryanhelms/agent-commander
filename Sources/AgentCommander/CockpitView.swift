@@ -135,7 +135,91 @@ final class CockpitPresentationState {
         keyCommandCount += 1
     }
     var composingRun = false
+    /// The run form's fields. Once the person has written in them they are kept while the person
+    /// is elsewhere in the window, until the run starts or the form is cancelled. They belong to
+    /// one service and one project and to this window; nothing stores them.
     var newRunDraft = NewRunDraft()
+    /// The service the form was opened for: its host's exact `destination`. Nil is this Mac's.
+    /// A host's display name is not used: it does not identify a service.
+    private(set) var newRunDraftEndpoint: String?
+    /// The person has written in the form since it was last opened clean.
+    private(set) var newRunDraftIsWritten = false
+    /// Names the form's fields from one clean opening until they are discarded. A form opened
+    /// for earlier fields carries their number, and can no longer start, write or discard.
+    private(set) var newRunFormID = 0
+    /// Counts each time the form's fields are set from outside the form, so the form reads them anew.
+    private(set) var newRunDraftRevision = 0
+
+    /// Opens the run form. Fields the person wrote earlier come back when the form opens for the
+    /// same service and the same project (or, both times, for no project). Any other service or
+    /// project gets `fresh`, and the earlier fields are dropped: they are never shown or sent there.
+    /// `endpoint` is the destination of the host in use, nil for this Mac.
+    /// `directory` is true when the person has just named `fresh`'s directory (Open folder on a
+    /// service with no catalog). That directory is then the project: the kept fields come back
+    /// only when they are for the same directory. Without it, a form with no project keeps its
+    /// fields whatever directory `fresh` suggests.
+    func composeRun(_ fresh: NewRunDraft, endpoint: String?, directory: Bool = false) {
+        defer { composingRun = true }
+        let kept = newRunDraft
+        let sameProject: Bool
+        switch (kept.project, fresh.project) {
+        case (nil, nil): sameProject = !directory || kept.path == fresh.path
+        case (let old?, let new?): sameProject = old.isSame(as: new)
+        default: sameProject = false
+        }
+        guard newRunDraftIsWritten, newRunDraftEndpoint == endpoint, sameProject else {
+            // A new form number: a start still in flight for the earlier fields cannot write to,
+            // close or clear these.
+            newRunDraft = fresh
+            newRunDraftEndpoint = endpoint
+            newRunDraftIsWritten = false
+            newRunFormID += 1
+            newRunDraftRevision += 1
+            return
+        }
+        // The project as it is recorded now, with what the person wrote.
+        newRunDraft.project = fresh.project
+        if newRunDraft != kept { newRunDraftRevision += 1 }
+    }
+
+    /// Whether `form` is the form showing now and the service in use is still the one it was
+    /// opened for. A start is sent only while this holds.
+    func showsNewRunForm(_ form: Int, on endpoint: String?) -> Bool {
+        composingRun && form == newRunFormID && newRunDraftEndpoint == endpoint
+    }
+
+    /// Keeps what the form holds now. Fields from an earlier form, or of another project than
+    /// the form's, are not taken.
+    func keepNewRunDraft(_ draft: NewRunDraft, form: Int) {
+        guard form == newRunFormID, draft.project == newRunDraft.project else { return }
+        newRunDraft = draft
+        newRunDraftIsWritten = true
+    }
+
+    /// The form's run started or the person cancelled it: the form closes and opens clean next
+    /// time. False, and nothing changes, when `form` is an earlier form than the one held now.
+    @discardableResult func finishNewRun(form: Int) -> Bool {
+        guard form == newRunFormID else { return false }
+        composingRun = false
+        discardNewRunDraft()
+        return true
+    }
+
+    /// The app now talks to another service. The form closes and its fields are dropped: they
+    /// name a directory or a project of the service the form was opened for.
+    func serviceEndpointChanged() {
+        composingRun = false
+        discardNewRunDraft()
+    }
+
+    /// Drops the fields. The form opens clean next time.
+    func discardNewRunDraft() {
+        newRunDraft = NewRunDraft()
+        newRunDraftEndpoint = nil
+        newRunDraftIsWritten = false
+        newRunFormID += 1
+        newRunDraftRevision += 1
+    }
     /// A headless host's service is in use and Open folder asks for that host's own path.
     var promptingFolderPath = false
     var folderPathDraft = ""
@@ -742,6 +826,8 @@ struct CockpitScreen: View {
             .consoleRecordAccess(actions, openSource: openSource)
             .environment(\.backgroundWork, backgroundWork)
             .onChange(of: run?.id) { _, _ in runChanged() }
+            // Another service: the run form closes and its fields go, before anything is sent.
+            .onChange(of: activeEndpoint) { _, _ in ui.serviceEndpointChanged() }
             // A key command is run here, where the page's values are current.
             .onChange(of: ui.keyCommandCount) { _, _ in if let command = ui.keyCommand { perform(command) } }
             .onChange(of: focusLeaf) { old, leaf in focusMoved(from: old, to: leaf) }
@@ -1376,22 +1462,31 @@ struct CockpitScreen: View {
 
     @ViewBuilder private var canvas: some View {
         if ui.composingRun {
+            // The closures carry this form's number. A form left from an earlier opening, or from
+            // another service, can neither start a run nor change or drop the fields held now.
+            let form = ui.newRunFormID
             NewRunView(connection: content.connection, draft: ui.newRunDraft, projectName: run?.project,
                        capabilities: liveRunSetup,
                        create: { path, task, title, key in
+                           try requireCurrentForm(form)
                            try await actions.createRun(path, task, title, key)
-                           showStartedRun()
+                           showStartedRun(form: form)
                        },
                        // Cancel returns to where the form was opened: the wall, or the project.
-                       cancel: { ui.composingRun = false },
+                       // It also drops what was written, so the form opens clean next time.
+                       cancel: { ui.finishNewRun(form: form) },
                        signIn: shell?.sessions.harnesses.map { harnesses in { id in harnesses.actions.signIn(id) } },
-                       createInProject: createInProject,
+                       createInProject: createInProject(form: form),
                        createWithHarness: actions.createRunWithHarness.map { create in
                            { run in
+                               try requireCurrentForm(form)
                                try await create(run)
-                               showStartedRun()
+                               showStartedRun(form: form)
                            }
-                       })
+                       },
+                       keep: { ui.keepNewRunDraft($0, form: form) })
+                // Fields set from outside the form (another project, a folder just opened) are read anew.
+                .id(ui.newRunDraftRevision)
         } else if let run = run {
             // The coordinator is the same view with the worker region open or closed, so the first
             // worker arriving, or the last one leaving, changes its width and nothing else.
@@ -1939,31 +2034,50 @@ struct CockpitScreen: View {
 
     /// Opens the run form. From a project it is that project's: its recorded folder, fixed, and
     /// its ID for the request. Otherwise the directory starts at the open run's and can be chosen.
+    /// What the person wrote before leaving the form comes back for the same service and project
+    /// (`composeRun`). The form already showing stays as it is.
     private func startComposing(in project: ProjectEntry? = nil) {
+        guard !ui.composingRun else { return }
+        let endpoint = activeEndpoint
         if let project {
-            ui.newRunDraft = NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path))
+            ui.composeRun(NewRunDraft(project: NewRunProject(id: project.projectID, name: project.name, path: project.path)),
+                          endpoint: endpoint)
         } else {
             // The last directory used is this Mac's. It is no default for a headless host's service.
-            let recent = shell?.sessions.hosts?.serviceName == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
-            ui.newRunDraft = NewRunDraft(path: run?.path ?? recent ?? "")
+            let recent = endpoint == nil ? UserDefaults.standard.string(forKey: "recentProject") : nil
+            ui.composeRun(NewRunDraft(path: run?.path ?? recent ?? ""), endpoint: endpoint)
         }
-        ui.composingRun = true
+    }
+
+    /// The service the app talks to now, by its host's exact `destination`. Nil is this Mac's.
+    /// The Hosts context is read each time, so the value is current after an `await` too.
+    private var activeEndpoint: String? {
+        shell?.sessions.hosts?.entries.first(where: \.isInUse)?.destination
+    }
+
+    /// Holds a start back unless `form` is the form showing and the service in use is the one it
+    /// was opened for. The form reads the cancellation as nothing started and nothing failed.
+    private func requireCurrentForm(_ form: Int) throws {
+        guard ui.showsNewRunForm(form, on: activeEndpoint) else { throw CancellationError() }
     }
 
     /// Starts a run in a recorded project by its ID, then shows its wall. Nil where the service
     /// records no projects.
-    private var createInProject: (@MainActor (String, String, String?, String) async throws -> Void)? {
+    private func createInProject(form: Int) -> (@MainActor (String, String, String?, String) async throws -> Void)? {
         guard let create = actions.createRunInProject else { return nil }
         let start: @MainActor (String, String, String?, String) async throws -> Void = { projectID, task, title, key in
+            try requireCurrentForm(form)
             try await create(projectID, task, title, key)
-            showStartedRun()
+            showStartedRun(form: form)
         }
         return start
     }
 
     /// A run was started from the form. The model selected it; the window shows its wall, unzoomed.
-    private func showStartedRun() {
-        ui.composingRun = false
+    /// A form that is no longer the one held (the person opened another, or the service changed,
+    /// while the run was starting) changes nothing here.
+    private func showStartedRun(form: Int) {
+        guard ui.finishNewRun(form: form) else { return }
         ui.shellPlace = LiveShell.wall
         ui.zoomedRemoteWorkerID = nil
         ui.zoomAfterSelection = nil
@@ -2008,14 +2122,18 @@ struct CockpitScreen: View {
     /// catalog: the run form opens on the folder, and the folder is listed once a run names it.
     private func register(folder path: String) {
         guard let open = actions.openProject else { return }
+        let endpoint = activeEndpoint
         Task {
-            switch await open(path) {
+            let result = await open(path)
+            // The service changed while the folder was being recorded. The answer is the earlier
+            // service's: neither its project nor its path belongs in this window now.
+            guard endpoint == activeEndpoint else { return }
+            switch result {
             case .opened(let project):
                 ui.showProject(project.id)
             case .noCatalog:
                 ui.shellPlace = LiveShell.wall
-                ui.newRunDraft = NewRunDraft(path: path)
-                ui.composingRun = true
+                ui.composeRun(NewRunDraft(path: path), endpoint: endpoint, directory: true)
             case .refused:
                 break
             }

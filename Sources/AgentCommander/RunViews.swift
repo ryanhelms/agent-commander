@@ -24,6 +24,12 @@ struct NewRunProject: Equatable {
     let id: String?
     let name: String
     let path: String
+
+    /// The same project: the same catalog ID, or the same directory where neither has an ID.
+    func isSame(as other: NewRunProject) -> Bool {
+        if let id, let otherID = other.id { return id == otherID }
+        return id == nil && other.id == nil && path == other.path
+    }
 }
 
 struct NewRunDraft: Equatable {
@@ -32,6 +38,11 @@ struct NewRunDraft: Equatable {
     var task = ""
     /// The project the form was opened from. Nil lets the person choose a directory.
     var project: NewRunProject? = nil
+    /// The harness chosen for the run. Claude Code until the person chooses a plugin's harness.
+    var harness = RunSetupCapabilities.coordinatorHarness
+    /// The operation ID of the fields as last written, so a retry after the person left and came
+    /// back is the same operation. Nil until something is written.
+    var operationID: String? = nil
 }
 
 struct RunSetupCapabilities {
@@ -143,6 +154,9 @@ struct NewRunView: View {
     var createInProject: (@MainActor (_ projectID: String, _ task: String, _ title: String?,
                                       _ operationID: String) async throws -> Void)? = nil
     let cancel: () -> Void
+    /// Takes the fields each time one changes, so the window can keep them while the person is
+    /// elsewhere. Nil keeps nothing.
+    var keep: ((NewRunDraft) -> Void)? = nil
     /// Opens a harness's own sign-in. Nil leaves the gate without a button.
     var signIn: ((String) -> Void)? = nil
     /// Starts the run with a plugin's harness. Nil offers Claude Code alone: a plugin's harness is
@@ -151,12 +165,12 @@ struct NewRunView: View {
     /// The project the form was opened from. Its folder is fixed.
     private let project: NewRunProject?
     /// The harness the run starts with. Claude Code until the person chooses a plugin's harness.
-    @State private var harnessID = RunSetupCapabilities.coordinatorHarness
+    @State private var harnessID: String
 
     @State private var title: String
     @State private var path: String
     @State private var task: String
-    @State private var key = UUID().uuidString
+    @State private var key: String
     @State private var busy = false
     @State private var message: String?
     @FocusState private var focus: Field?
@@ -167,7 +181,9 @@ struct NewRunView: View {
          cancel: @escaping () -> Void, signIn: ((String) -> Void)? = nil,
          createInProject: (@MainActor (_ projectID: String, _ task: String, _ title: String?,
                                        _ operationID: String) async throws -> Void)? = nil,
-         createWithHarness: (@MainActor (RunHarnessStart) async throws -> Void)? = nil) {
+         createWithHarness: (@MainActor (RunHarnessStart) async throws -> Void)? = nil,
+         keep: ((NewRunDraft) -> Void)? = nil) {
+        self.keep = keep
         self.signIn = signIn
         self.createWithHarness = createWithHarness
         self.connection = connection
@@ -181,6 +197,8 @@ struct NewRunView: View {
         // A project's own folder, never the directory of whichever run was open.
         _path = State(initialValue: draft.project?.path ?? draft.path)
         _task = State(initialValue: draft.task)
+        _harnessID = State(initialValue: draft.harness)
+        _key = State(initialValue: draft.operationID ?? UUID().uuidString)
     }
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -249,9 +267,11 @@ struct NewRunView: View {
         } footer: {
             footer
         }
-        .onChange(of: title) { _, _ in key = UUID().uuidString }
-        .onChange(of: task) { _, _ in key = UUID().uuidString }
-        .onChange(of: path) { _, _ in key = UUID().uuidString }
+        .onChange(of: title) { _, _ in edited() }
+        .onChange(of: task) { _, _ in edited() }
+        .onChange(of: path) { _, _ in edited() }
+        // The harness is part of the start request, so choosing another is a new operation too.
+        .onChange(of: harnessID) { _, _ in edited() }
         .onAppear { if capabilities.showsTaskEditor { focus = .task } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Start a coordinator run")
@@ -567,6 +587,14 @@ struct NewRunView: View {
     }
 
     // MARK: Intents
+
+    /// Something the start request carries changed (name, task, directory or harness): what is
+    /// sent next is a new operation, and the window keeps the fields. Sending the same fields
+    /// again keeps the operation ID, so a retry is the same operation.
+    private func edited() {
+        key = UUID().uuidString
+        keep?(NewRunDraft(title: title, path: path, task: task, project: project, harness: harnessID, operationID: key))
+    }
 
     private func start() {
         guard canStart, let runPath = runPath else { return }
