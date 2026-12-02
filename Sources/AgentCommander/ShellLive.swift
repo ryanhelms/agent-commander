@@ -242,15 +242,14 @@ enum LiveShell {
     /// `projects` is the Projects group (`ProjectEntry.list`); without it the group is the
     /// directories the runs name. `openRunID` finds the open run's project by the run itself,
     /// before its directory. `canOpenFolder` lists Open folder.
-    /// `inputs` holds what the window's sessions file for their own plugins (the person's profile);
-    /// empty leaves each of those plugins with nothing to read.
+    /// `inputs` holds what the window's sessions file for their own plugins, such as the person's
+    /// profile and the plugin tally. Empty lets each plugin use its default.
     /// Every mode, group and place is a contribution in `registry` (ShellContributions.swift): each
     /// system plugin gives its own from this live state, and the registry merges them in order.
     static func navigation(runs: [RunSummary], openRunPath: String?, composing: Bool, place: String,
                            needsYou: Int, network: ShellNetwork, isOnline: Bool = true,
                            showsHosts: Bool = false, serviceHost: String? = nil,
                            harnesses: HarnessTally = HarnessTally(),
-                           plugins: PluginTally = PluginTally(),
                            projects entries: [ProjectEntry]? = nil, openRunID: String? = nil,
                            canOpenFolder: Bool = false,
                            inputs: ShellNavigationState = ShellNavigationState(),
@@ -263,7 +262,7 @@ enum LiveShell {
         let state = ShellNavigationState.system(isOnline: isOnline, runCount: runs.count, projects: entries,
                                                 canOpenFolder: canOpenFolder, needsYou: needsYou, network: network,
                                                 showsHosts: showsHosts, serviceHost: serviceHost,
-                                                harnesses: harnesses, plugins: plugins, inputs: inputs)
+                                                harnesses: harnesses, inputs: inputs)
         var navigation = registry.navigation(state, selection: place)
 
         let known = Set(navigation.places.map(\.id))
@@ -276,9 +275,6 @@ enum LiveShell {
         } else if !known.contains(place), let fallback = registry.fallbackPlace(for: place) {
             // A place its plugin no longer lists goes where the plugin says, so its mode stays open.
             selection = fallback
-        } else if PluginPlace.hasPage(place), !known.contains(place) {
-            // Problems leaves the list once every plugin passes, and a panel when its plugin is removed.
-            selection = PluginPlace.installed
         } else if place == wall || place == openFolder || !known.contains(place) {
             // Open folder is an action, so it is never where the window is.
             selection = openProject.map { project($0.key) } ?? wall
