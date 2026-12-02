@@ -32,6 +32,7 @@ func systemCommands() []command {
 		integrateCommand,
 		withdrawQuestionCommand,
 		resultCommand,
+		commitCommand,
 		askCommand,
 		replyCommand,
 		waitCommand,

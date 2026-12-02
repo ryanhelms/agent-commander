@@ -251,6 +251,8 @@ Each plugin runs as its own process with a stripped environment, and never recei
 ./dist/agentctl stop RUN_ID
 ```
 
+From a Commander-managed coding worker, `agentctl commit --message 'Describe the change' -- path/to/file` commits selected paths in its assigned worktree through the service. The response contains the revision. Quote paths as needed, and use `--` before paths that begin with `--`.
+
 From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. An empty key opts out of retry receipts; other keys are used exactly as supplied. Use `--` before question text that begins with `--`.
 
 From a Commander-managed worker, `agentctl wait --timeout-seconds 30 REQUEST_ID` waits for its question. Omit the timeout for 15 seconds; waits are capped at 45 seconds. A pending result is the last observed state, and the same request ID can be used to check again. During a persistent SSH interruption, a pending result may be an earlier authorized observation; it is not a fresh policy decision.
