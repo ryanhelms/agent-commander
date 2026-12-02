@@ -348,9 +348,12 @@ import Testing
     }
 
     @Test func presenceSaysAutoWithWhatTheServersShow() {
-        #expect(CommanderProfile(name: "r", handle: "r", presence: .busy, choice: .auto).spokenPresence == "Auto: Busy")
-        #expect(CommanderProfile(name: "r", handle: "r", presence: .away, choice: .away).spokenPresence == "Away")
-        #expect(CommanderProfile(name: "r", handle: "r", presence: nil, choice: nil).spokenPresence == "Signed out")
+        #expect(PeoplePresence.profile(name: "r", handle: "r", presence: .busy, choice: .auto).spokenPresence == "Auto: Busy")
+        #expect(PeoplePresence.profile(name: "r", handle: "r", presence: .away, choice: .away).spokenPresence == "Away")
+        #expect(PeoplePresence.profile(name: "r", handle: "r", presence: nil, choice: nil).spokenPresence == "Signed out")
+        // Signed out stays "Signed out" whatever the choice, and the lamp is off.
+        let signedOut = PeoplePresence.profile(name: "r", handle: "r", presence: nil, choice: .auto)
+        #expect(signedOut.spokenPresence == "Signed out" && signedOut.lamp == .off)
     }
 
     @Test func theLiveInboxOffersDeclineAndShowsAnArrivalAndAFailure() throws {

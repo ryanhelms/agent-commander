@@ -156,18 +156,18 @@ private func bodyObject(_ target: WorkerInterruptTarget?) throws -> NSDictionary
             workerJSON("w", control: controlJSON(generation: 3, activeTurn: "turn-1")),
             workerJSON("legacy", control: controlJSON(generation: 2))
         ]))
-        let model = CockpitModel()
-        model.runs = reducer.runs
-        #expect(model.interruptTarget("w") == WorkerInterruptTarget(turnID: "turn-1", generation: 3))
-        #expect(model.interruptTarget("legacy") == nil)
-        #expect(model.interruptTarget("lead") == nil)
+        let model = CommanderWindowServices()
+        model.agents.runs = reducer.runs
+        #expect(model.agents.interruptTarget("w") == WorkerInterruptTarget(turnID: "turn-1", generation: 3))
+        #expect(model.agents.interruptTarget("legacy") == nil)
+        #expect(model.agents.interruptTarget("lead") == nil)
 
         // A new turn and generation: a retry is addressed to what the cockpit now observes.
         try reducer.apply(frame: delta(
             #"{"op":"replace","path":"/runs/0/workers/1/control/active_turn_id","value":"turn-2"}"#,
             #"{"op":"replace","path":"/runs/0/workers/1/control/generation","value":4}"#))
-        model.runs = reducer.runs
-        #expect(model.interruptTarget("w") == WorkerInterruptTarget(turnID: "turn-2", generation: 4))
+        model.agents.runs = reducer.runs
+        #expect(model.agents.interruptTarget("w") == WorkerInterruptTarget(turnID: "turn-2", generation: 4))
     }
 
     // MARK: Gate
@@ -184,18 +184,18 @@ private func bodyObject(_ target: WorkerInterruptTarget?) throws -> NSDictionary
             workerJSON("legacy", control: controlJSON(requested: true)),
             workerJSON("plain", control: controlJSON())
         ]
-        let model = CockpitModel()
-        model.runs = try Run.list(json: Data(#"{"runs":[\#(runJSON(workers))]}"#.utf8))
-        #expect(!model.canInterruptWorker("pending"))
-        #expect(model.canInterruptWorker("unknownOutcome"))
-        #expect(model.canInterruptWorker("priorTurn"))
-        #expect(model.canInterruptWorker("priorUnresolved"))
-        #expect(!model.canInterruptWorker("legacy"))
-        #expect(model.canInterruptWorker("plain"))
+        let model = CommanderWindowServices()
+        model.agents.runs = try Run.list(json: Data(#"{"runs":[\#(runJSON(workers))]}"#.utf8))
+        #expect(!model.agents.canInterruptWorker("pending"))
+        #expect(model.agents.canInterruptWorker("unknownOutcome"))
+        #expect(model.agents.canInterruptWorker("priorTurn"))
+        #expect(model.agents.canInterruptWorker("priorUnresolved"))
+        #expect(!model.agents.canInterruptWorker("legacy"))
+        #expect(model.agents.canInterruptWorker("plain"))
         // Rendering a receipt never changes control or stopping.
         for id in ["pending", "unknownOutcome", "priorTurn", "priorUnresolved"] {
-            #expect(model.canControlWorker(id), "\(id)")
-            #expect(model.canStopWorker(id), "\(id)")
+            #expect(model.agents.canControlWorker(id), "\(id)")
+            #expect(model.agents.canStopWorker(id), "\(id)")
         }
     }
 
@@ -349,19 +349,19 @@ private func bodyObject(_ target: WorkerInterruptTarget?) throws -> NSDictionary
         var reducer = AGUIWorkspaceReducer()
         let lead = workerJSON("lead", role: "coordinator", control: nil)
         try reducer.apply(frame: snapshot([lead, workerJSON("w", control: controlJSON(activeTurn: "turn-4a1f2c3d9e"))]))
-        let model = CockpitModel()
+        let model = CommanderWindowServices()
         func current() throws -> WorkerPresentation? {
-            model.runs = reducer.runs
+            model.agents.runs = reducer.runs
             return try RunContent(run: #require(reducer.runs.first)).wall.workers.first { $0.id == "w" }
         }
 
         #expect(try current()?.interruptReceipt == nil)
-        #expect(model.canInterruptWorker("w"))
+        #expect(model.agents.canInterruptWorker("w"))
 
         try reducer.apply(frame: delta(
             #"{"op":"add","path":"/runs/0/workers/1/control/interrupt","value":\#(receiptJSON(phase: "accepted"))}"#))
         #expect(try current()?.interruptReceipt?.stepLabel == "accepted by service")
-        #expect(!model.canInterruptWorker("w"))
+        #expect(!model.agents.canInterruptWorker("w"))
 
         for phase in ["claimed", "sent"] {
             try reducer.apply(frame: delta(
@@ -388,7 +388,7 @@ private func bodyObject(_ target: WorkerInterruptTarget?) throws -> NSDictionary
         #expect(settled.outcomeLabel == "turn interrupted")
         #expect(settled.originalTurnHasPassed)
         #expect(!settled.needsInspection)
-        #expect(model.canInterruptWorker("w"))
-        #expect(model.interruptTarget("w") == WorkerInterruptTarget(turnID: "turn-next", generation: 3))
+        #expect(model.agents.canInterruptWorker("w"))
+        #expect(model.agents.interruptTarget("w") == WorkerInterruptTarget(turnID: "turn-next", generation: 3))
     }
 }

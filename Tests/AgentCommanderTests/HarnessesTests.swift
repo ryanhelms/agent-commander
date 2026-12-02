@@ -11,6 +11,30 @@ import Testing
 
 let harnessRenderDirectory = ProcessInfo.processInfo.environment["HARNESS_RENDER_DIR"]
 
+private actor HarnessReply<Value: Sendable> {
+    private var reply: CheckedContinuation<Value, Never>?
+    private var started: CheckedContinuation<Void, Never>?
+
+    func receive() async -> Value {
+        await withCheckedContinuation { reply in
+            self.reply = reply
+            started?.resume()
+            started = nil
+        }
+    }
+
+    func waitForRequest() async {
+        if reply == nil {
+            await withCheckedContinuation { started = $0 }
+        }
+    }
+
+    func complete(with value: Value) {
+        reply?.resume(returning: value)
+        reply = nil
+    }
+}
+
 @MainActor @Suite struct HarnessesTests {
     static let frame = """
     {"harnesses":[
@@ -122,6 +146,128 @@ let harnessRenderDirectory = ProcessInfo.processInfo.environment["HARNESS_RENDER
         #expect(feed.alerts.map(\.title) == ["Codex sign-in expired"] && notified.count == 2)
     }
 
+    @Test func windowServiceSwitchClearsThePreviousHostAndItsSignInBaseline() throws {
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/harness-fixture-local.sock"])
+        let model = CommanderWindowServices(endpoint: endpoint)
+        let feed = model.harnesses
+        let claude = try #require(HarnessFixture.harnesses.first)
+        var signedOut = claude
+        signedOut.auth.state = .signedOut
+        var notifications: [HarnessAlert] = []
+        var publishedIdentities: [[String]] = []
+        feed.notify = { notifications.append($0) }
+        feed.publishIdentity = { publishedIdentities.append($0.filter(\.isContributed).map(\.id)) }
+
+        feed.apply([claude] + HarnessFixture.contributed)
+        feed.apply([signedOut] + HarnessFixture.contributed)
+        #expect(feed.alerts.count == 1 && notifications.count == 1)
+        model.service.serviceResumed()
+        #expect(feed.harnesses.count > 1 && feed.alerts.count == 1)
+        feed.apply([claude] + HarnessFixture.contributed)
+
+        endpoint.select(.init(destination: "harness-fixture-remote", socket: "/tmp/harness-fixture-remote.sock"))
+        model.service.serviceSwitched()
+        #expect(feed.harnesses.isEmpty && feed.alerts.isEmpty && feed.link == .connecting)
+        #expect(publishedIdentities == [HarnessFixture.contributed.map(\.id), []])
+        feed.apply([signedOut])
+        #expect(feed.harness(claude.id)?.auth.state == .signedOut)
+        #expect(feed.alerts.isEmpty && notifications.count == 1)
+    }
+
+    @Test func aFrameFromThePreviousServiceCannotRepopulateTheFeed() async throws {
+        let claude = try #require(HarnessFixture.harnesses.first)
+        let previous = AsyncThrowingStream<[Harness], Error>.makeStream()
+        let current = AsyncThrowingStream<[Harness], Error>.makeStream()
+        var watch = previous.stream
+        let feed = HarnessFeed {
+            let stream = watch
+            return HarnessAPI(watch: { stream }, check: { _ in claude },
+                              start: { _, _ in throw CancellationError() },
+                              saveSettings: { _, _ in claude })
+        }
+        let oldFollow = Task { await feed.follow() }
+        previous.continuation.yield([claude])
+        await CommanderHostsTests.settle { feed.link == .live }
+        try #require(feed.harness(claude.id) != nil)
+        feed.serviceChanged()
+
+        previous.continuation.yield([claude])
+        previous.continuation.finish()
+        await oldFollow.value
+        #expect(feed.harnesses.isEmpty && feed.link == .connecting)
+
+        var signedOut = claude
+        signedOut.auth.state = .signedOut
+        watch = current.stream
+        let newFollow = Task { await feed.follow() }
+        defer { newFollow.cancel(); current.continuation.finish() }
+        current.continuation.yield([signedOut])
+        await CommanderHostsTests.settle { feed.link == .live }
+        #expect(feed.harness(claude.id)?.auth.state == .signedOut)
+        #expect(feed.alerts.isEmpty)
+    }
+
+    @Test func staleHarnessCallsCannotUpdateRowsOrFinishCurrentCalls() async throws {
+        let claude = try #require(HarnessFixture.harnesses.first)
+        let oldCheck = HarnessReply<Harness>()
+        let oldStart = HarnessReply<HarnessAttachment>()
+        let oldSave = HarnessReply<Void>()
+        let newCheck = HarnessReply<Harness>()
+        let newStart = HarnessReply<HarnessAttachment>()
+        let stream = AsyncThrowingStream<[Harness], Error>.makeStream().stream
+        var routes = HarnessAPI(watch: { stream }, check: { _ in await oldCheck.receive() },
+                                start: { _, _ in await oldStart.receive() },
+                                saveSettings: { _, _ in await oldSave.receive(); throw CancellationError() })
+        let feed = HarnessFeed { routes }
+        feed.apply([claude])
+        let oldRefreshTask = Task { await feed.refresh() }
+        let oldStartTask = Task { await feed.start(.login, claude.id) }
+        let oldSaveTask = Task { await feed.setEnabled(false, claude.id) }
+        await oldCheck.waitForRequest()
+        await oldStart.waitForRequest()
+        await oldSave.waitForRequest()
+
+        feed.serviceChanged()
+        #expect(feed.busy.isEmpty && !feed.isRefreshing && feed.session == nil)
+        routes = HarnessAPI(watch: { stream }, check: { _ in await newCheck.receive() },
+                            start: { _, _ in await newStart.receive() },
+                            saveSettings: { _, _ in claude })
+        var current = claude
+        current.auth.state = .signedOut
+        current.settings.enabled = false
+        feed.apply([current])
+        let newRefreshTask = Task { await feed.refresh() }
+        let newStartTask = Task { await feed.start(.login, claude.id) }
+        await newCheck.waitForRequest()
+        await newStart.waitForRequest()
+
+        let oldAttachment = HarnessAttachment(harnessID: claude.id, purpose: "login", socketPath: "/tmp/old.sock", sessionID: "$1")
+        await oldCheck.complete(with: claude)
+        await oldStart.complete(with: oldAttachment)
+        await oldSave.complete(with: ())
+        await oldRefreshTask.value
+        await oldStartTask.value
+        await oldSaveTask.value
+        #expect(feed.harnesses == [current] && feed.alerts.isEmpty && feed.failures.isEmpty)
+        #expect(feed.session == nil && feed.busy == [claude.id] && feed.isRefreshing)
+
+        let newAttachment = HarnessAttachment(harnessID: claude.id, purpose: "login", socketPath: "/tmp/new.sock", sessionID: "$2")
+        await newCheck.complete(with: current)
+        await newStart.complete(with: newAttachment)
+        await newRefreshTask.value
+        await newStartTask.value
+        #expect(feed.session?.attachment == newAttachment && feed.busy.isEmpty && !feed.isRefreshing)
+    }
+
+    @Test func queuedHarnessRequestsRefuseAnEndpointThatWasLeftAndReselected() async {
+        let endpoint = ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/harness-fixture-local.sock"])
+        let client = ServiceClient(endpoint: endpoint)
+        let selection = endpoint.selection
+        endpoint.select(.init(destination: "fixture", socket: "/tmp/harness-fixture-remote.sock"))
+        endpoint.select(nil)
+        await #expect(throws: CancellationError.self) { try await client.checkHarness("claude", expecting: selection) }
+    }
+
     @Test func theRunFormHoldsAHarnessThatIsNotReady() {
         var list = HarnessFixture.harnesses
         var context = HarnessesContext()
@@ -147,15 +293,34 @@ let harnessRenderDirectory = ProcessInfo.processInfo.environment["HARNESS_RENDER
         #expect(setup.harnesses?.map(\.id) == ["codex"] && setup.coordinatorBlock?.contains("turned off") == true)
     }
 
-    @Test func aFixtureChangesItsSettingsInPlace() async {
+    @Test func aFixtureChangesItsSettingsInPlace() async throws {
         let feed = HarnessFixture.feed()
         await feed.setEnabled(false, "claude")
         await feed.setDefaultModel("sonnet", "claude")
         #expect(feed.harness("claude")?.settings == Harness.Settings(enabled: false, defaultModel: "sonnet"))
         await feed.start(.login, "opencode")
         #expect(feed.session?.title == "Sign in to OpenCode" && feed.session?.fixture != nil)
-        feed.endSession(exitCode: 1, lastLine: "no sessions")
+        let session = try #require(feed.session)
+        feed.endSession(expectedID: session.id, exitCode: 1, lastLine: "no sessions")
         #expect(feed.session == nil && feed.failures["opencode"]?.hasSuffix("no sessions.") == true)
+    }
+
+    @Test func anOldTerminalCallbackCannotCloseAReopenedAttachment() async throws {
+        let feed = HarnessFixture.feed()
+        await feed.start(.login, "opencode")
+        let first = try #require(feed.session)
+        let endFirst = HarnessesContext(feed: feed).actions.endSession
+        endFirst(first.id, nil, nil)
+        #expect(feed.session == nil)
+
+        await feed.start(.login, "opencode")
+        let second = try #require(feed.session)
+        #expect(second.attachment == first.attachment && second.id != first.id)
+        endFirst(first.id, 1, "stale terminal exit")
+        #expect(feed.session == second && feed.failures.isEmpty)
+
+        HarnessesContext(feed: feed).actions.endSession(second.id, nil, nil)
+        #expect(feed.session == nil)
     }
 
     @Test func theScenariosOpenOnTheirPlaces() {

@@ -82,7 +82,7 @@ struct ShellBrand: Equatable, Sendable {
     var tone = Tone.working
 
     /// The service's state in the words the toolbar uses for it.
-    init(connection: CockpitModel.Connection, host: String? = nil) {
+    init(connection: ServiceConnection.State, host: String? = nil) {
         switch connection {
         case .online: (state, tone) = (host.map { "\($0) online" } ?? "Local service", .working)
         case .connecting: (state, tone) = ("Connecting…", .neutral)
@@ -507,17 +507,17 @@ extension ShellReadoutStrip where Trailing == EmptyView {
 }
 
 /// The presence readout, which is also the control: the presence the servers show now, and the
-/// five choices in a native menu.
+/// profile's choices in a native menu.
 struct ShellPresenceMenu: View {
     let profile: CommanderProfile
-    let pick: (MultiplayerPresenceChoice) -> Void
+    let pick: (String) -> Void
 
     var body: some View {
         // The readout is the picture. The control over it is AppKit's own pull-down button, which
         // a window's toolbar exposes as a menu button; a SwiftUI menu there was drawn and worked by
         // mouse but had no element of its own.
         ShellReadoutCell(readout: ShellReadout(id: "presence", label: "presence", value: profile.spokenPresence,
-                                               lamp: profile.presence?.lamp ?? .off),
+                                               lamp: profile.lamp),
                          opensMenu: true)
             .accessibilityHidden(true)
             .overlay { ShellPresencePullDown(profile: profile, pick: pick) }
@@ -533,13 +533,13 @@ struct ShellPresencePullDown: NSViewRepresentable {
     static let label = "Your presence"
 
     let profile: CommanderProfile
-    let pick: (MultiplayerPresenceChoice) -> Void
+    let pick: (String) -> Void
 
     final class Coordinator: NSObject {
-        var pick: (MultiplayerPresenceChoice) -> Void = { _ in }
+        var pick: (String) -> Void = { _ in }
 
         @MainActor @objc func choose(_ item: NSMenuItem) {
-            guard let raw = item.representedObject as? String, let choice = MultiplayerPresenceChoice(rawValue: raw) else { return }
+            guard let choice = item.representedObject as? String else { return }
             pick(choice)
         }
     }
@@ -576,11 +576,11 @@ struct ShellPresencePullDown: NSViewRepresentable {
         button.removeAllItems()
         // A pull-down's first item is its title. It is what the button reports as its value.
         button.addItem(withTitle: profile.spokenPresence)
-        for choice in MultiplayerPresenceChoice.allCases {
+        for choice in profile.choices {
             let item = NSMenuItem(title: choice.title, action: #selector(Coordinator.choose(_:)), keyEquivalent: "")
             item.target = coordinator
-            item.representedObject = choice.rawValue
-            item.state = choice == profile.choice ? .on : .off
+            item.representedObject = choice.id
+            item.state = choice.id == profile.chosen ? .on : .off
             button.menu?.addItem(item)
         }
         button.cell?.setAccessibilityValue(profile.spokenPresence)
@@ -741,7 +741,7 @@ struct ShellToolbarReadouts: View {
     /// Nil where the profile and presence sit in the sidebar footer.
     let profile: CommanderProfile?
     let openServers: () -> Void
-    let pickPresence: (MultiplayerPresenceChoice) -> Void
+    let pickPresence: (String) -> Void
     /// This Mac's relay. Nil leaves the host menu out.
     var host: MultiplayerHostSummary? = nil
     var hostIsSaved = false
@@ -827,13 +827,13 @@ struct ShellSegments<Option: Hashable>: View {
 struct ShellProfileRow: View {
     @Environment(\.theme) private var theme
     let profile: CommanderProfile
-    let pick: (MultiplayerPresenceChoice) -> Void
+    let pick: (String) -> Void
 
     var body: some View {
         Menu {
-            ForEach(MultiplayerPresenceChoice.allCases) { option in
-                Button { pick(option) } label: {
-                    if option == profile.choice {
+            ForEach(profile.choices) { option in
+                Button { pick(option.id) } label: {
+                    if option.id == profile.chosen {
                         Label(option.title, systemImage: "checkmark")
                     } else {
                         Text(option.title)
@@ -846,7 +846,7 @@ struct ShellProfileRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(profile.name).themeType(theme.type.name).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
                     HStack(spacing: Space.xs + 1) {
-                        ThemeLamp(kind: profile.presence?.lamp ?? .off, size: 8)
+                        ThemeLamp(kind: profile.lamp, size: 8)
                         Text(profile.presenceTitle).themeType(theme.type.state).foregroundStyle(.theme(\.color.secondary))
                             .lineLimit(1)
                     }

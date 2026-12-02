@@ -4,7 +4,8 @@ import SwiftUI
 // The one place that names every compiled-in system plugin. Each plugin is declared with its
 // feature; the shell reads this list through the contribution registry and names none of them.
 // It also files, under each plugin's ID, what a window hands its plugins: the window sessions
-// (from fixed values, or the live window's), the navigation inputs, the window's own pages and
+// (from fixed values, or the live window's), the navigation inputs and the calls the shell makes
+// on a session without naming its plugin (the profile's choice, the network panel), the window's own pages and
 // what the window keeps for a plugin's sheets and companions, and the scope each plugin's views
 // bind in the window's keyboard focus. The app's scenes are listed in SystemSceneList.swift.
 
@@ -22,8 +23,11 @@ extension SystemPlugins {
 extension WindowSessions {
     /// The sessions of a window drawn from fixed values: a preview, a render or a test. The live
     /// window files sessions that read its models instead (CockpitView). A value left out files
-    /// no session, so its plugin shows what it shows with nothing to read.
+    /// no session, so its plugin shows what it shows with nothing to read. People's session reads
+    /// the same fixed network: the person the first signed-in server names, signed out unless a
+    /// `profile` is given, and an admin where the network says so.
     static func values(network: ShellNetwork = ShellNetwork(), actions: ShellNetworkActions = ShellNetworkActions(),
+                       profile: CommanderProfile? = nil,
                        networkPage: NetworkWindowSession.Page? = nil, teamsPage: NetworkWindowSession.Page? = nil,
                        wall: WallLiveWork = WallLiveWork(), wallActions: WallLiveWorkActions = WallLiveWorkActions(),
                        hosts: CommanderHostsContext? = nil, harnesses: HarnessesContext? = nil,
@@ -33,6 +37,9 @@ extension WindowSessions {
         sessions.install(NetworkWindowSession(network: { network }, actions: actions, page: networkPage,
                                               wall: { wall }, wallActions: wallActions),
                          for: NetworkSystemPlugin.pluginID)
+        let person = profile ?? PeoplePresence.profile(servers: network.servers, presence: nil, choice: nil)
+        sessions.install(PeopleWindowSession(input: PeopleNavigationInput(profile: person, isAdmin: network.isAdmin)),
+                         for: PeopleSystemPlugin.pluginID)
         if let teamsPage { sessions.install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID) }
         if let hosts { sessions.install(HostsWindowSession { hosts }, for: HostsSystemPlugin.pluginID) }
         if let harnesses {
@@ -59,12 +66,30 @@ extension WindowSessions {
                      mqtt: @escaping @MainActor () -> MQTTContext?) {
         install(agents, for: AgentsSystemPlugin.pluginID)
         install(network, for: NetworkSystemPlugin.pluginID)
+        // People reads the network tray's model: the one model every window and the tray share.
+        install(PeopleWindowSession(model: .shared), for: PeopleSystemPlugin.pluginID)
         install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID)
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
         install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
         install(PluginsWindowSession(plugins: plugins, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
     }
+
+    /// What the window's sessions give its navigation themselves, each filed under the ID of the
+    /// plugin that reads it: the person's profile and whether they administer a server. The shell
+    /// passes it on unread (`LiveShell.navigation`).
+    var navigationInputs: ShellNavigationState {
+        var state = ShellNavigationState()
+        state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
+        return state
+    }
+
+    /// Picks the presence with that ID from the profile's choices. Nothing happens in a window
+    /// without the session that owns the profile.
+    func pickProfileChoice(_ id: String) { peopleSession?.pick(id) }
+
+    /// Shows the network panel in its own window.
+    func showNetworkPanel() { peopleSession?.showNetworkPanel() }
 }
 
 extension WindowSurfaceContext {
@@ -99,7 +124,7 @@ extension WindowCompanionContext {
     /// What a live window hands the plugins that keep a window beside it (ShellWindowOverlays.swift),
     /// with the values it keeps for one plugin filed under that plugin's ID. `disclosures` is the
     /// window's console store: the floating request panel draws its conversation with it.
-    static func window(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions,
+    static func window(model: CommanderWindowServices, ui: CockpitPresentationState, actions: WorkspaceIntents,
                        disclosures: ConsoleDisclosureStore) -> WindowCompanionContext {
         var context = WindowCompanionContext(model: model, ui: ui, actions: actions)
         context[NeedsYouSystemPlugin.pluginID, as: ConsoleDisclosureStore.self] = disclosures
@@ -109,11 +134,17 @@ extension WindowCompanionContext {
 
 extension ShellNavigationState {
     /// The navigation inputs of a window, each filed under the ID of the plugin that reads it.
-    /// People and Teams read the network's.
+    /// People and Teams read the network's. `inputs` is what the window's sessions filed
+    /// themselves (`WindowSessions.navigationInputs`): People's profile stays under People's ID,
+    /// and its admin fact goes into the network's input, where Teams reads it.
     static func system(isOnline: Bool, runCount: Int, projects: [ProjectEntry], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
-                       harnesses: HarnessTally, plugins: PluginTally) -> ShellNavigationState {
-        var state = ShellNavigationState(isOnline: isOnline)
+                       harnesses: HarnessTally, plugins: PluginTally,
+                       inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
+        var state = inputs
+        state.isOnline = isOnline
+        var network = network
+        if let people = state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] { network.isAdmin = people.isAdmin }
         state[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] =
             AgentsNavigationInput(runCount: runCount, projects: projects, canOpenFolder: canOpenFolder)
         state[NeedsYouSystemPlugin.pluginID, as: NeedsYouNavigationInput.self] = NeedsYouNavigationInput(waiting: needsYou)

@@ -1200,10 +1200,10 @@ enum DesignFixture {
         return nil
     }
 
-    static func content(for store: PreviewStore) -> CockpitContent {
+    static func content(for store: PreviewStore) -> WorkspacePresentation {
         let all = runs(for: store)
         let relay = NSHomeDirectory() + "/Developer/relay"
-        return CockpitContent(
+        return WorkspacePresentation(
             connection: .online, notice: nil, isStopping: false,
             runs: [
                 RunSummary(id: "R-042", project: "Relay", path: relay, title: "Retry policy", status: .running),
@@ -1218,8 +1218,8 @@ enum DesignFixture {
     }
 
     /// In-memory intents. Each changes the sample workspace the way the service would report it.
-    static func actions(for store: PreviewStore) -> CockpitActions {
-        CockpitActions(
+    static func actions(for store: PreviewStore) -> WorkspaceIntents {
+        WorkspaceIntents(
             selectRun: { id in
                 if id == "R-038" { store.go(to: .allAgents, project: "Beacon") } else { store.selectedRunID = id }
             },

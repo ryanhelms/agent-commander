@@ -2,8 +2,9 @@ name: Build and release
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
   push:
-    branches: [main]
+    branches: [main, develop]
     tags: ['v*']
   workflow_dispatch:
 
@@ -15,19 +16,94 @@ defaults:
     shell: bash
 
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  # Isolate unrelated label events so the current revision's run can finish.
+  group: build-${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'fast-develop' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && github.ref != 'refs/heads/develop' }}
 
 jobs:
   changelog:
     name: Validate changelog
+    if: (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'fast-develop'
     runs-on: ubuntu-latest
+    outputs:
+      fast-develop: ${{ steps.develop-route.outputs.fast-develop }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
       - run: python3 packaging/changelog.py check
+      - name: Test develop verification guard
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'develop') ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+        run: python3 -B -m unittest discover -s packaging -p test_develop_ready.py
+      - name: Check fast-develop eligibility
+        id: develop-route
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.base.ref == 'develop' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !github.event.pull_request.draft &&
+          contains(github.event.pull_request.labels.*.name, 'fast-develop')
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path, PurePosixPath
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          def eligible_path(path):
+              if path in (PurePosixPath("README.md"), PurePosixPath("CHANGELOG.md")):
+                  return True
+              if path.parts[0] == "design":
+                  return path.suffix == ".md"
+              if path.parent == PurePosixPath("Tests/AgentCommanderTests"):
+                  return path.suffix == ".swift"
+              if path.parent != PurePosixPath("Sources/AgentCommander") or path.suffix != ".swift":
+                  return False
+              # Allow presentation files; the coordinator also checks behavioral scope.
+              name = path.stem
+              if any(part in name.lower() for part in (
+                  "generated", "service", "client", "relay", "auth", "contract", "transport",
+                  "endpoint", "protocol", "registry", "model", "store", "session", "router",
+              )):
+                  return False
+              return name.startswith(("Theme", "Preview")) or name.endswith((
+                  "View", "Views", "Page", "Pages", "Template", "Molecules", "Components",
+                  "Skin", "Layout",
+              ))
+
+          def requires_full(pr):
+              head = pr["head"]["sha"]
+              marker = f"<!-- fast-develop: {head} -->"
+              if marker not in (pr.get("body") or "").splitlines():
+                  return "Fast develop requires a proof marker for the current head."
+              base = pr["base"]["sha"]
+              parents = git("log", "-1", "--format=%P").decode().split()
+              if parents != [base, head]:
+                  return "The checked-out merge differs from the proof's PR revision."
+              diff = git("diff", "--name-only", "-z", "--no-renames", base, "HEAD", "--")
+              paths = [PurePosixPath(os.fsdecode(path)) for path in diff.split(b"\0") if path]
+              if not paths or not all(eligible_path(path) for path in paths):
+                  return "Changed files require full hosted checks."
+              return None
+
+          pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
+          try:
+              reason = requires_full(pr)
+          except subprocess.CalledProcessError:
+              reason = "The revision's changed files could not be verified."
+          if reason:
+              print(reason)
+          else:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("fast-develop=true", file=output)
+              print(f"Exact-head local proof accepted for {pr['head']['sha']}.")
+          PY
       - name: Check pilot tag and release notes
         if: github.ref_type == 'tag'
         env:
@@ -41,6 +117,11 @@ jobs:
   linux:
     name: Test Go and build Linux downloads
     needs: changelog
+    if: >-
+      needs.changelog.outputs.fast-develop != 'true' &&
+      !(github.event_name == 'pull_request' &&
+        github.event.pull_request.base.ref == 'develop' &&
+        github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -96,6 +177,11 @@ jobs:
   macos:
     name: Test Swift and build the universal Mac app
     needs: changelog
+    if: >-
+      needs.changelog.outputs.fast-develop != 'true' &&
+      !(github.event_name == 'pull_request' &&
+        github.event.pull_request.base.ref == 'develop' &&
+        github.event.pull_request.draft)
     runs-on: macos-26
     timeout-minutes: 35
     steps:
@@ -103,20 +189,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Identify SwiftPM toolchain
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
         id: swiftpm
         run: |
           toolchain=$( (xcodebuild -version && swift --version) | shasum -a 256 | cut -d ' ' -f 1)
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
       - name: Cache SwiftPM dependency mirrors
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           # Fresh checkouts and compilation still run on the current PR revision.
           path: .build/repositories
           key: swiftpm-repositories-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swiftpm.outputs.toolchain }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
       - name: Resolve locked SwiftPM dependencies
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
         run: swift package resolve --force-resolved-versions
       - name: Test native app
         run: make test-native-ci
