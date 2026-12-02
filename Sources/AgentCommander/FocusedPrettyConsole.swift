@@ -814,7 +814,8 @@ struct PrettyRequestForm: View {
     /// `.regular` on the focused worker; `.pip` in the attention stack.
     var density: PrettyDensity = .regular
 
-    /// Up and Down on the focused choice group scroll its list; they select and send nothing.
+    @State private var keyboardChoiceID: String?
+    /// Page Up and Page Down can read a single choice taller than the list.
     @State private var choiceStep = PrettyScrollStep()
 
     private var isRegular: Bool { density == .regular }
@@ -898,45 +899,91 @@ struct PrettyRequestForm: View {
         return nil
     }
 
-    /// One full-width button per choice, the first one primary, each label in full. A list taller
-    /// than its limit scrolls inside the form. The group is the request's focus target; it never
-    /// selects or sends a choice by itself.
+    /// The group is the request's focus target. Only an explicit arrow movement sets a choice
+    /// for keyboard activation, so focusing the request never gives it a default answer.
     private func choices(blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics,
                          layout: PrettyRequestLayout) -> some View {
-        PrettyBoundedScroll(maxHeight: layout.choicesHeight, minHeight: layout.choicesFloor, step: choiceStep) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
-                    Button {
-                        guard !blocked else { return }
-                        context.draft(request.id).wrappedValue = RequestChoiceButtons.answer(for: choice)
-                        context.send(request)
-                    } label: {
-                        Text(verbatim: choice.label).multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+        ScrollViewReader { scroll in
+            PrettyBoundedScroll(maxHeight: layout.choicesHeight, minHeight: layout.choicesFloor, step: choiceStep) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(request.choices.enumerated()), id: \.element.id) { index, choice in
+                        let current = isFocused && keyboardChoiceID == choice.id
+                        Button {
+                            sendChoice(choice, blocked: blocked)
+                        } label: {
+                            Text(verbatim: choice.label).multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(PrettyFormButtonStyle(isPrimary: index == 0, metrics: metrics, fillsWidth: true))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: metrics.listRadius)
+                                .strokeBorder(Palette.focus, lineWidth: current ? 2 : 0)
+                                .allowsHitTesting(false)
+                        }
+                        .disabled(blocked)
+                        .help(unavailable ?? "Reply with \(choice.id)")
+                        .accessibilityLabel(choice.label)
+                        .accessibilityValue(current ? "Keyboard focus" : "")
+                        .accessibilityHint("Replies to request \(request.shortID) with \(choice.id)")
+                        .id(choice.id)
                     }
-                    .buttonStyle(PrettyFormButtonStyle(isPrimary: index == 0, metrics: metrics, fillsWidth: true))
-                    .disabled(blocked)
-                    .help(unavailable ?? "Reply with \(choice.id)")
-                    .accessibilityLabel(choice.label)
-                    .accessibilityHint("Replies to request \(request.shortID) with \(choice.id)")
                 }
             }
+            .padding(3)
+            .overlay {
+                RoundedRectangle(cornerRadius: metrics.listRadius + 3)
+                    .strokeBorder(Palette.focus, lineWidth: 1.5)
+                    .opacity(isFocused ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused(context.focus, equals: request.id)
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                guard isFocused, press.modifiers.isEmpty else { return .ignored }
+                let direction = press.key == .downArrow ? 1 : -1
+                guard let id = Self.nextChoiceID(in: request.choices, from: keyboardChoiceID, direction: direction) else {
+                    return .ignored
+                }
+                keyboardChoiceID = id
+                scroll.scrollTo(id, anchor: .top)
+                return .handled
+            }
+            .onKeyPress(keys: [.pageUp, .pageDown], phases: [.down, .repeat]) { press in
+                guard isFocused, press.modifiers.isEmpty else { return .ignored }
+                choiceStep.move(by: press.key == .pageDown ? layout.keyStep : -layout.keyStep)
+                return .handled
+            }
+            .onKeyPress(keys: [.space, .return], phases: .down) { press in
+                guard isFocused, press.modifiers.isEmpty,
+                      let choice = request.choices.first(where: { $0.id == keyboardChoiceID }) else { return .ignored }
+                sendChoice(choice, blocked: blocked)
+                return .handled
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused { keyboardChoiceID = nil }
+            }
+            .onChange(of: request.id) { _, _ in keyboardChoiceID = nil }
+            .onChange(of: request.choices) { _, _ in keyboardChoiceID = nil }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Choices for request \(request.shortID)")
+            .accessibilityHint("Use Up and Down to focus a choice, then Space or Return to reply")
         }
-        .padding(3)
-        .overlay {
-            RoundedRectangle(cornerRadius: metrics.listRadius + 3)
-                .strokeBorder(Palette.focus, lineWidth: 1.5)
-                .opacity(isFocused ? 1 : 0)
-                .allowsHitTesting(false)
+    }
+
+    static func nextChoiceID(in choices: [QuestionChoice], from current: String?, direction: Int) -> String? {
+        guard let first = choices.first, let last = choices.last else { return nil }
+        guard let index = choices.firstIndex(where: { $0.id == current }) else {
+            return direction > 0 ? first.id : last.id
         }
-        .focusable()
-        .focusEffectDisabled()
-        .focused(context.focus, equals: request.id)
-        .onKeyPress(.downArrow) { choiceStep.move(by: layout.keyStep); return .handled }
-        .onKeyPress(.upArrow) { choiceStep.move(by: -layout.keyStep); return .handled }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Choices for request \(request.shortID)")
+        return choices[min(max(index + direction, 0), choices.count - 1)].id
+    }
+
+    private func sendChoice(_ choice: QuestionChoice, blocked: Bool) {
+        guard !blocked else { return }
+        context.draft(request.id).wrappedValue = RequestChoiceButtons.answer(for: choice)
+        context.send(request)
     }
 }
 

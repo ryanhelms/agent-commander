@@ -89,6 +89,16 @@ private struct FormHost: View {
     #expect(PrettyRequestLayout.isCut(full: 3800, shown: 190))
 }
 
+@MainActor @Test func keyboardChoiceNavigationUsesOfferedIDsAndStopsAtTheEnds() {
+    let choices = ["allow", "ask", "deny"].map { QuestionChoice(id: $0, label: longChoice) }
+    #expect(PrettyRequestForm.nextChoiceID(in: choices, from: nil, direction: 1) == "allow")
+    #expect(PrettyRequestForm.nextChoiceID(in: choices, from: "allow", direction: 1) == "ask")
+    #expect(PrettyRequestForm.nextChoiceID(in: choices, from: "deny", direction: 1) == "deny")
+    #expect(PrettyRequestForm.nextChoiceID(in: choices, from: "allow", direction: -1) == "allow")
+    #expect(PrettyRequestForm.nextChoiceID(in: choices, from: "removed", direction: -1) == "deny")
+    #expect(PrettyRequestForm.nextChoiceID(in: [], from: "deny", direction: 1) == nil)
+}
+
 @MainActor @Suite struct PrettyRequestFormLayoutTests {
     private static let surfaces: [(PrettyDensity, CGFloat)] = [(.regular, 720), (.pip, 320)]
 

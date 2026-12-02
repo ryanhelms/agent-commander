@@ -32,6 +32,8 @@ The Needs You page binds the same window target. Its rows and its review's free-
 
 Needs You supplies the drawer, in-window stack, and floating companion. The workspace template places the side and floating overlays in its existing slots, including their sizing and ordering. The window shell starts the companion once per live window. Production keyboard and visual comparison is tracked against the Phase 5 baseline.
 
+Pretty request forms keep the choice list as the window's reply focus target. Within that list, Up and Down move the visible focus to an offered choice by its ID. Page Up and Page Down expose more of an exceptionally long choice. Space and Return send the focused ID through the same reply action as its button. Entering the list leaves all choices unanswered. Leaving the list or replacing the offered choices clears the keyboard selection. [Pretty request form](../../Sources/AgentCommander/FocusedPrettyConsole.swift) · [Request form tests](../../Tests/AgentCommanderTests/PrettyRequestBlockTests.swift)
+
 ## Phase 5 window service ownership
 
 One `ServiceConnection` keeps the selected endpoint and service generation for a cockpit window. The action and read clients share that endpoint so waiting for one stream does not delay another request. A disconnect keeps the visible snapshot. Reconnecting starts new subscriptions. Switching endpoints also clears data owned by the previous service and fences its in-flight results.
