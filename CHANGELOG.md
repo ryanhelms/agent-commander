@@ -7,6 +7,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 ### Added
 
 - Managed workers can inspect and wait for run status with `agentctl status`.
+- Managed coordinators can discover shared network resources with `agentctl network-discover`.
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
 
