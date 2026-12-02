@@ -1,5 +1,4 @@
 import AppKit
-import OSLog
 import SwiftUI
 
 /// The gallery and the live window use the same Search workspace toolbar label.
@@ -100,8 +99,6 @@ struct WorkspaceSearchControl: View {
                 set: { _ in keyboard.take() },
                 automatic: { _ in false }, personActed: { watch.personActed },
                 blocked: { isOpen || WindowFocusReturn.textHasKeyboard })
-            // Diagnostic for the native check of #536. Remove once the return is verified.
-            WorkspaceSearchKeyboard.log.debug("return ended: \(keyboard.state, privacy: .public) acted=\(watch.personActed, privacy: .public)")
         }
     }
 }
@@ -110,8 +107,6 @@ struct WorkspaceSearchControl: View {
 /// give it the keyboard.
 @MainActor
 final class WorkspaceSearchKeyboard {
-    static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AgentCommander", category: "search-focus")
-
     weak var target: NSView?
 
     /// True when the target is its window's first responder.
@@ -124,13 +119,6 @@ final class WorkspaceSearchKeyboard {
     @discardableResult func take() -> Bool {
         guard let target, let window = target.window else { return false }
         return window.makeFirstResponder(target)
-    }
-
-    /// One line for the log: what AppKit has.
-    var state: String {
-        let window = target?.window
-        let responder = window?.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "none"
-        return "holds=\(holds) target=\(target != nil) windowIsKey=\(window?.isKeyWindow == true) responder=\(responder)"
     }
 }
 
