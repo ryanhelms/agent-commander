@@ -214,6 +214,8 @@ Ask a coordinator in that checkout to read an issue such as `ENG-123`. It can di
 
 ## Add your own tools as plugins
 
+Run `agentctl plugin index LOCATION` to read the same index used by Plugins Browse. Supply an HTTPS URL or a local file as an absolute path, a `~/` path, or a `file:///` URL. The command prints the validated index as JSON. Reading the index leaves installation, consent and trust decisions to the existing install workflow.
+
 A plugin gives coordinators new read tools without changing Commander. It is a folder with a `plugin.json` manifest and a program, in any language, that serves MCP over stdio. Install it, then grant each tool to the checkouts that may use it.
 
 ```sh
