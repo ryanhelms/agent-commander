@@ -22,6 +22,11 @@
       "in_usage": true
     },
     {
+      "name": "call-frontend",
+      "dispatcher": "run",
+      "in_usage": true
+    },
+    {
       "name": "call-tool",
       "dispatcher": "run",
       "in_usage": true
@@ -1872,6 +1877,10 @@
     },
     {
       "scope": "cli/ask",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/call-frontend",
       "reason": "subcommands and options are opaque"
     },
     {
