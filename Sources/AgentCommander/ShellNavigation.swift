@@ -81,33 +81,44 @@ struct CommanderInbox: Equatable, Sendable {
     var summary: String? = nil
 }
 
-/// The person at this Mac.
+/// The person at this Mac. The plugin that owns the account fills it in: the shell draws the
+/// status and offers the choices without knowing what either means.
 struct CommanderProfile: Equatable, Sendable {
+    /// What the readout shows: the lamp and the word beside it.
+    struct Status: Equatable, Sendable {
+        var title: String
+        var lamp: ThemeLamp.Kind
+    }
+
+    /// One presence the person can pick.
+    struct Choice: Equatable, Sendable, Identifiable {
+        var id: String
+        var title: String
+        /// The status shown from the moment it is picked, until the servers report their own.
+        var preview: Status
+        /// Said before the status while this choice is in force: "Auto" gives "Auto: Busy".
+        var spokenPrefix: String? = nil
+    }
+
     var name: String
     var handle: String
     /// The presence the servers show now. Nil while signed out.
-    var presence: MultiplayerPersonPresence?
-    /// The person's choice. Nil until the device agent has said which is in force.
-    var choice: MultiplayerPresenceChoice?
+    var status: Status? = nil
+    var choices: [Choice] = []
+    /// The ID of the person's choice. Nil until the device agent has said which is in force.
+    var chosen: String? = nil
 
     /// The presence as the readout and VoiceOver give it: "Auto: Busy" while the choice is Auto.
     var spokenPresence: String {
-        guard presence != nil else { return presenceTitle }
-        return choice == .auto ? "Auto: \(presenceTitle)" : presenceTitle
+        guard status != nil, let prefix = choices.first(where: { $0.id == chosen })?.spokenPrefix else { return presenceTitle }
+        return "\(prefix): \(presenceTitle)"
     }
 
     /// The word beside the presence lamp.
-    var presenceTitle: String {
-        switch presence {
-        case .online: "Online"
-        case .away: "Away"
-        case .busy: "Busy"
-        case .dnd: "Do not disturb"
-        case .offline: "Offline"
-        case .unknown: "Unknown"
-        case nil: "Signed out"
-        }
-    }
+    var presenceTitle: String { status?.title ?? "Signed out" }
+
+    /// The presence lamp. Off while signed out.
+    var lamp: ThemeLamp.Kind { status?.lamp ?? .off }
 }
 
 /// How many of the person's servers answer.
@@ -131,7 +142,8 @@ enum CommanderNavigationAction: Equatable, Sendable {
     case select(String)
     case selectMode(String)
     case toggleGroup(String)
-    case setPresence(MultiplayerPresenceChoice)
+    /// Pick a presence, by the ID of one of the profile's choices.
+    case setPresence(String)
     /// Share the place with a friend. The navigation itself doesn't change.
     case share(String)
 }
@@ -329,16 +341,11 @@ struct CommanderNavigation: Equatable, Sendable {
             if collapsed.contains(id) { collapsed.remove(id) } else { collapsed.insert(id) }
         case .share:
             break
-        case .setPresence(let choice):
-            guard profile != nil else { return }
-            profile?.choice = choice
+        case .setPresence(let id):
+            guard let choice = profile?.choices.first(where: { $0.id == id }) else { return }
+            profile?.chosen = id
             // The servers report what they show. Until they answer, show the choice itself.
-            switch choice {
-            case .auto, .online: profile?.presence = .online
-            case .away: profile?.presence = .away
-            case .busy: profile?.presence = .busy
-            case .dnd: profile?.presence = .dnd
-            }
+            profile?.status = choice.preview
         }
     }
 }
