@@ -49,7 +49,8 @@ def build_slice(stage, arch, sdk, clang, sdk_release):
     run("go", "build", "-mod=readonly", "-o", binaries / "commander-network",
         "./cmd/commander-network", cwd=ROOT / "multiplayer", env=env)
 
-    swift = ("swift", "build", "--triple", f"{arch}-apple-macosx{MACOS_TARGET}",
+    # The native build system compiles tools for the host when building an Intel slice on Apple silicon.
+    swift = ("swift", "build", "--build-system", "native", "--triple", f"{arch}-apple-macosx{MACOS_TARGET}",
              "--only-use-versions-from-resolved-file", "--jobs", "3", "-c", "release")
     run(*swift, "--product", "AgentCommander", cwd=ROOT)
     products = Path(output(*swift, "--show-bin-path", cwd=ROOT))
