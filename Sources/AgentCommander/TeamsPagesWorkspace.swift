@@ -56,7 +56,8 @@ struct TeamsBoardBand: View {
                                   selected: TeamsBoardReviewTarget.opened(pages.selection, in: key)?.id,
                                   returnTo: review.returnTo, focus: focus, spokenRow: spokenRow,
                                   open: { pages.send(.openCard($0.id, workspace: key)) },
-                                  claim: { pages.send(.claimCard($0, workspace: key)) })
+                                  claim: { pages.send(.claimCard($0, workspace: key)) },
+                                  link: { TeamsWorkspaceLink(server: context.server.id, workspace: context.workspace.id, band: .board, card: $0.id) })
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -113,19 +114,22 @@ private struct TeamsBoardReview: View {
 
     var body: some View {
         let pages = context.pages
-        HStack(spacing: 0) {
+        let link = pages.content.card(target.id, in: target.workspace) == nil ? nil
+            : TeamsWorkspaceLink(server: context.server.id, workspace: context.workspace.id, band: .board, card: target.id)
+        return HStack(spacing: 0) {
             if shown == .aside {
                 compactBoard.frame(width: NeedsYouReviewLayout.listWidth)
                 ThemeRule(vertical: true)
             }
             VStack(alignment: .leading, spacing: 0) {
                 NeedsYouReviewBar(shown: shown, mode: review.mode(for: target.key),
-                                 offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                                 offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link?.url?.absoluteString,
                                  origin: "Board", identifier: "teams-card-review", subject: "card") { action in
                     switch action {
                     case .close: pages.send(.closeCardReview(target))
                     case .setMode(let mode): pages.send(.showCardReview(mode, target: target))
-                    case .copy, .answer, .choose, .openSource: break
+                    case .copy: link?.copy()
+                    case .answer, .choose, .openSource: break
                     }
                 }
                 .id(pages.selection.confirming == .releaseCard(card: target.id, workspace: target.workspace))
@@ -180,6 +184,11 @@ private struct TeamsBoardReview: View {
                                 .shellCell(Self.stateColumn)
                         }
                         .accessibilityIdentifier("teams-card-row-\(card.id)")
+                        .contextMenu {
+                            if let link = TeamsWorkspaceLink(server: context.server.id, workspace: context.workspace.id, band: .board, card: card.id) {
+                                Button("Copy Link to Card") { link.copy() }
+                            }
+                        }
                         .id(row.key)
                     }
                     .padding(theme.space.sectionInset)
@@ -211,6 +220,13 @@ private struct TeamsBoardReview: View {
                     ShellNote(text: problem, lamp: .error).themePanel()
                 } else {
                     ShellNote(text: "This card is no longer on the board.", lamp: .off).themePanel()
+                }
+                if let linked = pages.selection.linkedWorkspace, linked.link.key == target.workspace, linked.link.card == target.id {
+                    NeedsYouFactList(facts: [
+                        .init(label: "Card ID", value: target.id, isData: true),
+                        .init(label: "Workspace ID", value: linked.link.workspace, isData: true),
+                        .init(label: "Server ID", value: linked.link.server, isData: true)
+                    ])
                 }
             }
         }
@@ -641,7 +657,24 @@ struct TeamsWorkspacePage: View {
 
     var body: some View {
         let state = pages.content
-        if let key = TeamsPlace.workspaceKey(of: place), let found = state.workspace(key) {
+        if let linked = pages.selection.linkedWorkspace,
+           place == TeamsPlace.workspaceLink || (place == linked.link.place && !pages.selection.canShowWorkspace(linked.link.key, in: state)) {
+            WorkspacePage {
+                PageHeader(kicker: "TEAMS / WORKSPACES", title: "Workspace link",
+                           subtitle: "Open the workspace named by this link.") { EmptyView() }
+            } content: {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    NetworkInspectorNote(text: linked.isSettled
+                        ? "No workspace with this ID is listed for you on the server this link names."
+                        : "Looking for this workspace…")
+                    NeedsYouFactList(facts: [
+                        .init(label: "Workspace ID", value: linked.link.workspace, isData: true),
+                        .init(label: "Server ID", value: linked.link.server, isData: true)
+                    ])
+                }
+                .accessibilityIdentifier("teams-workspace-link-unlisted")
+            }
+        } else if let key = TeamsPlace.workspaceKey(of: place), let found = state.workspace(key) {
             let context = TeamsWorkspaceContext(key: key, server: found.server, workspace: found.workspace, pages: pages)
             if let windowFocus {
                 reviewed(context, focus: windowFocus)
@@ -687,6 +720,10 @@ struct TeamsWorkspacePage: View {
         let band = pages.selection.band(of: key)
         return TeamsPageScaffold(place: place, pages: pages) {
             HStack(spacing: Space.s) {
+                if let link = TeamsWorkspaceLink(server: context.server.id, workspace: context.workspace.id, band: band) {
+                    Button("Copy link") { link.copy() }.buttonStyle(ThemeButtonStyle(compact: true))
+                        .accessibilityLabel("Copy link to this workspace band")
+                }
                 // The owner edits; a member leaves. The relay lets the owner do the first only,
                 // and refuses an owner who tries to leave.
                 if context.isOwner {

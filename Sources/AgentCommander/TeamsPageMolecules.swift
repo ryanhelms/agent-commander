@@ -204,6 +204,7 @@ struct TeamsBoardColumns: View {
     let spokenRow: AccessibilityFocusState<String?>.Binding
     let open: (MultiplayerCard) -> Void
     let claim: (MultiplayerCard) -> Void
+    var link: (MultiplayerCard) -> TeamsWorkspaceLink? = { _ in nil }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -232,6 +233,11 @@ struct TeamsBoardColumns: View {
                             TeamsBoardCardView(item: item, isSelected: item.id == selected,
                                                focus: focus, spokenRow: spokenRow,
                                                open: { open(item.card) }, claim: { claim(item.card) })
+                                .contextMenu {
+                                    if let link = link(item.card) {
+                                        Button("Copy Link to Card") { link.copy() }
+                                    }
+                                }
                                 .modifier(NeedsYouRowReveal(id: returnTo.flatMap {
                                     $0.id == item.key ? "teams-board-return-\($0.token)" : nil
                                 }))

@@ -28,6 +28,7 @@ import SwiftUI
 enum TeamsPlace {
     /// Shown in the Workspaces group while the person works in no workspace.
     static let workspaces = LiveShell.workspaces
+    static let workspaceLink = "teams.workspace-link"
     static let groups = "teams.groups"
     static let hosts = "teams.hosts"
     static let knowledge = "teams.knowledge"
@@ -44,11 +45,12 @@ enum TeamsPlace {
         place.hasPrefix("team:") ? String(place.dropFirst("team:".count)) : nil
     }
 
-    static func hasPage(_ id: String) -> Bool { id == workspaces || tools.contains(id) || id.hasPrefix("team:") }
+    static func hasPage(_ id: String) -> Bool { id == workspaces || id == workspaceLink || tools.contains(id) || id.hasPrefix("team:") }
 
     static func title(_ id: String) -> String {
         switch id {
         case workspaces: "Workspaces"
+        case workspaceLink: "Workspace link"
         case groups: "Groups"
         case hosts: "Hosts"
         case knowledge: "Knowledge"
@@ -223,6 +225,7 @@ struct TeamsPagesContent {
         var reviewViewer: NetworkThreadViewer? = nil
         var scopedGroups: [MultiplayerGroup] = []
         var workspaces: [MultiplayerWorkspace] = []
+        var scopedWorkspaces: [MultiplayerWorkspace] = []
         var knowledge: [MultiplayerKnowledgeItem] = []
         /// Hosts you lend here, and hosts friends lend.
         var hosts: [TeamsHost] = []
@@ -884,6 +887,7 @@ struct TeamsPagesSelection: Equatable {
     var host: String? = nil
     var hostReview = NetworkApprovalReviewState()
     var linkedReview: TeamsLinkedReview? = nil
+    var linkedWorkspace: TeamsLinkedWorkspace? = nil
     var knowledge: String? = nil
     /// The version of the open item being read. Nil reads the latest.
     var knowledgeVersion: Int? = nil
@@ -906,6 +910,13 @@ struct TeamsPagesSelection: Equatable {
         case .group: return server.scopedGroups.contains { $0.id == linkedReview.link.id }
         case .host: return content.host(key) != nil || content.offeredHost(key) != nil
         }
+    }
+
+    func canShowWorkspace(_ key: String, in content: TeamsPagesContent) -> Bool {
+        guard let linked = linkedWorkspace, linked.link.key == key else { return true }
+        guard !content.isUnavailable, let viewer = linked.viewer,
+              let server = content.server(linked.link.server), server.reviewViewer == viewer else { return false }
+        return server.scopedWorkspaces.contains { $0.id == linked.link.workspace }
     }
 
     func band(of workspace: String) -> TeamsBand { band[workspace] ?? .board }
@@ -1210,6 +1221,49 @@ final class TeamsPagesState {
         return shown
     }
 
+    private var workspaceLinkOpens = 0
+
+    func selectWorkspace(_ id: String, band: TeamsBand?, card: String?, on server: String, linked: Bool) {
+        if linked, let link = TeamsWorkspaceLink(server: server, workspace: id, band: band, card: card) {
+            open(linkedWorkspace: link)
+        } else {
+            let key = TeamsKey.make(id, on: server)
+            if let band { selection.band[key] = band }
+            if let card { selection.card = TeamsKey.make(card, on: key) }
+        }
+    }
+
+    func open(linkedWorkspace link: TeamsWorkspaceLink, grace: Duration = CommanderOpenRequest.linkGrace) {
+        workspaceLinkOpens += 1
+        let generation = workspaceLinkOpens
+        selection.linkedWorkspace = TeamsLinkedWorkspace(link: link, generation: generation)
+        selection.card = nil
+        selection.confirming = nil
+        selection.composer = nil
+        selection.combinedClaim = nil
+        drafts.cardResult = ""
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.selection.linkedWorkspace?.generation == generation else { return }
+            self.selection.linkedWorkspace?.isSettled = true
+        }
+    }
+
+    func bindWorkspaceViewer(_ viewer: NetworkThreadViewer, generation: Int) {
+        guard selection.linkedWorkspace?.generation == generation, selection.linkedWorkspace?.viewer == nil else { return }
+        selection.linkedWorkspace?.viewer = viewer
+    }
+
+    func resolveWorkspaceLink(in content: TeamsPagesContent, generation: Int) -> String? {
+        guard let linked = selection.linkedWorkspace, linked.generation == generation, !linked.hasOpened,
+              selection.canShowWorkspace(linked.link.key, in: content) else { return nil }
+        let link = linked.link
+        selection.linkedWorkspace?.hasOpened = true
+        selection.band[link.key] = link.band ?? .board
+        selection.card = link.card.map { TeamsKey.make($0, on: link.key) }
+        return link.place
+    }
+
     private var linkedReviewOpens = 0
 
     func selectReview(_ subject: TeamsReviewLink.Subject, id: String, on server: String,
@@ -1282,6 +1336,14 @@ final class TeamsPagesState {
     /// The window left a page: what that page last said goes with it, and so does a second press
     /// that was waiting there.
     func left(_ place: String) {
+        if let linked = selection.linkedWorkspace,
+           (place == linked.link.place && linked.hasOpened) || (place == TeamsPlace.workspaceLink && !linked.hasOpened) {
+            if TeamsBoardReviewTarget(selection: selection.card, workspace: linked.link.key) != nil {
+                selection.card = nil
+                drafts.cardResult = ""
+            }
+            selection.linkedWorkspace = nil
+        }
         if selection.linkedReview?.link.subject.place == place { clearLinkedReview() }
         if messagePlace == nil || messagePlace == place {
             notice = nil

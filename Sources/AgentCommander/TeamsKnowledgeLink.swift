@@ -179,7 +179,9 @@ extension TeamsSystemPlugin {
 
     static func request(in urls: [URL]) -> CommanderOpenRequest? {
         urls.compactMap { url in
-            TeamsKnowledgeLink(url: url)?.request ?? TeamsReviewLink(address: url.absoluteString)?.request
+            TeamsKnowledgeLink(url: url)?.request
+                ?? TeamsReviewLink(address: url.absoluteString)?.request
+                ?? TeamsWorkspaceLink(address: url.absoluteString)?.request
         }.last
     }
 }

@@ -147,6 +147,9 @@ extension CommanderOpenRequest {
         if case .person = item, place != NetworkPlace.people { return CommanderOpenDestination(place: place) }
         // A linked item its page can look for is kept the same way. Nothing about it is read here,
         // so a target this person can't see opens exactly as one that doesn't exist.
+        if isLink, place == TeamsPlace.workspaceLink, case .workspace = item, let server {
+            return CommanderOpenDestination(place: place, server: server, item: item, isAwaited: true)
+        }
         if isLink, let item, let server, Self.pageAwaits(item), catalog.places.contains(place) {
             return CommanderOpenDestination(place: place, server: server, item: item, isAwaited: true)
         }
@@ -443,9 +446,7 @@ extension CommanderOpenDestination {
             }
         case .group(let id): teams.selectReview(.group, id: id, on: server, linked: isAwaited)
         case .workspace(let id, let band, let card):
-            let key = TeamsKey.make(id, on: server)
-            if let band { teams.selection.band[key] = band }
-            if let card { teams.selection.card = TeamsKey.make(card, on: key) }
+            teams.selectWorkspace(id, band: band, card: card, on: server, linked: isAwaited)
         case .host(let resource): teams.selectReview(.host, id: resource, on: server, linked: isAwaited)
         case .knowledge(let id, let version):
             // A link is looked for by the page. A tray request was checked, so it opens as its row does.

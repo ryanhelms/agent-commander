@@ -2981,6 +2981,7 @@ struct CockpitView: View {
                                       },
                                       recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
             },
+            linkedTeamsPlace: { ui.teamsPages.pages.selection.linkedWorkspace?.link.place },
             hosts: { model.hostsContext },
             harnesses: { HarnessesContext(feed: model.harnesses) },
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),

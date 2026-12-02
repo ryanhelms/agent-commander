@@ -64,6 +64,28 @@ final class MultiplayerTeamsModel {
         groupViewers[server] = viewer
     }
     private(set) var workspaces: [String: [MultiplayerWorkspace]] = [:]
+    private var workspaceViewers: [String: NetworkThreadViewer] = [:]
+    @ObservationIgnored private var workspaceReads: [String: Int] = [:]
+
+    func scopedWorkspaces(on server: String) -> [MultiplayerWorkspace] {
+        guard let viewer = workspaceViewers[server], viewer == tray?.threadViewer(on: server) else { return [] }
+        return workspaces[server] ?? []
+    }
+
+    func readWorkspacesForLink(on server: String) async {
+        guard let client, tray?.threadViewer(on: server) != nil else { return }
+        try? await readWorkspaces(on: server, using: client.scoped(to: server))
+    }
+
+    private func readWorkspaces(on server: String, using scoped: MultiplayerClient) async throws {
+        let viewer = tray?.threadViewer(on: server)
+        let read = workspaceReads[server, default: 0] + 1
+        workspaceReads[server] = read
+        let rows = try await scoped.workspaces()
+        guard !Task.isCancelled, workspaceReads[server] == read, tray?.threadViewer(on: server) == viewer else { return }
+        workspaces[server] = rows
+        workspaceViewers[server] = viewer
+    }
     private(set) var knowledge: [String: [MultiplayerKnowledgeItem]] = [:]
     /// The merge queue on this Mac, for every workspace.
     private(set) var queue: [MultiplayerQueueEntry] = []
@@ -128,13 +150,14 @@ final class MultiplayerTeamsModel {
         groups = groups.filter { online.contains($0.key) }
         groupViewers = groupViewers.filter { online.contains($0.key) }
         workspaces = workspaces.filter { online.contains($0.key) }
+        workspaceViewers = workspaceViewers.filter { online.contains($0.key) }
         knowledge = knowledge.filter { online.contains($0.key) }
         guard !ids.isEmpty else { return }
         quietTask = Task {
             for id in ids where !Task.isCancelled {
                 let scoped = client.scoped(to: id)
                 try? await readGroups(on: id, using: scoped)
-                if let next = try? await scoped.workspaces() { self.workspaces[id] = next }
+                try? await readWorkspaces(on: id, using: scoped)
                 if let next = try? await scoped.knowledge() { self.knowledge[id] = next }
             }
             if let first = ids.first, let next = try? await client.scoped(to: first).mergeQueue() { self.queue = next }
@@ -376,7 +399,7 @@ final class MultiplayerTeamsModel {
         return tray?.act("Creating \(name)…", failing: "Couldn’t create the workspace.", report: report) { client in
             let scoped = client.scoped(to: server)
             let id = try await scoped.createWorkspace(draft.body)
-            self.workspaces[server] = try await scoped.workspaces()
+            try await self.readWorkspaces(on: server, using: scoped)
             then?(id)
             self.tray?.post(notice: "Created \(name). Its group can claim work and add cards now.")
         }
@@ -413,7 +436,7 @@ final class MultiplayerTeamsModel {
                 refused?(stopped.refusal)
                 throw stopped.failure
             }
-            self.workspaces[server] = try await scoped.workspaces()
+            try await self.readWorkspaces(on: server, using: scoped)
             then?(id)
             self.tray?.post(notice: "Claimed \(draft.trimmedKey.multiplayerDisplay) for \(draft.trimmedAgent.multiplayerDisplay). The claim lasts while this Mac stays connected.")
         }
@@ -429,7 +452,7 @@ final class MultiplayerTeamsModel {
         return tray?.act("Saving \(name)…", failing: "Couldn’t save the workspace.", confirmation: "Saved \(name).", report: report) { client in
             let scoped = client.scoped(to: server)
             try await scoped.editWorkspace(workspace, fields: fields)
-            self.workspaces[server] = try await scoped.workspaces()
+            try await self.readWorkspaces(on: server, using: scoped)
         }
     }
 
@@ -443,7 +466,7 @@ final class MultiplayerTeamsModel {
                          confirmation: "Left \(name). Your claims in it ended.", report: report) { client in
             let scoped = client.scoped(to: server)
             try await scoped.leaveWorkspace(workspace)
-            self.workspaces[server] = try await scoped.workspaces()
+            try await self.readWorkspaces(on: server, using: scoped)
         }
     }
 
@@ -466,7 +489,7 @@ final class MultiplayerTeamsModel {
                   confirmation: "Released \(claim.key.multiplayerDisplay).", report: report) { client in
             let scoped = client.scoped(to: server)
             try await scoped.release(claim: claim.id, in: workspace)
-            self.workspaces[server] = try await scoped.workspaces()
+            try await self.readWorkspaces(on: server, using: scoped)
             try await then?(scoped)
         }
     }
@@ -579,7 +602,7 @@ final class MultiplayerTeamsModel {
                 throw stopped.failure
             }
             try await then?(scoped)
-            if let next = try? await scoped.workspaces() { self.workspaces[server] = next }
+            try? await self.readWorkspaces(on: server, using: scoped)
         }
     }
 

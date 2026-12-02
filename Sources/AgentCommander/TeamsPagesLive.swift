@@ -169,6 +169,8 @@ final class TeamsPagesLiveState {
     let pages = TeamsPagesState()
     /// The window's own reads, by key.
     var cards: [String: MultiplayerLoad<[MultiplayerCard]>] = [:]
+    private var cardViewers: [String: NetworkThreadViewer] = [:]
+    private var cardReads: [String: Int] = [:]
     var pullRequests: [String: MultiplayerLoad<MultiplayerPullRequestList>] = [:]
     var versions: [String: MultiplayerLoad<[MultiplayerKnowledgeItem]>] = [:]
     var reputation: [String: MultiplayerLoad<MultiplayerReputation>] = [:]
@@ -204,6 +206,7 @@ final class TeamsPagesLiveState {
             server.reviewViewer = model.threadViewer(on: id)
             server.scopedGroups = teams.scopedGroups(on: id)
             server.workspaces = teams.workspaces[id] ?? []
+            server.scopedWorkspaces = teams.scopedWorkspaces(on: id)
             server.knowledge = teams.knowledge[id] ?? []
             server.hosts = teams.myHosts(on: id).map { TeamsLiveMapper.host($0, grants: status?.grants ?? []) }
             server.offeredHosts = teams.friendHosts(on: id)
@@ -227,7 +230,9 @@ final class TeamsPagesLiveState {
         for server in content.servers {
             for workspace in server.workspaces {
                 let key = TeamsKey.make(workspace.id, on: server.id)
-                switch cards[key] {
+                let linked = pages.selection.linkedWorkspace.flatMap { $0.link.key == key ? $0 : nil }
+                let board = linked == nil || (linked?.viewer != nil && linked?.viewer == cardViewers[key]) ? cards[key] : nil
+                switch board {
                 case .loaded(let list)?: content.cards[key] = list
                 case .failed(let reason)?: content.cardProblems[key] = reason
                 case .loading?, nil: content.readingCards.insert(key)
@@ -327,27 +332,63 @@ final class TeamsPagesLiveState {
                                     fetch: { await model.share.teams.loadRoster(on: scope.server) })
     }
 
+    func resolveLinkedWorkspace(_ request: TeamsLinkedWorkspace, model: MultiplayerModel) async -> String? {
+        let link = request.link
+        guard let viewer = model.threadViewer(on: link.server) else { return nil }
+        pages.bindWorkspaceViewer(viewer, generation: request.generation)
+        guard pages.selection.linkedWorkspace?.viewer == viewer else { return nil }
+        await model.share.teams.readWorkspacesForLink(on: link.server)
+        guard !Task.isCancelled, let place = pages.resolveWorkspaceLink(in: content(model), generation: request.generation) else { return nil }
+        cardReads[link.key, default: 0] += 1
+        cards[link.key] = nil
+        cardViewers[link.key] = nil
+        combined[link.key] = nil
+        pullRequests[link.key] = nil
+        return place
+    }
+
     func readWorkspace(_ key: String, _ model: MultiplayerModel) async {
         guard let parts = TeamsKey.split(key) else { return }
+        let linked = pages.selection.linkedWorkspace.flatMap { $0.link.key == key ? $0 : nil }
+        let isCurrent = {
+            !Task.isCancelled && (linked.map { selected in
+                self.pages.selection.linkedWorkspace?.generation == selected.generation &&
+                    self.pages.selection.canShowWorkspace(key, in: self.content(model))
+            } ?? true)
+        }
+        guard isCurrent() else { return }
         await readCards(key, model)
+        guard isCurrent() else { return }
         await readCombined(key, model)
-        if model.share.teams.workspace(parts.id, on: parts.server)?.usesQueue == false {
+        if isCurrent(), model.share.teams.workspace(parts.id, on: parts.server)?.usesQueue == false {
             if pullRequests[key]?.value == nil { pullRequests[key] = .loading }
-            pullRequests[key] = await model.share.teams.loadPullRequests(in: parts.id, on: parts.server)
+            let next = await model.share.teams.loadPullRequests(in: parts.id, on: parts.server)
+            if isCurrent() { pullRequests[key] = next }
         }
     }
 
     /// Reads a board again. A failed read after a change keeps the board already shown.
     func readCards(_ key: String, _ model: MultiplayerModel) async {
         guard let parts = TeamsKey.split(key) else { return }
+        let viewer = model.threadViewer(on: parts.server)
+        let read = cardReads[key, default: 0] + 1
+        cardReads[key] = read
         let next = await model.share.teams.loadCards(in: parts.id, on: parts.server)
-        if next.value != nil || cards[key]?.value == nil { cards[key] = next }
+        guard !Task.isCancelled, cardReads[key] == read, viewer == model.threadViewer(on: parts.server) else { return }
+        if next.value != nil || cards[key]?.value == nil || cardViewers[key] != viewer {
+            cards[key] = next
+            cardViewers[key] = viewer
+        }
     }
 
     /// Reads a workspace's combined view. A failed read keeps what was shown.
     func readCombined(_ key: String, _ model: MultiplayerModel) async {
         guard let parts = TeamsKey.split(key) else { return }
-        if case .loaded(let view) = await model.share.teams.loadCombinedView(of: parts.id, on: parts.server) { combined[key] = view }
+        let viewer = model.threadViewer(on: parts.server)
+        if case .loaded(let view) = await model.share.teams.loadCombinedView(of: parts.id, on: parts.server),
+           !Task.isCancelled, model.threadViewer(on: parts.server) == viewer {
+            combined[key] = view
+        }
     }
 
     /// Reads an item's versions and returns what was read. A failed read keeps the versions shown.
@@ -657,8 +698,20 @@ struct LiveTeamsPage: View {
         let review = state.pages.selection.linkedReview.flatMap { $0.link.subject.place == place ? $0 : nil }
         let viewer = review.flatMap { model.threadViewer(on: $0.link.server) }
         let lookup = [review.map { String($0.generation) } ?? "", viewer?.handle ?? "", viewer.map { String(describing: $0.session) } ?? ""]
+        let workspaceLink = place == TeamsPlace.workspaceLink ? state.pages.selection.linkedWorkspace : nil
+        let workspaceViewer = workspaceLink.flatMap { model.threadViewer(on: $0.link.server) }
+        let workspaceListed = workspaceLink.map { pending in
+            model.share.teams.scopedWorkspaces(on: pending.link.server).contains { $0.id == pending.link.workspace }
+        } ?? false
+        let workspaceLookup = [workspaceLink.map { String($0.generation) } ?? "", workspaceViewer?.handle ?? "",
+                               workspaceViewer.map { String(describing: $0.session) } ?? "", String(workspaceListed)]
         let admin = place == TeamsPlace.admin ? state.adminServer(model).flatMap { state.adminScope($0, model) } : nil
         TeamsPageView(place: place, pages: pages)
+            .task(id: workspaceLookup) {
+                guard let workspaceLink,
+                      let place = await state.resolveLinkedWorkspace(workspaceLink, model: model) else { return }
+                go(place)
+            }
             .task(id: lookup) {
                 guard let review, let viewer else { return }
                 state.pages.bindReviewViewer(viewer, generation: review.generation)
@@ -669,7 +722,7 @@ struct LiveTeamsPage: View {
             // A workspace's recommended plugins are read when its page opens. Reading installs nothing.
             .task(id: place) {
                 guard let recommendations, recommendations.canStage, let key = TeamsPlace.workspaceKey(of: place),
-                      let parts = TeamsKey.split(key) else { return }
+                      let parts = TeamsKey.split(key), state.pages.selection.canShowWorkspace(key, in: state.content(model)) else { return }
                 await recommendations.read(model.client, parts.server, parts.id)
             }
             // Reads again when the place or the open row changes.
