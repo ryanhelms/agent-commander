@@ -27,4 +27,26 @@ import Testing
         input.rawOutput = "Terminal output"
         #expect(ConsoleEmptyStatement.resolve(for: input, repliedBeforeFirstEvent: false) == nil)
     }
+
+    @Test func aRetainedStopReasonFillsOnlyAnEmptyStoppedACPConsole() throws {
+        let cancelled = ToolDetailSummary(key: "turn-end-original", kind: "turn_end", sequence: 16,
+                                          revision: 1, stopReason: "cancelled")
+        let summaries = [cancelled]
+        var input = ConsoleViewInput(consoleID: "w-1", name: "Reader", entries: [], density: .regular)
+        #expect(PrettyConsole.retainedStop(for: input, summaries: summaries) == nil)
+
+        input.stoppedACP = true
+        #expect(PrettyConsole.retainedStop(for: input, summaries: summaries)?.spoken == "This turn was cancelled")
+        input.showsRecent = true
+        #expect(PrettyConsole.retainedStop(for: input, summaries: summaries) == nil)
+        input.showsRecent = false
+        input.rawOutput = "Retained terminal output"
+        #expect(PrettyConsole.retainedStop(for: input, summaries: summaries) == nil)
+
+        let event = try AGUIMessage(fields: ["id": "w-1:16", "role": "assistant", "content": "Before stopping"])
+        let restored = ConsoleViewInput(consoleID: "w-1", name: "Reader",
+                                        entries: TranscriptEntry.entries(from: [event]), density: .regular,
+                                        stoppedACP: true)
+        #expect(PrettyConsole.retainedStop(for: restored, summaries: summaries) == nil)
+    }
 }

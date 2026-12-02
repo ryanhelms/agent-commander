@@ -105,7 +105,7 @@ struct PrettyTurnEnd: Identifiable, Equatable {
 
     /// What one `turn_end` record says, or nil when it says nothing to draw: `end_turn` with no
     /// duration. The stop-reason words are spec section H's.
-    init?(_ summary: ToolDetailSummary) {
+    init?(_ summary: ToolDetailSummary, requiresStopReason: Bool = false) {
         guard summary.kind == "turn_end" else { return nil }
         id = summary.key
         switch summary.stopReason?.lowercased() {
@@ -118,6 +118,7 @@ struct PrettyTurnEnd: Identifiable, Equatable {
         case "cancelled":
             (sentence, tone, isStop) = (ActivitySentence("This turn was cancelled"), .secondary, true)
         default:
+            guard !requiresStopReason else { return nil }
             if summary.isError == true {
                 // The provider marked the result an error and named none of the reasons above.
                 (sentence, tone, isStop) = (ActivitySentence("Stopped"), .secondary, true)
@@ -131,6 +132,18 @@ struct PrettyTurnEnd: Identifiable, Equatable {
     }
 
     var spoken: String { sentence.plain }
+
+    /// A stopped ACP console without transcript history can state only its latest retained
+    /// typed stop reason. With missing order or competing records at the last position, it
+    /// has no exact result to show.
+    static func latestRetainedStop(_ summaries: [ToolDetailSummary]) -> PrettyTurnEnd? {
+        let ends = summaries.filter { $0.kind == "turn_end" }
+        guard ends.allSatisfy({ ($0.sequence ?? 0) > 0 }),
+              let sequence = ends.compactMap(\.sequence).max() else { return nil }
+        let latest = ends.filter { $0.sequence == sequence }
+        guard latest.count == 1, let record = latest.first else { return nil }
+        return PrettyTurnEnd(record, requiresStopReason: true)
+    }
 
     /// One line for a turn that holds several result records. A stop reason wins, the latest
     /// one. Otherwise the turn's own result gives the duration: the first record that names a

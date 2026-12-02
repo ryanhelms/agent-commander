@@ -10,6 +10,12 @@ The native shell and declarative page renderer share direct, theme-resolved comp
 
 The kernel also owns the existing JSON value, event framing and retry timing, declarative settings validation, and bounded display text. Feature owners continue to supply their own projection data, routes, decisions, and event subscriptions. A direct call to the shared type or function is sufficient for these responsibilities. [Phase 5 plan](https://github.com/ryanhelms/agent-commander/pull/372) · [Baseline captures and keyboard observations](../verification/phase5-baseline/README.md)
 
+## Pretty request choices and stopped sessions
+
+Pretty request forms keep the choice list as the window's reply focus target. Within that list, Up and Down move the visible focus to an offered choice by its ID. Page Up and Page Down expose more of an exceptionally long choice. Space and Return send the focused ID through the same reply action as its button. Entering the list leaves all choices unanswered. Leaving the list or replacing the offered choices clears the keyboard selection. [Pretty request form](../../Sources/AgentCommander/FocusedPrettyConsole.swift) · [Request form tests](../../Tests/AgentCommanderTests/PrettyRequestBlockTests.swift)
+
+The Pretty host can use the same owner-only, worker-scoped detail read to show a stopped ACP session's last retained stop reason when its full transcript is empty. The service binds a worker to one native session and keeps that binding on reattach. A direct lookup uses the unique latest positioned turn-end record and displays only its recognized provider reason. Normal placement still depends on transcript events. [Pretty host](../../Sources/AgentCommander/ConsoleDisplay.swift) · [Console tests](../../Tests/AgentCommanderTests/ConsoleViewTests.swift)
+
 ## Phase 5 window sessions
 
 The cockpit window keeps one session registry for its lifetime. Each system plugin supplies its own session through the composition root, where the window also registers page builders. The shell reads page builders by contributed page ID and carries navigation input under plugin IDs. The result keeps the existing window, routes, and third-party page renderer.
@@ -31,8 +37,6 @@ The workspace window owns one keyboard focus target. Feature scopes address a ta
 The Needs You page binds the same window target. Its rows and its review's free-form reply field each use a scope of their own, keyed by the full request ID, so neither is read as a workspace reply. The list still decides when a closed review returns the keyboard to a row. It drops a waiting return when the page leaves, because the window's target outlives the page. VoiceOver focus stays the list's and the review's own state. A page drawn alone in a preview, render or test gets a `WindowFocusHolder`; the live shell always hands its target down. Source: `NeedsYouPage.swift`, `NeedsYouReview.swift`, `ShellWindowFocus.swift`. Test: `NeedsYouReviewFocusTests`. Status: implemented, native walkthrough pending.
 
 Needs You supplies the drawer, in-window stack, and floating companion. The workspace template places the side and floating overlays in its existing slots, including their sizing and ordering. The window shell starts the companion once per live window. Production keyboard and visual comparison is tracked against the Phase 5 baseline.
-
-Pretty request forms keep the choice list as the window's reply focus target. Within that list, Up and Down move the visible focus to an offered choice by its ID. Page Up and Page Down expose more of an exceptionally long choice. Space and Return send the focused ID through the same reply action as its button. Entering the list leaves all choices unanswered. Leaving the list or replacing the offered choices clears the keyboard selection. [Pretty request form](../../Sources/AgentCommander/FocusedPrettyConsole.swift) · [Request form tests](../../Tests/AgentCommanderTests/PrettyRequestBlockTests.swift)
 
 ## Phase 5 window service ownership
 

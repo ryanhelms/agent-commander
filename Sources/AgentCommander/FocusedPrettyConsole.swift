@@ -342,6 +342,7 @@ struct PrettyACPConsole: View {
             exactApprovalToolID: exactApprovalToolID, stories: stories, anchor: anchor, showsRecent: showsRecent,
             live: PrettyLive(state: state, workerName: name, reportsProgress: reportsProgress,
                              reportedPhase: reportedPhase, turnIsRunning: turnIsRunning),
+            stoppedACP: state == .stopped && !session.sessionID.isEmpty && !session.harnessInstance.isEmpty,
             reportsAsCoordinator: isCoordinator, background: background,
             waiting: ConsoleEmptyStatement(
                 title: "No ACP events yet",
