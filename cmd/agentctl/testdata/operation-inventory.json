@@ -17,6 +17,11 @@
       "in_usage": false
     },
     {
+      "name": "ask",
+      "dispatcher": "call",
+      "in_usage": true
+    },
+    {
       "name": "catalog",
       "dispatcher": "run",
       "in_usage": true
@@ -1756,6 +1761,10 @@
     },
     {
       "scope": "cli/app-server",
+      "reason": "subcommands and options are opaque"
+    },
+    {
+      "scope": "cli/ask",
       "reason": "subcommands and options are opaque"
     },
     {
