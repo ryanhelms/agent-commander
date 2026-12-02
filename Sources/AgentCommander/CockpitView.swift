@@ -2861,12 +2861,7 @@ struct CockpitView: View {
                                       },
                                       recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
             },
-            hosts: {
-                CommanderHostsContext(entries: model.hosts.entries(local: .init(model.connection)),
-                                      listError: model.hosts.listError,
-                                      use: { model.hosts.use($0) },
-                                      refresh: { await model.hosts.refresh() })
-            },
+            hosts: { model.hostsContext },
             harnesses: { HarnessesContext(feed: model.harnesses) },
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),
             // Staged adapter updates, for the Harnesses plugin's title-bar notice.

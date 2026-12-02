@@ -68,6 +68,14 @@ extension CommanderWindowServices {
     var selectedID: String? { agents.selectedID }
     var serviceGeneration: Int { service.generation }
     var connection: ServiceConnection.State { service.state }
+    /// What the Hosts session reads. Built on each read, so a view that draws it follows the
+    /// hosts model and the connection.
+    var hostsContext: CommanderHostsContext {
+        CommanderHostsContext(entries: hosts.entries(local: .init(connection)),
+                              listError: hosts.listError,
+                              use: { self.hosts.use($0) },
+                              refresh: { await self.hosts.refresh() })
+    }
     var notice: String? {
         get { agents.notice }
         set { agents.notice = newValue }
