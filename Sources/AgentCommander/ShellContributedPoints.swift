@@ -1148,10 +1148,12 @@ struct ContributedSearchPanel: View {
                     .themeFieldBox(focused: focus == .query, height: 30)
                     .disabled(session.provider == nil)
                     .onSubmit { session.search(using: host) }
-                    .onKeyPress(.downArrow) {
-                        guard let first = session.results.first else { return .ignored }
-                        focus = .result(first.id)
-                        return .handled
+                    .background {
+                        SearchQueryDownKey {
+                            guard let first = session.results.first else { return false }
+                            focus = .result(first.id)
+                            return true
+                        }
                     }
                 Button("Search") { session.search(using: host) }
                     .buttonStyle(ThemeButtonStyle(compact: true))
@@ -1243,6 +1245,57 @@ struct ContributedSearchPanel: View {
     private func open(_ result: ContributedSearchResult, from provider: ContributedSearchProvider) {
         Task { await session.open(result, from: provider, using: host, dismiss: openResult) }
     }
+}
+
+/// Hears Down for the search query before the field's text editor does. The editor takes the
+/// arrows as caret moves, so a SwiftUI key handler on the field never hears the press. The monitor
+/// follows `CockpitModeKeys`, and takes only a plain Down while text is being edited in its own
+/// window: the query is the panel's one text field. Every other key reaches the field as before.
+private struct SearchQueryDownKey: NSViewRepresentable {
+    /// True when the press moved the keyboard. False leaves the press to the field.
+    let press: () -> Bool
+
+    final class Listener: NSView {
+        var press: () -> Bool = { false }
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                remove()
+            } else if monitor == nil {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+                    guard let self else { return event }
+                    // Local monitors run on the main thread. Only a Bool crosses the isolation boundary.
+                    nonisolated(unsafe) let key = event
+                    return MainActor.assumeIsolated { self.take(key) } ? nil : event
+                }
+            }
+        }
+
+        private func take(_ event: NSEvent) -> Bool {
+            let chord: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
+            guard let window, event.window === window, event.keyCode == 125,
+                  event.modifierFlags.intersection(chord).isEmpty,
+                  let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+                  // Down belongs to the input method while it is composing.
+                  !editor.hasMarkedText() else { return false }
+            return press()
+        }
+
+        private func remove() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+
+    func makeNSView(context: Context) -> Listener {
+        let view = Listener()
+        view.press = press
+        return view
+    }
+
+    func updateNSView(_ view: Listener, context: Context) { view.press = press }
 }
 
 /// The plugins' setup steps, each with whether it is done. Provisional: no place in the window
