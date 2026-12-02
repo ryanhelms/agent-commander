@@ -84,15 +84,20 @@ import Testing
         #expect(window.dismissed == 1)
     }
 
-    @Test(arguments: [false, true])
-    func networkReadoutsKeepTheirSlotsWhenTheSidebarShowsTheProfile(profileInSidebar: Bool) {
+    @Test(arguments: [false, true], [false, true])
+    func networkReadoutsKeepTheirSlotsWhenTheSidebarShowsTheProfile(profileInSidebar: Bool, hasRelay: Bool) {
         let network = NetworkSystemPlugin()
-        let context = WindowSurfaceContext.window(sessions: WindowSessions.values(), theme: .console, now: nil,
+        let model = MultiplayerModel(client: nil, relay: hasRelay ? ScriptedRelay([:]) : nil)
+        let sessions = WindowSessions()
+        sessions.install(NetworkWindowSession.live(model: model, pages: NetworkPagesLiveState(),
+                                                    workerIDs: { [] }, showPanel: {}),
+                         for: network.id)
+        let context = WindowSurfaceContext.window(sessions: sessions, theme: .console, now: nil,
                                                   go: { _ in }, profileInSidebar: profileInSidebar,
                                                   plugins: { PluginsContext() })
         let surfaces = ContributionRegistry(system: [network]).windowSurfaces(in: context)
 
         #expect(surfaces.titleBarReadouts.map(\.id) == ["\(network.id).servers", "\(network.id).host", "\(network.id).presence"])
-        #expect(surfaces.titleBarReadouts.map { $0.isShown() } == [true, false, !profileInSidebar])
+        #expect(surfaces.titleBarReadouts.map { $0.isShown() } == [true, hasRelay, !profileInSidebar])
     }
 }

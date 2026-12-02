@@ -186,8 +186,7 @@ extension NetworkSystemPlugin {
             return ShellToolbarReadouts(part: part, servers: network.health, profile: showsPresence ? profile : nil,
                                         openServers: { input.go(LiveShell.servers) },
                                         pickPresence: { sessions.peopleSession?.pick($0) },
-                                        host: network.host, hostIsSaved: network.hostIsSaved,
-                                        hosting: sessions.networkActions.hosting)
+                                        host: sessions.networkSession?.toolbarHost)
         }
         // Toolbar items don't inherit the window's theme, so it is handed on.
         func item(_ name: String, _ part: ShellToolbarReadouts.Part,
@@ -198,7 +197,7 @@ extension NetworkSystemPlugin {
         }
         return WindowReadouts(id: "\(plugin).readouts",
                               items: [item("servers", .servers) { true },
-                                      item("host", .host) { sessions.network.host != nil },
+                                      item("host", .host) { sessions.networkSession?.toolbarHost != nil },
                                       item("presence", .presence) { !input.profileInSidebar }],
                               strip: { AnyView(draw(.both, showsPresence: !input.profileInSidebar)) })
     }

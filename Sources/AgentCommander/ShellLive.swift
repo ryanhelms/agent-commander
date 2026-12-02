@@ -8,8 +8,6 @@ import SwiftUI
 //
 //   ShellNetwork          the network model's state the shell shows, as values
 //   ShellNetworkActions   the network model's intents the shell can ask for
-//   NetworkWindowSession  both for one window, with the network's page and the wall's live work
-//                         (WallLiveWork), filed under the Network plugin's ID
 //   ShellContext          the window's sessions, how the toolbar is drawn and the contribution
 //                         registry in force; given to CockpitScreen by the live page
 //   LiveShell             place IDs, navigation(…) assembled from the contribution registry, places(…)
@@ -49,10 +47,6 @@ struct ShellNetwork: Equatable {
     var failure: String?
     /// The network helper is missing or the server list can't be read.
     var isUnavailable = false
-    /// This Mac's own relay, and whether it is already in the server list. Nil where nothing reads
-    /// the relay (a preview), which leaves the toolbar's host menu out.
-    var host: MultiplayerHostSummary?
-    var hostIsSaved = false
 
     init() {}
 
@@ -81,37 +75,6 @@ struct ShellNetworkActions {
     var openLink: @MainActor (NetworkDeepLink) -> Void = { _ in }
     /// Fills the grant sheet from a friend's access request. False when the server can't take it.
     var reviewAccess: @MainActor (MultiplayerPending<MultiplayerAccessRequest>) -> Bool = { _ in false }
-    /// The toolbar's host menu: this Mac's relay, and Add server.
-    var hosting = ShellHostingActions()
-}
-
-/// The network as one window reads it: its state as values, its intents, the page that draws its
-/// places, and what it adds to the coordinator wall. The state is read from its source each time
-/// it is asked for, so a view that asks follows the model behind it.
-@MainActor final class NetworkWindowSession: WindowSession {
-    typealias Page = @MainActor (_ place: String, _ go: @escaping (String) -> Void) -> AnyView
-
-    private let readNetwork: @MainActor () -> ShellNetwork
-    private let readWall: @MainActor () -> WallLiveWork
-    let actions: ShellNetworkActions
-    /// The page for a network place. `go` takes the window to another place. Nil leaves the placeholder.
-    let page: Page?
-    let wallActions: WallLiveWorkActions
-
-    init(network: @escaping @MainActor () -> ShellNetwork, actions: ShellNetworkActions = ShellNetworkActions(),
-         page: Page? = nil, wall: @escaping @MainActor () -> WallLiveWork = { WallLiveWork() },
-         wallActions: WallLiveWorkActions = WallLiveWorkActions()) {
-        readNetwork = network
-        readWall = wall
-        self.actions = actions
-        self.page = page
-        self.wallActions = wallActions
-    }
-
-    var network: ShellNetwork { readNetwork() }
-    /// Remote workers, who holds control of a worker, and suggestions waiting. Empty leaves the
-    /// wall as it is without a network.
-    var wall: WallLiveWork { readWall() }
 }
 
 extension WindowSessions {

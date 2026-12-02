@@ -7,7 +7,7 @@ import SwiftUI
 //
 // The rest of Network's contribution stays where it was:
 //   the window's readouts and fixed time     MultiplayerLiveViews.swift
-//   NetworkWindowSession and its values      ShellLive.swift, read through
+//   NetworkWindowSession                    NetworkWindowSession.swift, read through
 //                                            `WindowSessions.networkSession` (SystemPluginList.swift)
 
 struct NetworkSystemPlugin: CommanderSystemPlugin {
@@ -84,8 +84,5 @@ extension ShellNetwork {
         friendsOnline = model.tally.friendsOnline
         failure = model.failure
         isUnavailable = model.unavailable != nil
-        // A build without the relay helper has nothing to host with, so the toolbar leaves it out.
-        host = model.host.control == nil ? nil : model.host.summary
-        hostIsSaved = model.hostedServer != nil
     }
 }
