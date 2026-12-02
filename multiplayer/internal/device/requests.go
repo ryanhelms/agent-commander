@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -147,6 +148,33 @@ func firstRow(res any) map[string]any {
 		row["value"] = result
 	}
 	return row
+}
+
+// threadResult only returns a remote result after the receipt confirms a
+// completed operation with a verified value. Nonterminal or missing results
+// are not proof that a comment did or did not run.
+func threadResult(verb string, row map[string]any) (any, error) {
+	status, _ := row["status"].(string)
+	if status == "completed" {
+		if value, ok := row["value"]; ok && value != nil {
+			return value, nil
+		}
+	}
+	var outcome string
+	switch status {
+	case "pending", "queued", "claimed", "processing":
+		outcome = "is pending"
+	case "declined", "denied", "revoked", "expired", "failed":
+		outcome = "was " + status
+	case "uncertain":
+		outcome = "is uncertain"
+	default:
+		outcome = "is unconfirmed"
+	}
+	if verb == "comment" {
+		return nil, fmt.Errorf("remote thread comment %s; it may have been posted", outcome)
+	}
+	return nil, fmt.Errorf("remote thread read %s", outcome)
 }
 
 var (
@@ -328,9 +356,12 @@ func (a *Agent) requesterVerb(ctx context.Context, s identity.Session, verb stri
 			payload, _ := json.Marshal(body)
 			_, row, e := a.sendOne(ctx, s, r.Resource, action, payload, 10*time.Second)
 			if e != nil {
+				if verb == "comment" {
+					return nil, fmt.Errorf("remote thread comment outcome is unconfirmed; it may have been posted: %w", e)
+				}
 				return nil, e
 			}
-			return row["value"], nil
+			return threadResult(verb, row)
 		}
 		// A request this device received: read or write the local thread.
 		cfg := a.localConfig(s)
