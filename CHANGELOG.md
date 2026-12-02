@@ -8,6 +8,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 - Managed workers can inspect and wait for run status with `agentctl status`.
 - Managed coordinators can discover shared network resources with `agentctl network-discover`.
+- Managed coordinators can read or wait for network inbox messages with `agentctl network-inbox`.
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
 - Managed coding workers can commit selected paths with `agentctl commit`.
@@ -34,6 +35,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 ### Fixed
 
 - Workspace search moves focus to the first result when you press Down, so you can open it with Return.
+- `agentctl` preserves large JSON numbers when displaying API responses.
 - The worker question-read endpoint now requires the requesting worker's credential or the local owner.
 - Managed MCP question waits now stop slow service requests at the requested timeout.
 - The Needs Attention picture-in-picture sits over the cockpit's workspace, also in a smaller window, and no longer pushes worker tiles aside when it opens or closes.
