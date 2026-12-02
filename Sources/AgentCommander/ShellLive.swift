@@ -23,25 +23,16 @@ struct ShellNetwork: Equatable {
         let signedInHandle: String?
     }
 
-    /// A friend request waiting on the person, with the server it came through.
-    struct FriendRequest: Equatable, Identifiable {
-        let server: String
-        let request: MultiplayerIncoming
-
-        var id: String { "\(server)/\(request.id)" }
+    /// The Teams navigation facts for one workspace.
+    struct Workspace: Equatable {
+        let id: String
+        let name: String
+        let claimCount: Int
     }
 
     var servers: [Server] = []
-    /// Every approval and access request the network lists. One just answered stays listed for
-    /// the network's hold, and `answers` says how it came out.
-    var approvals: [MultiplayerPending<MultiplayerApproval>] = []
-    var access: [MultiplayerPending<MultiplayerAccessRequest>] = []
-    /// How a listed request was answered, by its inbox ID. A request without one still waits.
-    var answers: [String: MultiplayerAnswer] = [:]
-    var friendRequests: [FriendRequest] = []
-    var workspaces: [MultiplayerPending<MultiplayerWorkspace>] = []
-    /// Resource names by `server/resource`, for the requests above.
-    var resourceNames: [String: String] = [:]
+    var pendingApprovalCount = 0
+    var workspaces: [Workspace] = []
     /// Everything the person sent that Hand-offs lists: hand-offs and reviews together.
     var sent = 0
     var friendsOnline = 0
@@ -60,9 +51,6 @@ struct ShellNetwork: Equatable {
     var health: CommanderServerHealth {
         CommanderServerHealth(online: servers.filter(\.isOnline).count, total: servers.count)
     }
-
-    func serverName(_ id: String) -> String { servers.first { $0.id == id }?.displayName ?? id }
-
 }
 
 extension WindowSessions {
@@ -119,7 +107,7 @@ enum LiveShell {
     /// A project's place, by its row's key: the project ID, or the directory of runs that name
     /// no project (`ProjectEntry.key`).
     static func project(_ key: String) -> String { "project:\(key)" }
-    static func team(_ pending: MultiplayerPending<MultiplayerWorkspace>) -> String { "team:\(pending.id)" }
+    static func team(_ workspace: ShellNetwork.Workspace) -> String { "team:\(workspace.id)" }
 
     /// The key of a project place.
     static func projectKey(of placeID: String) -> String? {
@@ -229,16 +217,14 @@ enum LiveShell {
     /// One inbox from the person's own stopped workers and the network's requests.
     ///   pending   the cockpit's pending requests, oldest first. Each offers Reply alone, because
     ///             the answer is written in the Attention surfaces.
-    ///   network   approvals (Deny, Approve), access requests (Decline, Review) and friend
-    ///             requests (Decline, Accept).
     ///   decided   requests answered a moment ago. Each replaces its waiting form, so the outcome
     ///             shows even after the source has dropped the request.
     ///   failures  why the last answer to a request didn't go through, by request. The row says so
     ///             and keeps its answers.
     ///   harnessAlerts  harnesses that were signed in and no longer are. Each offers Sign in.
-    ///   extra     rows another feature lists as they stand, such as an operation a plugin's hook
-    ///             blocked. Each carries its own answers, outcome and failure.
-    static func inbox(pending: [RequestPresentation], network: ShellNetwork, now: Date,
+    ///   extra     rows other features list, including Network requests and blocked plugin hooks.
+    ///             Each carries its own answers, outcome and failure.
+    static func inbox(pending: [RequestPresentation], now: Date,
                       decided: [NeedsYouItem] = [], failures: [String: String] = [:],
                       harnessAlerts: [HarnessAlert] = [], extra: [NeedsYouItem] = []) -> NeedsYouInbox {
         var items: [NeedsYouItem] = pending.map { request in
@@ -267,7 +253,6 @@ enum LiveShell {
                                                : "It was signed in and no longer is. Sign in again to keep using \(alert.name).",
                          waiting: max(0, now.timeIntervalSince(alert.since)))
         }
-        items += SystemPlugins.networkInboxItems(network, at: now)
         items += extra
         let answered = Dictionary(decided.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let live = Set(items.map(\.id))
@@ -283,7 +268,7 @@ enum LiveShell {
     /// One inbox request in full, for its review: the whole prompt and its choices, who asks, what
     /// it reaches and what the app already holds about it. Read from the same lists as `inbox`.
     /// Nil when nothing lists the request now.
-    static func detail(for id: String, pending: [RequestPresentation], network: ShellNetwork,
+    static func detail(for id: String, pending: [RequestPresentation],
                        harnessAlerts: [HarnessAlert] = [],
                        extra: (String) -> NeedsYouDetail? = { _ in nil }) -> NeedsYouDetail? {
         if let request = pending.first(where: { $0.id == id }) {
@@ -320,7 +305,7 @@ enum LiveShell {
                                   sourceTitle: "Open in Harnesses",
                                   leavesNote: "Sign in opens \(alert.name)’s own sign-in in a sheet. This request stays selected until the harness is signed in.")
         }
-        return SystemPlugins.networkInboxDetail(for: id, in: network) ?? extra(id)
+        return extra(id)
     }
 
     private static func firstLine(_ text: String) -> String {
@@ -333,7 +318,6 @@ enum LiveShell {
 /// time left and the order stay true. With a fixed time it is built once.
 struct LiveNeedsYouPage: View {
     let pending: [RequestPresentation]
-    let network: ShellNetwork
     let decided: [NeedsYouItem]
     var failures: [String: String] = [:]
     var harnessAlerts: [HarnessAlert] = []
@@ -358,7 +342,7 @@ struct LiveNeedsYouPage: View {
     }
 
     private func page(at date: Date) -> some View {
-        let inbox = LiveShell.inbox(pending: pending, network: network, now: date, decided: decided, failures: failures,
+        let inbox = LiveShell.inbox(pending: pending, now: date, decided: decided, failures: failures,
                                     harnessAlerts: harnessAlerts, extra: extra(date))
         var review = review
         review?.now = date

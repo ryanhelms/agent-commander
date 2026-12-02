@@ -26,17 +26,17 @@ extension SystemPlugins {
     static func showsMQTTPanel(at place: String) -> Bool { place == PluginPlace.mqtt }
 }
 
-extension SystemPlugins {
-    static func networkInboxItems(_ network: ShellNetwork, at now: Date) -> [NeedsYouItem] {
-        NetworkInbox.items(network, at: now)
-    }
-
-    static func networkInboxDetail(for id: String, in network: ShellNetwork) -> NeedsYouDetail? {
-        NetworkInbox.detail(for: id, in: network)
-    }
-}
-
 extension WindowSessions {
+    func inboxContributions(at now: Date) -> [NeedsYouItem] {
+        let networkItems = networkSession.map { NetworkInbox.items($0.inbox, at: now) } ?? []
+        return networkItems + (plugins?.hooks.inboxItems(now: now) ?? [])
+    }
+
+    func inboxContributionDetail(for id: String) -> NeedsYouDetail? {
+        let detail = networkSession.flatMap { NetworkInbox.detail(for: id, in: $0.inbox) }
+        return detail ?? plugins?.hooks.detail(for: id)
+    }
+
     var openNetworkPanel: (@MainActor () -> Void)? { networkSession?.actions.openNetworkPanel }
 
     func networkInboxDecision(_ id: String, kind: NeedsYouItem.Kind, decision: NeedsYouDecision) -> NetworkInboxDecision? {
@@ -97,15 +97,20 @@ extension WindowSessions {
     /// no session, so its plugin shows what it shows with nothing to read. People's session reads
     /// the same fixed network: the person the first signed-in server names, signed out unless a
     /// `profile` is given, and an admin where the network says so.
-    static func values(network: ShellNetwork = ShellNetwork(), actions: ShellNetworkActions = ShellNetworkActions(),
+    static func values(network: ShellNetwork = ShellNetwork(), networkInbox: NetworkInboxSnapshot? = nil,
+                       actions: ShellNetworkActions = ShellNetworkActions(),
                        profile: CommanderProfile? = nil,
                        networkPage: NetworkWindowSession.Page? = nil, teamsPage: NetworkWindowSession.Page? = nil,
                        wall: WallLiveWork = WallLiveWork(), wallActions: WallLiveWorkActions = WallLiveWorkActions(),
                        hosts: CommanderHostsContext? = nil, harnesses: HarnessesContext? = nil,
                        harnessShown: Binding<String?> = .constant(nil),
                        plugins: PluginsContext? = nil, mqtt: MQTTContext? = nil) -> WindowSessions {
+        let inbox = networkInbox ?? NetworkInboxSnapshot()
+        var navigation = network
+        if networkInbox != nil { navigation.pendingApprovalCount = inbox.waitingApprovals.count }
         let sessions = WindowSessions()
-        sessions.install(NetworkWindowSession(network: { network }, actions: actions, page: networkPage,
+        sessions.install(NetworkWindowSession(network: { navigation }, inbox: { inbox }, actions: actions,
+                                              page: networkPage,
                                               wall: { wall }, wallActions: wallActions),
                          for: NetworkSystemPlugin.pluginID)
         let handle = network.servers.lazy.compactMap(\.signedInHandle).first ?? ""

@@ -48,7 +48,7 @@ import Testing
 
     @Test func needsYouOffersDeclineAndStartAndSettlesOneRow() throws {
         let now = ShellLiveTests.now
-        var network = ShellLiveTests.network
+        var network = ShellLiveTests.inboxNetwork
         let handoff = MultiplayerPending(server: "srv-studio", item: MultiplayerApproval(
             id: "ap-h", peer: "mira", resource: "res-relay", action: MultiplayerSharePolicy.handoff,
             summary: "Run the integration tests", arrived: now.addingTimeInterval(-10), workspaceHandoff: true))

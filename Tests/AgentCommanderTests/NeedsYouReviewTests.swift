@@ -225,7 +225,7 @@ import Testing
     // MARK: The full request
 
     @Test func aNetworkRequestsDetailNamesWhoAsksAndWhatItReaches() throws {
-        let network = ShellLiveTests.network
+        let network = ShellLiveTests.inboxNetwork
         let approval = try #require(LiveShell.detail(for: "approval:srv-studio/ap-1", pending: [], network: network))
         #expect(approval.reference == "ap-1" && approval.prompt.contains("Read docs/retries.md"))
         #expect(approval.identity.first { $0.label == "From" }?.value.contains("jonah") == true)

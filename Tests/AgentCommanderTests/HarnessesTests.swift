@@ -130,7 +130,7 @@ private actor HarnessReply<Value: Sendable> {
         feed.apply(list, now: HarnessFixture.now)
         feed.apply(list, now: HarnessFixture.now)
         #expect(feed.alerts.map(\.title) == ["Claude Code signed out"] && notified.count == 1)
-        let inbox = LiveShell.inbox(pending: [], network: ShellNetwork(), now: HarnessFixture.now.addingTimeInterval(90),
+        let inbox = LiveShell.inbox(pending: [], now: HarnessFixture.now.addingTimeInterval(90),
                                     harnessAlerts: feed.alerts)
         #expect(inbox.items.first?.kind == .harnessSignIn && inbox.items.first?.verbs == [.signIn])
         #expect(inbox.items.first?.waiting == 90 && inbox.summary == "1 sign-in")

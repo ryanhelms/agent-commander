@@ -19,11 +19,59 @@ struct ShellNetworkActions {
 extension LiveShell {
     static func id(_ approval: MultiplayerPending<MultiplayerApproval>) -> String { "approval:\(approval.id)" }
     static func id(_ access: MultiplayerPending<MultiplayerAccessRequest>) -> String { "access:\(access.id)" }
-    static func id(_ friend: ShellNetwork.FriendRequest) -> String { "friend:\(friend.id)" }
+    static func id(_ friend: NetworkInboxSnapshot.FriendRequest) -> String { "friend:\(friend.id)" }
 }
 
-extension ShellNetwork {
-    /// The requests that still wait: the listed ones without an answer. Every count uses these.
+/// The Network requests a single window reads for its inbox, including retained answers.
+struct NetworkInboxSnapshot {
+    struct FriendRequest: Identifiable {
+        let server: String
+        let request: MultiplayerIncoming
+
+        var id: String { "\(server)/\(request.id)" }
+    }
+
+    var serverNames: [String: String] = [:]
+    var approvals: [MultiplayerPending<MultiplayerApproval>] = []
+    var access: [MultiplayerPending<MultiplayerAccessRequest>] = []
+    var answers: [String: MultiplayerAnswer] = [:]
+    var friendRequests: [FriendRequest] = []
+    var resourceNames: [String: String] = [:]
+
+    init() {}
+
+    @MainActor init(model: MultiplayerModel) {
+        self.init()
+        for server in model.servers where serverNames[server.id] == nil {
+            serverNames[server.id] = server.displayName
+        }
+        // Every listed row, with the network's own word on the answered ones. The network holds an
+        // answered row for a moment so its outcome can be read; the window filters nothing out.
+        approvals = model.share.pendingApprovals
+        access = model.share.pendingAccess
+        for pending in approvals {
+            if let answer = model.share.answer(for: pending.item, on: pending.server) { answers[LiveShell.id(pending)] = answer }
+        }
+        for pending in access {
+            if let answer = model.share.answer(for: pending.item, on: pending.server) { answers[LiveShell.id(pending)] = answer }
+        }
+        // The same rule as the tray's friend groups: a server's requests show only while its
+        // session is online and its certificate is the pinned one.
+        friendRequests = model.servers.flatMap { server -> [FriendRequest] in
+            guard server.state != .certChanged, let session = model.session(server.id), session.isOnline else { return [] }
+            return (session.status?.incoming ?? []).map { FriendRequest(server: server.id, request: $0) }
+        }
+        for pending in approvals {
+            resourceNames["\(pending.server)/\(pending.item.resource)"] = model.share.resourceName(pending.item.resource, on: pending.server)
+        }
+        for pending in access {
+            resourceNames["\(pending.server)/\(pending.item.resource)"] = model.share.resourceName(pending.item.resource, on: pending.server)
+        }
+    }
+
+    func serverName(_ id: String) -> String { serverNames[id] ?? id }
+
+    /// The listed requests that still wait, without a retained outcome.
     var waitingApprovals: [MultiplayerPending<MultiplayerApproval>] { approvals.filter { answers[LiveShell.id($0)] == nil } }
     var waitingAccess: [MultiplayerPending<MultiplayerAccessRequest>] { access.filter { answers[LiveShell.id($0)] == nil } }
 
@@ -34,7 +82,7 @@ extension ShellNetwork {
 
 /// Projects Network requests for the inbox and its review. The window owns sorting and transient feedback.
 enum NetworkInbox {
-    static func items(_ network: ShellNetwork, at now: Date) -> [NeedsYouItem] {
+    @MainActor static func items(_ network: NetworkInboxSnapshot, at now: Date) -> [NeedsYouItem] {
         var items = network.approvals.map { pending in
             let approval = pending.item
             let server = network.serverName(pending.server)
@@ -77,7 +125,7 @@ enum NetworkInbox {
         return items
     }
 
-    static func detail(for id: String, in network: ShellNetwork) -> NeedsYouDetail? {
+    static func detail(for id: String, in network: NetworkInboxSnapshot) -> NeedsYouDetail? {
         if let pending = network.approvals.first(where: { LiveShell.id($0) == id }) {
             let approval = pending.item, server = network.serverName(pending.server)
             let resource = network.resourceName(approval.resource, on: pending.server)
@@ -138,7 +186,7 @@ extension NetworkWindowSession {
     /// Resolves the exact inbox ID to its request and the server that owns it.
     func inboxDecision(_ id: String, kind: NeedsYouItem.Kind,
                        decision: NeedsYouDecision) -> NetworkInboxDecision? {
-        let network = network, answers = actions.answers
+        let network = inbox, answers = actions.answers
         switch (kind, decision) {
         case (.networkApproval, .approved), (.networkApproval, .denied),
              (.networkApproval, .startRequested), (.networkApproval, .declined):

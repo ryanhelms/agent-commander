@@ -17,6 +17,7 @@ struct NetworkToolbarHost {
     private let pages: NetworkPagesLiveState?
     private var isViewing = false
     private let readNetwork: @MainActor () -> ShellNetwork
+    private let readInbox: @MainActor () -> NetworkInboxSnapshot
     private let readToolbarHost: @MainActor () -> NetworkToolbarHost?
     private let readWall: @MainActor () -> WallLiveWork
     let actions: ShellNetworkActions
@@ -24,12 +25,15 @@ struct NetworkToolbarHost {
     let page: Page?
     let wallActions: WallLiveWorkActions
 
-    init(network: @escaping @MainActor () -> ShellNetwork, actions: ShellNetworkActions = ShellNetworkActions(),
+    init(network: @escaping @MainActor () -> ShellNetwork,
+         inbox: @escaping @MainActor () -> NetworkInboxSnapshot = { NetworkInboxSnapshot() },
+         actions: ShellNetworkActions = ShellNetworkActions(),
          toolbarHost: @escaping @MainActor () -> NetworkToolbarHost? = { nil },
          page: Page? = nil, model: MultiplayerModel? = nil, pages: NetworkPagesLiveState? = nil,
          wall: @escaping @MainActor () -> WallLiveWork = { WallLiveWork() },
          wallActions: WallLiveWorkActions = WallLiveWorkActions()) {
         readNetwork = network
+        readInbox = inbox
         readToolbarHost = toolbarHost
         readWall = wall
         self.actions = actions
@@ -85,6 +89,7 @@ struct NetworkToolbarHost {
     }
 
     var network: ShellNetwork { readNetwork() }
+    var inbox: NetworkInboxSnapshot { readInbox() }
     /// The host menu is available only when this window's model has relay controls.
     var toolbarHost: NetworkToolbarHost? { readToolbarHost() }
     /// Remote workers, who holds control of a worker, and suggestions waiting. Empty leaves the
@@ -124,7 +129,8 @@ extension NetworkWindowSession {
                 showPanel()
             })
         return NetworkWindowSession(
-            network: { ShellNetwork(projecting: model) }, actions: actions,
+            network: { ShellNetwork(projecting: model) }, inbox: { NetworkInboxSnapshot(model: model) },
+            actions: actions,
             toolbarHost: {
                 guard model.host.control != nil else { return nil }
                 return NetworkToolbarHost(summary: model.host.summary, isSaved: model.hostedServer != nil,

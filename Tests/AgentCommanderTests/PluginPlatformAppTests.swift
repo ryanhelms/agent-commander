@@ -198,13 +198,13 @@ private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
                                              workerIsCoordinator: false, client: .codex, runID: "run-1", runTitle: "Retry policy", project: "relay",
                                              host: "This Mac", platform: .localMac, inputHolder: "Coordinator", contextTail: [])
                        : request
-        }, network: ShellNetwork(), now: PluginFixture.now)
+        }, now: PluginFixture.now)
         let item = try #require(inbox.items.first { $0.id == "q-7c1" })
         #expect(item.kind == .toolApproval && item.kind.tag == "write tool" && item.kind.isLocal)
         #expect(item.title == "Allow acme.jira.create_issue to write in relay?")
         #expect(item.detail.contains("runs only if you allow it"))
         #expect(inbox.ordered.first?.id == "q-7c1", "a call that lapses in five minutes comes before a question")
-        let detail = try #require(LiveShell.detail(for: "q-7c1", pending: [Self.request(toolCall: Self.call)], network: ShellNetwork()))
+        let detail = try #require(LiveShell.detail(for: "q-7c1", pending: [Self.request(toolCall: Self.call)]))
         #expect(detail.toolCall == Self.call && detail.answersHere)
         #expect(detail.choices.map(\.id) == ["allow", "deny"], "the answers are the service's own choices, sent by their IDs")
         // A kind this build doesn't know is an ordinary request with its choices.
@@ -255,13 +255,13 @@ private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
         #expect(items[0].verbs == [.disableHook, .allowOnce] && items[1].verbs == [.dismiss])
         #expect(items[0].origin == .plugin(name: "Jira lookups", hook: "acme.jira.guard") && items[0].waiting == 18)
         #expect(items[1].title == "Jira lookups blocked a run from starting" && items[1].detail == "The task names no open issue.")
-        let inbox = LiveShell.inbox(pending: [], network: ShellNetwork(), now: now, extra: items)
+        let inbox = LiveShell.inbox(pending: [], now: now, extra: items)
         #expect(inbox.blockedCount == 2 && inbox.networkCount == 0 && inbox.summary == "2 blocked by a plugin")
         let detail = try #require(context.detail(for: "hook-block:hb-1"))
         #expect(detail.evidence == ["The task names no open issue."] && detail.evidenceTitle == "The plugin’s reason, in its own words")
         #expect(detail.identity.contains(NeedsYouFact(label: "Hook", value: "acme.jira.runs", isData: true)))
         #expect(detail.leavesNote?.contains("can’t be allowed from here") == true)
-        #expect(LiveShell.detail(for: "hook-block:hb-1", pending: [], network: ShellNetwork(), extra: { context.detail(for: $0) }) == detail)
+        #expect(LiveShell.detail(for: "hook-block:hb-1", pending: [], extra: { context.detail(for: $0) }) == detail)
         #expect(context.plugin(ofInboxID: "hook-block:hb-2") == "acme.jira" && context.plugin(ofInboxID: "q-1") == nil)
         #expect(!context.decide("q-1", .approved), "a request that is not a block is left to its own actions")
         // Dismiss takes the row out of Needs you and leaves the block in the inspector.
@@ -587,12 +587,12 @@ private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
             // 3 and 4. Needs you: a write tool approval and two blocked operations, the list and each review.
             let approval = Self.request(toolCall: Self.call)
             let blocked = hooks.inboxItems(now: now)
-            let inbox = LiveShell.inbox(pending: [approval], network: ShellNetwork(), now: now, extra: blocked)
+            let inbox = LiveShell.inbox(pending: [approval], now: now, extra: blocked)
             func review(_ id: String, mode: NeedsYouReviewMode = .aside) -> NeedsYouReviewContext {
                 var state = NeedsYouReviewState()
                 state.open(id)
                 state.setMode(mode)
-                let detail = LiveShell.detail(for: id, pending: [approval], network: ShellNetwork(), extra: { hooks.detail(for: $0) })
+                let detail = LiveShell.detail(for: id, pending: [approval], extra: { hooks.detail(for: $0) })
                 return NeedsYouReviewContext(state: state, detail: detail, now: now, draft: .constant(""), open: { _ in }, close: { _ in },
                                              setMode: { _ in }, copy: { _ in }, answer: { _, _ in }, openSource: { _ in }, remember: { _ in })
             }

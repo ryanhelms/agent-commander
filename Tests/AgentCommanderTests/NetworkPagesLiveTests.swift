@@ -186,7 +186,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
     }
 
     @Test func inboxAnswersResolveTheExactServerAndRetainOnlyFriendOutcomes() async throws {
-        var snapshot = ShellLiveTests.network
+        var snapshot = ShellLiveTests.inboxNetwork
         let approval = try #require(snapshot.approvals.first)
         let otherServer = "srv-lab"
         let duplicate = MultiplayerPending(server: otherServer, item: approval.item)
@@ -196,7 +196,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         var approvalCalls: [String] = []
         var reviewCalls: [String] = []
         var friendCalls: [String] = []
-        let sessions = WindowSessions.values(network: snapshot, actions: ShellNetworkActions(
+        let sessions = WindowSessions.values(networkInbox: snapshot, actions: ShellNetworkActions(
             answers: NetworkPageActions(
                 acceptFriend: { request, server in
                     friendCalls.append("\(server)/\(request.id)")
@@ -210,6 +210,16 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
                 reviewCalls.append(pending.id)
                 return true
             }))
+
+        let otherWindow = WindowSessions.values(networkInbox: ShellLiveTests.inboxNetwork)
+        let now = ShellLiveTests.now
+        let duplicateID = LiveShell.id(duplicate)
+        #expect(sessions.inboxContributions(at: now).first { $0.id == duplicateID }?.expiresIn == 700)
+        #expect(sessions.inboxContributions(at: now.addingTimeInterval(4)).first { $0.id == duplicateID }?.expiresIn == 696)
+        #expect(sessions.inboxContributionDetail(for: duplicateID)?.identity.contains { $0.value == "lab" } == true)
+        #expect(otherWindow.inboxContributions(at: now).contains { $0.id == duplicateID } == false)
+        #expect(otherWindow.inboxContributionDetail(for: duplicateID) == nil)
+        #expect(sessions.network.pendingApprovalCount == 3 && otherWindow.network.pendingApprovalCount == 2)
 
         guard case let .submit(approvalHold, submitApproval) = sessions.networkInboxDecision(
             LiveShell.id(duplicate), kind: .networkApproval, decision: .startRequested
@@ -285,7 +295,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         let state = NetworkPagesLiveState()
         let waiting = model.share.waitingApprovals.count
         let pending = try #require(model.share.waitingApprovals.first)
-        #expect(ShellNetwork(model: model).waitingApprovals.count == waiting)
+        #expect(ShellNetwork(model: model).pendingApprovalCount == waiting)
         _ = await model.decide(pending.item, on: pending.server, approve: false)
         let content = NetworkPagesContent(model: model, state: state)
         let key = NetworkActionResult.key(.approval, pending.item.id, on: pending.server)
@@ -293,7 +303,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
             // Held: the row says how it came out.
             #expect(row.answer == .denied && content.answered[key] == .denied)
         }
-        #expect(ShellNetwork(model: model).waitingApprovals.count == waiting - 1)
+        #expect(ShellNetwork(model: model).pendingApprovalCount == waiting - 1)
         #expect(content.readouts(for: NetworkPlace.approvals).first { $0.id == "approvals" }?.value == "\(waiting - 1)")
     }
 
@@ -303,7 +313,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-queue")
         defer { model.close() }
         let approval = try #require(model.share.waitingApprovals.first)
-        let friend = try #require(ShellNetwork(model: model).friendRequests.first)
+        let friend = try #require(NetworkInboxSnapshot(model: model).friendRequests.first)
 
         // Sent straight to the model, the second is refused while the first runs.
         let actions = NetworkPageActions.live(model, queue: NetworkAnswerQueue())
@@ -426,7 +436,7 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         #expect(network.servers.map(\.displayName) == servers.map(\.displayName))
         #expect(network.health == CommanderServerHealth(online: servers.filter { $0.state == .online }.count,
                                                         total: servers.count))
-        #expect(network.serverName("missing-server") == "missing-server")
+        #expect(NetworkInboxSnapshot(model: model).serverName("missing-server") == "missing-server")
         #expect(WindowSessions.values(network: network).peopleSession?.profile
                 == PeoplePresence.profile(servers: servers, presence: nil, choice: nil))
     }

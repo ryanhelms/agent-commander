@@ -850,9 +850,10 @@ struct CockpitScreen: View {
 
     /// The inbox as the navigation counts it: what waits now, without rows showing an outcome.
     private func shellNavigation(_ shell: ShellContext) -> CommanderNavigation {
-        let inbox = LiveShell.inbox(pending: content.pending, network: shell.sessions.network, now: shell.now ?? Date(),
+        let now = shell.now ?? Date()
+        let inbox = LiveShell.inbox(pending: content.pending, now: now,
                                     decided: ui.needsYouDecided, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                    extra: shell.sessions.plugins?.hooks.inboxItems(now: shell.now ?? Date()) ?? [])
+                                    extra: shell.sessions.inboxContributions(at: now))
         var navigation = LiveShell.navigation(runs: content.runs, openRunPath: run?.path, composing: ui.composingRun,
                                     place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.sessions.network,
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
@@ -966,10 +967,9 @@ struct CockpitScreen: View {
             project: { shownProject.map { AnyView(projectPage($0, shell)) } },
             // The inbox, with the drafts, outcomes and review the window keeps for it.
             needsYou: {
-                AnyView(LiveNeedsYouPage(pending: content.pending, network: shell.sessions.network, decided: ui.needsYouDecided,
+                AnyView(LiveNeedsYouPage(pending: content.pending, decided: ui.needsYouDecided,
                                          failures: ui.needsYouFailures, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                         // Operations a plugin's hook blocked, listed by the plugins' own model.
-                                         extra: { shell.sessions.plugins?.hooks.inboxItems(now: $0) ?? [] }, now: shell.now,
+                                         extra: { shell.sessions.inboxContributions(at: $0) }, now: shell.now,
                                          decide: { inbox, id, decision in decide(id, decision, in: inbox, shell) },
                                          open: { id in openFromInbox(id, shell) },
                                          reply: { id in
@@ -1144,9 +1144,9 @@ struct CockpitScreen: View {
         let id = state.selectedID
         return NeedsYouReviewContext(
             state: state,
-            detail: id.flatMap { LiveShell.detail(for: $0, pending: content.pending, network: shell.sessions.network,
+            detail: id.flatMap { LiveShell.detail(for: $0, pending: content.pending,
                                                   harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                                  extra: { shell.sessions.plugins?.hooks.detail(for: $0) }) },
+                                                  extra: { shell.sessions.inboxContributionDetail(for: $0) }) },
             now: shell.now ?? Date(),
             // The request's one draft, by its ID: the same text the Attention surfaces hold.
             draft: Binding(get: { id.flatMap { ui.drafts[$0] } ?? "" }, set: { if let id { ui.drafts[id] = $0 } }),

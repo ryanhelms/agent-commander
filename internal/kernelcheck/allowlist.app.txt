@@ -138,17 +138,11 @@ Sources/AgentCommander/ShellLive.swift
     NeedsYouReviewContext
     QuestionToolCall.waitingLine
 
-[5.6] Network and the tray, app half: 5 entries in 1 files
-Sources/AgentCommander/ShellLive.swift
-    MultiplayerAccessRequest
-    MultiplayerAnswer
-    MultiplayerApproval
-    MultiplayerIncoming
-    MultiplayerPending
+[5.6] Network and the tray, app half: 0 entries in 0 files
 
 [5.8] People: 0 entries in 0 files
 
-[5.9] Teams, app half: 6 entries in 3 files
+[5.9] Teams, app half: 5 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
     TeamsPagesLiveState
 Sources/AgentCommander/CommanderWindowRouter.swift
@@ -157,7 +151,6 @@ Sources/AgentCommander/CommanderWindowRouter.swift
     TeamsPlace
 Sources/AgentCommander/ShellLive.swift
     LiveShell.isTeamsPlace
-    MultiplayerWorkspace
 
 [5.11] Hosts, app half: 0 entries in 0 files
 
