@@ -1087,13 +1087,13 @@ struct ContributedLinkSheet: View {
 
 /// Searches one enabled provider at a time, on Search or Return.
 struct ContributedSearchPanel: View {
-    private enum Focus: Hashable {
-        case query
-        case result(String)
-    }
-
     @Environment(\.theme) private var theme
-    @FocusState private var focus: Focus?
+    @FocusState private var queryFocused: Bool
+    /// Moves the keyboard between the query and the result rows.
+    @State private var keys = SearchResultKeys()
+    /// The row that has the keyboard, as its target reports it.
+    @State private var focusedResult: String?
+    @State private var pressedResult: String?
     let providers: [ContributedSearchProvider]
     let host: ContributionHost?
     let session: WorkspaceSearchSession
@@ -1144,14 +1144,14 @@ struct ContributedSearchPanel: View {
                 TextField("Search query", text: $session.query, prompt: Text(session.provider.map { "Search \($0.title)" } ?? "Search"))
                     .textFieldStyle(.plain)
                     .themeType(theme.type.body)
-                    .focused($focus, equals: .query)
-                    .themeFieldBox(focused: focus == .query, height: 30)
+                    .focused($queryFocused)
+                    .themeFieldBox(focused: queryFocused && focusedResult == nil, height: 30)
                     .disabled(session.provider == nil)
                     .onSubmit { session.search(using: host) }
                     .background {
-                        SearchQueryDownKey {
-                            guard let first = session.results.first else { return false }
-                            focus = .result(first.id)
+                        SearchQueryDownKey { field in
+                            guard let first = session.results.first, keys.focus(first.id) else { return false }
+                            keys.query = field
                             return true
                         }
                     }
@@ -1181,16 +1181,50 @@ struct ContributedSearchPanel: View {
                 note("No enabled plugins provide search.")
             }
         }
-        .defaultFocus($focus, .query)
+        .defaultFocus($queryFocused, true)
         .onChange(of: focusRequest) { _, _ in focusQuery() }
         .onChange(of: session.provider == nil, initial: true) { _, _ in focusQuery() }
+        // A new search removes the rows. If one of them had the keyboard, the query takes it back.
+        .onChange(of: session.results.map(\.id)) { _, ids in
+            guard let focusedResult, !ids.contains(focusedResult) else { return }
+            self.focusedResult = nil
+            returnToQuery()
+        }
         .onExitCommand(perform: dismiss)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Search workspace")
     }
 
     private func focusQuery() {
-        focus = session.provider == nil ? nil : .query
+        queryFocused = session.provider != nil
+    }
+
+    /// Hands the keyboard from a result row back to the query. The row is a native view, so the
+    /// field Down left is asked directly. The focus state covers a field Down never left.
+    private func returnToQuery() {
+        guard session.provider != nil else { return }
+        if !keys.focusQuery() { queryFocused = true }
+    }
+
+    private func handle(_ event: SearchResultTarget.Event, at index: Int, from provider: ContributedSearchProvider) {
+        let result = session.results[index]
+        switch event {
+        case .focus(let has):
+            if has { focusedResult = result.id } else if focusedResult == result.id { focusedResult = nil }
+        case .press(let down):
+            if down { pressedResult = result.id } else if pressedResult == result.id { pressedResult = nil }
+        case .open:
+            open(result, from: provider)
+        case .move(let step):
+            let next = index + step
+            if session.results.indices.contains(next) {
+                _ = keys.focus(session.results[next].id)
+            } else if next < 0 {
+                returnToQuery()
+            }
+        case .cancel:
+            dismiss()
+        }
     }
 
     private func note(_ text: String, tone: KeyPath<Theme, ThemeColor> & Sendable = \.color.secondary) -> some View {
@@ -1201,41 +1235,31 @@ struct ContributedSearchPanel: View {
         VStack(spacing: 0) {
             ForEach(Array(session.results.enumerated()), id: \.element.id) { index, result in
                 if index > 0 { ThemeRule() }
-                Button { open(result, from: provider) } label: {
-                    HStack(spacing: Space.s) {
-                        Text(verbatim: result.title).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
-                        if let detail = result.detail {
-                            Text(verbatim: detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
-                        }
-                        Spacer(minLength: Space.s)
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.theme(\.color.secondary)).accessibilityHidden(true)
+                HStack(spacing: Space.s) {
+                    Text(verbatim: result.title).themeType(theme.type.data).foregroundStyle(.theme(\.color.foreground)).lineLimit(1)
+                    if let detail = result.detail {
+                        Text(verbatim: detail).themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary)).lineLimit(1)
                     }
-                    .padding(.horizontal, 6)
-                    .frame(minHeight: 34).contentShape(Rectangle())
+                    Spacer(minLength: Space.s)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.theme(\.color.secondary))
                 }
-                .buttonStyle(ShellRowButtonStyle(isSelected: focus == .result(result.id)))
+                .padding(.horizontal, 6)
+                .frame(minHeight: 34)
+                // The target below is the row's one button, and it speaks for these words.
+                .accessibilityHidden(true)
                 // A plain button takes the keyboard only while the system's keyboard navigation is
-                // on. This makes the row a focus target always, so Down from the query lands on it.
-                .focusable(true, interactions: [.activate, .edit])
-                .focused($focus, equals: .result(result.id))
-                // The session opens one result at a time, so the button's own key handling and
-                // this one can both run.
-                .onKeyPress(keys: [.space, .return], phases: .down) { _ in
-                    open(result, from: provider)
-                    return .handled
-                }
-                .onKeyPress(keys: [.upArrow, .downArrow]) { press in
-                    let next = index + (press.key == .downArrow ? 1 : -1)
-                    if session.results.indices.contains(next) {
-                        focus = .result(session.results[next].id)
-                    } else if next < 0 {
-                        focus = .query
+                // on, and focus state does not leave the field's text editor for it. The native
+                // target takes the keyboard, the click and the accessibility press itself.
+                .overlay {
+                    SearchResultTarget(id: result.id,
+                                       label: [result.title, result.detail].compactMap { $0 }.joined(separator: ", "),
+                                       hint: "Opens it on the plugin’s page", keys: keys) { event in
+                        guard session.results.indices.contains(index), session.results[index].id == result.id else { return }
+                        handle(event, at: index, from: provider)
                     }
-                    return .handled
                 }
-                .accessibilityLabel([result.title, result.detail].compactMap { $0 }.joined(separator: ", "))
-                .accessibilityHint("Opens it on the plugin’s page")
+                .modifier(ShellSelectable(isSelected: focusedResult == result.id, isPressed: pressedResult == result.id))
             }
         }
         .accessibilityElement(children: .contain)
@@ -1249,14 +1273,16 @@ struct ContributedSearchPanel: View {
 
 /// Hears Down for the search query before the field's text editor does. The editor takes the
 /// arrows as caret moves, so a SwiftUI key handler on the field never hears the press. The monitor
-/// follows `CockpitModeKeys`, and takes only a plain Down while text is being edited in its own
-/// window: the query is the panel's one text field. Every other key reaches the field as before.
+/// follows `CockpitModeKeys`, and takes only a plain Down while its own window has the keyboard and
+/// text is being edited there: the query is the panel's one text field. Every other key reaches
+/// the field as before.
 private struct SearchQueryDownKey: NSViewRepresentable {
-    /// True when the press moved the keyboard. False leaves the press to the field.
-    let press: () -> Bool
+    /// Receives the field being edited. True when the press moved the keyboard. False leaves the
+    /// press to the field.
+    let press: (NSView?) -> Bool
 
     final class Listener: NSView {
-        var press: () -> Bool = { false }
+        var press: (NSView?) -> Bool = { _ in false }
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -1275,12 +1301,14 @@ private struct SearchQueryDownKey: NSViewRepresentable {
 
         private func take(_ event: NSEvent) -> Bool {
             let chord: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
-            guard let window, event.window === window, event.keyCode == 125,
+            // AppKit sends a key press to the key window whatever window the event names, and a
+            // press posted straight to the process names none. So ask which window has the keyboard.
+            guard let window, window.isKeyWindow, event.keyCode == 125,
                   event.modifierFlags.intersection(chord).isEmpty,
                   let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
                   // Down belongs to the input method while it is composing.
                   !editor.hasMarkedText() else { return false }
-            return press()
+            return press(editor.delegate as? NSView)
         }
 
         private func remove() {
@@ -1296,6 +1324,120 @@ private struct SearchQueryDownKey: NSViewRepresentable {
     }
 
     func updateNSView(_ view: Listener, context: Context) { view.press = press }
+}
+
+/// Finds the search panel's native focus targets: each result row, and the field that Down left.
+@MainActor private final class SearchResultKeys {
+    private let rows = NSMapTable<NSString, NSView>.strongToWeakObjects()
+    weak var query: NSView?
+
+    func register(_ row: NSView, for id: String) { rows.setObject(row, forKey: id as NSString) }
+
+    /// True when the row took the keyboard.
+    func focus(_ id: String) -> Bool { take(rows.object(forKey: id as NSString)) }
+
+    /// True when the field that Down left took the keyboard back.
+    func focusQuery() -> Bool { take(query) }
+
+    private func take(_ view: NSView?) -> Bool {
+        guard let view, let window = view.window else { return false }
+        return window.makeFirstResponder(view)
+    }
+}
+
+/// One search result's button, as a native view laid over the row. It takes the keyboard when
+/// asked, whether or not the system's keyboard navigation is on, and reports what the row should
+/// show and do. Tab reaches it only when keyboard navigation is on, as for any button.
+private struct SearchResultTarget: NSViewRepresentable {
+    enum Event {
+        case focus(Bool)
+        case press(Bool)
+        case open
+        /// Up is -1 and Down is 1.
+        case move(Int)
+        case cancel
+    }
+
+    let id: String
+    let label: String
+    let hint: String
+    let keys: SearchResultKeys
+    let send: (Event) -> Void
+
+    final class Target: NSView {
+        var send: (Event) -> Void = { _ in }
+        var label = ""
+        var hint = ""
+
+        override var acceptsFirstResponder: Bool { true }
+        override var canBecomeKeyView: Bool { super.canBecomeKeyView && NSApp.isFullKeyboardAccessEnabled }
+
+        override func becomeFirstResponder() -> Bool {
+            scrollToVisible(bounds)
+            send(.focus(true))
+            return true
+        }
+
+        override func resignFirstResponder() -> Bool {
+            send(.focus(false))
+            return true
+        }
+
+        override func keyDown(with event: NSEvent) {
+            let chord: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
+            guard event.modifierFlags.intersection(chord).isEmpty else { return super.keyDown(with: event) }
+            switch event.keyCode {
+            case 36, 76, 49:
+                // Return, Enter and Space open once: a held key does not open again.
+                if !event.isARepeat { send(.open) }
+            case 126: send(.move(-1))
+            case 125: send(.move(1))
+            case 53: send(.cancel)
+            default: super.keyDown(with: event)
+            }
+        }
+
+        override func mouseDown(with event: NSEvent) { send(.press(true)) }
+
+        override func mouseDragged(with event: NSEvent) { send(.press(holds(event))) }
+
+        override func mouseUp(with event: NSEvent) {
+            send(.press(false))
+            if holds(event) { send(.open) }
+        }
+
+        private func holds(_ event: NSEvent) -> Bool {
+            bounds.contains(convert(event.locationInWindow, from: nil))
+        }
+
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .button }
+        override func accessibilityLabel() -> String? { label }
+        override func accessibilityHelp() -> String? { hint }
+        override func isAccessibilityFocused() -> Bool { window?.firstResponder === self }
+
+        override func setAccessibilityFocused(_ focused: Bool) {
+            if focused { window?.makeFirstResponder(self) }
+        }
+
+        override func accessibilityPerformPress() -> Bool {
+            send(.open)
+            return true
+        }
+    }
+
+    func makeNSView(context: Context) -> Target {
+        let view = Target()
+        updateNSView(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ view: Target, context: Context) {
+        view.send = send
+        view.label = label
+        view.hint = hint
+        keys.register(view, for: id)
+    }
 }
 
 /// The plugins' setup steps, each with whether it is done. Provisional: no place in the window
