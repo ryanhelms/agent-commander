@@ -1,8 +1,8 @@
 import Foundation
 
 // The sample declarative page behind the design preview's "plugins-page" scenario and the
-// renderer's tests. It is the MQTT panel's content written as a page tree (the vocabulary's test
-// case: figures, a topic tree, a live list and a payload inspector), and it has one node of every
+// renderer's tests. It is a broker monitor written as a page tree (the vocabulary's test case:
+// figures, a topic tree, a live list and a payload inspector), and it has one node of every
 // kind. No plugin is installed for it and nothing here reaches the service.
 
 enum PluginPageFixture {

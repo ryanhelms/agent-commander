@@ -45,6 +45,7 @@ func systemCommands() []command {
 		interruptCommand,
 		stopWorkerCommand,
 		apiCommand,
+		callToolCommand,
 		mcpCommand,
 		networkDiscoverCommand,
 		networkInboxCommand,
