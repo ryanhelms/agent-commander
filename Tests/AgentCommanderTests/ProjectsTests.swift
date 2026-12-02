@@ -169,7 +169,7 @@ import Testing
             return RunContent(run: try #require(Run.list(json: Data(json.utf8)).first))
         }
         let runs = [try content("R-1", "completed"), try content("R-2", "running"), try content("R-3", "stopped"), try content("R-4", "running")]
-        var cockpit = CockpitContent(connection: .online, notice: nil, isStopping: false, runs: [], selected: runs[1],
+        var cockpit = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [], selected: runs[1],
                                      pending: [], sending: [])
         cockpit.allRuns = runs
         cockpit.projects = [ProjectEntry(key: Self.projectID, projectID: Self.projectID, name: "Relay", path: "/code/relay",
@@ -239,30 +239,30 @@ import Testing
     // MARK: The model
 
     @Test func theModelReadsTheCatalogAndToleratesAServiceWithoutOne() async {
-        let model = CockpitModel(endpoint: ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/ac-projects-test.sock"]))
-        #expect(model.projectCatalog == .unknown && model.projects.isEmpty)
+        let model = CommanderWindowServices(endpoint: ServiceEndpoint(environment: ["AGENT_COMMANDER_SOCKET": "/tmp/ac-projects-test.sock"]))
+        #expect(model.agents.projectCatalog == .unknown && model.agents.projects.isEmpty)
         let listed = [Self.relay, Self.empty]
-        model.readProjects = { listed }
-        await model.refreshProjects()
-        #expect(model.projectCatalog == .supported && model.projects == listed)
-        #expect(model.lists(.project(Self.projectID)) && !model.lists(.project("p-gone")) && !model.lists(.run(Self.runID)))
+        model.agents.readProjects = { listed }
+        await model.agents.refreshProjects()
+        #expect(model.agents.projectCatalog == .supported && model.agents.projects == listed)
+        #expect(model.agents.lists(.project(Self.projectID)) && !model.agents.lists(.project("p-gone")) && !model.agents.lists(.run(Self.runID)))
 
         // A passing failure keeps the last list.
-        model.readProjects = { throw ServiceError.offline("down") }
-        await model.refreshProjects()
-        #expect(model.projectCatalog == .supported && model.projects == listed)
+        model.agents.readProjects = { throw ServiceError.offline("down") }
+        await model.agents.refreshProjects()
+        #expect(model.agents.projectCatalog == .supported && model.agents.projects == listed)
 
         // An older service has no route: no catalog, and it is not asked again.
-        model.readProjects = { throw ServiceStatusError(status: 404, message: "Not Found") }
-        await model.refreshProjects()
-        #expect(model.projectCatalog == .unsupported && model.projects.isEmpty)
-        model.readProjects = { listed }
-        await model.refreshProjects()
-        #expect(model.projectCatalog == .unsupported && model.projects.isEmpty)
+        model.agents.readProjects = { throw ServiceStatusError(status: 404, message: "Not Found") }
+        await model.agents.refreshProjects()
+        #expect(model.agents.projectCatalog == .unsupported && model.agents.projects.isEmpty)
+        model.agents.readProjects = { listed }
+        await model.agents.refreshProjects()
+        #expect(model.agents.projectCatalog == .unsupported && model.agents.projects.isEmpty)
 
         // A link's target is only ever looked up: one the service doesn't list is not found.
-        let found = await model.awaitTarget(of: .project(Self.projectID), settle: .milliseconds(40), limit: .milliseconds(120),
+        let found = await model.agents.awaitTarget(of: .project(Self.projectID), settle: .milliseconds(40), limit: .milliseconds(120),
                                             step: .milliseconds(10))
-        #expect(!found && model.runs.isEmpty)
+        #expect(!found && model.agents.runs.isEmpty)
     }
 }

@@ -77,7 +77,7 @@ let shellRenderDirectory = ProcessInfo.processInfo.environment["SHELL_RENDER_DIR
         store.ui.shellPlace = place
         return CockpitScreen(content: DesignFixture.content(for: store), ui: store.ui,
                              actions: DesignFixture.actions(for: store),
-                             shell: ShellContext(network: network, actions: ShellNetworkActions(openNetworkPanel: {}),
+                             shell: ShellContext(sessions: .values(network: network, actions: ShellNetworkActions(openNetworkPanel: {})),
                                                  chrome: .drawn, now: ShellLiveTests.now))
     }
 

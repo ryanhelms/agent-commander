@@ -361,7 +361,8 @@ struct KeyFocusCue: View {
 /// a draft follows its request between the PiP and the focused worker.
 struct ReplyContext {
     let draft: (String) -> Binding<String>
-    let focus: FocusState<String?>.Binding
+    /// The reply scope of the window that draws the surface (ShellWindowFocus.swift).
+    let focus: WindowFocusScope
     let sending: Set<String>
     let isOnline: Bool
     /// Emits the request to answer. The feature layer reads that request's own draft.
@@ -1031,7 +1032,7 @@ struct AttentionPresentationMenu: View {
 
 /// Local service state in the title bar.
 struct ConnectionIndicator: View {
-    let connection: CockpitModel.Connection
+    let connection: ServiceConnection.State
     /// The headless host whose service this is. Nil for this Mac's own service.
     var host: String? = nil
 

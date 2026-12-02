@@ -180,12 +180,12 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     static let sizeKey = "attentionPiPStackSize"
 
     /// The cockpit's values, read fresh each time: the live model's, or a fixture's.
-    private let content: @MainActor () -> CockpitContent
+    private let content: @MainActor () -> WorkspacePresentation
     private let stores: AttentionPanelStores
     /// Where the placement and size are kept: the app's own defaults, or a fixture's throwaway domain.
     private let defaults: UserDefaults
     private let ui: CockpitPresentationState
-    private let actions: CockpitActions
+    private let actions: WorkspaceIntents
     private var panel: AttentionPanel?
     private var isTracking = false
     /// True while the controller itself moves the panel, so those moves are not saved as the
@@ -194,7 +194,7 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     /// The frame and screen area a resize drag started from; nil when no resize is under way.
     private var resizeStart: (frame: NSRect, visible: NSRect)?
 
-    init(content: @escaping @MainActor () -> CockpitContent, ui: CockpitPresentationState, actions: CockpitActions,
+    init(content: @escaping @MainActor () -> WorkspacePresentation, ui: CockpitPresentationState, actions: WorkspaceIntents,
          stores: AttentionPanelStores, defaults: UserDefaults = .standard) {
         self.content = content
         self.stores = stores
@@ -205,9 +205,9 @@ final class FloatingAttentionController: NSObject, NSWindowDelegate {
     }
 
     /// The live app's panel, fed from the cockpit model.
-    convenience init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions,
+    convenience init(model: CommanderWindowServices, ui: CockpitPresentationState, actions: WorkspaceIntents,
                      disclosures: ConsoleDisclosureStore) {
-        self.init(content: { CockpitContent(model: model) }, ui: ui, actions: actions,
+        self.init(content: { model.workspacePresentation }, ui: ui, actions: actions,
                   stores: AttentionPanelStores(disclosures: disclosures, toolDetails: model.toolDetails,
                                                compactions: model.compactions, replyAttachments: model.replyAttachments,
                                                sessionMessages: model.sessionMessages,
@@ -755,19 +755,29 @@ struct WindowResizeFrame: View {
 /// active request as the cockpit window, so a draft follows its request between the two. Keyboard
 /// focus is this window's own.
 struct FloatingAttentionRoot: View {
-    let content: @MainActor () -> CockpitContent
+    let content: @MainActor () -> WorkspacePresentation
     @Bindable var ui: CockpitPresentationState
-    let actions: CockpitActions
+    let actions: WorkspaceIntents
     let reveal: (RequestPresentation) -> Void
     /// The developer finished dragging the panel by its header.
     let dragEnded: () -> Void
     /// The resize zones' drag, which the controller turns into the window's frame.
     let resize: WindowResizeIntents
 
-    @FocusState private var replyFocus: String?
+    /// This window's own keyboard focus: its one holder (ShellWindowFocus.swift). The cockpit
+    /// window's never reaches here: a deliberate move into a reply arrives as
+    /// `ui.floatingReplyFocus`, a plain request ID.
+    @FocusState private var focusLeaf: WindowFocusTarget?
+    private var replyScope: WindowFocusScope { WindowFocus($focusLeaf).replies }
+    private var replyFocus: String? {
+        get { replyScope.wrappedValue }
+        nonmutating set { replyScope.wrappedValue = newValue }
+    }
     /// Height of everything in the stack except the conversation, as last laid out. It does not
     /// depend on the conversation's height, so measuring it settles in one pass.
     @State private var chrome: CGFloat = 250
+    /// The one delayed move into a reply field still waiting to run.
+    @State private var pendingReplyFocus: Task<Void, Never>?
 
     var body: some View {
         let content = self.content()
@@ -801,16 +811,31 @@ struct FloatingAttentionRoot: View {
         .onChange(of: ui.floatingReplyFocus) { _, requestID in
             guard let requestID else { return }
             ui.floatingReplyFocus = nil
-            Task {
+            // A newer deliberate move, including a fresh one for the same request, replaces this one.
+            pendingReplyFocus?.cancel()
+            pendingReplyFocus = Task {
                 // After the panel is key and the request's field is in place.
                 try? await Task.sleep(for: .milliseconds(120))
+                // Only the request still in front gets its field; one that left or was replaced
+                // during the wait does not.
+                guard !Task.isCancelled, visibleRequestID() == requestID else { return }
                 replyFocus = requestID
             }
         }
+        .onDisappear {
+            pendingReplyFocus?.cancel()
+            pendingReplyFocus = nil
+        }
+    }
+
+    /// The request the stack shows now, read from the current queue.
+    private func visibleRequestID() -> String? {
+        let queue = content().attentionQueue(ui)
+        return (queue.first { $0.id == ui.activeRequestID } ?? queue.first)?.id
     }
 
     private func stack(_ current: RequestPresentation, queue: [RequestPresentation],
-                       content: CockpitContent, conversation: CGFloat) -> some View {
+                       content: WorkspacePresentation, conversation: CGFloat) -> some View {
         let index = queue.firstIndex { $0.id == current.id } ?? 0
         return AttentionStack(current: current,
                               next: queue.count > 1 ? queue[(index + 1) % queue.count] : nil,
@@ -833,10 +858,10 @@ struct FloatingAttentionRoot: View {
             }
     }
 
-    private func replyContext(_ content: CockpitContent) -> ReplyContext {
+    private func replyContext(_ content: WorkspacePresentation) -> ReplyContext {
         ReplyContext(
             draft: { id in Binding(get: { ui.drafts[id] ?? "" }, set: { ui.drafts[id] = $0 }) },
-            focus: $replyFocus,
+            focus: replyScope,
             sending: content.sending,
             isOnline: content.connection == .online,
             send: { request in send(request) })

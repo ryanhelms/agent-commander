@@ -2,6 +2,29 @@ import Foundation
 import Testing
 @testable import AgentCommander
 
+/// A request that completes only when the test releases it, even after cancellation.
+actor InspectorMutationGate {
+    private var response: CheckedContinuation<Void, Error>?
+    private var started: CheckedContinuation<Void, Never>?
+
+    func hold() async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            response = continuation
+            started?.resume()
+            started = nil
+        }
+    }
+
+    func waitForStart() async {
+        if response == nil { await withCheckedContinuation { started = $0 } }
+    }
+
+    func finish(_ result: Result<Void, Error> = .success(())) {
+        response?.resume(with: result)
+        response = nil
+    }
+}
+
 // Structured requests from a worker's agent: the service's JSON, the typed form and its literal
 // payload, the URL open rule, and the feature model's scope, replies and withdrawal, with a
 // scripted service in place of the socket.
@@ -219,6 +242,77 @@ private func model(_ service: ScriptedService, opened: Opened = Opened()) -> Eli
 
 @MainActor
 @Suite struct ElicitationModelTests {
+    @MainActor @Test func overlappingRepliesFromThePreviousHostLeaveTheReopenedInspectorAlone() async throws {
+        let first = InspectorMutationGate()
+        let second = InspectorMutationGate()
+        let items = try [form("first"), form("second")]
+        let model = ElicitationModel(service: .init(list: { _ in items }, reply: { _, id, _ in
+            try await (id == "first" ? first : second).hold()
+        }), pollInterval: .seconds(3600), openExternally: { _ in })
+        defer { model.inspect(nil, scope: nil) }
+
+        try await confirmation(expectedCount: 0) { archive in
+            model.formReplied = { _, _ in archive() }
+            model.inspect(scope.workerID, scope: scope)
+            await model.loadTask?.value
+
+            model.reply(scope.workerID, elicitationID: "first", action: .decline)
+            let earlier = try #require(model.replyTask)
+            await first.waitForStart()
+            model.reply(scope.workerID, elicitationID: "second", action: .decline)
+            let later = try #require(model.replyTask)
+            await second.waitForStart()
+
+            model.serviceChanged()
+            model.inspect(scope.workerID, scope: scope)
+            await model.loadTask?.value
+            let reopened = model.inspection
+            #expect(reopened?.items == items)
+
+            await first.finish()
+            await earlier.value
+            #expect(model.inspection == reopened)
+            #expect(model.loadTask == nil)
+
+            await second.finish(.failure(Failure("Old host failed")))
+            await later.value
+            #expect(model.inspection == reopened)
+            #expect(model.loadTask == nil)
+        }
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func sameHostReplyRefreshesArchiveAfterInspectorCloses(reopen: Bool) async throws {
+        let gate = InspectorMutationGate()
+        let item = try form()
+        let model = ElicitationModel(service: .init(list: { _ in [item] }, reply: { _, _, _ in
+            try await gate.hold()
+        }), pollInterval: .seconds(3600), openExternally: { _ in })
+        defer { model.inspect(nil, scope: nil) }
+
+        try await confirmation { archive in
+            model.formReplied = { worker, id in
+                #expect(worker == scope.workerID && id == item.id)
+                archive()
+            }
+            model.inspect(scope.workerID, scope: scope)
+            await model.loadTask?.value
+            model.reply(scope.workerID, elicitationID: item.id, action: .decline)
+            let reply = try #require(model.replyTask)
+            await gate.waitForStart()
+            model.inspect(nil, scope: nil)
+            if reopen {
+                model.inspect(scope.workerID, scope: scope)
+                await model.loadTask?.value
+            }
+            let inspection = model.inspection
+            await gate.finish()
+            await reply.value
+            #expect(model.inspection == inspection)
+            #expect(model.loadTask == nil)
+        }
+    }
+
     @Test func showsOnlyThisWorkersOwnSession() async throws {
         let other = NativeSession(harnessInstance: "h-1", sessionID: "s-old")
         let service = ScriptedService(lists: [.success([try form("e-1"), try form("e-2", session: other),

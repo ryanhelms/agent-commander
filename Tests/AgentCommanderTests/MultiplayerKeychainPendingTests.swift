@@ -93,7 +93,8 @@ private final class ListedServer: Sendable {
 
         let shell = ShellNetwork(model: model)
         #expect(shell.friendRequests.isEmpty && shell.friendsOnline == 0 && shell.health.online == 0)
-        #expect(shell.presence == nil && shell.profile.spokenPresence == "Signed out")
+        let people = PeopleNavigationInput(model: model)
+        #expect(people.profile.status == nil && people.profile.spokenPresence == "Signed out")
 
         let page = try #require(NetworkPagesContent(model: model, state: NetworkPagesLiveState()).server("s-lab"))
         #expect(!page.isOnline)
@@ -122,7 +123,7 @@ private final class ListedServer: Sendable {
         #expect(model.friendGroups[0].isOnline && model.friendGroups[0].friends.count == 2 && model.friendGroups[0].incoming.count == 1)
         #expect(model.friendServers.map(\.id) == ["s-lab"] && model.friendsAvailable == 1)
         #expect(model.shownPresence == .busy && model.presenceTitle == "Auto: Busy")
-        #expect(ShellNetwork(model: model).profile.spokenPresence == "Auto: Busy")
+        #expect(PeopleNavigationInput(model: model).profile.spokenPresence == "Auto: Busy")
         #expect(ShellNetwork(model: model).friendRequests.count == 1)
 
         // The list now says the server waits for Keychain. Its status poll hasn't caught up.

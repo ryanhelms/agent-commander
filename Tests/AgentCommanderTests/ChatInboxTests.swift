@@ -431,7 +431,7 @@ import Testing
         #expect(registry.pages(for: ChatPlace.inbox).map(\.id) == ["commander.inbox.chat"])
         // A system place: no third-party plugin can take its ID.
         #expect(registry.isSystemPlace(ChatPlace.inbox))
-        let shell = ShellContext(network: ShellLiveTests.network)
+        let shell = ShellContext(sessions: .values(network: ShellLiveTests.network))
         #expect(registry.page(for: ShellPagesTests.context(ChatPlace.inbox, shell: shell)).id == "commander.inbox.chat")
         // The composition root gives the live plugin the network helper's source.
         let live = SystemPlugins.all.compactMap { $0 as? InboxSystemPlugin }

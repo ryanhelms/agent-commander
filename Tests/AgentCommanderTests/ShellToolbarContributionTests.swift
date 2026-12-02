@@ -57,8 +57,8 @@ import Testing
         store.ui.shellPlace = LiveShell.wall
         let screen = CockpitScreen(content: DesignFixture.content(for: store), ui: store.ui,
                                    actions: DesignFixture.actions(for: store),
-                                   shell: ShellContext(network: ShellLiveTests.network,
-                                                       actions: ShellNetworkActions(openNetworkPanel: {}),
+                                   shell: ShellContext(sessions: .values(network: ShellLiveTests.network,
+                                                                         actions: ShellNetworkActions(openNetworkPanel: {})),
                                                        chrome: .hosted, now: ShellLiveTests.now))
             // As the app's scene hands them on (AgentCommander.swift).
             .environment(Points.mirror(entries))

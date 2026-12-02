@@ -26,11 +26,15 @@ final class NeedsYouReviewHarness {
     /// For the list hosted alone: the rows can't take focus yet, as while a full view is leaving.
     var rowsBlocked = false
     var opened: [String] = []
+    /// For the page hosted under a window's holder: each leaf that holder was given, in order.
+    var leaves: [WindowFocusTarget] = []
 }
 
 struct NeedsYouReviewHarnessPage: View {
     let harness: NeedsYouReviewHarness
     let inbox: NeedsYouInbox
+    /// The hosting window's focus. Nil draws the page alone, with a holder of its own.
+    var focus: WindowFocus? = nil
 
     var body: some View {
         NeedsYouPage(inbox: inbox,
@@ -45,7 +49,22 @@ struct NeedsYouReviewHarnessPage: View {
                          copy: { _ in },
                          answer: { _, _ in },
                          openSource: { _ in },
-                         remember: { harness.review = $0 }))
+                         remember: { harness.review = $0 }),
+                     focus: focus)
+    }
+}
+
+/// The page as the live shell draws it: under the window's one focus holder, which it is handed.
+struct NeedsYouReviewHarnessWindow: View {
+    let harness: NeedsYouReviewHarness
+    let inbox: NeedsYouInbox
+    @FocusState private var leaf: WindowFocusTarget?
+
+    var body: some View {
+        NeedsYouReviewHarnessPage(harness: harness, inbox: inbox, focus: WindowFocus($leaf))
+            .onChange(of: leaf) { _, leaf in
+                if let leaf { harness.leaves.append(leaf) }
+            }
     }
 }
 
@@ -55,9 +74,12 @@ struct NeedsYouReviewHarnessList: View {
     let inbox: NeedsYouInbox
 
     var body: some View {
-        NeedsYouList(items: inbox.ordered, decide: { _, _ in }, open: { harness.opened.append($0) },
-                     opensReview: true, returnTo: harness.review.returnTo)
-            .disabled(harness.rowsBlocked)
+        // Drawn alone, so the list is given a holder of its own, as a preview is.
+        WindowFocusHolder { focus in
+            NeedsYouList(items: inbox.ordered, decide: { _, _ in }, open: { harness.opened.append($0) }, focus: focus,
+                         opensReview: true, returnTo: harness.review.returnTo)
+        }
+        .disabled(harness.rowsBlocked)
     }
 }
 
@@ -144,6 +166,27 @@ struct NeedsYouReviewHarnessList: View {
         #expect(harness.review.selectedID == "N-1")
         // Nothing was decided or sent from the row.
         #expect(harness.decided.isEmpty && harness.replied.isEmpty)
+    }
+
+    /// Under a window's holder the row's return is a leaf of that holder, under Needs you's own
+    /// plugin ID and row key: the page keeps no keyboard focus state of its own (issue #382).
+    @Test func theRowsReturnIsALeafOfTheWindowsOneHolder() async throws {
+        let harness = NeedsYouReviewHarness()
+        let window = try await Self.host(NeedsYouReviewHarnessWindow(harness: harness, inbox: Self.inbox), width: 700)
+        defer { window.close() }
+
+        harness.review.open("N-1")
+        try await Self.settle(window)
+        #expect(harness.leaves.isEmpty, "opening a request moves no keyboard focus")
+
+        harness.review.close(rows: Self.inbox.ordered.map(\.id))
+        let returned = try await Self.wait(in: window) { !harness.leaves.isEmpty }
+        #expect(returned, "the window's holder was given the row")
+        #expect(harness.leaves.last == WindowFocusTarget(plugin: NeedsYouSystemPlugin.pluginID, key: "row:N-1"))
+        // The row holds the keyboard: Space opens its request again.
+        try Self.pressSpace(in: window)
+        _ = try await Self.wait(in: window, upTo: .seconds(10)) { harness.review.isOpen }
+        #expect(harness.review.selectedID == "N-1")
     }
 
     @Test func aRowThatLeftGivesTheKeyboardToTheFirstRow() async throws {

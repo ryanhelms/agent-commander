@@ -30,8 +30,8 @@ let wallRenderDirectory = ProcessInfo.processInfo.environment["WALL_RENDER_DIR"]
         var actions = WallLiveWorkActions()
         actions.zoom = { id, _ in WallSample.zoom(id, now: ShellLiveTests.now) }
         return CockpitScreen(content: DesignFixture.content(for: store), ui: store.ui, actions: DesignFixture.actions(for: store),
-                             shell: ShellContext(network: ShellLiveTests.network, chrome: .drawn, now: ShellLiveTests.now,
-                                                 wall: wall, wallActions: actions))
+                             shell: ShellContext(sessions: .values(network: ShellLiveTests.network, wall: wall, wallActions: actions),
+                                                 chrome: .drawn, now: ShellLiveTests.now))
     }
 
     /// Hand-offs with the sample result open and one artifact waiting for its confirmation.

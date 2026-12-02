@@ -5,7 +5,7 @@ import Testing
 // Issue #98. A delegated worker's pending question or portable ACP approval stays with its
 // coordinator or delegating parent until the developer takes control of that worker, and returns
 // there at once on hand-back. A coordinator's own question is always the developer's. One rule
-// (`WorkerInputRoute`) decides it for `CockpitModel.pending`, the reply and `RunContent`.
+// (`WorkerInputRoute`) decides it for `NeedsYouStore.pending`, the reply and `RunContent`.
 
 private let session = NativeSession(harnessInstance: "codex-acp", sessionID: "sess-1")
 
@@ -35,9 +35,9 @@ private func run(_ workers: [Worker], _ requests: [Question]) -> Run {
         status: "running", workers: [worker("lead", parent: "", state: "working")] + workers, requests: requests)
 }
 
-@MainActor private func model(_ run: Run) -> CockpitModel {
-    let model = CockpitModel()
-    model.runs = [run]
+@MainActor private func model(_ run: Run) -> CommanderWindowServices {
+    let model = CommanderWindowServices()
+    model.agents.runs = [run]
     return model
 }
 
@@ -69,9 +69,9 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
         let tile = try presented("w", in: content)
 
         // Not the developer's: no attention count, no cycle, no PiP, no Needs you, no inline form.
-        #expect(model.pending.isEmpty)
+        #expect(model.needsYou.pending.isEmpty)
         #expect(content.awaiting.isEmpty)
-        #expect(CockpitContent(model: model).pending.isEmpty)
+        #expect(model.workspacePresentation.pending.isEmpty)
         #expect(tile.request == nil && tile.pendingRequests.isEmpty && tile.allRequests.isEmpty)
 
         // Still the worker's own status and records, by the same exact IDs.
@@ -90,7 +90,7 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
         let child = try presented("child", in: RunContent(run: run))
         #expect(child.statusLabel == "Waiting for parent")
         #expect(child.inputOwner?.phrase == "parent")
-        #expect(model(run).pending.isEmpty)
+        #expect(model(run).needsYou.pending.isEmpty)
     }
 
     @Test func prettySaysWhoTheWorkerWaitsFor() throws {
@@ -152,25 +152,25 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
         let requests = [question("q-018", worker: "w"), approval("q-allow", worker: "w")]
         let observed = run([worker("w", control: control(held: false, generation: 4))], requests)
         let model = model(observed)
-        #expect(model.pending.isEmpty)
-        #expect(model.replyTarget(requestID: "q-018") == .owner(worker: "w", owner: WorkerInputOwner()))
+        #expect(model.needsYou.pending.isEmpty)
+        #expect(model.needsYou.replyTarget(requestID: "q-018") == .owner(worker: "w", owner: WorkerInputOwner()))
 
         // Take control: the same requests, by the same IDs, are the developer's.
         let taken = run([worker("w", control: control(held: true, generation: 5))], requests)
-        model.runs = [taken]
-        #expect(model.pending.map(\.id) == ["q-018", "q-allow"])
+        model.agents.runs = [taken]
+        #expect(model.needsYou.pending.map(\.id) == ["q-018", "q-allow"])
         let tile = try presented("w", in: RunContent(run: taken))
         #expect(tile.request?.id == "q-018" && tile.observedRequests.isEmpty)
         #expect(tile.pendingRequests.last?.choices.map(\.id) == ["allow_once", "reject"])
         #expect(RunContent(run: taken).awaiting.map(\.id) == ["q-018", "q-allow"])
         // The reply carries the control generation it was read under.
-        #expect(model.replyTarget(requestID: "q-018") == .send(generation: 5))
-        #expect(model.replyTarget(requestID: "q-allow") == .send(generation: 5))
+        #expect(model.needsYou.replyTarget(requestID: "q-018") == .send(generation: 5))
+        #expect(model.needsYou.replyTarget(requestID: "q-allow") == .send(generation: 5))
 
         // Hand back: the action goes at once, and the question is not dropped.
         let returned = run([worker("w", control: control(held: false, generation: 6))], requests)
-        model.runs = [returned]
-        #expect(model.pending.isEmpty)
+        model.agents.runs = [returned]
+        #expect(model.needsYou.pending.isEmpty)
         let back = try presented("w", in: RunContent(run: returned))
         #expect(back.request == nil)
         #expect(back.observedRequests.map(\.id) == ["q-018", "q-allow"])
@@ -181,20 +181,20 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
         let requests = [question("q-018", worker: "w")]
         let taken = run([worker("w", control: control(held: true, generation: 5))], requests)
         let model = model(taken)
-        let stale = try #require(model.pending.first)
+        let stale = try #require(model.needsYou.pending.first)
 
         // The service reports the hand-back while the reply field is still on screen.
-        model.runs = [run([worker("w", control: control(held: false, generation: 6))], requests)]
-        #expect(await model.reply(requestID: "q-018", text: "No") == false)
-        #expect(model.notice?.contains("q-018") == true)
-        #expect(model.notice?.contains("Take control of w") == true)
-        #expect(model.sending.isEmpty)
+        model.agents.runs = [run([worker("w", control: control(held: false, generation: 6))], requests)]
+        #expect(await model.needsYou.reply(requestID: "q-018", text: "No") == false)
+        #expect(model.agents.notice?.contains("q-018") == true)
+        #expect(model.agents.notice?.contains("Take control of w") == true)
+        #expect(model.needsYou.sending.isEmpty)
 
         // The item a surface captured earlier is checked against the current state too.
-        model.notice = nil
-        #expect(await model.reply(to: stale, text: "No") == false)
-        #expect(model.notice?.contains("the coordinator") == true)
-        #expect(model.sending.isEmpty)
+        model.agents.notice = nil
+        #expect(await model.needsYou.reply(to: stale, text: "No") == false)
+        #expect(model.agents.notice?.contains("the coordinator") == true)
+        #expect(model.needsYou.sending.isEmpty)
     }
 
     // MARK: The coordinator's own questions
@@ -203,9 +203,9 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
         let requests = [question("q-escalate", worker: "lead"), question("q-worker", worker: "w")]
         let run = run([worker("w", control: control(held: false))], requests)
         let model = model(run)
-        #expect(model.pending.map(\.id) == ["q-escalate"])
+        #expect(model.needsYou.pending.map(\.id) == ["q-escalate"])
         // A coordinator's own request carries no generation: the reply request is unchanged.
-        #expect(model.replyTarget(requestID: "q-escalate") == .send(generation: nil))
+        #expect(model.needsYou.replyTarget(requestID: "q-escalate") == .send(generation: nil))
         let content = RunContent(run: run)
         #expect(content.awaiting.map(\.id) == ["q-escalate"])
         #expect(content.coordinator?.request?.id == "q-escalate")
@@ -217,16 +217,16 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
     @Test func aWorkerWithoutAControlRecordAnswersAsBefore() throws {
         let run = run([worker("legacy")], [question("q-1", worker: "legacy")])
         let model = model(run)
-        #expect(model.pending.map(\.id) == ["q-1"])
-        #expect(model.replyTarget(requestID: "q-1") == .send(generation: nil))
+        #expect(model.needsYou.pending.map(\.id) == ["q-1"])
+        #expect(model.needsYou.replyTarget(requestID: "q-1") == .send(generation: nil))
         #expect(try presented("legacy", in: RunContent(run: run)).request?.id == "q-1")
     }
 
     @Test func anAnsweredOrUnknownRequestHasNoTarget() {
         let run = run([worker("w", control: control(held: true))], [question("q-done", worker: "w", status: "answered")])
         let model = model(run)
-        #expect(model.replyTarget(requestID: "q-done") == .gone)
-        #expect(model.replyTarget(requestID: "q-missing") == .gone)
+        #expect(model.needsYou.replyTarget(requestID: "q-done") == .gone)
+        #expect(model.needsYou.replyTarget(requestID: "q-missing") == .gone)
     }
 
     // MARK: The reply request
@@ -295,10 +295,10 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
     /// route, so worker control does not gate it: its scope is the bound session, as before.
     @Test func structuredRequestsAreNotGatedByWorkerControl() {
         let scope = ElicitationScope(workerID: "w", session: session)
-        #expect(model(run([worker("w", control: control(held: false))], [])).elicitationScope("w") == scope)
-        #expect(model(run([worker("w", control: control(held: true))], [])).elicitationScope("w") == scope)
+        #expect(model(run([worker("w", control: control(held: false))], [])).needsYou.elicitationScope("w") == scope)
+        #expect(model(run([worker("w", control: control(held: true))], [])).needsYou.elicitationScope("w") == scope)
         // The coordinator has no such panel, as before.
-        #expect(model(run([], [])).elicitationScope("lead") == nil)
+        #expect(model(run([], [])).needsYou.elicitationScope("lead") == nil)
     }
 
     // MARK: The preview's sample workspace

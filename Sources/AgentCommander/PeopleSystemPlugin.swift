@@ -4,19 +4,30 @@ import SwiftUI
 // What People contributes to the main window, in one place: its mode with the People place and
 // the profile row, the page that draws the place, and the mode's key. The shell reaches all of
 // it through the contribution registry (ShellContributions.swift, ShellPages.swift,
-// CockpitShortcuts.swift).
+// CockpitShortcuts.swift). Its launch work and its invite link are here too; the app delegate
+// asks every plugin for them (SingleInstanceLaunch.swift).
+//
+//   PeoplePresence          the person's presence as the shell's profile: titles, lamps, choices
+//   PeopleNavigationInput   the profile and the admin fact, as values, for one window's navigation
+//   PeopleWindowSession     both for one window, read from the network model each time they are
+//                           asked for, with the presence pick and the network panel's window
 
 struct PeopleSystemPlugin: CommanderSystemPlugin {
-    let id = "commander.people"
+    static let pluginID = "commander.people"
+    let id = PeopleSystemPlugin.pluginID
     let name = "People"
 
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
-        let place = SystemPlugins.row(LiveShell.people, "People", "person.2", count: state.network.friendsOnline, noun: "friends online")
+        // Friends online is the network's. The profile row is People's own: signed out, with no
+        // name, where the window files nothing for it.
+        let network = state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] ?? ShellNetwork()
+        let people = state[id, as: PeopleNavigationInput.self] ?? PeopleNavigationInput()
+        let place = SystemPlugins.row(LiveShell.people, "People", "person.2", count: network.friendsOnline, noun: "friends online")
         let mode = CommanderMode(id: "people", title: "People", symbol: "person.2", sections: [
             CommanderPlaceGroup(id: "people", title: "People", placeIDs: [place.id])
         ])
         var contribution = NavigationContribution(mode: mode, order: 300, places: [place])
-        contribution.profile = state.network.profile
+        contribution.profile = people.profile
         return contribution
     }
 
@@ -25,11 +36,123 @@ struct PeopleSystemPlugin: CommanderSystemPlugin {
     /// People is drawn by the network page, so its state stays when the window comes from Network.
     var pages: [PageContribution] {
         [PageContribution("\(id).people", places: [NetworkPlace.people]) { context in
-            context.shell.networkPage.map { $0(context.place, context.show) }
+            context.shell.sessions.networkSession?.page.map { $0(context.place, context.show) }
         }]
     }
 
     // MARK: Commands
 
     var commands: [CockpitShortcut] { [.mode(2, name)] }
+
+    // MARK: Launch and links
+
+    /// Keeps the activity feed arriving for notifications while the tray is closed.
+    @MainActor func applicationDidFinishLaunching() {
+        MultiplayerModel.shared.startActivityWatch()
+    }
+
+    /// An invite (`agentcommander://join…`): the network tray opens in its own window on the
+    /// add-server page, filled in from the link. The join flow takes every address of the scheme,
+    /// so only a join link is handed to it: any other would read as a broken invite.
+    @MainActor func open(urls: [URL]) {
+        guard let invite = CommanderExternalLink.first(in: urls).invite else { return }
+        MultiplayerLinkWindow.open([invite], in: MultiplayerModel.shared)
+    }
+}
+
+// MARK: - Presence as the shell's profile
+
+/// The person's presence in the shell's own terms. The shell draws a status and offers choices by
+/// ID (`CommanderProfile`); what each one means is decided here.
+enum PeoplePresence {
+    /// The five choices, in the order the menus list them. A choice's ID is its wire word.
+    static let choices: [CommanderProfile.Choice] = MultiplayerPresenceChoice.allCases.map { choice in
+        CommanderProfile.Choice(id: choice.rawValue, title: choice.title, preview: status(preview(choice)),
+                                spokenPrefix: choice == .auto ? choice.title : nil)
+    }
+
+    /// The profile for a presence and a choice. A nil presence reads "Signed out".
+    static func profile(name: String, handle: String, presence: MultiplayerPersonPresence?,
+                        choice: MultiplayerPresenceChoice?) -> CommanderProfile {
+        CommanderProfile(name: name, handle: handle, status: presence.map(status), choices: choices, chosen: choice?.rawValue)
+    }
+
+    /// The profile of the person the first signed-in server names.
+    static func profile(servers: [MultiplayerServerSummary], presence: MultiplayerPersonPresence?,
+                        choice: MultiplayerPresenceChoice?) -> CommanderProfile {
+        let handle = servers.first { $0.signedIn && !$0.handle.isEmpty }?.handle.multiplayerDisplay ?? ""
+        return profile(name: handle, handle: handle, presence: presence, choice: choice)
+    }
+
+    static func status(_ presence: MultiplayerPersonPresence) -> CommanderProfile.Status {
+        CommanderProfile.Status(title: presence.title, lamp: presence.lamp)
+    }
+
+    /// What a choice shows until the servers answer. Auto starts online.
+    private static func preview(_ choice: MultiplayerPresenceChoice) -> MultiplayerPersonPresence {
+        switch choice {
+        case .auto, .online: .online
+        case .away: .away
+        case .busy: .busy
+        case .dnd: .dnd
+        }
+    }
+}
+
+/// What People gives a window's navigation: the profile row, and whether the person administers a
+/// server. The root files it under People's ID and hands the admin fact to the network's input,
+/// which Teams reads (SystemPluginList.swift).
+struct PeopleNavigationInput: Equatable {
+    var profile: CommanderProfile
+    var isAdmin: Bool
+
+    init(profile: CommanderProfile = PeoplePresence.profile(name: "", handle: "", presence: nil, choice: nil),
+         isAdmin: Bool = false) {
+        self.profile = profile
+        self.isAdmin = isAdmin
+    }
+
+    /// Reads the network model. Every property read here is observed by the view that calls it.
+    @MainActor init(model: MultiplayerModel) {
+        profile = PeoplePresence.profile(servers: model.servers, presence: model.shownPresence,
+                                         choice: model.effectivePresenceChoice)
+        isAdmin = model.servers.contains { model.isAdmin($0.id) }
+    }
+}
+
+/// People as one window reads it. The state is read from its source each time it is asked for, so
+/// a view that asks follows the model behind it.
+@MainActor final class PeopleWindowSession: WindowSession {
+    private let read: @MainActor () -> PeopleNavigationInput
+    private let pickChoice: @MainActor (String) -> Void
+    /// Shows the network panel in its own window: the one an invite link opens.
+    let showNetworkPanel: @MainActor () -> Void
+
+    /// A window drawn from fixed values: a preview, a render or a test.
+    init(input: PeopleNavigationInput = PeopleNavigationInput(), pick: @escaping @MainActor (String) -> Void = { _ in },
+         showNetworkPanel: @escaping @MainActor () -> Void = {}) {
+        read = { input }
+        pickChoice = pick
+        self.showNetworkPanel = showNetworkPanel
+    }
+
+    /// The live window: the same model methods the tray calls.
+    init(model: MultiplayerModel) {
+        read = { PeopleNavigationInput(model: model) }
+        pickChoice = { id in
+            guard let choice = MultiplayerPresenceChoice(rawValue: id) else { return }
+            model.setPresence(choice)
+        }
+        showNetworkPanel = { MultiplayerLinkWindow.show(model) }
+    }
+
+    var navigationInput: PeopleNavigationInput { read() }
+    var profile: CommanderProfile { read().profile }
+
+    /// Sets the presence choice with that ID on every signed-in server. An unknown ID changes nothing.
+    func pick(_ id: String) { pickChoice(id) }
+}
+
+extension WindowSessions {
+    var peopleSession: PeopleWindowSession? { session(PeopleWindowSession.self, for: PeopleSystemPlugin.pluginID) }
 }

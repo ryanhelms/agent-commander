@@ -644,8 +644,9 @@ private struct WallHost: View {
         if shell { store.ui.shellPlace = LiveShell.wall }
         return CockpitScreen(content: DesignFixture.content(for: store), ui: store.ui, actions: DesignFixture.actions(for: store),
                              fixtureNavigation: shell ? nil : DesignFixture.navigation(for: store),
-                             shell: shell ? ShellContext(network: ShellLiveTests.network, chrome: .drawn, now: ShellLiveTests.now,
-                                                         wall: WallRenderTests.sample(), wallActions: WallLiveWorkActions()) : nil)
+                             shell: shell ? ShellContext(sessions: .values(network: ShellLiveTests.network,
+                                                                           wall: WallRenderTests.sample(), wallActions: WallLiveWorkActions()),
+                                                         chrome: .drawn, now: ShellLiveTests.now) : nil)
     }
 
     /// Headless pictures of every wall stage. Skipped unless WORKSPACE_RENDER_DIR names a folder:

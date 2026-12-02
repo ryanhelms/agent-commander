@@ -215,8 +215,11 @@ struct NeedsYouReplyField: View {
     let subject: String
     let send: () -> Void
     let cancel: () -> Void
-    @FocusState private var focused: Bool
+    /// The field's leaf in the keyboard focus of the window that draws it, by the full request ID.
+    let requestID: String
+    let focus: WindowFocusScope
 
+    private var focused: Bool { focus.wrappedValue == requestID }
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
@@ -224,7 +227,7 @@ struct NeedsYouReplyField: View {
             TextField("Answer \(subject)", text: $draft)
                 .textFieldStyle(.plain)
                 .themeType(theme.type.body)
-                .focused($focused)
+                .focused(focus, equals: requestID)
                 .onSubmit { if !isEmpty { send() } }
                 .themeField(focused: focused)
                 .accessibilityIdentifier("needs-you-reply-field")
@@ -235,7 +238,7 @@ struct NeedsYouReplyField: View {
                 .buttonStyle(ThemeButtonStyle(prominent: true, compact: true))
                 .disabled(isEmpty)
         }
-        .onAppear { focused = true }
+        .onAppear { focus.wrappedValue = requestID }
     }
 }
 
@@ -252,6 +255,8 @@ struct NeedsYouRow: View {
     let choose: (NeedsYouVerb) -> Void
     let sendReply: () -> Void
     let cancelReply: () -> Void
+    /// The reply field's scope in the keyboard focus of the window that draws the row.
+    let replyFocus: WindowFocusScope
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s + 2) {
@@ -294,7 +299,8 @@ struct NeedsYouRow: View {
                 .frame(width: NeedsYouLayout.answerWidth, alignment: .trailing)
             }
             if isReplying, item.isPending {
-                NeedsYouReplyField(draft: $draft, subject: item.origin.name, send: sendReply, cancel: cancelReply)
+                NeedsYouReplyField(draft: $draft, subject: item.origin.name, send: sendReply, cancel: cancelReply,
+                                   requestID: item.id, focus: replyFocus)
                     .padding(.leading, NeedsYouLayout.originWidth + Space.m + 2)
             }
         }
@@ -315,6 +321,8 @@ struct NeedsYouList: View {
     let items: [NeedsYouItem]
     let decide: (String, NeedsYouDecision) -> Void
     let open: (String) -> Void
+    /// The keyboard focus of the window that draws the list. The rows bind its row scope.
+    let focus: WindowFocus
     /// Where Reply goes when the answer is written somewhere else (the live Attention surfaces).
     /// Nil opens the reply field under the row.
     var reply: ((String) -> Void)? = nil
@@ -332,13 +340,21 @@ struct NeedsYouList: View {
     /// The question being answered, and its text so far. Presentation state of this list.
     @State private var replyingID: String?
     @State private var draft = ""
-    /// The row whose opening control has keyboard focus, and the one VoiceOver is on. Each row
-    /// binds both to its one button.
-    @FocusState private var focusedRow: String?
+    /// The row whose opening control has keyboard focus: the window's row scope, which reads as
+    /// nil while the keyboard is anywhere else. And the row VoiceOver is on, which is the list's
+    /// own. Each row binds both to its one button.
+    private var rows: WindowFocusScope { focus.needsYouRows }
+    private var focusedRow: String? {
+        get { rows.wrappedValue }
+        nonmutating set { rows.wrappedValue = newValue }
+    }
     @AccessibilityFocusState private var spokenRow: String?
 
     /// The return in progress, from the review closing until the row holds focus or the list gives up.
     @State private var returning: NeedsYouRowReturn?
+    /// Whether the rows are drawn. The window's focus outlives the list, so a request that was
+    /// waiting when the page left must not be made: it would take the keyboard from another page.
+    @State private var presence = NeedsYouListPresence()
 
     /// How long after a review closes focus is asked for its row, then how long after each request
     /// its outcome is read back and, if the row does not hold focus, asked again. SwiftUI drops a
@@ -375,7 +391,7 @@ struct NeedsYouList: View {
                 returning = first
                 Task { @MainActor in
                     try? await Task.sleep(for: Self.returnDelays[0])
-                    if returning == first { askForFocus(first) }
+                    if presence.isShown, returning == first { askForFocus(first) }
                 }
             }
             // This runs in the SwiftUI update that carried a request, so what is read back after
@@ -388,7 +404,7 @@ struct NeedsYouList: View {
                 }
                 Task { @MainActor in
                     try? await Task.sleep(for: Self.returnDelays[asked.attempt + 1])
-                    guard returning == asked else { return }
+                    guard presence.isShown, returning == asked else { return }
                     let next = asked.next(focused: focusedRow, listed: items.map(\.id), lastPress: NeedsYouRowReturn.lastPress())
                     returning = next
                     if let next { askForFocus(next) }
@@ -398,11 +414,17 @@ struct NeedsYouList: View {
             .onChange(of: selectedID) { _, open in
                 if open != nil { returning = nil }
             }
+            // Leaving the page ends the return, so no later request reaches the window's focus.
+            .onAppear { presence.isShown = true }
+            .onDisappear {
+                presence.isShown = false
+                returning = nil
+            }
         }
     }
 
     /// Asks for keyboard and VoiceOver focus on the return's row, unless the person has put the
-    /// keyboard on another row by now.
+    /// keyboard on another row by now. The keyboard's request goes to the window's focus.
     private func askForFocus(_ next: NeedsYouRowReturn) {
         guard focusedRow == nil || focusedRow == next.row else {
             returning = nil
@@ -414,7 +436,7 @@ struct NeedsYouList: View {
     }
 
     @ViewBuilder private func row(_ item: NeedsYouItem) -> some View {
-        let focus = NeedsYouRowFocus(keyboard: $focusedRow, voiceOver: $spokenRow)
+        let focus = NeedsYouRowFocus(keyboard: rows, voiceOver: $spokenRow)
         let copy = copyLink.map { copy in { copy(item.id) } }
         if compact {
             NeedsYouCompactRow(item: item, isSelected: item.id == selectedID, open: { open(item.id) },
@@ -433,7 +455,8 @@ struct NeedsYouList: View {
                         cancelReply: {
                             replyingID = nil
                             draft = ""
-                        })
+                        },
+                        replyFocus: self.focus.needsYouReplies)
         }
     }
 
@@ -455,6 +478,13 @@ struct NeedsYouList: View {
             replyingID = item.id
         }
     }
+}
+
+/// Whether a list's rows are drawn, read by a focus request that waited through a delay. A
+/// reference, so the answer is true after the list's view is gone.
+@MainActor final class NeedsYouListPresence {
+    var isShown = true
+    nonisolated init() {}
 }
 
 extension NeedsYouRowReturn {
@@ -493,6 +523,10 @@ struct NeedsYouPage: View {
     var notice: String? = nil
     /// Opens a request in place. Nil keeps `open` as the row's only way in.
     var review: NeedsYouReviewContext? = nil
+    /// The keyboard focus of the window that draws the page: the live shell hands its own down.
+    /// Nil only where the page is drawn alone (a preview, a render or a test); it then keeps a
+    /// holder of its own (`WindowFocusHolder`).
+    var focus: WindowFocus? = nil
 
     private var readouts: [ShellReadout] {
         var cells = [
@@ -515,32 +549,40 @@ struct NeedsYouPage: View {
     }
 
     var body: some View {
-        if let review {
-            GeometryReader { geometry in reviewed(review, width: geometry.size.width) }
+        if let focus {
+            page(focus)
         } else {
-            list(compact: false)
+            WindowFocusHolder { page($0) }
+        }
+    }
+
+    @ViewBuilder private func page(_ focus: WindowFocus) -> some View {
+        if let review {
+            GeometryReader { geometry in reviewed(review, width: geometry.size.width, focus) }
+        } else {
+            list(compact: false, focus: focus)
         }
     }
 
     /// The list with the open request beside it, or under the full view. The list stays in place
     /// under a full view, so closing it returns to the same row at the same scroll position.
-    private func reviewed(_ review: NeedsYouReviewContext, width: CGFloat) -> some View {
+    private func reviewed(_ review: NeedsYouReviewContext, width: CGFloat, _ focus: WindowFocus) -> some View {
         let subject = review.state.subject(in: inbox, detail: review.detail, now: review.now)
         let shown = subject.map { _ in NeedsYouReviewLayout.shown(review.state.mode, width: width) }
         return HStack(spacing: 0) {
-            list(compact: shown == .aside, review: review, selectedID: subject?.id)
+            list(compact: shown == .aside, focus: focus, review: review, selectedID: subject?.id)
                 .frame(width: shown == .aside ? NeedsYouReviewLayout.listWidth : nil)
                 .disabled(shown == .full)
                 .accessibilityHidden(shown == .full)
             if shown == .aside, let subject {
                 ThemeRule(vertical: true)
-                panel(subject, shown: .aside, review, width: width)
+                panel(subject, shown: .aside, review, width: width, focus)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: theme.motion.travel)))
             }
         }
         .overlay {
             if shown == .full, let subject {
-                panel(subject, shown: .full, review, width: width).transition(.opacity)
+                panel(subject, shown: .full, review, width: width, focus).transition(.opacity)
             }
         }
         .animation(theme.motion.animation(theme.motion.standard), value: shown)
@@ -549,10 +591,11 @@ struct NeedsYouPage: View {
     }
 
     private func panel(_ subject: NeedsYouReviewSubject, shown: NeedsYouReviewMode, _ review: NeedsYouReviewContext,
-                       width: CGFloat) -> some View {
+                       width: CGFloat, _ focus: WindowFocus) -> some View {
         NeedsYouReview(subject: subject, shown: shown, mode: review.state.mode,
                        offersAside: NeedsYouReviewLayout.fitsAside(width: width),
                        link: NeedsYouRequestLink(id: subject.id)?.url.absoluteString,
+                       replyFocus: focus.needsYouReplies,
                        draft: review.draft, isSending: review.isSending, isOnline: review.isOnline) { action in
             switch action {
             case .close: review.close(inbox.ordered.map(\.id))
@@ -575,7 +618,8 @@ struct NeedsYouPage: View {
         review.remember(next)
     }
 
-    private func list(compact: Bool, review: NeedsYouReviewContext? = nil, selectedID: String? = nil) -> some View {
+    private func list(compact: Bool, focus: WindowFocus, review: NeedsYouReviewContext? = nil,
+                      selectedID: String? = nil) -> some View {
         var copyLink: ((String) -> Void)?
         if let review {
             copyLink = { id in
@@ -601,7 +645,7 @@ struct NeedsYouPage: View {
                     if let notice {
                         ShellLoadNote(text: notice, lamp: .error).accessibilityIdentifier("needs-you-notice")
                     }
-                    NeedsYouList(items: inbox.ordered, decide: decide, open: review?.open ?? open, reply: reply,
+                    NeedsYouList(items: inbox.ordered, decide: decide, open: review?.open ?? open, focus: focus, reply: reply,
                                  opensReview: review != nil, compact: compact, selectedID: selectedID, returnTo: review?.state.returnTo,
                                  copyLink: copyLink)
                 }
