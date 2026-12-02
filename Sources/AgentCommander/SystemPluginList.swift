@@ -20,6 +20,11 @@ extension SystemPlugins {
     ]
 }
 
+extension ShellNetwork {
+    /// The live Network snapshot used by the shell and its window session.
+    @MainActor init(model: MultiplayerModel) { self.init(projecting: model) }
+}
+
 extension WindowSessions {
     /// The sessions of a window drawn from fixed values: a preview, a render or a test. The live
     /// window files sessions that read its models instead (CockpitView). A value left out files
