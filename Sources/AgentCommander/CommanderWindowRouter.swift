@@ -129,7 +129,7 @@ extension CommanderOpenRequest {
         // Approvals says "Looking", then "Not found", for an approval no list holds.
         // Knowledge does the same for an item, and its version, that no library lists yet.
         // Hand-offs does the same for a hand-off the person's own sent list does not hold.
-        case .approval, .knowledge, .handoff, .person, .thread: return true
+        case .approval, .knowledge, .handoff, .person, .thread, .fanout: return true
         default: return false
         }
     }
@@ -427,7 +427,12 @@ extension CommanderOpenDestination {
                 network.openThread(request, title: title, on: server)
             }
         case .audit(let resource): network.openAudit(resource, on: server)
-        case .fanout(let request): network.openWork(.fanout, request: request, on: server)
+        case .fanout(let request):
+            if isAwaited {
+                network.openLinkedFanout(request, on: server)
+            } else {
+                network.openWork(.fanout, request: request, on: server)
+            }
         case .group(let id): teams.selection.group = TeamsKey.make(id, on: server)
         case .workspace(let id, let band, let card):
             let key = TeamsKey.make(id, on: server)

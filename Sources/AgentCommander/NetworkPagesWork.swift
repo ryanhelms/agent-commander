@@ -833,8 +833,9 @@ struct NetworkFanoutPage: View {
     private func review(width: CGFloat, focus: WindowFocusScope) -> some View {
         let state = pages.content, actions = pages.actions
         let rows = state.fanoutRows
-        let target = NetworkFanoutTarget(route: state.route)
-        let selected = target.flatMap(state.listedFanout)
+        let open = NetworkFanoutTarget(route: state.route)
+        let target = open ?? state.linkedFanout?.target
+        let selected = open.flatMap(state.listedFanout)
         let review = pages.selection.fanoutReview
         let shown = target.map { NeedsYouReviewLayout.shown(review.mode(for: $0.rowID), width: width) }
         return NetworkPageScaffold(place: NetworkPlace.fanout, pages: pages) {
@@ -845,7 +846,10 @@ struct NetworkFanoutPage: View {
                     ShellBandHeading(title: "Sent by you", count: "\(rows.count)")
                     NetworkWorkTable(rows: rows, selected: selected == nil ? nil : target?.rowID, now: state.now,
                                      compact: true, empty: "You have sent no fan-out yet.",
-                                     focus: (rows: focus, voiceOver: $spokenRow)) { row in
+                                     focus: (rows: focus, voiceOver: $spokenRow),
+                                     copyLink: { row in
+                                         NetworkFanoutLink(target: NetworkFanoutTarget(server: row.server, request: row.request))?.copy()
+                                     }, linkSubject: "Fan-out") { row in
                         actions.openFanout(row.request, row.server)
                     }
                     .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.id),
@@ -896,8 +900,10 @@ struct NetworkFanoutPage: View {
     }
 
     private func bar(_ target: NetworkFanoutTarget, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
-        NeedsYouReviewBar(shown: shown, mode: pages.selection.fanoutReview.mode(for: target.rowID),
-                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+        let link = pages.content.linkedFanout == nil && pages.content.listedFanout(target) != nil
+            ? NetworkFanoutLink(target: target) : nil
+        return NeedsYouReviewBar(shown: shown, mode: pages.selection.fanoutReview.mode(for: target.rowID),
+                          offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link?.url?.absoluteString,
                           origin: NetworkPlace.title(NetworkPlace.fanout), identifier: "network-fanout-review",
                           subject: "fan-out") { action in
             var selection = pages.selection
@@ -909,7 +915,9 @@ struct NetworkFanoutPage: View {
             case .setMode(let mode):
                 selection.fanoutReview.setMode(mode, for: target.rowID)
                 pages.actions.select(selection)
-            case .copy, .answer, .choose, .openSource:
+            case .copy:
+                link?.copy()
+            case .answer, .choose, .openSource:
                 break
             }
         }
@@ -936,6 +944,16 @@ struct NetworkFanoutPage: View {
     @ViewBuilder private func detail(_ selected: MultiplayerFanout?, target: NetworkFanoutTarget) -> some View {
         if let selected {
             compare(selected, target: target)
+        } else if let linked = pages.content.linkedFanout {
+            VStack(alignment: .leading, spacing: Space.s) {
+                NetworkInspectorNote(text: linked.isSettled
+                    ? "No fan-out with this ID is listed for you on the server this link names."
+                    : "Looking for this fan-out…")
+                NeedsYouFactList(facts: [
+                    NeedsYouFact(label: "Fan-out", value: linked.target.request, isData: true),
+                    NeedsYouFact(label: "Server", value: linked.target.server, isData: true)
+                ])
+            }
         } else {
             NetworkInspectorNote(text: "This fan-out is no longer listed.")
         }

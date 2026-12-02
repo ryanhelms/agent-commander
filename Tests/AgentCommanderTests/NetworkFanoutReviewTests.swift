@@ -85,6 +85,46 @@ private let fanoutRenderDirectory = ProcessInfo.processInfo.environment["NETWORK
         #expect(destination == nil)
     }
 
+    @Test func aLinkedComparisonUsesOnlyTheNamedViewerAndSentList() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("network-fanout-link-review")
+        defer { model.close() }
+        let state = NetworkPagesLiveState()
+        let (intents, actions) = NetworkPagesLiveTests.pages(model, state)
+        let live = model.share.live
+        let server = MultiplayerRemoteTests.home
+        let target = NetworkFanoutTarget(server: server, request: "rq-fanout-1")
+        let elsewhere = NetworkFanoutTarget(server: "unknown-relay", request: target.request)
+        let viewer = try #require(live.fanoutViewer(on: server))
+
+        state.open(linkedFanout: elsewhere, viewer: nil, grace: .zero)
+        await intents.readFanouts()
+        #expect(state.route == .home)
+        #expect(state.linkedFanout?.target == elsewhere)
+        #expect(NetworkPagesContent(model: model, state: state).listedFanout(elsewhere) == nil)
+
+        // An existing link tied to the old account cannot adopt its successor's matching ID.
+        let old = MultiplayerLiveModel.FanoutViewer(session: viewer.session, handle: "previous-account")
+        state.open(linkedFanout: target, viewer: old, grace: .zero)
+        await intents.readFanouts()
+        let listed = try #require(live.visibleFanouts(on: server).first { $0.request == target.request })
+        let child = try #require(listed.children.first)
+        #expect(state.route == .home)
+        #expect(state.linkedFanout?.viewer == old)
+        actions.chooseWinner(child.id, target.request, server)
+        #expect(live.winner(of: target.request, on: server) == nil)
+
+        // A cold link can wait before the viewer is available, then bind to the actual list.
+        state.open(linkedFanout: target, viewer: nil)
+        await intents.readFanouts()
+        #expect(state.linkedFanout == nil)
+        #expect(NetworkFanoutTarget(route: state.route) == target)
+
+        state.open(.home)
+        intents.openLinkedFanout(target.request, on: target.server)
+        #expect(NetworkFanoutTarget(route: state.route) == target)
+        #expect(live.winner(of: target.request, on: server) == nil)
+    }
+
     @Test(.enabled(if: fanoutRenderDirectory != nil)) func drawsBesideAndCompactFanoutReview() async throws {
         let folder = URL(fileURLWithPath: try #require(fanoutRenderDirectory), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

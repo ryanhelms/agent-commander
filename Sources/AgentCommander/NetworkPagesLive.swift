@@ -63,6 +63,7 @@ extension NetworkPagesContent {
         linkedApproval = state.linkedApproval
         linkedHandoff = state.linkedHandoff
         linkedThread = state.linkedThread
+        linkedFanout = state.linkedFanout
         servers = model.servers.map { summary in
             var server = Server(summary: summary)
             let session = model.session(summary.id)
@@ -363,6 +364,22 @@ final class NetworkPagesLiveState {
         }
     }
 
+    var linkedFanout: NetworkLinkedFanout?
+    private var fanoutLinkOpen = 0
+
+    func open(linkedFanout target: NetworkFanoutTarget, viewer: MultiplayerLiveModel.FanoutViewer?,
+              grace: Duration = CommanderOpenRequest.linkGrace) {
+        open(.home)
+        linkedFanout = NetworkLinkedFanout(target: target, viewer: viewer)
+        fanoutLinkOpen += 1
+        let opened = fanoutLinkOpen
+        Task { [weak self] in
+            try? await Task.sleep(for: grace)
+            guard let self, self.fanoutLinkOpen == opened, self.linkedFanout?.target == target else { return }
+            self.linkedFanout?.isSettled = true
+        }
+    }
+
     private var friendLinkOpen = 0
 
     /// The People page resolves the friend against its own visible lists. Opening a link only
@@ -401,6 +418,7 @@ final class NetworkPagesLiveState {
         linkedApproval = nil
         linkedHandoff = nil
         linkedThread = nil
+        linkedFanout = nil
         confirmingTrust = nil
         confirmingPost = false
         selection.apply = nil
@@ -450,7 +468,12 @@ struct LiveNetworkPage: View {
             }
         }
         .task(id: place == NetworkPlace.fanout ? model.threadViewers : nil) {
-            if place == NetworkPlace.fanout { await model.share.live.loadSentFanoutsIfNeeded() }
+            if place == NetworkPlace.fanout {
+                await LiveNetworkIntents(model: model, state: state, go: go).readFanouts()
+            }
+        }
+        .onChange(of: linkedFanoutIsListed) { _, listed in
+            if listed { LiveNetworkIntents(model: model, state: state, go: go).resolveLinkedFanout() }
         }
         // The band says how the last action on this page ended. It does not follow to another page,
         // and what an action on a Teams page or in the tray said does not arrive with the window.
@@ -459,6 +482,7 @@ struct LiveNetworkPage: View {
             model.dismissFailure()
         }
         .onChange(of: place) { previous, _ in
+            if previous == NetworkPlace.fanout { state.linkedFanout = nil }
             if previous == NetworkPlace.threads {
                 state.threadToOpen = nil
                 state.linkedThread = nil
@@ -467,6 +491,7 @@ struct LiveNetworkPage: View {
             model.dismissFailure()
         }
         .onDisappear {
+            if place == NetworkPlace.fanout { state.linkedFanout = nil }
             if place == NetworkPlace.threads {
                 state.threadToOpen = nil
                 state.linkedThread = nil
@@ -474,6 +499,11 @@ struct LiveNetworkPage: View {
             model.dismissNotice()
             model.dismissFailure()
         }
+    }
+
+    private var linkedFanoutIsListed: Bool {
+        guard place == NetworkPlace.fanout, let target = state.linkedFanout?.target else { return false }
+        return model.share.live.visibleFanouts(on: target.server).contains { $0.request == target.request }
     }
 
     /// Opens what a place shows first: the audit log of the first server you're signed in to.
@@ -674,6 +704,27 @@ struct LiveNetworkIntents {
         case .audit(let resource): openAudit(resource, on: server)
         default: break
         }
+    }
+
+    func openLinkedFanout(_ request: String, on server: String) {
+        let target = NetworkFanoutTarget(server: server, request: request)
+        state.open(linkedFanout: target, viewer: live.fanoutViewer(on: server))
+        resolveLinkedFanout()
+        if state.linkedFanout != nil { Task { await readFanouts() } }
+    }
+
+    func readFanouts() async {
+        resolveLinkedFanout()
+        await live.loadSentFanoutsIfNeeded()
+        if !Task.isCancelled { resolveLinkedFanout() }
+    }
+
+    func resolveLinkedFanout() {
+        guard let linked = state.linkedFanout,
+              let viewer = live.fanoutViewer(on: linked.target.server) else { return }
+        if linked.viewer == nil { state.linkedFanout?.viewer = viewer }
+        guard linked.viewer == nil || linked.viewer == viewer else { return }
+        openWork(.fanout, request: linked.target.request, on: linked.target.server)
     }
 
     /// Opens a hand-off, a review or a fan-out you sent. It is in the model's lists already.

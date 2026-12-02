@@ -119,6 +119,7 @@ struct NetworkPagesContent {
     /// The hand-off a link named, while the route still names it (NetworkHandoffLink.swift).
     var linkedHandoff: NetworkLinkedHandoff? = nil
     var linkedThread: NetworkLinkedThread? = nil
+    var linkedFanout: NetworkLinkedFanout? = nil
     var servers: [Server] = []
     /// The latest status or result of a hand-off, by request.
     var reports: [String: MultiplayerHandoffReport] = [:]
@@ -667,7 +668,7 @@ extension MultiplayerSharePage {
 }
 
 /// A sent fan-out is identified by its relay and request together.
-struct NetworkFanoutTarget: Equatable {
+struct NetworkFanoutTarget: Equatable, Sendable {
     let server: String
     let request: String
 

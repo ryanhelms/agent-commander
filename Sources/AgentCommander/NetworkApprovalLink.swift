@@ -163,6 +163,7 @@ extension NetworkSystemPlugin {
             NetworkApprovalLink(url: url)?.request
                 ?? NetworkHandoffLink(url: url)?.request
                 ?? NetworkThreadLink(address: url.absoluteString)?.request
+                ?? NetworkFanoutLink(address: url.absoluteString)?.request
         }.last
     }
 }
