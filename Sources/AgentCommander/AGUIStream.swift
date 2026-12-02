@@ -225,6 +225,23 @@ enum AGUIStream {
     /// `sections` is told the state's `plugins` member each time it changes, and once for each
     /// new connection: every plugin's projection section, by name.
     static func follow(socket: String, sections: (@Sendable (AGUIValue?) -> Void)? = nil) -> AsyncThrowingStream<[Run], Error> {
+        follow(socket: socket, sections: sections) { $0.runs }
+    }
+
+    struct WorkspaceUpdate: Sendable {
+        let runs: [Run]
+        let pluginSections: AGUIValue?
+    }
+
+    /// The runs and plugin sections at the same reducer revision.
+    static func followWorkspace(socket: String, sections: (@Sendable (AGUIValue?) -> Void)? = nil) -> AsyncThrowingStream<WorkspaceUpdate, Error> {
+        follow(socket: socket, sections: sections) { $0 }
+    }
+
+    private static func follow<Output: Sendable>(
+        socket: String, sections: (@Sendable (AGUIValue?) -> Void)?,
+        project: @escaping @Sendable (WorkspaceUpdate) -> Output
+    ) -> AsyncThrowingStream<Output, Error> {
         // Every event is applied in order. A slow viewer only needs the newest fully reduced
         // state, so states it has not taken yet are replaced and nothing accumulates.
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { output in
@@ -233,9 +250,9 @@ enum AGUIStream {
                 do {
                     while true {
                         do {
-                            try await connect(socket: socket, sections: sections) { runs, fromDelta in
+                            try await connect(socket: socket, sections: sections) { update, fromDelta in
                                 if fromDelta { resyncs = 0 }
-                                output.yield(runs)
+                                output.yield(project(update))
                             }
                         } catch is AGUIValueError {
                             // A frame that cannot be applied leaves the last state in place.
@@ -257,7 +274,7 @@ enum AGUIStream {
     /// cannot be applied, and otherwise ends with `disconnected` or `unsupported`.
     /// The transport is the one every feed shares (ServiceEventStream.swift).
     private static func connect(socket: String, sections: (@Sendable (AGUIValue?) -> Void)? = nil,
-                                yield: (_ runs: [Run], _ fromDelta: Bool) -> Void) async throws {
+                                yield: (_ update: WorkspaceUpdate, _ fromDelta: Bool) -> Void) async throws {
         var parser = AGUIEventStreamParser()
         var reducer = AGUIWorkspaceReducer()
         var toldSections = false
@@ -270,15 +287,13 @@ enum AGUIStream {
             case .status: break
             case .event(let frame):
                 if let change = try reducer.apply(frame: frame) {
-                    if let sections {
-                        let now = reducer.pluginSections
-                        if !toldSections || now != lastSections {
-                            toldSections = true
-                            lastSections = now
-                            sections(now)
-                        }
+                    let pluginSections = reducer.pluginSections
+                    if let sections, !toldSections || pluginSections != lastSections {
+                        toldSections = true
+                        lastSections = pluginSections
+                        sections(pluginSections)
                     }
-                    yield(reducer.runs, change == .delta)
+                    yield(WorkspaceUpdate(runs: reducer.runs, pluginSections: pluginSections), change == .delta)
                 }
             }
         }
@@ -289,6 +304,11 @@ enum AGUIStream {
 // MARK: - The workspace feed, as the service client offers it
 
 extension ServiceClient {
+    func watchWorkspace(expecting endpoint: ServiceEndpoint.Selection, sections: (@Sendable (AGUIValue?) -> Void)? = nil)
+        -> AsyncThrowingStream<AGUIStream.WorkspaceUpdate, Error> {
+        AGUIStream.followWorkspace(socket: endpoint.socket, sections: sections)
+    }
+
     func watchRuns(sections: (@Sendable (AGUIValue?) -> Void)? = nil) -> AsyncThrowingStream<[Run], Error> {
         AGUIStream.follow(socket: socket, sections: sections)
     }

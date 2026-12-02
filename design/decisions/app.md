@@ -58,6 +58,10 @@ Policy, membership requests and the member/device roster start together and publ
 
 Source: `TeamsPagesLive.swift`, `TeamsPagesModel.swift`, `TeamsPagesTools.swift`, `MultiplayerMembershipRequests.swift`. Regression evidence: `TeamsAdminReadTests` and `MembershipRequestAdminTests`. Signed verification is tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
 
+## Owner Network operation activity
+
+The owner workspace feed supplies Network operation lifecycle evidence alongside the runs from the same revision. Pretty uses it only for the exact local coordinator, run and operation named by its call. It displays the typed aggregate state without carrying individual receipts into the background line. Missing, degraded, malformed or ambiguous records leave the existing call and receipt display. Processing stops spinning when the observation ages out and reads as last known. Older services and remote views retain their existing receipt display.
+
 ## Network Threads review
 
 Threads opens the exact relay and request from the authenticated account’s Threads list. Each thread remembers its Beside or Full view. Closing returns focus to the listed row. A new Consult opens after its receipt appears in that same list. Thread details, drafts and deferred actions stay bound to the selected relay, account and request. Refresh keeps the latest readable list for the same account, and the relay comment action checks the selection again before dispatch.

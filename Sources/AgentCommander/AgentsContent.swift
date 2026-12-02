@@ -2,7 +2,8 @@ import Foundation
 
 extension WorkspacePresentation {
     @MainActor init(agents: AgentsStore, needsYou: NeedsYouStore) {
-        let contents = agents.runs.map(RunContent.init(run:))
+        let networkOperations = agents.networkOperations
+        let contents = agents.runs.map { RunContent(run: $0, networkOperations: networkOperations) }
         let summaries = agents.runs.map(RunSummary.init(run:))
         self.init(connection: agents.connection, notice: agents.notice, isStopping: agents.isStopping,
                   runs: summaries,
@@ -25,7 +26,7 @@ extension RunSummary {
 }
 
 extension RunContent {
-    init(run: Run) {
+    init(run: Run, networkOperations: NetworkOperationRecords = NetworkOperationRecords()) {
         let workers = run.workers ?? []
         let byID = Dictionary(workers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let pending = (run.requests ?? []).filter { $0.status == "pending" }
@@ -39,6 +40,7 @@ extension RunContent {
         let runTitle = run.title
         let coordinatorID = run.coordinatorID
         let live = CommanderLiveState(run: run)
+        let operations = networkOperations.owned(by: run)
 
         func parents(of worker: Worker) -> [String] {
             var names: [String] = []
@@ -56,13 +58,15 @@ extension RunContent {
         var transcripts: [String: [TranscriptEntry]] = [:]
         func transcript(of worker: Worker) -> [TranscriptEntry] {
             if let built = transcripts[worker.id] { return built }
-            let built = CommanderActivity.annotate(TranscriptEntry.entries(from: worker.messages ?? []), live: live)
+            let built = CommanderActivity.annotate(TranscriptEntry.entries(from: worker.messages ?? []), live: live,
+                                                   console: worker.id, networkOperations: operations)
             transcripts[worker.id] = built
             return built
         }
         // Who answers each worker's pending input, by the one rule `NeedsYouStore.pending` reads.
         let routes = Dictionary(workers.map { ($0.id, run.inputRoute(of: $0)) }, uniquingKeysWith: { first, _ in first })
         let records = BackgroundJobs.Records(workers: byID, requests: run.requests ?? [], integrations: live.integrations,
+                                             networkOperations: operations,
                                              transcript: { transcript(of: $0) },
                                              questionOwner: { worker in
                                                  routes[worker.id]?.isDeveloper == false ? run.inputOwner(of: worker) : nil
@@ -79,7 +83,7 @@ extension RunContent {
             // from this run, by exact ID, so Pretty never shows a pending request as done or a
             // finished follow-up as queued. No polling: the workspace projection holds it all.
             let transcript = transcript(of: worker)
-            let background = BackgroundJobs.jobs(entries: transcript, records: records)
+            let background = BackgroundJobs.jobs(entries: transcript, records: records, console: worker.id)
             let questions = requestsByWorker[worker.id] ?? []
             let state = TaskState(api: worker.state, hasPendingRequest: !questions.isEmpty)
             // The service's own explanation, or a plain statement when it sent none.

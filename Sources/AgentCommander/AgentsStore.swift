@@ -9,6 +9,7 @@ final class AgentsStore {
     var serviceGeneration: Int { service.generation }
     var connection: ServiceConnection.State { service.state }
     var runs: [Run] = []
+    private(set) var networkOperations = NetworkOperationRecords()
     let agentsSession: AgentsWindowSession
     var selectedID: String? { agentsSession.selectedID }
     var notice: String?
@@ -78,6 +79,7 @@ final class AgentsStore {
         unknownProjectsAsked = []
         guard change == .switched else { return }
         runs = []
+        networkOperations = NetworkOperationRecords()
         // The last service's projects are not this one's.
         projects = []
         projectCatalog = .unknown
@@ -110,6 +112,9 @@ final class AgentsStore {
     func follow(sections: (@MainActor @Sendable (AGUIValue?) -> Void)? = nil) async {
         guard !Task.isCancelled else { return }
         let generation = serviceGeneration
+        let endpoint = service.endpoint.selection
+        var lastNetworkSection: AGUIValue?
+        var readNetworkSection = false
         await refresh(allowStart: true)
         while !Task.isCancelled, generation == serviceGeneration {
             do {
@@ -126,15 +131,25 @@ final class AgentsStore {
                 } else {
                     receiveSections = nil
                 }
-                for try await latest in await api.watchRuns(sections: receiveSections) {
-                    guard !Task.isCancelled, generation == serviceGeneration else { return }
+                for try await latest in await api.watchWorkspace(expecting: endpoint, sections: receiveSections) {
+                    guard !Task.isCancelled, generation == serviceGeneration, endpoint == service.endpoint.selection else { return }
                     receivedStreamState = true
                     usingLegacyService = false
-                    apply(latest)
+                    let section = endpoint.remote == nil ? NetworkOperationRecords.section(in: latest.pluginSections) : nil
+                    if !readNetworkSection || section != lastNetworkSection {
+                        readNetworkSection = true
+                        lastNetworkSection = section
+                        let operations = NetworkOperationRecords(section: section)
+                        if networkOperations != operations { networkOperations = operations }
+                    }
+                    apply(latest.runs)
                 }
             } catch AGUIStreamError.unsupported {
                 guard !Task.isCancelled, generation == serviceGeneration else { return }
                 usingLegacyService = true
+                readNetworkSection = false
+                lastNetworkSection = nil
+                networkOperations = NetworkOperationRecords()
                 await refresh()
             } catch {
                 guard !Task.isCancelled, generation == serviceGeneration else { return }
