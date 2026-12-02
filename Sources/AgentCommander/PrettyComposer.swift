@@ -98,7 +98,7 @@ struct PrettyComposer: View {
 
     private var suggestionRead: SuggestionRead? {
         guard let worker = suggestionWorker, let session = worker.session, queued.isEmpty,
-              let mark = PromptSuggestions.current(worker.transcript) else { return nil }
+              let mark = PromptSuggestions.current(worker.console.transcript) else { return nil }
         return SuggestionRead(workerID: worker.id, session: session, mark: mark)
     }
     @Environment(ContributionHost.self) private var contributionHost: ContributionHost?

@@ -341,8 +341,7 @@ import Testing
         #expect(ShellLiveTests.navigation().place(LiveShell.newRun)?.isDisabled == false)
 
         var network = ShellLiveTests.network
-        network.workspaces = [MultiplayerPending(server: "srv-studio", item: MultiplayerWorkspace(
-            id: "ws-1", name: "Relay launch", claims: [MultiplayerClaim(id: "c-1", kind: "path", key: "retry/", holder: "ryan")]))]
+        network.workspaces = [.init(id: "srv-studio/ws-1", name: "Relay launch", claimCount: 1)]
         let teams = ShellLiveTests.navigation(place: "team:srv-studio/ws-1", network: network)
         #expect(teams.selectedPlace?.spoken == "Relay launch, 1 claim")
     }
@@ -357,8 +356,8 @@ import Testing
     }
 
     @Test func theLiveInboxOffersDeclineAndShowsAnArrivalAndAFailure() throws {
-        var network = ShellLiveTests.network
-        network.friendRequests = [ShellNetwork.FriendRequest(server: "srv-studio", request: MultiplayerIncoming(
+        var network = ShellLiveTests.inboxNetwork
+        network.friendRequests = [NetworkInboxSnapshot.FriendRequest(server: "srv-studio", request: MultiplayerIncoming(
             id: "fr-1", handle: "tomas", requestedAt: ShellLiveTests.now.addingTimeInterval(-600)))]
         let id = LiveShell.id(network.friendRequests[0])
         let inbox = NeedsYouLiveInbox.inbox(pending: [], network: network, now: ShellLiveTests.now, failures: [id: "Couldn’t accept. Try again."])

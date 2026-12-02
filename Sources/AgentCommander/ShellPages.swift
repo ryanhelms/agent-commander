@@ -15,8 +15,8 @@ import SwiftUI
 // The resolution rule:
 //   1. Pages run by registration: system plugins in order, then each plugin's pages in its own.
 //   2. A page ID is taken once, and it starts with its plugin's ID.
-//   3. A builder that returns nil has nothing to draw now (the Hosts page without a host list,
-//      the MQTT panel without its bridge), and the next page that draws the place is asked.
+//   3. A builder that returns nil has nothing to draw now (the Hosts page without a host
+//      list), and the next page that draws the place is asked.
 //   4. A third-party place is drawn by the page its `nav.places` entry names, when that page is
 //      one of the same plugin's `pages` entries: a declarative page by the kernel's renderer
 //      (PluginPlacePage.swift), a web panel by the kernel's sandboxed host (WebPanelHost.swift).
@@ -67,13 +67,21 @@ struct PageContribution: Identifiable, Sendable {
     /// Takes the window to another place.
     let show: (String) -> Void
     let cockpit: CockpitPages
+    /// The way back to where the place was opened from, when the window keeps one. A page that
+    /// can leads with it as a Back button. Nil on an ordinary visit.
+    var back: PageBack? = nil
 }
 
 /// The pages the cockpit window still draws from its own state: the run, the requests, the
 /// window's selections. The window files a builder under the ID of the page a plugin contributes,
 /// and the plugin's page asks for it by that ID. Each one moves into its plugin when the feature does.
+/// The run's workspace has moved: the window files its values (`run`) and the plugin composes the view.
 @MainActor struct CockpitPages {
     private var builders: [String: () -> AnyView?] = [:]
+    /// The run the window shows in its workspace, for the page that composes the run's view from
+    /// the window's values and actions. Nil while the window shows no run: the page then asks
+    /// for the window's own builder.
+    var run: WindowRunWorkspace?
 
     init() {}
 
@@ -107,7 +115,8 @@ extension ContributionRegistry {
             guard !isOffline else { return system }
             return [PageContribution(target.page, places: [place]) { context in
                 guard let pages = context.shell.pluginPages, let panels = pages.panels else { return nil }
-                return AnyView(WebPanelPlacePage(target: target, crumbs: context.crumbs, generation: pages.generation, service: panels)
+                return AnyView(WebPanelPlacePage(target: target, crumbs: context.crumbs, generation: pages.generation,
+                                                 service: panels, back: context.back)
                     .id(target.identity))
             }]
         }
@@ -115,7 +124,7 @@ extension ContributionRegistry {
         return [PageContribution(target.page, places: [place]) { context in
             context.shell.pluginPages.map { pages in
                 AnyView(PluginPlacePage(target: target, crumbs: context.crumbs, isOffline: isOffline,
-                                        generation: pages.generation, feed: pages.feed(target))
+                                        generation: pages.generation, feed: pages.feed(target), back: context.back)
                     // Another plugin's page starts with its own state.
                     .id(target.identity))
             }
@@ -133,7 +142,7 @@ extension ContributionRegistry {
             return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title, note: note)))
         }
         let sessions = context.shell.sessions
-        let openPanel = sessions.networkActions.openNetworkPanel
+        let openPanel = sessions.openNetworkPanel
         return (nil, AnyView(ShellPlaceholderPage(crumbs: context.crumbs, title: context.title,
                                                   note: LiveShell.note(for: context.place, network: sessions.network),
                                                   actionTitle: openPanel == nil ? nil : "Open network panel",
@@ -158,16 +167,5 @@ extension ContributionRegistry {
         case .native?:
             return "\(plugin.name) contributes this place as a native page, which only a built-in plugin can draw."
         }
-    }
-}
-
-// MARK: The system plugins' pages
-
-extension NetworkSystemPlugin {
-    /// Every network place but People. Without a network page the places keep the placeholder.
-    var pages: [PageContribution] {
-        [PageContribution("\(id).pages", draws: { NetworkPlace.hasPage($0) && $0 != NetworkPlace.people }) { context in
-            context.shell.sessions.networkSession?.page.map { $0(context.place, context.show) }
-        }]
     }
 }

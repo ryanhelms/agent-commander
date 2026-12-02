@@ -127,21 +127,22 @@ extension ConsoleHost {
     /// its calls started. `waiting` replaces the words of a console with nothing to show yet.
     init(worker: WorkerPresentation, density: PrettyDensity, horizontalInset: CGFloat = 12,
          live: PrettyLive? = nil, reportsAsCoordinator: Bool = false, waiting: ConsoleEmptyStatement? = nil) {
-        self.init(ConsoleViewInput(consoleID: worker.id, name: worker.name, entries: worker.transcript,
+        self.init(ConsoleViewInput(consoleID: worker.id, name: worker.name, entries: worker.console.transcript,
                                    rawOutput: worker.output, density: density, horizontalInset: horizontalInset,
                                    live: live, reportsAsCoordinator: reportsAsCoordinator,
-                                   background: worker.backgroundJobs, waiting: waiting))
+                                   background: worker.console.backgroundJobs, waiting: waiting))
     }
 
     /// The asking worker's console in the PiP: its current turn, cut to the recent part, with its
     /// jobs. A worker with no structured transcript shows the tail of its output.
     init(request: RequestPresentation, density: PrettyDensity, horizontalInset: CGFloat = 12,
          live: PrettyLive? = nil) {
-        let hasEntries = !request.contextEntries.isEmpty
+        let console = request.console
+        let hasEntries = !console.contextEntries.isEmpty
         self.init(ConsoleViewInput(consoleID: request.workerID, name: request.workerName,
-                                   entries: hasEntries ? request.prettyEntries : [],
+                                   entries: hasEntries ? console.prettyEntries : [],
                                    rawOutput: request.contextTail.joined(separator: "\n"), density: density,
                                    horizontalInset: horizontalInset, showsRecent: hasEntries, live: live,
-                                   background: request.workerBackgroundJobs))
+                                   background: console.workerBackgroundJobs))
     }
 }

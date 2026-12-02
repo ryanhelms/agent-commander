@@ -44,7 +44,7 @@ import Testing
     static func wallCatalog() -> CommanderOpenCatalog {
         catalog { item, server in
             switch item {
-            case .remoteWorker(let resource): CommanderOpenDestination.remoteWorker(resource, on: server, among: remoteWorkers) != nil
+            case .remoteWorker(let resource): NetworkWindowRoutes.remoteWorker(resource, on: server, among: remoteWorkers) != nil
             case .review(let request): request == "rv-1" && server == Self.server
             default: true
             }
@@ -117,12 +117,12 @@ import Testing
         }
         let ui = CockpitPresentationState()
         ui.zoomedWorkerID = "local-1"
-        CommanderOpenDestination.zoom(ui, toRemoteWorker: resource, on: server, among: Self.remoteWorkers)
+        NetworkWindowRoutes.zoom(ui, toRemoteWorker: resource, on: server, among: Self.remoteWorkers)
         // The first hand-off listed on that worker, and no local worker beside it.
         #expect(ui.zoomedRemoteWorkerID == Self.remoteWorkers[0].id && ui.zoomedWorkerID == nil)
         // The same resource ID on another server is another worker.
-        #expect(CommanderOpenDestination.remoteWorker("res-ios", on: Self.server, among: Self.remoteWorkers) == nil)
-        #expect(CommanderOpenDestination.remoteWorker("res-ios", on: "srv-home", among: Self.remoteWorkers)?.request == "rq-3")
+        #expect(NetworkWindowRoutes.remoteWorker("res-ios", on: Self.server, among: Self.remoteWorkers) == nil)
+        #expect(NetworkWindowRoutes.remoteWorker("res-ios", on: "srv-home", among: Self.remoteWorkers)?.request == "rq-3")
     }
 
     @Test func anUnknownWorkerOrReviewOpensTheWallWithoutZooming() throws {
@@ -141,7 +141,7 @@ import Testing
         #expect(review.destination(in: CommanderOpenCatalog(places: places)) == .init(place: LiveShell.wall))
         // Nothing zooms for a worker no hand-off runs on.
         let ui = CockpitPresentationState()
-        CommanderOpenDestination.zoom(ui, toRemoteWorker: "res-gone", on: Self.server, among: Self.remoteWorkers)
+        NetworkWindowRoutes.zoom(ui, toRemoteWorker: "res-gone", on: Self.server, among: Self.remoteWorkers)
         #expect(ui.zoomedRemoteWorkerID == nil && ui.zoomedWorkerID == nil)
     }
 
@@ -163,6 +163,42 @@ import Testing
         // An item with no server can't be found.
         let loose = CommanderOpenRequest(place: TeamsPlace.groups, item: .group("g-1"))
         #expect(loose.destination(in: Self.catalog()) == .init(place: TeamsPlace.groups))
+    }
+
+    @Test func openingAWorkspaceCardSelectsTheExactWorkspaceBandAndCard() throws {
+        let ui = CockpitPresentationState()
+        let teams = try #require(ui.teamsPages as? TeamsPagesLiveState).pages
+        let key = TeamsKey.make(Self.workspace, on: Self.server)
+        let otherKey = TeamsKey.make(Self.workspace, on: "srv-home")
+        teams.selection.band[otherKey] = .claims
+
+        let request = try #require(CommanderOpenRequest(
+            page: .card(workspace: Self.workspace, card: "card-1"), server: Self.server))
+        let router = CommanderWindowRouter(present: {})
+        router.open(request)
+        #expect(ui.shellPlace == LiveShell.wall)
+        #expect(teams.selection.band[key] == nil)
+        #expect(teams.selection.card == nil)
+
+        router.attach { $0.destination(in: Self.catalog()).show(in: ui, sessions: ui.pageSessions) }
+        #expect(ui.shellPlace == TeamsPlace.workspace(Self.workspace, on: Self.server))
+        #expect(teams.selection.band[key] == .board)
+        #expect(teams.selection.card == TeamsKey.make("card-1", on: key))
+        #expect(teams.selection.band[otherKey] == .claims)
+
+        teams.drafts.knowledge.content = "Retained draft"
+        let knowledge = try #require(CommanderOpenRequest(page: .knowledgeItem("k-1"), server: Self.server))
+        router.open(knowledge)
+        #expect(ui.shellPlace == TeamsPlace.knowledge)
+        #expect(teams.selection.knowledge == TeamsKey.make("k-1", on: Self.server))
+        #expect(teams.selection.card == TeamsKey.make("card-1", on: key))
+        #expect(teams.drafts.knowledge.content == "Retained draft")
+
+        let fallback = request.destination(in: Self.catalog { _, _ in false })
+        fallback.show(in: ui, sessions: ui.pageSessions)
+        #expect(ui.shellPlace == TeamsPlace.workspaces)
+        #expect(teams.selection.band[key] == .board)
+        #expect(teams.selection.card == TeamsKey.make("card-1", on: key))
     }
 
     @Test func aRequestBringsTheWindowForwardAndReachesIt() {

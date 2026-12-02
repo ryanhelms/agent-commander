@@ -9,6 +9,7 @@ import SwiftUI
 //   WallPlan                the wall's frames: columns, tile and group frames, what scrolls
 //   WallFocus               where the keyboard lands on returning to the wall
 //   WallReveal              a request to bring one worker's tile into view
+//   WallFooterReveal        a request to bring a control of the wall's footer into view
 //   WallFrames              places each subview in the frame planned for it (Layout)
 
 // MARK: - Split
@@ -30,6 +31,20 @@ struct WorkspaceSplitGeometry: Equatable {
     static let divider: CGFloat = 1
     /// The coordinator's share never leaves this range, whatever the window allows.
     static let fractionLimits: ClosedRange<Double> = 0.2...0.6
+
+    static let fractionPreferenceKey = "coordinatorSplitFraction"
+
+    /// A saved share is usable only when it is a position the divider could have set.
+    static func storedFraction(in defaults: UserDefaults = .standard) -> Double? {
+        guard let stored = defaults.object(forKey: fractionPreferenceKey) as? Double,
+              fractionLimits.contains(stored) else { return nil }
+        return stored
+    }
+
+    static func saveFraction(_ fraction: Double, in defaults: UserDefaults = .standard) {
+        defaults.set(fraction, forKey: fractionPreferenceKey)
+    }
+
     /// The least the coordinator keeps in a window too narrow for both preferred minimums.
     static let narrowCoordinatorWidth: CGFloat = 220
 
@@ -326,6 +341,11 @@ struct WallPlan: Equatable {
     /// tile is already in view or the worker is not on the wall.
     func offset(revealing workerID: String, from offset: CGFloat) -> CGFloat? {
         guard let frame = frame(of: workerID) else { return nil }
+        return self.offset(revealing: frame, from: offset)
+    }
+
+    /// The same for any frame of the scroll content, such as a control in the wall's footer.
+    func offset(revealing frame: CGRect, from offset: CGFloat) -> CGFloat? {
         let top = offset, bottom = offset + input.height
         if frame.minY >= top, frame.maxY <= bottom { return nil }
         // A tile taller than the wall shows its top.
@@ -400,6 +420,14 @@ enum WallFocus {
 /// same worker.
 struct WallReveal: Equatable {
     let workerID: String
+    let token: Int
+}
+
+/// A request to bring part of the wall's footer into view, moving as little as possible. The
+/// frame is in the wall's viewport (`ConsoleVisibility.viewport`) as measured when asked. A new
+/// token asks again.
+struct WallFooterReveal: Equatable {
+    let frame: CGRect
     let token: Int
 }
 

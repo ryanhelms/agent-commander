@@ -255,7 +255,7 @@ struct PrettyACPConsole: View {
     /// Where the call awaiting approval comes from. A surface holding the whole transcript
     /// derives it; the PiP, which holds a window, takes the one its request resolved.
     var awaitingApproval: AwaitingApproval = .derived
-    /// The call the request's permission names by exact ID (`RequestPresentation.exactApprovalToolID`).
+    /// The call the request's permission names by exact ID (`RequestConsolePresentation.exactApprovalToolID`).
     /// Only this call shows its proposed plan before the decision.
     var exactApprovalToolID: String? = nil
     /// The requests this surface can act on for activity story actions: its own form's request,
@@ -363,7 +363,7 @@ struct PrettyACPConsole: View {
                               status: PrettyRunStatus) -> PrettyPlanDecision? {
         // A clipped or recent plan is not the full document. Its original choices stay in place.
         guard density == .regular, !showsRecent, conversationHeight == nil, waitingOwner == nil,
-              status.phase == .waiting, reply.isOnline, request.exactApprovalToolID == exactApprovalToolID else { return nil }
+              status.phase == .waiting, reply.isOnline, request.console.exactApprovalToolID == exactApprovalToolID else { return nil }
         return PrettyPlanDecision.resolve(request: request, workerID: consoleID, session: session,
                                           displayedToolID: awaitingToolID(status), entries: entries,
                                           summary: { details?.summary(worker: consoleID, key: $0) },
@@ -379,22 +379,22 @@ extension PrettyACPConsole {
          density: PrettyDensity = .regular, inset: CGFloat? = nil, stories: ActivityStoryContext? = nil,
          requestAccessory: WorkerActionAccessory? = nil) {
         self.init(consoleID: worker.id, name: worker.name, client: worker.client, state: worker.state,
-                  entries: worker.transcript, session: session,
+                  entries: worker.console.transcript, session: session,
                   request: reply == nil ? nil : worker.request, reply: reply, density: density, inset: inset,
                   // The open call's approval anchor holds whoever answers: the developer's request,
                   // or the one the worker's owner answers. Only the form and the actions differ.
                   choiceRequestPending: !(worker.anchoringRequest?.choices.isEmpty ?? true),
-                  reportsProgress: worker.claudeProgress != nil,
-                  reportedPhase: worker.claudeProgress?.evidence?.phase,
+                  reportsProgress: worker.console.claudeProgress != nil,
+                  reportedPhase: worker.console.claudeProgress?.evidence?.phase,
                   isCoordinator: worker.isCoordinator,
                   // The request's own resolution over this same transcript: the call its
                   // permission names, or for a request that names none, the one open call.
                   // Read from the anchoring request, so a call the worker's owner approves is
                   // held the same way as one the developer approves.
                   awaitingApproval: .resolved(worker.anchoringRequest?.awaitingApprovalToolID),
-                  exactApprovalToolID: worker.anchoringRequest?.exactApprovalToolID,
+                  exactApprovalToolID: worker.anchoringRequest?.console.exactApprovalToolID,
                   stories: stories ?? .form(for: worker.request, reply: reply),
-                  background: worker.backgroundJobs, turnIsRunning: worker.turnIsRunning,
+                  background: worker.console.backgroundJobs, turnIsRunning: worker.turnIsRunning,
                   waitingOwner: worker.waitsOnOwner, requestAccessory: requestAccessory)
     }
 
@@ -404,17 +404,18 @@ extension PrettyACPConsole {
     /// the Ask is never cut off.
     init(request: RequestPresentation, session: NativeSession, reply: ReplyContext,
          inset: CGFloat? = nil, conversationHeight: CGFloat? = nil) {
+        let console = request.console
         self.init(consoleID: request.workerID, name: request.workerName, client: request.client,
-                  state: request.workerState, entries: request.prettyEntries, session: session,
+                  state: request.workerState, entries: console.prettyEntries, session: session,
                   request: request, reply: reply, density: .pip, inset: inset,
                   conversationHeight: conversationHeight,
                   // The PiP holds one turn, which cannot rule out an older open call, so it
                   // shows the call its request resolved from the whole transcript.
                   awaitingApproval: .resolved(request.awaitingApprovalToolID),
-                  exactApprovalToolID: request.exactApprovalToolID,
+                  exactApprovalToolID: console.exactApprovalToolID,
                   stories: .form(for: request, reply: reply),
-                  anchor: request.requestWorkflow, showsRecent: true,
-                  background: request.workerBackgroundJobs, turnIsRunning: request.workerTurnIsRunning)
+                  anchor: console.requestWorkflow, showsRecent: true,
+                  background: console.workerBackgroundJobs, turnIsRunning: console.workerTurnIsRunning)
     }
 }
 
@@ -811,8 +812,14 @@ struct PrettyRequestText: View {
 /// folds it. The card scrolls inside the form past the text's limit. It changes this region
 /// alone: it sets no reply focus, sends nothing and edits no draft. Give it the request's ID as
 /// its identity, so a new request starts open.
+///
+/// The card is a value: the form's own `NeedsYouToolCallCard`, or the one the request's owning
+/// feature supplies in the reply context's detail slot. A supplied card for a request that is
+/// not a write approval is other request evidence: its link reuses `PrettyRequestText`'s wording.
 struct PrettyRequestEvidence: View {
-    let call: QuestionToolCall
+    let card: AnyView
+    /// The card is the exact call of a write approval. False for another feature's detail.
+    var namesCall = true
     let text: String
     let shortID: String
     let metrics: PrettyMetrics
@@ -822,13 +829,18 @@ struct PrettyRequestEvidence: View {
     static let showTitle = "Show the call"
     static let hideTitle = "Hide the call"
 
+    private var title: String {
+        namesCall ? (isOpen ? Self.hideTitle : Self.showTitle)
+                  : (isOpen ? PrettyRequestText.hideTitle : PrettyRequestText.showTitle)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            PrettyLinkButton(title: isOpen ? Self.hideTitle : Self.showTitle, size: metrics.detailSize) { isOpen.toggle() }
+            PrettyLinkButton(title: title, size: metrics.detailSize) { isOpen.toggle() }
                 .prettyDisclosureKeys(isExpanded: isOpen, radius: metrics.chipRadius) { isOpen.toggle() }
-                .accessibilityLabel("The call request \(shortID) approves")
+                .accessibilityLabel(namesCall ? "The call request \(shortID) approves" : "Whole request text")
                 .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-                .accessibilityHint("Shows the exact tool call inside this form")
+                .accessibilityHint(namesCall ? "Shows the exact tool call inside this form" : "Shows all of the request inside this form")
             if isOpen {
                 PrettyBoundedScroll(maxHeight: layout.textHeight, minHeight: layout.textFloor) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -837,7 +849,7 @@ struct PrettyRequestEvidence: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
                         }
-                        NeedsYouToolCallCard(call: call, lines: metrics.density == .regular ? 10 : 6)
+                        card
                     }
                 }
             } else if !text.isEmpty {
@@ -898,14 +910,7 @@ struct PrettyRequestForm: View {
                 IDChip(id: request.id, size: metrics.tagSize + 0.5)
                     .help("Request \(request.id)")
             }
-            if let call = request.toolCall {
-                PrettyRequestEvidence(call: call, text: request.promptWithoutChoiceList, shortID: request.shortID,
-                                      metrics: metrics, layout: layout)
-                    .id(request.id)
-            } else {
-                PrettyRequestText(text: request.promptWithoutChoiceList, metrics: metrics, layout: layout)
-                    .id(request.id)
-            }
+            requestEvidence(supplied: context.detail?(request, isRegular ? .regular : .compact), metrics: metrics, layout: layout)
             if let reason = stateLine(isSending: isSending, unavailable: unavailable, held: held) {
                 Text(verbatim: reason.text)
                     .font(.system(size: metrics.detailSize)).foregroundStyle(Palette.attention)
@@ -954,6 +959,26 @@ struct PrettyRequestForm: View {
         .accessibilityLabel("Request \(request.shortID) from \(request.workerName)")
     }
 
+    /// What the request is about, above the answers. A card its owning feature supplies in the
+    /// reply context's detail slot takes the place of the text, in the same bounded region. With
+    /// no supplied card a write approval draws its own call, and any other request its text.
+    @ViewBuilder private func requestEvidence(supplied: AnyView?, metrics: PrettyMetrics,
+                                              layout: PrettyRequestLayout) -> some View {
+        if let supplied {
+            PrettyRequestEvidence(card: supplied, namesCall: request.toolCall != nil, text: "",
+                                  shortID: request.shortID, metrics: metrics, layout: layout)
+                .id(request.id)
+        } else if let call = request.toolCall {
+            PrettyRequestEvidence(card: AnyView(NeedsYouToolCallCard(call: call, lines: metrics.density == .regular ? 10 : 6)),
+                                  text: request.promptWithoutChoiceList, shortID: request.shortID,
+                                  metrics: metrics, layout: layout)
+                .id(request.id)
+        } else {
+            PrettyRequestText(text: request.promptWithoutChoiceList, metrics: metrics, layout: layout)
+                .id(request.id)
+        }
+    }
+
     /// Why input is disabled or held, in one line. Nil when the form can take input.
     private func stateLine(isSending: Bool, unavailable: String?, held: String?) -> (text: String, help: String)? {
         if let unavailable { return ("Reply unavailable until \(request.host) reconnects.", unavailable) }
@@ -965,6 +990,9 @@ struct PrettyRequestForm: View {
 
     /// The group is the request's focus target. Only an explicit arrow movement sets a choice
     /// for keyboard activation, so focusing the request never gives it a default answer.
+    ///
+    /// The order, the primary button and the ID sent come from the service's own choices. Only
+    /// the label shown is the mapped one (`RequestPresentation.answerChoices`).
     @ViewBuilder
     private func choices(blocked: Bool, isFocused: Bool, unavailable: String?, metrics: PrettyMetrics,
                          layout: PrettyRequestLayout) -> some View {
@@ -976,6 +1004,7 @@ struct PrettyRequestForm: View {
                     ForEach(offered) { choice in
                         let current = isFocused && keyboardChoiceID == choice.id
                         let decision = planDecision?.action(for: choice.id, requestID: request.id)
+                        let label = Self.answerLabel(for: choice, in: request)
                         Button {
                             sendChoice(choice, blocked: blocked)
                         } label: {
@@ -984,10 +1013,10 @@ struct PrettyRequestForm: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(decision.title).font(.system(size: metrics.detailSize, weight: .semibold))
                                             .foregroundStyle(.inkSecondary)
-                                        Text(verbatim: choice.label)
+                                        Text(verbatim: label)
                                     }
                                 } else {
-                                    Text(verbatim: choice.label)
+                                    Text(verbatim: label)
                                 }
                             }
                             .multilineTextAlignment(.leading)
@@ -1004,7 +1033,7 @@ struct PrettyRequestForm: View {
                         }
                         .disabled(blocked)
                         .help(unavailable ?? "Reply with \(choice.id)")
-                        .accessibilityLabel(decision.map { "\($0.title). \(choice.label)" } ?? choice.label)
+                        .accessibilityLabel(decision.map { "\($0.title). \(label)" } ?? label)
                         .accessibilityValue(current ? "Keyboard focus" : "")
                         .accessibilityHint("Replies to request \(request.shortID) with \(choice.id)")
                         .id(choice.id)
@@ -1069,6 +1098,12 @@ struct PrettyRequestForm: View {
     static func primaryChoice(in choices: [QuestionChoice]) -> String? {
         guard choices.allSatisfy({ $0.kind != nil }) else { return choices.first?.id }
         return choices.first(where: { $0.kind == .allowOnce })?.id
+    }
+
+    /// The label a choice is shown with: the mapped one for the same ID, such as a plugin's label
+    /// for a write approval's answer. The choice itself, its kind and the ID it sends are unchanged.
+    static func answerLabel(for choice: QuestionChoice, in request: RequestPresentation) -> String {
+        request.answerChoices.first(where: { $0.id == choice.id })?.label ?? choice.label
     }
 
     static func nextChoiceID(in choices: [QuestionChoice], from current: String?, direction: Int) -> String? {

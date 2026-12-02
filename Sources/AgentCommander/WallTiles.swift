@@ -3,8 +3,8 @@ import SwiftUI
 // ATOMIC LEVEL: Molecule and organism (coordinator wall, what plugins add to it).
 // `wall.tiles` is the Agents plugin's point (plugin platform, item 6.10). A third-party plugin
 // contributes a titled figure, optionally bound to a data source of one of its pages and to one
-// of its own places. The wall draws each as a tile in the band under the workers, with the
-// shell's own type and colour roles; a plugin sends values, never a view.
+// of its own places. The Agents wall draws each as a tile in its last group, with the shell's
+// own type and colour roles; a plugin sends values, never a view.
 //
 //   WallPluginTile    title over figure and detail; a button when the tile opens a place (molecule)
 //   WallPluginTiles   the "From plugins" group: heading, count, up to six tiles (organism)
@@ -23,6 +23,7 @@ struct WallPluginTile: View {
         if let open, figure.opens != nil {
             Button(action: open) { face(opens: true) }
                 .buttonStyle(ShellRowButtonStyle())
+                .opensOnReturn(open)
                 .help("Open \(figure.title) in \(figure.pluginName)")
                 .accessibilityLabel(spoken)
                 .accessibilityHint("Opens it on the plugin’s page")
@@ -66,15 +67,21 @@ struct WallPluginTile: View {
     }
 }
 
-/// The plugins' tiles in a group frame of their own, under the remote work. Draws nothing
-/// without a tile.
+/// The plugins' tiles in a group frame of their own, last on the wall: after the remote work and
+/// the plugins' work lists (`WallContributedBand`). Draws nothing without a tile.
 struct WallPluginTiles: View {
     @Environment(\.theme) private var theme
     let figures: [ContributedFigure]
     var isOffline = false
     /// The value each bound figure has now.
     var value: (ContributedFigure) -> ContractPageData? = { _ in nil }
-    var open: (String) -> Void = { _ in }
+    /// The keyboard focus of the tiles that open a place, each under its own key
+    /// (`WallContributionFocus.tile`). A tile that is text takes none.
+    var focus: WindowFocusScope? = nil
+    /// Where each tile that opens a place reports its frame (`WallContributionFrames`). Nil reports none.
+    var frames: WallContributionFrames? = nil
+    /// The person pressed a tile that opens one of its plugin's own places.
+    var open: (ContributedFigure) -> Void = { _ in }
 
     var body: some View {
         if !figures.isEmpty {
@@ -98,7 +105,9 @@ struct WallPluginTiles: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 0, alignment: .leading)], alignment: .leading, spacing: 0) {
                     ForEach(figures) { figure in
                         WallPluginTile(figure: figure.resolved(isOffline ? nil : value(figure)), isOffline: isOffline,
-                                       open: figure.opens.map { place in { open(place) } })
+                                       open: figure.opens.map { _ in { open(figure) } })
+                            .focused(figure.opens == nil ? nil : focus, key: WallContributionFocus.tile(figure.id))
+                            .locatesWallContribution(WallContributionFocus.tile(figure.id), in: figure.opens == nil ? nil : frames)
                     }
                 }
                 .padding(.vertical, 3)

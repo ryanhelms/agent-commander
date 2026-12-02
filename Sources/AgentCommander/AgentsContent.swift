@@ -4,16 +4,34 @@ extension WorkspacePresentation {
     @MainActor init(agents: AgentsStore, needsYou: NeedsYouStore) {
         let contents = agents.runs.map(RunContent.init(run:))
         let summaries = agents.runs.map(RunSummary.init(run:))
+        var inputs = ShellNavigationState()
+        inputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] =
+            AgentsNavigationInput(projects: ProjectEntry.list(catalog: agents.projects, runs: summaries))
         self.init(connection: agents.connection, notice: agents.notice, isStopping: agents.isStopping,
                   runs: summaries,
                   selected: contents.first { $0.id == agents.selectedID },
                   pending: contents.flatMap(\.awaiting),
                   sending: needsYou.sending,
-                  sourceInspection: agents.source.inspection,
-                  projects: ProjectEntry.list(catalog: agents.projects, runs: summaries),
-                  allRuns: contents,
-                  projectCatalog: agents.projectCatalog,
-                  isOpeningProject: agents.isOpeningProject)
+                  navigationInputs: inputs, allRuns: contents)
+    }
+
+    var projects: [ProjectEntry] {
+        navigationInputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self]?.projects ?? []
+    }
+
+    /// The project row the selected run belongs to.
+    var selectedProject: ProjectEntry? {
+        guard let selected else { return nil }
+        return projects.first { $0.runIDs.contains(selected.id) }
+    }
+
+    func project(_ key: String) -> ProjectEntry? { projects.first { $0.key == key } }
+
+    /// A project's runs for its overview, newest first: the ones still going, then the rest.
+    func runs(in entry: ProjectEntry) -> (active: [RunContent], earlier: [RunContent]) {
+        let members = Set(entry.runIDs)
+        let own = allRuns.filter { members.contains($0.id) }.reversed()
+        return (own.filter(\.isActive), own.filter { !$0.isActive })
     }
 }
 
@@ -103,28 +121,30 @@ extension RunContent {
                 } : nil
                 let awaitingToolID = question.providerToolCallID == nil
                     ? status.awaitingToolID(choiceRequestPending: offersChoices) : exactToolID
+                let console = RequestConsolePresentation(
+                    contextEntries: TranscriptEntry.recent(transcript),
+                    turnEntries: TranscriptEntry.currentTurn(transcript),
+                    workerBackgroundJobs: background,
+                    workerTelemetry: telemetry,
+                    workerTurnIsRunning: TaskState(api: worker.state).isActiveTurn,
+                    exactApprovalToolID: exactToolID,
+                    // Also from the full transcript: the window could cut off the request's Ask.
+                    requestWorkflow: CommanderActivity.workflow(request: question.id, in: transcript,
+                                                                awaitingToolID: awaitingToolID))
                 return RequestPresentation(
                     id: question.id, shortID: Identifier.short(question.id), question: question.question,
                     workerID: worker.id, workerName: worker.name, workerIsCoordinator: isCoordinator,
                     client: client, runID: run.id, runTitle: runTitle, project: run.project, host: worker.host,
                     platform: platform, inputHolder: isCoordinator ? worker.name : holder,
                     contextTail: Self.tail(of: worker.output),
-                    contextEntries: TranscriptEntry.recent(transcript),
-                    turnEntries: TranscriptEntry.currentTurn(transcript),
                     disconnectReason: disconnectReason,
                     hostIsReconnecting: reconnecting,
-                    workerBackgroundJobs: background,
-                    workerTurnIsRunning: TaskState(api: worker.state).isActiveTurn,
                     workerSession: worker.boundSession,
                     choices: question.choices ?? [],
                     toolCall: question.toolCall,
-                    workerTelemetry: telemetry,
                     awaitingApprovalToolID: awaitingToolID,
-                    exactApprovalToolID: exactToolID,
                     providerPlanDigest: question.providerPlanDigest,
-                    // Also from the full transcript: the window could cut off the request's Ask.
-                    requestWorkflow: CommanderActivity.workflow(request: question.id, in: transcript,
-                                                                awaitingToolID: awaitingToolID))
+                    details: console.details)
             }
             // The developer's requests are the worker's actionable ones. The rest stay with the
             // worker as observed status, by the same IDs, until the developer takes control.
@@ -133,22 +153,7 @@ extension RunContent {
             let requests = developerAnswers ? asked : []
             let request = requests.first
             let claudeProgress = ClaudeProgressTrack.eligible(worker, isCoordinator: isCoordinator)
-            return WorkerPresentation(
-                id: worker.id, shortID: Identifier.short(worker.id), name: worker.name, client: client,
-                host: worker.host, platform: platform,
-                location: branch.isEmpty ? URL(filePath: worker.worktree).lastPathComponent : branch,
-                locationIsBranch: !branch.isEmpty,
-                task: worker.task, output: worker.output, error: worker.error,
-                state: state,
-                isCoordinator: isCoordinator,
-                lineage: isCoordinator ? [runTitle] : [runTitle] + ancestors + [worker.name],
-                parentID: isCoordinator || worker.parentID.isEmpty ? nil : worker.parentID,
-                // The service's control record is the authority on who directs a worker. The
-                // coordinator is never taken over.
-                control: !isCoordinator && worker.control?.held == true
-                    ? .held : .observing(holder: isCoordinator ? worker.name : holder),
-                request: request,
-                startedAt: Timestamp.clock(worker.createdAt, seconds: true),
+            let console = WorkerConsolePresentation(
                 transcript: transcript,
                 queuedFollowUps: (worker.control?.messages ?? []).filter { $0.status == "queued" }.count,
                 queuedMessages: isCoordinator ? [] : QueuedFollowUp.queued(worker.control),
@@ -164,18 +169,37 @@ extension RunContent {
                     }
                 },
                 unconfirmedReply: unconfirmedByWorker[worker.id].map { Identifier.short($0.id) },
-                hostIsReconnecting: reconnecting,
-                session: worker.boundSession,
                 telemetry: telemetry,
                 claudeProgress: claudeProgress,
-                providerAvailability: isCoordinator ? nil : ProviderAvailability(worker: worker),
-                pendingRequests: requests,
-                checkout: worker.worktree,
                 promptCapabilities: isCoordinator ? nil : worker.control?.promptCapabilities,
                 backgroundJobs: background,
+                inputOwner: developerAnswers || isCoordinator ? nil : run.inputOwner(of: worker))
+            // The service's control record is the authority on who directs a worker. The
+            // coordinator is never taken over.
+            let control: InputControl = !isCoordinator && worker.control?.held == true
+                ? .held : .observing(holder: isCoordinator ? worker.name : holder)
+            return WorkerPresentation(
+                id: worker.id, shortID: Identifier.short(worker.id), name: worker.name, client: client,
+                host: worker.host, platform: platform,
+                location: branch.isEmpty ? URL(filePath: worker.worktree).lastPathComponent : branch,
+                locationIsBranch: !branch.isEmpty,
+                task: worker.task, output: worker.output, error: worker.error,
+                state: state,
+                isCoordinator: isCoordinator,
+                lineage: isCoordinator ? [runTitle] : [runTitle] + ancestors + [worker.name],
+                parentID: isCoordinator || worker.parentID.isEmpty ? nil : worker.parentID,
+                control: control,
+                request: request,
+                startedAt: Timestamp.clock(worker.createdAt, seconds: true),
+                hostIsReconnecting: reconnecting,
+                session: worker.boundSession,
+                consoleRestriction: isCoordinator ? nil
+                    : ProviderAvailability.consoleRestriction(for: worker, control: control),
+                pendingRequests: requests,
+                checkout: worker.worktree,
                 turnIsRunning: TaskState(api: worker.state).isActiveTurn,
                 observedRequests: observed,
-                inputOwner: developerAnswers || isCoordinator ? nil : run.inputOwner(of: worker))
+                details: console.details)
         }
 
         // Wall: root workers without children fill the top rows; a root with nested workers becomes a group.

@@ -119,11 +119,10 @@ struct InterruptReceiptStatement: Equatable {
     func isShown(focused: Bool) -> Bool { focused || needsInspection }
 
     /// Whether a tile's interrupt row offers `Inspect source`. One affordance per tile: the
-    /// availability strip offers it whenever present, so the interrupt row then does not, and the
-    /// progress row defers to whichever of the two does.
+    /// preceding notice takes priority, and the progress row defers to whichever offers it.
     static func rowOffersSource(_ receipt: InterruptReceiptStatement?, focused: Bool, hasSource: Bool,
-                                availability: ProviderAvailability?) -> Bool {
-        guard hasSource, availability == nil, let receipt, receipt.isShown(focused: focused) else { return false }
+                                sourceOfferedAbove: Bool) -> Bool {
+        guard hasSource, !sourceOfferedAbove, let receipt, receipt.isShown(focused: focused) else { return false }
         return receipt.needsInspection
     }
 
@@ -322,7 +321,8 @@ extension ServiceClient {
     /// Without one the body is the original empty object.
     func interruptWorker(_ workerID: String, target: WorkerInterruptTarget?,
                          expecting expected: ServiceEndpoint.Selection) throws {
-        _ = try request("/v1/workers/\(workerID)/interrupt", fields: Self.interruptFields(target), expecting: expected)
+        _ = try request(ServiceRoutes.postWorkersWorkerInterrupt(worker: workerID),
+                        fields: Self.interruptFields(target), expecting: expected)
     }
 
     /// The interrupt request's JSON body.

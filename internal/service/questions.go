@@ -110,11 +110,11 @@ func (s *service) ask(req *http.Request, actor string) (outcome, error) {
 	return outcome{body: q, code: 201, mutated: true}, nil
 }
 func (s *service) getQuestion(req *http.Request, actor string) (outcome, error) {
-	r, q := s.question(req.PathValue("qid"))
+	_, q := s.question(req.PathValue("qid"))
 	if q == nil || q.WorkerID != req.PathValue("worker") {
 		return outcome{}, missing("question")
 	}
-	if !s.canRead(actor, r) {
+	if actor != "" && actor != q.WorkerID {
 		return outcome{}, denied()
 	}
 	if actor == q.WorkerID && q.Status == "answered" {
@@ -155,7 +155,7 @@ func (s *service) reply(req *http.Request, actor string) (outcome, error) {
 		return outcome{}, missing("question")
 	}
 	_, w := s.worker(q.WorkerID)
-	if actor != "" && (actor == w.ID || (actor != r.CoordinatorID && actor != w.ParentID)) {
+	if actor != "" && (actor == w.ID || (actor != r.CoordinatorID && actor != w.ParentID) || !s.workerActorMayControl(r, actor)) {
 		return outcome{}, denied()
 	}
 	// Only the local owner approves a write tool call.

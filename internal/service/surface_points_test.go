@@ -20,6 +20,7 @@ func TestSurfacePointsPublishMatchingEntries(t *testing.T) {
 		"transcript.result_renderers": `{"tool":"acme.jira.search","shape":"table","items":"issues"}`,
 		"transcript.tool_kinds":       `{"tool":"acme.jira.search","kind":"search","running":"Searching Jira","done":"Searched Jira","failed":"Couldn't search Jira"}`,
 		"wall.tiles":                  `{"id":"acme.jira.open","title":"Open issues","page":"acme.jira.page","source":"acme.jira.count","opens":"acme.jira.board"}`,
+		"wall.work_lists":             `{"id":"acme.jira.merge","title":"Merge candidates","page":"acme.jira.page","source":"acme.jira.merge_queue"}`,
 		"pip.rows":                    `{"id":"acme.jira.row","title":"Open issues","figure":"12"}`,
 		"composer.attachments":        `{"id":"acme.jira.issue","title":"Jira issue","page":"acme.jira.page","command":"attach"}`,
 		"composer.commands":           `{"id":"acme.jira.triage","name":"triage","title":"Triage","expands":"Triage this issue."}`,
@@ -59,6 +60,7 @@ func TestSurfacePointsPublishMatchingEntries(t *testing.T) {
 	invalid := map[string]string{
 		"transcript.result_renderers": `{"tool":"acme.jira.search","shape":"html"}`,
 		"wall.tiles":                  `{"id":"acme.jira.open","title":"Open issues","source":"acme.jira.count"}`,
+		"wall.work_lists":             `{"id":"acme.jira.merge","title":"Merge candidates","page":"acme.jira.page"}`,
 		"composer.commands":           `{"id":"acme.jira.x","name":"x","title":"X","expands":"x","page":"acme.jira.page","command":"x"}`,
 		"url.handlers":                `{"id":"acme.jira.link_issue","name":"../x","opens":"acme.jira.issue"}`,
 		"toolbar.readouts":            `{"id":"acme.jira.sync","title":"Jira","script":"alert(1)"}`,

@@ -29,6 +29,18 @@ const (
 	toolApprovalDeny  = "deny"
 )
 
+// ToolCallApproval is the exact call a tool_approval request approves. The
+// digest covers the run, worker, tool, version, project and arguments.
+type ToolCallApproval struct {
+	Tool         string                    `json:"tool"`
+	Version      int                       `json:"version"`
+	Description  string                    `json:"description"`
+	Project      string                    `json:"project"`
+	Arguments    json.RawMessage           `json:"arguments"`
+	Digest       string                    `json:"digest"`
+	Presentation *ToolApprovalPresentation `json:"presentation,omitempty"`
+}
+
 // toolApprovalWait bounds how long a write call waits for the owner. Tests
 // shorten it.
 var toolApprovalWait = 5 * time.Minute
@@ -42,7 +54,7 @@ func toolCallDigest(scope toolregistry.Scope, project string, d toolregistry.Des
 // for the owner's choice. It reports whether the owner allowed this exact
 // call; otherwise the refusal says why. The request is consumed either way,
 // so an approval runs the tool at most once.
-func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scope, d toolregistry.Descriptor, args map[string]any) (bool, ToolRefusal) {
+func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scope, generation *toolGeneration, d toolregistry.Descriptor, args map[string]any) (bool, ToolRefusal) {
 	project := scope.ProjectPath
 	canonical, err := json.Marshal(args)
 	if err != nil {
@@ -55,7 +67,7 @@ func (s *service) awaitToolApproval(ctx context.Context, scope toolregistry.Scop
 		Choices: []QuestionChoice{{ID: toolApprovalAllow, Label: "Allow this call"}, {ID: toolApprovalDeny, Label: "Refuse"}},
 		ToolCall: &ToolCallApproval{
 			Tool: d.ID, Version: d.Version, Description: d.Description, Project: project,
-			Arguments: canonical, Digest: callDigest,
+			Arguments: canonical, Digest: callDigest, Presentation: toolApprovalPresentation(generation, d),
 		},
 	}
 	q.Question = text + "\nReply with one of the IDs in brackets.\nAllow this call [allow]\nRefuse [deny]"

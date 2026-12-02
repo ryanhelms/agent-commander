@@ -368,6 +368,7 @@ private struct PrettyApprovalHost: View {
     let approval: RequestPresentation
     let density: PrettyDensity
     let probe: PrettyApprovalProbe
+    var showsOwnerDetail = false
     @FocusState private var focus: WindowFocusTarget?
     var body: some View {
         let context = ReplyContext(draft: { id in
@@ -375,7 +376,9 @@ private struct PrettyApprovalHost: View {
         }, focus: WindowFocus($focus).replies, sending: [], isOnline: true, send: { request in
             probe.answers.append((request.id, probe.drafts[request.id] ?? ""))
         })
-        PrettyRequestForm(request: approval, context: context, density: density)
+        PrettyRequestForm(request: approval,
+                          context: showsOwnerDetail ? context.showing(detail: NeedsYouToolCallCard.slot) : context,
+                          density: density)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -427,4 +430,31 @@ private struct PrettyApprovalHost: View {
         #expect(probe.answers.count == 1)
         #expect(probe.answers.first?.0 == "q-exact-approval" && probe.answers.first?.1 == "deny-exact")
     }
+}
+
+@MainActor @Test func contributedApprovalDetailKeepsTheOfferedDecisionID() async throws {
+    let probe = PrettyApprovalProbe()
+    var exact = request(id: "q-contributed", question: "Approve this write?", choices: [
+        QuestionChoice(id: "deny", label: "Refuse", kind: .rejectOnce),
+        QuestionChoice(id: "allow", label: "Approve", kind: .allowOnce),
+    ])
+    exact.toolCall = QuestionToolCall(tool: "acme.jira.create_issue", version: 3,
+                                     project: "/tmp/exact-relay",
+                                     arguments: .object(["summary": .string("The exact owner-supplied argument")]),
+                                     digest: "sha256:contributed-fixture",
+                                     presentation: .init(urgency: .urgent, allow: "Write QA note",
+                                                         deny: "Keep notes unchanged"))
+    let view = ThemeCanvas {
+        PrettyApprovalHost(approval: exact, density: .regular, probe: probe, showsOwnerDetail: true)
+            .frame(width: 780)
+    }
+    let nodes = try await MultiplayerAX.nodes(of: view, width: 780) { nodes in
+        let refusal = nodes.first { $0.role == "AXButton" && $0.label.contains("Keep notes unchanged") }
+        _ = refusal?.object?.perform(NSSelectorFromString("accessibilityPerformPress"))
+    }
+    #expect(nodes.filter { $0.label == "The call that would run" }.count == 1)
+    #expect(nodes.contains { ($0.label + $0.value).contains("The exact owner-supplied argument") })
+    #expect(nodes.contains { $0.role == "AXButton" && $0.label.contains("Write QA note") })
+    #expect(probe.answers.count == 1)
+    #expect(probe.answers.first?.0 == "q-contributed" && probe.answers.first?.1 == "deny")
 }

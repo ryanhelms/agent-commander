@@ -9,7 +9,7 @@ import Testing
 //
 // Nothing here reaches a network: the fixture listens on a unix socket or a loopback port.
 
-@Suite(.serialized) struct ServiceEventStreamTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct ServiceEventStreamTests {
 
     /// One running fixture server. It ends with the value.
     final class Server: @unchecked Sendable {
@@ -18,11 +18,14 @@ import Testing
         let folder: URL
         /// The unix socket, for a feed of the service.
         let socket: String
-        /// The loopback address, for a feed of the bridge.
+        /// The loopback address, for a route read at an address.
         private(set) var address = ""
         private let process = Process()
 
-        init(_ listener: Listener, status: Int = 200, body: String = "", hold: Bool = false) throws {
+        var client: ServiceClient { ServiceClient(environment: ["AGENT_COMMANDER_SOCKET": socket]) }
+
+        init(_ listener: Listener, status: Int = 200, body: String = "", secondBody: String? = nil,
+             hold: Bool = false) throws {
             // A short path: a unix socket's name has to fit in 104 bytes.
             folder = URL(fileURLWithPath: "/tmp/ac-sse-\(UUID().uuidString.prefix(8))")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -33,6 +36,11 @@ import Testing
                 .appendingPathComponent("Fixtures/sse-stream-fixture.py")
             let portFile = folder.appendingPathComponent("port")
             var arguments = ["python3", fixture.path, "--status", "\(status)", "--body", bodyFile.path, "--log", log.path]
+            if let secondBody {
+                let secondFile = folder.appendingPathComponent("second-body")
+                try Data(secondBody.utf8).write(to: secondFile)
+                arguments += ["--second-body", secondFile.path]
+            }
             arguments += listener == .socket ? ["--socket", socket] : ["--port-file", portFile.path]
             if hold { arguments.append("--hold") }
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -42,7 +50,7 @@ import Testing
             try process.run()
             let ready = listener == .socket ? socket : portFile.path
             let deadline = Date().addingTimeInterval(10)
-            while !FileManager.default.fileExists(atPath: ready), Date() < deadline { usleep(20_000) }
+            while !FileManager.default.fileExists(atPath: ready), process.isRunning, Date() < deadline { usleep(20_000) }
             guard FileManager.default.fileExists(atPath: ready) else { throw ServiceError.rejected("The fixture server did not start.") }
             if listener == .port { address = "127.0.0.1:" + (try String(contentsOf: portFile, encoding: .utf8)) }
         }
@@ -83,16 +91,16 @@ import Testing
 
     /// Takes a feed's first element in a task, then cancels the task.
     static func takeOneThenLeave<Element: Sendable>(_ stream: AsyncThrowingStream<Element, Error>) async -> Element? {
-        let reader = Task { () -> Element? in
-            var iterator = stream.makeAsyncIterator()
-            let first = try? await iterator.next()
-            // Stays on the feed until it is cancelled.
-            while let _ = try? await iterator.next() {}
-            return first
+        let (values, received) = AsyncStream<Element>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let reader = Task {
+            defer { received.finish() }
+            for try await value in stream { received.yield(value) }
         }
-        try? await Task.sleep(for: .milliseconds(600))
+        var iterator = values.makeAsyncIterator()
+        let first = await iterator.next()
         reader.cancel()
-        return await reader.value
+        _ = await reader.result
+        return first
     }
 
     static let nowhere = "/tmp/ac-sse-no-such-socket"
@@ -116,7 +124,7 @@ import Testing
             "--write-out", "\ncommander-http-status: %{http_code}\n",
             "http://localhost/v1/harnesses/events"
         ])
-        #expect(ServiceEventStream.arguments(address: "127.0.0.1:8787", path: "/api/stream", silence: MQTTStream.silence) == [
+        #expect(ServiceEventStream.arguments(address: "127.0.0.1:8787", path: "/api/stream", silence: 20) == [
             "--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*", "--connect-timeout", "2",
             "--speed-limit", "1", "--speed-time", "20", "--header", "Accept: text/event-stream",
             "http://127.0.0.1:8787/api/stream"
@@ -128,19 +136,19 @@ import Testing
     @Test func theTransportHandsOverTheBodyThenTheStatusAndStopsOnAnError() async throws {
         let server = try Server(.socket, body: "data: one\n\n")
         var bytes: [UInt8] = []
-        try await ServiceEventStream.read(socket: server.socket, path: "/feed") { bytes.append($0) }
+        try await ServiceEventStream.read(socket: server.socket, route: ServiceRoutes.getNoticesEvents) { bytes.append($0) }
         #expect(String(decoding: bytes, as: UTF8.self) == "data: one\n\n\ncommander-http-status: 200\n")
 
         struct Stop: Error {}
         var taken = 0
         await #expect(throws: Stop.self) {
-            try await ServiceEventStream.read(socket: server.socket, path: "/feed") { _ in
+            try await ServiceEventStream.read(socket: server.socket, route: ServiceRoutes.getNoticesEvents) { _ in
                 taken += 1
                 throw Stop()
             }
         }
         #expect(taken == 1)
-        #expect(server.events == ["open /feed", "open /feed"])
+        #expect(server.events == ["open /v1/notices/events", "open /v1/notices/events"])
     }
 
     // MARK: Harnesses
@@ -165,6 +173,23 @@ import Testing
         #expect(server.events == ["open /v1/harnesses/events"])
     }
 
+    @Test func reopeningTheSelectedHarnessFeedReadsTheNewListUntilCancelled() async throws {
+        let before = #"data: {"harnesses":[{"id":"claude"}]}"# + "\n\n"
+        let after = #"data: {"harnesses":[{"id":"codex"}]}"# + "\n\n"
+        let server = try Server(.socket, body: before, secondBody: after, hold: true)
+        let client = server.client
+        let selection = client.endpointSelection
+
+        let (lists, error) = await Self.drain(client.watchHarnesses(at: selection))
+        #expect(lists.map { $0.map(\.id) } == [["claude"]])
+        #expect(error as? HarnessStream.Failure == .disconnected)
+        let next = await Self.takeOneThenLeave(client.watchHarnesses(at: selection))
+        #expect(next?.map(\.id) == ["codex"])
+        #expect(await server.sawClientLeave())
+        let request = "open /v1/harnesses/events"
+        #expect(server.events == [request, request, "closed"])
+    }
+
     @Test func theHarnessFeedSaysAServiceWithoutTheRouteIsUnsupported() async throws {
         let server = try Server(.socket, status: 404)
         let (lists, error) = await Self.drain(HarnessStream.connect(socket: server.socket))
@@ -187,16 +212,18 @@ import Testing
 
     // MARK: The workspace
 
-    static let workspaceFrames = """
+    static func workspaceFrames(runID: String = "r") -> String {
+        """
         : heartbeat
 
-        data: {"type":"STATE_SNAPSHOT","snapshot":{"runs":[{"id":"r","project":"p","path":"/p","task":"t","client":"codex","coordinator_id":"w1","status":"running","workers":[]}]}}
+        data: {"type":"STATE_SNAPSHOT","snapshot":{"runs":[{"id":"\(runID)","project":"p","path":"/p","task":"t","client":"codex","coordinator_id":"w1","status":"running","workers":[]}]}}
 
 
         """
+    }
 
     @Test func theWorkspaceFeedYieldsTheStateThenSaysItDisconnected() async throws {
-        let server = try Server(.socket, body: Self.workspaceFrames)
+        let server = try Server(.socket, body: Self.workspaceFrames())
         let (states, error) = await Self.drain(AGUIStream.follow(socket: server.socket))
         #expect(states.last?.map(\.id) == ["r"])
         guard case .disconnected? = error as? AGUIStreamError else {
@@ -205,6 +232,19 @@ import Testing
         }
         // A disconnect is not reopened here: the window's model decides when to follow again.
         #expect(server.events == ["open /v1/ag-ui/events?projection=incremental"])
+    }
+
+    @Test func reopeningTheWorkspaceReadsANewSnapshotFromTheSameProjection() async throws {
+        let server = try Server(.socket, body: Self.workspaceFrames(runID: "before"),
+                                secondBody: Self.workspaceFrames(runID: "after"))
+        let client = server.client
+        for runID in ["before", "after"] {
+            let (states, error) = await Self.drain(client.watchRuns())
+            #expect(states.map { $0.map(\.id) } == [[runID]])
+            #expect(error as? AGUIStreamError == .disconnected)
+        }
+        let request = "open /v1/ag-ui/events?projection=incremental"
+        #expect(server.events == [request, request])
     }
 
     @Test func theWorkspaceFeedSaysAServiceWithoutTheRouteIsUnsupported() async throws {
@@ -245,52 +285,33 @@ import Testing
     }
 
     @Test func leavingTheWorkspaceFeedClosesItsConnection() async throws {
-        let server = try Server(.socket, body: Self.workspaceFrames, hold: true)
+        let server = try Server(.socket, body: Self.workspaceFrames(), hold: true)
         let first = await Self.takeOneThenLeave(AGUIStream.follow(socket: server.socket))
         #expect(first?.map(\.id) == ["r"])
         #expect(await server.sawClientLeave())
     }
 
-    // MARK: The MQTT bridge
+    // MARK: A route at an address
 
-    static let bridgeFrames = """
-        data: {"mqtt_address":"127.0.0.1:1883","uptime_seconds":5}
-
-        data: {"unknown":true}
-
-
-        """
-
-    @Test func theBridgeFeedYieldsItsEventsThenSaysItDisconnected() async throws {
-        let server = try Server(.port, body: Self.bridgeFrames)
-        let (events, error) = await Self.drain(MQTTStream.connect(filter: "site/+/temp #", address: server.address))
-        #expect(events.count == 1)
-        if case .status(let status)? = events.first { #expect(status.mqttAddress == "127.0.0.1:1883") } else {
-            Issue.record("The feed yielded \(events)")
+    /// The address transport returns a fresh body on each connection and preserves the encoded query.
+    @Test func reopeningAnAddressReadsTheNextBodyWithTheSameEncodedQuery() async throws {
+        let before = "data: one\n\n"
+        let after = "data: two\n\n"
+        let server = try Server(.port, body: before, secondBody: after)
+        let path = "/feed?filter=site%2F%2B"
+        for expected in [before, after] {
+            var bytes: [UInt8] = []
+            try await ServiceEventStream.read(address: server.address, path: path, silence: 20) { bytes.append($0) }
+            #expect(String(decoding: bytes, as: UTF8.self) == expected)
         }
-        #expect(error as? MQTTStream.Failure == .disconnected)
-        #expect(server.events == ["open /api/stream?filter=site%2F%2B%2Ftemp%20%23"])
+        #expect(server.events == ["open \(path)", "open \(path)"])
     }
 
-    @Test func theBridgeFeedSaysAnAnswerWithoutAnEventIsOffline() async throws {
-        let server = try Server(.port, body: ": nothing\n\n")
-        let (events, error) = await Self.drain(MQTTStream.connect(filter: nil, address: server.address))
-        #expect(events.isEmpty)
-        #expect(error as? MQTTStream.Failure == .offline)
-        #expect(server.events == ["open /api/stream"])
-    }
-
-    @Test func theBridgeFeedSaysARefusalIsOffline() async throws {
+    /// A refusal at an address sends no body, so the read ends without a byte.
+    @Test func aRefusalAtAnAddressEndsWithoutAByte() async throws {
         let server = try Server(.port, status: 404)
-        let (events, error) = await Self.drain(MQTTStream.connect(filter: nil, address: server.address))
-        #expect(events.isEmpty)
-        #expect(error as? MQTTStream.Failure == .offline)
-    }
-
-    @Test func leavingTheBridgeFeedClosesItsConnection() async throws {
-        let server = try Server(.port, body: Self.bridgeFrames, hold: true)
-        let first = await Self.takeOneThenLeave(MQTTStream.connect(filter: nil, address: server.address))
-        #expect(first != nil)
-        #expect(await server.sawClientLeave())
+        var bytes: [UInt8] = []
+        try await ServiceEventStream.read(address: server.address, path: "/feed", silence: 20) { bytes.append($0) }
+        #expect(bytes.isEmpty)
     }
 }

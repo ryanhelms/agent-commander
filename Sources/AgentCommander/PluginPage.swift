@@ -111,13 +111,7 @@ extension ContractJSON {
 
 enum PluginPageStream {
     static func path(plugin: String, page: String, rest: String = "") -> String {
-        "/v1/plugins/\(encoded(plugin))/pages/\(encoded(page))\(rest)"
-    }
-
-    private static func encoded(_ value: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        ServiceRoutes.getPluginsIDPagesPage(id: plugin, page: page).path + rest
     }
 
     /// One frame of the stream.
@@ -198,7 +192,8 @@ enum PluginPageStream {
                 do {
                     var reader = Reader()
                     var snapshot = Snapshot()
-                    try await ServiceEventStream.read(socket: socket, path: path(plugin: plugin, page: page, rest: "/events")) { byte in
+                    let route = ServiceRoutes.getPluginsIDPagesPageEvents(id: plugin, page: page)
+                    try await ServiceEventStream.read(socket: socket, route: route) { byte in
                         guard let event = try reader.consume(byte) else { return }
                         try Task.checkCancellation()
                         switch event {

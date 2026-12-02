@@ -53,6 +53,7 @@ plugin-api/*.go                             kernel      # the contract ("Contrac
 
 # --- Go: kernel packages ---
 internal/contributions/*.go                 kernel      # the registry
+internal/argumentdigest/*.go                 kernel      # versioned canonical argument authentication primitive
 internal/events/*.go                        kernel      # the event bus
 internal/pluginstate/*.go                   kernel      # the state store: plugin state sections (item 5.1)
 internal/toolregistry/companion.go          companions  # the companion point is moved by item 5.14
@@ -80,7 +81,10 @@ internal/provider/devflow.go                companions  # the devflow companion
 internal/provider/acp*.go                   harnesses
 internal/provider/harness_*.go              harnesses
 internal/provider/*.go                      agents      # run launch, runners, history
+internal/agents/*.go                        agents      # shared managed status behavior
 internal/worktrees/*.go                     agents      # run worktrees and integration
+internal/needsyou/*.go                      needs-you   # shared addressed-question client behavior
+internal/networkclient/*.go                 network     # network client socket selection
 internal/mcpbridge/network*.go              network     # the network tools
 internal/mcpbridge/*.go                     core-tools  # the core mcpbridge tools (item 5.14)
 internal/linear/*.go                        linear
@@ -107,6 +111,7 @@ internal/service/provider_availability.go   harnesses
 internal/service/elicitation.go             needs-you
 internal/service/control_watch.go           needs-you   # ACP permission requests
 internal/service/needs_you_plugin.go        needs-you   # the Needs you plugin's routes
+internal/service/needs_you_points.go        needs-you   # display contracts for write approvals
 internal/service/needs_you_tool_approval.go needs-you  # write tool approvals in Needs you (item 6.4)
 internal/service/questions.go               needs-you   # question endpoints: ask, read, withdraw, reply
 internal/service/network_coordinator.go     network
@@ -148,11 +153,20 @@ internal/service/worker_telemetry.go        agents
 cmd/agentctl/host.go                        hosts
 cmd/agentctl/hosted.go                      hosts
 cmd/agentctl/projects.go                    agents
+cmd/agentctl/agents_status*.go              agents      # managed status command and tests
 cmd/agentctl/terminal.go                    agents
 cmd/agentctl/system_plugins.go              root        # agentctl's composition root: lists each system plugin's commands, tools and companions
 cmd/agentctl/agents_commands.go             agents      # run, project, worker and launcher subcommands
+cmd/agentctl/agents_result*.go              agents      # managed result command and tests
+cmd/agentctl/agents_commit*.go              agents      # managed coding commit command and tests
+cmd/agentctl/network_inbox*.go              network     # coordinator inbox command and tests
+cmd/agentctl/agents_frontend_tools*.go      agents      # managed follow-up tool discovery
+cmd/agentctl/agents_frontend_call*.go       agents      # managed frontend invocation
+internal/frontendtools/*.go                 agents      # frontend call lifecycle
 cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
 cmd/agentctl/needs_you_commands.go          needs-you   # reply
+cmd/agentctl/needs_you_wait_command.go      needs-you   # bounded question wait
+cmd/agentctl/network_discover*.go           network     # coordinator discovery command and tests
 cmd/agentctl/hosts_commands.go              hosts       # host and relay
 cmd/agentctl/core_tools_commands.go         core-tools  # mcp
 cmd/agentctl/*.go                           kernel      # main.go, the command type, and the plugin and conformance commands

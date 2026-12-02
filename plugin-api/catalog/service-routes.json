@@ -3640,7 +3640,10 @@
         "source": "provider, journal or live",
         "view": "acp",
         "turnId": "limit to one turn",
-        "cursor": "page cursor"
+        "cursor": "page cursor",
+        "limit": "page size from 1 through 128, defaults to 32",
+        "kind": "acp.prompt_part with a live source and turnId",
+        "recordCursor": "one provider history record, without a page limit"
       },
       "request": {
         "none": true

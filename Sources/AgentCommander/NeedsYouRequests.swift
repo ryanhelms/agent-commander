@@ -54,7 +54,41 @@ extension QuestionToolCall {
               let arguments = fields["arguments"], arguments.objectValue != nil,
               let digest = fields["digest"]?.stringValue, !digest.isEmpty else { return nil }
         self.init(tool: tool, version: version, description: fields["description"]?.stringValue ?? "",
-                  project: project, arguments: arguments, digest: digest)
+                  project: project, arguments: arguments, digest: digest,
+                  presentation: Presentation(projection: fields["presentation"]))
+    }
+}
+
+extension QuestionToolCall.Presentation {
+    /// Reads each part by itself and never fails the call: an urgency that is not `normal` or
+    /// `urgent` reads as none, and so does a label the request-kind schema would refuse. Nil when
+    /// nothing usable is left, so the approval shows with the host's own words.
+    init?(projection value: AGUIValue?) {
+        guard let fields = value?.objectValue else { return nil }
+        let verbs = fields["verbs"]?.objectValue
+        self.init(urgency: fields["urgency"]?.stringValue.flatMap(Urgency.init(rawValue:)),
+                  allow: Self.label(verbs?["allow"]), deny: Self.label(verbs?["deny"]))
+        if urgency == nil, allow == nil, deny == nil { return nil }
+    }
+
+    /// A label exactly as `plugin-api/request-kind.schema.json` allows it: 1 to 64 code points,
+    /// no C0 or C1 control, no line or paragraph separator, and not blank (a space of any kind
+    /// and U+FEFF alone don't count). Anything else is no label. Joiners are kept, so a joined
+    /// emoji and Persian or Arabic text read as written. The directional formatting controls
+    /// U+202A to U+202E and U+2066 to U+2069 are refused: the label is set inside the host's
+    /// sentence that says which button allows and which refuses, and an embedding, override or
+    /// isolate could reorder that sentence. Right-to-left text itself needs none of them.
+    static func label(_ value: AGUIValue?) -> String? {
+        guard let text = value?.stringValue, (1...64).contains(text.unicodeScalars.count) else { return nil }
+        var hasInk = false
+        for scalar in text.unicodeScalars {
+            if (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value) { return nil }
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator: return nil
+            default: if !scalar.properties.isWhitespace, scalar.value != 0xFEFF { hasInk = true }
+            }
+        }
+        return hasInk ? text : nil
     }
 }
 
@@ -111,7 +145,8 @@ extension ServiceClient {
     /// request exactly as before: a coordinator's own request, and the legacy owner reply.
     func reply(to requestID: String, answer: String, operationID: String, generation: Int? = nil,
                expecting expected: ServiceEndpoint.Selection) throws {
-        _ = try request("/v1/requests/\(requestID)/reply", fields: RequestReply(answer: answer, generation: generation),
+        _ = try request(ServiceRoutes.postRequestsQidReply(qid: requestID),
+                        fields: RequestReply(answer: answer, generation: generation),
                         operationID: operationID, expecting: expected)
     }
 

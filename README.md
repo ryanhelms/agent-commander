@@ -165,11 +165,15 @@ agentctl run --cwd "Plan the onboarding guide"
 
 Add `--open` after `project open` or `run` to open the exact result in the macOS cockpit. The commands still print the service receipt as JSON. A caller can also open `agentcommander://project/PROJECT_ID` or `agentcommander://run/RUN_ID` using the returned ID on the Mac connected to that service. To watch a new run in the calling terminal, pass its `coordinator_id` to `agentctl terminal observe WORKER_ID`. The same command accepts any worker ID listed by `agentctl show RUN_ID`.
 
+From a Commander-managed session, `agentctl status` reads run status. Add `--wait-seconds N` to wait up to 30 seconds for a status change, and `--wait-for-workers` to return immediately when direct delegated workers have finished their current turns.
+
 Choose **New run**, select a project directory and enter a planning task. For a quick first run, enter the following task in a small project.
 
 > Plan an onboarding note for this project. Delegate a reader-profile worker and a structure-review worker. Have the first worker ask me which audience I’m writing for and wait for my answer. Have the second suggest three headings while I decide. Bring their findings back together.
 
 The coordinator launches its workers through Commander’s MCP tools. Select a worker to inspect its output. A pending question identifies its originating worker and run. Type the answer into that card and select **Send reply**. The worker receives it through its original request. Prompts and answers travel as data, including whitespace, quotes and dollar signs. Each managed console prints its own tmux attach command. **Stop run** closes delegation for that run and requests cancellation of its managed sessions.
+
+From a Commander-managed worker, `agentctl withdraw-question REQUEST_ID` withdraws its own pending ordinary question. The cancelled question stays in history; provider permissions and answered questions follow their existing lifecycle.
 
 On a managed local Claude worker, open its action menu and choose **Send follow-up…**. Commander takes control, opens the focused console, and sends the message to the same Claude conversation when the current turn ends. Use **Option–Return** to add a line. While you hold control, the coordinator yields replies and control commands for this worker. **Hand back control** returns control and cancels any follow-up that has yet to start. **Interrupt turn** cancels an active turn and keeps its conversation available. **Stop worker…** closes just that worker’s tmux session.
 
@@ -227,15 +231,20 @@ make reload SERVICE=1
 
 A coordinator in that checkout finds the tool through `commander_list_tools` and calls it with `commander_call_tool`. A running service applies each grant to the next coordinator in that checkout, without a restart. `agentctl plugin revoke TOOL` withdraws a tool, and `agentctl plugin remove ID` uninstalls a plugin with its grants.
 
+From a managed coordinator, `agentctl list-tools` lists its scoped extension descriptors through the same service route as `commander_list_tools`. The service checks the coordinator credential; a listing provides discovery, and access may be restricted as grants change.
+
 Each plugin runs as its own process with a stripped environment, and never receives Commander's token or sockets. Install pins a digest of the plugin's files, and Commander refuses a plugin whose files changed until you reinstall it. The process still runs as you, so install only plugins you trust. [Writing a plugin](examples/plugins/README.md) · [Design](design/PLUGINS.md)
 
 ## Use the CLI
+
+Place delegation options before the run ID. Use `delegate-coding` for an isolated coding worktree. Reuse the same idempotency key with the same arguments when retrying a delegation.
 
 ```sh
 ./dist/agentctl start
 ./dist/agentctl run "$PWD" "Plan the documentation for this project."
 ./dist/agentctl list
 ./dist/agentctl show RUN_ID
+./dist/agentctl delegate --client codex --host localhost --kind review --idempotency-key review-1 RUN_ID COORDINATOR_ID reviewer 'Review the change.'
 ./dist/agentctl reply REQUEST_ID 'Use the SDK developer audience.'
 ./dist/agentctl take WORKER_ID CURRENT_GENERATION
 ./dist/agentctl follow-up WORKER_ID HELD_GENERATION 'Check the retry budget too.'
@@ -244,6 +253,26 @@ Each plugin runs as its own process with a stripped environment, and never recei
 ./dist/agentctl stop-worker WORKER_ID
 ./dist/agentctl stop RUN_ID
 ```
+
+From a Commander-managed coding worker, `agentctl commit --message 'Describe the change' -- path/to/file` commits selected paths in its assigned worktree through the service. The response contains the revision. Quote paths as needed, and use `--` before paths that begin with `--`.
+
+From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. An empty key opts out of retry receipts; other keys are used exactly as supplied. Use `--` before question text that begins with `--`.
+
+From a Commander-managed worker, `agentctl wait --timeout-seconds 30 REQUEST_ID` waits for its question. Omit the timeout for 15 seconds; waits are capped at 45 seconds. A pending result is the last observed state, and the same request ID can be used to check again. During a persistent SSH interruption, a pending result may be an earlier authorized observation; it is not a fresh policy decision.
+
+From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key. An empty key opts out of retry receipts; other keys are used exactly as supplied.
+
+From a Commander-managed coordinator, `agentctl network-discover` lists peer resources and available actions through the network device.
+
+`agentctl network-inbox [--after-message-id ID] [--wait-seconds N]` reads that coordinator's messages. Omit the cursor to read the retained window and use the last returned message ID to continue. Wait is optional (0–10 seconds); a missing retained cursor can return a truncated window. A canceled or timed-out request reports an error.
+
+A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
+
+From a managed follow-up with an already active app tool bridge, `agentctl call-frontend < invocation.json` calls a tool offered for that follow-up. The command does not establish the bridge. The JSON must contain a string `name` and an object `arguments`; duplicate or extra top-level fields are rejected. The input is limited to 1 MiB, and the service applies its own tool argument limits. The JSON result contains `content` and `error`; an app error also makes the command exit unsuccessfully. A lost response can leave a call's outcome unconfirmed, so check the original follow-up before issuing another call.
+
+From a managed coordinator, provide a JSON invocation on standard input to `agentctl call-tool`, for example `printf '%s' '{"id":"linear.issue.read","version":1,"arguments":{"issue_id":"ENG-123"}}' | agentctl call-tool`. Commander checks the coordinator's access and validates the tool arguments. A write may wait for the developer's approval; a refusal is returned as JSON. The command accepts up to 1 MiB on stdin, and the service applies its own smaller request limit. If a connection fails after a write starts, check its outcome before retrying: scoped tool calls do not yet have retry receipts.
+
+`agentctl frontend-tools` lists app-provided tools for the current managed follow-up. An empty list means no frontend tools are currently available. Listing does not establish a frontend bridge or invoke a tool.
 
 ### Link a Go session adapter
 

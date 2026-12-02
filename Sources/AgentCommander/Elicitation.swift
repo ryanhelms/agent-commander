@@ -1577,7 +1577,7 @@ extension ServiceClient {
     /// The structured requests the worker's agent has put to its owner. Not queued behind this
     /// client's other requests, and cancellable.
     nonisolated func elicitations(_ workerID: String) async throws -> [Elicitation] {
-        try Elicitation.list(json: await read(Self.elicitationsPath(workerID), timeout: 6))
+        try Elicitation.list(json: await read(ServiceRoutes.getWorkersWorkerElicitations(worker: workerID), timeout: 6))
     }
 
     /// Sends the owner's decision on one request. `body` is the whole JSON request from
@@ -1586,17 +1586,17 @@ extension ServiceClient {
     @MainActor func replyToElicitation(_ workerID: String, id: String, body: Data,
                                       expecting selection: ServiceEndpoint.Selection) async throws {
         try Task.checkCancellation()
-        let path = Self.elicitationReplyPath(workerID, id: id)
+        let route = ServiceRoutes.postWorkersWorkerElicitationsElicitationReply(worker: workerID, elicitation: id)
         _ = try await Task.detached(priority: .userInitiated) {
-            try self.send(path: path, body: body, reportsStatus: true, expecting: selection)
+            try self.send(route: route, body: body, reportsStatus: true, expecting: selection)
         }.value
     }
 
     nonisolated static func elicitationsPath(_ workerID: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/elicitations"
+        ServiceRoutes.getWorkersWorkerElicitations(worker: workerID).path
     }
 
     nonisolated static func elicitationReplyPath(_ workerID: String, id: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/elicitations/\(percentEncoded(id))/reply"
+        ServiceRoutes.postWorkersWorkerElicitationsElicitationReply(worker: workerID, elicitation: id).path
     }
 }

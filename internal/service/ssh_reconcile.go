@@ -79,7 +79,7 @@ func (s *service) sshReconciliationTarget(req *http.Request, id string) (Questio
 		return Question{}, NativeSession{}, "", missing("question")
 	}
 	_, worker := s.worker(q.WorkerID)
-	if actor != "" && (actor == q.WorkerID || (actor != worker.ParentID && actor != run.CoordinatorID)) {
+	if actor != "" && (actor == q.WorkerID || (actor != worker.ParentID && actor != run.CoordinatorID) || !s.workerActorMayControl(run, actor)) {
 		return Question{}, NativeSession{}, "", denied()
 	}
 	if worker.NativeSession == nil || worker.Host == "" || worker.Host == "localhost" ||

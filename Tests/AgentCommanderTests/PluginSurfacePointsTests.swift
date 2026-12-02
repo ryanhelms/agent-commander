@@ -162,6 +162,21 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
         #expect(cells[0].value == "Offline" && cells[0].tone == .neutral)
     }
 
+    @Test func theToolbarReadoutSlotIsOmittedWhenEmptyAndShowsAtMostThree() {
+        let point = ContributedFigure.toolbarReadouts
+        let withoutReadouts = Self.registry(Self.jira.filter { $0.point != point })
+        #expect(!ContributedToolbarReadouts.shows(in: withoutReadouts))
+
+        let extraReadouts = (1...3).map { index in
+            Self.entry(point, ["id": .string("acme.jira.readout\(index)"), "title": .string("Readout \(index)")])
+        }
+        let registry = Self.registry(Self.jira + extraReadouts)
+        #expect(ContributedToolbarReadouts.shows(in: registry))
+        let figures = ContributedToolbarReadouts.figures(in: registry)
+        #expect(figures.map(\.id) == ["acme.jira.sync", "acme.jira.readout1", "acme.jira.readout2"])
+        #expect(figures.map(\.opens) == ["acme.jira.board", nil, nil])
+    }
+
     // MARK: 2. Following a source
 
     @Test func aFigureFollowsItsSourceWhileShownAndStopsAfter() async throws {
@@ -204,6 +219,376 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
     static func wait(_ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
         #expect(condition())
+    }
+
+    // MARK: 2b. Work lists on the wall
+
+    /// A work list bound to a source the board page declares, and a tile bound to the same source.
+    static var checks: [ContractContribution] {
+        [
+            entry("pages", ["id": .string("acme.jira.checks.page"), "title": .string("Checks"), "kind": .string("declarative"),
+                            "sources": .array([.string("acme.jira.checks")])]),
+            entry(ContributedWorkList.point, ["id": .string("acme.jira.checks_list"), "title": .string("Checks to review"),
+                                              "page": .string("acme.jira.checks.page"), "source": .string("acme.jira.checks"),
+                                              "order": .number(1)]),
+        ]
+    }
+
+    static let checksPage = Page(plugin: plugin, page: "acme.jira.checks.page")
+
+    static func row(_ id: String = "merge_candidate", title: String = "Merge candidate", state: String? = "Running",
+                    tone: String? = "attention", opens: String? = "acme.jira.board", extra: [String: ContractJSON] = [:]) -> ContractJSON {
+        var fields: [String: ContractJSON] = ["id": .string(id), "title": .string(title), "detail": .string("Retry policy")]
+        if let state { fields["state"] = .string(state) }
+        if let tone { fields["tone"] = .string(tone) }
+        if let opens { fields["opens"] = .string(opens) }
+        return .object(fields.merging(extra) { _, new in new })
+    }
+
+    static func rows(_ rows: [ContractJSON]) -> ContractJSON { .object(["rows": .array(rows)]) }
+
+    @Test func aWorkListFollowsItsOwnDeclaredSourceAndReadsAClosedValue() throws {
+        var entries = Self.jira + Self.checks
+        // A page of another plugin, a source the page does not declare, and no title.
+        entries.append(Self.entry(ContributedWorkList.point, ["id": .string("acme.jira.foreign_list"), "title": .string("Foreign"),
+                                                              "page": .string("other.plugin.page"), "source": .string("other.plugin.rows")]))
+        entries.append(Self.entry(ContributedWorkList.point, ["id": .string("acme.jira.undeclared"), "title": .string("Undeclared"),
+                                                              "page": .string("acme.jira.checks.page"), "source": .string("acme.jira.open_count")]))
+        entries.append(Self.entry(ContributedWorkList.point, ["id": .string("acme.jira.untitled"), "page": .string("acme.jira.checks.page"),
+                                                              "source": .string("acme.jira.checks")]))
+        let registry = Self.registry(entries)
+        let lists = ContributedWorkList.list(in: registry)
+        #expect(lists.map(\.id) == ["acme.jira.checks_list"])
+        let list = try #require(lists.first)
+        #expect(list.page == Self.checksPage && list.source == "acme.jira.checks" && list.pluginName == "Jira")
+
+        let value = Self.rows([
+            Self.row(),
+            Self.row("merge_candidate", title: "Same ID again"),
+            Self.row("B-2", title: "Text only", state: nil, tone: nil, opens: nil),
+            Self.row("foreign", opens: "needs-you"),
+            Self.row("unlisted", opens: "acme.jira.nowhere"),
+            Self.row("extra", extra: ["command": .string("run")]),
+            Self.row("typed", extra: ["state": .number(3)]),
+            Self.row("toned", tone: "purple"),
+            Self.row("long", state: String(repeating: "x", count: 17)),
+            Self.row("-bad"),
+            Self.row("blank", title: "  "),
+        ])
+        let rows = list.rows(Self.data(value: value), in: registry)
+        #expect(rows.map(\.id) == ["acme.jira.checks_list/merge_candidate", "acme.jira.checks_list/B-2",
+                                   "acme.jira.checks_list/foreign", "acme.jira.checks_list/unlisted"])
+        #expect(rows[0].opens == "acme.jira.board" && rows[0].state == "Running" && rows[0].tone == .attention)
+        #expect(rows[0].spoken(from: "Jira") == "Merge candidate, Retry policy, Running, from Jira")
+        // No state, no tone and no target: a neutral text row. A target that is not the plugin's
+        // own listed place leaves a text row too.
+        #expect(rows[1].opens == nil && rows[1].state == nil && rows[1].tone == .neutral)
+        #expect(rows[2].opens == nil && rows[3].opens == nil)
+        // The value is `{"rows": [...]}` and nothing else, at most twenty rows.
+        #expect(list.rows(Self.data(value: .object(["rows": .array([Self.row()]), "more": .bool(true)])), in: registry).isEmpty)
+        #expect(list.rows(Self.data(value: .array([Self.row()])), in: registry).isEmpty)
+        #expect(list.rows(Self.data(title: "2 / 3"), in: registry).isEmpty)
+        let many = Self.rows((0..<40).map { Self.row("r\($0)") })
+        #expect(list.rows(Self.data(value: many), in: registry).count == ContributedLimits.listRows)
+        // What the host keeps of a followed value is the same closed list, bounded.
+        #expect(ContributedText.list(many) == Self.rows((0..<ContributedLimits.listRows).map { Self.row("r\($0)") }))
+        #expect(ContributedText.list(.object(["rows": .array([]), "more": .bool(true)])) == nil)
+        #expect(ContributedText.list(.string("rows")) == nil)
+        let kept = ContributedText.list(Self.rows([Self.row(), .string("not a row"), Self.row("big", title: String(repeating: "x", count: 300))]))
+        #expect(kept == Self.rows([Self.row()]))
+    }
+
+    @Test func onlyBackFromThePlaceAPressOpenedReturnsToItsControl() {
+        let left = WallContributionDeparture(runID: "R-1", key: WallContributionFocus.tile("acme.jira.x"), place: "acme.jira.board")
+        #expect(left.isWayBack(from: "acme.jira.board", composing: false))
+        // Another place, the wall itself and the new-run form are not the way back.
+        #expect(!left.isWayBack(from: "acme.jira.other", composing: false))
+        #expect(!left.isWayBack(from: LiveShell.wall, composing: false))
+        #expect(!left.isWayBack(from: "acme.jira.board", composing: true))
+
+        // Nothing is returned to without Back: a press alone, the wall showing again, or another run.
+        let wall = AgentsWallNavigation()
+        wall.leavesWall(from: left.key, runID: left.runID, to: left.place)
+        #expect(wall.contributionReturn == nil)
+        #expect(wall.takeContributionReturn(runID: left.runID) == nil)
+        wall.wallShown()
+        #expect(wall.contributionReturn == nil)
+    }
+
+    @Test func backFromAContributedPlaceReturnsToItsControlOnce() {
+        let ui = CockpitPresentationState()
+        let wall = AgentsWallNavigation()
+        let tile = WallContributionFocus.tile("acme.jira.x")
+        let place = "acme.jira.board"
+
+        // An ordinary visit: no way back, and Back is not taken.
+        ui.shellPlace = place
+        #expect(wall.wayBack(from: place, composing: false) == nil)
+        #expect(!wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(ui.shellPlace == place)
+
+        // After a press: the way back holds only on the exact place.
+        wall.leavesWall(from: tile, runID: "R-1", to: place)
+        #expect(wall.wayBack(from: place, composing: false) == "R-1")
+        #expect(wall.wayBack(from: "acme.jira.other", composing: false) == nil)
+        #expect(wall.wayBack(from: place, composing: true) == nil)
+        #expect(wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(ui.shellPlace == LiveShell.wall)
+        #expect(wall.wayBack(from: place, composing: false) == nil)
+        // The wall takes the return once.
+        #expect(wall.takeContributionReturn(runID: "R-1")?.key == tile)
+        #expect(wall.takeContributionReturn(runID: "R-1") == nil)
+
+        // Back from another place ends the press, and the place it opened is then an ordinary visit.
+        wall.leavesWall(from: tile, runID: "R-1", to: place)
+        ui.shellPlace = "acme.jira.other"
+        #expect(!wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(ui.shellPlace == "acme.jira.other")
+        ui.shellPlace = place
+        #expect(!wall.backFromContributedPlace(runID: "R-1", ui: ui))
+
+        // Another run's wall comes back with nothing to return to.
+        wall.leavesWall(from: tile, runID: "R-1", to: place)
+        #expect(wall.backFromContributedPlace(runID: "R-2", ui: ui))
+        #expect(ui.shellPlace == LiveShell.wall)
+        #expect(wall.contributionReturn == nil)
+
+        // A return the wall did not take within a second moves nothing later.
+        ui.shellPlace = place
+        wall.leavesWall(from: tile, runID: "R-1", to: place)
+        #expect(wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(wall.takeContributionReturn(runID: "R-1", now: Date().addingTimeInterval(2)) == nil)
+    }
+
+    @Test func backFromAPlaceAPiPRowOpenedReturnsOnlyToThatRequestsRow() throws {
+        let ui = CockpitPresentationState()
+        let wall = SystemPlugins.wallNavigation(for: ui)
+        let place = "acme.jira.board"
+        ui.activeRequestID = "Q-018"
+        ui.drafts["Q-018"] = "Wait for the merge checks"
+
+        // The press keeps the row, its request and the run, and changes nothing of the request.
+        SystemPlugins.pipRowWay(for: "Q-018", runID: "R-1", in: ui).leave("acme.jira.row", place)
+        ui.shellPlace = place
+        #expect(SystemPlugins.contributedWayBack(in: ui) == "R-1")
+        #expect(ui.contributedRowReturn == nil)
+        #expect(ui.activeRequestID == "Q-018")
+        #expect(ui.drafts["Q-018"] == "Wait for the merge checks")
+
+        // Back: the wall, a return for that request's row, and the coordinator for the window.
+        #expect(wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(ui.shellPlace == LiveShell.wall)
+        #expect(SystemPlugins.pipRowWay(for: "Q-018", runID: "R-1", in: ui).returning?.row == "acme.jira.row")
+        // The PiP of a request that came after gets none.
+        #expect(SystemPlugins.pipRowWay(for: "Q-019", runID: "R-1", in: ui).returning == nil)
+        let back = try #require(wall.takeContributionReturn(runID: "R-1"))
+        #expect(back.key == nil)
+        #expect(ui.drafts["Q-018"] == "Wait for the merge checks")
+
+        // Taken once.
+        SystemPlugins.pipRowWay(for: "Q-018", runID: "R-1", in: ui).taken()
+        #expect(ui.contributedRowReturn == nil)
+
+        // With no run in the window there is no wall to return to, so the press keeps nothing.
+        SystemPlugins.pipRowWay(for: "Q-018", runID: nil, in: ui).leave("acme.jira.row", place)
+        ui.shellPlace = place
+        #expect(SystemPlugins.contributedWayBack(in: ui) == nil)
+
+        // A return older than a second is not acted on.
+        #expect(ContributedRowReturn(request: "Q-018", row: "acme.jira.row").isFresh())
+        #expect(!ContributedRowReturn(request: "Q-018", row: "acme.jira.row", at: Date().addingTimeInterval(-2)).isFresh())
+    }
+
+    @Test func theKeyboardGoesToTheNextContributedControlThenThePreviousOne() {
+        let old = ["work:a", "work:b", "tile:c"]
+        #expect(WindowFocusSuccessor.key(after: "work:a", in: old, surviving: ["work:b", "tile:c"]) == "work:b")
+        #expect(WindowFocusSuccessor.key(after: "work:a", in: old, surviving: ["tile:c"]) == "tile:c")
+        #expect(WindowFocusSuccessor.key(after: "tile:c", in: old, surviving: ["work:a", "work:b"]) == "work:b")
+        #expect(WindowFocusSuccessor.key(after: "work:b", in: old, surviving: []) == nil)
+        // A control that is still drawn, or was never there, moves nothing.
+        #expect(WindowFocusSuccessor.key(after: "work:a", in: old, surviving: old) == nil)
+        #expect(WindowFocusSuccessor.key(after: "tile:z", in: old, surviving: old) == nil)
+        // A row and a tile of one contribution ID are two stops.
+        #expect(WallContributionFocus.row("acme.jira.x") != WallContributionFocus.tile("acme.jira.x"))
+    }
+
+    /// One window's leaf and what a return did to it, for `WindowFocusReturn.run`.
+    @MainActor final class FocusLeaf {
+        var leaf: WindowFocusTarget?
+        var sets: [WindowFocusTarget] = []
+        var pressed = false
+        var typing = false
+        /// What the window does by itself before each attempt reads the leaf.
+        var before: [@MainActor () -> Void] = []
+
+        static let tile = WindowFocusTarget(plugin: "agents", key: "wall-contribution:tile:qa.build_checks")
+        static let reviewer = WindowFocusTarget(plugin: "agents", key: "pane:reviewer")
+        static let coordinator = WindowFocusTarget(plugin: "agents", key: "pane:coordinator")
+        static let reply = WindowFocusTarget(plugin: "needs-you", key: "reply:Q-018")
+
+        /// Runs one return to the tile with the wall's rule: a pane lands by itself, a reply does not.
+        func comeBack(else fallback: WindowFocusTarget? = FocusLeaf.coordinator) async {
+            await WindowFocusReturn.run(
+                to: Self.tile, else: fallback,
+                leaf: {
+                    if !self.before.isEmpty { self.before.removeFirst()() }
+                    return self.leaf
+                },
+                set: { self.leaf = $0; self.sets.append($0) },
+                automatic: { $0.key.hasPrefix("pane:") },
+                personActed: { self.pressed }, blocked: { self.typing }, delays: [1, 1, 1])
+        }
+    }
+
+    /// The defect of the native run on 30171f4e: Back returned to the wall, the window gave the
+    /// keyboard to the reviewer's pane by itself, and the tile the person came back to never got it.
+    @Test func backsControlTakesTheKeyboardFromThePaneTheWallFocusedByItself() async {
+        let tile = FocusLeaf.tile, reviewer = FocusLeaf.reviewer
+        let pane: @MainActor (WindowFocusTarget) -> Bool = { $0.key.hasPrefix("pane:") }
+        #expect(WindowFocusReturn.claim(tile, over: reviewer, automatic: pane, personActed: false, blocked: false) == .take)
+        #expect(WindowFocusReturn.claim(tile, over: nil, automatic: pane, personActed: false, blocked: false) == .take)
+        #expect(WindowFocusReturn.claim(tile, over: tile, automatic: pane, personActed: false, blocked: false) == .holds)
+
+        // The pane had the keyboard before the first attempt.
+        let early = FocusLeaf()
+        early.leaf = reviewer
+        await early.comeBack()
+        #expect(early.leaf == tile && early.sets == [tile])
+
+        // The pane took the keyboard after the tile had it: the tile is asked for again.
+        let late = FocusLeaf()
+        late.before = [{}, { late.leaf = reviewer }]
+        await late.comeBack()
+        #expect(late.leaf == tile && late.sets == [tile, tile])
+
+        // A tile that never holds the keyboard leaves it to the coordinator, and only then.
+        let refused = FocusLeaf()
+        refused.before = [{}, { refused.leaf = nil }, { refused.leaf = nil }, { refused.leaf = nil }]
+        await refused.comeBack()
+        #expect(refused.leaf == FocusLeaf.coordinator)
+        #expect(early.sets.contains(FocusLeaf.coordinator) == false)
+    }
+
+    @Test func backsControlNeverTakesTheKeyboardFromThePerson() async {
+        let tile = FocusLeaf.tile, reviewer = FocusLeaf.reviewer
+        let pane: @MainActor (WindowFocusTarget) -> Bool = { $0.key.hasPrefix("pane:") }
+        // A press since Back, a text field and a reply keep the keyboard, whatever leaf has it.
+        for leaf in [nil, reviewer, tile] {
+            #expect(WindowFocusReturn.claim(tile, over: leaf, automatic: pane, personActed: true, blocked: false) == .yield)
+            #expect(WindowFocusReturn.claim(tile, over: leaf, automatic: pane, personActed: false, blocked: true) == .yield)
+        }
+        #expect(WindowFocusReturn.claim(tile, over: FocusLeaf.reply, automatic: pane, personActed: false, blocked: false) == .yield)
+
+        // The person moved to the reviewer's pane after Back: nothing is set, then or later.
+        let moved = FocusLeaf()
+        moved.before = [{ moved.leaf = reviewer; moved.pressed = true }]
+        await moved.comeBack()
+        #expect(moved.leaf == reviewer && moved.sets.isEmpty)
+
+        // The tile had the keyboard and the person then tabbed on: it is not taken back.
+        let tabbed = FocusLeaf()
+        tabbed.before = [{}, { tabbed.leaf = reviewer; tabbed.pressed = true }]
+        await tabbed.comeBack()
+        #expect(tabbed.leaf == reviewer && tabbed.sets == [tile])
+
+        // A request's reply got the keyboard with no press (an agent opened it): it keeps it.
+        let reply = FocusLeaf()
+        reply.leaf = FocusLeaf.reply
+        await reply.comeBack()
+        #expect(reply.leaf == FocusLeaf.reply && reply.sets.isEmpty)
+
+        // A draft is being typed: the keyboard stays, and the coordinator is not given it either.
+        let typing = FocusLeaf()
+        typing.typing = true
+        await typing.comeBack()
+        #expect(typing.leaf == nil && typing.sets.isEmpty)
+
+        // The run changed: the wall cancels the return, and a cancelled return sets nothing.
+        let other = FocusLeaf()
+        let task = Task { @MainActor in
+            await WindowFocusReturn.run(to: tile, else: FocusLeaf.coordinator, leaf: { other.leaf }, set: { other.sets.append($0) },
+                                        automatic: pane, personActed: { false }, blocked: { false }, delays: [200])
+        }
+        task.cancel()
+        await task.value
+        #expect(other.sets.isEmpty)
+    }
+
+    /// A return to a PiP row belongs to that row of that request. The stack can stay drawn while
+    /// the request in front changes, the plugins go offline or the row leaves: the return ends,
+    /// and a row with the same ID under the next request gets nothing from it.
+    @Test func aRowsReturnEndsWhenItsRequestOrRowNoLongerStands() async {
+        let back = ContributedRowReturn(request: "Q-018", row: "acme.jira.row")
+        let scope = WindowFocusTarget(plugin: "needs-you", key: "row:")
+        let drawn = ContributedRowStanding(subject: "Q-018", scope: scope, rows: ["acme.jira.row", "acme.jira.other"])
+        #expect(drawn.holds(back))
+        // The same row ID under another request, no rows (offline), the row gone, no focus scope.
+        #expect(!ContributedRowStanding(subject: "Q-019", scope: scope, rows: ["acme.jira.row"]).holds(back))
+        #expect(!ContributedRowStanding(subject: nil, scope: scope, rows: ["acme.jira.row"]).holds(back))
+        #expect(!ContributedRowStanding(subject: "Q-018", scope: scope, rows: []).holds(back))
+        #expect(!ContributedRowStanding(subject: "Q-018", scope: scope, rows: ["acme.jira.other"]).holds(back))
+        #expect(!ContributedRowStanding(subject: "Q-018", scope: nil, rows: ["acme.jira.row"]).holds(back))
+        // Another row that arrives, or leaves, is a passive update: the return's row still stands.
+        #expect(ContributedRowStanding(subject: "Q-018", scope: scope, rows: ["acme.jira.row"]).holds(back))
+        #expect(ContributedRows.opening(ContributedFigure.pipRows, limit: ContributedLimits.rows, in: nil).isEmpty)
+
+        // The way asks which request the PiP shows when it is asked, not when it was built.
+        let ui = CockpitPresentationState()
+        var shown: String? = "Q-018"
+        let way = SystemPlugins.pipRowWay(for: "Q-018", runID: "R-1", in: ui, shown: { shown })
+        #expect(way.subject == "Q-018" && way.isCurrent())
+        shown = "Q-019"
+        #expect(!way.isCurrent())
+        shown = nil
+        #expect(!way.isCurrent())
+
+        // The request changed between two attempts: the row had the keyboard once and is not
+        // asked for again, though the window gave the keyboard to another leaf since.
+        let stale = FocusLeaf()
+        var stands = true
+        stale.before = [{}, { stands = false; stale.leaf = FocusLeaf.reviewer }]
+        await WindowFocusReturn.run(
+            to: FocusLeaf.tile, leaf: { if !stale.before.isEmpty { stale.before.removeFirst()() }; return stale.leaf },
+            set: { stale.leaf = $0; stale.sets.append($0) }, automatic: { $0.key.hasPrefix("pane:") },
+            personActed: { false }, blocked: { !stands }, delays: [1, 1, 1])
+        #expect(stale.leaf == FocusLeaf.reviewer && stale.sets == [FocusLeaf.tile])
+
+        // It changed before the first attempt: nothing is set at all.
+        let early = FocusLeaf()
+        await WindowFocusReturn.run(to: FocusLeaf.tile, leaf: { early.leaf }, set: { early.sets.append($0) },
+                                    automatic: { _ in true }, personActed: { false }, blocked: { true }, delays: [1, 1, 1])
+        #expect(early.sets.isEmpty)
+    }
+
+    /// The wall scrolls to Back's control only when the control may take the keyboard: the same
+    /// claim decides both. A return that yields moves neither the keyboard nor the wall.
+    @Test func theWallScrollsToBacksControlOnlyWhenItMayTakeTheKeyboard() {
+        let tile = FocusLeaf.tile
+        let pane: @MainActor (WindowFocusTarget) -> Bool = { $0.key.hasPrefix("pane:") }
+        func goesOn(over leaf: WindowFocusTarget?, personActed: Bool = false, blocked: Bool = false) -> Bool {
+            WindowFocusReturn.claim(tile, over: leaf, automatic: pane, personActed: personActed, blocked: blocked).goesOn
+        }
+        // No leaf, a pane the wall focused by itself, and the control itself: the wall may scroll.
+        #expect(goesOn(over: nil) && goesOn(over: FocusLeaf.reviewer) && goesOn(over: tile))
+        // A reply, a draft being typed and a press or a move away since Back: it does not.
+        #expect(!goesOn(over: FocusLeaf.reply))
+        #expect(!goesOn(over: FocusLeaf.reviewer, blocked: true))
+        #expect(!goesOn(over: nil, personActed: true))
+    }
+
+    /// Leaving the app after Back ends the return. An app that never was active has nothing to
+    /// leave, so a return that runs in the background is not stopped.
+    @Test func leavingTheAppAfterBackEndsTheReturn() {
+        let watch = WindowFocusPressWatch()
+        defer { watch.stop() }
+        #expect(!watch.personActed)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        #expect(watch.personActed)
+
+        let stopped = WindowFocusPressWatch()
+        stopped.stop()
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        #expect(!stopped.personActed)
     }
 
     // MARK: 3. Result renderers
@@ -425,29 +810,67 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
         #expect(long.item?.count == ContributedLimits.item)
 
         let handler = try #require(link.handler(in: registry))
-        #expect(handler.id == "acme.jira.issue" && handler.place == "acme.jira.board" && handler.target?.command == "open_issue")
+        #expect(handler.id == "acme.jira.issue" && handler.plugin == Self.plugin && handler.place == "acme.jira.board")
+        #expect(handler.target?.page == Self.board && handler.target?.command == "open_issue")
         // A link to a handler the plugin did not offer to links, or to a plugin that is gone, opens nothing.
         #expect(ContributedLink(url: URL(string: "agentcommander://plugin/acme.jira/board")!)?.handler(in: registry) == nil)
         #expect(link.handler(in: Self.registry([])) == nil)
 
         // The router only carries the link to the window. Nothing is opened or sent.
-        final class Seen: @unchecked Sendable { var sent = 0; var opened: [String] = []; var asked: [ContributedLink] = []; var shown = 0 }
+        enum Event: Equatable {
+            case open(String)
+            case command(Page, String, ContractJSON?)
+        }
+        final class Seen: @unchecked Sendable { var events: [Event] = []; var asked: [ContributedLink] = [] }
         let seen = Seen()
+        let host = ContributionHost(fixture: [:], answer: { page, command, args in
+            seen.events.append(.command(page, command, args))
+            return .object([:])
+        }, open: { seen.events.append(.open($0)) })
         let router = CommanderWindowRouter(present: {})
         router.open(link)
         #expect(router.waitingPluginLink == link)
-        router.attach({ _ in seen.shown += 1 }, ask: { seen.asked.append($0) })
-        #expect(seen.asked == [link] && seen.shown == 0 && router.waitingPluginLink == nil)
+        router.attach({ seen.events.append(.open($0.place)) }, ask: {
+            seen.asked.append($0)
+            host.pendingLink = $0
+        })
+        #expect(seen.asked == [link] && router.waitingPluginLink == nil)
+        #expect(host.pendingLink == link && seen.events.isEmpty)
 
+        host.pendingLink = nil
+        router.open(link)
+        #expect(seen.asked == [link, link] && router.waitingPluginLink == nil)
+        #expect(host.pendingLink == link && seen.events.isEmpty)
+        host.pendingLink = nil
+        #expect(seen.events.isEmpty)
+
+        // Only Open does: the place shows, then the item is sent.
+        router.open(link)
+        let itemToOpen = try #require(host.pendingLink).item
+        host.pendingLink = nil
+        #expect(await host.open(handler, item: itemToOpen) == nil)
+        #expect(seen.events == [.open("acme.jira.board"),
+                                .command(Self.board, "open_issue", .object(["item": .string("RELAY-12")]))])
+    }
+
+    @Test func anOpenHandlerNavigatesWithoutSendingWhenTheItemOrCommandIsMissing() async throws {
+        let navigateOnly = Self.entry(ContributedOpenHandler.point, ["id": .string("acme.jira.navigate"), "title": .string("Jira board"),
+                                                                    "place": .string("acme.jira.board"), "page": .string(Self.page)])
+        let registry = Self.registry(Self.jira + [navigateOnly])
+        let link = try #require(ContributedLink(url: URL(string: "agentcommander://plugin/acme.jira/issue")!))
+        let handler = try #require(link.handler(in: registry))
+        let board = try #require(ContributedOpenHandler.find("acme.jira.navigate", plugin: Self.plugin, in: registry))
+        #expect(link.item == nil && handler.target?.command == "open_issue" && board.target == nil)
+
+        final class Seen: @unchecked Sendable { var sent = 0; var opened: [String] = [] }
+        let seen = Seen()
         let host = ContributionHost(fixture: [:], answer: { _, _, _ in
             seen.sent += 1
             return .object([:])
         }, open: { seen.opened.append($0) })
-        host.pendingLink = link
-        #expect(seen.sent == 0 && seen.opened.isEmpty)
-        // Only Open does: the place shows, then the item is sent.
         #expect(await host.open(handler, item: link.item) == nil)
-        #expect(seen.opened == ["acme.jira.board"] && seen.sent == 1)
+        #expect(await host.open(board, item: "RELAY-12") == nil)
+        #expect(seen.opened == ["acme.jira.board", "acme.jira.board"] && seen.sent == 0)
     }
 
     @Test func aSearchProviderAndAnOnboardingStepAreRead() async {
@@ -536,14 +959,33 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
                 try await ShellRenderTests.write(ThemeCanvas { view }.environment(mirror).environment(host), name, theme: theme, to: folder, size: size)
             }
             // 6.10 The wall's band: plugin tiles alone, after an update, with remote work, offline.
+            // The wall's footer as Agents orders it: the network's band, the work lists, the tiles.
             func band(_ wall: WallLiveWork = WallLiveWork()) -> some View {
-                WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now, zoom: { _ in }, openHandoffs: {}, openWork: { _ in })
-                    .padding(24).frame(maxHeight: .infinity, alignment: .top)
+                VStack(spacing: 0) {
+                    WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now, zoom: { _ in }, openHandoffs: {}, openWork: { _ in })
+                    WallContributedBand()
+                }
+                .padding(24).frame(maxHeight: .infinity, alignment: .top)
             }
             try await write(band(), "wall-tiles", CGSize(width: 900, height: 180))
             try await write(band(), "wall-tiles-updated", CGSize(width: 900, height: 180), host: updated)
             try await write(band(WallSample.work()), "wall-tiles-with-remote-work", CGSize(width: 900, height: 520))
             try await write(band(), "wall-tiles-offline", CGSize(width: 900, height: 180), mirror: offline)
+            // 6.10 A work list between the reviews and the tiles: running, passed, and offline.
+            let checks = Self.mirror(Self.jira + Self.checks)
+            let checksOffline = Self.mirror(Self.jira + Self.checks)
+            checksOffline.markOffline()
+            func list(_ state: String, _ tone: String) -> ContributionHost {
+                var pages = values
+                pages[Self.checksPage] = ["acme.jira.checks": Self.data(title: state == "Passed" ? "3 / 3" : "2 / 3",
+                                                                        tone: ContractTone(rawValue: tone),
+                                                                        value: Self.rows([Self.row(state: state, tone: tone)]))]
+                return ContributionHost(fixture: pages, granted: [Self.plugin])
+            }
+            try await write(band(WallSample.work()), "wall-work-list", CGSize(width: 900, height: 620), mirror: checks, host: list("Running", "attention"))
+            try await write(band(WallSample.work()), "wall-work-list-updated", CGSize(width: 900, height: 620), mirror: checks, host: list("Passed", "working"))
+            try await write(band(WallSample.work()), "wall-work-list-offline", CGSize(width: 900, height: 620), mirror: checksOffline,
+                            host: list("Running", "attention"))
             // 6.10 The PiP's rows, as they sit under a request.
             try await write(ContributedRows().padding(16).frame(maxHeight: .infinity, alignment: .top), "pip-rows", CGSize(width: 420, height: 90))
             // 6.13 Toolbar readouts, the link sheet, and the two provisional lists.

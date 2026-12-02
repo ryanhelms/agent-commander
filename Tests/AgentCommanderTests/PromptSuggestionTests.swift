@@ -244,7 +244,8 @@ private func store(_ source: Source) -> PromptSuggestionStore {
                                         host: "localhost", platform: .localMac, location: "project",
                                         locationIsBranch: false, task: "", output: "", error: nil,
                                         state: .idle, isCoordinator: false, lineage: [], control: .held,
-                                        request: nil, startedAt: nil, transcript: entries, session: session)
+                                        request: nil, startedAt: nil, session: session,
+                                        details: WorkerConsolePresentation(transcript: entries).details)
         func composer(_ preview: ComposerPreview? = nil) -> some View {
             PrettyComposer(workerName: worker.name, isWorking: false, send: { _ in
                 Issue.record("Drawing prompt chips must not send a message")

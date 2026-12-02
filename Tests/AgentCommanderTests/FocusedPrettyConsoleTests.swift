@@ -144,6 +144,26 @@ private struct PendingPlanFixture {
     #expect(request(question: formatted, choices: []).promptWithoutChoiceList == formatted)
 }
 
+@Test func requestConsoleSnapshotsPreservePresentationEquality() {
+    let initial = request(question: formatted, choices: offered)
+    var updated = initial
+    updated.details = RequestConsolePresentation().details
+    #expect(updated == initial)
+
+    let entries = [TranscriptEntry(id: "backlog", kind: .prose("Preparing the retry.", fromUser: false))]
+    let snapshot = RequestConsolePresentation(contextEntries: entries, exactApprovalToolID: "tool-a")
+    updated.details = snapshot.details
+    #expect(updated.console.prettyEntries == entries)
+    #expect(updated != initial)
+
+    var next = updated
+    var nextSnapshot = snapshot
+    nextSnapshot.exactApprovalToolID = "tool-b"
+    next.details = nextSnapshot.details
+    #expect(next.id == updated.id)
+    #expect(next != updated)
+}
+
 @Test func prettyReviewAppliesOnlyWithABoundSession() {
     let session = NativeSession(harnessInstance: "claude-acp", sessionID: "s-1")
     #expect(PrettyACPScope.applies(session: session))
@@ -215,14 +235,14 @@ private func approvalContent(openCalls: [String], provider: String? = nil) throw
     // A competing open call has been trimmed out of the PiP's window. The window alone shows one
     // open call, but the whole transcript has two, so no call is marked.
     let trimmed = try #require(request(approvalContent(openCalls: ["call-a", "call-b"])))
-    #expect(!trimmed.contextEntries.contains { $0.id == "call-a" })
-    #expect(trimmed.contextEntries.contains { $0.id == "call-b" })
+    #expect(!trimmed.console.contextEntries.contains { $0.id == "call-a" })
+    #expect(trimmed.console.contextEntries.contains { $0.id == "call-b" })
     #expect(trimmed.awaitingApprovalToolID == nil)
     // Pretty reads the worker's current turn alongside the recent context window,
     // which here is the whole transcript: no prompt opens a later one.
-    #expect(trimmed.contextEntries == TranscriptEntry.recent(trimmed.turnEntries))
-    #expect(trimmed.turnEntries.contains { $0.id == "call-a" })
-    #expect(trimmed.prettyEntries == trimmed.turnEntries)
+    #expect(trimmed.console.contextEntries == TranscriptEntry.recent(trimmed.console.turnEntries))
+    #expect(trimmed.console.turnEntries.contains { $0.id == "call-a" })
+    #expect(trimmed.console.prettyEntries == trimmed.console.turnEntries)
     #expect(ToolStatus.awaitingApproval.word == "Awaiting approval")
 }
 
@@ -234,25 +254,25 @@ private func approvalContent(openCalls: [String], provider: String? = nil) throw
     }
     // Two calls are open. The named one is marked, and it alone may show its plan.
     let exact = try request(["w2:tool-a", "w2:tool-b"], provider: "tool-a")
-    #expect(exact.awaitingApprovalToolID == "w2:tool-a" && exact.exactApprovalToolID == "w2:tool-a")
+    #expect(exact.awaitingApprovalToolID == "w2:tool-a" && exact.console.exactApprovalToolID == "w2:tool-a")
     #expect(Question(id: "q1", workerID: "w2", question: "", status: "pending", answer: "").providerToolCallID == nil)
     // The same provider ID under another worker, or with no worker, is not this worker's call.
     for foreign in ["w1:tool-a", "tool-a"] {
         let other = try request([foreign], provider: "tool-a")
-        #expect(other.awaitingApprovalToolID == nil && other.exactApprovalToolID == nil)
+        #expect(other.awaitingApprovalToolID == nil && other.console.exactApprovalToolID == nil)
     }
     // A stale ID names no open call. The one open call is not marked in its place.
     let stale = try request(["w2:tool-b"], provider: "tool-gone")
-    #expect(stale.awaitingApprovalToolID == nil && stale.exactApprovalToolID == nil)
+    #expect(stale.awaitingApprovalToolID == nil && stale.console.exactApprovalToolID == nil)
     // Two open calls carry the named ID: neither is marked.
     let twice = try request(["w2:tool-a", "w2:tool-a"], provider: "tool-a")
-    #expect(twice.awaitingApprovalToolID == nil && twice.exactApprovalToolID == nil)
+    #expect(twice.awaitingApprovalToolID == nil && twice.console.exactApprovalToolID == nil)
     // A request that names no call, or an empty ID, keeps the one-open-call rule for the
     // approval line and never an exact call, so no plan is attached.
     for legacy: String? in [nil, ""] {
         let single = try request(["w2:tool-b"], provider: legacy)
-        #expect(single.awaitingApprovalToolID == "w2:tool-b" && single.exactApprovalToolID == nil)
+        #expect(single.awaitingApprovalToolID == "w2:tool-b" && single.console.exactApprovalToolID == nil)
         let several = try request(["w2:tool-a", "w2:tool-b"], provider: legacy)
-        #expect(several.awaitingApprovalToolID == nil && several.exactApprovalToolID == nil)
+        #expect(several.awaitingApprovalToolID == nil && several.console.exactApprovalToolID == nil)
     }
 }
