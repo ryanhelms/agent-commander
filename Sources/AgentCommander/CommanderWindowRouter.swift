@@ -11,7 +11,6 @@ import SwiftUI
 //   CommanderWindowRouter      brings the cockpit forward, reopening it when closed, and hands the
 //                              request to the live window; it carries a run or project link
 //                              (`CommanderLink`, Projects.swift) the same way
-//   CommanderOpenRequest.init(page:server:)   the tray's moved pages as requests
 //   CommanderOpenRequest.landingCrumbs        the breadcrumb to where a request lands, for a link's label
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
@@ -135,53 +134,6 @@ extension CommanderOpenRequest {
     /// request in its review.
     init(needsYou link: NeedsYouRequestLink) {
         self.init(place: LiveShell.needsYou, item: .needsYou(request: link.id))
-    }
-}
-
-// MARK: - The tray's moved pages
-
-extension CommanderOpenRequest {
-    /// The tray pages that moved to the main window (design/MAIN-WINDOW-INCREMENT-6-PLAN.md), each
-    /// as the request that opens its window page. Nil for a page that stays in the tray: a quick
-    /// action or a composer (Consult, Share, Request access, Hand off, Request review, New workspace).
-    init?(page: MultiplayerSharePage, server: String? = nil) {
-        func request(_ place: String, _ item: Item? = nil) -> CommanderOpenRequest {
-            CommanderOpenRequest(place: place, server: server, item: item)
-        }
-        switch page {
-        case .directory: self = request(NetworkPlace.directory)
-        // Access requests are answered on Approvals, beside the approvals.
-        case .requests: self = request(NetworkPlace.approvals)
-        case .approval(let id): self = request(NetworkPlace.approvals, .approval(id))
-        case .handoffs: self = request(NetworkPlace.handoffs)
-        case .handoffDetail(let id): self = request(NetworkPlace.handoffs, .handoff(request: id))
-        case .thread(let id, let title): self = request(NetworkPlace.threads, .thread(request: id, title: title))
-        case .audit(let resource): self = request(NetworkPlace.audit, .audit(resource: resource))
-        case .fanout: self = request(NetworkPlace.fanout)
-        case .compare(let id): self = request(NetworkPlace.fanout, .fanout(request: id))
-        case .groups: self = request(TeamsPlace.groups)
-        case .group(let id): self = request(TeamsPlace.groups, .group(id))
-        case .workspaces: self = request(TeamsPlace.workspaces)
-        case .workspace(let id): self = request(TeamsPlace.workspaces, .workspace(id))
-        case .claim(let id): self = request(TeamsPlace.workspaces, .workspace(id, band: .claims))
-        case .card(let id, let card): self = request(TeamsPlace.workspaces, .workspace(id, band: .board, card: card))
-        case .queueAdd(let id): self = request(TeamsPlace.workspaces, .workspace(id, band: .integration))
-        case .hosts: self = request(TeamsPlace.hosts)
-        case .hostRun(let resource): self = request(TeamsPlace.hosts, .host(resource: resource))
-        case .knowledge, .knowledgeShare: self = request(TeamsPlace.knowledge)
-        case .knowledgeItem(let id): self = request(TeamsPlace.knowledge, .knowledge(id))
-        case .reputation(let resource): self = request(TeamsPlace.directory, .reputation(resource: resource))
-        case .search: self = request(TeamsPlace.directory)
-        // The tray keeps Policy and moderation for now; the mapping is here for when it links.
-        case .policy: self = request(TeamsPlace.admin, .server)
-        // Live work is on the wall. Watch names a friend's worker, whose hand-off is a remote tile.
-        // Control names a worker by its resource too; one that is no remote tile opens the wall.
-        case .watch(let resource), .control(let resource): self = request(LiveShell.wall, .remoteWorker(resource: resource))
-        case .review(let id): self = request(LiveShell.wall, .review(request: id))
-        // Request review is a composer, as Hand off and Consult are.
-        case .requestAccess, .grant, .consult, .handoff, .reviewRequest, .workspaceCreate:
-            return nil
-        }
     }
 }
 

@@ -138,14 +138,11 @@ Sources/AgentCommander/ShellLive.swift
     NeedsYouReviewContext
     QuestionToolCall.waitingLine
 
-[5.6] Network and the tray, app half: 16 entries in 3 files
+[5.6] Network and the tray, app half: 14 entries in 2 files
 Sources/AgentCommander/CockpitView.swift
     MultiplayerModel.acceptFriend
     MultiplayerShareModel
     NetworkActionResult
-    NetworkPlace
-Sources/AgentCommander/CommanderWindowRouter.swift
-    MultiplayerSharePage
     NetworkPlace
 Sources/AgentCommander/ShellLive.swift
     MultiplayerAccessRequest

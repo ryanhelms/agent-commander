@@ -32,6 +32,11 @@ extension ShellNetwork {
 }
 
 extension SystemPlugins {
+    /// Sends the tray's Teams pages through their own window routes.
+    static func teamsTrayWindowRequest(for page: MultiplayerSharePage, on server: String?) -> CommanderOpenRequest? {
+        CommanderOpenRequest.teamsTrayRequest(for: page, on: server)
+    }
+
     @MainActor static func networkRepositoryShare(path: String, name: String, in sessions: WindowSessions?) -> (() -> Void)? {
         NetworkWindowSession.shareAction(.repo(path: path, name: name), in: sessions?.networkSession)
     }

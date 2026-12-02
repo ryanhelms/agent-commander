@@ -49,3 +49,38 @@ enum NetworkWindowRoutes {
         }
     }
 }
+
+extension CommanderOpenRequest {
+    /// The tray pages that moved to the main window (design/MAIN-WINDOW-INCREMENT-6-PLAN.md), each
+    /// as the request that opens its window page. Teams maps its own cases through composition.
+    /// Nil for a page that has no window entry: a quick
+    /// action or a composer (Consult, Share, Request access, Hand off, Request review, New workspace).
+    init?(page: MultiplayerSharePage, server: String? = nil) {
+        func request(_ place: String, _ item: Item? = nil) -> CommanderOpenRequest {
+            CommanderOpenRequest(place: place, server: server, item: item)
+        }
+        switch page {
+        case .directory: self = request(NetworkPlace.directory)
+        // Access requests are answered on Approvals, beside the approvals.
+        case .requests: self = request(NetworkPlace.approvals)
+        case .approval(let id): self = request(NetworkPlace.approvals, .approval(id))
+        case .handoffs: self = request(NetworkPlace.handoffs)
+        case .handoffDetail(let id): self = request(NetworkPlace.handoffs, .handoff(request: id))
+        case .thread(let id, let title): self = request(NetworkPlace.threads, .thread(request: id, title: title))
+        case .audit(let resource): self = request(NetworkPlace.audit, .audit(resource: resource))
+        case .fanout: self = request(NetworkPlace.fanout)
+        case .compare(let id): self = request(NetworkPlace.fanout, .fanout(request: id))
+        case .groups, .group, .workspaces, .workspace, .claim, .card, .queueAdd,
+             .hosts, .hostRun, .knowledge, .knowledgeShare, .knowledgeItem, .reputation, .search, .policy:
+            guard let teamsRequest = SystemPlugins.teamsTrayWindowRequest(for: page, on: server) else { return nil }
+            self = teamsRequest
+        // Live work is on the wall. Watch names a friend's worker, whose hand-off is a remote tile.
+        // Control names a worker by its resource too; one that is no remote tile opens the wall.
+        case .watch(let resource), .control(let resource): self = request(LiveShell.wall, .remoteWorker(resource: resource))
+        case .review(let id): self = request(LiveShell.wall, .review(request: id))
+        // Request review is a composer, as Hand off and Consult are.
+        case .requestAccess, .grant, .consult, .handoff, .reviewRequest, .workspaceCreate:
+            return nil
+        }
+    }
+}
