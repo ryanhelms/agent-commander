@@ -2,11 +2,14 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -54,6 +57,9 @@ func TestLoginSessionReplacementReportsEachEnd(t *testing.T) {
 			}
 			if test.restartServer {
 				run("kill-server")
+				// The kill client may exit before the old server stops listening.
+				// Wait for that independently of the session-end callback.
+				waitForTmuxListenerExit(t, ctx, first.SocketPath)
 				run("new-session", "-d", "-s", "login-fixture", "sleep", "20")
 			} else {
 				run("new-session", "-d", "-s", "fixture-keeper", "sleep", "20")
@@ -65,6 +71,9 @@ func TestLoginSessionReplacementReportsEachEnd(t *testing.T) {
 			}
 			if sameID := replacement.SessionID == first.SessionID; sameID != test.restartServer {
 				t.Fatalf("first = %+v, replacement = %+v, want reused ID: %t", first, replacement, test.restartServer)
+			}
+			if replacement.SocketPath != first.SocketPath {
+				t.Fatalf("replacement socket = %q, want %q", replacement.SocketPath, first.SocketPath)
 			}
 
 			// The first session must report its end while its replacement is still alive.
@@ -81,6 +90,29 @@ func TestLoginSessionReplacementReportsEachEnd(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func waitForTmuxListenerExit(t *testing.T, ctx context.Context, path string) {
+	t.Helper()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	var dialer net.Dialer
+	for {
+		conn, err := dialer.DialContext(ctx, "unix", path)
+		// tmux can leave the socket file behind after closing its listener.
+		if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("could not check the fixture tmux listener: %v", err)
+		}
+		_ = conn.Close()
+		select {
+		case <-ctx.Done():
+			t.Fatalf("fixture tmux did not close its listener: %v", ctx.Err())
+		case <-tick.C:
+		}
 	}
 }
 
