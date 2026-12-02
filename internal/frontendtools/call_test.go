@@ -164,6 +164,86 @@ func TestCallAlreadyCancelledDoesNotDispatch(t *testing.T) {
 	}
 }
 
+func TestCallFromCLIRetiresCancellationWithDistinctCause(t *testing.T) {
+	for _, cli := range []bool{false, true} {
+		t.Run(map[bool]string{false: "mcp", true: "cli"}[cli], func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			var cancels atomic.Int32
+			c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/workers/w/frontend-tools/calls":
+					close(entered)
+					<-release
+					_, _ = io.WriteString(w, `{"id":"ft-1"}`)
+				case "/v1/workers/w/frontend-tools/calls/ft-1/cancel":
+					cancels.Add(1)
+					_, _ = io.WriteString(w, `{}`)
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			done := make(chan error, 1)
+			go func() {
+				call := Call
+				if cli {
+					call = CallFromCLI
+				}
+				_, err := call(ctx, c, "/v1/workers/w", []byte(`{"name":"x","arguments":{}}`))
+				done <- err
+			}()
+			select {
+			case <-entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("create not received")
+			}
+			// Go 1.26.0 signal causes do not match context.Canceled via errors.Is.
+			cancel(errors.New("signal received"))
+			close(release)
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("call returned %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("call did not return")
+			}
+			if (cancels.Load() == 1) != cli {
+				t.Fatalf("cancels=%d, cli=%t", cancels.Load(), cli)
+			}
+		})
+	}
+}
+
+func TestCallFromCLIDeadlineDoesNotRetire(t *testing.T) {
+	polled := make(chan struct{}, 1)
+	var cancels atomic.Int32
+	c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/workers/w/frontend-tools/calls":
+			_, _ = io.WriteString(w, `{"id":"ft-1"}`)
+		case "/v1/workers/w/frontend-tools/calls/ft-1":
+			select {
+			case polled <- struct{}{}:
+			default:
+			}
+			_, _ = io.WriteString(w, `{"id":"ft-1","result":null}`)
+		case "/v1/workers/w/frontend-tools/calls/ft-1/cancel":
+			cancels.Add(1)
+			_, _ = io.WriteString(w, `{}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, err := CallFromCLI(ctx, c, "/v1/workers/w", []byte(`{"name":"x","arguments":{}}`))
+	if !errors.Is(err, context.DeadlineExceeded) || cancels.Load() != 0 || len(polled) != 1 {
+		t.Fatalf("err=%v cancels=%d polled=%d", err, cancels.Load(), len(polled))
+	}
+}
+
 func TestCallWaitDeadlineAndPostIDCancellation(t *testing.T) {
 	for _, explicit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "deadline", true: "cancellation"}[explicit], func(t *testing.T) {

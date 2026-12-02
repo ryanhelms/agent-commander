@@ -67,7 +67,9 @@ func call(ctx context.Context, c *localapi.Client, workerPath string, input json
 	callPath := path + "/calls/" + id
 	defer func() {
 		cause := context.Cause(ctx)
-		if cause == context.Canceled || (signalCancellation && errors.Is(cause, context.Canceled)) {
+		// Go 1.26.0 signal causes do not match context.Canceled with errors.Is.
+		// The CLI uses cancellation for user signals; MCP retains its cause check.
+		if cause == context.Canceled || (signalCancellation && ctx.Err() == context.Canceled) {
 			retire, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer done()
 			_, _ = c.Do(retire, "POST", callPath+"/cancel", nil)
