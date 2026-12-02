@@ -99,8 +99,11 @@ private actor HarnessReply<Value: Sendable> {
         let tally = HarnessTally(HarnessFixture.harnesses)
         #expect(tally.needsSignIn == 1 && tally.installed == 6 && tally.available == 5)
         #expect(tally.summary == "6 installed, 1 needs sign-in, 5 available")
+        var context = HarnessesContext()
+        context.harnesses = HarnessFixture.harnesses
+        let inputs = WindowSessions.values(harnesses: context).navigationInputs
         let navigation = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: HarnessPlace.installed,
-                                              needsYou: 0, network: ShellNetwork(), harnesses: tally)
+                                              needsYou: 0, network: ShellNetwork(), inputs: inputs)
         let mode = navigation.modeItems[4]
         #expect(mode.mode.title == "Harnesses" && mode.isSelected && mode.hotCount == 1 && mode.shortcut == 5)
         #expect(navigation.modeItems[6].mode.id == ChatPlace.inbox && navigation.modeItems[6].shortcut == 7)
@@ -118,6 +121,14 @@ private actor HarnessReply<Value: Sendable> {
         #expect(HarnessPlace.harnesses(HarnessFixture.harnesses, in: HarnessPlace.available).first?.group == .vendor)
     }
 
+    @Test func anInboxSignInDestinationKeepsTheExactHarnessID() {
+        let alert = HarnessAlert(harnessID: "acme:project/cli", name: "CLI", expired: false, since: HarnessFixture.now)
+        let destination = SystemPlugins.harnessSignInDestination(for: alert.inboxID)
+        #expect(destination?.harness == alert.harnessID)
+        #expect(destination?.place == HarnessPlace.signIn)
+        #expect(SystemPlugins.harnessSignInDestination(for: "request:acme:project/cli") == nil)
+    }
+
     @Test func aLapsedSignInRaisesOneAlertAndASignInClearsIt() {
         var list = HarnessFixture.harnesses
         let feed = HarnessFeed(fixture: list)
@@ -130,8 +141,10 @@ private actor HarnessReply<Value: Sendable> {
         feed.apply(list, now: HarnessFixture.now)
         feed.apply(list, now: HarnessFixture.now)
         #expect(feed.alerts.map(\.title) == ["Claude Code signed out"] && notified.count == 1)
-        let inbox = NeedsYouLiveInbox.inbox(pending: [], now: HarnessFixture.now.addingTimeInterval(90),
-                                    harnessAlerts: feed.alerts)
+        let now = HarnessFixture.now.addingTimeInterval(90)
+        let sessions = WindowSessions.values(harnesses: HarnessesContext(feed: feed))
+        let inbox = NeedsYouLiveInbox.inbox(pending: [], extra: sessions.inboxContributions(at: now))
+        #expect(sessions.inboxContributions(at: HarnessFixture.now.addingTimeInterval(-1)).first?.waiting == 0)
         #expect(inbox.items.first?.kind == .harnessSignIn && inbox.items.first?.verbs == [.signIn])
         #expect(inbox.items.first?.waiting == 90 && inbox.summary == "1 sign-in")
         #expect(HarnessAlert.harnessID(inboxID: inbox.items[0].id) == "claude")

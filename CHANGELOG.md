@@ -6,7 +6,10 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Added
 
+- Managed workers can report findings and coding handoff evidence with `agentctl result`.
+
 - Managed workers can ask retry-safe questions with `agentctl ask`.
+- Managed workers can send retry-safe follow-ups with `agentctl send`.
 - Add your own tools as plugins. A plugin is a folder with a `plugin.json` manifest and a program that serves MCP over stdio, in any language. `agentctl plugin install` pins its files, and `agentctl plugin grant` makes a tool available to coordinators in one checkout. Plugins run as separate processes and never see Commander's credentials.
 - See the relays near you at the top of the network tray and in Add server: each relay found on your tailnet or local network, how it admits people, and a checklist that walks you through joining it. A new relay marks the menu bar icon and posts one notification, which you can turn off on the Network tab.
 - Ask to join a relay that turned your sign-in away, with an optional note, and follow the request to its answer in the network tray. Relay admins approve or deny requests on the Admin page, and Hosting on this Mac can list your relay in the public directory under an https address.
@@ -22,6 +25,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 ### Fixed
 
 - The worker question-read endpoint now requires the requesting worker's credential or the local owner.
+- Managed MCP question waits now stop slow service requests at the requested timeout.
 - The Needs Attention picture-in-picture sits over the cockpit's workspace, also in a smaller window, and no longer pushes worker tiles aside when it opens or closes.
 - Commander starts when a project grants a tool that this build no longer supplies. The grant takes effect again when its tool version returns. If the service still exits during startup, `agentctl start` reports the failure.
 - The Pretty transcript keeps the lines an agent wrote. A reply printed as separate lines is no longer run together into one paragraph, and a paragraph's indented lines keep their indentation. Headings, lists, tables, links and code blocks read as before.
