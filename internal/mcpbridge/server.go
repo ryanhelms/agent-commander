@@ -142,20 +142,39 @@ func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, a
 		if seconds > 45 {
 			seconds = 45
 		}
-		deadline := time.NewTimer(time.Duration(seconds) * time.Second)
-		defer deadline.Stop()
+		waitCtx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+		defer cancel()
 		ticker := time.NewTicker(450 * time.Millisecond)
 		defer ticker.Stop()
 		var last json.RawMessage
+		finish := func() (json.RawMessage, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if last != nil {
+				// Preserve the last service-authorized pending snapshot. This
+				// legacy behavior is not delivery-time policy reauthorization.
+				return last, nil
+			}
+			return nil, waitCtx.Err()
+		}
 		for {
-			b, err := c.Do(ctx, "GET", workerPath+"/questions/"+id, nil)
+			// The deadline also applies during the GET. Check before starting a
+			// new request, and give caller cancellation precedence over the last
+			// pending response.
+			if waitCtx.Err() != nil {
+				return finish()
+			}
+			b, err := c.Do(waitCtx, "GET", workerPath+"/questions/"+id, nil)
+			if waitCtx.Err() != nil {
+				return finish()
+			}
 			if err != nil {
 				var transport *url.Error
 				if !persistentWait || !errors.As(err, &transport) {
 					return nil, err
 				}
 			} else {
-				last = b
 				var q struct {
 					Status string `json:"status"`
 				}
@@ -165,15 +184,11 @@ func registerCoreTools(s *mcp.Server, c *localapi.Client, runPath, workerPath, a
 				if q.Status != "pending" {
 					return b, nil
 				}
+				last = b
 			}
 			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-deadline.C:
-				if last != nil {
-					return last, nil
-				}
-				return nil, err
+			case <-waitCtx.Done():
+				return finish()
 			case <-ticker.C:
 			}
 		}
