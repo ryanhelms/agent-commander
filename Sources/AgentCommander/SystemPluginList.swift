@@ -18,6 +18,27 @@ extension SystemPlugins {
         InboxSystemPlugin(source: ChatMailboxSource.live),
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
+
+    @MainActor static func projectOverview(_ project: ProjectEntry?, content: WorkspacePresentation,
+                                          serviceHost: String?, openRun: @escaping (String, String?) -> Void,
+                                          startCoordinator: @escaping (ProjectEntry) -> Void) -> AnyView? {
+        project.map {
+            AnyView(AgentsSystemPlugin.projectOverview($0, content: content, serviceHost: serviceHost,
+                                                      openRun: openRun, startCoordinator: startCoordinator))
+        }
+    }
+}
+
+extension CockpitScreen {
+    /// The prompt is attached at window level and the command is shared by both entry points.
+    var projectFolderPrompt: some ViewModifier { projectFolder }
+    var projectFolderCommand: CockpitCommandAction { projectFolder.command }
+
+    private var projectFolder: AgentsProjectFolder {
+        AgentsProjectFolder(ui: ui, serviceHost: shell?.sessions.hosts?.serviceName,
+                            isOnline: content.connection == .online, isOpeningProject: content.isOpeningProject,
+                            openProject: actions.openProject, openLegacyRun: { composeRunForUnrecordedFolder($0) })
+    }
 }
 
 extension WindowSessions {

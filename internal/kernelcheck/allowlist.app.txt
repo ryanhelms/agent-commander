@@ -16,7 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 83 entries in 7 files
+[5.2] Agents and Projects, app half: 81 entries in 7 files
 Sources/AgentCommander/CockpitView.swift
     BackgroundWorkAccess
     CommanderLink
@@ -29,8 +29,6 @@ Sources/AgentCommander/CockpitView.swift
     NewRunProject
     NewRunView
     ProjectEntry
-    ProjectFolderPicker
-    ProjectPage
     ProviderSessionAccess
     RunSetupCapabilities
     View.consoleRecordAccess

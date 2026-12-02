@@ -49,3 +49,7 @@ People owns the live presence choices, the local profile, and the invite panel. 
 ## Phase 5 Agents wall page ownership
 
 The Agents page contribution assembles the wall from the current run and its window bindings. The cockpit supplies one focus target, the overlay slots, and the existing tile builder through `WindowRunWorkspace`. The wall owns layout and group rendering. Closing the worker pane and moving a worker between groups still use the window's existing focus handlers. The preview and live shell resolve the same page contribution. The wall render, workspace mount, and command dispatch suites cover this boundary. Native walkthrough pending. [Page contribution](../../Sources/AgentCommander/AgentsSystemPlugin.swift) · [Wall assembly](../../Sources/AgentCommander/AgentsWall.swift)
+
+## Phase 5 project page and folder selection
+
+Agents and Projects also assemble project pages and handle local and headless folder selection. The cockpit keeps the window's prompt bindings and routes commands through the existing composition root. The feature retains catalog lookup, active and earlier run ordering, and the existing New Run handoff for older services. See `AgentsProjects.swift`, `ProjectsTests` and `CockpitCommandDispatchTests`.

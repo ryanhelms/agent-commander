@@ -767,7 +767,7 @@ struct CockpitScreen: View {
             .onChange(of: content.projects.map(\.key)) { _, keys in
                 if let key = LiveShell.projectKey(of: ui.shellPlace), !keys.contains(key) { ui.shellPlace = LiveShell.wall }
             }
-            .modifier(FolderPathPrompt(ui: ui, open: { openTypedFolder() }))
+            .modifier(projectFolderPrompt)
     }
 
     private var reactions: some View {
@@ -1001,7 +1001,11 @@ struct CockpitScreen: View {
             // The new-run form or the empty state. A run's wall is its page's, from `cockpit.run`.
             wall: { AnyView(canvas) },
             // The overview of the project the window shows. Nil on the wall of one of its runs.
-            project: { shownProject.map { AnyView(projectPage($0, shell)) } },
+            project: {
+                SystemPlugins.projectOverview(shownProject, content: content, serviceHost: shell.sessions.hosts?.serviceName,
+                                               openRun: { id, worker in openRun(id, worker: worker) },
+                                               startCoordinator: { startComposing(in: $0) })
+            },
             // The inbox, with the drafts, outcomes and review the window keeps for it.
             needsYou: {
                 AnyView(LiveNeedsYouPage(pending: content.pending, network: shell.sessions.network, decided: ui.needsYouDecided,
@@ -1041,20 +1045,6 @@ struct CockpitScreen: View {
         cockpit.run = runWorkspace
         return ShellPageContext(place: selection, crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
                                 shell: shell, show: { place in show(place: place) }, cockpit: cockpit)
-    }
-
-    /// A project's overview, from the service's catalog and runs: its folder, the coordinators
-    /// running in it and the runs that ended. A run opens by its exact ID.
-    private func projectPage(_ project: ProjectEntry, _ shell: ShellContext) -> some View {
-        let runs = content.runs(in: project)
-        // A headless host's path is shown as it is: this Mac's home folder says nothing about it.
-        let path = shell.sessions.hosts?.serviceName == nil ? PathDisplay.abbreviated(project.path) : project.path
-        return ProjectPage(name: project.name, path: path, runs: runs.active, history: runs.earlier,
-                           openRun: { run in openRun(run.id) },
-                           openWorker: { run, worker in openRun(run.id, worker: worker.id) },
-                           startCoordinator: { startComposing(in: project) },
-                           canStart: isOnline)
-            .id(project.key)
     }
 
     /// The plugins as the page shows them, with the cockpit's own checkouts offered first in the
@@ -1462,7 +1452,7 @@ struct CockpitScreen: View {
                 if actions.openProject != nil {
                     Button { openFolder() } label: { Label("Open Folder…", systemImage: "folder.badge.plus") }
                         .buttonStyle(CapsuleButtonStyle())
-                        .disabled(!isOnline || content.isOpeningProject)
+                        .disabled(!projectFolderCommand.isEnabled())
                 }
             }
         }
@@ -1712,52 +1702,17 @@ struct CockpitScreen: View {
         ui.showRun(id, worker: worker, current: run?.id, selectRun: { actions.selectRun($0) })
     }
 
-    /// Records a folder as a project. On this Mac the folder comes from the system's picker. On a
-    /// headless host's service the person types that host's own path: a folder picked here would
-    /// be a path on the wrong machine.
     private func openFolder() {
-        guard isOnline, actions.openProject != nil, !content.isOpeningProject else { return }
-        if let host = shell?.sessions.hosts?.serviceName {
-            ui.folderPathHost = host
-            ui.folderPathProblem = nil
-            ui.promptingFolderPath = true
-            return
-        }
-        if let path = ProjectFolderPicker.pick() { register(folder: path) }
+        let action = projectFolderCommand
+        guard action.isEnabled() else { return }
+        action.perform()
     }
 
-    /// The path typed for a headless host. One that isn't absolute is asked for again.
-    private func openTypedFolder() {
-        guard let path = ProjectFolderPicker.typed(ui.folderPathDraft) else {
-            ui.folderPathProblem = "That isn’t an absolute path. Start it with a slash."
-            Task {
-                // The prompt is put away by its button first.
-                try? await Task.sleep(for: .milliseconds(250))
-                ui.promptingFolderPath = true
-            }
-            return
-        }
-        ui.folderPathDraft = ""
-        ui.folderPathProblem = nil
-        register(folder: path)
-    }
-
-    /// Sends the folder to the service and shows the project it recorded. An older service has no
-    /// catalog: the run form opens on the folder, and the folder is listed once a run names it.
-    private func register(folder path: String) {
-        guard let open = actions.openProject else { return }
-        Task {
-            switch await open(path) {
-            case .opened(let project):
-                ui.showProject(project.id)
-            case .noCatalog:
-                ui.shellPlace = LiveShell.wall
-                ui.newRunDraft = NewRunDraft(path: path)
-                ui.composingRun = true
-            case .refused:
-                break
-            }
-        }
+    /// An older service opens the run form on the chosen directory.
+    func composeRunForUnrecordedFolder(_ path: String) {
+        ui.shellPlace = LiveShell.wall
+        ui.newRunDraft = NewRunDraft(path: path)
+        ui.composingRun = true
     }
 
     private func send(_ request: RequestPresentation) {
@@ -2186,28 +2141,6 @@ struct CockpitScreen: View {
             }
             ui.initialPaneFocus = nil
             ui.initialReplyFocus = nil
-        }
-    }
-}
-
-// MARK: - Folder path prompt
-
-/// Asks for a folder's path on the headless host whose service is in use. A native alert with one
-/// field: Open Folder on this Mac uses the system's folder picker instead, and the two are never
-/// mixed, so a path of this Mac is not sent to a host by mistake.
-struct FolderPathPrompt: ViewModifier {
-    @Bindable var ui: CockpitPresentationState
-    let open: () -> Void
-
-    func body(content: Content) -> some View {
-        content.alert("Open a folder on \(ui.folderPathHost)", isPresented: $ui.promptingFolderPath) {
-            TextField("/absolute/path/on/\(ui.folderPathHost)", text: $ui.folderPathDraft)
-                .autocorrectionDisabled()
-            Button("Open Folder") { open() }
-            Button("Cancel", role: .cancel) { ui.folderPathProblem = nil }
-        } message: {
-            Text(ui.folderPathProblem
-                 ?? "Type the folder’s absolute path on \(ui.folderPathHost). This Mac’s folders are not on that host.")
         }
     }
 }
