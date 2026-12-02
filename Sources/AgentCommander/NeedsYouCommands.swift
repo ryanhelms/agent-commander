@@ -32,7 +32,7 @@ extension NeedsYouSystemPlugin {
     /// launch waits for the cockpit.
     @MainActor func open(urls: [URL]) {
         guard let request = CommanderExternalLink.first(in: urls).needsYou else { return }
-        CommanderWindowRouter.shared.open(CommanderOpenRequest(needsYou: request))
+        CommanderWindowRouter.shared.open(request.openRequest)
     }
 }
 

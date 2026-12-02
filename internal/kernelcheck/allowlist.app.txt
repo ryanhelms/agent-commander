@@ -118,44 +118,18 @@ Sources/AgentCommander/ShellLive.swift
 Sources/AgentCommander/Templates.swift
     WorkspaceSplitGeometry
 
-[5.4] Needs you, app half: 18 entries in 5 files
-Sources/AgentCommander/CockpitView.swift
-    ElicitationAccess
-    NeedsYouDecision
-    NeedsYouInbox
-    NeedsYouItem
-    NeedsYouReviewContext
-    NeedsYouReviewState
-Sources/AgentCommander/CommanderWindowRouter.swift
-    NeedsYouRequestLink
-Sources/AgentCommander/Components.swift
-    ElicitationIntents
-Sources/AgentCommander/Organisms.swift
-    ElicitationAccess
-    ElicitationPresentation
-Sources/AgentCommander/ShellLive.swift
-    NeedsYouDecision
-    NeedsYouDetail
-    NeedsYouFact
-    NeedsYouInbox
-    NeedsYouItem
-    NeedsYouPage
-    NeedsYouReviewContext
-    QuestionToolCall.waitingLine
+[5.4] Needs you, app half: 0 entries in 0 files
 
-[5.6] Network and the tray, app half: 47 entries in 7 files
+[5.6] Network and the tray, app half: 41 entries in 7 files
 Sources/AgentCommander/CockpitView.swift
     LiveNetworkPage
     MultiplayerModel
-    MultiplayerModel.acceptFriend
     MultiplayerModel.addHostedServer
     MultiplayerReadOnlyBadge
     MultiplayerRemoteWork
     MultiplayerRemoteWorkerBand
     MultiplayerRemoteWorkerZoomHost
     MultiplayerShareLauncher
-    MultiplayerShareModel
-    NetworkActionResult
     NetworkDeepLink
     NetworkPagesLiveState
     NetworkPlace
@@ -181,15 +155,12 @@ Sources/AgentCommander/ShellLive.swift
     MultiplayerAccessRequest
     MultiplayerAnswer
     MultiplayerApproval
-    MultiplayerApproval.isSuggestion
-    MultiplayerCapability
     MultiplayerHostSummary
     MultiplayerIncoming
     MultiplayerModel
     MultiplayerModel.hostedServer
     MultiplayerPending
     MultiplayerServerSummary
-    MultiplayerText
     NetworkDeepLink
     NetworkPageActions
     NetworkSentTally
@@ -219,7 +190,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 21 entries in 6 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 20 entries in 6 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -245,7 +216,6 @@ Sources/AgentCommander/Organisms.swift
     ShapeStyle.consoleHeaderControlInk
     View.harnessConsoleSurface
 Sources/AgentCommander/ShellLive.swift
-    HarnessAlert
     HarnessTally
 
 [3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 3 entries in 1 files
