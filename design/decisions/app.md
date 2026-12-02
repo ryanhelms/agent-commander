@@ -64,6 +64,8 @@ The Network snapshot projects the server facts the shell reads: identity, displa
 
 The Network window session interprets inbox IDs and opens exact approval reviews from the inbox and wall. It returns the destination place to the shell and changes only its own page selection. The live fixture checks both entry points, including a shared approval ID on different servers, worker and malformed IDs, and the tray's existing route.
 
+The Network session owns the live window's viewer on the shared model. A repeated appearance or disappearance does not consume another window's viewer, and reopening takes a new viewer. Repo and worker Share actions take the window's Network model, preserving the shared tray grant flow and the existing fallback for a fixed preview. The live page tests check independent window lifetimes and menu availability for both resource types.
+
 ## Phase 5 Plugins inventory ownership
 
 The Plugins window session reads its inventory from the plugin store and builds both the inventory page and the grant context. The shell passes checkout paths and names with its existing selected item binding. The plugin owns the checkout ordering and duplicate handling. The composition root registers the session's tally as the Plugins navigation input and connects the window to the existing place rules. Blocked hooks open their plugin in Installed, a withdrawn third-party place returns to Installed, and the MQTT feed follows its panel's visibility, topic, and address. See `SystemPluginList.swift`, `PluginsSystemPlugin.swift`, `PluginsTests`, `PluginPlaceTests` and `WindowSurfaceTests`.

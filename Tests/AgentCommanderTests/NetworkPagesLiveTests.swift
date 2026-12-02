@@ -65,13 +65,55 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         #expect(model.route == tray)
     }
 
+    private static func window(_ model: MultiplayerModel, pages: NetworkPagesLiveState = NetworkPagesLiveState()) -> WindowSessions {
+        let sessions = WindowSessions()
+        sessions.install(NetworkWindowSession.live(model: model, pages: pages, workerIDs: { [] }, showPanel: {}),
+                         for: NetworkSystemPlugin.pluginID)
+        return sessions
+    }
+
+    @Test func eachNetworkWindowOwnsOneViewerAndLeavesOtherViewersOpen() {
+        let model = MultiplayerModel(client: nil)
+        let first = Self.window(model)
+        let second = Self.window(model)
+
+        model.open()
+        first.setNetworkVisible(true)
+        first.setNetworkVisible(true)
+        second.setNetworkVisible(true)
+        #expect(model.viewers == 3)
+
+        first.setNetworkVisible(false)
+        first.setNetworkVisible(false)
+        #expect(model.viewers == 2)
+        first.setNetworkVisible(true)
+        #expect(model.viewers == 3)
+
+        second.setNetworkVisible(false)
+        first.setNetworkVisible(false)
+        #expect(model.viewers == 1)
+        model.close()
+        #expect(model.viewers == 0)
+    }
+
+    @Test func shareMenusUseTheWindowNetworkModelAndRequireAnExactTarget() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-share-menu")
+        defer { model.close() }
+        let available = Self.window(model)
+        let unavailable = Self.window(MultiplayerModel(client: nil))
+        #expect(SystemPlugins.networkRepositoryShare(path: "/fixture/repo", name: "Repo", in: available) != nil)
+        #expect(SystemPlugins.networkWorkerShare(id: "worker-1", name: "Worker", in: available) != nil)
+        #expect(SystemPlugins.networkRepositoryShare(path: "", name: "Repo", in: available) == nil)
+        #expect(SystemPlugins.networkWorkerShare(id: "", name: "Worker", in: available) == nil)
+        #expect(SystemPlugins.networkRepositoryShare(path: "/fixture/repo", name: "Repo", in: unavailable) == nil)
+        #expect(SystemPlugins.networkWorkerShare(id: "worker-1", name: "Worker", in: unavailable) == nil)
+    }
+
     @Test func inboxAndWallApprovalLinksOpenTheWindowsExactReview() async throws {
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-inbox")
         defer { model.close() }
         let pages = NetworkPagesLiveState()
-        let sessions = WindowSessions()
-        sessions.install(NetworkWindowSession.live(model: model, pages: pages, workerIDs: { [] }, showPanel: {}),
-                         for: NetworkSystemPlugin.pluginID)
+        let sessions = Self.window(model, pages: pages)
 
         model.startAddServer()
         let tray = model.route

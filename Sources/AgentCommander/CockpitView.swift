@@ -1054,7 +1054,7 @@ struct CockpitScreen: View {
             guard let key = LiveShell.projectKey(of: id), let name = navigation.place(id)?.title else { return }
             // A recorded project shares its folder; a row grouped by directory is keyed by it.
             let path = content.project(key)?.path ?? key
-            MultiplayerShareLauncher.action(.repo(path: path, name: name))?()
+            SystemPlugins.networkRepositoryShare(path: path, name: name, in: shell.sessions)?()
         case .toggleGroup(let id):
             guard navigation.groups.contains(where: { $0.id == id && $0.isCollapsible }) else { return }
             if ui.foldedNavigationGroups.contains(id) {
@@ -1260,7 +1260,7 @@ struct CockpitScreen: View {
                 id: "project-\(path)", title: summary.project,
                 mark: .letter(String(summary.project.prefix(1)).uppercased()),
                 isActive: run?.path == path && !ui.composingRun,
-                share: MultiplayerShareLauncher.action(.repo(path: path, name: summary.project)),
+                share: SystemPlugins.networkRepositoryShare(path: path, name: summary.project, in: shell?.sessions),
                 action: {
                     ui.composingRun = false
                     actions.selectRun(latest)
@@ -1393,7 +1393,7 @@ struct CockpitScreen: View {
                               showProject: backToProject,
                               stop: { ui.showingStopConfirmation = true },
                               share: content.runs.first { $0.id == run.id }.flatMap {
-                                  MultiplayerShareLauncher.action(.repo(path: $0.path, name: $0.project))
+                                  SystemPlugins.networkRepositoryShare(path: $0.path, name: $0.project, in: shell?.sessions)
                               })
                     if let target = ui.returnTarget, target.runID != run.id {
                         Hairline()
@@ -1806,7 +1806,7 @@ struct CockpitScreen: View {
             takeControl: takeControl,
             interrupt: interrupt,
             stop: stop,
-            share: MultiplayerShareLauncher.action(.agent(id: worker.id, name: worker.name)))
+            share: SystemPlugins.networkWorkerShare(id: worker.id, name: worker.name, in: shell?.sessions))
         let menuPresented: Binding<Bool>? = rich ? Binding(
             get: { ui.actionMenuWorkerID == worker.id },
             set: { open in
@@ -2699,8 +2699,8 @@ struct CockpitView: View {
             // Both subscriptions start again when the service changes, on the new socket.
             .task(id: model.serviceGeneration) { await model.follow() }
             // The window is one more viewer of the network model: it polls while the window shows.
-            .onAppear { network.open() }
-            .onDisappear { network.close() }
+            .onAppear { sessions.setNetworkVisible(true) }
+            .onDisappear { sessions.setNetworkVisible(false) }
             // A plugin's link says what it would open and waits here. Only Open opens it.
             .sheet(item: Binding(get: { model.contributionHost.pendingLink },
                                  set: { model.contributionHost.pendingLink = $0 })) { link in

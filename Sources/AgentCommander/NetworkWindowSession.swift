@@ -13,7 +13,9 @@ struct NetworkToolbarHost {
 @MainActor final class NetworkWindowSession: WindowSession {
     typealias Page = @MainActor (_ place: String, _ go: @escaping (String) -> Void) -> AnyView
 
+    private let model: MultiplayerModel?
     private let pages: NetworkPagesLiveState?
+    private var isViewing = false
     private let readNetwork: @MainActor () -> ShellNetwork
     private let readToolbarHost: @MainActor () -> NetworkToolbarHost?
     private let readWall: @MainActor () -> WallLiveWork
@@ -24,15 +26,29 @@ struct NetworkToolbarHost {
 
     init(network: @escaping @MainActor () -> ShellNetwork, actions: ShellNetworkActions = ShellNetworkActions(),
          toolbarHost: @escaping @MainActor () -> NetworkToolbarHost? = { nil },
-         page: Page? = nil, pages: NetworkPagesLiveState? = nil, wall: @escaping @MainActor () -> WallLiveWork = { WallLiveWork() },
+         page: Page? = nil, model: MultiplayerModel? = nil, pages: NetworkPagesLiveState? = nil,
+         wall: @escaping @MainActor () -> WallLiveWork = { WallLiveWork() },
          wallActions: WallLiveWorkActions = WallLiveWorkActions()) {
         readNetwork = network
         readToolbarHost = toolbarHost
         readWall = wall
         self.actions = actions
         self.page = page
+        self.model = model
         self.pages = pages
         self.wallActions = wallActions
+    }
+
+    /// Holds this window's one viewer on the shared Network model for as long as it is visible.
+    func setVisible(_ visible: Bool) {
+        guard let model, visible != isViewing else { return }
+        isViewing = visible
+        if visible { model.open() } else { model.close() }
+    }
+
+    /// Shares a repository or worker through the model already used by this window.
+    static func shareAction(_ target: MultiplayerShareTarget, in session: NetworkWindowSession?) -> (() -> Void)? {
+        MultiplayerShareLauncher.action(target, in: session?.model ?? .shared)
     }
 
     /// Resolves the inbox source even in a window without live Network data.
@@ -100,7 +116,7 @@ extension NetworkWindowSession {
                 AnyView(LiveNetworkPage(place: place, model: model, state: pages, go: go,
                                         openPanel: actions.openNetworkPanel))
             },
-            pages: pages,
+            model: model, pages: pages,
             wall: { WallLiveWork(model: model, workers: workerIDs()) },
             wallActions: .live(model, pages: pages))
     }

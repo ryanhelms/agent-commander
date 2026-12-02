@@ -40,6 +40,14 @@ extension SystemPlugins {
               showPanel: { [weak sessions] in sessions?.showNetworkPanel() })
     }
 
+    @MainActor static func networkRepositoryShare(path: String, name: String, in sessions: WindowSessions?) -> (() -> Void)? {
+        NetworkWindowSession.shareAction(.repo(path: path, name: name), in: sessions?.networkSession)
+    }
+
+    @MainActor static func networkWorkerShare(id: String, name: String, in sessions: WindowSessions?) -> (() -> Void)? {
+        NetworkWindowSession.shareAction(.agent(id: id, name: name), in: sessions?.networkSession)
+    }
+
     @MainActor static func hasRemoteWindowWorker(_ resource: String, on server: String,
                                                  model: MultiplayerModel) -> Bool {
         NetworkWindowRoutes.remoteWorker(resource, on: server, among: model.share.remoteWorkers) != nil
@@ -87,6 +95,10 @@ extension WindowSessions {
     /// The network's session for this window. The shell's readers of the network's values
     /// (ShellLive.swift) go through it, so they name no plugin.
     var networkSession: NetworkWindowSession? { session(NetworkWindowSession.self, for: NetworkSystemPlugin.pluginID) }
+
+    func setNetworkVisible(_ visible: Bool) {
+        networkSession?.setVisible(visible)
+    }
 
     func openNetworkInboxSource(_ id: String) -> String? {
         NetworkWindowSession.openInboxSource(id, in: networkSession)
