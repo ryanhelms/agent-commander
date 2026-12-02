@@ -32,26 +32,7 @@
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 14 entries in 5 files
-Sources/AgentCommander/Atoms.swift
-    HarnessAccentStore
-    HarnessName
-    View.registersHarness
-Sources/AgentCommander/CockpitView.swift
-    HarnessAlert
-    HarnessPlace
-    HarnessTally
-    HarnessesContext
-    ProviderAvailability
-Sources/AgentCommander/Components.swift
-    ContributedHarnessNames
-    ProviderAvailability
-Sources/AgentCommander/Molecules.swift
-    HarnessAccent.headerRule
-    HarnessAccentStore
-    View.harnessHeaderFill
-Sources/AgentCommander/ShellLive.swift
-    HarnessTally
+[harnesses] Harnesses: no phase 5 item owns these yet: 0 entries in 0 files
 
 [3.14] MQTT panel: item 3.14 removes it and waits for the user's word: 3 entries in 1 files
 Sources/AgentCommander/CockpitView.swift

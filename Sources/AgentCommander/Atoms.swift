@@ -82,7 +82,7 @@ struct FocusRing: ViewModifier {
 struct ConsoleSurface: ViewModifier {
     var edge: Color? = nil
     var raised = true
-    /// Width of a supplied `edge`. Harness consoles pass a heavier line; other surfaces keep 1.
+    /// Width of a supplied `edge`. Client consoles pass a heavier line; other surfaces keep 1.
     var edgeWidth: CGFloat = 1
 
     func body(content: Content) -> some View {
@@ -106,6 +106,22 @@ struct ConsoleSurface: ViewModifier {
                 }
             }
             .shadow(color: .black.opacity(raised ? 0.22 : 0), radius: 6, y: 3)
+    }
+}
+
+/// Title-bar control ink resolves where the glyph is drawn. Apply it inside the button or menu
+/// label so the surrounding control style cannot replace the colour.
+struct ConsoleHeaderControlInk: ShapeStyle {
+    var active: Color? = nil
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        active ?? (environment.usesStrongContrast ? Palette.foreground : Term.text)
+    }
+}
+
+extension ShapeStyle where Self == ConsoleHeaderControlInk {
+    static func consoleHeaderControlInk(active: Color? = nil) -> ConsoleHeaderControlInk {
+        ConsoleHeaderControlInk(active: active)
     }
 }
 
@@ -421,6 +437,113 @@ struct StatusLabel: View {
     }
 }
 
+/// What a client's mark is drawn with: its product artwork and the three colours of its tile.
+struct ClientMarkStyle {
+    /// Template artwork for the client's product. Nil draws the native terminal symbol.
+    var image: NSImage?
+    var ink: Color
+    var fill: Color
+    var edge: Color
+
+    /// A client nothing identifies: the terminal symbol in secondary ink.
+    static var neutral: ClientMarkStyle {
+        ClientMarkStyle(image: nil, ink: Palette.secondary, fill: Palette.secondary.opacity(0.16),
+                        edge: Palette.secondary.opacity(0.42))
+    }
+}
+
+/// The fill and bottom rule of a client's console title bar.
+struct ClientHeaderStyle {
+    let fill: Color
+    let rule: Color
+
+    static func neutral(strongContrast: Bool) -> ClientHeaderStyle {
+        ClientHeaderStyle(fill: Palette.chrome, rule: strongContrast ? Palette.strongBorder : Palette.border)
+    }
+}
+
+/// The client identity outline on a square console and the minimum inset for its attention line.
+struct ClientConsoleStyle {
+    let edge: Color
+    let edgeWidth: CGFloat
+    let attentionInset: CGFloat
+
+    static func neutral(raised: Bool, strongContrast: Bool) -> ClientConsoleStyle {
+        let edge = strongContrast ? Palette.strongBorder : (raised ? Palette.edge : Palette.hairline)
+        return ClientConsoleStyle(edge: edge, edgeWidth: 1, attentionInset: 2)
+    }
+}
+
+/// Supplies how a client is shown. The component vocabulary names no product: the system plugin
+/// that owns client identity conforms, and the atoms reach it through the contribution registry.
+protocol ClientIdentitySource: Sendable {
+    /// The current name for a custom client ID, available to callers on any actor.
+    nonisolated func displayName(forCustomID id: String) -> String?
+    /// The mark for `client`. `onHeader` asks for the treatment that reads on the client-coloured
+    /// title bar of a console; the other two flags carry Increase Contrast and Reduce Transparency.
+    @MainActor func markStyle(for client: AgentClient, onHeader: Bool, strongContrast: Bool, opaque: Bool) -> ClientMarkStyle
+    @MainActor func headerStyle(for client: AgentClient, strongContrast: Bool) -> ClientHeaderStyle
+    @MainActor func consoleStyle(for client: AgentClient, strongContrast: Bool) -> ClientConsoleStyle
+    /// A view that shows `client` appeared, so its identity stays the same from here on.
+    @MainActor func register(_ client: AgentClient)
+}
+
+/// The compiled-in source of client identity: the first system plugin that supplies one.
+enum ClientIdentity {
+    static let source: (any ClientIdentitySource)? =
+        ContributionRegistry.system.systemPlugins.lazy.compactMap { $0 as? any ClientIdentitySource }.first
+}
+
+private struct ClientConsoleSurface: ViewModifier {
+    let client: AgentClient
+    let attention: Bool
+    let raised: Bool
+    @Environment(\.usesStrongContrast) private var usesStrongContrast
+    @Environment(\.displayScale) private var displayScale
+
+    func body(content: Content) -> some View {
+        let style = ClientIdentity.source?.consoleStyle(for: client, strongContrast: usesStrongContrast)
+            ?? .neutral(raised: raised, strongContrast: usesStrongContrast)
+        // Snap the outline to whole pixels so it stays sharp.
+        let scale = max(1, displayScale)
+        let edgeWidth = (style.edgeWidth * scale).rounded() / scale
+        content
+            .consoleSurface(edge: style.edge, raised: raised, edgeWidth: edgeWidth)
+            .attentionGlow(attention)
+            .overlay {
+                if attention {
+                    Group {
+                        // Redraw the client edge above the glow's amber stroke.
+                        Rectangle().strokeBorder(style.edge, lineWidth: edgeWidth)
+                        Rectangle().inset(by: max(style.attentionInset, edgeWidth))
+                            .strokeBorder(Palette.attentionEdge, lineWidth: 1)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .registersClient(client)
+    }
+}
+
+private struct ClientRegistration: ViewModifier {
+    let client: AgentClient
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { ClientIdentity.source?.register(client) }
+            .onChange(of: client) { _, new in ClientIdentity.source?.register(new) }
+    }
+}
+
+extension View {
+    func clientConsoleSurface(_ client: AgentClient, attention: Bool = false, raised: Bool = true) -> some View {
+        modifier(ClientConsoleSurface(client: client, attention: attention, raised: raised))
+    }
+
+    /// Registers `client` with the identity source while this view shows it.
+    func registersClient(_ client: AgentClient) -> some View { modifier(ClientRegistration(client: client)) }
+}
+
 /// Client identity mark. The provider supplies attribution only; it never selects a tile implementation.
 struct AgentAvatar: View {
     let client: AgentClient
@@ -433,12 +556,9 @@ struct AgentAvatar: View {
     @Environment(\.usesOpaqueSurfaces) private var usesOpaqueSurfaces
 
     var body: some View {
-        let accent = HarnessAccentStore.shared.accent(for: client)
-        let ink = onHarnessHeader ? accent.headerGlyph(strong: usesStrongContrast)
-                                  : accent.ink(strong: usesStrongContrast)
-        let fill = onHarnessHeader ? accent.headerWell(opaque: usesOpaqueSurfaces)
-                                   : accent.fill(opaque: usesOpaqueSurfaces)
-        let edge = onHarnessHeader ? accent.headerAvatarEdge(strong: usesStrongContrast) : accent.avatarEdge
+        let style = ClientIdentity.source?.markStyle(for: client, onHeader: onHarnessHeader,
+                                                     strongContrast: usesStrongContrast, opaque: usesOpaqueSurfaces)
+            ?? .neutral
         // A small mark (console title bars) keeps a squared corner instead of rounding into a dot.
         let shape = RoundedRectangle(cornerRadius: min(Radius.avatar, size * 0.28), style: .continuous)
         let symbolWeight: Font.Weight = onHarnessHeader ? .bold : .semibold
@@ -446,7 +566,7 @@ struct AgentAvatar: View {
         let isBadge = size <= 20
         let markSide = (size * (isBadge ? 0.72 : 0.6)).rounded()
         Group {
-            if let mark = HarnessMarkLibrary.image(for: client) {
+            if let mark = style.image {
                 Image(nsImage: mark)
                     .renderingMode(.template)
                     .resizable()
@@ -459,69 +579,12 @@ struct AgentAvatar: View {
                     .font(.system(size: size * (isBadge ? 0.54 : 0.46), weight: symbolWeight))
             }
         }
-        .foregroundStyle(ink)
+        .foregroundStyle(style.ink)
         .frame(width: size, height: size)
-        .background(fill, in: shape)
-        .overlay { shape.strokeBorder(edge) }
+        .background(style.fill, in: shape)
+        .overlay { shape.strokeBorder(style.edge) }
         .accessibilityHidden(true)
-        .registersHarness(client)
-    }
-}
-
-/// Which bundled product mark, if any, stands for a client. Typed identity only — never a session title.
-enum HarnessMark {
-    /// File stem inside `HarnessIcons`, or nil for the native terminal symbol (MCP, shells, custom, unknown).
-    nonisolated static func assetName(for client: AgentClient) -> String? {
-        switch client {
-        case .claude: return "claudecode"
-        case .codex: return "codex"
-        case .mcp: return nil
-        case .other(let name):
-            // Exact normalized product-profile aliases; presentation only, routing stays `.other`.
-            switch HarnessName.normalize(name) {
-            case "agy", "antigravity", "antigravity cli", "antigravity-cli": return "antigravity"
-            case "gemini", "gemini cli", "gemini-cli": return "geminicli"
-            default: return nil
-            }
-        }
-    }
-}
-
-/// Loads the local 24×24 single-ink template SVGs once. No network, no files outside the app's own resources.
-@MainActor
-enum HarnessMarkLibrary {
-    private static let bundleName = "AgentCommander_AgentCommander.bundle"
-    private static let directory = "HarnessIcons"
-    private static var cache: [String: NSImage?] = [:]
-
-    /// Nil means "draw the fallback symbol": unmapped client, missing bundle, or missing/unreadable asset.
-    static func image(for client: AgentClient) -> NSImage? {
-        guard let name = HarnessMark.assetName(for: client) else { return nil }
-        if let cached = cache[name] { return cached }
-        let image = load(name)
-        cache[name] = image
-        return image
-    }
-
-    private static let resources: Bundle? = {
-        // Shipped .app: nested in Contents/Resources. SwiftPM launch: sibling of the executable.
-        // `Bundle(url:)` is optional, so an absent or invalid bundle falls through to the terminal
-        // symbol; `Bundle.module` is avoided because it traps when its bundle is missing.
-        for root in [Bundle.main.resourceURL, Bundle.main.bundleURL] {
-            if let url = root?.appendingPathComponent(bundleName, isDirectory: true),
-               let bundle = Bundle(url: url) {
-                return bundle
-            }
-        }
-        return nil
-    }()
-
-    private static func load(_ name: String) -> NSImage? {
-        guard let url = resources?.url(forResource: name, withExtension: "svg", subdirectory: directory),
-              let image = NSImage(contentsOf: url), image.isValid
-        else { return nil }
-        image.isTemplate = true
-        return image
+        .registersClient(client)
     }
 }
 

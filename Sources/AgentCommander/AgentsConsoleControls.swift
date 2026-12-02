@@ -5,11 +5,6 @@ extension WorkerPresentation {
     /// one, otherwise the first its owner answers. The call reads the same whoever answers.
     var anchoringRequest: RequestPresentation? { request ?? observedRequests.first }
 
-    /// What the worker's surfaces say about its availability. Nil while it is normal.
-    var availabilityStatement: ProviderAvailabilityStatement? {
-        providerAvailability.map { ProviderAvailabilityStatement(availability: $0, serviceError: error, workerName: name) }
-    }
-
     /// The scope a follow-up's file context is prepared in. Nil when the session accepts neither a
     /// file link nor a snapshot.
     var followUpContextScope: FollowUpContextScope? {

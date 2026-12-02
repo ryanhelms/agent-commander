@@ -87,15 +87,13 @@ final class NeedsYouWindowSession: WindowSession {
 
     func readout(pending: [RequestPresentation], shell: ShellContext) -> (pendingCount: Int, summary: String?) {
         let now = shell.now ?? Date()
-        let inbox = NeedsYouLiveInbox.inbox(pending: pending, now: now,
-                                           decided: decided, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
+        let inbox = NeedsYouLiveInbox.inbox(pending: pending, decided: decided,
                                            extra: shell.sessions.inboxContributions(at: now))
         return (inbox.pendingCount, inbox.summary)
     }
 
     private func detail(for id: String, pending: [RequestPresentation], shell: ShellContext) -> NeedsYouDetail? {
         NeedsYouLiveInbox.detail(for: id, pending: pending,
-                                 harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
                                  extra: { shell.sessions.inboxContributionDetail(for: $0) })
     }
 
@@ -104,14 +102,14 @@ final class NeedsYouWindowSession: WindowSession {
               copy: @escaping (String) -> Void) -> LiveNeedsYouPage {
         LiveNeedsYouPage(
             pending: workspace.content.pending, decided: decided,
-            failures: failures, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
+            failures: failures,
             extra: { shell.sessions.inboxContributions(at: $0) }, now: shell.now,
             decide: { inbox, id, decision in self.decide(id, decision, in: inbox, shell: shell, show: show) },
             open: openSource,
             reply: { id in
                 // A signed-out harness's one answer opens its own sign-in.
-                if let harness = HarnessAlert.harnessID(inboxID: id) {
-                    shell.sessions.harnesses?.actions.signIn(harness)
+                if let destination = SystemPlugins.harnessSignInDestination(for: id) {
+                    shell.sessions.harnesses?.actions.signIn(destination.harness)
                 } else {
                     openSource(id)
                 }

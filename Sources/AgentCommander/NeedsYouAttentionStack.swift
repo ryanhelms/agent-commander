@@ -136,7 +136,7 @@ struct AttentionStack: View {
                                        control: .observing(holder: current.inputHolder), size: 10.5)
                     }
                 }
-                .harnessConsoleSurface(current.client, raised: false)
+                .clientConsoleSurface(current.client, raised: false)
                 // What plugins add under the request: up to three figures, each a way to its page.
                 ContributedRows().padding(.top, 6)
             }

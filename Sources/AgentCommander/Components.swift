@@ -24,13 +24,12 @@ enum Tone: Equatable {
 enum AgentClient: Equatable {
     case claude, codex, mcp, other(String)
 
-    var displayName: String {
+    nonisolated var displayName: String {
         switch self {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .mcp: "MCP client"
-        // A plugin's harness is named by its ID in a run; it is shown by its own name.
-        case .other(let name): name.isEmpty ? "Agent" : ContributedHarnessNames.shared.name(for: name) ?? name
+        case .other(let id): id.isEmpty ? "Agent" : ClientIdentity.source?.displayName(forCustomID: id) ?? id
         }
     }
 }
@@ -304,6 +303,30 @@ struct PresentationDetails: Equatable {
     }
 }
 
+/// A worker console's display while its ordinary input controls are unavailable.
+struct WorkerConsoleRestriction: Equatable {
+    /// The feature's immutable inputs to both view producers and the summaries below.
+    private let displayIdentity: AnyHashable
+    let summary: String
+    let controlSummary: String?
+    let suppressesConsoleNotice: Bool
+    let notice: @MainActor (CGFloat, (() -> Void)?) -> AnyView
+    let inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?
+
+    init(displayIdentity: AnyHashable, summary: String, controlSummary: String?,
+         suppressesConsoleNotice: Bool, notice: @escaping @MainActor (CGFloat, (() -> Void)?) -> AnyView,
+         inputCue: (@MainActor (Bool, CGFloat) -> AnyView)?) {
+        self.displayIdentity = displayIdentity
+        self.summary = summary
+        self.controlSummary = controlSummary
+        self.suppressesConsoleNotice = suppressesConsoleNotice
+        self.notice = notice
+        self.inputCue = inputCue
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.displayIdentity == rhs.displayIdentity }
+}
+
 struct WorkerPresentation: Identifiable, Equatable {
     let id: String
     let shortID: String
@@ -336,10 +359,8 @@ struct WorkerPresentation: Identifiable, Equatable {
     /// The provider session the service has bound this worker to. Nil for a legacy or unbound
     /// worker, which has no source inspector and shows its console as before.
     var session: NativeSession? = nil
-    /// Whether the bound local Claude adapter has exited or is being checked after a service
-    /// restart. Nil for every other worker, whose surfaces and gates are unchanged. Independent of
-    /// `state`, which keeps the worker's own Completed, Idle or Unknown.
-    var providerAvailability: ProviderAvailability? = nil
+    /// A console restriction is independent of the worker's task state.
+    var consoleRestriction: WorkerConsoleRestriction? = nil
     /// Every pending request from this worker, in the service's order, each by its own ID. The
     /// first is `request`. Empty where a fixture sets only `request`; see `allRequests`.
     var pendingRequests: [RequestPresentation] = []

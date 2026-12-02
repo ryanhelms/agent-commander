@@ -2,19 +2,18 @@ import SwiftUI
 
 /// Projects the live request sources into the inbox and its review.
 enum NeedsYouLiveInbox {
-    /// One inbox from the person's own stopped workers and the network's requests.
+    /// One inbox from the person's own stopped workers and contributed requests.
     ///   pending   the cockpit's pending requests, oldest first. Each offers Reply alone, because
     ///             the answer is written in the Attention surfaces.
     ///   decided   requests answered a moment ago. Each replaces its waiting form, so the outcome
     ///             shows even after the source has dropped the request.
     ///   failures  why the last answer to a request didn't go through, by request. The row says so
     ///             and keeps its answers.
-    ///   harnessAlerts  harnesses that were signed in and no longer are. Each offers Sign in.
     ///   extra     rows another feature lists as they stand, such as an operation a plugin's hook
     ///             blocked. Each carries its own answers, outcome and failure.
-    static func inbox(pending: [RequestPresentation], now: Date,
+    static func inbox(pending: [RequestPresentation],
                       decided: [NeedsYouItem] = [], failures: [String: String] = [:],
-                      harnessAlerts: [HarnessAlert] = [], extra: [NeedsYouItem] = []) -> NeedsYouInbox {
+                      extra: [NeedsYouItem] = []) -> NeedsYouInbox {
         var items: [NeedsYouItem] = pending.map { request in
             let isApproval = !request.choices.isEmpty && request.awaitingApprovalToolID != nil
             let detail = request.isWorkerDisconnected
@@ -34,13 +33,6 @@ enum NeedsYouLiveInbox {
                                 title: firstLine(request.promptWithoutChoiceList), detail: detail,
                                 waiting: nil, answers: [.reply])
         }
-        items += harnessAlerts.map { alert in
-            NeedsYouItem(id: alert.inboxID, kind: .harnessSignIn, origin: .worker(name: alert.name, host: "This Mac"),
-                         title: alert.title,
-                         detail: alert.expired ? "Its sign-in ran out. Sign in again to keep using \(alert.name)."
-                                               : "It was signed in and no longer is. Sign in again to keep using \(alert.name).",
-                         waiting: max(0, now.timeIntervalSince(alert.since)))
-        }
         items += extra
         let answered = Dictionary(decided.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let live = Set(items.map(\.id))
@@ -57,7 +49,6 @@ enum NeedsYouLiveInbox {
     /// it reaches and what the app already holds about it. Read from the same lists as `inbox`.
     /// Nil when nothing lists the request now.
     static func detail(for id: String, pending: [RequestPresentation],
-                       harnessAlerts: [HarnessAlert] = [],
                        extra: (String) -> NeedsYouDetail? = { _ in nil }) -> NeedsYouDetail? {
         if let request = pending.first(where: { $0.id == id }) {
             var scope = [NeedsYouFact(label: "Project", value: request.project),
@@ -83,16 +74,6 @@ enum NeedsYouLiveInbox {
             detail.toolCall = request.toolCall
             return detail
         }
-        if let harness = HarnessAlert.harnessID(inboxID: id), let alert = harnessAlerts.first(where: { $0.harnessID == harness }) {
-            return NeedsYouDetail(reference: alert.harnessID,
-                                  prompt: alert.expired ? "\(alert.name)’s sign-in ran out. Sign in again to keep using it."
-                                                        : "\(alert.name) was signed in and no longer is. Sign in again to keep using it.",
-                                  identity: [NeedsYouFact(label: "Harness", value: alert.name),
-                                             NeedsYouFact(label: "Host", value: "This Mac")],
-                                  scope: [NeedsYouFact(label: "Affects", value: "New runs and workers that use \(alert.name)")],
-                                  sourceTitle: "Open in Harnesses",
-                                  leavesNote: "Sign in opens \(alert.name)’s own sign-in in a sheet. This request stays selected until the harness is signed in.")
-        }
         return extra(id)
     }
 
@@ -108,7 +89,6 @@ struct LiveNeedsYouPage: View {
     let pending: [RequestPresentation]
     let decided: [NeedsYouItem]
     var failures: [String: String] = [:]
-    var harnessAlerts: [HarnessAlert] = []
     /// Rows another feature lists, built for the page's own time.
     var extra: (Date) -> [NeedsYouItem] = { _ in [] }
     var now: Date? = nil
@@ -130,8 +110,8 @@ struct LiveNeedsYouPage: View {
     }
 
     private func page(at date: Date) -> some View {
-        let inbox = NeedsYouLiveInbox.inbox(pending: pending, now: date, decided: decided, failures: failures,
-                                    harnessAlerts: harnessAlerts, extra: extra(date))
+        let inbox = NeedsYouLiveInbox.inbox(pending: pending, decided: decided, failures: failures,
+                                            extra: extra(date))
         var review = review
         review?.now = date
         return NeedsYouPage(inbox: inbox, decide: { id, decision in decide(inbox, id, decision) }, open: open,
