@@ -76,6 +76,14 @@ other contribution problems. A future consumer must validate the handler
 binding, and the handler must enforce the caller's actual authority. CLI and MCP
 generation from these entries is not implemented yet.
 
+For the contributed delegation operation, focused checks compare the managed
+MCP input fields to the descriptor, exercise each advertised field through the
+registered MCP handler, and check the CLI registration, actual route and worker receipt. The MCP
+schema currently advertises `kind` as a string rather than the descriptor's
+enum; option types and requiredness checks do not cover that difference. The
+CLI still has documented option gaps. These checks are not a complete binding
+catalog or a parity guarantee for other operations or plugins.
+
 ## Changing the contract
 
 - Every schema has `examples/<name>/valid/` and `examples/<name>/invalid/`. The test needs at least one of each.

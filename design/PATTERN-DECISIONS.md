@@ -94,8 +94,13 @@ schema-checked contribution registry instead of a second registry. Descriptors
 are metadata and neither select executable handlers nor grant authorization.
 The input, result and error schemas and authority, retry and progress fields
 provide the basis for future CLI and MCP bindings. Those bindings and parity
-checks remain to be implemented. [Operation point](../internal/service/operation_points.go)
+checks remain to be implemented. For delegation, tests now exercise the real
+MCP handler with its advertised options, check the registered route's admission
+class and validate an actual worker receipt. The MCP `kind` enum and existing
+CLI option gaps remain; these focused checks do not establish full parity.
+[Operation point](../internal/service/operation_points.go)
 · [Registry tests](../internal/service/operation_points_test.go)
+· [MCP binding test](../internal/mcpbridge/delegate_binding_test.go)
 
 ## Host, provider, and worker boundaries
 

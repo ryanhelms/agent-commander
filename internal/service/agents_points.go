@@ -35,7 +35,7 @@ var delegateOperation = json.RawMessage(`{
       "task": {"type": "string"},
       "client": {"type": "string"},
       "host": {"type": "string"},
-      "kind": {"type": "string", "enum": ["research", "review", "coding"]},
+      "kind": {"type": "string", "enum": ["", "research", "review", "coding"]},
       "idempotency_key": {"type": "string"}
     }
   },
@@ -43,7 +43,7 @@ var delegateOperation = json.RawMessage(`{
   "error_schema": {"type": "object"},
   "authority": {"action": "agent.delegate"},
   "retry": "idempotency_key",
-  "progress": "operation"
+  "progress": "none"
 }`)
 
 // registerAgentsPoints declares integrations.tasks and integrations.vcs and

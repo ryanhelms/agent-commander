@@ -7,6 +7,7 @@ import (
 
 	"agentcommander/internal/mcpbridge"
 	"agentcommander/internal/plugins"
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 func TestAgentsContributesDelegationAndGit(t *testing.T) {
@@ -29,6 +30,78 @@ func TestAgentsContributesDelegationAndGit(t *testing.T) {
 	if len(problems) != 0 || len(vcs) != 1 || vcs[0].Entry.ID != gitIntegration.ID {
 		t.Fatalf("Agents Git contribution changed: %+v; problems: %v", vcs, problems)
 	}
+}
+
+func TestDelegationDescriptorMatchesWorkerReceipt(t *testing.T) {
+	var operation plugins.Operation
+	if err := json.Unmarshal(delegateOperation, &operation); err != nil {
+		t.Fatal(err)
+	}
+	if operation.Progress != "none" {
+		t.Fatalf("delegation returns a worker, not an operation receipt: %q", operation.Progress)
+	}
+	resolve := func(raw json.RawMessage) *jsonschema.Resolved {
+		t.Helper()
+		var schema jsonschema.Schema
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := schema.Resolve(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resolved
+	}
+	input := resolve(operation.InputSchema)
+	for _, kind := range []string{"", "research", "review", "coding"} {
+		if err := input.Validate(map[string]any{"run_id": "r", "name": "n", "task": "t", "kind": kind}); err != nil {
+			t.Errorf("valid kind %q rejected: %v", kind, err)
+		}
+	}
+	if err := input.Validate(map[string]any{"run_id": "r", "name": "n", "task": "t", "kind": "invalid"}); err == nil {
+		t.Error("invalid kind accepted by descriptor")
+	}
+	f := newFixture(t)
+	parent := f.run()
+	body := f.call("POST", "/v1/runs/"+parent.RunID+"/workers", parent.Token,
+		map[string]string{"name": "reviewer", "task": "read source"}, 201, "")
+	var receipt map[string]any
+	if err := json.Unmarshal(body, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolve(operation.ResultSchema).Validate(receipt); err != nil {
+		t.Fatalf("actual worker receipt does not match descriptor: %v", err)
+	}
+	if receipt["id"] == "" || receipt["run_id"] != parent.RunID || receipt["parent_id"] != parent.ID {
+		t.Fatalf("unexpected worker receipt: %v", receipt)
+	}
+}
+
+// The descriptor identifies the feature, while the actual route controls
+// admission. This check binds the one currently contributed operation to the
+// registered route without treating descriptor authority as an access grant.
+func TestDelegationOperationHasRegisteredRoute(t *testing.T) {
+	routes := testPluginRoutes(t, t.TempDir())
+	operations, problems := plugins.Operations(routes.contributions.Snapshot())
+	if len(problems) != 0 {
+		t.Fatalf("invalid operation contributions: %v", problems)
+	}
+	if !slices.ContainsFunc(operations, func(operation plugins.OperationContribution) bool {
+		return operation.Owner == agentsPluginID && operation.Entry.ID == "commander.agents.delegate" && operation.Entry.Version == 1
+	}) {
+		t.Fatal("delegation operation contribution is missing")
+	}
+	api := newFixture(t).api
+	for _, route := range Routes(api) {
+		if route.Pattern != "POST /v1/runs/{run}/workers" {
+			continue
+		}
+		if !slices.Equal(route.Classes, []AuthClass{ClassOwner, ClassWorker}) || route.Worker != WorkerSelf || route.Hosted {
+			t.Fatalf("delegation route admission changed: %+v", route)
+		}
+		return
+	}
+	t.Fatal("delegation operation has no registered service route")
 }
 
 // The managed MCP connection supplies the run and parent from its own binding.

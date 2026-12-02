@@ -127,9 +127,19 @@ test-contracts:
 	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegationOperationMatchesManagedMCPSchema$$' ./internal/service)"; \
 		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegationOperationMatchesManagedMCPSchema'
 	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegationOperationMatchesManagedMCPSchema$$' ./internal/service
+	@set -e; for name in TestDelegationOperationHasRegisteredRoute TestDelegationDescriptorMatchesWorkerReceipt; do \
+		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^$$name$$" ./internal/service)"; \
+		printf '%s\n' "$$names" | grep -F -x -q "$$name"; done
+	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegation(OperationHasRegisteredRoute|DescriptorMatchesWorkerReceipt)$$' ./internal/service
+	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegateRegisteredToolForwardsAdvertisedOptions$$' ./internal/mcpbridge)"; \
+		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegateRegisteredToolForwardsAdvertisedOptions'
+	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegateRegisteredToolForwardsAdvertisedOptions$$' ./internal/mcpbridge
 	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegateCLIImplementsAdvertisedMCPFields$$' ./cmd/agentctl)"; \
 		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegateCLIImplementsAdvertisedMCPFields'
 	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegateCLIImplementsAdvertisedMCPFields$$' ./cmd/agentctl
+	@set -e; names="$$(GOWORK="$(SDK_GOWORK)" go test -list '^TestDelegateRegisteredCommandMapsRoute$$' ./cmd/agentctl)"; \
+		printf '%s\n' "$$names" | grep -F -x -q 'TestDelegateRegisteredCommandMapsRoute'
+	GOWORK="$(SDK_GOWORK)" go test -count=1 -run '^TestDelegateRegisteredCommandMapsRoute$$' ./cmd/agentctl
 
 test-multiplayer-docker:
 	python3 multiplayer/deploy/rehearsal/acceptance.py
