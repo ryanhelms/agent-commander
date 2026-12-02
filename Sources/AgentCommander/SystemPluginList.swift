@@ -18,6 +18,12 @@ extension SystemPlugins {
         InboxSystemPlugin(source: ChatMailboxSource.live),
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
+
+    static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
+        PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
+    }
+
+    static func showsMQTTPanel(at place: String) -> Bool { place == PluginPlace.mqtt }
 }
 
 extension WindowSessions {
@@ -75,13 +81,19 @@ extension WindowSessions {
         install(PluginsWindowSession(store: pluginSource.pluginStore, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
     }
 
-    /// What the window's sessions give its navigation themselves, each filed under the ID of the
-    /// plugin that reads it: the person's profile and whether they administer a server. The shell
-    /// passes it on unread (`LiveShell.navigation`).
+    /// The profile and installed plugin tally each go under the ID of the plugin that reads them.
+    /// The shell passes those inputs through to the registry (`LiveShell.navigation`).
     var navigationInputs: ShellNavigationState {
         var state = ShellNavigationState()
         state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
+        state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins?.tally
         return state
+    }
+
+    /// A blocked operation opens its plugin in Installed, where its hooks are listed.
+    func blockedPluginDestination(inboxID: String) -> (plugin: String, place: String)? {
+        guard let plugin = plugins?.hooks.plugin(ofInboxID: inboxID) else { return nil }
+        return (plugin, PluginPlace.installed)
     }
 
     /// Picks the presence with that ID from the profile's choices. Nothing happens in a window
@@ -135,11 +147,11 @@ extension WindowCompanionContext {
 extension ShellNavigationState {
     /// The navigation inputs of a window, each filed under the ID of the plugin that reads it.
     /// People and Teams read the network's. `inputs` is what the window's sessions filed
-    /// themselves (`WindowSessions.navigationInputs`): People's profile stays under People's ID,
-    /// and its admin fact goes into the network's input, where Teams reads it.
+    /// themselves (`WindowSessions.navigationInputs`). People's admin fact goes into the network's
+    /// input, where Teams reads it.
     static func system(isOnline: Bool, runCount: Int, projects: [ProjectEntry], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
-                       harnesses: HarnessTally, plugins: PluginTally,
+                       harnesses: HarnessTally,
                        inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
         var state = inputs
         state.isOnline = isOnline
@@ -152,7 +164,6 @@ extension ShellNavigationState {
         state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
             HostsNavigationInput(showsHosts: showsHosts, serviceHost: serviceHost)
         state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
-        state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins
         return state
     }
 }

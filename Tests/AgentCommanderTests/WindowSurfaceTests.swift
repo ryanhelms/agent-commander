@@ -109,4 +109,17 @@ import Testing
         ])
         #expect(context.projects.map(\.name) == ["Zeta", "Relay checkout", "beacon"])
     }
+
+    @Test func aBlockedOperationOpensItsPluginInInstalled() throws {
+        var inventory = PluginsContext()
+        inventory.hooks = PluginHookFixture.context()
+        let sessions = WindowSessions.values(plugins: inventory)
+        let inboxID = PluginHookFeed.inboxID(PluginHookFixture.timedOut.id)
+
+        let destination = try #require(sessions.blockedPluginDestination(inboxID: inboxID))
+        #expect(destination.plugin == PluginHookFixture.timedOut.plugin)
+        #expect(destination.place == PluginPlace.installed)
+        #expect(sessions.blockedPluginDestination(inboxID: "another-request") == nil)
+        #expect(sessions.blockedPluginDestination(inboxID: PluginHookFeed.inboxID("missing")) == nil)
+    }
 }

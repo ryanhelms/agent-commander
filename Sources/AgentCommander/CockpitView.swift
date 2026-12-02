@@ -860,7 +860,6 @@ struct CockpitScreen: View {
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
                                     serviceHost: shell.sessions.hosts?.serviceName,
                                     harnesses: shell.sessions.harnesses?.tally ?? HarnessTally(),
-                                    plugins: shell.sessions.plugins?.tally ?? PluginTally(),
                                     // Without a project list (a fixture) the group is the runs' directories.
                                     projects: content.projects.isEmpty ? nil : content.projects,
                                     openRunID: run?.id, canOpenFolder: actions.openProject != nil,
@@ -1128,10 +1127,9 @@ struct CockpitScreen: View {
             show(place: link.place)
             return
         }
-        if let plugin = shell.sessions.plugins?.hooks.plugin(ofInboxID: id) {
-            // A blocked operation opens its plugin, where its hooks are.
-            ui.pluginShown = plugin
-            show(place: PluginPlace.installed)
+        if let destination = shell.sessions.blockedPluginDestination(inboxID: id) {
+            ui.pluginShown = destination.plugin
+            show(place: destination.place)
             return
         }
         guard let request = content.pending.first(where: { $0.id == id }) else { return }
@@ -2757,7 +2755,7 @@ struct CockpitView: View {
             // A third-party place leaves when its plugin is disabled or removed. A window on it
             // goes to Installed, where the plugin's switch is.
             .onChange(of: model.contributions.registry.thirdPartyPlaces) { old, new in
-                if let next = PluginPlace.afterWithdrawal(of: ui.shellPlace, from: old, to: new) { ui.shellPlace = next }
+                if let next = SystemPlugins.placeAfterWithdrawal(of: ui.shellPlace, from: old, to: new) { ui.shellPlace = next }
             }
             // The plugin list has no stream: it is read when the window opens, when the app comes
             // forward, and when the registry's stream shows another set of plugins, because
@@ -2768,9 +2766,9 @@ struct CockpitView: View {
             }
             // The MQTT Bridge is followed only while its panel shows, and again for each chosen topic
             // and each bridge. The bridge is the one the plugin's grants name in `bridge_url`.
-            .task(id: MQTTFollow(isShown: ui.shellPlace == PluginPlace.mqtt, filter: model.mqtt.filter,
+            .task(id: MQTTFollow(isShown: SystemPlugins.showsMQTTPanel(at: ui.shellPlace), filter: model.mqtt.filter,
                                  address: model.mqtt.address)) {
-                if ui.shellPlace == PluginPlace.mqtt { await model.mqtt.follow() }
+                if SystemPlugins.showsMQTTPanel(at: ui.shellPlace) { await model.mqtt.follow() }
             }
             .onChange(of: MQTTBridge.address(in: model.plugins.plugins), initial: true) { _, address in
                 model.mqtt.use(address: address)
