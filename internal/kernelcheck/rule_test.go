@@ -143,106 +143,76 @@ extension InboxStore {}              // counts
 	}
 }
 
-func TestAllowListOnlyShrinks(t *testing.T) {
-	refs := []ref{
-		{"internal/service/other.go", "teamsSupport", "teams"},
-		{"internal/service/api.go", "service.postWorkspaceHandoff", "teams"},
+func TestKernelBoundaryRejectsMatchingException(t *testing.T) {
+	swift := map[string][]byte{
+		"Sources/App/Inbox.swift":  []byte("struct InboxItem {}\n"),
+		"Sources/App/Kernel.swift": []byte("let item = InboxItem()\n"),
 	}
-	text := formatAllow(fixtureAllowList(refs...))
-	list, err := parseAllow(serviceAllowFile, ".go", text)
+	swiftRefs := scanSwift(swift, ownersFor(map[string]string{
+		"Sources/App/Inbox.swift": "needs-you", "Sources/App/Kernel.swift": ownerKernel,
+	}))
+	golang := map[string][]byte{
+		"internal/x/teams.go":  []byte("package x\n\ntype TeamBoard struct{}\n"),
+		"internal/x/kernel.go": []byte("package x\n\nvar _ = TeamBoard{}\n"),
+	}
+	goRefs, err := scanGo(golang, ownersFor(map[string]string{
+		"internal/x/teams.go": "teams", "internal/x/kernel.go": ownerKernel,
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	allow := list.entries
-	if added, stale, misplaced := compareAllow(serviceAllowFile, refs, allow); len(added)+len(stale)+len(misplaced) != 0 {
-		t.Fatalf("a fresh list should match: %v %v %v", added, stale, misplaced)
-	}
-	if !strings.Contains(text, "[5.10] Teams, service half: 2 entries in 2 files\ninternal/service/api.go\n    service.postWorkspaceHandoff\n") {
-		t.Fatalf("entries are not grouped by item and sorted by file:\n%s", text)
-	}
 
-	// A new reference fails.
-	grown := append(append([]ref(nil), refs...), ref{"internal/service/api.go", "networkCoordinator", "network"})
-	if added, _, _ := compareAllow(serviceAllowFile, grown, allow); len(added) != 1 || !strings.Contains(added[0], "item 5.7") {
-		t.Fatalf("a new reference should fail with its item, got %v", added)
-	}
-	// An entry with no reference left fails as stale.
-	if _, stale, _ := compareAllow(serviceAllowFile, refs[:1], allow); len(stale) != 1 || !strings.Contains(stale[0], "postWorkspaceHandoff") {
-		t.Fatalf("a moved reference should leave a stale entry, got %v", stale)
-	}
-	// An entry under another item fails.
-	movedAllow := map[string]allowEntry{}
-	for k, e := range allow {
-		if e.file == "internal/service/api.go" {
-			e.section = "5.5"
-		}
-		movedAllow[k] = e
-	}
-	if _, _, misplaced := compareAllow(serviceAllowFile, refs, movedAllow); len(misplaced) != 1 || !strings.Contains(misplaced[0], "belongs under [5.10]") {
-		t.Fatalf("a misplaced entry should fail, got %v", misplaced)
-	}
-	// A wrong count fails, so the sizes a reader sees stay true.
-	if _, err := parseAllow(serviceAllowFile, ".go", strings.Replace(text, "[5.10] Teams, service half: 2 entries", "[5.10] Teams, service half: 1 entries", 1)); err == nil {
-		t.Fatal("a wrong count should fail")
-	}
-	if _, err := parseAllow(appAllowFile, ".swift", text); err == nil || !strings.Contains(err.Error(), "other lane") {
-		t.Fatalf("the app list must reject a Go source, got %v", err)
-	}
-}
-
-func fixtureAllowList(refs ...ref) allowList {
-	list := allowList{entries: map[string]allowEntry{}}
-	for _, r := range refs {
-		list.entries[r.key()] = allowEntry{ref: r, section: itemFor(r.file, r.feature)}
-	}
-	return list
-}
-
-func TestPruneRewritesOnlyChangedAllowList(t *testing.T) {
-	dir := t.TempDir()
-	swift := ref{"Sources/AgentCommander/CockpitView.swift", "NeedsYouItem", "needs-you"}
-	newSwift := ref{"Sources/AgentCommander/CockpitView.swift", "TeamItem", "teams"}
-	service := ref{"internal/service/api.go", "service.postWorkspaceHandoff", "teams"}
-	app := filepath.Join(dir, appAllowFile)
-	backend := filepath.Join(dir, serviceAllowFile)
-	serviceText := formatAllow(fixtureAllowList(service)) + "# Keep this byte-for-byte.\n"
-	for name, content := range map[string]string{
-		app:     formatAllow(fixtureAllowList(swift)),
-		backend: serviceText,
-	} {
-		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, c := range []struct {
-		file, extension string
-		live            []ref
-		wantChange      bool
+	for _, lane := range []struct {
+		name, allowFile, ownerFile, section, kernelFile, symbol, finding string
+		refs                                                             []ref
 	}{
-		{app, ".swift", []ref{newSwift}, true},
-		{backend, ".go", []ref{service}, false},
+		{"swift", appAllowFile, appOwnersFile, "[5.4] Needs you, app half",
+			"Sources/App/Kernel.swift", "InboxItem", "Sources/App/Kernel.swift names InboxItem (needs-you, item 5.4)", swiftRefs},
+		{"go", serviceAllowFile, serviceOwnersFile, "[5.10] Teams, service half",
+			"internal/x/kernel.go", "TeamBoard", "internal/x/kernel.go names TeamBoard (teams, item 5.10)", goRefs},
 	} {
-		list, err := readAllow(c.file, c.extension)
-		if err != nil {
-			t.Fatal(err)
-		}
-		changed, err := pruneAllow(c.file, c.live, list)
-		if err != nil || changed != c.wantChange {
-			t.Fatalf("prune %s = %t, %v; want changed %t", c.file, changed, err, c.wantChange)
-		}
-	}
-	if got, err := os.ReadFile(backend); err != nil || string(got) != serviceText {
-		t.Fatalf("app prune changed the service list: %s (%v)", got, err)
-	}
-	list, err := readAllow(app, ".swift")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list.entries) != 0 || !reflect.DeepEqual(list.sections, []string{"5.4"}) {
-		t.Fatalf("prune must drop only the stale entry and keep the empty section: %+v", list)
-	}
-	if added, _, _ := compareAllow(app, []ref{newSwift}, list.entries); len(added) != 1 {
-		t.Fatalf("the new reference must still fail after prune, got %v", added)
+		t.Run(lane.name, func(t *testing.T) {
+			if len(lane.refs) != 1 {
+				t.Fatalf("expected one real scanner finding, got %v", lane.refs)
+			}
+			allowPath := filepath.Join(t.TempDir(), lane.allowFile)
+			empty := "# Closed after Phase 5.\n" + lane.section + ": 0 entries in 0 files\n"
+			matching := lane.section + ": 1 entries in 1 files\n" + lane.kernelFile + "\n    " + lane.symbol + "\n"
+
+			for _, test := range []struct {
+				name, content   string
+				refs            []ref
+				allow, reported bool
+			}{
+				{"clean boundary", empty, nil, false, false},
+				{"listed exception only", matching, nil, true, false},
+				{"reference only", empty, lane.refs, false, true},
+				{"matched legacy exception", matching, lane.refs, true, true},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					if err := os.WriteFile(allowPath, []byte(test.content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					for _, prune := range []string{"", "1"} {
+						t.Setenv("KERNELCHECK_PRUNE", prune)
+						err := checkKernelBoundary(allowPath, lane.ownerFile, test.refs)
+						if !test.allow && !test.reported {
+							if err != nil {
+								t.Fatalf("clean boundary failed: %v", err)
+							}
+						} else if err == nil ||
+							strings.Contains(err.Error(), "the Phase 5 allow-list must remain empty") != test.allow ||
+							strings.Contains(err.Error(), lane.finding) != test.reported {
+							t.Fatalf("KERNELCHECK_PRUNE=%q: expected allow-list violation=%t and reference violation=%t, got %v",
+								prune, test.allow, test.reported, err)
+						}
+						if got, err := os.ReadFile(allowPath); err != nil || string(got) != test.content {
+							t.Fatalf("KERNELCHECK_PRUNE=%q changed the allow-list: %q (%v)", prune, got, err)
+						}
+					}
+				})
+			}
+		})
 	}
 }
 
