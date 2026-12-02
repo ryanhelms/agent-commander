@@ -7,6 +7,11 @@ on:
     branches: [main, develop]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tests_only:
+        description: Run the full checks without building release archives
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,7 +41,8 @@ jobs:
       - name: Test develop verification guard
         if: >-
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'develop') ||
-          (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+          (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+          (github.event_name == 'workflow_dispatch' && inputs.tests_only)
         run: python3 -B -m unittest discover -s packaging -p test_develop_ready.py
       - name: Check fast-develop eligibility
         id: develop-route
@@ -105,7 +111,7 @@ jobs:
               print(f"Exact-head local proof accepted for {pr['head']['sha']}.")
           PY
       - name: Check pilot tag and release notes
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && !inputs.tests_only
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           TAG: ${{ github.ref_name }}
@@ -144,7 +150,7 @@ jobs:
           go -C multiplayer test -race ./...
           python3 -B multiplayer/deploy/prepare_test.py
       - name: Build verified Linux relay archives
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         run: |
           mkdir -p release-assets
           python3 packaging/relay-release.py --output "$RUNNER_TEMP/linux-release"
@@ -153,7 +159,7 @@ jobs:
             --tag commander-relay:pilot-linux-amd64 multiplayer
           docker image save commander-relay:pilot-linux-amd64 | gzip -n > release-assets/commander-relay-pilot-linux-amd64.tar.gz
       - name: Build headless Commander archives
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         env:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('ci-{0}', github.sha) }}
         run: |
@@ -166,7 +172,7 @@ jobs:
             --binary amd64="$RUNNER_TEMP/headless/agentctl-linux-amd64" \
             --binary arm64="$RUNNER_TEMP/headless/agentctl-linux-arm64"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         with:
           name: linux-release
           path: |
@@ -189,35 +195,44 @@ jobs:
         with:
           persist-credentials: false
       - name: Identify SwiftPM toolchain
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+        if: >-
+          github.event_name == 'pull_request' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+          (github.event_name == 'workflow_dispatch' && inputs.tests_only)
         id: swiftpm
         run: |
           toolchain=$( (xcodebuild -version && swift --version) | shasum -a 256 | cut -d ' ' -f 1)
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
       - name: Cache SwiftPM dependency mirrors
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+        if: >-
+          github.event_name == 'pull_request' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+          (github.event_name == 'workflow_dispatch' && inputs.tests_only)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           # Fresh checkouts and compilation still run on the current PR revision.
           path: .build/repositories
           key: swiftpm-repositories-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swiftpm.outputs.toolchain }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
       - name: Resolve locked SwiftPM dependencies
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
+        if: >-
+          github.event_name == 'pull_request' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+          (github.event_name == 'workflow_dispatch' && inputs.tests_only)
         run: swift package resolve --force-resolved-versions
       - name: Test native app
         run: make test-native-ci
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         with:
           go-version-file: multiplayer/go.mod
           cache-dependency-path: |
             go.sum
             multiplayer/go.sum
       - name: Fetch pinned public Go inputs
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         run: python3 packaging/sdk-inputs.py fetch
       - name: Build and verify the universal app archive
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             python3 packaging/macos-pilot.py --version "$GITHUB_REF_NAME" --build-number "$GITHUB_RUN_NUMBER"
@@ -225,7 +240,7 @@ jobs:
             make pilot-macos
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         with:
           name: macos-release
           path: dist/Agent-Commander-Multiplayer-Pilot-macOS-universal.zip
@@ -233,7 +248,7 @@ jobs:
 
   publish:
     name: Verify and publish pilot release
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && !inputs.tests_only
     needs: [linux, macos]
     runs-on: ubuntu-latest
     permissions:
