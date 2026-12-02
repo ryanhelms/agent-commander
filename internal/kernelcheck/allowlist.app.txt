@@ -226,9 +226,7 @@ Sources/AgentCommander/ShellLive.swift
     LiveShell.isTeamsPlace
     MultiplayerWorkspace
 
-[5.11] Hosts, app half: 1 entries in 1 files
-Sources/AgentCommander/CockpitView.swift
-    CommanderHostsContext
+[5.11] Hosts, app half: 0 entries in 0 files
 
 [5.13] Plugins, Settings and Appearance: 9 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
