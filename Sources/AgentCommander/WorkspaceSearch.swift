@@ -24,30 +24,23 @@ struct WorkspaceSearchControl: View {
     @State private var session = WorkspaceSearchSession()
     @State private var isOpen = false
     @State private var restoreFocus = false
-    @FocusState private var buttonFocused: Bool
-    /// Asks AppKit whether the button really has the keyboard.
+    /// Finds the native view that takes the keyboard for the button.
     @State private var keyboard = WorkspaceSearchKeyboard()
 
     var body: some View {
+        // The button draws the control and takes the click. The native target laid over it is the
+        // one keyboard stop and the one accessibility button (`WorkspaceSearchTarget`).
         Button(action: toggle) {
             WorkspaceSearchLabel()
                 .background(theme.color.selection.color.opacity(isOpen ? 1 : 0), in: theme.controlShape)
-                .background { WorkspaceSearchAnchor(keyboard: keyboard) }
         }
-        .focusable(true, interactions: [.activate, .edit])
-        .focused($buttonFocused)
-        .onKeyPress(keys: [.space, .return], phases: .down) { _ in
-            toggle()
-            return .handled
+        .focusable(false)
+        .accessibilityHidden(true)
+        .overlay {
+            WorkspaceSearchTarget(keyboard: keyboard, isOpen: isOpen, cornerRadius: theme.controlShape.cornerSize.width,
+                                  toggle: toggle, cancel: cancel)
+                .allowsHitTesting(false)
         }
-        .onKeyPress(.escape) {
-            guard isOpen else { return .ignored }
-            dismissToButton()
-            return .handled
-        }
-        .accessibilityLabel("Search workspace")
-        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
-        .accessibilityIdentifier("workspace-search")
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             ContributedSearchPanel(providers: providers, host: host, session: session, focusRequest: openRequest,
                                    dismiss: dismissToButton, openResult: { isOpen = false })
@@ -59,7 +52,6 @@ struct WorkspaceSearchControl: View {
                 .onDisappear {
                     guard !isOpen else { return }
                     session.cancelSearch()
-                    WorkspaceSearchKeyboard.log.debug("panel gone: return=\(restoreFocus, privacy: .public) \(keyboard.state(focused: buttonFocused), privacy: .public)")
                     guard restoreFocus else { return }
                     restoreFocus = false
                     returnToButton()
@@ -77,6 +69,13 @@ struct WorkspaceSearchControl: View {
         }
     }
 
+    /// Escape on the button closes an open panel. False when it is closed, so the key goes on.
+    private func cancel() -> Bool {
+        guard isOpen else { return false }
+        dismissToButton()
+        return true
+    }
+
     private func dismissToButton() {
         restoreFocus = true
         isOpen = false
@@ -85,124 +84,134 @@ struct WorkspaceSearchControl: View {
     /// Returns the keyboard to the button after the popover has gone, and never once the person
     /// has pressed a key or the mouse, reopened search, or started typing (`WindowFocusReturn`).
     ///
-    /// The focus state alone does not say the button has the keyboard. Each toolbar item is drawn
-    /// in a view of its own. With the system's keyboard navigation on, the window that gets the
-    /// keyboard back gives it to the first of them, Collapse navigation, and the button's focus
-    /// state can still read true. So AppKit is asked who has the keyboard, and the button's own
-    /// view is asked to take it (`WorkspaceSearchKeyboard`).
+    /// The window that gets the keyboard back can give it to the first toolbar control, Collapse
+    /// navigation. So the button's native target is asked to take it, and AppKit is asked whether
+    /// it holds it.
     private func returnToButton() {
-        let focused = $buttonFocused
         let keyboard = self.keyboard
-        let log = WorkspaceSearchKeyboard.log
         Task { @MainActor in
             guard !isOpen else { return }
-            focused.wrappedValue = true
             let button = WindowFocusTarget(plugin: "", key: "workspace-search")
             let watch = WindowFocusPressWatch(followsKeyWindow: false)
             defer { watch.stop() }
             await WindowFocusReturn.run(
                 to: button,
-                leaf: {
-                    log.debug("return check: \(keyboard.state(focused: focused.wrappedValue), privacy: .public)")
-                    return keyboard.holds(focused: focused.wrappedValue) ? button : nil
-                },
-                set: { _ in
-                    if focused.wrappedValue {
-                        let took = keyboard.take()
-                        log.debug("return take: native=\(took, privacy: .public) \(keyboard.state(focused: true), privacy: .public)")
-                    } else {
-                        focused.wrappedValue = true
-                        log.debug("return take: focus state")
-                    }
-                },
+                leaf: { keyboard.holds ? button : nil },
+                set: { _ in keyboard.take() },
                 automatic: { _ in false }, personActed: { watch.personActed },
                 blocked: { isOpen || WindowFocusReturn.textHasKeyboard })
-            log.debug("return ended: acted=\(watch.personActed, privacy: .public) \(keyboard.state(focused: focused.wrappedValue), privacy: .public)")
+            // Diagnostic for the native check of #536. Remove once the return is verified.
+            WorkspaceSearchKeyboard.log.debug("return ended: \(keyboard.state, privacy: .public) acted=\(watch.personActed, privacy: .public)")
         }
     }
 }
 
-/// Whether the Search workspace button has the keyboard, as AppKit sees it. SwiftUI draws each
-/// toolbar item in a hosting view of its own, and the button is the one control in its view that
-/// takes the keyboard. So the button has the keyboard when that view, or a view inside it, is the
-/// window's first responder.
-///
-/// AppKit is asked only while the system's keyboard navigation is on. With it off no other
-/// toolbar control takes the keyboard, and the focus state is the whole answer.
+/// Finds the Search workspace button's native target, to ask whether it has the keyboard and to
+/// give it the keyboard.
 @MainActor
 final class WorkspaceSearchKeyboard {
     static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "AgentCommander", category: "search-focus")
 
-    /// A view inside the button's label.
-    weak var anchor: NSView?
+    weak var target: NSView?
 
-    /// The hosting view that draws the button's toolbar item.
-    private var host: NSView? {
-        var view = anchor?.superview
-        while let candidate = view {
-            if NSStringFromClass(type(of: candidate)).contains("HostingView") { return candidate }
-            view = candidate.superview
-        }
-        return nil
+    /// True when the target is its window's first responder.
+    var holds: Bool {
+        guard let target else { return false }
+        return target.window?.firstResponder === target
     }
 
-    /// True when the first responder is the button's view or inside it. Nil when that cannot be
-    /// told: the button is not in a window, or its item's view was not found.
-    private var isFirstResponder: Bool? {
-        guard let host, let window = host.window else { return nil }
-        guard let responder = window.firstResponder as? NSView else { return false }
-        return responder.isDescendant(of: host)
-    }
-
-    /// `focused` is the button's focus state.
-    func holds(focused: Bool) -> Bool {
-        guard focused else { return false }
-        guard NSApp?.isFullKeyboardAccessEnabled == true else { return true }
-        return isFirstResponder ?? true
-    }
-
-    /// Asks the button's view to take the keyboard. For when the focus state already names the
-    /// button and another view has the keyboard, so setting the focus state again changes nothing.
+    /// True when the target took the keyboard.
     @discardableResult func take() -> Bool {
-        guard let host, let window = host.window, host.acceptsFirstResponder else { return false }
-        return window.makeFirstResponder(host)
+        guard let target, let window = target.window else { return false }
+        return window.makeFirstResponder(target)
     }
 
-    /// One line for the log: what the focus state says and what AppKit has.
-    func state(focused: Bool) -> String {
-        let window = anchor?.window
-        let responder = window?.firstResponder
-        let key = NSApp?.keyWindow
-        return [
-            "focusState=\(focused)",
-            "navigation=\(NSApp?.isFullKeyboardAccessEnabled == true)",
-            "host=\(host.map { NSStringFromClass(type(of: $0)) } ?? "none")",
-            "hostAccepts=\(host?.acceptsFirstResponder == true)",
-            "inHost=\(isFirstResponder.map { String($0) } ?? "unknown")",
-            "responder=\(responder.map { NSStringFromClass(type(of: $0)) } ?? "none")",
-            "responderIsWindow=\(responder === window)",
-            "windowIsKey=\(window?.isKeyWindow == true)",
-            "keyWindow=\(key.map { NSStringFromClass(type(of: $0)) } ?? "none")",
-        ].joined(separator: " ")
+    /// One line for the log: what AppKit has.
+    var state: String {
+        let window = target?.window
+        let responder = window?.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "none"
+        return "holds=\(holds) target=\(target != nil) windowIsKey=\(window?.isKeyWindow == true) responder=\(responder)"
     }
 }
 
-/// Puts a view inside the button's label, so `WorkspaceSearchKeyboard` can find the button's
-/// window and toolbar item. It draws nothing and takes no click.
-private struct WorkspaceSearchAnchor: NSViewRepresentable {
+/// The Search workspace button's keyboard stop and accessibility button, as a native view laid
+/// over the SwiftUI button. The SwiftUI button still draws the control and takes the click: this
+/// view takes no click.
+///
+/// A SwiftUI button in a toolbar item gives AppKit no view that can be asked to take the keyboard,
+/// so the keyboard could not be returned to it once the popover closed (#536). This view is a
+/// first responder of its own. It is a Tab stop whether or not the system's keyboard navigation is
+/// on, as the button was. It draws the system focus ring in the control's shape.
+struct WorkspaceSearchTarget: NSViewRepresentable {
     let keyboard: WorkspaceSearchKeyboard
+    let isOpen: Bool
+    let cornerRadius: CGFloat
+    let toggle: () -> Void
+    /// Closes the open panel and returns true. False when it is closed, so Escape goes on.
+    let cancel: () -> Bool
 
-    final class Anchor: NSView {
+    final class Target: NSView {
+        var toggle: () -> Void = {}
+        var cancel: () -> Bool = { false }
+        var isOpen = false
+        var cornerRadius: CGFloat = 0 {
+            didSet { if cornerRadius != oldValue { noteFocusRingMaskChanged() } }
+        }
+
+        override var acceptsFirstResponder: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override var focusRingMaskBounds: NSRect { bounds }
+
+        override func drawFocusRingMask() {
+            let radius = min(cornerRadius, bounds.height / 2, bounds.width / 2)
+            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        }
+
+        override func keyDown(with event: NSEvent) {
+            let chord: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
+            guard event.modifierFlags.intersection(chord).isEmpty else { return super.keyDown(with: event) }
+            switch event.keyCode {
+            case 36, 76, 49:
+                // Return, Enter and Space toggle once: a held key does not toggle again.
+                if !event.isARepeat { toggle() }
+            case 53:
+                if !cancel() { super.keyDown(with: event) }
+            default:
+                super.keyDown(with: event)
+            }
+        }
+
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .button }
+        override func accessibilityLabel() -> String? { "Search workspace" }
+        override func accessibilityValue() -> Any? { isOpen ? "Expanded" : "Collapsed" }
+        override func accessibilityIdentifier() -> String { "workspace-search" }
+        override func isAccessibilityFocused() -> Bool { window?.firstResponder === self }
+
+        override func setAccessibilityFocused(_ focused: Bool) {
+            if focused { window?.makeFirstResponder(self) }
+        }
+
+        override func accessibilityPerformPress() -> Bool {
+            toggle()
+            return true
+        }
     }
 
-    func makeNSView(context: Context) -> Anchor {
-        let view = Anchor()
-        keyboard.anchor = view
+    func makeNSView(context: Context) -> Target {
+        let view = Target()
+        updateNSView(view, context: context)
         return view
     }
 
-    func updateNSView(_ view: Anchor, context: Context) { keyboard.anchor = view }
+    func updateNSView(_ view: Target, context: Context) {
+        view.toggle = toggle
+        view.cancel = cancel
+        view.isOpen = isOpen
+        view.cornerRadius = cornerRadius
+        keyboard.target = view
+    }
 }
 
 /// The toolbar keeps its draft and current provider while its popover is dismissed. Results

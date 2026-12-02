@@ -1155,7 +1155,7 @@ struct ContributedSearchPanel: View {
                             guard let first = session.results.first, keys.focus(first.id) else { return false }
                             keys.query = field
                             return true
-                        }, escape: { cancel(from: "key monitor") })
+                        }, escape: { cancel() })
                     }
                 Button("Search") { session.search(using: host) }
                     .buttonStyle(ThemeButtonStyle(compact: true))
@@ -1192,7 +1192,7 @@ struct ContributedSearchPanel: View {
             self.focusedResult = nil
             returnToQuery()
         }
-        .onExitCommand { cancel(from: "exit command") }
+        .onExitCommand { cancel() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Search workspace")
     }
@@ -1203,9 +1203,8 @@ struct ContributedSearchPanel: View {
 
     /// Escape closes the panel through `dismiss`, whichever control has the keyboard. False when
     /// nothing opened the panel.
-    @discardableResult private func cancel(from source: String) -> Bool {
+    @discardableResult private func cancel() -> Bool {
         guard let dismiss else { return false }
-        WorkspaceSearchKeyboard.log.debug("escape: \(source, privacy: .public)")
         dismiss()
         return true
     }
@@ -1234,7 +1233,7 @@ struct ContributedSearchPanel: View {
                 returnToQuery()
             }
         case .cancel:
-            cancel(from: "result row")
+            cancel()
         }
     }
 
