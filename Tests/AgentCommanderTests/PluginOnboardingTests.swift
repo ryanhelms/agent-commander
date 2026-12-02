@@ -42,7 +42,7 @@ import Testing
 
         var body: some View {
             PluginsSystemPlugin.inventoryPage(sessions: sessions, place: inventory.place, crumbs: ["Plugins"],
-                                              checkouts: [], shown: $inventory.selected, openPanel: { _ in })
+                                              checkouts: [], shown: $inventory.selected)
         }
     }
 

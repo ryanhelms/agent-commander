@@ -10,7 +10,6 @@ final class CommanderWindowServices {
     let pluginStore: PluginsWindowStore
     let harnessStore: HarnessWindowStore
     let hosts: CommanderHostsModel
-    let mqtt = MQTTBridgeFeed()
 
     init(endpoint: ServiceEndpoint = .live, selectionDefaults: UserDefaults = .standard,
          hostsService: CommanderHostsService? = nil) {

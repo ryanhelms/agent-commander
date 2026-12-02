@@ -45,8 +45,6 @@ extension SystemPlugins {
     /// The canonical destination shared by the wall review row and window links.
     static var networkReviewPlace: String { WallLiveWork.place(for: .review) }
 
-    static func showsMQTTPanel(at place: String) -> Bool { place == PluginPlace.mqtt }
-
     static func projectKeys(in content: WorkspacePresentation) -> [String] { content.projects.map(\.key) }
 
     static func selectedProject(in content: WorkspacePresentation) -> (key: String, name: String)? {
@@ -325,7 +323,7 @@ extension WindowSessions {
                        wall: WallLiveWork = WallLiveWork(), wallActions: WallLiveWorkActions = WallLiveWorkActions(),
                        hosts: CommanderHostsContext? = nil, harnesses: HarnessesContext? = nil,
                        harnessShown: Binding<String?> = .constant(nil),
-                       plugins: PluginsContext? = nil, mqtt: MQTTContext? = nil) -> WindowSessions {
+                       plugins: PluginsContext? = nil) -> WindowSessions {
         let inbox = networkInbox ?? NetworkInboxSnapshot()
         var navigation = network
         if networkInbox != nil { navigation.pendingApprovalCount = inbox.waitingApprovals.count }
@@ -344,8 +342,8 @@ extension WindowSessions {
             sessions.install(HarnessesWindowSession(harnesses: { harnesses }, shown: harnessShown),
                              for: HarnessesSystemPlugin.pluginID)
         }
-        if plugins != nil || mqtt != nil {
-            sessions.install(PluginsWindowSession(plugins: { plugins }, mqtt: { mqtt }), for: PluginsSystemPlugin.pluginID)
+        if plugins != nil {
+            sessions.install(PluginsWindowSession(plugins: { plugins }), for: PluginsSystemPlugin.pluginID)
         }
         return sessions
     }
@@ -391,8 +389,7 @@ extension WindowSessions {
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
                      harnesses: HarnessFeed, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
-                     pluginSource: CommanderWindowServices,
-                     mqtt: @escaping @MainActor () -> MQTTContext?) {
+                     pluginSource: CommanderWindowServices) {
         let model = MultiplayerModel.shared
         let network = NetworkWindowSession.live(model: model, workerIDs: {
             pluginSource.workspacePresentation.selected?.wall.workers.map(\.id) ?? []
@@ -412,7 +409,7 @@ extension WindowSessions {
         install(HarnessesWindowSession(harnesses: { HarnessesContext(feed: harnesses) },
                                        shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
-        install(PluginsWindowSession(store: pluginSource.pluginStore, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
+        install(PluginsWindowSession(store: pluginSource.pluginStore), for: PluginsSystemPlugin.pluginID)
     }
 
     /// What the window's sessions give its navigation themselves, each filed under the ID of the
@@ -555,10 +552,9 @@ extension ShellNavigationState {
 
 extension CockpitPages {
     static func pluginInventory(sessions: WindowSessions, place: String, crumbs: [String],
-                                checkouts: [(path: String, name: String)], shown: Binding<String?>,
-                                openPanel: @escaping (String) -> Void) -> AnyView {
+                                checkouts: [(path: String, name: String)], shown: Binding<String?>) -> AnyView {
         PluginsSystemPlugin.inventoryPage(sessions: sessions, place: place, crumbs: crumbs,
-                                          checkouts: checkouts, shown: shown, openPanel: openPanel)
+                                          checkouts: checkouts, shown: shown)
     }
 
     /// The pages the window draws from its own state, each filed under the ID of the page its
