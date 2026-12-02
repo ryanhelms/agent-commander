@@ -42,6 +42,10 @@ The composition root builds the Hosts context on each read from the Hosts model 
 
 The Agents and Needs You writer calls capture the selected endpoint before queueing a mutation. The transport checks it under the endpoint lock at process launch and sends to the captured socket. A switch invalidates queued writes even if the same socket is selected again. Reconnecting to the same service retains the selection. Detached elicitation replies use the same launch check and can finish after their panel closes. This preserves the existing worker generations and idempotency keys. The host-switch tests hold the writer behind a request and verify socket selection and reply behavior.
 
+## Phase 5 People window session
+
+People owns the live presence choices, the local profile, and the invite panel. Its window session contributes the profile and admin visibility through the existing composition root. The shell renders the profile's label and lamp and passes back the chosen ID, so the optimistic choice and the device’s confirmed state use the same presentation. Teams reads the admin visibility from the composed navigation input. Fixtures supply that input directly. See `PeopleSystemPlugin.swift`, `SystemPluginList.swift` and `PeopleWindowSessionTests` for plugin platform item 5.8.
+
 ## Phase 5 Agents wall page ownership
 
 The Agents page contribution assembles the wall from the current run and its window bindings. The cockpit supplies one focus target, the overlay slots, and the existing tile builder through `WindowRunWorkspace`. The wall owns layout and group rendering. Closing the worker pane and moving a worker between groups still use the window's existing focus handlers. The preview and live shell resolve the same page contribution. The wall render, workspace mount, and command dispatch suites cover this boundary. Native walkthrough pending. [Page contribution](../../Sources/AgentCommander/AgentsSystemPlugin.swift) · [Wall assembly](../../Sources/AgentCommander/AgentsWall.swift)
