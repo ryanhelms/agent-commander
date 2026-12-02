@@ -19,13 +19,31 @@ extension SystemPlugins {
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
 
-    @MainActor static func projectOverview(_ project: ProjectEntry?, content: WorkspacePresentation,
+    static func projectKeys(in content: WorkspacePresentation) -> [String] { content.projects.map(\.key) }
+
+    static func selectedProject(in content: WorkspacePresentation) -> (key: String, name: String)? {
+        content.selectedProject.map { ($0.key, $0.name) }
+    }
+
+    static func shownProjectKey(place: String, composing: Bool, in content: WorkspacePresentation) -> String? {
+        guard !composing, let key = LiveShell.projectKey(of: place) else { return nil }
+        return content.project(key)?.key
+    }
+
+    static func projectPath(for key: String, in content: WorkspacePresentation) -> String? {
+        content.project(key)?.path
+    }
+
+    static func projectRunIDs(for key: String, in content: WorkspacePresentation) -> [String]? {
+        content.project(key)?.runIDs
+    }
+
+    @MainActor static func projectOverview(_ key: String?, content: WorkspacePresentation,
                                           serviceHost: String?, openRun: @escaping (String, String?) -> Void,
-                                          startCoordinator: @escaping (ProjectEntry) -> Void) -> AnyView? {
-        project.map {
-            AnyView(AgentsSystemPlugin.projectOverview($0, content: content, serviceHost: serviceHost,
-                                                      openRun: openRun, startCoordinator: startCoordinator))
-        }
+                                          startCoordinator: @escaping (String) -> Void) -> AnyView? {
+        guard let key, let project = content.project(key) else { return nil }
+        return AnyView(AgentsSystemPlugin.projectOverview(project, content: content, serviceHost: serviceHost,
+                                                         openRun: openRun, startCoordinator: { startCoordinator($0.key) }))
     }
 
     /// The live and fixture cockpits keep the draft alongside their window presentation state.
@@ -43,10 +61,21 @@ extension CockpitScreen {
     var projectFolderPrompt: some ViewModifier { projectFolder }
     var projectFolderCommand: CockpitCommandAction { projectFolder.command }
 
+    var canOpenProject: Bool { shell?.sessions.agents?.canOpenFolder ?? false }
+
     private var projectFolder: AgentsProjectFolder {
-        AgentsProjectFolder(ui: ui, serviceHost: shell?.sessions.hosts?.serviceName,
-                            isOnline: content.connection == .online, isOpeningProject: content.isOpeningProject,
-                            openProject: actions.openProject, openLegacyRun: { newRun.openLegacyFolder($0) })
+        let session = shell?.sessions.agents
+        let openProject: (@MainActor (String) async -> ProjectOpenOutcome)?
+        if let session, session.canOpenFolder {
+            openProject = { path in await session.openProject(path) }
+        } else {
+            openProject = nil
+        }
+        return AgentsProjectFolder(ui: ui, serviceHost: shell?.sessions.hosts?.serviceName,
+                                   isOnline: content.connection == .online,
+                                   isOpeningProject: session?.isOpeningProject ?? false,
+                                   openProject: openProject,
+                                   openLegacyRun: { newRun.openLegacyFolder($0) })
     }
 }
 
@@ -54,8 +83,8 @@ extension CockpitScreen {
     var runForm: AnyView { AnyView(newRun.view) }
     var runFormCrumbs: [String] { newRun.crumbs }
 
-    func openNewRun(in project: ProjectEntry?) { newRun.open(in: project) }
-    func startComposing(in project: ProjectEntry? = nil) { newRun.compose(in: project) }
+    func openNewRun(in projectKey: String?) { newRun.open(in: projectKey.flatMap(content.project)) }
+    func startComposing(in projectKey: String? = nil) { newRun.compose(in: projectKey.flatMap(content.project)) }
 
     private var newRun: AgentsNewRun {
         AgentsNewRun(state: SystemPlugins.newRunSession(for: ui), ui: ui,
@@ -127,6 +156,16 @@ extension WindowSessions {
         return state
     }
 
+    /// Uses the live project catalog when present. Fixtures without it fall back to run directories.
+    func navigationInputs(for content: WorkspacePresentation) -> ShellNavigationState {
+        var inputs = navigationInputs
+        if !content.projects.isEmpty {
+            inputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] =
+                content.navigationInputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self]
+        }
+        return inputs
+    }
+
     /// Picks the presence with that ID from the profile's choices. Nothing happens in a window
     /// without the session that owns the profile.
     func pickProfileChoice(_ id: String) { peopleSession?.pick(id) }
@@ -180,7 +219,7 @@ extension ShellNavigationState {
     /// People and Teams read the network's. `inputs` is what the window's sessions filed
     /// themselves (`WindowSessions.navigationInputs`): People's profile stays under People's ID,
     /// and its admin fact goes into the network's input, where Teams reads it.
-    static func system(isOnline: Bool, runCount: Int, projects: [ProjectEntry], canOpenFolder: Bool, needsYou: Int,
+    static func system(isOnline: Bool, runs: [RunSummary], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
                        harnesses: HarnessTally, plugins: PluginTally,
                        inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
@@ -188,8 +227,10 @@ extension ShellNavigationState {
         state.isOnline = isOnline
         var network = network
         if let people = state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] { network.isAdmin = people.isAdmin }
+        let projects = inputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self]?.projects
+            ?? ProjectEntry.list(catalog: [], runs: runs)
         state[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] =
-            AgentsNavigationInput(runCount: runCount, projects: projects, canOpenFolder: canOpenFolder)
+            AgentsNavigationInput(runCount: runs.count, projects: projects, canOpenFolder: canOpenFolder)
         state[NeedsYouSystemPlugin.pluginID, as: NeedsYouNavigationInput.self] = NeedsYouNavigationInput(waiting: needsYou)
         state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] = network
         state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
@@ -197,6 +238,10 @@ extension ShellNavigationState {
         state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
         state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins
         return state
+    }
+
+    func selectedRunProjectPlace(runID: String?, path: String?) -> String? {
+        self[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self]?.selectedRunProjectPlace(runID: runID, path: path)
     }
 }
 

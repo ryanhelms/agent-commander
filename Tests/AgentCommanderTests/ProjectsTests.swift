@@ -121,13 +121,19 @@ import Testing
 
     // MARK: Navigation
 
-    static func navigation(place: String = LiveShell.wall, openRunID: String? = nil, composing: Bool = false,
-                           isOnline: Bool = true) -> (CommanderNavigation, [ProjectEntry]) {
+    private static func inputs(_ entries: [ProjectEntry]) -> ShellNavigationState {
+        var inputs = ShellNavigationState()
+        inputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] = AgentsNavigationInput(projects: entries)
+        return inputs
+    }
+
+    static func navigation(place: String = LiveShell.wall, openRunID: String? = nil, openRunPath: String? = nil,
+                           composing: Bool = false, isOnline: Bool = true) -> (CommanderNavigation, [ProjectEntry]) {
         let runs = [summary("R-1", "Relay", "/code/relay", projectID: projectID), summary("R-2", "Beacon", "/code/beacon")]
         let entries = ProjectEntry.list(catalog: [relay, empty], runs: runs)
-        let navigation = LiveShell.navigation(runs: runs, openRunPath: nil, composing: composing, place: place, needsYou: 0,
-                                              network: ShellNetwork(), isOnline: isOnline, projects: entries,
-                                              openRunID: openRunID, canOpenFolder: true)
+        let navigation = LiveShell.navigation(runs: runs, openRunPath: openRunPath, composing: composing, place: place,
+                                              needsYou: 0, network: ShellNetwork(), isOnline: isOnline, openRunID: openRunID,
+                                              canOpenFolder: true, inputs: inputs(entries))
         return (navigation, entries)
     }
 
@@ -149,14 +155,18 @@ import Testing
         let place = LiveShell.project(Self.empty.id)
         let (onProject, entries) = Self.navigation(place: place)
         #expect(onProject.selection == place && onProject.crumbs == ["Agents", "Projects", "Empty"])
-        #expect(LiveShell.shownProject(place: place, composing: false, in: entries)?.key == Self.empty.id)
+        let content = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [],
+                                            selected: nil, pending: [], sending: [], navigationInputs: Self.inputs(entries))
+        #expect(SystemPlugins.shownProjectKey(place: place, composing: false, in: content) == Self.empty.id)
         // The run form and the wall draw no overview; nor does a project that is gone.
-        #expect(LiveShell.shownProject(place: place, composing: true, in: entries) == nil)
-        #expect(LiveShell.shownProject(place: LiveShell.wall, composing: false, in: entries) == nil)
-        #expect(LiveShell.shownProject(place: LiveShell.project("p-gone"), composing: false, in: entries) == nil)
+        #expect(SystemPlugins.shownProjectKey(place: place, composing: true, in: content) == nil)
+        #expect(SystemPlugins.shownProjectKey(place: LiveShell.wall, composing: false, in: content) == nil)
+        #expect(SystemPlugins.shownProjectKey(place: LiveShell.project("p-gone"), composing: false, in: content) == nil)
         // On the wall the selected row is the project that holds the open run, by the run's ID.
         #expect(Self.navigation(openRunID: "R-1").0.selection == LiveShell.project(Self.projectID))
         #expect(Self.navigation(openRunID: "R-2").0.selection == LiveShell.project("/code/beacon"))
+        #expect(Self.navigation(openRunID: "R-1", openRunPath: "/code/beacon").0.selection == LiveShell.project(Self.projectID))
+        #expect(Self.navigation(openRunID: "R-gone", openRunPath: "/code/beacon").0.selection == LiveShell.project("/code/beacon"))
         #expect(Self.navigation().0.selection == LiveShell.wall)
         // Open folder is an action: the window is never on it.
         #expect(Self.navigation(place: LiveShell.openFolder, openRunID: "R-1").0.selection == LiveShell.project(Self.projectID))
@@ -172,8 +182,9 @@ import Testing
         var cockpit = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [], selected: runs[1],
                                      pending: [], sending: [])
         cockpit.allRuns = runs
-        cockpit.projects = [ProjectEntry(key: Self.projectID, projectID: Self.projectID, name: "Relay", path: "/code/relay",
-                                         runIDs: runs.map(\.id))]
+        cockpit.navigationInputs = Self.inputs([
+            ProjectEntry(key: Self.projectID, projectID: Self.projectID, name: "Relay", path: "/code/relay", runIDs: runs.map(\.id))
+        ])
         let split = cockpit.runs(in: cockpit.projects[0])
         // Newest first in each.
         #expect(split.active.map(\.id) == ["R-4", "R-2"] && split.earlier.map(\.id) == ["R-3", "R-1"])
@@ -213,7 +224,7 @@ import Testing
         let ui = CockpitPresentationState()
         let project = ProjectEntry(key: Self.projectID, projectID: Self.projectID, name: "Relay", path: "/code/relay", runIDs: [])
         let content = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [],
-                                            selected: nil, pending: [], sending: [], projects: [project])
+                                            selected: nil, pending: [], sending: [], navigationInputs: Self.inputs([project]))
         let rejection = ServiceStatusError(status: 409, message: "Run refused")
         var operationIDs: [String] = []
         var actions = WorkspaceIntents(selectRun: { _ in }, reply: { _, _ in false }, stopRun: { _ in },

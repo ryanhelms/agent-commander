@@ -27,10 +27,6 @@ extension WorkspaceIntents {
                     try await agents.create(path: run.path, task: run.task, title: run.title, client: run.harness, operationID: run.operationID)
                 }
             },
-            openProject: { path in
-                if let project = await agents.openProject(path: path) { return .opened(project) }
-                return agents.projectCatalog == .unsupported ? .noCatalog : .refused
-            },
             // Per-worker control. Each call names its worker; the model decides, per worker, which
             // of them apply (see the `can…` queries below).
             handBack: { workerID in Task { await agents.handBack(workerID) } },

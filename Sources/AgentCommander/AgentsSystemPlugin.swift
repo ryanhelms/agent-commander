@@ -13,6 +13,13 @@ struct AgentsNavigationInput: Equatable {
     /// The Projects group, one entry per place.
     var projects: [ProjectEntry] = []
     var canOpenFolder = false
+
+    /// The run's membership takes precedence over the row for its directory.
+    func selectedRunProjectPlace(runID: String?, path: String?) -> String? {
+        let project = runID.flatMap { id in projects.first { $0.runIDs.contains(id) } }
+            ?? path.flatMap { path in projects.first { $0.path == path } }
+        return project.map { LiveShell.project($0.key) }
+    }
 }
 
 /// The window's Agents session is the model's: the selected run, and the run or project link the

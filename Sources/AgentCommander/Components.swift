@@ -582,30 +582,10 @@ struct WorkspacePresentation {
     var sending: Set<String>
     /// The open source inspection, for the one worker whose source is being read.
     var sourceInspection: SourceInspection? = nil
-    /// The Projects group: recorded projects with their runs, then directories of runs that name
-    /// no project. Empty where a page supplies its own navigation (the design preview).
-    var projects: [ProjectEntry] = []
+    /// Navigation inputs filed by the features that supply them.
+    var navigationInputs = ShellNavigationState()
     /// Every run as a project overview draws it, oldest first. Empty where no overview is shown.
     var allRuns: [RunContent] = []
-    /// Whether the service in use records projects. An older service has runs only.
-    var projectCatalog = ProjectCatalogState.unknown
-    /// A folder is being recorded as a project.
-    var isOpeningProject = false
-
-    /// The project row the selected run belongs to.
-    var selectedProject: ProjectEntry? {
-        guard let selected else { return nil }
-        return projects.first { $0.runIDs.contains(selected.id) }
-    }
-
-    func project(_ key: String) -> ProjectEntry? { projects.first { $0.key == key } }
-
-    /// A project's runs for its overview, newest first: the ones still going, then the rest.
-    func runs(in entry: ProjectEntry) -> (active: [RunContent], earlier: [RunContent]) {
-        let members = Set(entry.runIDs)
-        let own = allRuns.filter { members.contains($0.id) }.reversed()
-        return (own.filter(\.isActive), own.filter { !$0.isActive })
-    }
 }
 
 /// A run to start with a named harness: in a recorded project, or else in a directory.
@@ -636,9 +616,6 @@ struct WorkspaceIntents {
     /// It names a recorded project by ID, or else a directory. Nil where no service starts one;
     /// the form then offers Claude Code alone.
     var createRunWithHarness: (@MainActor (_ run: RunHarnessStart) async throws -> Void)? = nil
-    /// Records a folder as a project of the service in use. A refusal leaves its reason in the
-    /// notice. Nil where nothing records projects, and Open folder is then not offered.
-    var openProject: (@MainActor (_ path: String) async -> ProjectOpenOutcome)? = nil
     /// Hands a worker the developer controls back to its owner.
     var handBack: (@MainActor (_ workerID: String) -> Void)? = nil
     /// Sends a follow-up message to one worker the developer controls. The text is passed exactly

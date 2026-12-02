@@ -4,16 +4,35 @@ extension WorkspacePresentation {
     @MainActor init(agents: AgentsStore, needsYou: NeedsYouStore) {
         let contents = agents.runs.map(RunContent.init(run:))
         let summaries = agents.runs.map(RunSummary.init(run:))
+        var inputs = ShellNavigationState()
+        inputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self] =
+            AgentsNavigationInput(projects: ProjectEntry.list(catalog: agents.projects, runs: summaries))
         self.init(connection: agents.connection, notice: agents.notice, isStopping: agents.isStopping,
                   runs: summaries,
                   selected: contents.first { $0.id == agents.selectedID },
                   pending: contents.flatMap(\.awaiting),
                   sending: needsYou.sending,
                   sourceInspection: agents.source.inspection,
-                  projects: ProjectEntry.list(catalog: agents.projects, runs: summaries),
-                  allRuns: contents,
-                  projectCatalog: agents.projectCatalog,
-                  isOpeningProject: agents.isOpeningProject)
+                  navigationInputs: inputs, allRuns: contents)
+    }
+
+    var projects: [ProjectEntry] {
+        navigationInputs[AgentsSystemPlugin.pluginID, as: AgentsNavigationInput.self]?.projects ?? []
+    }
+
+    /// The project row the selected run belongs to.
+    var selectedProject: ProjectEntry? {
+        guard let selected else { return nil }
+        return projects.first { $0.runIDs.contains(selected.id) }
+    }
+
+    func project(_ key: String) -> ProjectEntry? { projects.first { $0.key == key } }
+
+    /// A project's runs for its overview, newest first: the ones still going, then the rest.
+    func runs(in entry: ProjectEntry) -> (active: [RunContent], earlier: [RunContent]) {
+        let members = Set(entry.runIDs)
+        let own = allRuns.filter { members.contains($0.id) }.reversed()
+        return (own.filter(\.isActive), own.filter { !$0.isActive })
     }
 }
 

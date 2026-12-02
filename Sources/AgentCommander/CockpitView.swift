@@ -763,7 +763,7 @@ struct CockpitScreen: View {
         reactions
             // A project that left the list (another service, a folder the service dropped) leaves
             // the window on the wall, so the place and what is drawn agree.
-            .onChange(of: content.projects.map(\.key)) { _, keys in
+            .onChange(of: SystemPlugins.projectKeys(in: content)) { _, keys in
                 if let key = LiveShell.projectKey(of: ui.shellPlace), !keys.contains(key) { ui.shellPlace = LiveShell.wall }
             }
             .modifier(projectFolderPrompt)
@@ -895,10 +895,8 @@ struct CockpitScreen: View {
                                     serviceHost: shell.sessions.hosts?.serviceName,
                                     harnesses: shell.sessions.harnesses?.tally ?? HarnessTally(),
                                     plugins: shell.sessions.plugins?.tally ?? PluginTally(),
-                                    // Without a project list (a fixture) the group is the runs' directories.
-                                    projects: content.projects.isEmpty ? nil : content.projects,
-                                    openRunID: run?.id, canOpenFolder: actions.openProject != nil,
-                                    inputs: shell.sessions.navigationInputs,
+                                    openRunID: run?.id, canOpenFolder: canOpenProject,
+                                    inputs: shell.sessions.navigationInputs(for: content),
                                     registry: shell.registry)
         navigation.collapsed = ui.foldedNavigationGroups
         // The line under a pinned inbox: where its requests come from.
@@ -914,21 +912,21 @@ struct CockpitScreen: View {
     /// Back from a run's wall to its project. Nil where the window lists no projects (a fixture
     /// without the shell), and the run header then names the project as plain text.
     private var backToProject: (() -> Void)? {
-        guard shell != nil, let project = content.selectedProject else { return nil }
+        guard shell != nil, let project = SystemPlugins.selectedProject(in: content) else { return nil }
         let key = project.key
         return { ui.showProject(key) }
     }
 
     /// The project whose overview is showing. Nil on the wall and in the new-run form.
-    private var shownProject: ProjectEntry? {
+    private var shownProjectKey: String? {
         guard shell != nil else { return nil }
-        return LiveShell.shownProject(place: ui.shellPlace, composing: ui.composingRun, in: content.projects)
+        return SystemPlugins.shownProjectKey(place: ui.shellPlace, composing: ui.composingRun, in: content)
     }
 
     /// On the wall the breadcrumb is the cockpit's own: project, run, then the zoomed worker. A
     /// project's overview reads as its place: "Agents › Projects › Relay".
     private func shellCrumbs(_ navigation: CommanderNavigation) -> [String] {
-        guard LiveShell.showsWall(navigation.selection), shownProject == nil else { return navigation.crumbs }
+        guard LiveShell.showsWall(navigation.selection), shownProjectKey == nil else { return navigation.crumbs }
         // With no run open the wall has no crumbs of its own, so the place says where this is.
         if crumbs.isEmpty {
             let mode = navigation.modes.first { $0.id == navigation.selectedModeID }?.title
@@ -1001,7 +999,7 @@ struct CockpitScreen: View {
             wall: { AnyView(canvas) },
             // The overview of the project the window shows. Nil on the wall of one of its runs.
             project: {
-                SystemPlugins.projectOverview(shownProject, content: content, serviceHost: shell.sessions.hosts?.serviceName,
+                SystemPlugins.projectOverview(shownProjectKey, content: content, serviceHost: shell.sessions.hosts?.serviceName,
                                                openRun: { id, worker in openRun(id, worker: worker) },
                                                startCoordinator: { startComposing(in: $0) })
             },
@@ -1077,7 +1075,7 @@ struct CockpitScreen: View {
         case .share(let id):
             guard let key = LiveShell.projectKey(of: id), let name = navigation.place(id)?.title else { return }
             // A recorded project shares its folder; a row grouped by directory is keyed by it.
-            let path = content.project(key)?.path ?? key
+            let path = SystemPlugins.projectPath(for: key, in: content) ?? key
             MultiplayerShareLauncher.action(.repo(path: path, name: name))?()
         case .toggleGroup(let id):
             guard navigation.groups.contains(where: { $0.id == id && $0.isCollapsible }) else { return }
@@ -1100,20 +1098,20 @@ struct CockpitScreen: View {
     /// showing; New run opens the form; Open folder records a folder and changes no place itself.
     func show(place id: String, from navigation: CommanderNavigation? = nil) {
         if id == LiveShell.wall {
-            if let navigation, LiveShell.showsWall(navigation.selection), shownProject == nil, !ui.composingRun,
+            if let navigation, LiveShell.showsWall(navigation.selection), shownProjectKey == nil, !ui.composingRun,
                !content.runs.isEmpty {
                 ui.showingRunChooser.toggle()
             }
             ui.composingRun = false
             ui.shellPlace = LiveShell.wall
         } else if id == LiveShell.newRun {
-            openNewRun(in: shownProject)
+            openNewRun(in: shownProjectKey)
         } else if id == LiveShell.openFolder {
             openFolder()
         } else if let key = LiveShell.projectKey(of: id) {
-            if let project = content.project(key) {
+            if let runIDs = SystemPlugins.projectRunIDs(for: key, in: content) {
                 // The row of the overview already showing goes on to the project's newest run.
-                if shownProject?.key == key, let latest = project.runIDs.last {
+                if shownProjectKey == key, let latest = runIDs.last {
                     openRun(latest)
                 } else {
                     ui.showProject(key)
@@ -1317,7 +1315,7 @@ struct CockpitScreen: View {
         guard let run else { return [] }
         // The project's recorded name, the opened groups, then the zoomed worker, as the worker
         // pane's own crumb names them.
-        return [content.selectedProject?.name ?? run.project, run.title]
+        return [SystemPlugins.selectedProject(in: content)?.name ?? run.project, run.title]
             + groupTrail(in: run) + (zoomed.map { [$0.name] } ?? [])
     }
 
@@ -1402,7 +1400,7 @@ struct CockpitScreen: View {
         VStack(alignment: .leading, spacing: 16) {
             Image(systemName: "rectangle.split.2x1").font(.system(size: 32)).foregroundStyle(Palette.working)
             Text("Open a project").font(TypeRole.pageTitle).tracking(-1.1)
-            Text(actions.openProject == nil
+            Text(!canOpenProject
                  ? "Choose a directory and give your coordinator a task."
                  : "Open a folder to keep it in Projects, or start a run and give your coordinator a task.")
                 .font(TypeRole.body).foregroundStyle(.inkSecondary)
@@ -1411,7 +1409,7 @@ struct CockpitScreen: View {
                     .buttonStyle(CapsuleButtonStyle(prominent: true))
                     .disabled(!isOnline)
                 // A folder becomes a project before any run starts in it.
-                if actions.openProject != nil {
+                if canOpenProject {
                     Button { openFolder() } label: { Label("Open Folder…", systemImage: "folder.badge.plus") }
                         .buttonStyle(CapsuleButtonStyle())
                         .disabled(!projectFolderCommand.isEnabled())
@@ -1850,7 +1848,7 @@ struct CockpitScreen: View {
             ui.groupPath = []
             if let stale { returnToWallTile(stale, in: run); return }
             // Already on the wall: back is the run's project.
-            if shell != nil, !ui.composingRun, !ui.wallHidden, let project = content.selectedProject {
+            if shell != nil, !ui.composingRun, !ui.wallHidden, let project = SystemPlugins.selectedProject(in: content) {
                 ui.showProject(project.key)
             }
             return
