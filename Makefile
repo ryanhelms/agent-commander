@@ -128,7 +128,7 @@ test-contracts:
 	for spec in \
 		'./internal/service:TestDelegationOperationMatchesManagedMCPSchema TestDelegationOperationHasRegisteredRoute TestDelegationDescriptorMatchesWorkerReceipt TestVerifiedOperationBindingUsesRegisteredHandler TestOperationBindingsRejectIncompatibleRegistrations TestThirdPartyOperationIsMetadataOnly TestOperationBindingsRejectThirdPartySpoof TestThirdPartyUnsupportedBindingDoesNotDegradePlugin' \
 		'./internal/mcpbridge:TestDelegateRegisteredToolForwardsAdvertisedOptions TestToolDescriptorsPreserveAdvertisedOutputSchemas' \
-		'./cmd/agentctl:TestDelegateCLIImplementsAdvertisedMCPFields TestDelegateRegisteredCommandMapsRoute TestOperationInventoryMatchesBaseline TestOperationInventoryDetectsRegistrationAndSchemaChanges TestOperationInventoryCanonicalizesSchemaObjects'; do \
+		'./cmd/agentctl:TestDelegateCLIImplementsAdvertisedMCPFields TestDelegateRegisteredCommandMapsRoute TestOperationInventoryMatchesBaseline TestOperationInventoryDetectsRegistrationAndSchemaChanges TestOperationInventoryCanonicalizesSchemaObjects TestOperationInventoryComparison TestOperationInventoryComparisonRejectsMalformedJSON TestInventoryJSONSurrogateValidation'; do \
 		package="$${spec%%:*}"; expected="$${spec#*:}"; \
 		pattern="$$(printf '%s\n' $$expected | paste -sd '|' -)"; \
 		names="$$(GOWORK="$(SDK_GOWORK)" go test -list "^($$pattern)$$" "$$package")"; \
