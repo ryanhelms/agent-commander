@@ -362,6 +362,9 @@ struct AttentionNavigation: Equatable {
     }
 }
 
+/// Which surface of the worker region the window is presenting.
+enum WorkerPaneVariant { case wall, focused }
+
 /// Names for the worker viewport and the consoles reported inside it.
 enum ConsoleVisibility {
     /// Coordinate space of the clipped region that shows worker consoles: the wall's scroll view,
@@ -370,7 +373,7 @@ enum ConsoleVisibility {
     /// Share of a tile's area that must be inside the viewport for it to count as in view.
     static let threshold: CGFloat = 0.5
 
-    static func key(_ variant: WorkerTile.Variant, _ workerID: String) -> String {
+    static func key(_ variant: WorkerPaneVariant, _ workerID: String) -> String {
         (variant == .focused ? "focused:" : "wall:") + workerID
     }
 }
@@ -521,7 +524,7 @@ struct WindowRunWorkspace {
     /// The window's plugin sessions. Nil without the redesigned shell.
     let sessions: WindowSessions?
     /// The window's console for a worker: a wall tile, a focused worker, or its identity alone.
-    let tile: @MainActor (_ worker: WorkerPresentation, _ variant: WorkerTile.Variant, _ identityOnly: Bool) -> AnyView
+    let tile: @MainActor (_ worker: WorkerPresentation, _ variant: WorkerPaneVariant, _ identityOnly: Bool) -> AnyView
     /// Opens a pending request where it is answered.
     let open: @MainActor (RequestPresentation) -> Void
     let nextRequest: @MainActor () -> Void
@@ -1334,7 +1337,7 @@ struct CockpitScreen: View {
         (shell?.sessions.wall.remoteWorkers ?? MultiplayerModel.shared.share.remoteWorkers).map(\.id)
     }
 
-    private func tile(_ worker: WorkerPresentation, variant: WorkerTile.Variant, identityOnly: Bool = false) -> some View {
+    private func tile(_ worker: WorkerPresentation, variant: WorkerPaneVariant, identityOnly: Bool = false) -> some View {
         let openRequest: (() -> Void)? = worker.request.map { request in { open(request) } }
         // The worker's further requests, by ID. Repeated presses step past the one already shown.
         let further = worker.allRequests.dropFirst()
@@ -1365,12 +1368,12 @@ struct CockpitScreen: View {
                 if open { ui.actionMenuWorkerID = worker.id }
                 else if ui.actionMenuWorkerID == worker.id { ui.actionMenuWorkerID = nil }
             }) : nil
-        return WorkerTile(worker: worker, variant: variant, identityOnly: identityOnly,
-                          isKeyFocused: paneFocus == worker.id,
-                          reply: variant == .focused ? replyContext : nil, actions: tileActions,
-                          menuPresented: menuPresented, source: consoleSource(for: worker),
-                          providerSession: consoleProviderSession(for: worker),
-                          elicitations: elicitationAccess(worker))
+        return SystemPlugins.workerConsole(for: worker, variant: variant, identityOnly: identityOnly,
+                                           isKeyFocused: paneFocus == worker.id,
+                                           reply: variant == .focused ? replyContext : nil, actions: tileActions,
+                                           menuPresented: menuPresented, source: consoleSource(for: worker),
+                                           providerSession: consoleProviderSession(for: worker),
+                                           elicitations: elicitationAccess(worker))
             .focusable()
             .focusEffectDisabled()
             .focused(focus.panes, equals: worker.id)

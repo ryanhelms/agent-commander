@@ -3,7 +3,7 @@ import Foundation
 extension WorkerTileActions {
     /// Binds the live operations to this worker. The host still supplies navigation, confirmation,
     /// reply and Share actions so the same console can be drawn in other windows.
-    @MainActor init(agentsWorker worker: WorkerPresentation, variant: WorkerTile.Variant,
+    @MainActor init(agentsWorker worker: WorkerPresentation, variant: WorkerPaneVariant,
                     intents: WorkspaceIntents, allowsControl: Bool,
                     openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
                     confirmStop: @escaping () -> Void) {

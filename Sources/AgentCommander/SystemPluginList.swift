@@ -297,8 +297,19 @@ extension WindowFocus {
 }
 
 extension SystemPlugins {
+    @MainActor static func workerConsole(
+        for worker: WorkerPresentation, variant: WorkerPaneVariant, identityOnly: Bool,
+        isKeyFocused: Bool, reply: ReplyContext?, actions: WorkerTileActions,
+        menuPresented: Binding<Bool>?, source: ConsoleSourceAccess?, providerSession: ProviderSessionAccess?,
+        elicitations: ElicitationAccess?
+    ) -> some View {
+        WorkerTile(worker: worker, variant: variant, identityOnly: identityOnly,
+                   isKeyFocused: isKeyFocused, reply: reply, actions: actions, menuPresented: menuPresented,
+                   source: source, providerSession: providerSession, elicitations: elicitations)
+    }
+
     @MainActor static func workerConsoleActions(
-        for worker: WorkerPresentation, variant: WorkerTile.Variant, in intents: WorkspaceIntents,
+        for worker: WorkerPresentation, variant: WorkerPaneVariant, in intents: WorkspaceIntents,
         allowsControl: Bool, openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
         confirmStop: @escaping () -> Void
     ) -> WorkerTileActions {

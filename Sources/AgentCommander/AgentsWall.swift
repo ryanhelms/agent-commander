@@ -72,7 +72,7 @@ struct AgentsWall: View {
     /// The pane that has the keyboard: the coordinator or a worker, by worker ID.
     private var paneFocus: String? { focus.panes.wrappedValue }
 
-    private func tile(_ worker: WorkerPresentation, variant: WorkerTile.Variant, identityOnly: Bool = false) -> AnyView {
+    private func tile(_ worker: WorkerPresentation, variant: WorkerPaneVariant, identityOnly: Bool = false) -> AnyView {
         window.tile(worker, variant, identityOnly)
     }
 

@@ -16,7 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 45 entries in 5 files
+[5.2] Agents and Projects, app half: 34 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
     WallLiveWork
 Sources/AgentCommander/CommanderWindowRouter.swift
@@ -46,29 +46,18 @@ Sources/AgentCommander/Components.swift
     WorkerInputOwner
     WorkerPromptCapabilities
 Sources/AgentCommander/Organisms.swift
-    ActivityStoryContext
-    ClaudeProgressDisplay
-    ClaudeProgressStatus
-    ConsoleAssignment
     ConsoleHost
     ConsoleSourceAccess
     ConsoleTitlebarMenu
-    FollowUpContextAccess
-    FollowUpReceiptStatus
-    InterruptReceiptStatement
-    InterruptReceiptStatus
     PrettyACPConsole
     PrettyACPScope
-    PrettyComposer
     PrettyLive
-    ProviderSessionAccess
-    ProviderSessionPresentation
     ProviderUsageStatus
 Sources/AgentCommander/ShellLive.swift
     WallLiveWork
     WallLiveWorkActions
 
-[5.4] Needs you, app half: 18 entries in 5 files
+[5.4] Needs you, app half: 16 entries in 4 files
 Sources/AgentCommander/CockpitView.swift
     ElicitationAccess
     NeedsYouDecision
@@ -80,9 +69,6 @@ Sources/AgentCommander/CommanderWindowRouter.swift
     NeedsYouRequestLink
 Sources/AgentCommander/Components.swift
     ElicitationIntents
-Sources/AgentCommander/Organisms.swift
-    ElicitationAccess
-    ElicitationPresentation
 Sources/AgentCommander/ShellLive.swift
     NeedsYouDecision
     NeedsYouDetail
@@ -165,7 +151,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 21 entries in 6 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 17 entries in 6 files
 Sources/AgentCommander/Atoms.swift
     HarnessAccentStore
     HarnessName
@@ -185,10 +171,6 @@ Sources/AgentCommander/Molecules.swift
     HarnessAccentStore
     View.harnessHeaderFill
 Sources/AgentCommander/Organisms.swift
-    ProviderAvailability
-    ProviderAvailabilityNotice
-    ReservedInputCue
-    ShapeStyle.consoleHeaderControlInk
     View.harnessConsoleSurface
 Sources/AgentCommander/ShellLive.swift
     HarnessAlert
