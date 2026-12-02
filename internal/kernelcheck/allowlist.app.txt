@@ -16,7 +16,7 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 51 entries in 6 files
+[5.2] Agents and Projects, app half: 45 entries in 5 files
 Sources/AgentCommander/CockpitView.swift
     WallLiveWork
 Sources/AgentCommander/CommanderWindowRouter.swift
@@ -45,12 +45,6 @@ Sources/AgentCommander/Components.swift
     TranscriptOrigin
     WorkerInputOwner
     WorkerPromptCapabilities
-Sources/AgentCommander/Molecules.swift
-    FollowUpContextAccess
-    FollowUpContextChip
-    FollowUpContextItem
-    FollowUpContextKind
-    FollowUpContextMenu
 Sources/AgentCommander/Organisms.swift
     ActivityStoryContext
     ClaudeProgressDisplay
@@ -59,7 +53,6 @@ Sources/AgentCommander/Organisms.swift
     ConsoleHost
     ConsoleSourceAccess
     ConsoleTitlebarMenu
-    CoordinatorAssignmentButton
     FollowUpContextAccess
     FollowUpReceiptStatus
     InterruptReceiptStatement
