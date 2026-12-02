@@ -1,9 +1,13 @@
+import AppKit
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 // RESULT IMAGES
-// The PNG images a stored tool record holds, for the opened Pretty line's thumbnail row and the
-// sentence's `image` tag (DESIGN.md, "Pretty transcript"; spec section H, "Images in results").
-// Pure values; the row is `ResultImageRow` in ActivityResultViews.swift.
+// The PNG and GIF images a stored tool record holds, for the opened Pretty line's thumbnail row
+// and the sentence's `image` tag (DESIGN.md, "Pretty transcript"; spec section H, "Images in
+// results"). Pure values, and the bounded preview decode; the row is `ResultImageRow` in
+// ActivityResultViews.swift.
 //
 // Two retained forms are read, and only when the whole value is that form:
 //
@@ -11,6 +15,10 @@ import Foundation
 //             Claude's own tool result
 //   content   [{"type":"content","content":{"type":"image","mimeType":"image/png","data":"…"}}]
 //             the ACP tool content of the same call, which carries the same bytes again
+//
+// `media_type` and `mimeType` are `image/png` or `image/gif` exactly (`Format`). Each part's
+// bytes must be that format: a GIF labelled `image/png` is a part Commander did not keep, named
+// by the type it states. A GIF is drawn as a still of its first frame.
 //
 // Nothing is inferred: text that mentions an image, a `type` field in other JSON, another media
 // type and a list that mixes in any other part are all left to the existing renderers. Nothing
@@ -26,23 +34,57 @@ struct ResultImages: Equatable, Sendable {
         var encodedBytes = 1 << 20
         /// Parts in one list.
         var parts = 16
-        /// Pixels along one side, and in the whole image, as the PNG header states them.
+        /// Pixels along one side, and in the whole image, as the header and then the decoder
+        /// state them.
         var side = 8_192
         var pixels = 32_000_000
     }
 
-    /// The one media type read.
-    static let mediaType = "image/png"
-    /// What stands in for a part whose bytes are not usable.
-    static let unkeptSentence = "Image (image/png). Commander did not keep it."
-    static let none = ResultImages(images: [], unkept: 0)
+    /// A raster format read from a result. Only formats a real provider record has supplied are
+    /// listed: PNG from a Claude ACP Read (#126), GIF from a stock Claude ACP Read (#237).
+    enum Format: String, CaseIterable, Sendable {
+        case png = "image/png"
+        case gif = "image/gif"
+
+        var mediaType: String { rawValue }
+
+        /// The ImageIO type the bytes must decode as.
+        var typeIdentifier: String {
+            switch self {
+            case .png: UTType.png.identifier
+            case .gif: UTType.gif.identifier
+            }
+        }
+
+        /// The format a stated media type names exactly, after trimming and case. A type with
+        /// parameters, or any other type, is none.
+        init?(stated value: OrderedJSON?) {
+            guard let text = value?.string?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+            self.init(rawValue: text)
+        }
+    }
+
+    /// One usable image, in the format its part states, which its bytes are.
+    struct Image: Equatable, Sendable {
+        var format: Format
+        var data: Data
+        var mediaType: String { format.mediaType }
+    }
+
+    /// What stands in for a part whose bytes are not usable, naming the type the part states.
+    static func unkeptSentence(_ format: Format) -> String {
+        "Image (\(format.mediaType)). Commander did not keep it."
+    }
+
+    static let none = ResultImages(images: [], unkept: [])
 
     /// The distinct usable images, in the order sent. The same bytes held twice are one image.
-    var images: [Data]
-    /// Parts that name a PNG whose bytes are absent, shortened, invalid or over a limit.
-    var unkept: Int
+    var images: [Image]
+    /// The stated format of each part whose bytes are absent, shortened, invalid, of another
+    /// format or over a limit, in the order sent.
+    var unkept: [Format]
 
-    var isEmpty: Bool { images.isEmpty && unkept == 0 }
+    var isEmpty: Bool { images.isEmpty && unkept.isEmpty }
 
     /// The images of one stored record. The result decides: when it is the exact form, the
     /// content adds its copy of each part by position. The content alone is read only when the
@@ -56,37 +98,47 @@ struct ResultImages: Equatable, Sendable {
                                 limits: limits, budget: &budget)
         guard fromResult != nil || fromContent != nil else { return .none }
 
-        var images: [Data] = []
-        var unkept = 0
+        var images: [Image] = []
+        var unkept: [Format] = []
         for index in 0..<max(fromResult?.count ?? 0, fromContent?.count ?? 0) {
-            let held = [fromResult, fromContent].compactMap { list in
+            let stated = [fromResult, fromContent].compactMap { list in
                 list.flatMap { $0.indices.contains(index) ? $0[index] : nil }
             }
-            if held.isEmpty { unkept += 1 }
-            for data in held where !images.contains(data) { images.append(data) }
+            let held = stated.compactMap(\.image)
+            // The result's own statement names the part; the content's when the result has none.
+            if held.isEmpty, let first = stated.first { unkept.append(first.format) }
+            for image in held where !images.contains(image) { images.append(image) }
         }
         return ResultImages(images: images, unkept: unkept)
     }
 
     // MARK: The two forms
 
+    /// One part as stated: its format, and its bytes when they are usable.
+    private struct Part {
+        var format: Format
+        var image: Image?
+    }
+
     private enum Form {
         case result, content
 
-        /// The object that states the media type and holds the data, when `part` is this form's
+        /// The object that holds the data, and the format it states, when `part` is this form's
         /// image part exactly: the named keys with the named values, and no other key.
-        func image(_ part: OrderedJSON) -> OrderedJSON? {
+        func image(_ part: OrderedJSON) -> (object: OrderedJSON, format: Format)? {
             switch self {
             case .result:
                 guard Self.has(part, only: ["type", "source"]), part["type"]?.string == "image",
                       let source = part["source"], Self.has(source, only: ["type", "media_type", "data"]),
-                      source["type"]?.string == "base64", Self.isPNG(source["media_type"]) else { return nil }
-                return source
+                      source["type"]?.string == "base64", let format = Format(stated: source["media_type"])
+                else { return nil }
+                return (source, format)
             case .content:
                 guard Self.has(part, only: ["type", "content"]), part["type"]?.string == "content",
                       let content = part["content"], Self.has(content, only: ["type", "mimeType", "data", "uri"]),
-                      content["type"]?.string == "image", Self.isPNG(content["mimeType"]) else { return nil }
-                return content
+                      content["type"]?.string == "image", let format = Format(stated: content["mimeType"])
+                else { return nil }
+                return (content, format)
             }
         }
 
@@ -95,15 +147,11 @@ struct ResultImages: Equatable, Sendable {
             return members.count <= keys.count && Set(members.map(\.key)).count == members.count
                 && members.allSatisfy { keys.contains($0.key) }
         }
-
-        private static func isPNG(_ value: OrderedJSON?) -> Bool {
-            value?.string?.trimmingCharacters(in: .whitespaces).lowercased() == ResultImages.mediaType
-        }
     }
 
-    /// One list's parts: the usable bytes of each, or nil for a part without them. Nil when the
-    /// text is not the form, or is larger than what is left of the budget.
-    private static func parts(_ text: String, form: Form, limits: Limits, budget: inout Int) -> [Data?]? {
+    /// One list's parts. Nil when the text is not the form, or is larger than what is left of
+    /// the budget.
+    private static func parts(_ text: String, form: Form, limits: Limits, budget: inout Int) -> [Part]? {
         // A cheap test before any parsing: the form is a list.
         guard text.utf8.first == UInt8(ascii: "[") else { return nil }
         let size = text.utf8.count
@@ -111,43 +159,154 @@ struct ResultImages: Equatable, Sendable {
         budget -= size
         guard let reading = OrderedJSON.read(text), let items = reading.value.items,
               !items.isEmpty, items.count <= limits.parts else { return nil }
-        var found: [Data?] = []
+        var found: [Part] = []
         for (index, item) in items.enumerated() {
-            guard let image = form.image(item) else { return nil }
+            guard let (object, format) = form.image(item) else { return nil }
             // A text that ends early ends inside its last part: those bytes are not whole.
             let isCut = reading.isCut && index == items.count - 1
-            found.append(isCut ? nil : png(image["data"]?.string, limits: limits))
+            let data = isCut ? nil : bytes(object["data"]?.string, format: format, limits: limits)
+            found.append(Part(format: format, image: data.map { Image(format: format, data: $0) }))
         }
         return found
     }
 
     // MARK: Bytes
 
-    private static let signature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-    private static let headerChunk: [UInt8] = [0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52]
-    private static let endChunk: [UInt8] = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]
+    private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    private static let pngHeaderChunk: [UInt8] = [0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52]
+    private static let pngEndChunk: [UInt8] = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]
+    private static let gifSignatures: [[UInt8]] = [Array("GIF87a".utf8), Array("GIF89a".utf8)]
+    private static let gifTrailer: UInt8 = 0x3B
 
-    /// The bytes of base64 text when they are a whole PNG within the limits: its signature, a
-    /// header that states a bounded size, and its closing chunk. Nil for anything else, so a
-    /// shortened, blanked or mislabelled value is never handed to a decoder.
+    /// The bytes of base64 text when they are a whole image of `format` within the limits.
+    /// Nil for anything else, so a shortened, blanked or mislabelled value is never handed to a
+    /// decoder.
+    static func bytes(_ encoded: String?, format: Format, limits: Limits = Limits()) -> Data? {
+        switch format {
+        case .png: png(encoded, limits: limits)
+        case .gif: gif(encoded, limits: limits)
+        }
+    }
+
+    /// A whole PNG: its signature, a header that states a bounded size, and its closing chunk.
     static func png(_ encoded: String?, limits: Limits = Limits()) -> Data? {
+        guard let data = decoded(encoded, limits: limits) else { return nil }
+        return isWholePNG(data, limits: limits) ? data : nil
+    }
+
+    /// A whole GIF: its signature, a bounded logical screen, bounded frames inside that
+    /// screen, and its trailer.
+    static func gif(_ encoded: String?, limits: Limits = Limits()) -> Data? {
+        guard let data = decoded(encoded, limits: limits) else { return nil }
+        return isWholeGIF(data, limits: limits) ? data : nil
+    }
+
+    /// Whether `data` passes the byte check of `format`. The preview runs it again, so an
+    /// `Image` built from unchecked bytes never reaches ImageIO.
+    static func isWhole(_ data: Data, format: Format, limits: Limits = Limits()) -> Bool {
+        switch format {
+        case .png: isWholePNG(data, limits: limits)
+        case .gif: isWholeGIF(data, limits: limits)
+        }
+    }
+
+    private static func isWholePNG(_ data: Data, limits: Limits) -> Bool {
+        let bytes = [UInt8](data.prefix(24))
+        guard bytes.count == 24, Array(bytes[0..<8]) == pngSignature, Array(bytes[8..<16]) == pngHeaderChunk,
+              data.count >= 24 + pngEndChunk.count, [UInt8](data.suffix(pngEndChunk.count)) == pngEndChunk
+        else { return false }
+        func side(_ at: Int) -> Int { bytes[at..<(at + 4)].reduce(0) { $0 << 8 | Int($1) } }
+        return isBounded(width: side(16), height: side(20), limits: limits)
+    }
+
+    /// Walk the encoded blocks without decompressing any frame. ImageIO can report the logical
+    /// screen size even when a frame declares a larger image.
+    private static func isWholeGIF(_ data: Data, limits: Limits) -> Bool {
+        let bytes = [UInt8](data)
+        guard bytes.count > 13, gifSignatures.contains(Array(bytes[0..<6])), bytes.last == gifTrailer
+        else { return false }
+
+        func u16(_ at: Int) -> Int { Int(bytes[at]) | Int(bytes[at + 1]) << 8 }
+        func tableSize(_ flags: UInt8) -> Int {
+            flags & 0x80 == 0 ? 0 : 3 << (Int(flags & 0x07) + 1)
+        }
+        func skipBlocks(_ offset: inout Int) -> Bool {
+            while offset < bytes.count {
+                let count = Int(bytes[offset])
+                offset += 1
+                if count == 0 { return true }
+                offset += count
+            }
+            return false
+        }
+
+        let screenWidth = u16(6), screenHeight = u16(8)
+        guard isBounded(width: screenWidth, height: screenHeight, limits: limits) else { return false }
+        var at = 13 + tableSize(bytes[10])
+        var foundFrame = false
+        while at < bytes.count {
+            switch bytes[at] {
+            case 0x21:
+                at += 2  // Extension introducer and label.
+                guard skipBlocks(&at) else { return false }
+            case 0x2C:
+                guard at + 10 <= bytes.count else { return false }
+                let left = u16(at + 1), top = u16(at + 3), width = u16(at + 5), height = u16(at + 7)
+                guard isBounded(width: width, height: height, limits: limits),
+                      left + width <= screenWidth, top + height <= screenHeight else { return false }
+                at += 11 + tableSize(bytes[at + 9])  // Descriptor, optional table, LZW code size.
+                guard skipBlocks(&at) else { return false }
+                foundFrame = true
+            case gifTrailer:
+                return foundFrame && at == bytes.count - 1
+            default:
+                return false
+            }
+        }
+        return false
+    }
+
+    private static func decoded(_ encoded: String?, limits: Limits) -> Data? {
         guard let encoded, !encoded.isEmpty, encoded.utf8.count <= limits.encodedBytes,
               let data = RecordBase64.decode(encoded[...].utf8), data.count <= SourceAttachment.maximumImageBytes
         else { return nil }
-        let bytes = [UInt8](data.prefix(24))
-        guard bytes.count == 24, Array(bytes[0..<8]) == signature, Array(bytes[8..<16]) == headerChunk,
-              data.count >= 24 + endChunk.count, [UInt8](data.suffix(endChunk.count)) == endChunk else { return nil }
-        func side(_ at: Int) -> Int { bytes[at..<(at + 4)].reduce(0) { $0 << 8 | Int($1) } }
-        let width = side(16), height = side(20)
-        guard width > 0, height > 0, width <= limits.side, height <= limits.side, width * height <= limits.pixels
-        else { return nil }
         return data
+    }
+
+    private static func isBounded(width: Int, height: Int, limits: Limits) -> Bool {
+        width > 0 && height > 0 && width <= limits.side && height <= limits.side && width * height <= limits.pixels
+    }
+
+    // MARK: Preview
+
+    /// A reduced still of the image's first frame, decoded on this Mac. Nil unless the bytes pass
+    /// their format's byte check again, and ImageIO reads them as that format and states a
+    /// bounded first frame, so the decoder never builds an image larger than the header said.
+    /// Only frame 0 is decoded.
+    @MainActor static func preview(_ image: Image, maxPixel: Int, limits: Limits = Limits()) -> NSImage? {
+        let data = image.data
+        guard data.count <= SourceAttachment.maximumImageBytes, isWhole(data, format: image.format, limits: limits),
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let type = CGImageSourceGetType(source), type as String == image.format.typeIdentifier,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              isBounded(width: width, height: height, limits: limits)
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: false,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        guard let still = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSImage(cgImage: still, size: NSSize(width: still.width, height: still.height))
     }
 }
 
 extension ToolDetailRecord {
-    /// The PNG images of this record's result, or nil when it holds none. The store reads them
-    /// once when it keeps the record (`images`); a record built elsewhere is read here.
+    /// The PNG and GIF images of this record's result, or nil when it holds none. The store
+    /// reads them once when it keeps the record (`images`); a record built elsewhere is read here.
     var resultImages: ResultImages? {
         guard kind == "tool" else { return nil }
         let found = images ?? ResultImages.read(result: result, content: content)

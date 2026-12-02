@@ -405,9 +405,10 @@ private struct ResultWellLineVoice: ViewModifier {
     }
 }
 
-/// The images of an image result: one thumbnail per distinct PNG over its media type, then the
-/// fallback sentence when a part's bytes were not kept. Each thumbnail is decoded on this Mac
-/// from the bytes in the record, reduced as it is read; nothing is fetched.
+/// The images of an image result: one thumbnail per distinct PNG or GIF over its media type, then
+/// the fallback sentence, naming the stated type, for each part whose bytes were not kept. Each
+/// thumbnail is decoded on this Mac from the bytes in the record, reduced as it is read; a GIF
+/// shows its first frame, still. Nothing is fetched.
 struct ResultImageRow: View {
     let images: ResultImages
     let metrics: PrettyMetrics
@@ -417,47 +418,59 @@ struct ResultImageRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(images.images.enumerated()), id: \.offset) { _, data in
-                ResultImageThumbnail(data: data, metrics: metrics)
+            ForEach(Array(images.images.enumerated()), id: \.offset) { _, image in
+                ResultImageThumbnail(image: image, metrics: metrics)
             }
-            if images.unkept > 0 {
-                ResultEmptyState(sentence: ResultImages.unkeptSentence, metrics: metrics)
-                    .accessibilityLabel(images.unkept == 1 ? ResultImages.unkeptSentence
-                                        : "\(images.unkept) images. " + ResultImages.unkeptSentence)
+            // One sentence per stated type, in the order first sent, with its count when several.
+            ForEach(Self.unkeptGroups(images.unkept), id: \.format) { group in
+                let sentence = ResultImages.unkeptSentence(group.format)
+                ResultEmptyState(sentence: sentence, metrics: metrics)
+                    .accessibilityLabel(group.count == 1 ? sentence : "\(group.count) images. " + sentence)
             }
         }
         .textSelection(.disabled)
     }
+
+    static func unkeptGroups(_ unkept: [ResultImages.Format]) -> [(format: ResultImages.Format, count: Int)] {
+        var groups: [(format: ResultImages.Format, count: Int)] = []
+        for format in unkept {
+            if let at = groups.firstIndex(where: { $0.format == format }) { groups[at].count += 1 }
+            else { groups.append((format, 1)) }
+        }
+        return groups
+    }
 }
 
-/// One thumbnail and its media type. Bytes no decoder reads fall back to the sentence.
+/// One thumbnail and its media type. Bytes the decoder does not read as that type fall back to
+/// the sentence.
 private struct ResultImageThumbnail: View {
-    let data: Data
+    let image: ResultImages.Image
     let metrics: PrettyMetrics
-    @State private var image: NSImage?
+    @State private var still: NSImage?
     @State private var decoded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let image {
+            if let still {
                 let shape = RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                Image(nsImage: image)
+                Image(nsImage: still)
                     .resizable().interpolation(.medium)
                     .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: min(image.size.width, ResultImageRow.box.width),
-                           maxHeight: min(image.size.height, ResultImageRow.box.height), alignment: .leading)
+                    .frame(maxWidth: min(still.size.width, ResultImageRow.box.width),
+                           maxHeight: min(still.size.height, ResultImageRow.box.height), alignment: .leading)
                     .clipShape(shape)
                     .overlay { shape.strokeBorder(Palette.border, lineWidth: 1) }
-                    .accessibilityLabel("Thumbnail of the returned image")
-                Text(verbatim: ResultImages.mediaType)
+                    .accessibilityLabel(image.format == .gif ? "Thumbnail of the returned image, first frame"
+                                        : "Thumbnail of the returned image")
+                Text(verbatim: image.mediaType)
                     .font(.system(size: metrics.detailSize - 1)).foregroundStyle(.inkSecondary)
             } else if decoded {
-                ResultEmptyState(sentence: ResultImages.unkeptSentence, metrics: metrics)
+                ResultEmptyState(sentence: ResultImages.unkeptSentence(image.format), metrics: metrics)
             }
         }
-        .task(id: data) {
+        .task(id: image.data) {
             // Twice the box, for a Retina display. The decoder never builds the full image.
-            image = SourceAttachment.thumbnail(of: data, maxPixel: Int(ResultImageRow.box.width) * 2)
+            still = ResultImages.preview(image, maxPixel: Int(ResultImageRow.box.width) * 2)
             decoded = true
         }
     }
