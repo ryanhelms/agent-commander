@@ -45,3 +45,7 @@ The Agents and Needs You writer calls capture the selected endpoint before queue
 ## Phase 5 People window session
 
 People owns the live presence choices, the local profile, and the invite panel. Its window session contributes the profile and admin visibility through the existing composition root. The shell renders the profile's label and lamp and passes back the chosen ID, so the optimistic choice and the device’s confirmed state use the same presentation. Teams reads the admin visibility from the composed navigation input. Fixtures supply that input directly. See `PeopleSystemPlugin.swift`, `SystemPluginList.swift` and `PeopleWindowSessionTests` for plugin platform item 5.8.
+
+## Phase 5 Teams window destinations
+
+The window-opening Command still checks that the requested server and item exist and that navigation lists the workspace place. The system plugin composition root calls the direct functions in `TeamsWindowRoutes.swift`. Teams maps its tray pages to requests, derives the workspace place, and converts the request's typed workspace band and item to its own selection state. The generic router still brings the window forward, queues the request until attachment, and falls back to the entry place without selecting a missing item. `CommanderWindowRouterTests` exercises that fallback and verifies that a card link selects the exact workspace and card while preserving another server's selection. `MultiplayerOpenInWindowTests` covers whether each tray page opens in the window or stays in the tray.

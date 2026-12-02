@@ -177,3 +177,20 @@ extension CockpitPages {
         return pages
     }
 }
+
+extension SystemPlugins {
+    /// Connects the tray pages owned by Teams to their window routes.
+    static func trayWindowRequest(for page: MultiplayerSharePage, on server: String?) -> CommanderOpenRequest? {
+        CommanderOpenRequest.teamsTrayRequest(for: page, on: server)
+    }
+
+    /// The window router keeps the catalog checks. Teams owns the place and selection identities.
+    static func workspacePlace(for item: CommanderOpenRequest.Item, on server: String) -> String? {
+        item.workspaceLandingPlace(on: server)
+    }
+
+    @MainActor static func selectWindowRoute(_ item: CommanderOpenRequest.Item, in ui: CockpitPresentationState,
+                                            on server: String) {
+        ui.teamsPages.pages.selectRouteItem(item, on: server)
+    }
+}

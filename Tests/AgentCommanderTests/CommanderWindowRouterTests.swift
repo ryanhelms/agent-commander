@@ -165,6 +165,29 @@ import Testing
         #expect(loose.destination(in: Self.catalog()) == .init(place: TeamsPlace.groups))
     }
 
+    @Test func openingAWorkspaceCardSelectsTheExactWorkspaceBandAndCard() throws {
+        let model = MultiplayerModel(client: nil)
+        let ui = CockpitPresentationState()
+        let teams = ui.teamsPages.pages
+        let key = TeamsKey.make(Self.workspace, on: Self.server)
+        let otherKey = TeamsKey.make(Self.workspace, on: "srv-home")
+        teams.selection.band[otherKey] = .claims
+
+        let request = try #require(CommanderOpenRequest(
+            page: .card(workspace: Self.workspace, card: "card-1"), server: Self.server))
+        let fallback = request.destination(in: Self.catalog { _, _ in false })
+        fallback.show(in: ui, model: model)
+        #expect(ui.shellPlace == TeamsPlace.workspaces)
+        #expect(teams.selection.band[key] == nil)
+        #expect(teams.selection.card == nil)
+
+        request.destination(in: Self.catalog()).show(in: ui, model: model)
+        #expect(ui.shellPlace == TeamsPlace.workspace(Self.workspace, on: Self.server))
+        #expect(teams.selection.band[key] == .board)
+        #expect(teams.selection.card == TeamsKey.make("card-1", on: key))
+        #expect(teams.selection.band[otherKey] == .claims)
+    }
+
     @Test func aRequestBringsTheWindowForwardAndReachesIt() {
         var presented = 0
         var shown: [CommanderOpenRequest] = []

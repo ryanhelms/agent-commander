@@ -127,6 +127,30 @@ import Testing
         for id in [LiveShell.needsYou, LiveShell.settings, LiveShell.servers] { #expect(!LiveShell.showsWall(id)) }
     }
 
+    @Test func aMissingTeamsPlaceUsesTheEmptyWorkspaceRowWhenThereAreNoWorkspaces() {
+        let navigation = Self.navigation(place: TeamsPlace.admin, network: ShellNetwork())
+        #expect(navigation.place(TeamsPlace.admin) == nil)
+        #expect(navigation.selection == LiveShell.workspaces)
+        #expect(navigation.selectedModeID == "teams")
+    }
+
+    @Test func aMissingHarnessPlaceStillUsesTheStatelessFallback() {
+        let navigation = Self.navigation(place: HarnessPlace.signIn)
+        #expect(navigation.place(HarnessPlace.signIn) == nil)
+        #expect(navigation.selection == HarnessPlace.installed)
+        #expect(navigation.selectedModeID == "harnesses")
+    }
+
+    @Test func aRegistryWithoutTeamsUsesTheOrdinaryFallback() {
+        let registry = ContributionRegistry(system: SystemPlugins.all.filter { $0.id != TeamsSystemPlugin.pluginID })
+        let navigation = LiveShell.navigation(runs: [], openRunPath: nil, composing: false,
+                                              place: TeamsPlace.admin, needsYou: 0,
+                                              network: Self.network, registry: registry)
+        #expect(navigation.selection == LiveShell.wall)
+        #expect(navigation.place(TeamsPlace.admin) == nil)
+        #expect(navigation.place(LiveShell.team(Self.network.workspaces[0])) == nil)
+    }
+
     @Test func switchingModeGoesToItsFirstPlaceAndTheCrumbsNameThePlace() {
         var navigation = Self.navigation()
         navigation.apply(.selectMode("network"))

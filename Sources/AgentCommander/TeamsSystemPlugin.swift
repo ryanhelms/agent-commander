@@ -33,6 +33,13 @@ struct TeamsSystemPlugin: CommanderSystemPlugin {
                                       places: workspaces + LiveShell.teamTools(isAdmin: network.isAdmin, requests: network.membershipRequests))
     }
 
+    /// A missing Teams place falls back to the first listed workspace or Workspaces.
+    func fallbackPlace(for place: String, in state: ShellNavigationState) -> String? {
+        guard TeamsPlace.hasPage(place) else { return nil }
+        let network = state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] ?? ShellNetwork()
+        return network.workspaces.first.map(LiveShell.team) ?? LiveShell.workspaces
+    }
+
     // MARK: Pages
 
     var pages: [PageContribution] {

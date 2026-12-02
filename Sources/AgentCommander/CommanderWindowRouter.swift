@@ -16,6 +16,11 @@ import SwiftUI
 
 /// A page of the main window to open, by the same place IDs the navigation uses.
 struct CommanderOpenRequest: Equatable, Sendable {
+    /// A workspace band an opener can ask to see.
+    enum WorkspaceBand: Equatable, Sendable {
+        case board, combined, integration, claims
+    }
+
     /// What to open on the place. Each names its target by the network's own ID.
     enum Item: Equatable, Sendable {
         case approval(String)
@@ -27,7 +32,7 @@ struct CommanderOpenRequest: Equatable, Sendable {
         case fanout(request: String)
         case group(String)
         /// A workspace, on one of its bands, with a card open. Board when no band is named.
-        case workspace(String, band: TeamsBand? = nil, card: String? = nil)
+        case workspace(String, band: WorkspaceBand? = nil, card: String? = nil)
         case host(resource: String)
         case knowledge(String)
         case reputation(resource: String)
@@ -95,8 +100,7 @@ extension CommanderOpenRequest {
             guard places.contains(own) else { return CommanderOpenDestination(place: place) }
             return CommanderOpenDestination(place: own, server: server, item: item)
         }
-        if case .workspace(let id, _, _) = item {
-            let own = TeamsPlace.workspace(id, on: server)
+        if let own = SystemPlugins.workspacePlace(for: item, on: server) {
             guard places.contains(own) else { return CommanderOpenDestination(place: place) }
             return CommanderOpenDestination(place: own, server: server, item: item)
         }
@@ -159,21 +163,10 @@ extension CommanderOpenRequest {
         case .audit(let resource): self = request(NetworkPlace.audit, .audit(resource: resource))
         case .fanout: self = request(NetworkPlace.fanout)
         case .compare(let id): self = request(NetworkPlace.fanout, .fanout(request: id))
-        case .groups: self = request(TeamsPlace.groups)
-        case .group(let id): self = request(TeamsPlace.groups, .group(id))
-        case .workspaces: self = request(TeamsPlace.workspaces)
-        case .workspace(let id): self = request(TeamsPlace.workspaces, .workspace(id))
-        case .claim(let id): self = request(TeamsPlace.workspaces, .workspace(id, band: .claims))
-        case .card(let id, let card): self = request(TeamsPlace.workspaces, .workspace(id, band: .board, card: card))
-        case .queueAdd(let id): self = request(TeamsPlace.workspaces, .workspace(id, band: .integration))
-        case .hosts: self = request(TeamsPlace.hosts)
-        case .hostRun(let resource): self = request(TeamsPlace.hosts, .host(resource: resource))
-        case .knowledge, .knowledgeShare: self = request(TeamsPlace.knowledge)
-        case .knowledgeItem(let id): self = request(TeamsPlace.knowledge, .knowledge(id))
-        case .reputation(let resource): self = request(TeamsPlace.directory, .reputation(resource: resource))
-        case .search: self = request(TeamsPlace.directory)
-        // The tray keeps Policy and moderation for now; the mapping is here for when it links.
-        case .policy: self = request(TeamsPlace.admin, .server)
+        case .groups, .group, .workspaces, .workspace, .claim, .card, .queueAdd,
+             .hosts, .hostRun, .knowledge, .knowledgeShare, .knowledgeItem, .reputation, .search, .policy:
+            guard let teamsRequest = SystemPlugins.trayWindowRequest(for: page, on: server) else { return nil }
+            self = teamsRequest
         // Live work is on the wall. Watch names a friend's worker, whose hand-off is a remote tile.
         // Control names a worker by its resource too; one that is no remote tile opens the wall.
         case .watch(let resource), .control(let resource): self = request(LiveShell.wall, .remoteWorker(resource: resource))
@@ -340,24 +333,14 @@ extension CommanderOpenDestination {
         }
         guard let item, let server else { return }
         let network = LiveNetworkIntents(model: model, state: ui.networkPages, go: { ui.shellPlace = $0 })
-        let teams = ui.teamsPages.pages
         switch item {
         case .approval(let id): ui.networkPages.open(.share(server, .approval(id)))
         case .handoff(let request): network.openWork(.handoff, request: request, on: server)
         case .thread(let request, let title): network.openThread(request, title: title, on: server)
         case .audit(let resource): network.openAudit(resource, on: server)
         case .fanout(let request): network.openWork(.fanout, request: request, on: server)
-        case .group(let id): teams.selection.group = TeamsKey.make(id, on: server)
-        case .workspace(let id, let band, let card):
-            let key = TeamsKey.make(id, on: server)
-            if let band { teams.selection.band[key] = band }
-            if let card { teams.selection.card = TeamsKey.make(card, on: key) }
-        case .host(let resource): teams.selection.host = TeamsKey.make(resource, on: server)
-        case .knowledge(let id): teams.selection.knowledge = TeamsKey.make(id, on: server)
-        case .reputation(let resource):
-            teams.selection.searchServer = server
-            teams.selection.hit = TeamsKey.make(resource, on: server)
-        case .server: teams.selection.adminServer = server
+        case .group, .workspace, .host, .knowledge, .reputation, .server:
+            SystemPlugins.selectWindowRoute(item, in: ui, on: server)
         case .remoteWorker(let resource): Self.zoom(ui, toRemoteWorker: resource, on: server, among: model.share.remoteWorkers)
         // The wall has no review view of its own: its review row opens the review on Hand-offs.
         case .review(let request): network.openWork(.review, request: request, on: server)

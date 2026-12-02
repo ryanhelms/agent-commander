@@ -270,10 +270,7 @@ enum LiveShell {
         let selection: String
         if composing {
             selection = newRun
-        } else if isTeamsPlace(place), !known.contains(place) {
-            // A workspace that is gone, or the empty Teams place once workspaces arrive, stays in Teams.
-            selection = network.workspaces.first.map(team) ?? workspaces
-        } else if !known.contains(place), let fallback = registry.fallbackPlace(for: place) {
+        } else if !known.contains(place), let fallback = registry.fallbackPlace(for: place, in: state) {
             // A place its plugin no longer lists goes where the plugin says, so its mode stays open.
             selection = fallback
         } else if PluginPlace.hasPage(place), !known.contains(place) {
