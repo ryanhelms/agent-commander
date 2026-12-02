@@ -65,10 +65,55 @@ struct NetworkGrantInspector: View {
 
 // MARK: - Directory
 
+/// The resource as offered by one relay. A public resource ID alone can occur on another relay.
+struct NetworkDirectoryTarget: Equatable, Sendable {
+    let server: String
+    let resource: String
+
+    var rowID: String { "\(server.utf8.count):\(server)\(resource)" }
+
+    init(server: String, resource: String) {
+        self.server = server
+        self.resource = resource
+    }
+
+    init?(composer: NetworkComposer?) {
+        switch composer {
+        case .consult(let server, let resource)?, .handoff(let server, let resource)?,
+             .reviewRequest(let server, let resource)?, .watch(let server, let resource)?:
+            self.init(server: server, resource: resource)
+        default:
+            return nil
+        }
+    }
+
+    init?(accessRoute: MultiplayerTrayRoute) {
+        guard case .share(let server, .requestAccess(let resource)) = accessRoute else { return nil }
+        self.init(server: server, resource: resource)
+    }
+
+    func listed(in rows: [NetworkDirectoryRow]) -> NetworkDirectoryRow? {
+        rows.first { $0.target == self }
+    }
+}
+
+extension NetworkDirectoryRow {
+    var target: NetworkDirectoryTarget { NetworkDirectoryTarget(server: server, resource: entry.id) }
+}
+
+extension WindowFocus {
+    var offeredResourceRows: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "offered-resource") }
+    var offeredResourcePicker: WindowFocusScope { scope(plugin: NetworkSystemPlugin.pluginID, kind: "offered-resource-picker") }
+}
+
 struct NetworkDirectoryTable: View {
     @Environment(\.theme) private var theme
     let rows: [NetworkDirectoryRow]
-    let selected: String?
+    let selected: NetworkDirectoryTarget?
+    var compact = false
+    var returnTo: NeedsYouReviewState.Return? = nil
+    let focus: WindowFocusScope
+    let spokenRow: AccessibilityFocusState<String?>.Binding
     let select: (NetworkDirectoryRow) -> Void
 
     private static let name = ShellColumn(title: "resource")
@@ -77,36 +122,47 @@ struct NetworkDirectoryTable: View {
     private static let access = ShellColumn(title: "your access", width: 84)
 
     var body: some View {
-        ShellTable(columns: [Self.name, Self.owner, Self.agent, Self.access], items: rows,
+        ShellTable(columns: compact ? [Self.name, Self.access] : [Self.name, Self.owner, Self.agent, Self.access], items: rows,
                    empty: "No friend has published a resource yet. When one does, it shows here with what it offers.") { row in
             let entry = row.entry
-            ShellTableRow(isSelected: row.id == selected, spoken: spoken(row), hint: "Shows what it offers",
-                          select: { select(row) }) {
+            ShellTableRow(isSelected: row.target == selected, spoken: spoken(row), hint: "Shows what it offers",
+                          select: { select(row) }, focus: (scope: focus, voiceOver: spokenRow, key: row.target.rowID)) {
                 HStack(spacing: Space.s) {
                     MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: entry.kind),
                                     tone: entry.granted.isEmpty ? .neutral : .working, size: 20)
-                    ShellCellText(title: entry.name.multiplayerDisplay, detail: actions(entry))
+                    ShellCellText(title: entry.name.multiplayerDisplay,
+                                  detail: compact ? "\(owner(row)), \(row.serverName)" : actions(entry))
                 }
                 .shellCell(Self.name)
-                ShellPersonCell(name: entry.owner.isEmpty ? "a friend" : entry.owner.multiplayerDisplay,
-                                serverID: row.server, serverName: row.serverName)
-                    .shellCell(Self.owner)
-                Group {
-                    if let chip = entry.capabilities, chip.headline != nil {
-                        MultiplayerAgentChip(capabilities: chip)
-                    } else {
-                        Text(MultiplayerResourceKind.title(for: entry.kind).multiplayerDisplay)
-                            .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                if !compact {
+                    ShellPersonCell(name: owner(row),
+                                    serverID: row.server, serverName: row.serverName)
+                        .shellCell(Self.owner)
+                    Group {
+                        if let chip = entry.capabilities, chip.headline != nil {
+                            MultiplayerAgentChip(capabilities: chip)
+                        } else {
+                            Text(MultiplayerResourceKind.title(for: entry.kind).multiplayerDisplay)
+                                .themeType(theme.type.sub).foregroundStyle(.theme(\.color.secondary))
+                        }
                     }
+                    .shellCell(Self.agent)
                 }
-                .shellCell(Self.agent)
                 MultiplayerStateLabel(lamp: entry.granted.isEmpty ? (row.isWaiting ? .waiting : .off) : .on,
                                       text: row.access.title, tone: row.access.tone)
                     .shellCell(Self.access)
             }
             .padding(.vertical, Space.xs)
             .accessibilityIdentifier("network-directory-\(row.id)")
+            .id(row.target.rowID)
+            .modifier(NeedsYouRowReveal(id: returnTo.flatMap {
+                $0.id == row.target.rowID ? "network-directory-return-\($0.token)" : nil
+            }))
         }
+    }
+
+    private func owner(_ row: NetworkDirectoryRow) -> String {
+        row.entry.owner.isEmpty ? "a friend" : row.entry.owner.multiplayerDisplay
     }
 
     /// The actions a row names: what is granted, then how many more are offered.
@@ -119,75 +175,184 @@ struct NetworkDirectoryTable: View {
     }
 
     private func spoken(_ row: NetworkDirectoryRow) -> String {
-        "\(row.entry.name.multiplayerDisplay), \(row.entry.owner.multiplayerDisplay) on \(row.serverName), \(row.access.title)"
+        "\(row.entry.name.multiplayerDisplay), \(owner(row)) on \(row.serverName), \(row.access.title)"
     }
 }
 
-/// Network, Directory.
+/// The Directory list and the exact resource opened in review.
 struct NetworkDirectoryPage: View {
+    @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenRow: String?
+    @AccessibilityFocusState private var spokenPicker: String?
     let pages: NetworkPages
 
+    /// The fallback aside for a hosted form opened before a Directory row was selected.
+    static let asideKey = "network.directory.resource"
+
+    private var asking: NetworkDirectoryTarget? { NetworkDirectoryTarget(accessRoute: pages.content.route) }
+    private var target: NetworkDirectoryTarget? { asking ?? pages.selection.directory }
+
     var body: some View {
-        let state = pages.content, actions = pages.actions
-        let rows = state.directoryRows
-        let chosen = selected(in: rows)
-        let composer = NetworkComposerPanel.isShown(pages) ? resourceComposer : nil
-        // A resource's composer opens in the aside, not on the page.
+        Group {
+            if let focus = pages.focus {
+                page(focus)
+            } else {
+                WindowFocusHolder { page($0) }
+            }
+        }
+        .onChange(of: asking, initial: true) { _, asking in
+            if let asking, asking != pages.selection.directory {
+                var selection = pages.selection
+                selection.directory = asking
+                pages.actions.select(selection)
+            }
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let rows = pages.content.directoryRows
+            let review = pages.selection.directoryReview
+            let legacyForm = target == nil && NetworkDirectoryTarget(composer: pages.selection.composer) != nil
+                && NetworkComposerPanel.isShown(pages)
+            overview(rows, review: review, focus: focus.offeredResourceRows, legacyForm: legacyForm)
+                .disabled(target != nil)
+                .accessibilityHidden(target != nil)
+                .overlay(alignment: .topLeading) {
+                    if let target {
+                        let shown = NeedsYouReviewLayout.shown(review.mode(for: target.rowID), width: width)
+                        detail(target, rows: rows, shown: shown, width: width, focus: focus.offeredResourcePicker)
+                    }
+                }
+        }
+    }
+
+    private func overview(_ rows: [NetworkDirectoryRow], review: NetworkApprovalReviewState, focus: WindowFocusScope,
+                          legacyForm: Bool) -> some View {
         NetworkPageScaffold(place: NetworkPlace.directory, pages: pages, showsComposerInline: false) {
             VStack(alignment: .leading, spacing: Space.s) {
                 ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
-                NetworkDirectoryTable(rows: rows, selected: chosen?.id) { row in
-                    var next = pages.selection
-                    next.directory = row.id
-                    actions.select(next)
-                }
+                NetworkDirectoryTable(rows: rows, selected: target, returnTo: review.returnTo, focus: focus, spokenRow: $spokenRow, select: open)
+                    .modifier(NetworkApprovalRowReturn(returnTo: review.returnTo, listed: rows.map(\.target.rowID),
+                                                       isCovered: target != nil || legacyForm, rows: focus, voiceOver: $spokenRow))
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .pageAside(widthKey: Self.asideKey, isPresented: composer != nil || chosen != nil,
-                       label: composer?.title ?? chosen?.entry.name.multiplayerDisplay ?? "Resource") {
-                if composer != nil {
-                    NetworkComposerPanel(pages: pages)
-                } else {
-                    inspector(chosen)
-                }
+            .pageAside(widthKey: Self.asideKey, isPresented: legacyForm, label: pages.selection.composer?.title ?? "Resource") {
+                NetworkComposerPanel(pages: pages)
             }
         }
     }
 
-    /// The width key of the Directory aside: a resource, its access request and its composers share it.
-    static let asideKey = "network.directory.resource"
+    private func detail(_ target: NetworkDirectoryTarget, rows: [NetworkDirectoryRow], shown: NeedsYouReviewMode,
+                        width: CGFloat, focus: WindowFocusScope) -> some View {
+        HStack(spacing: 0) {
+            if shown == .aside {
+                compactList(target, rows: rows, focus: focus).frame(width: NeedsYouReviewLayout.listWidth)
+                ThemeRule(vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                NeedsYouReviewBar(shown: shown, mode: pages.selection.directoryReview.mode(for: target.rowID),
+                                 offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                                 origin: "Directory", identifier: "network-directory-review", subject: "resource") { action in
+                    switch action {
+                    case .close: close(target, rows: rows)
+                    case .setMode(let mode):
+                        var selection = pages.selection
+                        selection.directoryReview.setMode(mode, for: target.rowID)
+                        pages.actions.select(selection)
+                    case .copy, .answer, .choose, .openSource: break
+                    }
+                }
+                .id(asking == target || composer(for: target) != nil)
+                ThemeRule()
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        alert
+                        inspector(target, row: target.listed(in: rows))
+                    }
+                    .frame(maxWidth: shown == .full ? NeedsYouReviewLayout.measure : .infinity, alignment: .topLeading)
+                    .padding(theme.space.pageInset)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("network-directory-detail")
+            .id(target.rowID)
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color.window.color)
+    }
 
-    /// A composer opened from a resource here: Consult, Hand off, Request review or Watch. The page's
-    /// other composers are not this page's.
-    private var resourceComposer: NetworkComposer? {
-        switch pages.selection.composer {
-        case .consult?, .handoff?, .reviewRequest?, .watch?: pages.selection.composer
-        default: nil
+    private func compactList(_ target: NetworkDirectoryTarget, rows: [NetworkDirectoryRow], focus: WindowFocusScope) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ShellBandHeading(title: "Offered by friends", count: "\(rows.count)")
+                .padding(theme.space.sectionInset)
+            ThemeRule()
+            ScrollViewReader { scroll in
+                ScrollView(.vertical) {
+                    NetworkDirectoryTable(rows: rows, selected: target, compact: true, focus: focus, spokenRow: $spokenPicker, select: open)
+                        .padding(theme.space.sectionInset)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: target.rowID, initial: true) { _, id in scroll.scrollTo(id) }
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityIdentifier("network-directory-compact")
+    }
+
+    @ViewBuilder private var alert: some View {
+        let state = pages.content
+        if let working = state.working {
+            ShellAlertBand(kind: .progress, text: working)
+        } else if let failure = state.failure {
+            ShellAlertBand(kind: .failure, text: failure, dismiss: pages.actions.dismissFailure)
+        } else if let notice = state.notice {
+            ShellAlertBand(kind: .success, text: notice, dismiss: pages.actions.dismissNotice)
         }
     }
 
-    private func select(directory id: String?) {
-        var next = pages.selection
-        next.directory = id
-        pages.actions.select(next)
+    private func composer(for target: NetworkDirectoryTarget) -> NetworkComposer? {
+        let composer = pages.selection.composer
+        return NetworkDirectoryTarget(composer: composer) == target ? composer : nil
     }
 
-    /// The entry being asked for wins; otherwise the row the person chose.
-    private func selected(in rows: [NetworkDirectoryRow]) -> NetworkDirectoryRow? {
-        if let page = pages.content.sharePage, case .requestAccess(let resource) = page.page {
-            return rows.first { $0.server == page.server && $0.entry.id == resource }
+    private func open(_ row: NetworkDirectoryRow) {
+        let target = row.target
+        if let asking, asking != target { pages.actions.back() }
+        var selection = pages.selection
+        if let composing = NetworkDirectoryTarget(composer: selection.composer), composing != target {
+            selection.composer = nil
         }
-        return rows.first { $0.id == pages.selection.directory }
+        selection.directory = target
+        if selection != pages.selection { pages.actions.select(selection) }
     }
 
-    @ViewBuilder private func inspector(_ row: NetworkDirectoryRow?) -> some View {
+    private func close(_ target: NetworkDirectoryTarget, rows: [NetworkDirectoryRow]) {
+        if asking == target {
+            pages.actions.back()
+        } else if composer(for: target) != nil {
+            pages.actions.closeComposer()
+        } else {
+            var selection = pages.selection
+            selection.directory = nil
+            if let returning = target.listed(in: rows) ?? rows.first {
+                selection.directoryReview.close(returning.target.rowID)
+            }
+            pages.actions.select(selection)
+        }
+    }
+
+    @ViewBuilder private func inspector(_ target: NetworkDirectoryTarget, row: NetworkDirectoryRow?) -> some View {
         let state = pages.content, actions = pages.actions
         if let row {
-            let asking = state.sharePage.map { $0.server == row.server && $0.page == .requestAccess(resource: row.entry.id) } ?? false
-            if asking {
+            if asking == target {
                 NetworkInspector(title: "Request access", serverID: row.server, serverName: row.serverName,
-                                 note: pages.drafts.access.wrappedValue.actions.isEmpty ? "Choose at least one action." : nil,
-                                 close: actions.back) {
+                                 note: pages.drafts.access.wrappedValue.actions.isEmpty ? "Choose at least one action." : nil) {
                     MultiplayerRequestAccessPage(entry: row.entry, draft: pages.drafts.access)
                 } footer: {
                     Button("Cancel", action: actions.back).buttonStyle(MultiplayerTrayButtonStyle())
@@ -195,9 +360,18 @@ struct NetworkDirectoryPage: View {
                         .buttonStyle(MultiplayerTrayButtonStyle(role: .primary))
                         .disabled(state.isBusy || !pages.drafts.access.wrappedValue.canSend)
                 }
+            } else if let composer = composer(for: target), let host = pages.composerHost {
+                NetworkInspector(title: row.entry.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName) {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ShellBandHeading(title: composer.title)
+                        host(composer)
+                    }
+                    .padding(theme.space.sectionInset)
+                    .id(composer)
+                    .accessibilityIdentifier("network-composer")
+                }
             } else {
-                NetworkInspector(title: row.entry.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName,
-                                 note: nil, close: { select(directory: nil) }) {
+                NetworkInspector(title: row.entry.name.multiplayerDisplay, serverID: row.server, serverName: row.serverName) {
                     MultiplayerDirectoryPage(entries: [row.entry], isBusy: state.isBusy || state.server(row.server)?.isOnline != true,
                                              isWaiting: { _ in row.isWaiting },
                                              onRequest: { actions.requestAccess($0, row.server) },
@@ -220,10 +394,19 @@ struct NetworkDirectoryPage: View {
                 }
             }
         } else {
-            // The resource left the directory while it was open.
-            NetworkInspector(title: "Resource", close: { select(directory: nil) }) {
-                ShellNote(text: "This resource is no longer offered.", lamp: .off)
+            let loading = !state.hasLoaded
+            NetworkInspector(title: "Resource", serverID: target.server, serverName: state.serverName(target.server),
+                             state: loading ? (.waiting, "Looking", .neutral) : (.off, "No longer offered", .neutral)) {
+                ThemeBand {
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ThemeSummaryLine(label: "Resource", value: target.resource.multiplayerDisplay)
+                        ThemeSummaryLine(label: "Server", value: target.server.multiplayerDisplay)
+                        NetworkInspectorNote(text: loading ? "Looking for this resource in the Directory…"
+                                             : "This resource is no longer offered on this server.", lamp: loading ? .waiting : .off)
+                    }
+                }
             }
+            .accessibilityIdentifier("network-directory-unlisted")
         }
     }
 }

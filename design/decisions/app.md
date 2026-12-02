@@ -66,6 +66,10 @@ The owner workspace feed supplies Network operation lifecycle evidence alongside
 
 Invite and Share keep their existing Network hosts inside a bounded inspector. Their fields scroll within the form and the existing footer keeps the actions in reach. The host keeps the same draft and reports refusals through the existing confirmation and action flow.
 
+## Network Directory review
+
+Network Directory reviews the exact relay and offered resource beside the list or in Full. Watch and the other existing composers stay with that review. Closing a composer keeps the resource selected, and closing the review returns focus to its row. An unavailable offer exposes no resource actions. A hosted result cannot replace the current selection or close a different resource’s composer.
+
 ## Network Shared review
 
 Shared reviews a listed resource beside its collection or in Full, with a remembered layout and keyboard return to the exact relay and resource row. The resizable aside retains its own scroll. The grant form returns to the same review. Revoke names its grant and checks that the current relay account and listed resource still match before sending.

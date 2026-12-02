@@ -294,7 +294,7 @@ enum NetworkSample {
 @Observable @MainActor
 final class NetworkPreviewState {
     var content = NetworkSample.content
-    var selection = NetworkPagesSelection(directory: "\(NetworkSample.studio)/d-mira", shared: "\(NetworkSample.studio)/res-relay")
+    var selection = NetworkPagesSelection(directory: NetworkDirectoryTarget(server: NetworkSample.studio, resource: "d-mira"), shared: "\(NetworkSample.studio)/res-relay")
     var nickname = ""
     var access = MultiplayerAccessDraft()
     var grant = MultiplayerShareDraft()
@@ -589,7 +589,7 @@ final class NetworkPreviewState {
         // Directory
         actions.requestAccess = { [self] entry, server in
             access = MultiplayerAccessDraft(actions: entry.requestable.count == 1 ? Set(entry.requestable) : [])
-            selection.directory = "\(server)/\(entry.id)"
+            selection.directory = NetworkDirectoryTarget(server: server, resource: entry.id)
             open(.share(server, .requestAccess(resource: entry.id)))
         }
         actions.sendAccessRequest = { [self] in

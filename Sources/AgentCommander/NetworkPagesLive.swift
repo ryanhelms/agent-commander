@@ -658,15 +658,18 @@ struct LiveNetworkIntents {
         let close = { state.selection.composer = nil }
         /// A composer that sent what it was for closes; a refusal stays on it.
         let finish: (MultiplayerActionResult) -> Void = { result in if result.isDone { close() } }
+        // A resource's result may arrive after the paired list opens a different resource.
+        let isCurrentDirectoryComposer = { state.selection.composer == composer }
+        let closeDirectory = { if isCurrentDirectoryComposer() { close() } }
         switch composer {
         case .consult(let server, let resource):
             let viewer = model.threadViewer(on: server)
             // Reset the hosted reply when the relay changes accounts.
             return AnyView(MultiplayerConsultHost(model: model, server: server, resource: resource, scrolls: false,
-                                                  onCancel: close, onFinish: { _ in },
+                                                  onCancel: closeDirectory, onFinish: { _ in },
                                                   onThread: { sent in
-                                                      guard let viewer, model.threadViewer(on: server) == viewer else { return }
-                                                      close()
+                                                      guard isCurrentDirectoryComposer(), let viewer, model.threadViewer(on: server) == viewer else { return }
+                                                      closeDirectory()
                                                       let target = NetworkThreadTarget(server: server, request: sent.request)
                                                       state.threadToOpen = NetworkThreadOpen(target: target, viewer: viewer)
                                                       go(NetworkPlace.threads)
@@ -674,24 +677,24 @@ struct LiveNetworkIntents {
                                                   }).id(viewer))
         case .handoff(let server, let resource):
             return AnyView(MultiplayerHandoffHost(model: model, server: server, resource: resource, scrolls: false,
-                                                  onCancel: close, onFinish: { result in
-                                                      guard result.isDone else { return }
-                                                      close()
+                                                  onCancel: closeDirectory, onFinish: { result in
+                                                      guard result.isDone, isCurrentDirectoryComposer() else { return }
+                                                      closeDirectory()
                                                       go(NetworkPlace.handoffs)
                                                       openWork(.handoff, request: result.id, on: server)
                                                   }))
         case .reviewRequest(let server, let resource):
             return AnyView(MultiplayerReviewRequestHost(model: model, server: server, resource: resource, scrolls: false,
-                                                        onCancel: close, onFinish: { result in
-                                                            guard result.isDone else { return }
-                                                            close()
+                                                        onCancel: closeDirectory, onFinish: { result in
+                                                            guard result.isDone, isCurrentDirectoryComposer() else { return }
+                                                            closeDirectory()
                                                             go(NetworkPlace.handoffs)
                                                             openWork(.review, request: result.id, on: server)
                                                         }))
         case .watch(let server, let resource):
             // A watch stays open while it is read; a suggestion's reply shows on it.
             return AnyView(MultiplayerWatchHost(model: model, server: server, resource: resource, scrolls: false,
-                                                onCancel: close, onFinish: { _ in }))
+                                                onCancel: closeDirectory, onFinish: { _ in }))
         case .addFriend(let server):
             return AnyView(MultiplayerAddFriendHost(model: model, server: server, scrolls: false, onCancel: close, onFinish: finish))
         case .invite(let server):

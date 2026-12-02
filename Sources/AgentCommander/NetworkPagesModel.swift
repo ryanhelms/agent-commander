@@ -711,8 +711,9 @@ struct NetworkFriendTarget: Equatable, Sendable {
 
 /// The selections that have no route in the network model.
 struct NetworkPagesSelection: Equatable {
-    /// `server/resource` of the directory entry in the inspector.
-    var directory: String? = nil
+    /// The exact offer in the Directory review.
+    var directory: NetworkDirectoryTarget? = nil
+    var directoryReview = NetworkApprovalReviewState()
     /// `server/resource` of your resource in review, scoped to the account that listed it.
     var shared: String? = nil
     var sharedViewer: NetworkThreadViewer? = nil
