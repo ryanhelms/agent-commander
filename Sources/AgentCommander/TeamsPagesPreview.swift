@@ -314,7 +314,9 @@ final class TeamsPreviewState {
         case TeamsPlace.directory?:
             state.drafts.query = "swift"
             state.selection.searchServer = TeamsSample.studio
-            state.search = .loaded(TeamsSample.search("swift"))
+            let viewer = TeamsSample.content.handle(on: TeamsSample.studio)
+            let request = TeamsSearchRequest(server: TeamsSample.studio, viewer: viewer, query: "swift")
+            state.search = TeamsSearchState(request: request, load: .loaded(TeamsSample.search("swift")))
             state.selection.hit = TeamsKey.make("res-mira-claude", on: TeamsSample.studio)
         default:
             break
@@ -595,9 +597,9 @@ final class TeamsPreviewState {
             }
             return .done(id: draft.item, server: draft.server, message: message)
         }
-        actions.search = { [self] query, _ in
+        actions.search = { [self] request in
             await pause()
-            return .loaded(TeamsSample.search(query))
+            return .loaded(TeamsSample.search(request.query))
         }
         actions.endorse = { [self] resource, skill, server in
             await pause()

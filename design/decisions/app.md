@@ -46,6 +46,12 @@ The Needs You page binds the same window target. Its rows and its review's free-
 
 Needs You supplies the drawer, in-window stack, and floating companion. The workspace template places the side and floating overlays in its existing slots, including their sizing and ordering. The window shell starts the companion once per live window. Production keyboard and visual comparison is tracked against the Phase 5 baseline.
 
+## Teams Directory search
+
+`TeamsPagesState` binds each read to a submitted query, relay and signed-in account. A generation counter holds only the newest answer, including a repeated query. Changing the selected relay invalidates the old generation. The live boundary checks the relay and account before and after its read, and the page displays results only for the current scope. The same-account, same-relay last success stays in the search state as a distinct snapshot and is marked as earlier results on failure. Retry uses the failed request and leaves the current draft field alone. The selected result’s endorsement and access actions keep their existing authorities. Endorsement completion updates its own search snapshot without replacing a newer failure or draft.
+
+Source: `TeamsPagesModel.swift`, `TeamsPagesLive.swift`, `TeamsPagesTools.swift`, `TeamsPagesPreview.swift`. Regression evidence: `TeamsDirectorySearchTests` controls the reply order and covers cross-server and account changes, Retry and a stale row’s endorsement. Native checks are tracked in [PR #460](https://github.com/ryanhelms/agent-commander/pull/460).
+
 ## Project run details
 
 The Agents system plugin supplies the window session and exact navigation key through its project page contribution. Within that session, each project has a selected run and per-run presentation. The state lives for the window and is scoped to the selected service. A reconnect keeps it, while switching services drops the previous selection and presentation. The inspector reads the named run from the project’s current list; if it leaves the list, only its selected ID remains. The overview stays mounted underneath the detail so its scroll and exact Details focus can return. Both presentations use the Needs You review bar, width rule, fact lines and existing row return modifier. The row, Open coordinator and Open worker use the project’s existing wall actions, and Copy link uses the existing wall address. The global run chooser is a separate surface.

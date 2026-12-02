@@ -639,10 +639,11 @@ struct TeamsDirectoryPage: View {
     var body: some View {
         let state = pages.content
         let server = pages.selection.searchServer ?? state.servers.first?.id ?? ""
-        let found = state.search?.value
+        let search = state.search
+        let found = search?.visible
         TeamsPageScaffold(place: TeamsPlace.directory, pages: pages) {
             HStack(spacing: Space.s) {
-                if state.servers.count > 1 {
+                if state.servers.count > 1 || (!state.servers.isEmpty && state.server(server) == nil) {
                     ShellSegments(options: state.servers.map { (value: $0.id, title: $0.name, help: "Search \($0.name)") },
                                   selection: server, choose: { pages.send(.chooseSearchServer($0)) })
                         .accessibilityElement(children: .contain)
@@ -657,64 +658,20 @@ struct TeamsDirectoryPage: View {
                     .accessibilityLabel("Search the directory")
                     .accessibilityIdentifier("teams-directory-query")
                 Button("Search") { pages.send(.search) }.buttonStyle(ThemeButtonStyle(prominent: true))
-                    .disabled(pages.drafts.wrappedValue.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(state.server(server) == nil
+                              || pages.drafts.wrappedValue.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             NetworkSplit {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Resources", count: found.map { "\($0.resources.count)" },
+                    ShellBandHeading(title: "Resources", count: found.map { "\($0.found.resources.count)" },
                                      note: "Only what owners chose to list.")
-                    switch state.search {
-                    case nil:
-                        ShellNote(text: "Search \(state.serverName(server)) for a person or a listed resource.").themePanel()
-                    case .loading?:
-                        ShellNote(text: "Searching \(state.serverName(server))…", lamp: .waiting).themePanel()
-                    case .failed(let reason)?:
-                        ShellNote(text: reason, lamp: .error).themePanel()
-                    case .loaded(let result)?:
-                        ShellTable(columns: [Self.resource, Self.endorsed, Self.actions], items: result.resources,
-                                   empty: "No listed resource matches “\(result.query)”.") { hit in
-                            let key = TeamsKey.make(hit.id, on: server)
-                            ShellTableRow(isSelected: pages.selection.hit == key,
-                                          spoken: "\(hit.name.multiplayerDisplay), \(MultiplayerResourceKind.title(for: hit.kind)) of \(hit.handle.multiplayerDisplay), \(MultiplayerPlural.count(hit.endorsements.count, "endorsement"))",
-                                          hint: "Shows how it has done", select: { pages.send(.openHit(key)) }) {
-                                HStack(spacing: Space.s) {
-                                    MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: hit.kind), size: 22)
-                                    ShellCellText(title: hit.name.multiplayerDisplay,
-                                                  detail: "\(MultiplayerResourceKind.title(for: hit.kind)), \(hit.handle.multiplayerDisplay)")
-                                }
-                                .shellCell(Self.resource)
-                                Group {
-                                    if hit.endorsements.isEmpty { ShellCellFigure(text: "–") } else {
-                                        MultiplayerEndorsementChips(endorsements: hit.endorsements, limit: 2)
-                                    }
-                                }
-                                .shellCell(Self.endorsed)
-                                ShellCellFigure(text: "\(hit.actions.count)").shellCell(Self.actions)
-                            }
-                            .padding(.vertical, Space.xs)
-                            .accessibilityIdentifier("teams-hit-\(hit.id)")
-                        }
-                        if !result.handles.isEmpty {
-                            ShellBandHeading(title: "People", count: "\(result.handles.count)")
-                            HStack(spacing: Space.s) {
-                                ForEach(result.handles, id: \.self) { handle in
-                                    HStack(spacing: Space.xs + 2) {
-                                        ThemeAvatar(image: nil, name: handle.multiplayerDisplay, size: 20)
-                                        ShellCellFigure(text: handle.multiplayerDisplay)
-                                    }
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityAddTraits(.isStaticText)
-                                    .accessibilityLabel(handle.multiplayerDisplay)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(Space.m)
-                            .themePanel()
-                        }
-                    }
+                    searchNote(search, server: server)
+                    if let found { results(found, isStale: search?.stale != nil) }
                 }
             } inspector: {
-                if let key = pages.selection.hit, let hit = found?.resources.first(where: { TeamsKey.make($0.id, on: server) == key }) {
+                if let key = pages.selection.hit, let found,
+                   let hit = found.found.resources.first(where: { TeamsKey.make($0.id, on: found.request.server) == key }) {
+                    let server = found.request.server
                     let busy = pages.isRunning("endorse", key)
                     NetworkInspector(title: "Reputation", serverID: server, serverName: state.serverName(server),
                                      note: "An endorsement is listed with the resource.", close: { pages.send(.openHit(nil)) }) {
@@ -735,6 +692,88 @@ struct TeamsDirectoryPage: View {
                     NetworkInspectorNote(text: "Choose a resource to see how its finished requests went and who vouches for it.")
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func searchNote(_ search: TeamsSearchState?, server: String) -> some View {
+        let state = pages.content
+        if let search {
+            let name = state.serverName(search.request.server)
+            let query = search.request.query
+            switch search.load {
+            case .loading:
+                ShellNote(text: "Searching \(name) for “\(query)”…", lamp: .waiting).themePanel()
+            case .failed(let reason):
+                VStack(alignment: .leading, spacing: 0) {
+                    ShellNote(text: "Couldn’t search \(name) for “\(query)”. \(reason)", lamp: .error)
+                        .accessibilityIdentifier("teams-directory-search-error")
+                    Button("Retry") { pages.send(.retrySearch) }
+                        .buttonStyle(ThemeButtonStyle(compact: true))
+                        .accessibilityLabel("Retry search for \(query) on \(name)")
+                        .accessibilityIdentifier("teams-directory-retry")
+                        .padding(.horizontal, Space.m).padding(.bottom, Space.m)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .themePanel()
+                if let stale = search.stale {
+                    ShellNote(text: "Earlier results for “\(stale.request.query)” on \(name) may be out of date.")
+                        .accessibilityIdentifier("teams-directory-stale")
+                }
+            case .loaded:
+                EmptyView()
+            }
+        } else if let listed = state.server(server) {
+            ShellNote(text: "Search \(listed.name) for a person or a listed resource.").themePanel()
+        } else {
+            ShellNote(text: state.servers.isEmpty ? "Sign in to a server to search its directory."
+                     : "Choose an available server to search its directory.").themePanel()
+        }
+    }
+
+    @ViewBuilder private func results(_ results: TeamsSearchResults, isStale: Bool) -> some View {
+        let result = results.found
+        let earlier = isStale ? ", from an earlier search" : ""
+        ShellTable(columns: [Self.resource, Self.endorsed, Self.actions], items: result.resources,
+                   empty: "No listed resource matches “\(results.request.query)”.") { hit in
+            let key = TeamsKey.make(hit.id, on: results.request.server)
+            let description = "\(hit.name.multiplayerDisplay), \(MultiplayerResourceKind.title(for: hit.kind)) of \(hit.handle.multiplayerDisplay)"
+            let endorsements = MultiplayerPlural.count(hit.endorsements.count, "endorsement")
+            ShellTableRow(isSelected: pages.selection.hit == key,
+                          spoken: "\(description), \(endorsements)\(earlier)",
+                          hint: "Shows how it has done", select: { pages.send(.openHit(key)) }) {
+                HStack(spacing: Space.s) {
+                    MultiplayerMark(symbol: MultiplayerResourceKind.symbol(for: hit.kind), size: 22)
+                    ShellCellText(title: hit.name.multiplayerDisplay,
+                                  detail: "\(MultiplayerResourceKind.title(for: hit.kind)), \(hit.handle.multiplayerDisplay)")
+                }
+                .shellCell(Self.resource)
+                Group {
+                    if hit.endorsements.isEmpty { ShellCellFigure(text: "–") } else {
+                        MultiplayerEndorsementChips(endorsements: hit.endorsements, limit: 2)
+                    }
+                }
+                .shellCell(Self.endorsed)
+                ShellCellFigure(text: "\(hit.actions.count)").shellCell(Self.actions)
+            }
+            .padding(.vertical, Space.xs)
+            .accessibilityIdentifier("teams-hit-\(hit.id)")
+        }
+        if !result.handles.isEmpty {
+            ShellBandHeading(title: "People", count: "\(result.handles.count)")
+            HStack(spacing: Space.s) {
+                ForEach(result.handles, id: \.self) { handle in
+                    HStack(spacing: Space.xs + 2) {
+                        ThemeAvatar(image: nil, name: handle.multiplayerDisplay, size: 20)
+                        ShellCellFigure(text: handle.multiplayerDisplay)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityLabel(handle.multiplayerDisplay + earlier)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(Space.m)
+            .themePanel()
         }
     }
 }

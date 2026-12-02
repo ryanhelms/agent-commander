@@ -436,7 +436,15 @@ final class TeamsPagesLiveState {
         actions.chooseInstallFile = { name in MultiplayerFilePanel.chooseDestination(named: name) }
 
         // Directory and reputation
-        actions.search = { query, server in await teams.searchDirectory(query, on: server) }
+        actions.search = { request in
+            @MainActor func canRead() -> Bool {
+                teams.servers.contains { $0.id == request.server } && teams.handle(on: request.server) == request.viewer
+            }
+            let unavailable = "The selected server or account is no longer available."
+            guard canRead() else { return .failed(unavailable) }
+            let answer = await teams.searchDirectory(request.query, on: request.server)
+            return canRead() ? answer : .failed(unavailable)
+        }
         actions.endorse = { [self] resource, skill, server in
             let result = NetworkActionResult(await model.endorse(resource, for: skill, on: server))
             await readReputation(TeamsKey.make(resource, on: server), model)

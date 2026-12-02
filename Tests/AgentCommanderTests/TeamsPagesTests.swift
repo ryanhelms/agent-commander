@@ -491,7 +491,7 @@ import Testing
         let state = Self.preview()
         state.state.drafts.query = "  build "
         Self.send(state, .search)
-        #expect(state.state.search == .loading && state.state.selection.searchServer == Self.studio)
+        #expect(state.state.search?.load == .loading && state.state.selection.searchServer == Self.studio)
         await Self.settle(state) { state.state.search?.value != nil }
         #expect(state.state.search?.value?.resources.count == 3 && state.state.search?.value?.query == "build")
         let key = TeamsKey.make("host-rack", on: Self.studio)

@@ -225,7 +225,7 @@ struct TeamsPagesContent {
     var cardProblems: [String: String] = [:]
     var readingCards: Set<String> = []
     /// The window's own reads: the last directory search and the last run on each host.
-    var search: MultiplayerLoad<MultiplayerDirectorySearch>? = nil
+    var search: TeamsSearchState? = nil
     var hostRuns: [String: MultiplayerSentRequest] = [:]
     /// How the last action on a row ended, and the rows whose action still runs.
     var results: [String: NetworkActionResult] = [:]
@@ -459,10 +459,12 @@ struct TeamsPagesContent {
                     cell("skills", "skills", rows.filter { $0.item.kind == MultiplayerKnowledgeKind.skill.rawValue }.count),
                     cell("servers", "servers", Set(rows.map(\.server)).count)]
         case TeamsPlace.directory:
-            let found = search?.value
-            return [cell("resources", "resources found", found?.resources.count ?? 0),
-                    cell("people", "people found", found?.handles.count ?? 0),
-                    cell("endorsed", "endorsed", found?.resources.filter { !$0.endorsements.isEmpty }.count ?? 0, tone: .working)]
+            let found = search?.visible?.found
+            let earlier = search?.stale != nil
+            return [cell("resources", earlier ? "earlier resources" : "resources found", found?.resources.count ?? 0),
+                    cell("people", earlier ? "earlier people" : "people found", found?.handles.count ?? 0),
+                    cell("endorsed", earlier ? "earlier endorsed" : "endorsed",
+                         found?.resources.filter { !$0.endorsements.isEmpty }.count ?? 0, tone: earlier ? .neutral : .working)]
         case TeamsPlace.admin:
             let members = adminServers.flatMap(\.members)
             return [cell("servers", "servers you run", adminServers.count),
@@ -629,6 +631,59 @@ enum TeamsHosted: Hashable {
     case knowledge(server: String)
     case hostRun(resource: String)
     case policy(server: String)
+}
+
+/// A submitted query and the relay account whose directory was searched.
+struct TeamsSearchRequest: Equatable {
+    let server: String
+    let viewer: String
+    let query: String
+
+    func matches(_ server: TeamsPagesContent.Server?) -> Bool {
+        server?.id == self.server && server?.handle == viewer
+    }
+}
+
+/// The last successful snapshot, including the query it actually answered.
+struct TeamsSearchResults: Equatable {
+    let request: TeamsSearchRequest
+    var found: MultiplayerDirectorySearch
+}
+
+/// A Directory read's presentation. Earlier results are visible when the current read fails,
+/// if both searches were scoped to the same relay and signed-in account.
+struct TeamsSearchState: Equatable {
+    let request: TeamsSearchRequest
+    var load: MultiplayerLoad<MultiplayerDirectorySearch>
+    var previous: TeamsSearchResults? = nil
+
+    var value: MultiplayerDirectorySearch? { load.value }
+    private var current: TeamsSearchResults? { value.map { TeamsSearchResults(request: request, found: $0) } }
+    var lastGood: TeamsSearchResults? { current ?? previous }
+    var stale: TeamsSearchResults? { load.failure == nil ? nil : previous }
+    var visible: TeamsSearchResults? { current ?? stale }
+
+    /// Lays a completed endorsement over the snapshot that contained the row, preserving
+    /// any newer search's loading or failure state.
+    mutating func endorse(_ endorsement: MultiplayerEndorsement, resource: String, on target: TeamsSearchRequest) {
+        if request == target, case .loaded(var found) = load {
+            found.endorse(endorsement, resource: resource)
+            load = .loaded(found)
+        } else if previous?.request == target {
+            previous?.found.endorse(endorsement, resource: resource)
+        }
+    }
+}
+
+private extension MultiplayerDirectorySearch {
+    mutating func endorse(_ endorsement: MultiplayerEndorsement, resource: String) {
+        guard let index = resources.firstIndex(where: { $0.id == resource }),
+              !resources[index].endorsements.contains(endorsement) else { return }
+        let hit = resources[index]
+        resources[index] = MultiplayerDirectoryHit(id: hit.id, handle: hit.handle, name: hit.name, kind: hit.kind,
+                                                    actions: hit.actions, capabilities: hit.capabilities,
+                                                    endorsements: hit.endorsements + [endorsement])
+    }
 }
 
 /// A knowledge item and where installing it writes.
@@ -841,6 +896,7 @@ enum TeamsIntent {
     // Directory
     case chooseSearchServer(String)
     case search
+    case retrySearch
     case openHit(String?)
     case endorse(resource: String, server: String)
     case requestAccess(resource: String, server: String)
@@ -919,8 +975,8 @@ struct TeamsPageActions {
     var chooseInstallFile: (@MainActor (_ name: String) -> String?)? = nil
 
     // Directory and reputation
-    var search: @MainActor (_ query: String, _ server: String) async -> MultiplayerLoad<MultiplayerDirectorySearch>
-        = { _, _ in .failed("Not available.") }
+    var search: @MainActor (TeamsSearchRequest) async -> MultiplayerLoad<MultiplayerDirectorySearch>
+        = { _ in .failed("Not available.") }
     var endorse: @MainActor (_ resource: String, _ skill: String, _ server: String) async -> Result
         = { resource, _, server in unavailable(resource, server) }
 
@@ -1004,11 +1060,20 @@ struct TeamsClaimOutcome: Equatable {
 /// share every flow.
 @Observable @MainActor
 final class TeamsPagesState {
-    var selection = TeamsPagesSelection()
+    var selection = TeamsPagesSelection() {
+        didSet {
+            // The server picker and the window's route can both move the Directory.
+            if selection.searchServer != oldValue.searchServer {
+                searchGeneration &+= 1
+                search = nil
+            }
+        }
+    }
     var drafts = TeamsPagesDrafts()
     let results = NetworkRowResults()
     /// The window's own reads.
-    var search: MultiplayerLoad<MultiplayerDirectorySearch>? = nil
+    var search: TeamsSearchState? = nil
+    private var searchGeneration = 0
     var hostRuns: [String: MultiplayerSentRequest] = [:]
     /// What the last action confirmed, why it failed, and why the open form was refused.
     var notice: String? = nil
@@ -1030,7 +1095,7 @@ final class TeamsPagesState {
         var shown = content
         shown.results = results.results
         shown.running = results.running
-        shown.search = search
+        shown.search = directorySearch(in: content)
         shown.hostRuns = hostRuns
         let isHere = place == nil || messagePlace == nil || messagePlace == place
         shown.notice = isHere ? notice : nil
@@ -1323,7 +1388,7 @@ final class TeamsPagesState {
             })
         case .shareHost(let resource, let server):
             actions.shareHost?(resource, server)
-        case .requestHost(let resource, let server), .requestAccess(let resource, let server):
+        case .requestHost(let resource, let server):
             actions.requestAccess?(resource, server)
 
         // Knowledge
@@ -1380,35 +1445,41 @@ final class TeamsPagesState {
 
         // Directory
         case .chooseSearchServer(let server):
+            guard content.server(server) != nil, selection.searchServer != server else { return }
             selection.searchServer = server
             selection.hit = nil
-            search = nil
+            drafts.skill = ""
         case .search:
             let query = drafts.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !query.isEmpty, let server = selection.searchServer ?? content.servers.first?.id else { return }
-            selection.searchServer = server
-            selection.hit = nil
-            search = .loading
-            Task { [self] in search = await actions.search(query, server) }
+            guard !query.isEmpty, let server = directoryServer(in: content) else { return }
+            beginSearch(TeamsSearchRequest(server: server.id, viewer: server.handle, query: query), through: actions)
+        case .retrySearch:
+            guard let failed = directorySearch(in: content), failed.load.failure != nil else { return }
+            beginSearch(failed.request, through: actions)
         case .openHit(let key):
+            if let key {
+                guard let parts = TeamsKey.split(key), directoryHit(parts.id, on: parts.server, in: content) != nil else { return }
+            }
+            guard selection.hit != key else { return }
             selection.hit = key
             drafts.skill = ""
+        case .requestAccess(let resource, let server):
+            guard selection.hit == TeamsKey.make(resource, on: server),
+                  directoryHit(resource, on: server, in: content) != nil else { return }
+            actions.requestAccess?(resource, server)
         case .endorse(let resource, let server):
             let skill = drafts.skill.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !skill.isEmpty else { return }
-            run(TeamsKey.result("endorse", TeamsKey.make(resource, on: server)), from: place,
+            let key = TeamsKey.make(resource, on: server)
+            guard !skill.isEmpty, selection.hit == key,
+                  let target = directoryHit(resource, on: server, in: content) else { return }
+            run(TeamsKey.result("endorse", key), from: place,
                 { await actions.endorse(resource, skill, server) },
                 done: { [self] in
-                    drafts.skill = ""
-                    // The search holds the endorsements it read, so the new one is laid over it.
-                    if var found = search?.value, let index = found.resources.firstIndex(where: { $0.id == resource }) {
-                        let hit = found.resources[index]
-                        found.resources[index] = MultiplayerDirectoryHit(
-                            id: hit.id, handle: hit.handle, name: hit.name, kind: hit.kind, actions: hit.actions,
-                            capabilities: hit.capabilities,
-                            endorsements: hit.endorsements + [MultiplayerEndorsement(handle: content.handle(on: server), skill: skill)])
-                        search = .loaded(found)
+                    if selection.hit == key, search?.visible?.request == target,
+                       drafts.skill.trimmingCharacters(in: .whitespacesAndNewlines) == skill {
+                        drafts.skill = ""
                     }
+                    search?.endorse(MultiplayerEndorsement(handle: target.viewer, skill: skill), resource: resource, on: target)
                 })
 
         // Admin
@@ -1427,6 +1498,46 @@ final class TeamsPagesState {
             selection.confirming = .revokeDevice(device: device, server: server)
         case .decideRequest(let request, let server, let approve):
             run(TeamsKey.result("request", TeamsKey.make(request, on: server)), from: place) { await actions.decideRequest(request, server, approve) }
+        }
+    }
+
+    private func directoryServer(in content: TeamsPagesContent) -> TeamsPagesContent.Server? {
+        if let selected = selection.searchServer { return content.server(selected) }
+        return content.servers.first
+    }
+
+    private func directorySearch(in content: TeamsPagesContent) -> TeamsSearchState? {
+        guard let search, search.request.matches(directoryServer(in: content)) else { return nil }
+        return search
+    }
+
+    /// Returns the scope of the selected row only while the page lists it.
+    private func directoryHit(_ id: String, on server: String, in content: TeamsPagesContent) -> TeamsSearchRequest? {
+        guard let visible = directorySearch(in: content)?.visible, visible.request.server == server,
+              visible.found.resources.contains(where: { $0.id == id }) else { return nil }
+        return visible.request
+    }
+
+    private func beginSearch(_ request: TeamsSearchRequest, through actions: TeamsPageActions) {
+        selection.searchServer = request.server
+        selection.hit = nil
+        drafts.skill = ""
+        searchGeneration &+= 1
+        let generation = searchGeneration
+        let last = search?.lastGood
+        let previous = last.flatMap {
+            $0.request.server == request.server && $0.request.viewer == request.viewer ? $0 : nil
+        }
+        search = TeamsSearchState(request: request, load: .loading, previous: previous)
+        Task { [weak self] in
+            let answer = await actions.search(request)
+            guard let self, searchGeneration == generation, search?.request == request else { return }
+            if let found = answer.value, found.query != request.query {
+                search?.load = .failed("The directory returned results for a different query.")
+            } else {
+                search?.load = answer
+                if answer.value != nil { search?.previous = nil }
+            }
         }
     }
 
