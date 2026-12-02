@@ -8,7 +8,8 @@ import SwiftUI
 //                    CockpitShell
 //                      navigation  NavigationRail (+ RunChooser popover)
 //                      banners     NoticeBanner
-//                      canvas      CoordinatorSplit
+//                      canvas      the run's page, which its plugin composes from WindowRunWorkspace
+//                                  and which fills CoordinatorSplit
 //                                    header    RunHeader
 //                                    leading   SectionBar + CoordinatorConsole
 //                                    trailing  SectionBar + WorkerWall of WorkerTile, or one focused WorkerTile,
@@ -556,6 +557,52 @@ struct WorkspaceToolbar: ToolbarContent {
     }
 }
 
+/// The run a window shows in its workspace, as the window hands it to the page that draws the run
+/// (`CockpitPages.run`, ShellPages.swift). It names no page and no plugin. The window keeps the
+/// worker console, the focus history and every move of the keyboard: the page names a worker or
+/// a request and the window acts. Each closure reads the window's values when it runs.
+@MainActor
+struct WindowRunWorkspace {
+    let run: RunContent
+    /// The zoomed worker, while the run still lists it.
+    let zoomed: WorkerPresentation?
+    /// The window's values, presentation state and its one keyboard focus at this draw.
+    let workspace: WindowWorkspace
+    /// What the system plugins draw over the workspace now, by the split's slot.
+    let overlays: WindowOverlays
+    /// The worker region is open: the run lists a worker, or a remote worker is zoomed.
+    let showsWorkerPane: Bool
+    let presentationChoice: Binding<AttentionPresentation>
+    /// The window's plugin sessions. Nil without the redesigned shell.
+    let sessions: WindowSessions?
+    /// The window's console for a worker: a wall tile, a focused worker, or its identity alone.
+    let tile: @MainActor (_ worker: WorkerPresentation, _ variant: WorkerTile.Variant, _ identityOnly: Bool) -> AnyView
+    /// Opens a pending request where it is answered.
+    let open: @MainActor (RequestPresentation) -> Void
+    let nextRequest: @MainActor () -> Void
+    /// Back exactly one level: a zoomed worker, a group, then the run's project.
+    let back: @MainActor () -> Void
+    let zoomFocused: @MainActor () -> Void
+    let focusCoordinator: @MainActor () -> Void
+    /// Folds or unfolds a group on the wall, by its parent's ID.
+    let toggleGroup: @MainActor (String) -> Void
+    /// Opens a group in the worker pane, by its parent's ID.
+    let openGroup: @MainActor (String) -> Void
+    /// Takes the window to another place, by the place's ID.
+    let show: @MainActor (String) -> Void
+    /// Shows the run's project. Nil where the run has none to show.
+    let showProject: (() -> Void)?
+    /// Goes back to the run and worker recorded before a request was followed.
+    let followReturn: @MainActor (ReturnTarget) -> Void
+    /// The coordinator console's source and provider-session access, as the tiles have theirs.
+    let source: @MainActor (WorkerPresentation) -> ConsoleSourceAccess?
+    let providerSession: @MainActor (WorkerPresentation) -> ProviderSessionAccess?
+    /// The worker region closed while the run was in front.
+    let workerPaneClosed: @MainActor () -> Void
+    /// Workers moved between groups: where each sat before and sits now, by worker ID.
+    let regrouped: @MainActor (_ old: [String: String], _ new: [String: String]) -> Void
+}
+
 struct CockpitScreen: View {
     let content: WorkspacePresentation
     @Bindable var ui: CockpitPresentationState
@@ -623,26 +670,14 @@ struct CockpitScreen: View {
         WallRoute(groups: ui.groupPath, zoomedWorkerID: ui.zoomedWorkerID).surviving(in: run.wall)
     }
 
-    /// The group the worker pane shows, with the names of every opened group down to it.
-    private struct OpenGroup {
-        /// The parent, its direct children and what is under each branch child.
-        let inside: GroupInside
-        /// Names of the opened groups, outermost first. The last is this group's.
-        let trail: [String]
-
-        var parent: WorkerPresentation { inside.parent }
-        func hasChild(_ workerID: String) -> Bool { inside.children.contains { $0.id == workerID } }
-    }
-
-    private func openGroup(in run: RunContent) -> OpenGroup? {
+    /// The names of the opened groups, outermost first, while the wall still lists the innermost.
+    /// The window's crumbs name them as the worker pane's own crumb does.
+    private func groupTrail(in run: RunContent) -> [String] {
         let route = route(in: run)
-        guard let id = route.groupID, let inside = run.wall.inside(id) else { return nil }
+        guard let id = route.groupID, run.wall.inside(id) != nil else { return [] }
         let names = Dictionary(run.wall.workers.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return OpenGroup(inside: inside, trail: route.groups.compactMap { names[$0.groupID] })
+        return route.groups.compactMap { names[$0.groupID] }
     }
-
-    /// The ⌘[ hint for the level the pane is at: the wall, or the group it goes back to.
-    private func backTitle(trail: [String]) -> String { trail.isEmpty ? "Return to wall" : "Back to group" }
 
     /// A request answered inline in the focused worker is left out of the PiP, so each request has
     /// exactly one reply field on screen.
@@ -767,7 +802,7 @@ struct CockpitScreen: View {
             } banners: {
                 banners
             } canvas: {
-                canvas
+                unshelledCanvas
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     // The workspace the floating PiP sits over.
                     .background { WorkspaceScreenProbe(anchor: ui.workspace) }
@@ -961,8 +996,8 @@ struct CockpitScreen: View {
     private func pageContext(_ shell: ShellContext, _ navigation: CommanderNavigation) -> ShellPageContext {
         let selection = navigation.selection
         // Each builder is filed under the page its plugin contributes (SystemPluginList.swift).
-        let cockpit = CockpitPages.window(
-            // The coordinator wall, the new-run form or the empty state.
+        var cockpit = CockpitPages.window(
+            // The new-run form or the empty state. A run's wall is its page's, from `cockpit.run`.
             wall: { AnyView(canvas) },
             // The overview of the project the window shows. Nil on the wall of one of its runs.
             project: { shownProject.map { AnyView(projectPage($0, shell)) } },
@@ -1001,6 +1036,8 @@ struct CockpitScreen: View {
                                     context: pluginsContext(shell), shown: $ui.pluginShown,
                                     openPanel: { place in show(place: place) }))
             })
+        // The run in front, for the page that composes its workspace.
+        cockpit.run = runWorkspace
         return ShellPageContext(place: selection, crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
                                 shell: shell, show: { place in show(place: place) }, cockpit: cockpit)
     }
@@ -1313,7 +1350,7 @@ struct CockpitScreen: View {
         // The project's recorded name, the opened groups, then the zoomed worker, as the worker
         // pane's own crumb names them.
         return [content.selectedProject?.name ?? run.project, run.title]
-            + (openGroup(in: run)?.trail ?? []) + (zoomed.map { [$0.name] } ?? [])
+            + groupTrail(in: run) + (zoomed.map { [$0.name] } ?? [])
     }
 
     /// Keyboard paths that must work whichever region is showing. Native defaults from the design
@@ -1371,6 +1408,8 @@ struct CockpitScreen: View {
 
     // MARK: Canvas
 
+    /// What the window draws on the wall's place itself: the new-run form, or the empty state
+    /// without a run. A run in front is its page's (`runWorkspace`).
     @ViewBuilder private var canvas: some View {
         if ui.composingRun {
             NewRunView(connection: content.connection, draft: ui.newRunDraft, projectName: run?.project,
@@ -1389,50 +1428,21 @@ struct CockpitScreen: View {
                                showStartedRun()
                            }
                        })
-        } else if let run = run {
-            // The coordinator is the same view with the worker region open or closed, so the first
-            // worker arriving, or the last one leaving, changes its width and nothing else.
-            // The split keeps a slot for each overlay: where it sits among the panes and how wide
-            // it is. What shows in a slot is its plugin's.
-            let shown = overlays
-            CoordinatorSplit(fraction: $ui.splitFraction, showsTrailing: showsWorkerPane,
-                             showsFloating: shown.floating != nil,
-                             showsDrawer: shown.side != nil, drawerPinned: shown.sidePinned) {
-                VStack(spacing: 0) {
-                    RunHeader(run: run, canStop: run.canStop && isOnline && !content.isStopping,
-                              showingDetails: $ui.showingRunDetails,
-                              showRuns: { ui.showingRunChooser = true },
-                              showProject: backToProject,
-                              stop: { ui.showingStopConfirmation = true },
-                              share: content.runs.first { $0.id == run.id }.flatMap {
-                                  MultiplayerShareLauncher.action(.repo(path: $0.path, name: $0.project))
-                              })
-                    if let target = ui.returnTarget, target.runID != run.id {
-                        Hairline()
-                        ReturnStrip(target: target, goBack: { followReturn(target) },
-                                    dismiss: { ui.returnTarget = nil })
-                    }
-                }
-            } leading: {
-                coordinatorPane(run)
-            } trailing: {
-                workerPane(run)
-            } floating: {
-                WindowOverlayHost(overlay: shown.floating)
-            } drawer: {
-                WindowOverlayHost(overlay: shown.side)
-            }
-            // The network's hand-offs, reviews and fan-outs are read while a run is in front,
-            // with or without a wall, so their counts and pages stay current.
-            .onAppear { shell?.sessions.wallActions.appeared() }
-            .onDisappear { shell?.sessions.wallActions.disappeared() }
-            // The last worker left: a pane that had the keyboard is gone, so it goes to the coordinator.
-            .onChange(of: showsWorkerPane) { _, open in if !open { workerPaneClosed() } }
-            // A worker moved into or out of a group: the keyboard stays with it.
-            .onChange(of: WallFocus.placement(of: run.wall)) { old, new in wallRegrouped(from: old, to: new) }
         } else {
             emptyState
         }
+    }
+
+    /// The window's canvas without the redesigned shell. The run's workspace is the same page the
+    /// shell resolves for the wall's place (ShellPages.swift), asked with a shell context that has
+    /// nothing to read: the page draws from the run the window files, whose sessions are nil here.
+    private var unshelledCanvas: AnyView {
+        guard let run = runWorkspace else { return AnyView(canvas) }
+        var cockpit = CockpitPages()
+        cockpit.run = run
+        let context = ShellPageContext(place: LiveShell.wall, crumbs: crumbs, title: "", shell: ShellContext(),
+                                       show: { place in show(place: place) }, cockpit: cockpit)
+        return ContributionRegistry.system.page(for: context).view
     }
 
     private var emptyState: some View {
@@ -1458,307 +1468,37 @@ struct CockpitScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func coordinatorPane(_ run: RunContent) -> some View {
-        VStack(spacing: 0) {
-            SectionBar {
-                WallHeading(symbol: "terminal", title: "Coordinator")
-            } trailing: {
-                // With no worker pane, the choice of attention presentation stays reachable here.
-                if !showsWorkerPane { AttentionPresentationMenu(selection: presentationChoice) }
-            }
-            if let coordinator = run.coordinator {
-                let sendMessage: ((String) -> Void)? = actions.messageCoordinator.map { send in { text in send(run.id, text) } }
-                CoordinatorConsole(coordinator: coordinator, assignment: run.task, startedAt: run.startedAt,
-                                   awaiting: run.awaiting, isKeyFocused: paneFocus == coordinator.id,
-                                   sendMessage: sendMessage, sendFollowUp: coordinatorFollowUp(coordinator),
-                                   source: sourceAccess(coordinator),
-                                   providerSession: providerSessionAccess(coordinator)) { request in
-                    open(request)
-                }
-                .focusable()
-                .focusEffectDisabled()
-                .focused(focus.panes, equals: coordinator.id)
-                .simultaneousGesture(TapGesture().onEnded { ui.returnFocusWorkerID = coordinator.id })
-            } else {
-                ContentUnavailableView("Coordinator unavailable", systemImage: "terminal",
-                                       description: Text("The service has not reported a coordinator for this run."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    /// The owner's follow-up to this coordinator, when the feature model's gate is open for it.
-    /// The view asks the gate and holds none of its conditions; the model checks them again on
-    /// every send. Nil without the gate, so a fixture keeps `messageCoordinator`.
-    private func coordinatorFollowUp(_ coordinator: WorkerPresentation) -> ((String) async -> Bool)? {
-        guard let send = actions.sendFollowUp, actions.canSendCoordinatorFollowUp?(coordinator.id) == true
-        else { return nil }
-        let id = coordinator.id
-        return { text in await send(id, text) }
-    }
-
-    /// The wall or the focused worker. The attention side panel is the split's own overlay at its
-    /// trailing edge, beside either one or beside the coordinator when it is alone, so pinning,
-    /// unpinning and the worker region opening or closing keep the same panel with its draft,
-    /// focus and scroll position. Pinned, the pane beside it gives up the panel's width while a
-    /// readable tile is left; otherwise the panel lies over it.
-    private func workerPane(_ run: RunContent) -> some View {
-        VStack(spacing: 0) { workerRegion(run) }
-    }
-
-    @ViewBuilder private func workerRegion(_ run: RunContent) -> some View {
-        if let remoteID = ui.zoomedRemoteWorkerID {
-            // A remote worker's output, read-only (network tray, increment 4 Watch).
-            let remote = shell?.sessions.wall.remoteWorkers.first { $0.id == remoteID }
-            let name = shell == nil
-                ? MultiplayerModel.shared.share.remoteWorkers.first { $0.id == remoteID }?.agent ?? "Remote worker"
-                : remote?.agent ?? "Remote worker"
-            VStack(spacing: 0) {
-                SectionBar {
-                    WallCrumb(name: name, back: { returnToWall() }) { MultiplayerReadOnlyBadge() }
-                } trailing: {
-                    HStack(spacing: 12) {
-                        // The hand-off's report, artifacts and thread are on its page.
-                        if let remote, shell != nil {
-                            Button("Open hand-off") { openWork(.handoff, request: remote.request, on: remote.server) }
-                                .buttonStyle(ThemeButtonStyle(compact: true))
-                                .help("Open this hand-off in Hand-offs: its report, what it left to apply, and its thread")
-                        }
-                        KeyHint(keys: "⌘[", title: "Return to wall") { returnToWall() }
-                        AttentionPresentationMenu(selection: presentationChoice)
-                    }
-                }
-                if let shell {
-                    if let zoom = shell.sessions.wallActions.zoom {
-                        zoom(remoteID) { returnToWall() }
-                    } else {
-                        Color.clear.onAppear { ui.zoomedRemoteWorkerID = nil }
-                    }
-                } else {
-                    MultiplayerRemoteWorkerZoomHost(model: .shared, workerID: remoteID) { returnToWall() }
-                }
-            }
-        } else if let group = openGroup(in: run), zoomed.map({ group.hasChild($0.id) }) ?? true {
-            // An opened group: its parent pinned over its direct children, or over one zoomed child.
-            groupRegion(group)
-        } else if let zoomed = zoomed {
-            // Inside an opened group this is a worker the group does not hold as a child (its own
-            // parent, or one a request pointed at): the crumb keeps the path, and back returns to it.
-            let trail = openGroup(in: run)?.trail ?? []
-            VStack(spacing: 0) {
-                SectionBar {
-                    WallCrumb(trail: trail, name: zoomed.name, back: { returnToWall() })
-                } trailing: {
-                    HStack(spacing: 12) {
-                        KeyHint(keys: "⌘[", title: backTitle(trail: trail)) { returnToWall() }
-                        AttentionPresentationMenu(selection: presentationChoice)
-                    }
-                }
-                tile(zoomed, variant: .focused)
-                    .coordinateSpace(.named(ConsoleVisibility.viewport))
-                controlDock(for: zoomed)
-            }
-        } else {
-            let count = run.wall.workers.count
-            VStack(spacing: 0) {
-                SectionBar {
-                    WallHeading(symbol: "square.grid.2x2", title: "Worker wall", count: count > 0 ? count : nil)
-                } trailing: {
-                  HStack(spacing: 12) {
-                    // Offered only where the wall can actually be regrouped.
-                    if let chooseGrouping = actions.chooseWallGrouping {
-                        Button { chooseGrouping() } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "square.stack.3d.up").font(.system(size: 11))
-                                Text("Group by parent")
-                                Image(systemName: "chevron.down").font(.system(size: 9, weight: .medium))
-                                Hairline(vertical: true).frame(height: 17).padding(.horizontal, 3)
-                                Image(systemName: "square.grid.2x2").font(.system(size: 12))
-                            }
-                            .font(.system(size: 12))
-                            .foregroundStyle(.inkSecondary)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Wall grouping: by parent")
-                    }
-                    AttentionPresentationMenu(selection: presentationChoice)
-                  }
-                }
-                WorkerWall(layout: run.wall, collapsed: ui.collapsedGroups,
-                           scrollOffset: $ui.wallScrollOffset, reveal: ui.wallReveal,
-                           toggleGroup: { id in toggleGroup(id) },
-                           openGroup: { id in openGroup(id) }) { worker in
-                    // The dock sits under the tile, outside its shell.
-                    VStack(spacing: 0) {
-                        tile(worker, variant: .wall).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        controlDock(for: worker)
-                    }
-                } footer: {
-                    // In the wall's own scroll, so remote work never takes height from the tiles.
-                    remoteBand
-                }
-                HStack(spacing: 17) {
-                    // Back from the wall is the run's project, as back from a worker is the wall.
-                    if shell != nil, content.selectedProject != nil {
-                        KeyHint(keys: "⌘[", title: "Project") { returnToWall() }
-                    }
-                    KeyHint(keys: "⌘1", title: "Coordinator") { focusCoordinator() }
-                    KeyHint(keys: "⇧⌘A", title: "Next request", isEnabled: !content.pending.isEmpty) { nextRequest() }
-                    KeyHint(keys: "⌘]", title: "Zoom worker", isEnabled: count > 0) { zoomFocused() }
-                    Spacer(minLength: 0)
-                }
-                .frame(height: 31, alignment: .bottom)
-                .padding(.bottom, -11)
-            }
-        }
-    }
-
-    /// An opened group in the worker pane. The parent stays pinned across the top, outside the
-    /// scroll, while its direct children tile under it as a wall of their own, or while one of
-    /// them is zoomed under it. The remote band belongs to the wall and is not drawn here.
-    private func groupRegion(_ group: OpenGroup) -> some View {
-        let child = zoomed
-        // The crumb names the levels above what is shown: over the children that is every opened
-        // group but this one, over a zoomed child it is all of them.
-        let trail = child == nil ? Array(group.trail.dropLast()) : group.trail
-        let count = group.inside.children.count
-        return VStack(spacing: 0) {
-            SectionBar {
-                WallCrumb(trail: trail, name: child?.name ?? group.parent.name, back: { returnToWall() }) {
-                    if child == nil { WallCount(count: count, noun: count == 1 ? "nested worker" : "nested workers") }
-                }
-            } trailing: {
-                HStack(spacing: 12) {
-                    KeyHint(keys: "⌘[", title: backTitle(trail: trail)) { returnToWall() }
-                    AttentionPresentationMenu(selection: presentationChoice)
-                }
-            }
-            // The parent's slot is the frame's own, planned from the height alone: zooming a child
-            // or leaving it swaps only the content under the parent.
-            GroupZoomFrame(zoomsChild: child != nil) { form in
-                pinnedParent(group.parent, form: form)
-            } content: {
-                if let child {
-                    VStack(spacing: 0) {
-                        tile(child, variant: .focused)
-                            .coordinateSpace(.named(ConsoleVisibility.viewport))
-                        controlDock(for: child)
-                    }
-                } else {
-                    groupWall(group)
-                }
-            } hints: {
-                HStack(spacing: 17) {
-                    KeyHint(keys: "⌘1", title: "Coordinator") { focusCoordinator() }
-                    KeyHint(keys: "⇧⌘A", title: "Next request", isEnabled: !content.pending.isEmpty) { nextRequest() }
-                    KeyHint(keys: "⌘]", title: "Zoom worker") { zoomFocused() }
-                    Spacer(minLength: 0)
-                }
-                .frame(height: 31, alignment: .bottom)
-                .padding(.bottom, -11)
-            }
-        }
-    }
-
-    /// The opened group's parent, pinned: its wall tile where the pane leaves a readable row
-    /// under it, otherwise its identity and status alone. Keyed by the parent, so a deeper group's
-    /// parent is its own view.
-    @ViewBuilder private func pinnedParent(_ parent: WorkerPresentation, form: GroupZoomPlan.Parent) -> some View {
-        switch form {
-        case .tile(let height):
-            VStack(spacing: 0) {
-                tile(parent, variant: .wall).frame(maxWidth: .infinity, maxHeight: .infinity)
-                controlDock(for: parent)
-            }
-            .frame(height: height)
-            // The pinned tile is always in view, so its request counts as shown.
-            .coordinateSpace(.named(ConsoleVisibility.viewport))
-            .id(parent.id)
-        case .strip:
-            tile(parent, variant: .wall, identityOnly: true)
-                .fixedSize(horizontal: false, vertical: true)
-                .id(parent.id)
-        }
-    }
-
-    /// The opened group's direct children as one grid of peers, laid out by the wall's own plan
-    /// in the room under the parent. A child that delegated workers of its own carries a dock
-    /// under its tile with the way into its group. Each opened group keeps its own scroll
-    /// position by its ID.
-    private func groupWall(_ group: OpenGroup) -> some View {
-        let id = group.parent.id
-        let offset = Binding<CGFloat>(get: { ui.groupScrollOffsets[id] ?? 0 },
-                                      set: { ui.groupScrollOffsets[id] = $0 })
-        return WorkerWall(layout: group.inside.wall, collapsed: [],
-                          scrollOffset: offset, reveal: ui.wallReveal,
-                          toggleGroup: { _ in }) { worker in
-            VStack(spacing: 0) {
-                tile(worker, variant: .wall).frame(maxWidth: .infinity, maxHeight: .infinity)
-                if let nested = group.inside.branches[worker.id] {
-                    WallBranchDock(name: worker.name, status: GroupBranchStatus(nested: nested)) { openGroup(worker.id) }
-                }
-                controlDock(for: worker)
-            }
-        }
-        // A deeper group is another grid, with its own scroll position.
-        .id(id)
-    }
-
-    /// Hand-offs running on friends' Macs, as remote workers, and the reviews and fan-outs that
-    /// still need a look. The redesigned shell draws them from values in the wall's own frame;
-    /// without it the network's own band stands in.
-    @ViewBuilder private var remoteBand: some View {
-        if let shell {
-            let wall = shell.sessions.wall
-            Group {
-                // The band draws nothing, and takes no room, when it has nothing to show.
-                WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now,
-                               zoom: { worker in
-                                   ui.zoomedWorkerID = nil
-                                   ui.zoomedRemoteWorkerID = worker.id
-                               },
-                               openHandoffs: { show(place: NetworkPlace.handoffs) },
-                               openWork: { item in openWork(item.kind, request: item.request, on: item.server) },
-                               focus: focus.remoteTiles)
-                    .transition(.opacity)
-            }
-            .animation(theme.motion.animation(theme.motion.standard), value: wall.remoteWorkers.isEmpty && wall.work.isEmpty)
-            .onAppear { shell.sessions.wallActions.appeared() }
-            .onDisappear { shell.sessions.wallActions.disappeared() }
-        } else {
-            MultiplayerRemoteWorkerBand(model: .shared, onZoom: { worker in
-                ui.zoomedWorkerID = nil
-                ui.zoomedRemoteWorkerID = worker.id
-            }, focus: focus.remoteTiles)
-        }
+    /// The run this window shows in its workspace, as it hands it to the page that draws the run:
+    /// this draw's values, the worker console, and what the page asks of the window. Nil in the
+    /// new-run form and without a run, which the window draws itself. Each closure reads the
+    /// window's values when it runs, so none holds what was true when the page was drawn.
+    private var runWorkspace: WindowRunWorkspace? {
+        guard !ui.composingRun, let run else { return nil }
+        return WindowRunWorkspace(
+            run: run, zoomed: zoomed, workspace: workspace, overlays: overlays,
+            showsWorkerPane: showsWorkerPane, presentationChoice: presentationChoice, sessions: shell?.sessions,
+            tile: { worker, variant, identityOnly in AnyView(tile(worker, variant: variant, identityOnly: identityOnly)) },
+            open: { request in open(request) },
+            nextRequest: { nextRequest() },
+            back: { returnToWall() },
+            zoomFocused: { zoomFocused() },
+            focusCoordinator: { focusCoordinator() },
+            toggleGroup: { id in toggleGroup(id) },
+            openGroup: { id in openGroup(id) },
+            show: { place in show(place: place) },
+            showProject: backToProject,
+            followReturn: { target in followReturn(target) },
+            source: { worker in sourceAccess(worker) },
+            providerSession: { worker in providerSessionAccess(worker) },
+            // The last worker left: a pane that had the keyboard is gone, so it goes to the coordinator.
+            workerPaneClosed: { workerPaneClosed() },
+            // A worker moved into or out of a group: the keyboard stays with it.
+            regrouped: { old, new in wallRegrouped(from: old, to: new) })
     }
 
     /// The remote workers the wall lists, in the order it draws their tiles.
     private var remoteWorkerIDs: [String] {
         (shell?.sessions.wall.remoteWorkers ?? MultiplayerModel.shared.share.remoteWorkers).map(\.id)
-    }
-
-    /// Who holds control of this worker and what a friend suggests for it, under its tile.
-    @ViewBuilder private func controlDock(for worker: WorkerPresentation) -> some View {
-        if let shell {
-            let wall = shell.sessions.wall
-            WallControlDock(controls: wall.controls(forWorker: worker.id), suggestions: wall.suggestions(forWorker: worker.id),
-                            now: wall.now, isBusy: wall.isBusy,
-                            takeBack: { control in shell.sessions.wallActions.takeBack(control) },
-                            openShared: { show(place: NetworkPlace.shared) },
-                            review: { suggestion in
-                                shell.sessions.networkActions.openLink(.approval(id: suggestion.approval, server: suggestion.server))
-                                show(place: NetworkPlace.approvals)
-                            })
-        }
-    }
-
-    /// Opens a hand-off, a review or a fan-out in the network and goes to the page that shows it.
-    private func openWork(_ kind: MultiplayerRemoteWork.Kind, request: String, on server: String) {
-        guard let shell else { return }
-        shell.sessions.wallActions.openWork(kind, request, server)
-        show(place: WallLiveWork.place(for: kind))
     }
 
     private func tile(_ worker: WorkerPresentation, variant: WorkerTile.Variant, identityOnly: Bool = false) -> some View {

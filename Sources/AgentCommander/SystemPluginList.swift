@@ -134,7 +134,7 @@ extension CockpitPages {
                        needsYou: @escaping () -> AnyView, preferences: @escaping () -> PreferencesContext,
                        plugins: @escaping () -> AnyView) -> CockpitPages {
         var pages = CockpitPages()
-        // The coordinator wall, the new-run form or the empty state.
+        // The new-run form or the empty state. A run's wall is the page's own, from `run`.
         pages.register(AgentsSystemPlugin.wallPage) { wall() }
         // The overview of the project the window shows. Nil on the wall of one of its runs.
         pages.register(AgentsSystemPlugin.projectPage, project)

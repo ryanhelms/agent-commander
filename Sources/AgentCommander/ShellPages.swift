@@ -72,8 +72,13 @@ struct PageContribution: Identifiable, Sendable {
 /// The pages the cockpit window still draws from its own state: the run, the requests, the
 /// window's selections. The window files a builder under the ID of the page a plugin contributes,
 /// and the plugin's page asks for it by that ID. Each one moves into its plugin when the feature does.
+/// The run's workspace has moved: the window files its values (`run`) and the plugin composes the view.
 @MainActor struct CockpitPages {
     private var builders: [String: () -> AnyView?] = [:]
+    /// The run the window shows in its workspace, for the page that composes the run's view from
+    /// the window's values and actions. Nil while the window shows no run: the page then asks
+    /// for the window's own builder.
+    var run: WindowRunWorkspace?
 
     init() {}
 

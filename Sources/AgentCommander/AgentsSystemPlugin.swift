@@ -66,7 +66,12 @@ struct AgentsSystemPlugin: CommanderSystemPlugin {
     /// overview is asked first and the wall draws when the window shows no overview.
     var pages: [PageContribution] {
         [PageContribution(Self.projectPage, draws: { LiveShell.projectKey(of: $0) != nil }) { $0.cockpit.page(Self.projectPage) },
-         PageContribution(Self.wallPage, draws: { LiveShell.showsWall($0) }) { $0.cockpit.page(Self.wallPage) }]
+         PageContribution(Self.wallPage, draws: { LiveShell.showsWall($0) }) { context in
+             // The wall of the run the window files, composed here. With no run filed the window
+             // still draws the place itself: the new-run form or the empty state.
+             if let run = context.cockpit.run { return AnyView(AgentsWall(window: run)) }
+             return context.cockpit.page(Self.wallPage)
+         }]
     }
 
     // MARK: Commands
