@@ -237,11 +237,14 @@ Each plugin runs as its own process with a stripped environment, and never recei
 
 ## Use the CLI
 
+Place delegation options before the run ID. Use `delegate-coding` for an isolated coding worktree. Reuse the same idempotency key with the same arguments when retrying a delegation.
+
 ```sh
 ./dist/agentctl start
 ./dist/agentctl run "$PWD" "Plan the documentation for this project."
 ./dist/agentctl list
 ./dist/agentctl show RUN_ID
+./dist/agentctl delegate --client codex --host localhost --kind review --idempotency-key review-1 RUN_ID COORDINATOR_ID reviewer 'Review the change.'
 ./dist/agentctl reply REQUEST_ID 'Use the SDK developer audience.'
 ./dist/agentctl take WORKER_ID CURRENT_GENERATION
 ./dist/agentctl follow-up WORKER_ID HELD_GENERATION 'Check the retry budget too.'
@@ -266,6 +269,8 @@ From a Commander-managed coordinator, `agentctl network-discover` lists peer res
 A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
 
 From a managed coordinator, provide a JSON invocation on standard input to `agentctl call-tool`, for example `printf '%s' '{"id":"linear.issue.read","version":1,"arguments":{"issue_id":"ENG-123"}}' | agentctl call-tool`. Commander checks the coordinator's access and validates the tool arguments. A write may wait for the developer's approval; a refusal is returned as JSON. The command accepts up to 1 MiB on stdin, and the service applies its own smaller request limit. If a connection fails after a write starts, check its outcome before retrying: scoped tool calls do not yet have retry receipts.
+
+`agentctl frontend-tools` lists app-provided tools for the current managed follow-up. An empty list means no frontend tools are currently available. Listing does not establish a frontend bridge or invoke a tool.
 
 ### Link a Go session adapter
 
