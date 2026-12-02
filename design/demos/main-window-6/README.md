@@ -4,7 +4,9 @@ This increment adds the open-in-window router the triage tray will call, fixes t
 
 The tray's "Open in Agent Commander" rows now use the window router. The [running-window report](verify/FINAL-REPORT.md) records the destination and selected item for each exercised link, both with the cockpit already open and when the link reopened it. The [menu bar retest](verify/MENU-BAR-REOPEN.md) verified that the first click opens the tray after a link dismisses it. The earlier checks used the network fixture.
 
-On `develop` at `22fcc93`, all 46 tests in `MultiplayerOpenInWindowTests` and `CommanderWindowRouterTests` passed. Watch's zoom to a remote worker inside an active run still needs a running-window check. The router test covers the exact remote worker and server.
+On `develop` at `22fcc93`, all 46 tests in `MultiplayerOpenInWindowTests` and `CommanderWindowRouterTests` passed. The router test covers the exact remote worker and server.
+
+In the signed isolated app at `5d0a913`, the separate Commander network window opened Watch for the fixture's `sam-agent` on `ryan-mac`. Open Runs in Agent Commander closed that panel and zoomed to the same read-only worker inside the active run. Command+[ returned to its wall. The physical menu bar panel still needs the same Watch check.
 
 ## Draw the pictures again
 
