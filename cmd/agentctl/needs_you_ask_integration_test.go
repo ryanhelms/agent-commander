@@ -148,6 +148,25 @@ func TestAskCLIAndMCP(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &replay) != nil || replay.ID != first.ID || replay.Status != "pending" {
 		t.Fatalf("MCP did not recover CLI question: %s (%v)", raw, err)
 	}
+	for _, key := range []string{"", "  "} {
+		prompt := "question for key " + fmt.Sprintf("%q", key)
+		output, err := command(worker.ID, worker.Token, "ask", "--idempotency-key", key, prompt)
+		var cliQuestion service.Question
+		if err != nil || json.Unmarshal(output, &cliQuestion) != nil || cliQuestion.ID == "" {
+			t.Fatalf("CLI ask with key %q: %s (%v)", key, output, err)
+		}
+		raw, err := callMCP(ctx, session, "commander_ask", map[string]string{"question": prompt, "idempotency_key": key})
+		var mcpQuestion service.Question
+		if err != nil || json.Unmarshal(raw, &mcpQuestion) != nil || mcpQuestion.ID == "" {
+			t.Fatalf("MCP ask with key %q: %s (%v)", key, raw, err)
+		}
+		if (cliQuestion.ID == mcpQuestion.ID) != (key != "") {
+			t.Fatalf("key %q returned CLI %s and MCP %s", key, cliQuestion.ID, mcpQuestion.ID)
+		}
+	}
+	if raw, err := callMCP(ctx, session, "commander_ask", map[string]string{"question": "different question", "idempotency_key": "  "}); err == nil || !strings.Contains(err.Error(), "(409)") {
+		t.Fatalf("whitespace key accepted a different question: %s (%v)", raw, err)
+	}
 	call(owner, "POST", "/v1/requests/"+first.ID+"/reply", map[string]string{"answer": "Use the first option"}, nil)
 	raw, err = callMCP(ctx, session, "commander_ask", map[string]string{"question": questionText, "idempotency_key": "retry-key"})
 	if err != nil || json.Unmarshal(raw, &replay) != nil || replay.ID != first.ID || replay.Status != "answered" || replay.Answer != "Use the first option" {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -91,7 +92,7 @@ func TestAskCLIImplementsAdvertisedMCPFields(t *testing.T) {
 			t.Errorf("MCP ask field %q is missing", name)
 		}
 	}
-	for _, args := range [][]string{{"ask"}, {"ask", "--idempotency-key", "key"}, {"ask", "--idempotency-key", "", "q"}, {"ask", "--unknown", "q"}, {"ask", "--"}} {
+	for _, args := range [][]string{{"ask"}, {"ask", "--idempotency-key"}, {"ask", "--idempotency-key", "key"}, {"ask", "--unknown", "q"}, {"ask", "--"}} {
 		if _, err := command.call(args); err == nil {
 			t.Errorf("accepted invalid ask arguments %q", args)
 		}
@@ -100,6 +101,24 @@ func TestAskCLIImplementsAdvertisedMCPFields(t *testing.T) {
 	input, ok := call.input.(map[string]string)
 	if err != nil || !ok || input["question"] != "--literal" || input["idempotency_key"] != "" {
 		t.Errorf("optional key or literal flag text was mishandled: %#v (%v)", call, err)
+	}
+	var keySchema jsonschema.Schema
+	if err := json.Unmarshal(schema.Properties["idempotency_key"], &keySchema); err != nil {
+		t.Fatal(err)
+	}
+	keyValidator, err := keySchema.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"", "  "} {
+		if err := keyValidator.Validate(key); err != nil {
+			t.Fatalf("MCP schema rejects key %q: %v", key, err)
+		}
+		call, err := command.call([]string{"ask", "--idempotency-key", key, "question"})
+		input, ok := call.input.(map[string]string)
+		if err != nil || !ok || input["idempotency_key"] != key {
+			t.Errorf("CLI did not preserve schema-accepted key %q: %#v (%v)", key, call, err)
+		}
 	}
 	for _, worker := range []string{"", "../other"} {
 		t.Setenv("AGENT_COMMANDER_WORKER_ID", worker)

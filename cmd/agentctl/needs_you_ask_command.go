@@ -18,7 +18,7 @@ var askCommand = command{
 		args = args[1:]
 		key := ""
 		if len(args) > 0 && args[0] == "--idempotency-key" {
-			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+			if len(args) < 2 {
 				return apiCall{}, errInvalidArgs
 			}
 			key, args = args[1], args[2:]

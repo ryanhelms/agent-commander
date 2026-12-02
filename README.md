@@ -245,7 +245,7 @@ Each plugin runs as its own process with a stripped environment, and never recei
 ./dist/agentctl stop RUN_ID
 ```
 
-From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. Use `--` before question text that begins with `--`.
+From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. An empty key opts out of retry receipts; other keys are used exactly as supplied. Use `--` before question text that begins with `--`.
 
 ### Link a Go session adapter
 
