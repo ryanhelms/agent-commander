@@ -1501,12 +1501,13 @@ enum DesignFixture {
             state: state, isCoordinator: false, lineage: [run] + parents + [name], parentID: parentID,
             control: control, request: held ? pending : nil, startedAt: started,
             transcript: ConversationFixture.transcript(workerID: id),
-            unconfirmedReply: id == unconfirmedWorkerID ? "Q-016" : nil,
             // Only the link changed: status, output and the pending request are as they were.
             hostIsReconnecting: id == reconnectingWorkerID && state != .stopped,
             session: SourceFixture.session(workerID: id, client: client),
             observedRequests: held ? [] : (pending.map { [$0] } ?? []),
-            inputOwner: held ? nil : WorkerInputOwner(parentName: parents.last))
+            details: WorkerConsolePresentation(
+                unconfirmedReply: id == unconfirmedWorkerID ? "Q-016" : nil,
+                inputOwner: held ? nil : WorkerInputOwner(parentName: parents.last)).details)
     }
 
     private static func coordinator(_ store: PreviewStore, runID: String, id: String, name: String,

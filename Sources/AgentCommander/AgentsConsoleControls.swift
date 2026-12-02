@@ -13,15 +13,15 @@ extension WorkerPresentation {
     /// The scope a follow-up's file context is prepared in. Nil when the session accepts neither a
     /// file link nor a snapshot.
     var followUpContextScope: FollowUpContextScope? {
-        guard let promptCapabilities, promptCapabilities.acceptsFileContext else { return nil }
+        guard let promptCapabilities = console.promptCapabilities, promptCapabilities.acceptsFileContext else { return nil }
         return FollowUpContextScope(workerID: id, host: host, checkout: checkout, capabilities: promptCapabilities)
     }
 
     /// An interrupt of this worker's current turn is waiting: the legacy flag, or an unresolved
     /// receipt for the turn the worker is in now. The action list shows it as requested.
     var interruptPending: Bool {
-        if interruptRequested { return true }
-        guard let receipt = interruptReceipt, receipt.receipt.isUnresolved else { return false }
+        if console.interruptRequested { return true }
+        guard let receipt = console.interruptReceipt, receipt.receipt.isUnresolved else { return false }
         return receipt.activeTurnID == receipt.receipt.turnID
     }
 }
@@ -32,7 +32,7 @@ extension WorkerTileActions {
     @MainActor init(agentsWorker worker: WorkerPresentation, variant: WorkerPaneVariant,
                     intents: WorkspaceIntents, console: AgentsConsoleIntents, allowsControl: Bool,
                     openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
-                    confirmStop: @escaping () -> Void) {
+                    confirmStop: @escaping () -> Void, openBlockingRequest: ((RequestPresentation) -> Void)? = nil) {
         self.init()
         let id = worker.id
         let held = worker.control == .held
@@ -56,6 +56,10 @@ extension WorkerTileActions {
             }
         }
         isBusy = intents.workerIsBusy?(id) ?? false
+        // The queued follow-up opens its own pending request through the window's existing route.
+        if let request = worker.console.followUpReceipts?.blockingRequest, let openBlockingRequest {
+            openFollowUpBlocker = { openBlockingRequest(request) }
+        }
         let rich = intents.offersWorkerOperations
         viewAssignment = rich && variant == .wall ? openWorker : nil
         if rich && sendInput != nil && (held || takeControl != nil) {

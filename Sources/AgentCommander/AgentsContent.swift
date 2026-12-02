@@ -150,6 +150,26 @@ extension RunContent {
             let requests = developerAnswers ? asked : []
             let request = requests.first
             let claudeProgress = ClaudeProgressTrack.eligible(worker, isCoordinator: isCoordinator)
+            let console = WorkerConsolePresentation(
+                queuedFollowUps: (worker.control?.messages ?? []).filter { $0.status == "queued" }.count,
+                queuedMessages: isCoordinator ? [] : QueuedFollowUp.queued(worker.control),
+                // Only a managed local Claude worker, the same scope as its progress track.
+                followUpReceipts: claudeProgress == nil ? nil
+                    : FollowUpReceipts(control: worker.control, workerID: worker.id, workerName: worker.name,
+                                       requests: requests),
+                interruptRequested: worker.control?.interruptRequested == true,
+                interruptReceipt: isCoordinator ? nil : worker.control.flatMap { control in
+                    control.interrupt.map {
+                        InterruptReceiptStatement(receipt: $0, workerName: worker.name,
+                                                  activeTurnID: control.activeTurnID)
+                    }
+                },
+                unconfirmedReply: unconfirmedByWorker[worker.id].map { Identifier.short($0.id) },
+                telemetry: telemetry,
+                claudeProgress: claudeProgress,
+                promptCapabilities: isCoordinator ? nil : worker.control?.promptCapabilities,
+                backgroundJobs: background,
+                inputOwner: developerAnswers || isCoordinator ? nil : run.inputOwner(of: worker))
             return WorkerPresentation(
                 id: worker.id, shortID: Identifier.short(worker.id), name: worker.name, client: client,
                 host: worker.host, platform: platform,
@@ -167,32 +187,14 @@ extension RunContent {
                 request: request,
                 startedAt: Timestamp.clock(worker.createdAt, seconds: true),
                 transcript: transcript,
-                queuedFollowUps: (worker.control?.messages ?? []).filter { $0.status == "queued" }.count,
-                queuedMessages: isCoordinator ? [] : QueuedFollowUp.queued(worker.control),
-                // Only a managed local Claude worker, the same scope as its progress track.
-                followUpReceipts: claudeProgress == nil ? nil
-                    : FollowUpReceipts(control: worker.control, workerID: worker.id, workerName: worker.name,
-                                       requests: requests),
-                interruptRequested: worker.control?.interruptRequested == true,
-                interruptReceipt: isCoordinator ? nil : worker.control.flatMap { control in
-                    control.interrupt.map {
-                        InterruptReceiptStatement(receipt: $0, workerName: worker.name,
-                                                  activeTurnID: control.activeTurnID)
-                    }
-                },
-                unconfirmedReply: unconfirmedByWorker[worker.id].map { Identifier.short($0.id) },
                 hostIsReconnecting: reconnecting,
                 session: worker.boundSession,
-                telemetry: telemetry,
-                claudeProgress: claudeProgress,
                 providerAvailability: isCoordinator ? nil : ProviderAvailability(worker: worker),
                 pendingRequests: requests,
                 checkout: worker.worktree,
-                promptCapabilities: isCoordinator ? nil : worker.control?.promptCapabilities,
-                backgroundJobs: background,
                 turnIsRunning: TaskState(api: worker.state).isActiveTurn,
                 observedRequests: observed,
-                inputOwner: developerAnswers || isCoordinator ? nil : run.inputOwner(of: worker))
+                details: console.details)
         }
 
         // Wall: root workers without children fill the top rows; a root with nested workers becomes a group.

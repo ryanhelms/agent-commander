@@ -72,7 +72,7 @@ struct CoordinatorConsole: View {
             }
             TerminalStatusLine(state: coordinator.state, size: 11.5, inset: 17,
                                reconnectingHost: coordinator.hostIsReconnecting ? coordinator.host : nil) {
-                if let telemetry = coordinator.telemetry {
+                if let telemetry = coordinator.console.telemetry {
                     ProviderUsageStatus(telemetry: telemetry, size: 10.5)
                 }
                 if isKeyFocused {

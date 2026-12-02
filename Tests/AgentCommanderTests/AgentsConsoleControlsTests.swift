@@ -8,7 +8,26 @@ import Testing
                            platform: .localMac, location: "main", locationIsBranch: true, task: "",
                            output: "", error: nil, state: .idle, isCoordinator: false,
                            lineage: ["run"], control: control, request: nil, startedAt: nil,
-                           checkout: "/workspace/target", promptCapabilities: .init(resourceLink: true))
+                           checkout: "/workspace/target",
+                           details: WorkerConsolePresentation(promptCapabilities: .init(resourceLink: true)).details)
+    }
+
+    @Test func workerSnapshotsCompareTheirConsoleStateByValue() {
+        let original = worker(.held)
+        var updated = worker(.held)
+        #expect(original == updated)
+
+        var console = updated.console
+        console.queuedFollowUps = 1
+        updated.details = console.details
+        #expect(original != updated)
+        #expect(updated.console == console)
+        #expect(original.console.queuedFollowUps == 0)
+
+        updated.details = WorkerConsolePresentation().details
+        #expect(updated.details == nil)
+        #expect(updated.console == WorkerConsolePresentation())
+        #expect(PresentationDetails(1) != PresentationDetails("1"))
     }
 
     @Test func aWorkerConsoleRoutesControlAndFollowUpToItsExactWorker() async throws {

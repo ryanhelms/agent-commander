@@ -327,8 +327,8 @@ extension PrettyACPConsole {
                   // The open call's approval anchor holds whoever answers: the developer's request,
                   // or the one the worker's owner answers. Only the form and the actions differ.
                   choiceRequestPending: !(worker.anchoringRequest?.choices.isEmpty ?? true),
-                  reportsProgress: worker.claudeProgress != nil,
-                  reportedPhase: worker.claudeProgress?.evidence?.phase,
+                  reportsProgress: worker.console.claudeProgress != nil,
+                  reportedPhase: worker.console.claudeProgress?.evidence?.phase,
                   isCoordinator: worker.isCoordinator,
                   // The request's own resolution over this same transcript: the call its
                   // permission names, or for a request that names none, the one open call.
@@ -337,7 +337,7 @@ extension PrettyACPConsole {
                   awaitingApproval: .resolved(worker.anchoringRequest?.awaitingApprovalToolID),
                   exactApprovalToolID: worker.anchoringRequest?.exactApprovalToolID,
                   stories: stories ?? .form(for: worker.request, reply: reply),
-                  background: worker.backgroundJobs, turnIsRunning: worker.turnIsRunning,
+                  background: worker.console.backgroundJobs, turnIsRunning: worker.turnIsRunning,
                   waitingOwner: worker.waitsOnOwner)
     }
 

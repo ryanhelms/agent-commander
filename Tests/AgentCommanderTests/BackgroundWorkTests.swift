@@ -273,8 +273,8 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
         let run = Run(id: "r-1", project: "p", path: "/tmp", task: "t", client: "claude", coordinatorID: coordinator.id,
                       status: "completed", workers: [coordinator, reader], requests: [])
         let content = RunContent(run: run)
-        #expect(content.coordinator?.backgroundJobs.map(\.id) == ["worker:" + reader.id])
-        #expect(content.wall.workers.first?.backgroundJobs.isEmpty == true)
+        #expect(content.coordinator?.console.backgroundJobs.map(\.id) == ["worker:" + reader.id])
+        #expect(content.wall.workers.first?.console.backgroundJobs.isEmpty == true)
     }
 
     /// The same reading over the service's own records, when a saved snapshot is named.
@@ -291,7 +291,7 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
             let ids = Set((run.workers ?? []).map(\.id))
             for worker in (content.coordinator.map { [$0] } ?? []) + content.wall.workers {
                 delegations += worker.transcript.filter { CommanderCall(entry: $0)?.tool == .delegate }.count
-                for job in worker.backgroundJobs {
+                for job in worker.console.backgroundJobs {
                     found += 1
                     print("background job:", worker.name, job.id, job.state, "→", job.line(connected: true).sentence.plain)
                     if job.kind == .worker || job.kind == .stop { #expect(ids.contains(job.recordID)) }

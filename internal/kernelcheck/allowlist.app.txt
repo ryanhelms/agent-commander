@@ -16,21 +16,15 @@
 #
 # which rewrites only an allow-list with stale entries and never adds one.
 
-[5.2] Agents and Projects, app half: 14 entries in 3 files
+[5.2] Agents and Projects, app half: 8 entries in 3 files
 Sources/AgentCommander/CockpitView.swift
     WallLiveWork
 Sources/AgentCommander/Components.swift
     BackgroundJob
-    ClaudeProgressTrack
     CommanderCallFacts
     CommanderWorkflow
-    FollowUpReceipts
-    InterruptReceiptStatement
     ProviderTelemetry
-    QueuedFollowUp
     TranscriptOrigin
-    WorkerInputOwner
-    WorkerPromptCapabilities
 Sources/AgentCommander/ShellLive.swift
     WallLiveWork
     WallLiveWorkActions

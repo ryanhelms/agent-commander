@@ -325,10 +325,11 @@ extension SystemPlugins {
     @MainActor static func workerConsoleActions(
         for worker: WorkerPresentation, variant: WorkerPaneVariant, in intents: WorkspaceIntents,
         ui: CockpitPresentationState, allowsControl: Bool, openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
-        confirmStop: @escaping () -> Void
+        confirmStop: @escaping () -> Void, openBlockingRequest: ((RequestPresentation) -> Void)? = nil
     ) -> WorkerTileActions {
         WorkerTileActions(agentsWorker: worker, variant: variant, intents: intents,
-                          console: consoleIntents(in: ui), allowsControl: allowsControl, openWorker: openWorker, focusWorker: focusWorker, confirmStop: confirmStop)
+                          console: consoleIntents(in: ui), allowsControl: allowsControl, openWorker: openWorker,
+                          focusWorker: focusWorker, confirmStop: confirmStop, openBlockingRequest: openBlockingRequest)
     }
 
     static func showsWorkerRegion(in run: RunContent?, zoomedRemoteWorkerID: String?) -> Bool {

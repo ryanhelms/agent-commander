@@ -76,6 +76,8 @@ The Agents transcript translator builds entries from the existing AG-UI messages
 
 The Agents window session supplies source inspection from the live store and the console displays it only for the selected worker. Agents owns the console-specific follow-up, interrupt, approval, and availability projections. Needs You owns the attention stack shared by the focused panel and picture-in-picture.
 
+Agents builds a typed snapshot for each worker console, including queued and interrupted work, reported progress, and input ownership. The shared worker presentation carries that snapshot as an equatable value, so console-only changes still update the worker views and empty details remain absent. Agents selects the receipt's exact blocking request and the window opens it through its existing route. [Worker snapshot tests](../../Tests/AgentCommanderTests/AgentsConsoleControlsTests.swift) · [Follow-up routing test](../../Tests/AgentCommanderTests/FollowUpReceiptTests.swift)
+
 The window router uses the wall review destination from the composition root for both opening a hand-off and naming its landing breadcrumb. The wall keeps the canonical place and the router retains its existing fallback for unavailable reviews. [Window route tests](../../Tests/AgentCommanderTests/CommanderWindowRouterTests.swift)
 
 ## Phase 5 New Run ownership

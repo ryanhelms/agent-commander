@@ -47,10 +47,10 @@ import Testing
                       status: "running", workers: [coordinator, reader], requests: [ask])
         let content = RunContent(run: run)
         let presented = try #require(content.coordinator)
-        #expect(!presented.backgroundJobs.isEmpty)
+        #expect(!presented.console.backgroundJobs.isEmpty)
         // Coordinator, wall tile and focused worker draw a worker through this initialiser.
         let console = ConsoleHost(worker: presented, density: .regular)
-        #expect(console.input.background == presented.backgroundJobs)
+        #expect(console.input.background == presented.console.backgroundJobs)
         #expect(console.input.consoleID == presented.id)
         // The PiP draws the asking worker's recent window with that worker's jobs.
         let request = try #require(content.awaiting.first)
@@ -86,7 +86,7 @@ import Testing
         #expect(live.isActive && !live.isDisconnected && live.trailing == nil)
         #expect(running.awaiting.first?.workerTurnIsRunning == true)
         // The coordinator's line for the child is the child's own live sentence, in table A's words.
-        let job = try #require(running.coordinator?.backgroundJobs.first { $0.kind == .worker })
+        let job = try #require(running.coordinator?.console.backgroundJobs.first { $0.kind == .worker })
         #expect(job.line(connected: true).sentence.plain == "asker: Waiting for a reply")
         #expect(job.line(connected: true).mark == .spinner)
 

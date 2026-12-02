@@ -127,7 +127,7 @@ extension ConsoleHost {
         self.init(ConsoleViewInput(consoleID: worker.id, name: worker.name, entries: worker.transcript,
                                    rawOutput: worker.output, density: density, horizontalInset: horizontalInset,
                                    live: live, reportsAsCoordinator: reportsAsCoordinator,
-                                   background: worker.backgroundJobs, waiting: waiting))
+                                   background: worker.console.backgroundJobs, waiting: waiting))
     }
 
     /// The asking worker's console in the PiP: its current turn, cut to the recent part, with its

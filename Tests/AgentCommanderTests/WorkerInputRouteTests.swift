@@ -89,7 +89,7 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
                       [question("q-1", worker: "child")])
         let child = try presented("child", in: RunContent(run: run))
         #expect(child.statusLabel == "Waiting for parent")
-        #expect(child.inputOwner?.phrase == "parent")
+        #expect(child.console.inputOwner?.phrase == "parent")
         #expect(model(run).needsYou.pending.isEmpty)
     }
 
@@ -210,7 +210,7 @@ private func presented(_ id: String, in content: RunContent) throws -> WorkerPre
         #expect(content.awaiting.map(\.id) == ["q-escalate"])
         #expect(content.coordinator?.request?.id == "q-escalate")
         #expect(content.coordinator?.observedRequests.isEmpty == true)
-        #expect(content.coordinator?.inputOwner == nil)
+        #expect(content.coordinator?.console.inputOwner == nil)
         #expect(content.awaiting.first?.workerIsCoordinator == true)
     }
 

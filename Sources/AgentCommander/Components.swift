@@ -399,6 +399,29 @@ struct RequestPresentation: Identifiable, Equatable {
     }
 }
 
+/// A feature-owned value carried alongside shared presentation fields. The shell can compare
+/// snapshots without knowing the concrete state; the owning feature reads its typed value.
+struct PresentationDetails: Equatable {
+    private let payload: any Equatable
+
+    init(_ value: some Equatable) {
+        payload = value
+    }
+
+    func value<Value>(as type: Value.Type) -> Value? {
+        payload as? Value
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        matches(lhs.payload, rhs.payload)
+    }
+
+    private static func matches<Value: Equatable>(_ lhs: Value, _ rhs: any Equatable) -> Bool {
+        guard Swift.type(of: rhs) == Value.self, let rhs = rhs as? Value else { return false }
+        return lhs == rhs
+    }
+}
+
 struct WorkerPresentation: Identifiable, Equatable {
     let id: String
     let shortID: String
@@ -428,35 +451,12 @@ struct WorkerPresentation: Identifiable, Equatable {
     /// Structured transcript, when the service sends structured messages for this worker. Empty
     /// otherwise, and the surface shows `output` in the terminal well.
     var transcript: [TranscriptEntry] = []
-    /// Follow-ups the service has accepted for this worker and not yet delivered to it.
-    var queuedFollowUps = 0
-    /// The follow-ups the service holds for this worker's next turn, oldest first, as written.
-    var queuedMessages: [QueuedFollowUp] = []
-    /// Every follow-up receipt of a managed local Claude worker, from the service's durable
-    /// `control.messages`, with what a queued one waits for. Nil for every other worker and while
-    /// the service lists none; those keep the `queuedFollowUps` cue.
-    var followUpReceipts: FollowUpReceipts? = nil
-    /// The service has been asked to interrupt this worker's current turn and has not done so yet.
-    var interruptRequested = false
-    /// The service's receipt for the latest interrupt of this worker, with the last confirmed step
-    /// and outcome, addressed to its original turn. Nil from an older service and for a coordinator,
-    /// whose surfaces keep the `interruptRequested` cue.
-    var interruptReceipt: InterruptReceiptStatement? = nil
-    /// Short ID of this worker's most recent answered request whose delivery the service could not
-    /// confirm. The answer was accepted; whether the worker received it is unknown.
-    var unconfirmedReply: String? = nil
     /// The persistent SSH link to this worker's host is reconnecting. `state` is still the
     /// worker's own turn state, and a pending request can still be answered.
     var hostIsReconnecting = false
     /// The provider session the service has bound this worker to. Nil for a legacy or unbound
     /// worker, which has no source inspector and shows its console as before.
     var session: NativeSession? = nil
-    /// What the bound provider session last reported about its consumption. Nil for a worker
-    /// without a session, whose footer shows no usage cue; empty when it has reported nothing.
-    var telemetry: ProviderTelemetry? = nil
-    /// The service's reported progress for a delegated worker on the built-in local Claude
-    /// session. Nil for every other worker, whose footer and Pretty status are unchanged.
-    var claudeProgress: ClaudeProgressTrack? = nil
     /// Whether the bound local Claude adapter has exited or is being checked after a service
     /// restart. Nil for every other worker, whose surfaces and gates are unchanged. Independent of
     /// `state`, which keeps the worker's own Completed, Idle or Unknown.
@@ -466,11 +466,6 @@ struct WorkerPresentation: Identifiable, Equatable {
     var pendingRequests: [RequestPresentation] = []
     /// The worker's checkout as the service reports it. A file link is offered only inside it.
     var checkout: String = ""
-    /// The prompt content the session accepts beyond text, from the service's control record.
-    /// Nil from an older service, and the follow-up then offers no file context.
-    var promptCapabilities: WorkerPromptCapabilities? = nil
-    /// The jobs this worker's calls started, each read from the run by exact ID.
-    var backgroundJobs: [BackgroundJob] = []
     /// The service's own state says a turn is in progress, whatever `state` reads. A worker that
     /// asked the developer a question and waits for the reply inside its turn reads needs-input,
     /// and its turn is still running: the live line spins and the message box queues.
@@ -480,18 +475,7 @@ struct WorkerPresentation: Identifiable, Equatable {
     /// never in `request`, `pendingRequests` or Attention, and no surface offers a reply to them.
     /// Taking control moves them to `pendingRequests` by the same IDs; handing back moves them here.
     var observedRequests: [RequestPresentation] = []
-    /// Who answers this delegated worker's input while the developer does not. Nil for a
-    /// coordinator, and while the developer answers.
-    var inputOwner: WorkerInputOwner? = nil
-
-    /// The owner this worker waits for: it needs input, and none of it is the developer's to give.
-    var waitsOnOwner: WorkerInputOwner? {
-        state == .needsInput && request == nil ? inputOwner : nil
-    }
-
-    /// The status word every surface of this worker reads: "Waiting for coordinator" while its
-    /// owner answers, otherwise the task state's own label.
-    var statusLabel: String { waitsOnOwner?.waitingLabel ?? state.label }
+    var details: PresentationDetails? = nil
 
     var isDisconnected: Bool { state == .disconnected }
 

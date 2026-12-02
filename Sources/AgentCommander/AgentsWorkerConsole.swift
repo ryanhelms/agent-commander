@@ -121,7 +121,7 @@ struct WorkerTile: View {
                ProviderAvailability.allowsControl(worker.providerAvailability), let sendInput = actions.sendInput {
                 // The message box: it queues while a turn runs, and Stop interrupts the turn.
                 PrettyComposer(workerName: worker.name, isWorking: worker.isInTurn,
-                               queued: worker.queuedMessages, send: sendInput, context: actions.followUpContext,
+                               queued: worker.console.queuedMessages, send: sendInput, context: actions.followUpContext,
                                removeQueued: actions.removeQueued, stop: actions.interrupt)
             }
         }
@@ -174,8 +174,8 @@ struct WorkerTile: View {
     /// first output the tile shows its task.
     private var plainConsole: some View {
         ConsoleHost(worker: worker, density: .compact,
-                    live: PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.claudeProgress != nil,
-                                     reportedPhase: worker.claudeProgress?.evidence?.phase,
+                    live: PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.console.claudeProgress != nil,
+                                     reportedPhase: worker.console.claudeProgress?.evidence?.phase,
                                      turnIsRunning: worker.turnIsRunning),
                     waiting: .waiting(for: worker.name, task: worker.task))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -202,8 +202,8 @@ struct WorkerTile: View {
                 PrettyACPConsole(worker: worker, session: session, reply: reply)
             } else {
                 ConsoleHost(worker: worker, density: .regular, horizontalInset: 21,
-                            live: PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.claudeProgress != nil,
-                                             reportedPhase: worker.claudeProgress?.evidence?.phase,
+                            live: PrettyLive(state: worker.state, workerName: worker.name, reportsProgress: worker.console.claudeProgress != nil,
+                                             reportedPhase: worker.console.claudeProgress?.evidence?.phase,
                                              turnIsRunning: worker.turnIsRunning))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .layoutPriority(1)
@@ -246,7 +246,7 @@ struct WorkerTile: View {
     }
 
     @ViewBuilder private var progressRow: some View {
-        if let track = worker.claudeProgress,
+        if let track = worker.console.claudeProgress,
            ClaudeProgressDisplay(track: track, state: worker.state, now: Date()).isVisible {
             // The availability strip above, or the interrupt row below, already offers the source,
             // so it is offered once.
@@ -264,13 +264,13 @@ struct WorkerTile: View {
     /// The receipt shown on this surface: always in the focused worker, and on the wall only while
     /// its outcome is unresolved or unknown. Nil from an older service.
     private var shownInterruptReceipt: InterruptReceiptStatement? {
-        worker.interruptReceipt.flatMap { $0.isShown(focused: isFocusedVariant) ? $0 : nil }
+        worker.console.interruptReceipt.flatMap { $0.isShown(focused: isFocusedVariant) ? $0 : nil }
     }
 
     /// The interrupt row offers the read-only source while its outcome is unresolved or unknown,
     /// unless the availability strip already does.
     private var interruptOffersSource: Bool {
-        InterruptReceiptStatement.rowOffersSource(worker.interruptReceipt, focused: isFocusedVariant,
+        InterruptReceiptStatement.rowOffersSource(worker.console.interruptReceipt, focused: isFocusedVariant,
                                                   hasSource: source != nil,
                                                   availability: worker.providerAvailability)
     }
@@ -293,7 +293,7 @@ struct WorkerTile: View {
     /// the receipt still awaiting an outcome first, with what it waits for, then the retained latest
     /// outcome. Passive apart from opening the blocking request by its ID.
     @ViewBuilder private var followUpRow: some View {
-        if isFocusedVariant, let receipts = worker.followUpReceipts, receipts.isShown {
+        if isFocusedVariant, let receipts = worker.console.followUpReceipts, receipts.isShown {
             FollowUpReceiptStatus(receipts: receipts, size: 11, openBlocker: actions.openFollowUpBlocker)
                 .padding(.horizontal, 21).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -327,7 +327,7 @@ struct WorkerTile: View {
                     .accessibilityLabel("Show the next of \(further + 1) pending requests from \(worker.name)")
             }
             // An answer the service accepted and could not confirm as delivered.
-            if isFocusedVariant, let unconfirmed = worker.unconfirmedReply {
+            if isFocusedVariant, let unconfirmed = worker.console.unconfirmedReply {
                 Text("reply \(unconfirmed) delivery unknown").font(Term.font(size - 1)).foregroundStyle(Term.amber)
                     .lineLimit(1).fixedSize()
                     .help("Your reply to request \(unconfirmed) was accepted. Whether \(worker.name) received it is unknown.")
@@ -335,18 +335,18 @@ struct WorkerTile: View {
             }
             // What the service reports about the developer's own requests to this worker. A
             // receipt's row above says more, so the generic cue is only for an older service.
-            if isFocusedVariant, worker.interruptRequested, worker.interruptReceipt == nil {
+            if isFocusedVariant, worker.console.interruptRequested, worker.console.interruptReceipt == nil {
                 Text("interrupt requested").font(Term.font(size - 1)).foregroundStyle(Term.amber)
                     .lineLimit(1).fixedSize()
                     .accessibilityLabel("Interrupt requested for \(worker.name)")
             }
             // The follow-up row above says more for a managed local Claude worker.
-            if isFocusedVariant, worker.followUpReceipts == nil, worker.queuedFollowUps > 0 {
-                Text(worker.queuedFollowUps == 1 ? "1 follow-up queued" : "\(worker.queuedFollowUps) follow-ups queued")
+            if isFocusedVariant, worker.console.followUpReceipts == nil, worker.console.queuedFollowUps > 0 {
+                Text(worker.console.queuedFollowUps == 1 ? "1 follow-up queued" : "\(worker.console.queuedFollowUps) follow-ups queued")
                     .font(Term.font(size - 1)).foregroundStyle(Term.cyan)
                     .lineLimit(1).fixedSize()
             }
-            if let telemetry = worker.telemetry {
+            if let telemetry = worker.console.telemetry {
                 ProviderUsageStatus(telemetry: telemetry, size: size - 1)
             }
             // A normal worker keeps the ownership cue. While exited or checking there is no usable
@@ -362,8 +362,8 @@ struct WorkerTile: View {
                                isKeyFocused: isKeyFocused, handBack: actions.handBack,
                                takeControl: isFocusedVariant ? actions.takeControl : nil,
                                isBusy: actions.isBusy, size: size - 0.5,
-                               handBackNote: isFocusedVariant ? worker.followUpReceipts?.handBackNote : nil,
-                               handBackStatement: isFocusedVariant ? worker.followUpReceipts?.handBackStatement : nil)
+                               handBackNote: isFocusedVariant ? worker.console.followUpReceipts?.handBackNote : nil,
+                               handBackStatement: isFocusedVariant ? worker.console.followUpReceipts?.handBackStatement : nil)
             }
         }
     }
@@ -428,7 +428,7 @@ struct WorkerTile: View {
         if worker.hostIsReconnecting { parts.append("host reconnecting") }
         if let availability = worker.availabilityStatement { parts.append(availability.summary) }
         // The phase only: the advancing age and freshness are read from the footer cue itself.
-        if let evidence = worker.claudeProgress?.evidence {
+        if let evidence = worker.console.claudeProgress?.evidence {
             parts.append("Claude last reported \(evidence.phase.label.lowercased())")
         }
         if let availability = worker.availabilityStatement {
@@ -442,14 +442,14 @@ struct WorkerTile: View {
         }
         if let receipt = shownInterruptReceipt {
             parts.append(receipt.summary)
-        } else if worker.interruptRequested, worker.interruptReceipt == nil {
+        } else if worker.console.interruptRequested, worker.console.interruptReceipt == nil {
             parts.append("interrupt requested")
         }
-        if let receipts = worker.followUpReceipts {
+        if let receipts = worker.console.followUpReceipts {
             if isFocusedVariant, receipts.isShown { parts.append(receipts.summary) }
-            else if worker.queuedFollowUps > 0 { parts.append("\(worker.queuedFollowUps) follow-ups queued") }
-        } else if worker.queuedFollowUps > 0 {
-            parts.append("\(worker.queuedFollowUps) follow-ups queued")
+            else if worker.console.queuedFollowUps > 0 { parts.append("\(worker.console.queuedFollowUps) follow-ups queued") }
+        } else if worker.console.queuedFollowUps > 0 {
+            parts.append("\(worker.console.queuedFollowUps) follow-ups queued")
         }
         if let request = worker.request {
             parts.append(request.isWorkerDisconnected
@@ -459,12 +459,12 @@ struct WorkerTile: View {
                 : "request \(request.shortID) waiting")
         }
         // A request its owner answers is named, and never as something the developer can do.
-        if let owner = worker.inputOwner {
+        if let owner = worker.console.inputOwner {
             for request in worker.observedRequests {
                 parts.append("request \(request.shortID) waiting for \(owner.phrase)")
             }
         }
-        if let unconfirmed = worker.unconfirmedReply { parts.append("reply to request \(unconfirmed) delivery unknown") }
+        if let unconfirmed = worker.console.unconfirmedReply { parts.append("reply to request \(unconfirmed) delivery unknown") }
         return parts.joined(separator: ", ")
     }
 }

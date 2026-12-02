@@ -1343,10 +1343,6 @@ struct CockpitScreen: View {
         let further = worker.allRequests.dropFirst()
         let openFurtherRequest: (() -> Void)? = (further.first { $0.id != ui.activeRequestID } ?? further.first)
             .map { request in { open(request) } }
-        // The exact pending request a queued follow-up waits for, through the same ID routing: its
-        // inline form when it is the one shown there, otherwise Attention. Never Next request.
-        let openFollowUpBlocker: (() -> Void)? = worker.followUpReceipts?.blockingRequest
-            .map { request in { open(request) } }
         // Harness availability is supplied to the Agents operations, along with the window's
         // current focus and existing confirmation route.
         let controlAllowed = ProviderAvailability.allowsControl(worker.providerAvailability)
@@ -1354,11 +1350,11 @@ struct CockpitScreen: View {
             for: worker, variant: variant, in: actions, ui: ui, allowsControl: controlAllowed,
             openWorker: { toggleZoom(worker.id) },
             focusWorker: { if ui.zoomedWorkerID != worker.id { toggleZoom(worker.id) } },
-            confirmStop: { ui.stopWorkerCandidate = StopWorkerCandidate(id: worker.id, name: worker.name) })
+            confirmStop: { ui.stopWorkerCandidate = StopWorkerCandidate(id: worker.id, name: worker.name) },
+            openBlockingRequest: { request in open(request) })
         tileActions.toggleZoom = { toggleZoom(worker.id) }
         tileActions.openRequest = openRequest
         tileActions.openFurtherRequest = openFurtherRequest
-        tileActions.openFollowUpBlocker = openFollowUpBlocker
         tileActions.copyID = { copy(worker.id) }
         tileActions.share = MultiplayerShareLauncher.action(.agent(id: worker.id, name: worker.name))
         let rich = actions.offersWorkerOperations
