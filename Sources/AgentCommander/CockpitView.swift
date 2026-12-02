@@ -114,8 +114,6 @@ final class CockpitPresentationState {
             self.needsYouReview.isSettled = true
         }
     }
-    /// The network pages' own selections and each row's last result.
-    let networkPages = NetworkPagesLiveState()
     /// The window's own place, reads and drafts on the Teams pages.
     let teamsPages = TeamsPagesLiveState()
     /// The harness shown in the Harnesses inspector. Nil shows the place's first.
@@ -2581,9 +2579,6 @@ struct WorkspaceScreenProbe: NSViewRepresentable {
 struct CockpitView: View {
     @Environment(ConsoleDisclosureStore.self) private var disclosures
     let model: CommanderWindowServices
-    /// The network tray's model. The main window reads it and calls its intents; it owns nothing
-    /// of the network's.
-    private let network = MultiplayerModel.shared
     @State private var ui = CockpitView.initialState()
     /// Each system plugin's state for this window (WindowSessions.swift), filled once in `body`.
     @State private var sessions = WindowSessions()
@@ -2653,11 +2648,9 @@ struct CockpitView: View {
             // The tray's "Open in Agent Commander" arrives here (CommanderWindowRouter.swift). A
             // request sent while the window was closed is handed over as it reopens.
             .onAppear {
-                let ui = ui, network = network, model = model, sessions = sessions
+                let ui = ui, model = model, sessions = sessions
                 routerAttachment = CommanderWindowRouter.shared.attach({ request in
-                    // The sessions' own inputs say whether the person is an admin, so Admin is a place.
-                    let places = LiveShell.places(network: ShellNetwork(model: network), inputs: sessions.navigationInputs)
-                    request.destination(in: CommanderOpenCatalog(places: places, model: network)).show(in: ui, model: network)
+                    sessions.openWindowRequest(request, in: ui)
                 }, follow: { link in
                     // An agentcommander://run/… or …/project/… link, also one that waited for a cold launch.
                     Self.follow(link, in: ui, model: model)
@@ -2759,25 +2752,11 @@ struct CockpitView: View {
     private func installedSessions() -> WindowSessions {
         let sessions = sessions
         guard !sessions.holdsLiveSessions else { return sessions }
-        let ui = ui, model = model, network = network
-        let networkSession = SystemPlugins.makeNetworkWindowSession(model: network, in: ui, sessions: sessions) {
-            model.workspacePresentation.selected?.wall.workers.map(\.id) ?? []
-        }
-        let actions = networkSession.actions
+        let ui = ui, model = model
         // Each is filed under its plugin's ID (SystemPluginList.swift).
         sessions.installLive(
             agents: model.agentsSession,
-            network: networkSession,
-            teamsPage: { place, go in
-                AnyView(LiveTeamsPage(place: place, model: network, state: ui.teamsPages, go: go,
-                                      share: { resource, server in
-                                          // The grant sheet is the network pages' own, on Shared.
-                                          guard actions.answers.prepareGrant(server, nil, resource, []) else { return }
-                                          ui.networkPages.selection.grant = server
-                                          go(NetworkPlace.shared)
-                                      },
-                                      recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
-            },
+            ui: ui,
             hosts: { model.hostsContext },
             harnesses: { HarnessesContext(feed: model.harnesses) },
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),

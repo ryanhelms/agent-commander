@@ -66,6 +66,24 @@ struct NetworkToolbarHost {
         return NetworkPlace.approvals
     }
 
+    /// Opens Shared for a Teams resource after preparing the grant on its exact server.
+    /// The session's page hosts the sheet, leaving the tray and other windows' selections alone.
+    func shareTeamsResource(_ resource: String, on server: String) -> String? {
+        guard let pages, actions.answers.prepareGrant(server, nil, resource, []) else { return nil }
+        pages.selection.grant = server
+        return NetworkPlace.shared
+    }
+
+    func containsWindowItem(_ item: CommanderOpenRequest.Item, on server: String) -> Bool {
+        guard let model else { return false }
+        return NetworkWindowRoutes.contains(item, on: server, model: model)
+    }
+
+    func openWindowItem(_ item: CommanderOpenRequest.Item, on server: String, in ui: CockpitPresentationState) {
+        guard let model, let pages else { return }
+        NetworkWindowRoutes.show(item, on: server, in: ui, state: pages, model: model)
+    }
+
     var network: ShellNetwork { readNetwork() }
     /// The host menu is available only when this window's model has relay controls.
     var toolbarHost: NetworkToolbarHost? { readToolbarHost() }
@@ -76,7 +94,7 @@ struct NetworkToolbarHost {
 
 extension NetworkWindowSession {
     /// Creates the live window's session. The page and wall use the same Network state and actions.
-    static func live(model: MultiplayerModel, pages: NetworkPagesLiveState,
+    static func live(model: MultiplayerModel, pages: NetworkPagesLiveState = NetworkPagesLiveState(),
                      workerIDs: @escaping @MainActor () -> [String],
                      showPanel: @escaping @MainActor () -> Void) -> NetworkWindowSession {
         let actions = ShellNetworkActions(

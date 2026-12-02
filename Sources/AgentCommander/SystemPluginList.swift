@@ -32,14 +32,6 @@ extension ShellNetwork {
 }
 
 extension SystemPlugins {
-    @MainActor static func makeNetworkWindowSession(model: MultiplayerModel, in ui: CockpitPresentationState,
-                                                    sessions: WindowSessions,
-                                                    workerIDs: @escaping @MainActor () -> [String]) -> NetworkWindowSession {
-        .live(model: model, pages: ui.networkPages, workerIDs: workerIDs,
-              // The window owns the sessions, and the Network actions can outlive this call.
-              showPanel: { [weak sessions] in sessions?.showNetworkPanel() })
-    }
-
     @MainActor static func networkRepositoryShare(path: String, name: String, in sessions: WindowSessions?) -> (() -> Void)? {
         NetworkWindowSession.shareAction(.repo(path: path, name: name), in: sessions?.networkSession)
     }
@@ -73,16 +65,6 @@ extension SystemPlugins {
     @MainActor static func remoteControlDock(for workerID: String, in sessions: WindowSessions?,
                                               go: @escaping (String) -> Void) -> some View {
         networkWall(in: sessions).controlDock(for: workerID, go: go)
-    }
-
-    @MainActor static func hasRemoteWindowWorker(_ resource: String, on server: String,
-                                                 model: MultiplayerModel) -> Bool {
-        NetworkWindowRoutes.remoteWorker(resource, on: server, among: model.share.remoteWorkers) != nil
-    }
-
-    @MainActor static func showNetworkWindowItem(_ item: CommanderOpenRequest.Item, on server: String,
-                                                in ui: CockpitPresentationState, model: MultiplayerModel) {
-        NetworkWindowRoutes.show(item, on: server, in: ui, model: model)
     }
 }
 
@@ -138,23 +120,45 @@ extension WindowSessions {
         NetworkWindowSession.openInboxSource(id, in: networkSession)
     }
 
+    func openWindowRequest(_ request: CommanderOpenRequest, in ui: CockpitPresentationState) {
+        // The sessions' own inputs say whether the person is an admin, so Admin is a place.
+        let places = LiveShell.places(network: network, inputs: navigationInputs)
+        let catalog = CommanderOpenCatalog(places: places) { [self] item, server in
+            networkSession?.containsWindowItem(item, on: server) == true
+        }
+        request.destination(in: catalog).show(in: ui, sessions: self)
+    }
+
+    func openNetworkWindowItem(_ item: CommanderOpenRequest.Item, on server: String, in ui: CockpitPresentationState) {
+        networkSession?.openWindowItem(item, on: server, in: ui)
+    }
+
     /// True once the live window filed its sessions, so it files them once.
     var holdsLiveSessions: Bool { agents != nil }
 
     /// Files the live window's sessions, each under its plugin's ID. The window hands over what
     /// reads its models: a session it already holds, or the closures a plugin's session reads.
-    func installLive(agents: AgentsWindowSession, network: NetworkWindowSession,
-                     teamsPage: @escaping NetworkWindowSession.Page,
+    func installLive(agents: AgentsWindowSession, ui: CockpitPresentationState,
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
                      harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
                      pluginSource: CommanderWindowServices,
                      mqtt: @escaping @MainActor () -> MQTTContext?) {
+        let model = MultiplayerModel.shared
+        let network = NetworkWindowSession.live(model: model, workerIDs: {
+            pluginSource.workspacePresentation.selected?.wall.workers.map(\.id) ?? []
+        }, showPanel: { [weak self] in self?.showNetworkPanel() })
         install(agents, for: AgentsSystemPlugin.pluginID)
         install(network, for: NetworkSystemPlugin.pluginID)
-        // People reads the network tray's model: the one model every window and the tray share.
-        install(PeopleWindowSession(model: .shared), for: PeopleSystemPlugin.pluginID)
-        install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID)
+        // People and Teams read the same model that every window and the tray share.
+        install(PeopleWindowSession(model: model), for: PeopleSystemPlugin.pluginID)
+        install(TeamsWindowSession { place, go in
+            AnyView(LiveTeamsPage(place: place, model: model, state: ui.teamsPages, go: go,
+                                  share: { resource, server in
+                                      if let destination = network.shareTeamsResource(resource, on: server) { go(destination) }
+                                  },
+                                  recommendations: pluginSource.pluginReleases.recommendationsContext(plugins: pluginSource.plugins)))
+        }, for: TeamsSystemPlugin.pluginID)
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
         install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)

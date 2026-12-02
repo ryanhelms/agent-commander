@@ -30,10 +30,11 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-read")
         defer { model.close() }
         let ui = CockpitPresentationState()
-        let state = ui.networkPages
+        let state = NetworkPagesLiveState()
+        let sessions = Self.window(model, pages: state)
         let (intents, actions) = Self.pages(model, state)
         func open(_ place: String, _ item: CommanderOpenRequest.Item, on server: String) {
-            CommanderOpenDestination(place: place, server: server, item: item).show(in: ui, model: model)
+            sessions.openWindowRequest(.init(place: place, server: server, item: item), in: ui)
             #expect(ui.shellPlace == place)
         }
         // The tray is on a form the person is filling in.
@@ -42,7 +43,10 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
 
         let handoff = try #require(model.share.allHandoffs.first)
         open(NetworkPlace.handoffs, .handoff(request: handoff.item.request), on: handoff.server)
-        #expect(state.route == .share(handoff.server, .handoffDetail(request: handoff.item.request)))
+        let route = MultiplayerTrayRoute.share(handoff.server, .handoffDetail(request: handoff.item.request))
+        #expect(state.route == route)
+        open(NetworkPlace.handoffs, .handoff(request: handoff.item.request), on: "unknown-server")
+        #expect(state.route == route)
 
         open(NetworkPlace.threads, .thread(request: handoff.item.request, title: handoff.item.title), on: handoff.server)
         #expect(state.thread == .loading)
@@ -107,6 +111,31 @@ let networkLiveRenderDirectory = ProcessInfo.processInfo.environment["NETWORK_LI
         #expect(SystemPlugins.networkWorkerShare(id: "", name: "Worker", in: available) == nil)
         #expect(SystemPlugins.networkRepositoryShare(path: "/fixture/repo", name: "Repo", in: unavailable) == nil)
         #expect(SystemPlugins.networkWorkerShare(id: "worker-1", name: "Worker", in: unavailable) == nil)
+    }
+
+    @Test func teamsGrantOpensSharedOnlyInItsOwningWindow() async throws {
+        let model = try await MultiplayerRemoteTests.fixtureModel("pages-live-teams-grant")
+        defer { model.close() }
+        let own = NetworkPagesLiveState()
+        let other = NetworkPagesLiveState()
+        let session = try #require(Self.window(model, pages: own).networkSession)
+        let otherSession = try #require(Self.window(model, pages: other).networkSession)
+        let resource = try #require(model.session(Self.home)?.status?.resources.first?.id)
+
+        model.startAddServer()
+        let tray = model.route
+        let original = model.share.grantDraft
+        #expect(otherSession.shareTeamsResource(resource, on: "unknown-server") == nil)
+        #expect(model.share.grantDraft == original)
+        #expect(other.selection.grant == nil)
+
+        #expect(session.shareTeamsResource(resource, on: Self.home) == NetworkPlace.shared)
+        #expect(model.share.grantDraft.server == Self.home)
+        #expect(model.share.grantDraft.resourceID == resource)
+        #expect(model.share.grantDraft.approval == .ask)
+        #expect(own.selection.grant == Self.home)
+        #expect(other.selection.grant == nil)
+        #expect(model.route == tray)
     }
 
     @Test func remoteWallFocusKeysFollowTheWindowsOwnNetworkState() async throws {

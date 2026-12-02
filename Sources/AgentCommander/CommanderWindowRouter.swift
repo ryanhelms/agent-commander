@@ -287,35 +287,10 @@ final class CommanderWindowRouter {
 
 // MARK: - The live window
 
-extension CommanderOpenCatalog {
-    /// What the network model lists now. A thread, an audit log and a reputation are read when
-    /// they open, so they count as known on any saved server.
-    @MainActor init(places: Set<String>, model: MultiplayerModel) {
-        self.init(places: places) { item, server in
-            guard model.server(server) != nil else { return false }
-            let share = model.share, teams = model.share.teams
-            switch item {
-            case .approval(let id): return share.approvals[server]?.contains { $0.id == id } == true
-            case .handoff(let request): return share.handoff(request, on: server) != nil
-            case .fanout(let request): return share.live.fanouts[server]?.contains { $0.id == request } == true
-            case .group(let id): return teams.group(id, on: server) != nil
-            case .workspace(let id, _, _): return teams.workspace(id, on: server) != nil
-            case .host(let resource):
-                return teams.myHosts(on: server).contains { $0.id == resource } || teams.friendHosts(on: server).contains { $0.id == resource }
-            case .knowledge(let id): return teams.item(id, on: server) != nil
-            case .remoteWorker(let resource):
-                return SystemPlugins.hasRemoteWindowWorker(resource, on: server, model: model)
-            case .review(let request): return share.live.review(request, on: server) != nil
-            case .thread, .audit, .reputation, .server, .needsYou: return true
-            }
-        }
-    }
-}
-
 extension CommanderOpenDestination {
     /// Shows this destination in the live window: the place, then the item in the window's own
     /// state. The tray's route is never read or moved.
-    @MainActor func show(in ui: CockpitPresentationState, model: MultiplayerModel) {
+    @MainActor func show(in ui: CockpitPresentationState, sessions: WindowSessions) {
         ui.composingRun = false
         ui.showingRunChooser = false
         ui.shellPlace = place
@@ -327,7 +302,7 @@ extension CommanderOpenDestination {
         let teams = ui.teamsPages.pages
         switch item {
         case .approval, .handoff, .thread, .audit, .fanout, .remoteWorker, .review:
-            SystemPlugins.showNetworkWindowItem(item, on: server, in: ui, model: model)
+            sessions.openNetworkWindowItem(item, on: server, in: ui)
         case .group(let id): teams.selection.group = TeamsKey.make(id, on: server)
         case .workspace(let id, let band, let card):
             let key = TeamsKey.make(id, on: server)

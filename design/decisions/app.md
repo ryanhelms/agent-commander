@@ -56,7 +56,7 @@ Network also owns the direct projection from its live model to `ShellNetwork`. T
 
 The window router still sets the destination and calls the Network item handler through the composition root. `NetworkWindowRoutes.swift` uses the existing Network page actions and selects the first wall hand-off matching both the server and resource. `CommanderWindowRouterTests` covers worker selection and server scope. `NetworkPagesLiveTests` exercises window requests that open a hand-off, thread, and audit log while the tray stays on its current route.
 
-The live Network session builds its page, actions, snapshot and wall in `NetworkWindowSession.swift`. The composition root supplies the existing window's Network page state, a callback for the panel, and a reader for the current run's worker IDs. The session is installed once per window. The snapshot and wall still read current values whenever they draw, and approval countdowns remain in the page.
+The live Network session builds its page, actions, snapshot and wall in `NetworkWindowSession.swift`. The Network session creates the window’s page state. The composition root supplies the shared model, a callback for the panel, and a reader for the current run’s worker IDs. The session is installed once per window. The snapshot and wall still read current values whenever they draw, and approval countdowns remain in the page.
 
 The Network session supplies its observed hosting summary and saved-server state to Network's toolbar. The generic shell keeps the shared chrome contract. The host menu appears only when the service supplies hosting controls. The toolbar tests cover host visibility and the profile separator under both sidebar placements.
 
@@ -67,6 +67,8 @@ The Network window session interprets inbox IDs and opens exact approval reviews
 The Network session owns the live window's viewer on the shared model. A repeated appearance or disappearance does not consume another window's viewer, and reopening takes a new viewer. Repo and worker Share actions take the window's Network model, preserving the shared tray grant flow and the existing fallback for a fixed preview. The live page tests check independent window lifetimes and menu availability for both resource types.
 
 Network supplies the remote wall band, the read-only worker zoom, and the control and suggestion dock through the window composition root. Each surface keeps the session's existing hand-off and review routing, and the band keeps its own hold on the wall feed. The window still places the surfaces and owns keyboard return to an available tile or local pane. The live Network and wall tests cover focus key order, exact routes, and the unchanged remote work and control projections. [Network wall surfaces](../../Sources/AgentCommander/NetworkWallSurfaces.swift) · [Live tests](../../Tests/AgentCommanderTests/NetworkPagesLiveTests.swift)
+
+The live Network session binds the window route catalog and Network item handlers to the same shared model and the same typed page state. The composition root connects Teams’ resource Share action to the Network session, which prepares the grant for the supplied resource and server and opens Shared in that window. The tray keeps its route and another window keeps its own selection. The live tests cover valid and missing routes, exact grant drafts, and independent window selections. [Network window session](../../Sources/AgentCommander/NetworkWindowSession.swift) · [Live tests](../../Tests/AgentCommanderTests/NetworkPagesLiveTests.swift)
 
 ## Phase 5 Plugins inventory ownership
 
