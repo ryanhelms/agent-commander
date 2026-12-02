@@ -90,12 +90,16 @@ struct CommanderOpenRequest: Equatable, Sendable {
     /// start, before any list is read. Where the item's page can look for it, the item is kept
     /// whatever the catalog lists and the page says when nothing lists it.
     var isLink = false
+    /// Some links have a holding page supplied by their feature before any place is listed.
+    var awaitsUnlistedPlace = false
 
-    init(place: String, server: String? = nil, item: Item? = nil, isLink: Bool = false) {
+    init(place: String, server: String? = nil, item: Item? = nil, isLink: Bool = false,
+         awaitsUnlistedPlace: Bool = false) {
         self.place = place
         self.server = server
         self.item = item
         self.isLink = isLink
+        self.awaitsUnlistedPlace = awaitsUnlistedPlace
     }
 }
 
@@ -147,10 +151,8 @@ extension CommanderOpenRequest {
         if case .person = item, place != NetworkPlace.people { return CommanderOpenDestination(place: place) }
         // A linked item its page can look for is kept the same way. Nothing about it is read here,
         // so a target this person can't see opens exactly as one that doesn't exist.
-        if isLink, place == TeamsPlace.workspaceLink, case .workspace = item, let server {
-            return CommanderOpenDestination(place: place, server: server, item: item, isAwaited: true)
-        }
-        if isLink, let item, let server, Self.pageAwaits(item), catalog.places.contains(place) {
+        if isLink, let item, let server,
+           awaitsUnlistedPlace || (Self.pageAwaits(item) && catalog.places.contains(place)) {
             return CommanderOpenDestination(place: place, server: server, item: item, isAwaited: true)
         }
         guard let item, let server, catalog.has(item, server) else { return CommanderOpenDestination(place: place) }

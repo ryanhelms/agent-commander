@@ -59,7 +59,6 @@ extension WindowSessions {
     /// reads its models: a session it already holds, or the closures a plugin's session reads.
     func installLive(agents: AgentsWindowSession, network: NetworkWindowSession,
                      teamsPage: @escaping NetworkWindowSession.Page,
-                     linkedTeamsPlace: @escaping @MainActor () -> String? = { nil },
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
                      harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
@@ -69,7 +68,7 @@ extension WindowSessions {
         install(network, for: NetworkSystemPlugin.pluginID)
         // People reads the network tray's model: the one model every window and the tray share.
         install(PeopleWindowSession(model: .shared), for: PeopleSystemPlugin.pluginID)
-        install(TeamsWindowSession(page: teamsPage, linkedPlace: linkedTeamsPlace), for: TeamsSystemPlugin.pluginID)
+        install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID)
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
         install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
@@ -82,8 +81,6 @@ extension WindowSessions {
     var navigationInputs: ShellNavigationState {
         var state = ShellNavigationState()
         state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
-        state[TeamsSystemPlugin.linkedWorkspaceNavigationKey, as: String.self] =
-            session(TeamsWindowSession.self, for: TeamsSystemPlugin.pluginID)?.linkedPlace()
         return state
     }
 

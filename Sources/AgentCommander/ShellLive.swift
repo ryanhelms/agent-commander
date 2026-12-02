@@ -260,11 +260,10 @@ enum LiveShell {
         let openProject = openRunID.flatMap { id in entries.first { $0.runIDs.contains(id) } }
             ?? openRunPath.flatMap { path in entries.first { $0.path == path } }
         // Each plugin reads the input filed under its own ID (SystemPluginList.swift).
-        var state = ShellNavigationState.system(isOnline: isOnline, runCount: runs.count, projects: entries,
+        let state = ShellNavigationState.system(isOnline: isOnline, runCount: runs.count, projects: entries,
                                                 canOpenFolder: canOpenFolder, needsYou: needsYou, network: network,
                                                 showsHosts: showsHosts, serviceHost: serviceHost,
                                                 harnesses: harnesses, plugins: plugins, inputs: inputs)
-        state.requestedPlace = place
         var navigation = registry.navigation(state, selection: place)
 
         let known = Set(navigation.places.map(\.id))

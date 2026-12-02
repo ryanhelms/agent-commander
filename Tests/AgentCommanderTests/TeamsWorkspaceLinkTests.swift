@@ -20,7 +20,7 @@ import Testing
         }
     }
 
-    @Test func aPendingWorkspaceLinkHasItsOwnPlaceEvenWhenAnotherWorkspaceExists() {
+    @Test func aPendingWorkspaceLinkHasItsOwnPlaceEvenWhenAnotherWorkspaceExists() throws {
         let navigation = ShellLiveTests.navigation(place: TeamsPlace.workspaceLink)
         #expect(navigation.selection == TeamsPlace.workspaceLink)
         #expect(navigation.selectedModeID == "teams")
@@ -28,13 +28,18 @@ import Testing
         let groups = ShellLiveTests.navigation(place: TeamsPlace.groups)
         #expect(groups.place(TeamsPlace.workspaceLink) == nil)
 
-        let removed = TeamsPlace.workspace("removed", on: "relay-1")
-        var inputs = ShellNavigationState()
-        inputs[TeamsSystemPlugin.linkedWorkspaceNavigationKey, as: String.self] = removed
-        let retained = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: removed,
-                                            needsYou: 0, network: ShellLiveTests.network, inputs: inputs)
+        let removed = TeamsPlace.linkedWorkspace("relay-1/removed")
+        let retained = ShellLiveTests.navigation(place: removed)
         #expect(retained.selection == removed)
         #expect(retained.place(removed)?.title == "Workspace link")
+        let listed = try #require(ShellLiveTests.network.workspaces.first)
+        let canonical = LiveShell.team(listed)
+        let key = try #require(TeamsPlace.workspaceKey(of: canonical))
+        let open = TeamsPlace.linkedWorkspace(key)
+        let selected = ShellLiveTests.navigation(place: open)
+        #expect(selected.selection == open)
+        #expect(selected.place(open)?.title == ShellLiveTests.navigation(place: canonical).place(canonical)?.title)
+        #expect(selected.place(canonical) == nil)
     }
 
     @Test func onlyTheViewerScopedWorkspaceOpensAndItsCardIsReadFromItsBoard() async throws {

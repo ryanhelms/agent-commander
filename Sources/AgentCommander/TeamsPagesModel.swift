@@ -29,6 +29,14 @@ enum TeamsPlace {
     /// Shown in the Workspaces group while the person works in no workspace.
     static let workspaces = LiveShell.workspaces
     static let workspaceLink = "teams.workspace-link"
+    private static let linkedWorkspacePrefix = "teams.linked-workspace:"
+
+    static func linkedWorkspace(_ key: String) -> String { linkedWorkspacePrefix + key }
+
+    static func linkedWorkspaceKey(of place: String) -> String? {
+        guard place.hasPrefix(linkedWorkspacePrefix) else { return nil }
+        return String(place.dropFirst(linkedWorkspacePrefix.count))
+    }
     static let groups = "teams.groups"
     static let hosts = "teams.hosts"
     static let knowledge = "teams.knowledge"
@@ -42,10 +50,10 @@ enum TeamsPlace {
 
     /// The `server/workspace` key of a workspace place.
     static func workspaceKey(of place: String) -> String? {
-        place.hasPrefix("team:") ? String(place.dropFirst("team:".count)) : nil
+        linkedWorkspaceKey(of: place) ?? (place.hasPrefix("team:") ? String(place.dropFirst("team:".count)) : nil)
     }
 
-    static func hasPage(_ id: String) -> Bool { id == workspaces || id == workspaceLink || tools.contains(id) || id.hasPrefix("team:") }
+    static func hasPage(_ id: String) -> Bool { id == workspaces || id == workspaceLink || tools.contains(id) || workspaceKey(of: id) != nil }
 
     static func title(_ id: String) -> String {
         switch id {

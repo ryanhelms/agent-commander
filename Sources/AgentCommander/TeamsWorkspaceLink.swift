@@ -28,7 +28,7 @@ struct TeamsWorkspaceLink: Equatable, Sendable {
     }
 
     var key: String { TeamsKey.make(workspace, on: server) }
-    var place: String { TeamsPlace.workspace(workspace, on: server) }
+    var place: String { TeamsPlace.linkedWorkspace(key) }
 
     var url: URL? {
         var values = [("server", server), ("workspace", workspace)]
@@ -39,7 +39,7 @@ struct TeamsWorkspaceLink: Equatable, Sendable {
 
     var request: CommanderOpenRequest {
         CommanderOpenRequest(place: TeamsPlace.workspaceLink, server: server,
-                             item: .workspace(workspace, band: band, card: card), isLink: true)
+                             item: .workspace(workspace, band: band, card: card), isLink: true, awaitsUnlistedPlace: true)
     }
 
     @MainActor func copy() {

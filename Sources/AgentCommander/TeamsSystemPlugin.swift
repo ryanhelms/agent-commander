@@ -8,33 +8,31 @@ import SwiftUI
 /// The page that draws one window's Teams places: a workspace or a team tool.
 @MainActor final class TeamsWindowSession: WindowSession {
     let page: NetworkWindowSession.Page
-    let linkedPlace: @MainActor () -> String?
 
-    init(page: @escaping NetworkWindowSession.Page, linkedPlace: @escaping @MainActor () -> String? = { nil }) {
-        self.page = page
-        self.linkedPlace = linkedPlace
-    }
+    init(page: @escaping NetworkWindowSession.Page) { self.page = page }
 }
 
 struct TeamsSystemPlugin: CommanderSystemPlugin {
     static let pluginID = "commander.teams"
-    static let linkedWorkspaceNavigationKey = pluginID + ".linked-workspace"
     let id = TeamsSystemPlugin.pluginID
     let name = "Teams"
 
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
         // The workspaces and the admin's requests are the network's.
         let network = state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] ?? ShellNetwork()
+        let linkedKey = state.requestedPlace.flatMap(TeamsPlace.linkedWorkspaceKey)
         let teams = network.workspaces.map { pending in
-            CommanderPlace(id: LiveShell.team(pending), title: pending.item.name.multiplayerDisplay,
+            let place = LiveShell.team(pending)
+            let key = TeamsPlace.workspaceKey(of: place)
+            let selection = key == linkedKey ? state.requestedPlace ?? place : place
+            return CommanderPlace(id: selection, title: pending.item.name.multiplayerDisplay,
                            mark: .letter(String(pending.item.name.prefix(1)).uppercased()),
                            count: pending.item.claims.count, countNoun: pending.item.claims.count == 1 ? "claim" : "claims")
         }
         // The Workspaces row stands in while the person works in no workspace.
         var workspaces = teams.isEmpty ? [SystemPlugins.row(LiveShell.workspaces, "Workspaces", "rectangle.3.group")] : teams
         if let place = state.requestedPlace,
-           place == TeamsPlace.workspaceLink ||
-            (place == state[Self.linkedWorkspaceNavigationKey, as: String.self] && !workspaces.contains { $0.id == place }) {
+           (place == TeamsPlace.workspaceLink || linkedKey != nil), !workspaces.contains(where: { $0.id == place }) {
             workspaces.append(SystemPlugins.row(place, "Workspace link", "link"))
         }
         let mode = CommanderMode(id: "teams", title: "Teams", symbol: "rectangle.3.group",
