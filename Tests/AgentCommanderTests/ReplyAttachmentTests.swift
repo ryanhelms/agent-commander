@@ -233,6 +233,16 @@ private actor Reads {
         #expect(ReplyAttachment.find(image, in: records) == .image(expected))
     }
 
+    @Test func aKnownRasterReplyUsesTheSameDecoderAsAToolResult() throws {
+        let image = try mark("image")
+        for (format, data) in try ResultImageTests.retainedRasterFixtures() {
+            let content = #"{"type":"image","mimeType":"\#(format.mediaType)","data":"\#(data.base64EncodedString())"}"#
+            let records = try page([observation(cursor: "c-3", content: content)]).observations
+            let expected = ResultImages(images: [.init(format: format, data: data)], unkept: [])
+            #expect(ReplyAttachment.find(image, in: records) == .image(expected))
+        }
+    }
+
     @Test func unusableOriginalImageBytesKeepTheDeclaredFormatAndNeverUseAURL() throws {
         let image = try mark("image")
         for content in [

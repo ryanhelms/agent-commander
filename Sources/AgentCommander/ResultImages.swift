@@ -45,6 +45,11 @@ struct ResultImages: Equatable, Sendable {
         case png = "image/png"
         case gif = "image/gif"
         case jpeg = "image/jpeg"
+        case jpg = "image/jpg"
+        case tiff = "image/tiff"
+        case bmp = "image/bmp"
+        case webp = "image/webp"
+        case heic = "image/heic"
 
         var mediaType: String { rawValue }
 
@@ -53,7 +58,11 @@ struct ResultImages: Equatable, Sendable {
             switch self {
             case .png: UTType.png.identifier
             case .gif: UTType.gif.identifier
-            case .jpeg: UTType.jpeg.identifier
+            case .jpeg, .jpg: UTType.jpeg.identifier
+            case .tiff: UTType.tiff.identifier
+            case .bmp: UTType.bmp.identifier
+            case .webp: UTType.webP.identifier
+            case .heic: UTType.heic.identifier
             }
         }
 
@@ -216,16 +225,37 @@ struct ResultImages: Equatable, Sendable {
         bytes(encoded, format: .gif, limits: limits)
     }
 
-    /// Whether `data` passes the byte check of `format`. The preview runs it again, so an
-    /// `Image` built from unchecked bytes never reaches ImageIO.
-    static func isWhole(_ data: Data, format: Format, limits: Limits = Limits()) -> Bool {
+    private static func isWhole(_ data: Data, format: Format, limits: Limits) -> Bool {
+        guard hasExpectedContainer(data, format: format, limits: limits) else { return false }
+        switch format {
+        case .png, .gif:
+            // These formats already passed an explicit bounded header and end check.
+            return true
+        default:
+            return imageSource(data, format: format, limits: limits) != nil
+        }
+    }
+
+    private static func hasExpectedContainer(_ data: Data, format: Format, limits: Limits) -> Bool {
         switch format {
         case .png: isWholePNG(data, limits: limits)
         case .gif: isWholeGIF(data, limits: limits)
-        case .jpeg:
+        case .jpeg, .jpg:
             data.starts(with: jpegSignature) && data.suffix(jpegEnd.count).elementsEqual(jpegEnd)
-                && imageSource(data, format: format, limits: limits) != nil
+        case .webp:
+            isWholeWebP(data)
+        case .tiff, .bmp, .heic:
+            // ImageIO checks the declared type, completeness and dimensions before thumbnailing.
+            true
         }
+    }
+
+    private static func isWholeWebP(_ data: Data) -> Bool {
+        let header = [UInt8](data.prefix(12))
+        guard header.count == 12, header[0..<4].elementsEqual("RIFF".utf8),
+              header[8..<12].elementsEqual("WEBP".utf8) else { return false }
+        let size = header[4..<8].reversed().reduce(0) { $0 << 8 | Int($1) }
+        return size == data.count - 8
     }
 
     private static func isWholePNG(_ data: Data, limits: Limits) -> Bool {
@@ -297,12 +327,12 @@ struct ResultImages: Equatable, Sendable {
 
     // MARK: Preview
 
-    /// A format-checked source with bounded dimensions. JPEG must have a complete first image,
-    /// since its start and end markers alone do not validate the intervening segments.
+    /// Checks the format and dimensions before a thumbnail can allocate decoded pixels.
     private static func imageSource(_ data: Data, format: Format, limits: Limits) -> CGImageSource? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let type = CGImageSourceGetType(source), type as String == format.typeIdentifier,
-              format != .jpeg || CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              CGImageSourceGetStatus(source) == .statusComplete,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
@@ -317,7 +347,7 @@ struct ResultImages: Equatable, Sendable {
     /// Only frame 0 is decoded.
     @MainActor static func preview(_ image: Image, maxPixel: Int, limits: Limits = Limits()) -> NSImage? {
         let data = image.data
-        guard data.count <= SourceAttachment.maximumImageBytes, isWhole(data, format: image.format, limits: limits),
+        guard data.count <= SourceAttachment.maximumImageBytes, hasExpectedContainer(data, format: image.format, limits: limits),
               let source = imageSource(data, format: image.format, limits: limits)
         else { return nil }
         let options: [CFString: Any] = [

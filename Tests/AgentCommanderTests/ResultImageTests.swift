@@ -5,6 +5,8 @@ import Testing
 import UniformTypeIdentifiers
 @testable import AgentCommander
 
+private let capturedRasterResult = ProcessInfo.processInfo.environment["PRETTY_RASTER_RECORD"]
+
 /// Issue #122: a Read of a PNG keeps its image twice in the stored record, as Claude's result part
 /// and as ACP tool content. The opened line draws one thumbnail per distinct image and the
 /// sentence gains the `image` tag. Only those two exact forms are read.
@@ -426,9 +428,56 @@ import UniformTypeIdentifiers
         #expect(ResultImages.bytes(Self.encoded(jpeg), format: .jpeg, limits: limits) == nil)
     }
 
+    static func retainedRasterFixtures() throws -> [(ResultImages.Format, Data)] {
+        let image = try #require(NSBitmapImageRep(data: Self.plum))
+        let tiff = try #require(image.representation(using: .tiff, properties: [:]))
+        let bmp = try #require(image.representation(using: .bmp, properties: [:]))
+        // A 16-by-16-pixel swatch encoded with cwebp and macOS ImageIO, respectively.
+        let webp = try #require(Data(base64Encoded: "UklGRh4AAABXRUJQVlA4TBEAAAAvD8ADAAfQx/Y0rv+BiOh/AAA="))
+        let heic = try #require(Data(base64Encoded: "AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAEAAAABAAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAkwziHuRZVNwICBgCogABAAlEAcBhcshEU2QAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAAA3AAAAAW1kYXQAAAAAAAAARwAAADMoAa+i5kaBfP/3OH/D//2jD9V/7IfFzn+5TPdMsmf6IPnCOXKVL3xpIRewr8FbhCTZFcA="))
+        return [(.tiff, tiff), (.bmp, bmp), (.webp, webp), (.heic, heic), (.jpg, try Self.jpeg())]
+    }
+
+    @MainActor @Test func eachSourceRasterFormatWorksInAnExactACPImageResult() throws {
+        #expect(Set(ResultImages.Format.allCases.map(\.mediaType)) == SourceAttachment.rasterTypes)
+        for (format, bytes) in try Self.retainedRasterFixtures() {
+            let content = Self.list(Self.contentPart(Self.encoded(bytes), mediaType: format.mediaType))
+            let record = Self.record(result: "[ACP image] " + format.mediaType, content: content)
+            let image = Self.kept(bytes, format)
+            #expect(record.resultImages == ResultImages(images: [image], unkept: []))
+            let preview = try #require(ResultImages.preview(image, maxPixel: 8))
+            #expect(preview.size.width <= 8 && preview.size.height <= 8)
+            #expect(ResultImages.bytes(Self.encoded(Self.plum), format: format) == nil)
+            var limits = ResultImages.Limits()
+            limits.side = 1
+            #expect(ResultImages.bytes(Self.encoded(bytes), format: format, limits: limits) == nil)
+        }
+    }
+
+    @MainActor @Test(.enabled(if: capturedRasterResult != nil))
+    func actualOwnerScopedACPResultDecodesEveryRetainedRaster() throws {
+        let path = try #require(capturedRasterResult)
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let stored = try JSONDecoder().decode(ToolDetailRecord.self, from: data)
+        let result = try #require(stored.resultImages)
+        #expect(stored.key == "raster-read")
+        #expect(result.images.map(\.format) == [.bmp, .tiff, .heic, .webp, .jpg])
+        #expect(result.unkept.isEmpty)
+        for image in result.images {
+            let preview = try #require(ResultImages.preview(image, maxPixel: 8))
+            #expect(preview.size == NSSize(width: 8, height: 8))
+        }
+    }
+
+    @Test func aShortenedWebPDoesNotPassItsDeclaredRIFFSize() throws {
+        let webp = try #require(Self.retainedRasterFixtures().first { $0.0 == .webp }?.1)
+        #expect(ResultImages.bytes(Self.encoded(webp + Data([0])), format: .webp) == nil)
+        #expect(ResultImages.bytes(Self.encoded(Data(webp.dropLast())), format: .webp) == nil)
+    }
+
     @Test func otherImageTypesAndAudioStayWithTheExistingRenderers() {
         let data = Self.encoded(Self.plum)
-        for type in ["image/webp", "image/heic", "image/svg+xml", "image/gif; charset=x", "audio/wav"] {
+        for type in ["image/heic-sequence", "image/avif", "image/svg+xml", "image/gif; charset=x", "audio/wav"] {
             #expect(Self.record(result: Self.list(Self.resultPart(data, mediaType: type))).resultImages == nil, "\(type)")
             #expect(Self.record(result: nil, content: Self.list(Self.contentPart(data, mediaType: type))).resultImages == nil, "\(type)")
         }
