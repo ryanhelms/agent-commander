@@ -65,3 +65,9 @@ A page's regions read one more role group of the theme, `Theme.Page`, and one `s
 - **Label case.** `Style.LabelCase` only capitalises a label's first letter. Pages keep the lower-case labels Console draws.
 
 Source: `ThemeTokens.swift`, `ThemeAtoms.swift`, `ThemeEnvironment.swift`, `ThemeVocabulary.swift`, `ShellMolecules.swift`, `NetworkPageMolecules.swift`, `TeamsPageMolecules.swift`, `WorkspaceOrganisms.swift`, `WorkspaceMolecules.swift`, `CommanderHostsPage.swift`, `HarnessesPage.swift`, `SetupPages.swift`. Tests: `ThemeTests` and `ThemeContributionsTests` cover the token file, the Console and Black glass contract, and contrast. Status: 179 focused tests passed. Offscreen captures cover pages in all three themes, Hosts, and Harnesses. The signed isolated preview confirmed Quiet on Teams Claims and Network Approvals and preserved the Network selection when Console was restored.
+
+## Phase 5 tray typography
+
+The tray root keeps its existing theme and resolves `type` and `pageType` from Quiet when Quiet is selected. `MultiplayerPanel` uses the stored appearance choice. Components continue to resolve their local roles from the environment. Console and Black glass use the same base tray they already used. Issue [#390](https://github.com/ryanhelms/agent-commander/issues/390), Quiet rollout step 6.
+
+Source: `MultiplayerTray.swift`. `MultiplayerTrayThemeTests` checks that the Quiet tray takes Quiet type and preserves the other tokens, including the status marks and grid. The signed tray stage exercised the Network tab with Quiet enabled.
