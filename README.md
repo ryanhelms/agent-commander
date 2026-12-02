@@ -165,6 +165,8 @@ agentctl run --cwd "Plan the onboarding guide"
 
 Add `--open` after `project open` or `run` to open the exact result in the macOS cockpit. The commands still print the service receipt as JSON. A caller can also open `agentcommander://project/PROJECT_ID` or `agentcommander://run/RUN_ID` using the returned ID on the Mac connected to that service. To watch a new run in the calling terminal, pass its `coordinator_id` to `agentctl terminal observe WORKER_ID`. The same command accepts any worker ID listed by `agentctl show RUN_ID`.
 
+From a Commander-managed session, `agentctl status` reads run status. Add `--wait-seconds N` to wait up to 30 seconds for a status change, and `--wait-for-workers` to return immediately when direct delegated workers have finished their current turns.
+
 Choose **New run**, select a project directory and enter a planning task. For a quick first run, enter the following task in a small project.
 
 > Plan an onboarding note for this project. Delegate a reader-profile worker and a structure-review worker. Have the first worker ask me which audience I’m writing for and wait for my answer. Have the second suggest three headings while I decide. Bring their findings back together.
@@ -248,8 +250,6 @@ Each plugin runs as its own process with a stripped environment, and never recei
 From a Commander-managed worker, `agentctl ask --idempotency-key KEY 'Which option should I use?'` sends a question. Reuse the key when retrying the same question to recover its original receipt; a different question under the same key is rejected. An empty key opts out of retry receipts; other keys are used exactly as supplied. Use `--` before question text that begins with `--`.
 
 From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 'Check the retry budget too.'` queues a follow-up to a worker it controls. Reuse the key for retries of the same message; Commander returns the original receipt and rejects a different message under that key. An empty key opts out of retry receipts; other keys are used exactly as supplied.
-
-From a Commander-managed session, `agentctl status` reads run status. Add `--wait-seconds N` to wait up to 30 seconds for a status change, and `--wait-for-workers` to return immediately when direct delegated workers have finished their current turns.
 
 A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
 
