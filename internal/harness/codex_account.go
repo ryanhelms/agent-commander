@@ -57,7 +57,7 @@ func queryCodexAccount(ctx context.Context, env Env, executable, profile string)
 		return "", ""
 	}
 	defer out.Close()
-	if err := cmd.Start(); err != nil {
+	if err := startCatalogProbe(ctx, cmd); err != nil {
 		return "", ""
 	}
 	stop := sync.OnceFunc(func() {

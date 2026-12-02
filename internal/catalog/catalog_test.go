@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type testTransport func(*http.Request) (*http.Response, error)
@@ -62,5 +63,31 @@ func TestCatalogRejectsInvalidSourceAndAmbiguousIdentifiers(t *testing.T) {
 		if _, err := decode("https://example.test", "https://example.test", []byte(body)); err == nil {
 			t.Errorf("accepted invalid registry %s", body)
 		}
+	}
+}
+
+func TestAdapterCatalogProofRetainsExistingHTTPSRedirectBehavior(t *testing.T) {
+	const address = "https://adapter.example.test/entry?test=fixture"
+	const redirected = "https://distribution.example.test/entry"
+	client := httpsClient(time.Second)
+	client.Transport = testTransport(func(req *http.Request) (*http.Response, error) {
+		response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req, Body: http.NoBody}
+		switch req.URL.String() {
+		case address:
+			response.StatusCode = http.StatusFound
+			response.Header.Set("Location", redirected)
+		case redirected:
+			if got := req.Header.Get("Referer"); got != address {
+				t.Fatalf("adapter redirect lost its existing behavior: Referer %q", got)
+			}
+			response.Body = io.NopCloser(strings.NewReader("fixture"))
+		default:
+			t.Fatalf("unexpected fixture URL: %s", req.URL)
+		}
+		return response, nil
+	})
+	data, err := fetchProof(t.Context(), client, address, 64)
+	if err != nil || string(data) != "fixture" {
+		t.Fatalf("adapter proof redirect returned %q, %v", data, err)
 	}
 }

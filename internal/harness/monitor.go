@@ -23,7 +23,13 @@ import (
 // deadlines and provides a fingerprint fallback on platforms without a watcher.
 type Monitor struct {
 	env               Env
-	entries           []Entry // the embedded catalog, fixed
+	entries           []Entry // active catalog, guarded by mu
+	catalogStateDir   string
+	catalogMu         sync.Mutex // serializes reading and applying verified disk snapshots
+	catalogFiles      [2]os.FileInfo
+	catalogReceipt    SignedCatalogReceipt // guarded by mu
+	entryGenerations  map[string]uint64
+	probeCancels      map[string]context.CancelFunc
 	settingsPath      string
 	interval          time.Duration
 	newWatcher        func() (statusChangeWatcher, error)
@@ -62,7 +68,12 @@ func NewMonitor(stateDir string, env Env) (*Monitor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newMonitor(stateDir, env, entries)
+	m, err := newMonitor(stateDir, env, entries)
+	if err == nil {
+		m.catalogStateDir = stateDir
+		m.syncCatalog()
+	}
+	return m, err
 }
 
 func newMonitor(stateDir string, env Env, entries []Entry) (*Monitor, error) {
@@ -73,6 +84,8 @@ func newMonitor(stateDir string, env Env, entries []Entry) (*Monitor, error) {
 		newWatcher: newStatusChangeWatcher, pathsChanged: make(chan struct{}, 1), statusChanged: make(chan struct{}, 1),
 		credentialChanged: make(chan struct{}, 1),
 		ready:             make(chan struct{}), ctx: ctx, stop: cancel}
+	m.entryGenerations = make(map[string]uint64)
+	m.probeCancels = make(map[string]context.CancelFunc)
 	m.sessions = newSessions(stateDir, env, m.Recheck)
 	raw, err := os.ReadFile(m.settingsPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -97,12 +110,6 @@ func (m *Monitor) Start() {
 
 // Close stops the watch loop.
 func (m *Monitor) Close() { m.stop() }
-
-func (m *Monitor) entry(id string) (Entry, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.entryLocked(id)
-}
 
 func (m *Monitor) entryLocked(id string) (Entry, bool) {
 	for _, e := range m.allLocked() {
@@ -209,7 +216,7 @@ func (m *Monitor) checkAll() {
 	}
 	wg.Wait()
 	m.mu.Lock()
-	for _, e := range m.contributed {
+	for _, e := range m.allLocked() {
 		if !reflect.DeepEqual(initial[e.ID], e) {
 			m.pending[e.ID] = true
 		}
@@ -291,8 +298,8 @@ func (p codexProfile) matches(other codexProfile) bool {
 }
 
 // checkOne publishes a probe together with the identity used for any follow-up.
-func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
-	if m.ctx.Err() != nil {
+func (m *Monitor) checkOne(ctx context.Context, e Entry, generation uint64) (Status, codexProfile) {
+	if ctx.Err() != nil {
 		return Status{}, codexProfile{}
 	}
 	m.mu.Lock()
@@ -304,7 +311,21 @@ func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
 	if e.Contribution != nil {
 		next = checkContributed(m.env, e, settings)
 	} else {
-		next = check(m.ctx, m.env, e, settings, profile, &claude)
+		env := m.env
+		if m.catalogStateDir != "" {
+			env.Run = func(ctx context.Context, dir string, vars []string, argv ...string) ([]byte, int, error) {
+				m.syncCatalog()
+				if err := ctx.Err(); err != nil {
+					return nil, -1, err
+				}
+				return m.env.Run(ctx, dir, vars, argv...)
+			}
+		}
+		next = check(m.catalogProbeContext(ctx, e, generation), env, e, settings, profile, &claude)
+	}
+	m.syncCatalog()
+	if ctx.Err() != nil {
+		return Status{}, codexProfile{}
 	}
 	if e.Managed && m.runCheck != nil {
 		if err := m.runCheck(e.ID); err != nil {
@@ -314,12 +335,12 @@ func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
 	if !profile.matches(observeCodexProfile(m.env, e)) || next.Auth == codexProfileChangedAuth() {
 		next.Auth = codexProfileChangedAuth()
 		profile = codexProfile{}
-		m.markCredentialProfileChanged("codex")
+		m.markCredentialProfileChanged("codex", generation)
 	}
 	if claude.changed || claude.profile != observeClaudeProfile(m.env, e) {
 		next.Auth = claudeProfileChangedAuth()
 		claude = claudeCredentialProbe{}
-		m.markCredentialProfileChanged("claude")
+		m.markCredentialProfileChanged("claude", generation)
 	}
 	observation := CredentialObservation{Profile: profile.identity(), State: next.Auth.State}
 	if e.ID == "claude" {
@@ -328,23 +349,29 @@ func (m *Monitor) checkOne(e Entry) (Status, codexProfile) {
 			observation = CredentialObservation{Profile: claude.profile.id, State: claude.state}
 		}
 	}
-	m.publishEntry(next, &e, &observation)
+	m.syncCatalog()
+	m.publishEntry(next, &e, generation, &observation)
 	return next, profile
 }
 
 // Publish sign-in first. A newer status probe cancels this optional query and
 // supersedes its result.
-func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status, profile codexProfile) {
-	if !profile.matches(observeCodexProfile(m.env, e)) {
-		m.markCredentialProfileChanged("codex")
-		return
-	}
-	account, plan := queryCodexAccount(ctx, m.env, next.Executable, profile.path)
+func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, generation uint64, next Status, profile codexProfile) {
+	m.syncCatalog()
 	if ctx.Err() != nil {
 		return
 	}
 	if !profile.matches(observeCodexProfile(m.env, e)) {
-		m.markCredentialProfileChanged("codex")
+		m.markCredentialProfileChanged("codex", generation)
+		return
+	}
+	account, plan := queryCodexAccount(m.catalogProbeContext(ctx, e, generation), m.env, next.Executable, profile.path)
+	m.syncCatalog()
+	if ctx.Err() != nil {
+		return
+	}
+	if !profile.matches(observeCodexProfile(m.env, e)) {
+		m.markCredentialProfileChanged("codex", generation)
 		return
 	}
 	if account == "" && plan == "" {
@@ -353,25 +380,27 @@ func (m *Monitor) checkCodexAccount(ctx context.Context, e Entry, next Status, p
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	current, ok := m.entryLocked(next.ID)
-	if ctx.Err() == nil && ok && reflect.DeepEqual(current, e) {
+	if ctx.Err() == nil && ok && m.entryGenerations[e.ID] == generation && reflect.DeepEqual(current, e) {
 		next.Auth.Account, next.Auth.Plan = account, plan
 		m.publishLocked(next)
 	}
 }
 
-func (m *Monitor) markCredentialProfileChanged(id string) {
+func (m *Monitor) markCredentialProfileChanged(id string, generation uint64) {
 	m.mu.Lock()
-	m.pending[id] = true
-	m.mu.Unlock()
-	wakeMonitor(m.statusChanged)
+	defer m.mu.Unlock()
+	if _, exists := m.entryLocked(id); exists && m.entryGenerations[id] == generation {
+		m.pending[id] = true
+		wakeMonitor(m.statusChanged)
+	}
 }
 
-func (m *Monitor) publishEntry(next Status, expected *Entry, observation *CredentialObservation) {
+func (m *Monitor) publishEntry(next Status, expected *Entry, generation uint64, observation *CredentialObservation) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// A probe of an entry withdrawn while it ran publishes nothing.
 	entry, current := m.entryLocked(next.ID)
-	if !current || expected != nil && !reflect.DeepEqual(entry, *expected) || m.ctx.Err() != nil {
+	if !current || expected != nil && (m.entryGenerations[next.ID] != generation || !reflect.DeepEqual(entry, *expected)) || m.ctx.Err() != nil {
 		return
 	}
 	if prev, had := m.statuses[next.ID]; had && next.CheckedAt.Before(prev.CheckedAt) {
@@ -415,7 +444,7 @@ func (m *Monitor) publishLocked(next Status) {
 	m.broadcastLocked(frame)
 }
 
-func (m *Monitor) publish(next Status) { m.publishEntry(next, nil, nil) }
+func (m *Monitor) publish(next Status) { m.publishEntry(next, nil, 0, nil) }
 
 // broadcastLocked sends a frame to every subscriber. The caller holds m.mu.
 func (m *Monitor) broadcastLocked(frame []Status) {
@@ -469,15 +498,43 @@ func (m *Monitor) snapshotLocked() []Status {
 
 // List waits for the first full check, then returns every harness in catalog order.
 func (m *Monitor) List(ctx context.Context) ([]Status, error) {
+	m.syncCatalog()
 	m.Start()
 	select {
 	case <-m.ready:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.snapshotLocked(), nil
+	for {
+		m.mu.Lock()
+		var done <-chan struct{}
+		if m.catalogReceipt.Revision != 0 && m.ctx.Err() == nil {
+			// A refresh removes old statuses immediately. Wait for the
+			// active snapshot's probes so a list read includes its entries.
+			for _, entry := range m.entries {
+				if _, known := m.statuses[entry.ID]; !known {
+					done = m.inFlight[entry.ID]
+					if done == nil {
+						done = m.startProbeLocked(entry, true)
+					}
+					break
+				}
+			}
+		}
+		if done == nil {
+			list := m.snapshotLocked()
+			m.mu.Unlock()
+			return list, nil
+		}
+		m.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-m.ctx.Done():
+			return nil, m.ctx.Err()
+		}
+	}
 }
 
 // Subscribe returns the current list and a channel that carries each changed list.
@@ -500,7 +557,8 @@ func (m *Monitor) Subscribe(ctx context.Context) ([]Status, <-chan []Status, fun
 
 // Check starts or joins a fresh probe of one harness and returns its status.
 func (m *Monitor) Check(ctx context.Context, id string) (Status, error) {
-	return m.waitStatus(ctx, id, true)
+	m.syncCatalog()
+	return m.waitStatus(ctx, id, true, nil)
 }
 
 // Recheck schedules a background probe of one harness, coalescing overlapping requests.
@@ -529,40 +587,54 @@ func (m *Monitor) startProbeLocked(e Entry, recordFingerprint bool) chan struct{
 	}
 	done := make(chan struct{})
 	m.inFlight[id] = done
+	delete(m.pending, id)
+	generation := m.entryGenerations[id]
+	ctx, cancelProbe := context.WithCancel(m.ctx)
+	m.probeCancels[id] = cancelProbe
 	go func() {
 		defer close(done)
-		if recordFingerprint {
+		m.syncCatalog()
+		if recordFingerprint && ctx.Err() == nil {
 			print := m.fingerprint(e)
 			m.mu.Lock()
-			if current, ok := m.entryLocked(id); ok && reflect.DeepEqual(current, e) {
+			if current, ok := m.entryLocked(id); ok && m.entryGenerations[id] == generation && reflect.DeepEqual(current, e) {
 				m.prints[id] = print
 			}
 			m.mu.Unlock()
 		}
 		for {
-			status, profile := m.checkOne(e)
+			status, profile := m.checkOne(ctx, e, generation)
+			cancelProbe()
 			m.mu.Lock()
 			current, ok := m.entryLocked(id)
-			if ok && m.ctx.Err() == nil && (m.again[id] || !reflect.DeepEqual(current, e)) {
+			if ok && m.ctx.Err() == nil && (m.again[id] || m.entryGenerations[id] != generation || !reflect.DeepEqual(current, e)) {
+				if generation != m.entryGenerations[id] {
+					delete(m.pending, id)
+					wakeMonitor(m.pathsChanged)
+				}
 				e = current
+				generation = m.entryGenerations[id]
+				ctx, cancelProbe = context.WithCancel(m.ctx)
+				m.probeCancels[id] = cancelProbe
 				delete(m.again, id)
 				m.mu.Unlock()
 				continue
 			}
 			delete(m.inFlight, id)
+			delete(m.probeCancels, id)
 			delete(m.again, id)
 			// Keep account metadata in this result when available, while
 			// letting the next request start a fresh version and auth probe.
 			var accountCtx context.Context
 			var cancel context.CancelFunc
-			if profile.info != nil && status.Auth.State == SignedIn && m.ctx.Err() == nil {
+			if ok && profile.info != nil && status.Auth.State == SignedIn && m.ctx.Err() == nil {
 				accountCtx, cancel = context.WithCancel(m.ctx)
 				m.cancelCodexAccount = cancel
 			}
 			m.mu.Unlock()
 			wakeMonitor(m.statusChanged)
 			if cancel != nil {
-				m.checkCodexAccount(accountCtx, e, status, profile)
+				m.checkCodexAccount(accountCtx, e, generation, status, profile)
 				cancel()
 			}
 			return
@@ -576,6 +648,7 @@ var ErrUnknown = errors.New("harness not found")
 
 // UpdateSettings saves one harness's settings and publishes the change.
 func (m *Monitor) UpdateSettings(ctx context.Context, id string, next Settings) (Status, error) {
+	m.syncCatalog()
 	m.mu.Lock()
 	e, ok := m.entryLocked(id)
 	if !ok {
@@ -604,7 +677,7 @@ func (m *Monitor) UpdateSettings(ctx context.Context, id string, next Settings) 
 	saved[id] = next
 	raw, err := json.MarshalIndent(saved, "", "  ")
 	if err == nil {
-		err = writeAtomic(m.settingsPath, raw)
+		err = writeAtomic(ctx, m.settingsPath, raw)
 	}
 	if err != nil {
 		m.mu.Unlock()
@@ -620,12 +693,12 @@ func (m *Monitor) UpdateSettings(ctx context.Context, id string, next Settings) 
 	}
 	m.mu.Unlock()
 
-	return m.waitStatus(ctx, id, false)
+	return m.waitStatus(ctx, id, false, nil)
 }
 
 // waitStatus returns a cached status when allowed or starts or joins a probe
 // for this entry only. Canceling one caller leaves the shared probe running.
-func (m *Monitor) waitStatus(ctx context.Context, id string, refresh bool) (Status, error) {
+func (m *Monitor) waitStatus(ctx context.Context, id string, refresh bool, generation *uint64) (Status, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return Status{}, err
@@ -639,6 +712,10 @@ func (m *Monitor) waitStatus(ctx context.Context, id string, refresh bool) (Stat
 		if !ok {
 			m.mu.Unlock()
 			return Status{}, ErrUnknown
+		}
+		if generation != nil && m.entryGenerations[id] != *generation {
+			m.mu.Unlock()
+			return Status{}, errCatalogEntryChanged
 		}
 		status, known := m.statuses[id]
 		if known && !refresh {
@@ -670,11 +747,11 @@ func contains(items []string, item string) bool {
 	return false
 }
 
-func writeAtomic(path string, data []byte) error {
+func writeAtomic(ctx context.Context, path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".harness-settings-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".harness-*")
 	if err != nil {
 		return err
 	}
@@ -683,7 +760,10 @@ func writeAtomic(path string, data []byte) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
@@ -694,6 +774,7 @@ func (m *Monitor) watch() {
 		close(m.ready)
 		return
 	}
+	m.syncCatalog()
 	watcher, err := m.newWatcher()
 	var changes <-chan struct{}
 	var ticks <-chan time.Time
@@ -731,6 +812,7 @@ func (m *Monitor) watch() {
 		defer ticker.Stop()
 		ticks = ticker.C
 	}
+	m.syncCatalog()
 	m.checkAll()
 	close(m.ready)
 
@@ -748,6 +830,7 @@ func (m *Monitor) watch() {
 			return
 		case _, ok := <-changes:
 			if ok {
+				m.syncCatalog()
 				setPaths()
 				m.scan(watcher.TakeKeychainChange())
 			} else {
@@ -755,11 +838,13 @@ func (m *Monitor) watch() {
 				log.Printf("harness status watcher: notification stream closed")
 			}
 		case <-m.pathsChanged:
+			m.syncCatalog()
 			setPaths()
 			m.scan(false)
 		case <-m.statusChanged:
 		case <-due:
 		case <-ticks:
+			m.syncCatalog()
 			m.scan(false)
 		}
 		timer.Stop()
@@ -848,6 +933,10 @@ func (m *Monitor) vnodePaths() (files, directories []string) {
 	for _, dir := range searchDirs {
 		directories = appendAbsoluteWatchPath(directories, dir)
 	}
+	if m.catalogStateDir != "" {
+		source, proof, _ := signedCatalogPaths(m.catalogStateDir)
+		files = append(files, source, proof)
+	}
 	for _, entry := range m.all() {
 		credentials, profiles := m.env.managedCredentialPaths(entry)
 		files = append(files, credentials...)
@@ -881,6 +970,10 @@ func (m *Monitor) watchDirectories() []string {
 	for _, dir := range m.env.SearchDirs() {
 		add(dir)
 	}
+	if m.catalogStateDir != "" {
+		_, proofPath, _ := signedCatalogPaths(m.catalogStateDir)
+		add(filepath.Dir(proofPath))
+	}
 	for _, e := range m.all() {
 		for _, path := range m.env.WatchPaths(e) {
 			add(path)
@@ -904,18 +997,24 @@ type keychainPrint struct {
 
 // keychainItem returns the item's own modification date. The keychain file changes
 // on any app's write, so the item is read, attributes only, just when the file moved.
-func (m *Monitor) keychainItem(service string) string {
+func (m *Monitor) keychainItem(entry Entry) string {
+	service := entry.KeychainService
 	file, _ := os.Stat(filepath.Join(m.env.Home, "Library", "Keychains", "login.keychain-db"))
 	m.mu.Lock()
 	cached, ok := m.keychain[service]
+	current, selected := m.entryLocked(entry.ID)
+	generation := m.entryGenerations[entry.ID]
 	m.mu.Unlock()
+	if !selected || !reflect.DeepEqual(current, entry) {
+		return ""
+	}
 	if ok && (cached.file == nil && file == nil || file != nil && os.SameFile(cached.file, file) && statPrint(cached.file) == statPrint(file)) {
 		return cached.item
 	}
 	ctx, cancel := context.WithTimeout(m.ctx, 3*time.Second)
 	defer cancel()
 	// Neither -g nor -w: the secret is never requested.
-	out, code, err := m.env.Run(ctx, m.env.Home, []string{"HOME=" + m.env.Home}, "/usr/bin/security", "find-generic-password", "-s", service)
+	out, code, err := m.env.Run(m.catalogProbeContext(ctx, entry, generation), m.env.Home, []string{"HOME=" + m.env.Home}, "/usr/bin/security", "find-generic-password", "-s", service)
 	item := "absent"
 	if err == nil && code == 0 {
 		for _, line := range strings.Split(string(out), "\n") {
@@ -997,7 +1096,7 @@ func (m *Monitor) fingerprint(e Entry) statusFingerprint {
 		if config := m.env.claudeConfigDir(e); config != "" {
 			b.WriteString("claude-config=" + config + ";")
 		} else {
-			b.WriteString("keychain=" + m.keychainItem(e.KeychainService) + ";")
+			b.WriteString("keychain=" + m.keychainItem(e) + ";")
 		}
 	}
 	paths, profileFiles, profileRoots := m.env.watchPaths(e)

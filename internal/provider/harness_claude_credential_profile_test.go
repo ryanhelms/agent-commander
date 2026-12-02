@@ -63,12 +63,15 @@ export async function resolveSettings(options) {
 	t.Setenv("HOME", inheritedHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(inheritedHome, "wrong profile"))
 	t.Setenv("ANTHROPIC_API_KEY", "inherited-fixture-key")
+	t.Setenv("CLAUDE_CODE_USE_MANTLE", "1")
 	t.Setenv("TMUX_PANE", "%1")
 	env := map[string]string{
 		"HOME": home, "PATH": filepath.Dir(node) + ":/usr/bin:/bin", "CLAUDE_CONFIG_DIR": profile,
 		"AC_CREDENTIAL_FIXTURE_CWD": cwd, "AC_CREDENTIAL_FIXTURE_PROFILE": profile, "AC_CREDENTIAL_FIXTURE_AUTH": fixtureStoredClaudeAuth,
 		"ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "", "CLAUDE_CODE_OAUTH_TOKEN": "",
 		"ANTHROPIC_BASE_URL": "", "CLAUDE_CODE_USE_BEDROCK": "", "CLAUDE_CODE_USE_VERTEX": "", "CLAUDE_CODE_USE_FOUNDRY": "",
+		"CLAUDE_CODE_USE_MANTLE": "", "CLAUDE_CODE_USE_ANTHROPIC_AWS": "", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD": "",
+		"CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST": "",
 	}
 	j := job{Worker: service.LaunchSpec{Host: "localhost"}, Adapter: adapter, Harness: "claude"}
 	return j, runtime.Config{Command: adapter, WorkingDirectory: cwd, HarnessInstance: service.LocalClaudeHarness, Env: env}
@@ -111,6 +114,10 @@ func TestClaudeCredentialProfileRejectsAmbiguousProof(t *testing.T) {
 		{"unresolved managed policy", "AC_CREDENTIAL_FIXTURE_POLICY", "unresolved"},
 		{"explicit key", "ANTHROPIC_API_KEY", "fixture-key"},
 		{"explicit cloud", "CLAUDE_CODE_USE_BEDROCK", "1"},
+		{"Mantle", "CLAUDE_CODE_USE_MANTLE", "1"},
+		{"Anthropic AWS", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "1"},
+		{"Anthropic Google Cloud", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "1"},
+		{"host-managed provider", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1"},
 		{"custom base URL", "ANTHROPIC_BASE_URL", "https://example.test"},
 		{"relative profile", "CLAUDE_CONFIG_DIR", "relative"},
 		{"signed out", "AC_CREDENTIAL_FIXTURE_AUTH", `{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}`},

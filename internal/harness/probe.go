@@ -106,7 +106,10 @@ func runCommand(ctx context.Context, dir string, env []string, argv ...string) (
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	cmd.WaitDelay = time.Second
-	err := cmd.Run()
+	if err := startCatalogProbe(ctx, cmd); err != nil {
+		return nil, -1, err
+	}
+	err := cmd.Wait()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return out.Bytes(), exit.ExitCode(), nil
@@ -446,9 +449,8 @@ func Check(ctx context.Context, env Env, entry Entry, settings Settings) Status 
 }
 
 func check(ctx context.Context, env Env, entry Entry, settings Settings, profile codexProfile, claude *claudeCredentialProbe) Status {
-	s := Status{ID: entry.ID, Name: entry.Name, Vendor: entry.Vendor, Kind: entry.Kind, Group: entry.Group,
-		Website: entry.Website, Managed: entry.Managed, Verified: entry.Verified, Models: entry.Models,
-		Settings: settings, CheckedAt: env.Now().UTC()}
+	s := catalogEntryStatus(entry, settings)
+	s.CheckedAt = env.Now().UTC()
 	s.Executable, s.Installed = env.installation(entry)
 	if !s.Installed {
 		s.Install = installAction(env, entry)
@@ -465,6 +467,12 @@ func check(ctx context.Context, env Env, entry Entry, settings Settings, profile
 	}
 	s.Auth = authState(ctx, env, entry, s, profile, claude)
 	return s
+}
+
+func catalogEntryStatus(entry Entry, settings Settings) Status {
+	return Status{ID: entry.ID, Name: entry.Name, Vendor: entry.Vendor, Kind: entry.Kind, Group: entry.Group,
+		Website: entry.Website, Managed: entry.Managed, Verified: entry.Verified, Models: entry.Models,
+		Settings: settings, Auth: Auth{State: Unknown, Source: "none"}}
 }
 
 // installation recognizes both command-line binaries and catalog application bundles.
@@ -498,6 +506,9 @@ func (e Env) runIn(ctx context.Context, dir string, env, argv []string) ([]byte,
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, -1, err
+	}
 	out, code, err := e.Run(ctx, dir, env, argv...)
 	if ctx.Err() != nil {
 		return out, -1, errors.New("timed out")
