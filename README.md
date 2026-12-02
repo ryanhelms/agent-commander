@@ -270,6 +270,8 @@ A managed worker can report findings with `agentctl result 'Reviewed the change.
 
 From a managed coordinator, provide a JSON invocation on standard input to `agentctl call-tool`, for example `printf '%s' '{"id":"linear.issue.read","version":1,"arguments":{"issue_id":"ENG-123"}}' | agentctl call-tool`. Commander checks the coordinator's access and validates the tool arguments. A write may wait for the developer's approval; a refusal is returned as JSON. The command accepts up to 1 MiB on stdin, and the service applies its own smaller request limit. If a connection fails after a write starts, check its outcome before retrying: scoped tool calls do not yet have retry receipts.
 
+`agentctl frontend-tools` lists app-provided tools for the current managed follow-up. An empty list means no frontend tools are currently available. Listing does not establish a frontend bridge or invoke a tool.
+
 ### Link a Go session adapter
 
 A Go package compiled into Commander can supply the portable SDK runtime directly. Register a `harness.Adapter` from the package's `init`, and import that package in the `agentctl` build so both the service and its worker process register the same constructor. The ID and version identify the implementation. `Open` receives the working directory, the worker-scoped MCP configuration and the optional ACP source callback. Each call returns a fresh SDK runtime with a `Close` method.
