@@ -155,6 +155,40 @@ trusted runner or access the owner service, and test the actual packaged service
 and development builds. Until then, XPC does not provide worker authorization,
 OS isolation, or permission to deliver launch credentials.
 
+## Disposable lifecycle supervision probe
+
+On macOS arm64 with Docker 29.8.2 and the cached arm64
+`golang:1.26-bookworm` image, a synthetic service passed a configuration pipe
+and service-liveness pipe to a separate supervisor. The supervisor launched a
+non-root, network-disabled, read-only container with dropped capabilities and
+no-new-privileges. The container's initial process had a child. A separate
+fixture watchdog was active before startup; it checked the unique test label
+and full container IDs before signaling or removing containers.
+
+The first attempt timed out waiting for its container-ID marker and reached no
+lifecycle assertion; its cleanup found no remaining fixture containers. In one
+successful retry:
+
+* Killing an independent tmux fixture left the container running. Killing the
+  synthetic service closed its liveness pipe; the supervisor observed EOF and
+  killed the container. This tmux fixture was not a production terminal relay.
+* A fresh synthetic service started a different container after the first was
+  confirmed stopped. This was not native-session reattachment or a durable
+  lease. Killing the second container's PID 1 stopped the container and caused
+  the supervisor's `docker wait` to report the runner exit.
+* Killing the third supervisor left its container running while the service was
+  still alive. The test then explicitly killed it. A separate supervisor is
+  therefore insufficient by itself to prevent an orphan.
+
+All fixture containers were removed and a label-filtered query returned none;
+the temporary files were removed and the watchdog was stopped. This probe does
+not prove authorization, adoption after service restart, Docker-daemon outage or
+uncertain-kill recovery. In particular, killing a container on service EOF
+cannot preserve its live provider session through restart. Reattachment needs a
+verified durable provider session and fresh authority, or an independently
+durable supervisor and authenticated adoption protocol; otherwise it must remain
+unavailable or unknown.
+
 ## Claude MCP descriptor compatibility
 
 Disposable offline probes exercised the real Claude Code 2.1.334 CLI on macOS
