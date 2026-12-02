@@ -38,8 +38,15 @@ struct TeamsWorkspaceLink: Equatable, Sendable {
     }
 
     var request: CommanderOpenRequest {
-        CommanderOpenRequest(place: TeamsPlace.workspaceLink, server: server,
-                             item: .workspace(workspace, band: band, card: card), isLink: true, awaitsUnlistedPlace: true)
+        let destinationBand: CommanderOpenRequest.WorkspaceBand? = switch band {
+        case .board: .board
+        case .combined: .combined
+        case .integration: .integration
+        case .claims: .claims
+        case nil: nil
+        }
+        return CommanderOpenRequest(place: TeamsPlace.workspaceLink, server: server,
+                                    item: .workspace(workspace, band: destinationBand, card: card), isLink: true, awaitsUnlistedPlace: true)
     }
 
     @MainActor func copy() {

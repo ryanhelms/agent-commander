@@ -17,17 +17,23 @@ struct TeamsSystemPlugin: CommanderSystemPlugin {
     let id = TeamsSystemPlugin.pluginID
     let name = "Teams"
 
+    static func workspaceNavigation(_ workspaces: [MultiplayerPending<MultiplayerWorkspace>]) -> [ShellNetwork.Workspace] {
+        workspaces.map { pending in
+            ShellNetwork.Workspace(id: pending.id, name: pending.item.name, claimCount: pending.item.claims.count)
+        }
+    }
+
     func navigation(_ state: ShellNavigationState) -> NavigationContribution {
         // The workspaces and the admin's requests are the network's.
         let network = state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] ?? ShellNetwork()
         let linkedKey = state.requestedPlace.flatMap(TeamsPlace.linkedWorkspaceKey)
-        let teams = network.workspaces.map { pending in
-            let place = LiveShell.team(pending)
+        let teams = network.workspaces.map { workspace in
+            let place = LiveShell.team(workspace)
             let key = TeamsPlace.workspaceKey(of: place)
             let selection = key == linkedKey ? state.requestedPlace ?? place : place
-            return CommanderPlace(id: selection, title: pending.item.name.multiplayerDisplay,
-                           mark: .letter(String(pending.item.name.prefix(1)).uppercased()),
-                           count: pending.item.claims.count, countNoun: pending.item.claims.count == 1 ? "claim" : "claims")
+            return CommanderPlace(id: selection, title: workspace.name.multiplayerDisplay,
+                           mark: .letter(String(workspace.name.prefix(1)).uppercased()),
+                           count: workspace.claimCount, countNoun: workspace.claimCount == 1 ? "claim" : "claims")
         }
         // The Workspaces row stands in while the person works in no workspace.
         var workspaces = teams.isEmpty ? [SystemPlugins.row(LiveShell.workspaces, "Workspaces", "rectangle.3.group")] : teams
@@ -39,6 +45,13 @@ struct TeamsSystemPlugin: CommanderSystemPlugin {
                                  sections: LiveShell.teamsSections(workspaces: workspaces.map(\.id), isAdmin: network.isAdmin))
         return NavigationContribution(mode: mode, order: 400,
                                       places: workspaces + LiveShell.teamTools(isAdmin: network.isAdmin, requests: network.membershipRequests))
+    }
+
+    /// A missing Teams place falls back to the first listed workspace or Workspaces.
+    func fallbackPlace(for place: String, in state: ShellNavigationState) -> String? {
+        guard TeamsPlace.hasPage(place) else { return nil }
+        let network = state[NetworkSystemPlugin.pluginID, as: ShellNetwork.self] ?? ShellNetwork()
+        return network.workspaces.first.map(LiveShell.team) ?? LiveShell.workspaces
     }
 
     // MARK: Pages
