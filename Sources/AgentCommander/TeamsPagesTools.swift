@@ -15,7 +15,14 @@ import SwiftUI
 
 // MARK: - Groups
 
+extension WindowFocus {
+    var groupRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "group-row") }
+    var groupCompactRows: WindowFocusScope { scope(plugin: TeamsSystemPlugin.pluginID, kind: "group-compact-row") }
+}
+
 struct TeamsGroupsPage: View {
+    @Environment(\.theme) private var theme
+    @AccessibilityFocusState private var spokenGroup: String?
     let pages: TeamsPages
 
     private static let name = ShellColumn(title: "group")
@@ -24,43 +31,207 @@ struct TeamsGroupsPage: View {
     private static let server = ShellColumn(title: "server", width: NetworkLayout.serverColumn)
 
     var body: some View {
-        let state = pages.content
-        TeamsPageScaffold(place: TeamsPlace.groups, pages: pages) {
-            if let server = state.servers.first {
-                Button("New group…") { pages.send(.newGroup(server: server.id)) }.buttonStyle(ThemeButtonStyle())
-                    .accessibilityIdentifier("teams-new-group")
-            }
+        if let focus = pages.focus {
+            page(focus)
+        } else {
+            WindowFocusHolder { page($0) }
+        }
+    }
+
+    private var reviewedGroup: String? {
+        guard !pages.content.isUnavailable else { return nil }
+        switch pages.selection.composer {
+        case .group?, .workspace?: return nil
+        default: return pages.selection.group
+        }
+    }
+
+    private func page(_ focus: WindowFocus) -> some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let rows = pages.content.groupRows
+            let key = reviewedGroup
+            let review = pages.selection.groupReview
+            let shown = key.map { NeedsYouReviewLayout.shown(review.mode(for: $0), width: width) }
+            overview(rows, focus: focus.groupRows, covered: shown != nil)
+                .disabled(shown != nil)
+                .accessibilityHidden(shown != nil)
+                .overlay(alignment: .topLeading) {
+                    if let key, let shown {
+                        HStack(spacing: 0) {
+                            if shown == .aside {
+                                compactList(rows, focus: focus.groupCompactRows).frame(width: NeedsYouReviewLayout.listWidth)
+                                ThemeRule(vertical: true)
+                            }
+                            detail(key, shown: shown, width: width).id(key)
+                        }
+                        .frame(width: width)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .background(theme.color.window.color)
+                        .transition(.opacity)
+                    }
+                }
+                .animation(theme.motion.animation(theme.motion.standard), value: shown)
+        }
+    }
+
+    @ViewBuilder private var newGroup: some View {
+        if let server = pages.content.servers.first {
+            Button("New group…") { pages.send(.newGroup(server: server.id)) }.buttonStyle(ThemeButtonStyle())
+                .accessibilityIdentifier("teams-new-group")
+        }
+    }
+
+    private func overview(_ rows: [TeamsGroupRow], focus: WindowFocusScope, covered: Bool) -> some View {
+        let returnTo = pages.selection.groupReview.returnTo
+        return TeamsPageScaffold(place: TeamsPlace.groups, pages: pages) {
+            newGroup
         } content: {
             NetworkSplit {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    ShellBandHeading(title: "Groups", count: "\(state.groupRows.count)")
-                    ShellTable(columns: [Self.name, Self.role, Self.members, Self.server], items: state.groupRows,
-                               empty: "You are in no group yet. Create one to grant things to several friends at once.") { row in
-                        ShellTableRow(isSelected: pages.selection.group == row.id,
-                                      spoken: "\(row.group.name.multiplayerDisplay), \(row.group.memberTitle), \(row.isOwner ? "you own it" : "member"), on \(row.serverName)",
-                                      hint: "Shows its members", select: { pages.send(.openGroup(row.id)) }) {
-                            ShellCellText(title: row.group.name.multiplayerDisplay,
-                                          detail: row.isOwner ? "You decide who is in it" : "Owned by \(row.group.owner.multiplayerDisplay)")
-                                .shellCell(Self.name)
-                            ThemeBadge(text: row.isOwner ? "Owner" : "Member", tone: row.isOwner ? .focus : .neutral)
-                                .shellCell(Self.role)
-                            HStack(spacing: Space.xs) {
-                                ForEach(row.group.members.prefix(4), id: \.self) { member in
-                                    ThemeAvatar(image: nil, name: member.multiplayerDisplay, size: 20)
-                                }
-                                ShellCellFigure(text: "\(row.group.members.count)")
-                            }
-                            .shellCell(Self.members)
-                            ShellServerTag(id: row.server, name: row.serverName).shellCell(Self.server)
-                        }
-                        .padding(.vertical, Space.xs)
-                        .accessibilityIdentifier("teams-group-\(row.group.id)")
-                    }
+                    ShellBandHeading(title: "Groups", count: "\(rows.count)")
+                    table(rows, focus: focus, returnTo: returnTo)
+                        .modifier(NetworkApprovalRowReturn(returnTo: returnTo, listed: rows.map(\.id), isCovered: covered,
+                                                           rows: focus, voiceOver: $spokenGroup))
                 }
             } inspector: {
                 inspector
             }
         }
+    }
+
+    private func compactList(_ rows: [TeamsGroupRow], focus: WindowFocusScope) -> some View {
+        WorkspacePage {
+            PageHeader(kicker: pages.content.kicker(for: TeamsPlace.groups), title: TeamsPlace.title(TeamsPlace.groups)) { newGroup }
+        } content: {
+            VStack(alignment: .leading, spacing: Space.s) {
+                ShellBandHeading(title: "Groups", count: "\(rows.count)")
+                table(rows, focus: focus, compact: true)
+            }
+        }
+        .accessibilityIdentifier("teams-group-compact")
+    }
+
+    private func table(_ rows: [TeamsGroupRow], focus: WindowFocusScope, compact: Bool = false,
+                       returnTo: NeedsYouReviewState.Return? = nil) -> some View {
+        ShellTable(columns: compact ? [Self.name, Self.role] : [Self.name, Self.role, Self.members, Self.server], items: rows,
+                   empty: "You are in no group yet. Create one to grant things to several friends at once.") { row in
+            let selected = pages.selection.group == row.id
+            let subtitle = compact ? "\(row.group.memberTitle), \(row.serverName)"
+                : row.isOwner ? "You decide who is in it" : "Owned by \(row.group.owner.multiplayerDisplay)"
+            let reveal = compact && selected ? "teams-group-open-\(row.id)"
+                : returnTo.flatMap { $0.id == row.id ? "teams-group-return-\(row.id)-\($0.token)" : nil }
+            ShellTableRow(isSelected: selected,
+                          spoken: "\(row.group.name.multiplayerDisplay), \(row.group.memberTitle), \(row.isOwner ? "you own it" : "member"), on \(row.serverName)",
+                          hint: "Shows its members", select: { pages.send(.openGroup(row.id)) },
+                          focus: (scope: focus, voiceOver: $spokenGroup, key: row.id)) {
+                ShellCellText(title: row.group.name.multiplayerDisplay, detail: subtitle).shellCell(Self.name)
+                ThemeBadge(text: row.isOwner ? "Owner" : "Member", tone: row.isOwner ? .focus : .neutral)
+                    .shellCell(Self.role)
+                if !compact {
+                    HStack(spacing: Space.xs) {
+                        ForEach(row.group.members.prefix(4), id: \.self) { member in
+                            ThemeAvatar(image: nil, name: member.multiplayerDisplay, size: 20)
+                        }
+                        ShellCellFigure(text: "\(row.group.members.count)")
+                    }
+                    .shellCell(Self.members)
+                    ShellServerTag(id: row.server, name: row.serverName).shellCell(Self.server)
+                }
+            }
+            .padding(.vertical, Space.xs)
+            .accessibilityIdentifier("teams-group-\(row.group.id)")
+            .modifier(NeedsYouRowReveal(id: reveal))
+        }
+    }
+
+    private func detail(_ key: String, shown: NeedsYouReviewMode, width: CGFloat) -> some View {
+        let state = pages.content
+        return VStack(alignment: .leading, spacing: 0) {
+            NeedsYouReviewBar(shown: shown, mode: pages.selection.groupReview.mode(for: key),
+                              offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: nil,
+                              origin: TeamsPlace.title(TeamsPlace.groups), identifier: "teams-group-review", subject: "group") { action in
+                switch action {
+                case .close: pages.send(.openGroup(nil))
+                case .setMode(let mode): pages.send(.showGroup(mode, group: key))
+                case .copy, .answer, .choose, .openSource: break
+                }
+            }
+            ThemeRule()
+            if let working = state.working {
+                ShellAlertBand(kind: .progress, text: working)
+            } else if let failure = state.failure {
+                ShellAlertBand(kind: .failure, text: failure, dismiss: { pages.send(.dismissFailure) })
+            } else if let notice = state.notice {
+                ShellAlertBand(kind: .success, text: notice, dismiss: { pages.send(.dismissNotice) })
+            }
+            reviewInspector(key)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("teams-group-review")
+    }
+
+    @ViewBuilder private func reviewInspector(_ key: String) -> some View {
+        let state = pages.content
+        if let found = state.group(key) {
+            let owner = found.group.isOwned(by: found.server.handle)
+            let busy = pages.isRunning("group", key)
+            let removing: String? = {
+                if case .removeMember(let handle, let group)? = pages.selection.confirming, group == key { return handle }
+                return nil
+            }()
+            NetworkInspector(title: found.group.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
+                             state: owner ? (.on, "Owner", .focus) : (.off, "Member", .neutral)) {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        groupDetail(found.group, on: found.server, key: key, busy: busy, removing: removing)
+                    }
+                    .frame(maxWidth: NeedsYouReviewLayout.measure, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            } footer: {
+                if owner {
+                    Button("Delete group…") { pages.send(.askDeleteGroup(key)) }
+                        .buttonStyle(MultiplayerTrayButtonStyle(role: .danger))
+                        .disabled(busy || pages.selection.confirming == .deleteGroup(key))
+                }
+            }
+        } else if let parts = TeamsKey.split(key) {
+            let server = state.server(parts.server)
+            NetworkInspector(title: "Group", serverID: server?.id, serverName: server?.name,
+                             state: (.off, "No longer listed", .neutral)) {
+                ThemeBand {
+                    VStack(alignment: .leading, spacing: Space.m) {
+                        ShellNote(text: Self.goneText(serverName: server?.name))
+                        NeedsYouFactList(facts: [.init(label: "Group ID", value: parts.id, isData: true),
+                                                 .init(label: "Server ID", value: parts.server, isData: true)])
+                    }
+                }
+            }
+            .accessibilityIdentifier("teams-group-unlisted")
+        }
+    }
+
+    @ViewBuilder private func groupDetail(_ group: MultiplayerGroup, on server: TeamsPagesContent.Server,
+                                          key: String, busy: Bool, removing: String?) -> some View {
+        if pages.selection.confirming == .deleteGroup(key) {
+            // The window's own second press: the tray's reads "Its 1 member lose".
+            ThemeBand{
+                MultiplayerInlineConfirm(message: Self.deleteQuestion(group),
+                                         keepTitle: "Keep group", confirmTitle: "Delete group", isBusy: busy,
+                                         onCancel: { pages.send(.cancelConfirmation) }, onConfirm: { pages.send(.confirm) })
+            }
+        }
+        MultiplayerGroupPage(group: group, handle: server.handle,
+                             addable: pages.content.addable(to: group, on: server.id), isBusy: busy,
+                             confirmingDelete: false, confirmingRemoval: removing,
+                             onAdd: { pages.send(.addMember($0, group: key)) },
+                             onRemove: { pages.send(.askRemoveMember($0, group: key)) },
+                             onConfirmRemove: { _ in pages.send(.confirm) },
+                             onCancelDelete: { pages.send(.cancelConfirmation) },
+                             onConfirmDelete: { pages.send(.confirm) })
     }
 
     @ViewBuilder private var inspector: some View {
@@ -91,35 +262,6 @@ struct TeamsGroupsPage: View {
                     .disabled(pages.drafts.wrappedValue.groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || pages.isRunning("composer", server))
             }
-        } else if let key = pages.selection.group, let found = state.group(key) {
-            let owner = found.group.isOwned(by: found.server.handle)
-            let busy = pages.isRunning("group", key)
-            let removing: String? = { if case .removeMember(let handle, key)? = pages.selection.confirming { return handle } else { return nil } }()
-            NetworkInspector(title: found.group.name.multiplayerDisplay, serverID: found.server.id, serverName: found.server.name,
-                             close: { pages.send(.openGroup(nil)) }) {
-                if pages.selection.confirming == .deleteGroup(key) {
-                    // The window's own second press: the tray's reads "Its 1 member lose".
-                    ThemeBand{
-                        MultiplayerInlineConfirm(message: Self.deleteQuestion(found.group),
-                                                 keepTitle: "Keep group", confirmTitle: "Delete group", isBusy: busy,
-                                                 onCancel: { pages.send(.cancelConfirmation) }, onConfirm: { pages.send(.confirm) })
-                    }
-                }
-                MultiplayerGroupPage(group: found.group, handle: found.server.handle,
-                                     addable: state.addable(to: found.group, on: found.server.id), isBusy: busy,
-                                     confirmingDelete: false, confirmingRemoval: removing,
-                                     onAdd: { pages.send(.addMember($0, group: key)) },
-                                     onRemove: { pages.send(.askRemoveMember($0, group: key)) },
-                                     onConfirmRemove: { _ in pages.send(.confirm) },
-                                     onCancelDelete: { pages.send(.cancelConfirmation) },
-                                     onConfirmDelete: { pages.send(.confirm) })
-            } footer: {
-                if owner {
-                    Button("Delete group…") { pages.send(.askDeleteGroup(key)) }
-                        .buttonStyle(MultiplayerTrayButtonStyle(role: .danger))
-                        .disabled(busy || pages.selection.confirming == .deleteGroup(key))
-                }
-            }
         } else {
             NetworkInspectorNote(text: "Choose a group to see who is in it. You can add friends to a group you own.")
         }
@@ -130,6 +272,11 @@ extension TeamsGroupsPage {
     /// "Its 1 member loses every grant", "Its 3 members lose every grant".
     static func deleteQuestion(_ group: MultiplayerGroup) -> String {
         "Delete \(group.name.multiplayerDisplay)? Its \(group.memberTitle) \(group.members.count == 1 ? "loses" : "lose") every grant made to the group."
+    }
+
+    private static func goneText(serverName: String?) -> String {
+        guard let serverName else { return "This group’s server is no longer listed." }
+        return "\(serverName) no longer lists this group for you."
     }
 }
 

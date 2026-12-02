@@ -875,6 +875,7 @@ struct TeamsPagesSelection: Equatable {
     /// The claim that stopped the last claim, so its row can be found.
     var conflict: String? = nil
     var group: String? = nil
+    var groupReview = NetworkApprovalReviewState()
     /// Your host, or a friend's, by resource key.
     var host: String? = nil
     var hostReview = NetworkApprovalReviewState()
@@ -952,6 +953,7 @@ enum TeamsIntent {
 
     // Groups
     case openGroup(String?)
+    case showGroup(NeedsYouReviewMode, group: String)
     case newGroup(server: String), createGroup
     case addMember(String, group: String)
     case askRemoveMember(String, group: String)
@@ -1462,9 +1464,17 @@ final class TeamsPagesState {
 
         // Groups
         case .openGroup(let key):
+            if let key {
+                guard content.group(key) != nil, selection.group != key || selection.composer != nil else { return }
+            } else if let closed = selection.group {
+                selection.groupReview.close(closed)
+            }
             selection.group = key
             selection.composer = nil
             selection.confirming = nil
+        case .showGroup(let mode, let key):
+            guard selection.group == key else { return }
+            selection.groupReview.setMode(mode, for: key)
         case .newGroup(let server):
             drafts.groupName = ""
             open(.group(server: server))

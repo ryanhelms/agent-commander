@@ -70,6 +70,10 @@ Threads opens the exact relay and request from the authenticated account’s Thr
 
 Open a Board card to review it beside the compact list when both fit, or in Full when space is tight. The Board remembers the layout for each card. Back or Escape returns keyboard focus to that card, or to the first card if it has left the Board. During Release confirmation, the first Back or Escape keeps the claim and leaves the review open. Card changes use the existing Teams host.
 
+## Teams Groups review
+
+Teams Groups reviews the exact group and relay beside its compact list or in Full. The window remembers the mode per group and returns focus to its listed row when closed. An unavailable group shows the reviewed IDs while the detail is open. Group creation and membership actions use the existing form and confirmations.
+
 ## Teams Hosts review
 
 Teams Hosts reviews a listed lent or offered host beside the compact tables or in Full. The window remembers the mode per host and keeps the same run form mounted while the layout changes. Back, Close, Escape and the form’s Cancel return focus to the exact host row while it remains listed. The Host inspector and existing Run, Request and Share actions keep their authorities.
