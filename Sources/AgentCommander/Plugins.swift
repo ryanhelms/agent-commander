@@ -180,7 +180,7 @@ struct Plugin: Identifiable, Equatable, Sendable {
         return ("Enabled", .working, .on, "checkmark.circle.fill")
     }
 
-    /// "adag.mqtt · 3 tools".
+    /// "example.broker · 3 tools".
     var kindLine: String { "\(id) · \(Self.count(tools.count, "tool"))" }
 
     /// What VoiceOver says for the row.
@@ -366,8 +366,6 @@ struct PluginTally: Equatable, Sendable {
     var problems = 0
     var tools = 0
     var grants = 0
-    /// The MQTT Bridge plugin is installed, so its panel has a place.
-    var hasMQTT = false
     /// The service installs from GitHub releases, so Browse has a place.
     var hasReleases = false
     /// The service has a notice bus, so Updates has a place.
@@ -382,7 +380,6 @@ struct PluginTally: Equatable, Sendable {
         problems = plugins.filter(\.hasProblem).count
         tools = plugins.reduce(0) { $0 + $1.tools.count }
         grants = plugins.reduce(0) { $0 + $1.grantCount }
-        hasMQTT = plugins.contains { $0.id == MQTTBridge.pluginID }
     }
 
     /// "2 installed, 5 tools, 3 grants, 1 refused".
@@ -399,29 +396,24 @@ enum PluginPlace {
     static let mode = "plugins"
     static let problems = "plugins.problems"
     static let installed = "plugins.installed"
-    /// The MQTT Bridge plugin's own panel (MQTTPanel.swift).
-    static let mqtt = "plugins.mqtt"
 
     /// The plugin index, and installing from it (PluginBrowseViews.swift).
     static let browse = "plugins.browse"
     /// The notices about plugin releases, the update checks and rollback (PluginBrowseViews.swift).
     static let updates = "plugins.updates"
 
-    static func hasPage(_ id: String) -> Bool { id == problems || id == installed || id == mqtt || id == browse || id == updates }
-    static func isPanel(_ id: String) -> Bool { id == mqtt }
+    static func hasPage(_ id: String) -> Bool { id == problems || id == installed || id == browse || id == updates }
 
     static func title(_ id: String) -> String {
         switch id {
         case problems: "Problems"
-        case mqtt: "MQTT"
         case browse: "Browse"
         case updates: "Updates"
         default: "Installed"
         }
     }
 
-    /// The mode's places. Problems is listed only while a plugin is refused, and a plugin's panel
-    /// only while that plugin is installed.
+    /// The mode's places. Problems is listed only while a plugin is refused.
     static func places(_ tally: PluginTally) -> [CommanderPlace] {
         var places: [CommanderPlace] = []
         if tally.problems > 0 {
@@ -438,17 +430,12 @@ enum PluginPlace {
         if tally.hasReleases {
             places.append(CommanderPlace(id: browse, title: title(browse), mark: .symbol("square.grid.2x2"), isDetail: true))
         }
-        if tally.hasMQTT {
-            places.append(CommanderPlace(id: mqtt, title: title(mqtt), mark: .symbol("dot.radiowaves.left.and.right"), isDetail: true))
-        }
         return places
     }
 
     /// The rail cell and its context list. Its hot count is the Problems place's.
     static func mode(_ tally: PluginTally) -> CommanderMode {
-        var sections = [CommanderPlaceGroup(id: mode, title: "Plugins",
-                                            placeIDs: places(tally).map(\.id).filter { !isPanel($0) })]
-        if tally.hasMQTT { sections.append(CommanderPlaceGroup(id: "plugins.panels", title: "Panels", placeIDs: [mqtt])) }
+        let sections = [CommanderPlaceGroup(id: mode, title: "Plugins", placeIDs: places(tally).map(\.id))]
         return CommanderMode(id: mode, title: "Plugins", symbol: "puzzlepiece.extension", sections: sections)
     }
 
@@ -988,6 +975,8 @@ struct PluginsContext {
 /// FIXTURE ONLY. The sample plugins behind the design preview and the headless pictures.
 enum PluginFixture {
     static let now = Date(timeIntervalSince1970: 1_795_809_600)   // 2026-11-27 20:00 UTC
+    /// The first sample plugin's ID. Sample data only: the host gives this plugin nothing of its own.
+    static let bridgeID = "example.broker"
 
     static let mqttSchema: AGUIValue = [
         "type": "object", "additionalProperties": false,
@@ -1009,7 +998,7 @@ enum PluginFixture {
     ]
 
     static var plugins: [Plugin] {
-        var mqtt = Plugin(id: MQTTBridge.pluginID, name: "MQTT Bridge")
+        var mqtt = Plugin(id: bridgeID, name: "MQTT Bridge")
         mqtt.version = "0.1.0"
         mqtt.description = "Read what a local MQTT broker carries: its topics, the latest message of each, and recent messages."
         mqtt.installedAt = now.addingTimeInterval(-3 * 3600)
@@ -1017,14 +1006,14 @@ enum PluginFixture {
         mqtt.settingsSchema = mqttSchema
         mqtt.lifecycle = .running
         mqtt.tools = [
-            PluginTool(id: "adag.mqtt.list_topics", version: 1, mcpTool: "list_topics",
+            PluginTool(id: "example.broker.list_topics", version: 1, mcpTool: "list_topics",
                        description: "List the topics the bridge has seen, with a count and the last message of each.",
                        grants: [PluginGrant(project: "/Users/me/Developer/relay", settings: ["topics": ["plant/#"]]),
                                 PluginGrant(project: "/Users/me/Developer/beacon")]),
-            PluginTool(id: "adag.mqtt.read_messages", version: 1, mcpTool: "read_messages",
+            PluginTool(id: "example.broker.read_messages", version: 1, mcpTool: "read_messages",
                        description: "Read recent messages that match a topic filter.",
                        grants: [PluginGrant(project: "/Users/me/Developer/relay", settings: ["topics": ["plant/#"]])]),
-            PluginTool(id: "adag.mqtt.broker_status", version: 1, mcpTool: "broker_status",
+            PluginTool(id: "example.broker.broker_status", version: 1, mcpTool: "broker_status",
                        description: "The broker’s address, uptime and counters.")
         ]
 
@@ -1080,7 +1069,7 @@ enum PluginFixture {
     }
 
     static let log = PluginLog(
-        path: "/Users/me/Library/Application Support/Agent Commander/plugins/adag.mqtt/plugin.log",
+        path: "/Users/me/Library/Application Support/Agent Commander/plugins/example.broker/plugin.log",
         text: """
         2026-11-27T19:58:02Z mqtt plugin 0.1.0 starting
         2026-11-27T19:58:02Z bridge http://127.0.0.1:18830 reachable, broker 127.0.0.1:1885
@@ -1096,7 +1085,7 @@ enum PluginFixture {
                            PluginProject(path: "/Users/me/Developer/beacon", name: "Beacon")]
 
     @MainActor static func feed() -> PluginFeed {
-        PluginFeed(fixture: plugins, logs: [MQTTBridge.pluginID: log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
+        PluginFeed(fixture: plugins, logs: [bridgeID: log, "acme.jira": PluginLog(), "example.hello": PluginLog()])
     }
 
     /// The grant sheet as it stands after a Save the schema refused: a Jira grant with a site

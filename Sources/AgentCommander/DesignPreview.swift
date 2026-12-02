@@ -113,7 +113,7 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     // A third-party plugin's harness in the list, with its own name and accent.
     case harnessesPlugin = "harnesses-plugin"
 
-    // The Plugins mode, in sidebar B (PluginsPage.swift, MQTTPanel.swift), from PluginFixture and MQTTFixture.
+    // The Plugins mode, in sidebar B (PluginsPage.swift), from PluginFixture.
     case plugins = "plugins"
     case pluginsProblem = "plugins-problem"
     case pluginsGrant = "plugins-grant"
@@ -124,8 +124,6 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
     // The plugin index and the update notices (item 6.3). Provisional.
     case pluginsBrowse = "plugins-browse"
     case pluginsUpdates = "plugins-updates"
-    case pluginsMQTT = "plugins-mqtt"
-    case pluginsMQTTOffline = "plugins-mqtt-offline"
     // A third-party plugin's declarative page (PluginPageViews.swift), from PluginPageFixture: one
     // node of every kind of the page vocabulary.
     case pluginsPage = "plugins-page"
@@ -145,7 +143,6 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .pluginsProblem: PluginPlace.problems
         case .pluginsBrowse: PluginPlace.browse
         case .pluginsUpdates: PluginPlace.updates
-        case .pluginsMQTT, .pluginsMQTTOffline: PluginPlace.mqtt
         case .pluginsPage, .pluginsPageStale, .pluginsPageOffline: PluginPageFixture.place
         default: nil
         }
@@ -377,12 +374,6 @@ enum DesignPreviewScenario: String, CaseIterable, Identifiable {
         case .pluginsGrant:
             Info(title: "Plugins · Grant", group: "Main window redesign", crumbs: ["Plugins", "Installed"], active: "Installed",
                  summary: "The grant sheet after a Save the settings schema refused, with each problem beside its field.")
-        case .pluginsMQTT:
-            Info(title: "Plugins · MQTT", group: "Main window redesign", crumbs: ["Plugins", "Panels", "MQTT"], active: "MQTT",
-                 summary: "The MQTT Bridge panel: broker figures, the topic tree, live messages and a payload.")
-        case .pluginsMQTTOffline:
-            Info(title: "Plugins · MQTT offline", group: "Main window redesign", crumbs: ["Plugins", "Panels", "MQTT"], active: "MQTT",
-                 summary: "The MQTT Bridge panel while the bridge doesn’t answer.")
         case .pluginsPage:
             Info(title: "Plugins · Declarative page", group: "Main window redesign", crumbs: ["Plugins", "Plant Monitor", "Line 1"], active: "Line 1",
                  summary: "A third-party plugin’s page drawn by the host: every kind of the page vocabulary.")
@@ -950,7 +941,7 @@ struct PreviewCanvas: View {
              .networkThreads, .networkAudit, .networkFanout, .networkShared, .people,
              .teamsWorkspace, .teamsBoard, .teamsGroups, .teamsHosts, .teamsKnowledge, .teamsDirectory, .teamsAdmin,
              .harnesses, .harnessesAvailable, .harnessesPlugin,
-             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsBrowse, .pluginsUpdates, .pluginsMQTT, .pluginsMQTTOffline, .pluginsPage, .pluginsPageStale, .pluginsPageOffline,
+             .plugins, .pluginsProblem, .pluginsGrant, .pluginsInstall, .pluginsConsent, .pluginsBrowse, .pluginsUpdates, .pluginsPage, .pluginsPageStale, .pluginsPageOffline,
              .chatInbox, .chatInboxEmpty, .chatInboxUnavailable:
             // Drawn by CockpitScreen or ShellPreviewPage in DesignPreviewPage.
             EmptyView()

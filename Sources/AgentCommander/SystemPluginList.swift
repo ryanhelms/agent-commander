@@ -22,8 +22,6 @@ extension SystemPlugins {
     static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
         PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
     }
-
-    static func showsMQTTPanel(at place: String) -> Bool { place == PluginPlace.mqtt }
 }
 
 extension WindowSessions {
@@ -45,7 +43,7 @@ extension WindowSessions {
                        wall: WallLiveWork = WallLiveWork(), wallActions: WallLiveWorkActions = WallLiveWorkActions(),
                        hosts: CommanderHostsContext? = nil, harnesses: HarnessesContext? = nil,
                        harnessShown: Binding<String?> = .constant(nil),
-                       plugins: PluginsContext? = nil, mqtt: MQTTContext? = nil) -> WindowSessions {
+                       plugins: PluginsContext? = nil) -> WindowSessions {
         let sessions = WindowSessions()
         sessions.install(NetworkWindowSession(network: { network }, actions: actions, page: networkPage,
                                               wall: { wall }, wallActions: wallActions),
@@ -59,8 +57,8 @@ extension WindowSessions {
             sessions.install(HarnessesWindowSession(harnesses: { harnesses }, shown: harnessShown),
                              for: HarnessesSystemPlugin.pluginID)
         }
-        if plugins != nil || mqtt != nil {
-            sessions.install(PluginsWindowSession(plugins: { plugins }, mqtt: { mqtt }), for: PluginsSystemPlugin.pluginID)
+        if plugins != nil {
+            sessions.install(PluginsWindowSession(plugins: { plugins }), for: PluginsSystemPlugin.pluginID)
         }
         return sessions
     }
@@ -75,8 +73,7 @@ extension WindowSessions {
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
                      harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
-                     pluginSource: CommanderWindowServices,
-                     mqtt: @escaping @MainActor () -> MQTTContext?) {
+                     pluginSource: CommanderWindowServices) {
         install(agents, for: AgentsSystemPlugin.pluginID)
         install(network, for: NetworkSystemPlugin.pluginID)
         // People reads the network tray's model: the one model every window and the tray share.
@@ -85,7 +82,7 @@ extension WindowSessions {
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
         install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
-        install(PluginsWindowSession(store: pluginSource.pluginStore, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
+        install(PluginsWindowSession(store: pluginSource.pluginStore), for: PluginsSystemPlugin.pluginID)
     }
 
     /// The profile and installed plugin tally each go under the ID of the plugin that reads them.
@@ -177,10 +174,9 @@ extension ShellNavigationState {
 
 extension CockpitPages {
     static func pluginInventory(sessions: WindowSessions, place: String, crumbs: [String],
-                                checkouts: [(path: String, name: String)], shown: Binding<String?>,
-                                openPanel: @escaping (String) -> Void) -> AnyView {
+                                checkouts: [(path: String, name: String)], shown: Binding<String?>) -> AnyView {
         PluginsSystemPlugin.inventoryPage(sessions: sessions, place: place, crumbs: crumbs,
-                                          checkouts: checkouts, shown: shown, openPanel: openPanel)
+                                          checkouts: checkouts, shown: shown)
     }
 
     /// The pages the window draws from its own state, each filed under the ID of the page its

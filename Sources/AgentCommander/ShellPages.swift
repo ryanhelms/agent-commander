@@ -15,8 +15,8 @@ import SwiftUI
 // The resolution rule:
 //   1. Pages run by registration: system plugins in order, then each plugin's pages in its own.
 //   2. A page ID is taken once, and it starts with its plugin's ID.
-//   3. A builder that returns nil has nothing to draw now (the Hosts page without a host list,
-//      the MQTT panel without its bridge), and the next page that draws the place is asked.
+//   3. A builder that returns nil has nothing to draw now (the Hosts page without a host
+//      list), and the next page that draws the place is asked.
 //   4. A third-party place is drawn by the page its `nav.places` entry names, when that page is
 //      one of the same plugin's `pages` entries: a declarative page by the kernel's renderer
 //      (PluginPlacePage.swift), a web panel by the kernel's sandboxed host (WebPanelHost.swift).

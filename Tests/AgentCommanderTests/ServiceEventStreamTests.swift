@@ -18,7 +18,7 @@ import Testing
         let folder: URL
         /// The unix socket, for a feed of the service.
         let socket: String
-        /// The loopback address, for a feed of the bridge.
+        /// The loopback address, for a route read at an address.
         private(set) var address = ""
         private let process = Process()
 
@@ -116,7 +116,7 @@ import Testing
             "--write-out", "\ncommander-http-status: %{http_code}\n",
             "http://localhost/v1/harnesses/events"
         ])
-        #expect(ServiceEventStream.arguments(address: "127.0.0.1:8787", path: "/api/stream", silence: MQTTStream.silence) == [
+        #expect(ServiceEventStream.arguments(address: "127.0.0.1:8787", path: "/api/stream", silence: 20) == [
             "--disable", "--silent", "--fail", "--no-buffer", "--noproxy", "*", "--connect-timeout", "2",
             "--speed-limit", "1", "--speed-time", "20", "--header", "Accept: text/event-stream",
             "http://127.0.0.1:8787/api/stream"
@@ -251,46 +251,23 @@ import Testing
         #expect(await server.sawClientLeave())
     }
 
-    // MARK: The MQTT bridge
+    // MARK: A route at an address
 
-    static let bridgeFrames = """
-        data: {"mqtt_address":"127.0.0.1:1883","uptime_seconds":5}
-
-        data: {"unknown":true}
-
-
-        """
-
-    @Test func theBridgeFeedYieldsItsEventsThenSaysItDisconnected() async throws {
-        let server = try Server(.port, body: Self.bridgeFrames)
-        let (events, error) = await Self.drain(MQTTStream.connect(filter: "site/+/temp #", address: server.address))
-        #expect(events.count == 1)
-        if case .status(let status)? = events.first { #expect(status.mqttAddress == "127.0.0.1:1883") } else {
-            Issue.record("The feed yielded \(events)")
-        }
-        #expect(error as? MQTTStream.Failure == .disconnected)
-        #expect(server.events == ["open /api/stream?filter=site%2F%2B%2Ftemp%20%23"])
+    /// The transport hands over the body of a route at an address as written, with no status
+    /// line, and asks for the path and query it was given.
+    @Test func theTransportReadsAnAddressWithoutAStatusLine() async throws {
+        let server = try Server(.port, body: "data: one\n\n")
+        var bytes: [UInt8] = []
+        try await ServiceEventStream.read(address: server.address, path: "/feed?filter=site%2F%2B", silence: 20) { bytes.append($0) }
+        #expect(String(decoding: bytes, as: UTF8.self) == "data: one\n\n")
+        #expect(server.events == ["open /feed?filter=site%2F%2B"])
     }
 
-    @Test func theBridgeFeedSaysAnAnswerWithoutAnEventIsOffline() async throws {
-        let server = try Server(.port, body: ": nothing\n\n")
-        let (events, error) = await Self.drain(MQTTStream.connect(filter: nil, address: server.address))
-        #expect(events.isEmpty)
-        #expect(error as? MQTTStream.Failure == .offline)
-        #expect(server.events == ["open /api/stream"])
-    }
-
-    @Test func theBridgeFeedSaysARefusalIsOffline() async throws {
+    /// A refusal at an address sends no body, so the read ends without a byte.
+    @Test func aRefusalAtAnAddressEndsWithoutAByte() async throws {
         let server = try Server(.port, status: 404)
-        let (events, error) = await Self.drain(MQTTStream.connect(filter: nil, address: server.address))
-        #expect(events.isEmpty)
-        #expect(error as? MQTTStream.Failure == .offline)
-    }
-
-    @Test func leavingTheBridgeFeedClosesItsConnection() async throws {
-        let server = try Server(.port, body: Self.bridgeFrames, hold: true)
-        let first = await Self.takeOneThenLeave(MQTTStream.connect(filter: nil, address: server.address))
-        #expect(first != nil)
-        #expect(await server.sawClientLeave())
+        var bytes: [UInt8] = []
+        try await ServiceEventStream.read(address: server.address, path: "/feed", silence: 20) { bytes.append($0) }
+        #expect(bytes.isEmpty)
     }
 }

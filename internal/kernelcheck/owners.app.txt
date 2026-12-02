@@ -97,7 +97,6 @@ Sources/AgentCommander/NativeSession.swift          kernel   # opaque ACP harnes
 Sources/AgentCommander/ChatInbox*.swift             inbox    # the Inbox plugin's model, presentation and preview
 Sources/AgentCommander/InboxSystemPlugin.swift      inbox    # registration, navigation and the page host
 Sources/AgentCommander/ChatMailboxSource.swift      inbox    # owner-local mail history adapter
-Sources/AgentCommander/MQTT*.swift                  mqtt
 Sources/AgentCommander/SetupPages.swift             settings
 Sources/AgentCommander/SingleInstanceSettings.swift settings
 Sources/AgentCommander/SettingsSystemPlugin.swift   settings # the Settings plugin: its navigation, page, command and preference sections (item 5.13)

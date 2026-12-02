@@ -104,7 +104,7 @@ private func prettyGroups(_ wire: Wire) -> [ActivityGroup] {
         ])
         #expect(registry.declarativePageTitles == ["acme.jira": ["Sprint board"]])
         var context = PluginsContext(feed: PluginFixture.feed(), registry: registry)
-        #expect(context.declarativePages["acme.jira"] == ["Sprint board"] && context.declarativePages[MQTTBridge.pluginID] == nil)
+        #expect(context.declarativePages["acme.jira"] == ["Sprint board"] && context.declarativePages[PluginFixture.bridgeID] == nil)
         context = PluginsContext(feed: PluginFixture.feed())
         #expect(context.declarativePages.isEmpty, "without a registry no plugin is offered the switch")
     }

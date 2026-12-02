@@ -6,25 +6,21 @@ import SwiftUI
 // sheets. The shell reaches all of it through the contribution registry (ShellContributions.swift,
 // ShellPages.swift, CockpitShortcuts.swift, ShellWindowSurfaces.swift).
 
-/// The installed tool plugins as one window reads them, and the MQTT Bridge's panel, each read
-/// from its source when asked for.
+/// The installed tool plugins as one window reads them, read from their source when asked for.
 @MainActor final class PluginsWindowSession: WindowSession {
     private let readPlugins: @MainActor () -> PluginsContext?
-    private let readMQTT: @MainActor () -> MQTTContext?
 
-    init(plugins: @escaping @MainActor () -> PluginsContext?, mqtt: @escaping @MainActor () -> MQTTContext? = { nil }) {
+    init(plugins: @escaping @MainActor () -> PluginsContext?) {
         readPlugins = plugins
-        readMQTT = mqtt
     }
 
-    convenience init(store: PluginsWindowStore, mqtt: @escaping @MainActor () -> MQTTContext?) {
+    convenience init(store: PluginsWindowStore) {
         self.init(plugins: {
             PluginsContext(feed: store.plugins, releases: store.pluginReleases, registry: store.contributions.registry)
-        }, mqtt: mqtt)
+        })
     }
 
     var plugins: PluginsContext? { readPlugins() }
-    var mqtt: MQTTContext? { readMQTT() }
 
     /// Uses the window's checkouts in run order, then adds the projects with existing grants.
     func context(checkouts: [(path: String, name: String)]) -> PluginsContext? {
@@ -39,8 +35,6 @@ extension WindowSessions {
     fileprivate var pluginsSession: PluginsWindowSession? { session(PluginsWindowSession.self, for: PluginsSystemPlugin.pluginID) }
     /// The installed tool plugins, with the grant intents. Nil shows the Plugins mode as unavailable.
     var plugins: PluginsContext? { pluginsSession?.plugins }
-    /// The MQTT Bridge plugin's panel. Nil leaves its place without a page.
-    var mqtt: MQTTContext? { pluginsSession?.mqtt }
 }
 
 struct PluginsSystemPlugin: CommanderSystemPlugin {
@@ -58,26 +52,20 @@ struct PluginsSystemPlugin: CommanderSystemPlugin {
 
     // MARK: Pages
 
-    /// The MQTT Bridge's panel is asked first. Without its bridge the place shows the Plugins page.
     var pages: [PageContribution] {
-        [PageContribution("\(id).mqtt", places: [PluginPlace.mqtt]) { context in
-            context.shell.sessions.mqtt.map { AnyView(MQTTPanelPage(crumbs: context.crumbs, context: $0)) }
-        },
-         PageContribution(Self.pluginsPage, draws: { PluginPlace.hasPage($0) }) { $0.cockpit.page(Self.pluginsPage) }]
+        [PageContribution(Self.pluginsPage, draws: { PluginPlace.hasPage($0) }) { $0.cockpit.page(Self.pluginsPage) }]
     }
 
     @MainActor static func inventoryPage(sessions: WindowSessions, place: String, crumbs: [String],
-                                         checkouts: [(path: String, name: String)], shown: Binding<String?>,
-                                         openPanel: @escaping (String) -> Void) -> AnyView {
+                                         checkouts: [(path: String, name: String)], shown: Binding<String?>) -> AnyView {
         var unavailable = PluginsContext()
         unavailable.link = .unavailable
         return AnyView(PluginsPage(place: place, crumbs: crumbs,
                                    context: sessions.pluginsSession?.context(checkouts: checkouts) ?? unavailable,
-                                   shown: shown, openPanel: openPanel))
+                                   shown: shown))
     }
 
-    /// Problems leaves the list once every plugin passes, and a panel when its plugin is removed.
-    /// The mode stays open.
+    /// Problems leaves the list once every plugin passes. The mode stays open.
     func fallbackPlace(for place: String) -> String? {
         PluginPlace.hasPage(place) ? PluginPlace.installed : nil
     }
