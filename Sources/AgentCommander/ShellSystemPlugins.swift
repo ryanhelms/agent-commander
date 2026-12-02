@@ -6,14 +6,12 @@ import Foundation
 //
 //   SystemPlugins        the shared values: the Workspace group and a context-list row. The
 //                        compiled-in list, `SystemPlugins.all`, is in SystemPluginList.swift
-//   Network              the Network mode and its eight places. The window's network session
-//                        is beside the values it reads, in ShellLive.swift
 //
 // The other plugins hold their navigation, pages and commands in their own files:
-// AgentsSystemPlugin.swift, CommanderHostsSystemPlugin.swift, PeopleSystemPlugin.swift,
-// TeamsSystemPlugin.swift, HarnessSystemPlugin.swift, PluginsSystemPlugin.swift,
-// InboxSystemPlugin.swift, SettingsSystemPlugin.swift, AppearanceSystemPlugin.swift and
-// NeedsYouSystemPlugin.swift.
+// AgentsSystemPlugin.swift, CommanderHostsSystemPlugin.swift, NetworkSystemPlugin.swift,
+// PeopleSystemPlugin.swift, TeamsSystemPlugin.swift, HarnessSystemPlugin.swift,
+// PluginsSystemPlugin.swift, InboxSystemPlugin.swift, SettingsSystemPlugin.swift and
+// AppearanceSystemPlugin.swift, and NeedsYouSystemPlugin.swift.
 //
 // A mode's `order` fixes its cell on the rail, so its ⌘-number never moves.
 // A plugin still declared here has its pages in ShellPages.swift and its commands, with their
@@ -34,28 +32,4 @@ enum SystemPlugins {
 extension ContributionRegistry {
     /// The registry of the live window: every system plugin, and no third party yet.
     static let system = ContributionRegistry(system: SystemPlugins.all)
-}
-
-struct NetworkSystemPlugin: CommanderSystemPlugin {
-    static let pluginID = "commander.network"
-    let id = NetworkSystemPlugin.pluginID
-    let name = "Network"
-
-    func navigation(_ state: ShellNavigationState) -> NavigationContribution {
-        let network = state[id, as: ShellNetwork.self] ?? ShellNetwork(), health = network.health
-        let places = [
-            SystemPlugins.row(LiveShell.servers, "Servers", "server.rack", figure: health.total > 0 ? health.figure : nil),
-            SystemPlugins.row("network.directory", "Directory", "magnifyingglass"),
-            SystemPlugins.row(LiveShell.approvals, "Approvals", "checkmark.shield", count: network.waitingApprovals.count, hot: true),
-            SystemPlugins.row("network.handoffs", "Hand-offs", "arrow.up.right", count: network.sent, noun: "sent"),
-            SystemPlugins.row("network.threads", "Threads", "bubble.left.and.bubble.right"),
-            SystemPlugins.row("network.audit", "Audit", "list.bullet.rectangle"),
-            SystemPlugins.row("network.fanout", "Fan-out", "arrow.triangle.branch"),
-            SystemPlugins.row("network.shared", "Shared", "square.and.arrow.up.on.square")
-        ]
-        let mode = CommanderMode(id: "network", title: "Network", symbol: "network", sections: [
-            CommanderPlaceGroup(id: "network", title: "Network", placeIDs: places.map(\.id))
-        ])
-        return NavigationContribution(mode: mode, order: 200, places: places)
-    }
 }

@@ -180,7 +180,6 @@ import Testing
         var shown: [CommanderOpenRequest] = []
         let router = CommanderWindowRouter(present: { presented += 1 })
         let catalog = CommanderOpenCatalog(places: []) { _, _ in false }
-        let model = MultiplayerModel(client: nil)
         let ui = CockpitPresentationState()
         let session = try #require(ui.pageSessions.needsYouSession)
         ui.composingRun = true
@@ -190,7 +189,7 @@ import Testing
         #expect(presented == 1 && shown.isEmpty && router.waiting == request)
         router.attach {
             shown.append($0)
-            $0.destination(in: catalog).show(in: ui, model: model)
+            $0.destination(in: catalog).show(in: ui, sessions: ui.pageSessions)
         }
         #expect(shown == [request] && router.waiting == nil)
         #expect(ui.shellPlace == LiveShell.needsYou && !ui.composingRun && !ui.showingRunChooser)
@@ -227,7 +226,7 @@ import Testing
         let id = request.id
         let content = WorkspacePresentation(connection: .online, isStopping: false, runs: [],
                                             pending: [request], sending: [])
-        let inbox = NeedsYouLiveInbox.inbox(pending: content.pending, network: ShellNetwork(), now: Self.now)
+        let inbox = NeedsYouLiveInbox.inbox(pending: content.pending, now: Self.now)
         let item = try #require(inbox.items.first)
         let text = "  exact reply  "
         var calls: [[String]] = []
@@ -294,7 +293,7 @@ import Testing
     // MARK: The full request
 
     @Test func aNetworkRequestsDetailNamesWhoAsksAndWhatItReaches() throws {
-        let network = ShellLiveTests.network
+        let network = ShellLiveTests.inboxNetwork
         let approval = try #require(NeedsYouLiveInbox.detail(for: "approval:srv-studio/ap-1", pending: [], network: network))
         #expect(approval.reference == "ap-1" && approval.prompt.contains("Read docs/retries.md"))
         #expect(approval.identity.first { $0.label == "From" }?.value.contains("jonah") == true)

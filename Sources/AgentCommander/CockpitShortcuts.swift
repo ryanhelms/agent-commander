@@ -156,10 +156,6 @@ extension ContributionRegistry {
 // A plugin that has moved to its own file holds its commands there, and so does a feature whose
 // plugin value is still declared with the shell (NeedsYouCommands.swift).
 
-extension NetworkSystemPlugin {
-    var commands: [CockpitShortcut] { [.mode(1, name)] }
-}
-
 /// Hears the mode keys for the window it sits in, before the window looks for a key equivalent.
 /// The hidden buttons bind the same keys, but ⌥⌘3 stopped reaching its button in a running window
 /// while the others still did (design/demos/main-window-4/verify/REPORT.md). The monitor takes
