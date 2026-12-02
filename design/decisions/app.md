@@ -14,6 +14,8 @@ Client identity is implemented through a narrow adapter selected from the compil
 
 `ConsoleTitleBar` draws the fill and bottom rule supplied by the same identity adapter. Harnesses resolves both from a single read of its observable accent store and applies the existing Increase Contrast treatment. The title bar uses neutral chrome and a contrast-aware border if no identity source is registered. `HarnessContributionTests` covers contributed accents, overrides, and the return to an allocated accent after removal. [Title bar](../../Sources/AgentCommander/Molecules.swift) · [Harnesses adapter](../../Sources/AgentCommander/HarnessMark.swift) · [Harness contribution tests](../../Tests/AgentCommanderTests/HarnessContributionTests.swift)
 
+The same adapter supplies the client outline for the worker, coordinator, and PiP consoles. The shared surface atom owns the fill, shadow, pixel alignment, and attention layers. It uses the neutral console border roles when no identity source is registered. Title-bar control ink resolves separately from the identity using the console palette. [Surface and control ink](../../Sources/AgentCommander/Atoms.swift) · [Harnesses adapter](../../Sources/AgentCommander/HarnessMark.swift)
+
 ## Phase 5 window sessions
 
 The cockpit window keeps one session registry for its lifetime. Each system plugin supplies its own session through the composition root, where the window also registers page builders. The shell reads page builders by contributed page ID and carries navigation input under plugin IDs. The result keeps the existing window, routes, and third-party page renderer.

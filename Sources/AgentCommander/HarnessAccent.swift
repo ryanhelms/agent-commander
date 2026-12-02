@@ -474,58 +474,9 @@ struct HarnessHeaderFill: ViewModifier {
     }
 }
 
-/// Ink for the mode and action glyphs on a harness title bar. At rest it is terminal ink, one step
-/// under the title, and the full foreground with Increase Contrast, read from the environment the
-/// glyph is drawn in. `active` (an override, an open menu) replaces it. Apply it inside the button
-/// or menu label, where the style of the button around it cannot replace the colour.
-struct ConsoleHeaderControlInk: ShapeStyle {
-    var active: Color? = nil
-
-    func resolve(in environment: EnvironmentValues) -> Color {
-        active ?? (environment.usesStrongContrast ? Palette.foreground : Term.text)
-    }
-}
-
-extension ShapeStyle where Self == ConsoleHeaderControlInk {
-    static func consoleHeaderControlInk(active: Color? = nil) -> ConsoleHeaderControlInk {
-        ConsoleHeaderControlInk(active: active)
-    }
-}
-
 extension View {
     func harnessHeaderFill(_ client: AgentClient) -> some View {
         modifier(HarnessHeaderFill(client: client))
-    }
-}
-
-private struct HarnessConsoleSurface: ViewModifier {
-    let client: AgentClient
-    var attention = false
-    var raised = true
-    @Environment(\.usesStrongContrast) private var usesStrongContrast
-    @Environment(\.displayScale) private var displayScale
-
-    func body(content: Content) -> some View {
-        let edge = HarnessAccentStore.shared.accent(for: client).edge(strong: usesStrongContrast)
-        // 1.5pt outline (2pt with Increase Contrast), snapped to whole pixels so it stays sharp.
-        let scale = max(1, displayScale)
-        let width = usesStrongContrast ? HarnessAccentTokens.increasedContrastOutlineWidth : HarnessAccentTokens.outlineWidth
-        let edgeWidth = (width * scale).rounded() / scale
-        content
-            .consoleSurface(edge: edge, raised: raised, edgeWidth: edgeWidth)
-            .attentionGlow(attention)                       // keeps the animated exterior glow
-            .overlay {
-                if attention {
-                    Group {
-                        Rectangle().strokeBorder(edge, lineWidth: edgeWidth)   // brand edge back on top of the glow's amber stroke
-                        // The amber ring stays clear of the wider brand edge.
-                        Rectangle().inset(by: max(HarnessAccentTokens.attentionInset, edgeWidth))
-                            .strokeBorder(Palette.attentionEdge, lineWidth: 1)
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
-            .registersClient(client)
     }
 }
 
@@ -546,9 +497,9 @@ private struct HarnessAccentOutline: ViewModifier {
 }
 
 extension View {
-    /// Square console surface with the harness edge; amber shows as inset line + outer glow.
+    /// The remote wall uses this entry point for the shared client-identity surface.
     func harnessConsoleSurface(_ client: AgentClient, attention: Bool = false, raised: Bool = true) -> some View {
-        modifier(HarnessConsoleSurface(client: client, attention: attention, raised: raised))
+        clientConsoleSurface(client, attention: attention, raised: raised)
     }
 
     /// Harness edge only, for wells that draw their own background.

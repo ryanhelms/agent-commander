@@ -28,6 +28,13 @@ extension HarnessesSystemPlugin: ClientIdentitySource {
                                  rule: accent.headerRule(strongContrast: strongContrast))
     }
 
+    @MainActor func consoleStyle(for client: AgentClient, strongContrast: Bool) -> ClientConsoleStyle {
+        let accent = HarnessAccentStore.shared.accent(for: client)
+        let width = strongContrast ? HarnessAccentTokens.increasedContrastOutlineWidth : HarnessAccentTokens.outlineWidth
+        return ClientConsoleStyle(edge: accent.edge(strong: strongContrast), edgeWidth: width,
+                                  attentionInset: HarnessAccentTokens.attentionInset)
+    }
+
     /// Gives a custom harness its stable default accent.
     @MainActor func register(_ client: AgentClient) { HarnessAccentStore.shared.register(client) }
 }

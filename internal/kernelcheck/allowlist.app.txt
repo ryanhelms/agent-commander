@@ -231,7 +231,7 @@ Sources/AgentCommander/ShellLive.swift
 
 [5.16] One generated service client and one stream client: 0 entries in 0 files
 
-[harnesses] Harnesses: no phase 5 item owns these yet: 8 entries in 3 files
+[harnesses] Harnesses: no phase 5 item owns these yet: 6 entries in 3 files
 Sources/AgentCommander/Components.swift
     ProviderAvailability
     ProviderAvailabilityStatement
@@ -239,8 +239,6 @@ Sources/AgentCommander/Organisms.swift
     ProviderAvailability
     ProviderAvailabilityNotice
     ReservedInputCue
-    ShapeStyle.consoleHeaderControlInk
-    View.harnessConsoleSurface
 Sources/AgentCommander/ShellLive.swift
     HarnessAlert
 

@@ -142,7 +142,7 @@ struct WorkerTile: View {
                                removeQueued: actions.removeQueued, stop: actions.interrupt)
             }
         }
-        .harnessConsoleSurface(worker.client, attention: isPending)
+        .clientConsoleSurface(worker.client, attention: isPending)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(summary)
     }
@@ -920,7 +920,7 @@ struct CoordinatorConsole: View {
                                  })
             }
         }
-        .harnessConsoleSurface(coordinator.client, attention: coordinator.request != nil)
+        .clientConsoleSurface(coordinator.client, attention: coordinator.request != nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Coordinator \(coordinator.name), \(coordinator.state.label)"
                             + (coordinator.hostIsReconnecting ? ", host reconnecting" : ""))
@@ -1091,7 +1091,7 @@ struct AttentionStack: View {
                                        control: .observing(holder: current.inputHolder), size: 10.5)
                     }
                 }
-                .harnessConsoleSurface(current.client, raised: false)
+                .clientConsoleSurface(current.client, raised: false)
                 // What plugins add under the request: up to three figures, each a way to its page.
                 ContributedRows().padding(.top, 6)
             }

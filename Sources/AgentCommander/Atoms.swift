@@ -82,7 +82,7 @@ struct FocusRing: ViewModifier {
 struct ConsoleSurface: ViewModifier {
     var edge: Color? = nil
     var raised = true
-    /// Width of a supplied `edge`. Harness consoles pass a heavier line; other surfaces keep 1.
+    /// Width of a supplied `edge`. Client consoles pass a heavier line; other surfaces keep 1.
     var edgeWidth: CGFloat = 1
 
     func body(content: Content) -> some View {
@@ -106,6 +106,22 @@ struct ConsoleSurface: ViewModifier {
                 }
             }
             .shadow(color: .black.opacity(raised ? 0.22 : 0), radius: 6, y: 3)
+    }
+}
+
+/// Title-bar control ink resolves where the glyph is drawn. Apply it inside the button or menu
+/// label so the surrounding control style cannot replace the colour.
+struct ConsoleHeaderControlInk: ShapeStyle {
+    var active: Color? = nil
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        active ?? (environment.usesStrongContrast ? Palette.foreground : Term.text)
+    }
+}
+
+extension ShapeStyle where Self == ConsoleHeaderControlInk {
+    static func consoleHeaderControlInk(active: Color? = nil) -> ConsoleHeaderControlInk {
+        ConsoleHeaderControlInk(active: active)
     }
 }
 
@@ -446,6 +462,18 @@ struct ClientHeaderStyle {
     }
 }
 
+/// The client identity outline on a square console and the minimum inset for its attention line.
+struct ClientConsoleStyle {
+    let edge: Color
+    let edgeWidth: CGFloat
+    let attentionInset: CGFloat
+
+    static func neutral(raised: Bool, strongContrast: Bool) -> ClientConsoleStyle {
+        let edge = strongContrast ? Palette.strongBorder : (raised ? Palette.edge : Palette.hairline)
+        return ClientConsoleStyle(edge: edge, edgeWidth: 1, attentionInset: 2)
+    }
+}
+
 /// Supplies how a client is shown. The component vocabulary names no product: the system plugin
 /// that owns client identity conforms, and the atoms reach it through the contribution registry.
 protocol ClientIdentitySource: Sendable {
@@ -455,6 +483,7 @@ protocol ClientIdentitySource: Sendable {
     /// title bar of a console; the other two flags carry Increase Contrast and Reduce Transparency.
     @MainActor func markStyle(for client: AgentClient, onHeader: Bool, strongContrast: Bool, opaque: Bool) -> ClientMarkStyle
     @MainActor func headerStyle(for client: AgentClient, strongContrast: Bool) -> ClientHeaderStyle
+    @MainActor func consoleStyle(for client: AgentClient, strongContrast: Bool) -> ClientConsoleStyle
     /// A view that shows `client` appeared, so its identity stays the same from here on.
     @MainActor func register(_ client: AgentClient)
 }
@@ -463,6 +492,37 @@ protocol ClientIdentitySource: Sendable {
 enum ClientIdentity {
     static let source: (any ClientIdentitySource)? =
         ContributionRegistry.system.systemPlugins.lazy.compactMap { $0 as? any ClientIdentitySource }.first
+}
+
+private struct ClientConsoleSurface: ViewModifier {
+    let client: AgentClient
+    let attention: Bool
+    let raised: Bool
+    @Environment(\.usesStrongContrast) private var usesStrongContrast
+    @Environment(\.displayScale) private var displayScale
+
+    func body(content: Content) -> some View {
+        let style = ClientIdentity.source?.consoleStyle(for: client, strongContrast: usesStrongContrast)
+            ?? .neutral(raised: raised, strongContrast: usesStrongContrast)
+        // Snap the outline to whole pixels so it stays sharp.
+        let scale = max(1, displayScale)
+        let edgeWidth = (style.edgeWidth * scale).rounded() / scale
+        content
+            .consoleSurface(edge: style.edge, raised: raised, edgeWidth: edgeWidth)
+            .attentionGlow(attention)
+            .overlay {
+                if attention {
+                    Group {
+                        // Redraw the client edge above the glow's amber stroke.
+                        Rectangle().strokeBorder(style.edge, lineWidth: edgeWidth)
+                        Rectangle().inset(by: max(style.attentionInset, edgeWidth))
+                            .strokeBorder(Palette.attentionEdge, lineWidth: 1)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .registersClient(client)
+    }
 }
 
 private struct ClientRegistration: ViewModifier {
@@ -476,6 +536,10 @@ private struct ClientRegistration: ViewModifier {
 }
 
 extension View {
+    func clientConsoleSurface(_ client: AgentClient, attention: Bool = false, raised: Bool = true) -> some View {
+        modifier(ClientConsoleSurface(client: client, attention: attention, raised: raised))
+    }
+
     /// Registers `client` with the identity source while this view shows it.
     func registersClient(_ client: AgentClient) -> some View { modifier(ClientRegistration(client: client)) }
 }
