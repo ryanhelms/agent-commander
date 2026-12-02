@@ -70,15 +70,26 @@ extension SystemPlugins {
         return state
     }
 
+    @MainActor static func installLiveAgentsConsole(from model: CommanderWindowServices, in ui: CockpitPresentationState) {
+        installConsoleIntents(model.agents.consoleIntents, in: ui)
+    }
+
+    @MainActor static func installConsoleIntents(_ intents: AgentsConsoleIntents, in ui: CockpitPresentationState) {
+        agentsPresentation(for: ui).consoleIntents = intents
+    }
+
+    @MainActor static func consoleIntents(in ui: CockpitPresentationState) -> AgentsConsoleIntents {
+        agentsPresentation(for: ui).consoleIntents
+    }
+
     @MainActor static func newRunSession(for ui: CockpitPresentationState) -> AgentsNewRunSession {
         agentsPresentation(for: ui).newRun
     }
 
     @MainActor static func consoleAccess(for ui: CockpitPresentationState, content: WorkspacePresentation,
-                                         actions: WorkspaceIntents,
                                          openRequest: @escaping @MainActor (RequestPresentation) -> Void) -> AgentsConsoleAccess {
         let session = agentsPresentation(for: ui)
-        return AgentsConsoleAccess(inspectors: session.consoleInspectors, actions: actions,
+        return AgentsConsoleAccess(inspectors: session.consoleInspectors, intents: session.consoleIntents,
                                    backgroundWork: session.backgroundWorkAccess(content: content, ui: ui, openRequest: openRequest))
     }
 
@@ -101,11 +112,11 @@ extension SystemPlugins {
 
 extension CockpitScreen {
     func consoleSource(for worker: WorkerPresentation) -> ConsoleSourceAccess? {
-        SystemPlugins.consoleInspectors(for: ui).sourceAccess(worker, content: content, actions: actions)
+        SystemPlugins.consoleInspectors(for: ui).sourceAccess(worker, content: content, intents: SystemPlugins.consoleIntents(in: ui))
     }
 
     func consoleProviderSession(for worker: WorkerPresentation) -> ProviderSessionAccess? {
-        SystemPlugins.consoleInspectors(for: ui).providerSessionAccess(worker, actions: actions)
+        SystemPlugins.consoleInspectors(for: ui).providerSessionAccess(worker, intents: SystemPlugins.consoleIntents(in: ui))
     }
 
     func closeConsoleSource() {
@@ -310,11 +321,11 @@ extension SystemPlugins {
 
     @MainActor static func workerConsoleActions(
         for worker: WorkerPresentation, variant: WorkerPaneVariant, in intents: WorkspaceIntents,
-        allowsControl: Bool, openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
+        ui: CockpitPresentationState, allowsControl: Bool, openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
         confirmStop: @escaping () -> Void
     ) -> WorkerTileActions {
-        WorkerTileActions(agentsWorker: worker, variant: variant, intents: intents, allowsControl: allowsControl,
-                          openWorker: openWorker, focusWorker: focusWorker, confirmStop: confirmStop)
+        WorkerTileActions(agentsWorker: worker, variant: variant, intents: intents,
+                          console: consoleIntents(in: ui), allowsControl: allowsControl, openWorker: openWorker, focusWorker: focusWorker, confirmStop: confirmStop)
     }
 
     static func showsWorkerRegion(in run: RunContent?, zoomedRemoteWorkerID: String?) -> Bool {

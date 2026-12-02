@@ -57,11 +57,8 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
         var content = WorkspacePresentation(connection: .online, notice: nil, isStopping: false, runs: [],
                                             selected: nil, pending: [request(id: "other", runID: "first-run"), target],
                                             sending: [])
-        let actions = WorkspaceIntents(selectRun: { _ in Issue.record("A worker link changed the selected run") },
-                                      reply: { _, _ in false }, stopRun: { _ in }, reconnect: {}, dismissNotice: {},
-                                      createRun: { _, _, _, _ in })
         var opened: [RequestPresentation] = []
-        let online = SystemPlugins.consoleAccess(for: ui, content: content, actions: actions,
+        let online = SystemPlugins.consoleAccess(for: ui, content: content,
                                                  openRequest: { opened.append($0) }).backgroundWork
         #expect(online.isConnected)
         online.openWorker?("reviewer")
@@ -74,7 +71,7 @@ let backgroundSnapshot = ProcessInfo.processInfo.environment["BACKGROUND_SNAPSHO
 
         content.connection = .offline("Service stopped")
         content.pending.removeAll()
-        let offline = SystemPlugins.consoleAccess(for: ui, content: content, actions: actions,
+        let offline = SystemPlugins.consoleAccess(for: ui, content: content,
                                                   openRequest: { opened.append($0) }).backgroundWork
         #expect(!offline.isConnected)
         offline.openRequest?(target.id)

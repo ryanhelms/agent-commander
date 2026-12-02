@@ -211,6 +211,7 @@ final class AgentsPresentationSession: WindowSession {
     let newRun = AgentsNewRunSession()
     let wall = AgentsWallNavigation()
     let consoleInspectors = AgentsConsoleInspectors()
+    var consoleIntents = AgentsConsoleIntents()
 }
 
 @Observable @MainActor

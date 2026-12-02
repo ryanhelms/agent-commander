@@ -13,23 +13,28 @@ import Testing
     @Test func oldConsoleCannotDismissAnotherWorkersPanel() throws {
         let window = CockpitPresentationState()
         let inspectors = SystemPlugins.consoleInspectors(for: window)
-        let otherWindow = SystemPlugins.consoleInspectors(for: CockpitPresentationState())
+        let otherWindow = CockpitPresentationState()
+        let otherInspectors = SystemPlugins.consoleInspectors(for: otherWindow)
         var content = WorkspacePresentation(connection: .online, notice: nil, isStopping: false,
                                             runs: [], selected: nil, pending: [], sending: [])
         content.sourceInspection = SourceInspection(workerID: "second", source: .live)
-        var actions = WorkspaceIntents(selectRun: { _ in }, reply: { _, _ in false }, stopRun: { _ in },
-                                      reconnect: {}, dismissNotice: {}, createRun: { _, _, _, _ in })
-        actions.source = ConsoleSourceIntents(inspect: { _ in }, select: { _ in }, loadMore: {}, retry: {})
+        var intents = AgentsConsoleIntents()
+        intents.source = ConsoleSourceIntents(inspect: { _ in }, select: { _ in }, loadMore: {}, retry: {})
         var reattach: (String, Bool)?
-        actions.providerSession = ProviderSessionIntents(
+        intents.providerSession = ProviderSessionIntents(
             inspect: { _ in }, inspection: { ProviderSessionInspection(workerID: "second") },
             refresh: {}, discover: {}, loadMore: {}, reattach: { reattach = ($0, $1) })
 
+        SystemPlugins.installConsoleIntents(intents, in: window)
+        let activeIntents = SystemPlugins.consoleIntents(in: window)
+        let otherIntents = SystemPlugins.consoleIntents(in: otherWindow)
         let first = worker("first"), second = worker("second")
-        let firstSource = try #require(inspectors.sourceAccess(first, content: content, actions: actions)?.panel)
-        let secondSource = try #require(inspectors.sourceAccess(second, content: content, actions: actions)?.panel)
-        let firstProvider = try #require(inspectors.providerSessionAccess(first, actions: actions)?.panel)
-        let secondProvider = try #require(inspectors.providerSessionAccess(second, actions: actions)?.panel)
+        #expect(otherInspectors.sourceAccess(second, content: content, intents: otherIntents) == nil)
+        #expect(otherInspectors.providerSessionAccess(second, intents: otherIntents) == nil)
+        let firstSource = try #require(inspectors.sourceAccess(first, content: content, intents: activeIntents)?.panel)
+        let secondSource = try #require(inspectors.sourceAccess(second, content: content, intents: activeIntents)?.panel)
+        let firstProvider = try #require(inspectors.providerSessionAccess(first, intents: activeIntents)?.panel)
+        let secondProvider = try #require(inspectors.providerSessionAccess(second, intents: activeIntents)?.panel)
         #expect(firstSource.inspection == nil)
         #expect(secondSource.inspection?.workerID == second.id)
         #expect(firstProvider.inspection == nil)
@@ -43,8 +48,8 @@ import Testing
         firstProvider.isPresented.wrappedValue = false
         #expect(secondSource.isPresented.wrappedValue)
         #expect(secondProvider.isPresented.wrappedValue)
-        #expect(otherWindow.sourceWorkerID == nil)
-        #expect(otherWindow.providerSessionWorkerID == nil)
+        #expect(otherInspectors.sourceWorkerID == nil)
+        #expect(otherInspectors.providerSessionWorkerID == nil)
 
         secondProvider.reattach(true)
         #expect(reattach?.0 == second.id)

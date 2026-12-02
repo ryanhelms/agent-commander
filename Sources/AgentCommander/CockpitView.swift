@@ -685,7 +685,7 @@ struct CockpitScreen: View {
             .onChange(of: content.pending.map(\.id)) { old, new in pendingChanged(from: old, to: new) }
             .onChange(of: disconnectedRequestIDs) { old, new in disconnectedRequestsChanged(from: old, to: new) }
             .onChange(of: heldReplyRequestIDs) { old, new in heldReplyRequestsChanged(from: old, to: new) }
-            .modifier(SystemPlugins.consoleAccess(for: ui, content: content, actions: actions, openRequest: open))
+            .modifier(SystemPlugins.consoleAccess(for: ui, content: content, openRequest: open))
             // And for input requests: read on opening and while open, dropped on closing.
             .onChange(of: ui.elicitationWorkerID) { _, workerID in actions.elicitations?.inspect(workerID) }
             .onAppear { seedFocus() }
@@ -1351,7 +1351,7 @@ struct CockpitScreen: View {
         // current focus and existing confirmation route.
         let controlAllowed = ProviderAvailability.allowsControl(worker.providerAvailability)
         var tileActions = SystemPlugins.workerConsoleActions(
-            for: worker, variant: variant, in: actions, allowsControl: controlAllowed,
+            for: worker, variant: variant, in: actions, ui: ui, allowsControl: controlAllowed,
             openWorker: { toggleZoom(worker.id) },
             focusWorker: { if ui.zoomedWorkerID != worker.id { toggleZoom(worker.id) } },
             confirmStop: { ui.stopWorkerCandidate = StopWorkerCandidate(id: worker.id, name: worker.name) })
@@ -2121,6 +2121,7 @@ struct CockpitView: View {
         let sessions = sessions
         guard !sessions.holdsLiveSessions else { return sessions }
         let ui = ui, model = model, network = network, actions = networkActions
+        SystemPlugins.installLiveAgentsConsole(from: model, in: ui)
         // Each is filed under its plugin's ID (SystemPluginList.swift).
         sessions.installLive(
             agents: model.agentsSession,

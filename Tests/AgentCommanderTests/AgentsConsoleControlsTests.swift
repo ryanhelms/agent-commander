@@ -23,18 +23,21 @@ import Testing
         intents.canInterruptWorker = { $0 == target.id }
         intents.workerIsBusy = { $0 == target.id }
         intents.cancelFollowUp = { calls.append("cancel " + $0 + " " + $1) }
-        intents.prepareFollowUpContext = { _, _, scope in
+        let ui = CockpitPresentationState()
+        var console = AgentsConsoleIntents()
+        console.prepareFollowUpContext = { _, _, scope in
             #expect(scope.workerID == target.id)
             #expect(scope.checkout == "/workspace/target")
             return .failure(.unavailable("fixture"))
         }
-        intents.sendFollowUpWithContext = { id, text, _ in
+        console.sendFollowUpWithContext = { id, text, _ in
             calls.append("context " + id + " " + text)
             return true
         }
 
+        SystemPlugins.installConsoleIntents(console, in: ui)
         let tile = SystemPlugins.workerConsoleActions(
-            for: target, variant: .wall, in: intents, allowsControl: true,
+            for: target, variant: .wall, in: intents, ui: ui, allowsControl: true,
             openWorker: { calls.append("assignment") }, focusWorker: { calls.append("focus") },
             confirmStop: { calls.append("confirm") })
 
@@ -47,6 +50,10 @@ import Testing
         tile.stop?()
         #expect(await tile.sendInput?("keep spacing ") == true)
         let context = try #require(tile.followUpContext)
+        let separateWindow = SystemPlugins.workerConsoleActions(
+            for: target, variant: .wall, in: intents, ui: CockpitPresentationState(), allowsControl: true,
+            openWorker: {}, focusWorker: {}, confirmStop: {})
+        #expect(separateWindow.followUpContext == nil)
         #expect(context.linkUnavailable == nil)
         #expect(context.snapshotUnavailable != nil)
         #expect(context.prepare(URL(filePath: "/workspace/target/readme"), .link) == .failure(.unavailable("fixture")))
@@ -68,7 +75,7 @@ import Testing
 
         var confirms = 0
         let tile = SystemPlugins.workerConsoleActions(
-            for: target, variant: .focused, in: intents, allowsControl: false,
+            for: target, variant: .focused, in: intents, ui: CockpitPresentationState(), allowsControl: false,
             openWorker: {}, focusWorker: {}, confirmStop: { confirms += 1 })
 
         #expect(tile.takeControl == nil)

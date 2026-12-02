@@ -28,8 +28,8 @@ final class AgentsConsoleInspectors {
     /// read, so those consoles are unchanged. The inspection is handed over only when it is this
     /// worker's, so another worker's records are never drawn here.
     func sourceAccess(_ worker: WorkerPresentation, content: WorkspacePresentation,
-                      actions: WorkspaceIntents) -> ConsoleSourceAccess? {
-        guard let session = worker.session, let intents = actions.source else { return nil }
+                      intents: AgentsConsoleIntents) -> ConsoleSourceAccess? {
+        guard let session = worker.session, let intents = intents.source else { return nil }
         let id = worker.id
         let isPresented = Binding(
             get: { self.sourceWorkerID == id },
@@ -56,8 +56,8 @@ final class AgentsConsoleInspectors {
     /// Nil where `ProviderSessionAccess.isOffered` says the worker has no action and where the
     /// service offers none. The reading is handed over only when it is this worker's, and reattach
     /// always names this worker.
-    func providerSessionAccess(_ worker: WorkerPresentation, actions: WorkspaceIntents) -> ProviderSessionAccess? {
-        guard ProviderSessionAccess.isOffered(to: worker), let intents = actions.providerSession else { return nil }
+    func providerSessionAccess(_ worker: WorkerPresentation, intents: AgentsConsoleIntents) -> ProviderSessionAccess? {
+        guard ProviderSessionAccess.isOffered(to: worker), let intents = intents.providerSession else { return nil }
         let session = worker.session
         let id = worker.id
         let isPresented = Binding(
@@ -83,9 +83,8 @@ final class AgentsConsoleInspectors {
 extension CockpitPresentationState {
     /// Source access for a compact request surface (the PiP, in the window or floating). Its
     /// action shows the asking worker's console and opens the inspector there.
-    func sourcePointer(for request: RequestPresentation, intents: ConsoleSourceIntents?,
-                       reveal: @escaping () -> Void) -> ConsoleSourceAccess? {
-        guard let session = request.workerSession, intents != nil else { return nil }
+    func sourcePointer(for request: RequestPresentation, reveal: @escaping () -> Void) -> ConsoleSourceAccess? {
+        guard let session = request.workerSession, SystemPlugins.consoleIntents(in: self).source != nil else { return nil }
         let inspectors = SystemPlugins.consoleInspectors(for: self)
         return ConsoleSourceAccess(workerName: request.workerName, client: request.client, session: session,
                                    open: { [weak inspectors] in
@@ -116,16 +115,16 @@ extension AgentsPresentationSession {
 /// Keep record actions, inspector subscriptions and background navigation scoped to the window.
 struct AgentsConsoleAccess: ViewModifier {
     let inspectors: AgentsConsoleInspectors
-    let actions: WorkspaceIntents
+    let intents: AgentsConsoleIntents
     let backgroundWork: BackgroundWorkAccess
 
     func body(content: Content) -> some View {
         let presentSource: @MainActor (String) -> Void = { workerID in inspectors.presentSource(of: workerID) }
-        let openSource = actions.source == nil ? nil : presentSource
+        let openSource = intents.source == nil ? nil : presentSource
         content
-            .consoleRecordAccess(actions, openSource: openSource)
+            .consoleRecordAccess(intents.records, openSource: openSource)
             .environment(\.backgroundWork, backgroundWork)
-            .onChange(of: inspectors.sourceWorkerID) { _, workerID in actions.source?.inspect(workerID) }
-            .onChange(of: inspectors.providerSessionWorkerID) { _, workerID in actions.providerSession?.inspect(workerID) }
+            .onChange(of: inspectors.sourceWorkerID) { _, workerID in intents.source?.inspect(workerID) }
+            .onChange(of: inspectors.providerSessionWorkerID) { _, workerID in intents.providerSession?.inspect(workerID) }
     }
 }

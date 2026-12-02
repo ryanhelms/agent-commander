@@ -621,17 +621,6 @@ struct WorkspaceIntents {
     /// Sends a follow-up message to one worker the developer controls. The text is passed exactly
     /// as written. Returns true once the service accepts it; false leaves the draft in place.
     var sendFollowUp: (@MainActor (_ workerID: String, _ text: String) async -> Bool)? = nil
-    /// Sends a follow-up whose content carries file context: the text exactly as written, then
-    /// each file in order. Nil where the service has no content route; the composer then offers
-    /// no file context. A draft without files always uses `sendFollowUp`.
-    var sendFollowUpWithContext: (@MainActor (_ workerID: String, _ text: String,
-                                              _ context: [FollowUpContextItem]) async -> Bool)? = nil
-    /// Prepares a chosen file for one worker's follow-up. The feature layer reads the file.
-    var prepareFollowUpContext: (@MainActor (_ url: URL, _ kind: FollowUpContextKind,
-                                             _ scope: FollowUpContextScope) -> Result<FollowUpContextItem, FollowUpContextError>)? = nil
-    /// A worker's provider session: status, discovery and reattach. Nil where the service offers
-    /// none, and no console offers the panel.
-    var providerSession: ProviderSessionIntents? = nil
     /// A worker's structured requests from its agent: read, answer and open. Nil where the service
     /// offers none, and no console offers the panel.
     var elicitations: ElicitationIntents? = nil
@@ -657,19 +646,6 @@ struct WorkspaceIntents {
     var canSendCoordinatorFollowUp: (@MainActor (_ workerID: String) -> Bool)? = nil
     /// True while a control, interrupt or stop request for the worker is still in flight.
     var workerIsBusy: (@MainActor (_ workerID: String) -> Bool)? = nil
-    /// Reads a worker's provider source. Nil where no source can be read, and then no console
-    /// offers the inspector.
-    var source: ConsoleSourceIntents? = nil
-    /// Every field behind one transcript entry of one worker, from the state the app holds. Nil
-    /// where no service record backs the transcript, and an entry then shows the fields it holds.
-    var recordDetail: (@MainActor (_ workerID: String, _ entryID: String) -> ConsoleRecordDetail?)? = nil
-    /// Reads the images and audio one prompt carried, by its worker and turn. Nil where no
-    /// service backs the transcript, and a user entry then offers no attachments action.
-    var promptAttachments: PromptAttachmentIntents? = nil
-    /// Opens the file and line a worker's tool call reported, on this Mac. Nil where no service
-    /// backs the transcript, and an opened line then offers no "Open at line".
-    var toolLocation: ToolLocationIntents? = nil
-
     /// True when a worker's action list carries more than zoom, reply and copy.
     var offersWorkerOperations: Bool { takeControl != nil || interruptWorker != nil || stopWorker != nil }
 }

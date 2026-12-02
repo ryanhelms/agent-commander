@@ -4,7 +4,7 @@ extension WorkerTileActions {
     /// Binds the live operations to this worker. The host still supplies navigation, confirmation,
     /// reply and Share actions so the same console can be drawn in other windows.
     @MainActor init(agentsWorker worker: WorkerPresentation, variant: WorkerPaneVariant,
-                    intents: WorkspaceIntents, allowsControl: Bool,
+                    intents: WorkspaceIntents, console: AgentsConsoleIntents, allowsControl: Bool,
                     openWorker: @escaping () -> Void, focusWorker: @escaping () -> Void,
                     confirmStop: @escaping () -> Void) {
         self.init()
@@ -20,8 +20,8 @@ extension WorkerTileActions {
         if allowsControl {
             sendInput = intents.sendFollowUp.map { send in { text in await send(id, text) } }
             removeQueued = intents.cancelFollowUp.map { cancel in { message in cancel(id, message) } }
-            if sendInput != nil, let scope = worker.followUpContextScope, let prepare = intents.prepareFollowUpContext,
-               let send = intents.sendFollowUpWithContext {
+            if sendInput != nil, let scope = worker.followUpContextScope, let prepare = console.prepareFollowUpContext,
+               let send = console.sendFollowUpWithContext {
                 followUpContext = FollowUpContextAccess(
                     linkUnavailable: scope.linkUnavailableReason,
                     snapshotUnavailable: scope.snapshotUnavailableReason,

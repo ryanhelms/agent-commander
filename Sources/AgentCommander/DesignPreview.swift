@@ -580,6 +580,7 @@ final class PreviewStore {
         self.runSetup = runSetup
         self.ui = DesignFixture.state(for: scenario, runSetup: runSetup)
         self.selectedRunID = scenario == .attentionSwitch ? "R-039" : "R-042"
+        SystemPlugins.installConsoleIntents(DesignFixture.consoleIntents(source: source), in: ui)
     }
 
     /// Opens a view in its concept state and discards changes made to the sample workspace.
@@ -600,6 +601,7 @@ final class PreviewStore {
         selectedRunID = run ?? (scenario == .attentionSwitch ? "R-039" : "R-042")
         let state = DesignFixture.state(for: scenario, runSetup: runSetup)
         if let workerID { state.zoomedWorkerID = workerID }
+        SystemPlugins.installConsoleIntents(DesignFixture.consoleIntents(source: source), in: state)
         ui = state
         sidebarExpanded = true
         visit += 1
@@ -1246,15 +1248,17 @@ enum DesignFixture {
             chooseWallGrouping: {},
             takeControl: { workerID in store.take(workerID) },
             interruptWorker: { workerID in store.interrupted.insert(workerID) },
-            stopWorker: { workerID in store.stopped.insert(workerID) },
-            source: ConsoleSourceIntents(
-                inspect: { workerID in store.source.inspect(workerID) },
-                select: { source in store.source.select(source) },
-                loadMore: { store.source.loadMore() },
-                retry: { store.source.retry() },
-                follow: { store.source.follow() }),
-            // With the sample conversation on, an entry's fields come from its sample messages.
-            recordDetail: sampleRecordDetail)
+            stopWorker: { workerID in store.stopped.insert(workerID) })
+    }
+
+    static func consoleIntents(source: ConsoleSourceModel) -> AgentsConsoleIntents {
+        AgentsConsoleIntents(source: ConsoleSourceIntents(
+            inspect: { workerID in source.inspect(workerID) },
+            select: { kind in source.select(kind) },
+            loadMore: { source.loadMore() },
+            retry: { source.retry() },
+            follow: { source.follow() }),
+            records: sampleRecordDetail.map { ConsoleRecordAccess(detail: $0) })
     }
 
     private static var sampleRecordDetail: (@MainActor (String, String) -> ConsoleRecordDetail?)? {
