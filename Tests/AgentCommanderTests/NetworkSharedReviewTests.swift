@@ -182,7 +182,9 @@ extension NeedsYouReviewFocusTests {
         let returned = try await Self.wait(in: window, upTo: .seconds(10)) {
             focused?.key == "shared-resource-row:\(row.id)" && window.firstResponder !== window
         }
-        try #require(returned)
+        let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+        try #require(returned, Comment(rawValue: "Expected \(row.id). Focus leaf: \(focused?.key ?? "nil"). "
+            + "First responder: \(responder). Window is key: \(window.isKeyWindow)."))
         try Self.pressSpace(in: window)
         #expect(try await Self.wait(in: window, upTo: .seconds(10)) { preview.selection.shared == row.id })
     }
