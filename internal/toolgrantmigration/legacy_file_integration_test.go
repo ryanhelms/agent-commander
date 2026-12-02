@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"agentcommander/internal/privatestore"
+	"agentcommander.network/hostkit/privatestore"
 )
 
 func TestStageLegacyFileFromCheckoutToInstanceStore(t *testing.T) {

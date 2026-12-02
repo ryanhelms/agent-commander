@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"agentcommander/internal/privatestore"
+	"agentcommander.network/hostkit/privatestore"
 )
 
 func TestLegacyPersonalImportPersistsOutsideCheckoutAcrossRestart(t *testing.T) {

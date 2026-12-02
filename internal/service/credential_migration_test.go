@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"agentcommander/internal/privatestore"
+	"agentcommander.network/hostkit/privatestore"
 )
 
 type credentialTestStore struct {

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"agentcommander/internal/privatestore"
+	"agentcommander.network/hostkit/privatestore"
 )
 
 func TestCatalogWithProtectedStoreAcrossRestart(t *testing.T) {

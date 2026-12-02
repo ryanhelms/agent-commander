@@ -53,7 +53,6 @@ plugin-api/*.go                             kernel      # the contract ("Contrac
 
 # --- Go: kernel packages ---
 internal/authorization/*.go                kernel      # generic authorization contract
-internal/privatestore/*.go                  kernel      # private directory and atomic file primitives
 internal/toolgrantmigration/*.go            kernel      # staged scoped-tool grant migration
 internal/workspacepolicy/*.go              workspaces  # workspace policy evaluation
 internal/contributions/*.go                 kernel      # the registry

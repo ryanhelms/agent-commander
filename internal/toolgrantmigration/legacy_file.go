@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"agentcommander/internal/privatestore"
+	"agentcommander.network/hostkit/privatestore"
 )
 
 const legacyGrantFile = "tool-grants.json"

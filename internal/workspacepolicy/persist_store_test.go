@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"agentcommander/internal/privatestore"
+	"agentcommander.network/hostkit/privatestore"
 )
 
 func TestPersistedPolicyJournaledStoreAcrossRestart(t *testing.T) {

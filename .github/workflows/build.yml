@@ -142,12 +142,14 @@ jobs:
           cache-dependency-path: |
             go.sum
             multiplayer/go.sum
+            multiplayer/hostkit/go.sum
       - name: Fetch pinned public Go inputs
         run: python3 packaging/sdk-inputs.py fetch
       - name: Test Commander and the multiplayer relay
         run: |
           python3 packaging/go-with-sdk.py test ./...
           go -C multiplayer test -race ./...
+          GOWORK=off go -C multiplayer/hostkit test -race ./...
           python3 -B multiplayer/deploy/prepare_test.py
       - name: Build verified Linux relay archives
         if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
@@ -222,15 +224,18 @@ jobs:
       - name: Test native app
         run: make test-native-ci
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         with:
           go-version-file: multiplayer/go.mod
           cache-dependency-path: |
             go.sum
             multiplayer/go.sum
+            multiplayer/hostkit/go.sum
+      - name: Test shared private store
+        run: GOWORK=off go -C multiplayer/hostkit test -race ./privatestore
       - name: Fetch pinned public Go inputs
-        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         run: python3 packaging/sdk-inputs.py fetch
+      - name: Test credential recovery
+        run: python3 packaging/go-with-sdk.py test -race ./internal/service -run '^TestServiceCredentialStageRecoveryAfterRestart$' -count=1
       - name: Build and verify the universal app archive
         if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && !inputs.tests_only
         run: |

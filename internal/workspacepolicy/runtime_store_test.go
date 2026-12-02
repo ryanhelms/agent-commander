@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"agentcommander.network/hostkit/privatestore"
 	"agentcommander/internal/authorization"
-	"agentcommander/internal/privatestore"
 )
 
 func TestRuntimeWithRealInstanceStoreFencesPolicyUpdateDuringDecision(t *testing.T) {

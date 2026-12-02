@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"agentcommander.network/hostkit/privatestore"
 	"agentcommander/internal/authorization"
-	"agentcommander/internal/privatestore"
 )
 
 type testEvidenceSource struct {

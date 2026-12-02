@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package privatestore_test
+package service
 
 import (
 	"bytes"
@@ -9,11 +9,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"testing"
 
-	"agentcommander/internal/privatestore"
-	"agentcommander/internal/service"
+	"agentcommander.network/hostkit/privatestore"
 )
 
 func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
@@ -24,11 +25,27 @@ func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer store.Close()
+		if os.Getenv("COMMANDER_CREDENTIAL_RECOVERY_STAGE") == "interrupt" {
+			// This limit and signal disposition apply only to the child process.
+			// The small journal intent fits; the >1 MiB record cannot be written.
+			signal.Ignore(syscall.SIGXFSZ)
+			if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 4096, Max: 4096}); err != nil {
+				t.Fatal(err)
+			}
+			if err := StageLegacyWorkerCredentials(store, checkout); !errors.Is(err, privatestore.ErrTransactionRecoveryRequired) {
+				t.Fatalf("interrupted stage: %v", err)
+			}
+			pending, exists, err := store.Pending()
+			if err != nil || !exists || pending.Record != credentialMigrationRecord {
+				t.Fatalf("authenticated pending transaction: %t %v", exists, err)
+			}
+			return
+		}
 		pending, exists, err := store.Pending()
 		if err != nil || !exists {
 			t.Fatalf("pending transaction: %t %v", exists, err)
 		}
-		if err := service.RecoverLegacyWorkerCredentialStage(store, checkout, pending); err != nil {
+		if err := RecoverLegacyWorkerCredentialStage(store, checkout, pending); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -78,28 +95,32 @@ func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	privatestore.InjectRecoveryIntentFailureForTest(store)
-	if err := service.StageLegacyWorkerCredentials(store, checkout); !errors.Is(err, privatestore.ErrWriteUncertain) {
-		t.Fatalf("interrupted stage: %v", err)
-	}
-	pending, exists, err := store.Pending()
-	if err != nil || !exists {
-		t.Fatalf("pending transaction: %t %v", exists, err)
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
+	}
+	interrupted := exec.Command(os.Args[0], "-test.run=^TestServiceCredentialStageRecoveryAfterRestart$")
+	interrupted.Env = append(os.Environ(), "COMMANDER_CREDENTIAL_RECOVERY_CHECKOUT="+checkout, "COMMANDER_CREDENTIAL_RECOVERY_STAGE=interrupt")
+	interrupted.Stdin = bytes.NewReader(nil)
+	var interruptionOutput bytes.Buffer
+	interrupted.Stdout, interrupted.Stderr = &interruptionOutput, &interruptionOutput
+	if err := interrupted.Run(); err != nil {
+		t.Fatalf("interruption process failed: %v: %s", err, interruptionOutput.String())
 	}
 	store, err = privatestore.OpenInstanceStore(checkout, roots)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := service.InspectLegacyWorkerCredentials(store, checkout); !errors.Is(err, privatestore.ErrTransactionRecoveryRequired) {
+	pending, exists, err := store.Pending()
+	if err != nil || !exists || pending.Record != credentialMigrationRecord {
+		t.Fatalf("pending transaction: %t %v", exists, err)
+	}
+	if err := InspectLegacyWorkerCredentials(store, checkout); !errors.Is(err, privatestore.ErrTransactionRecoveryRequired) {
 		t.Fatalf("pending transaction admitted inspection: %v", err)
 	}
 	wrong := pending
 	wrong.Record = "different-feature"
-	if err := service.RecoverLegacyWorkerCredentialStage(store, checkout, wrong); !errors.Is(err, privatestore.ErrTransactionIdentityMismatch) {
+	if err := RecoverLegacyWorkerCredentialStage(store, checkout, wrong); !errors.Is(err, privatestore.ErrTransactionIdentityMismatch) {
 		t.Fatalf("different feature accepted: %v", err)
 	}
 	changed := bytes.Replace(legacy, []byte("w-00000000000000000000000000000000"), []byte("x-00000000000000000000000000000000"), 1)
@@ -109,7 +130,7 @@ func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
 	if err := os.WriteFile(stateFile, changed, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.RecoverLegacyWorkerCredentialStage(store, checkout, pending); !errors.Is(err, privatestore.ErrTransactionConflict) {
+	if err := RecoverLegacyWorkerCredentialStage(store, checkout, pending); !errors.Is(err, privatestore.ErrTransactionConflict) {
 		t.Fatalf("changed replacement accepted: %v", err)
 	}
 	if _, exists, err := store.Pending(); err != nil || !exists {
@@ -134,7 +155,7 @@ func TestServiceCredentialStageRecoveryAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := service.InspectLegacyWorkerCredentials(store, checkout); err != nil {
+	if err := InspectLegacyWorkerCredentials(store, checkout); err != nil {
 		t.Fatal(err)
 	}
 	if _, exists, err := store.Pending(); err != nil || exists {

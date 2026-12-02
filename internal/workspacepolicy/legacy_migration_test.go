@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
+	"agentcommander.network/hostkit/privatestore"
 	"agentcommander/internal/authorization"
-	"agentcommander/internal/privatestore"
 )
 
 func TestLegacyPersonalImportHasNoGrantsAndIsIdempotent(t *testing.T) {

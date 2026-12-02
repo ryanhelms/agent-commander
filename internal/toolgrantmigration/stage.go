@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"agentcommander/internal/privatestore"
+	"agentcommander.network/hostkit/privatestore"
 	"agentcommander/internal/toolregistry"
 )
 
