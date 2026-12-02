@@ -476,7 +476,7 @@ struct PeoplePage: View {
         }
         return NeedsYouReviewBar(shown: shown, mode: pages.selection.personReview.mode(for: target.rowID),
                                 offersAside: NeedsYouReviewLayout.fitsAside(width: width), link: link,
-                                origin: "People", identifier: "people-friend-review") { action in
+                                origin: "People", identifier: "people-friend-review", subject: "friend") { action in
             switch action {
             case .close:
                 close(target)

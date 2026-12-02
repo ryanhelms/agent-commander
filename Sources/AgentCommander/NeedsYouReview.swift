@@ -91,6 +91,7 @@ struct NeedsYouFactList: View {
 struct NeedsYouCopyLink: View {
     @Environment(\.theme) private var theme
     let link: String
+    var subject = "request"
     let copy: (String) -> Void
     @State private var copied = false
 
@@ -110,8 +111,8 @@ struct NeedsYouCopyLink: View {
             }
         }
         .buttonStyle(ThemeButtonStyle(compact: true))
-        .help("Copy a link that opens this request in Agent Commander on this Mac")
-        .accessibilityLabel(copied ? "Copied link" : "Copy link to this request")
+        .help("Copy a link that opens this \(subject) in Agent Commander on this Mac")
+        .accessibilityLabel(copied ? "Copied link" : "Copy link to this \(subject)")
         .accessibilityIdentifier("needs-you-copy-link")
         .animation(theme.motion.animation(theme.motion.fast), value: copied)
     }
@@ -131,6 +132,8 @@ struct NeedsYouReviewBar: View {
     var origin = "Needs you"
     /// The prefix of the bar's accessibility identifiers, so each list's bar is told apart.
     var identifier = "needs-you-review"
+    /// The item this list shows, in the control labels.
+    var subject = "request"
     let act: (NeedsYouReviewAction) -> Void
 
     var body: some View {
@@ -144,7 +147,7 @@ struct NeedsYouReviewBar: View {
                 }
                 .buttonStyle(ThemeButtonStyle(compact: true))
                 .keyboardShortcut(.cancelAction)
-                .help("Back to the list, at this request’s row (Esc)")
+                .help("Back to the list, at this \(subject)’s row (Esc)")
                 .accessibilityLabel("Back to \(origin)")
                 .accessibilityIdentifier("\(identifier)-back")
             } else {
@@ -154,14 +157,14 @@ struct NeedsYouReviewBar: View {
             if offersAside {
                 ShellSegments(options: NeedsYouReviewMode.allCases.map {
                                   (value: $0, title: $0.title,
-                                   help: $0 == .aside ? "Show this request beside the list" : "Show this request as a full view")
+                                   help: $0 == .aside ? "Show this \(subject) beside the list" : "Show this \(subject) as a full view")
                               },
                               selection: mode, choose: { act(.setMode($0)) })
                     .accessibilityElement(children: .contain)
-                    .accessibilityLabel("How this request is shown")
+                    .accessibilityLabel("How this \(subject) is shown")
                     .accessibilityIdentifier("\(identifier)-mode")
             }
-            if let link { NeedsYouCopyLink(link: link) { act(.copy($0)) } }
+            if let link { NeedsYouCopyLink(link: link, subject: subject) { act(.copy($0)) } }
             if shown == .aside {
                 SymbolButton(symbol: "xmark", label: "Close the review (Esc)", size: 10) { act(.close) }
                     .foregroundStyle(.theme(\.color.secondary))
