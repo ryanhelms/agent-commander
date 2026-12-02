@@ -19,6 +19,15 @@ extension SystemPlugins {
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
 
+    @MainActor @discardableResult
+    static func openWindowLinks(_ urls: [URL], in router: CommanderWindowRouter) -> Bool {
+        AgentsSystemPlugin.openWindowLinks(urls, in: router)
+    }
+
+    @MainActor static func followWindowLink(_ url: URL, in ui: CockpitPresentationState, model: CommanderWindowServices) {
+        AgentsSystemPlugin.followWindowLink(url, in: ui, model: model)
+    }
+
     static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
         PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
     }

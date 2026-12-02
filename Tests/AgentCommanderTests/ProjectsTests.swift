@@ -265,29 +265,46 @@ import Testing
 
     // MARK: The router
 
-    @Test func aLinkWaitsForTheWindowAndOnlyTheLastIsFollowed() throws {
+    @Test func pendingWindowRoutesKeepTheirLatestItemAndDeliveryOrder() throws {
+        let runURL = try #require(URL(string: "agentcommander://run/\(Self.runID)"))
+        let projectURL = try #require(URL(string: "agentcommander://project/\(Self.projectID)"))
+        let joinURL = try #require(URL(string: "agentcommander://join?server=lab.example"))
+        let strangerURL = try #require(URL(string: "https://example.com"))
+        let firstPluginLink = try #require(ContributedLink(url: URL(string: "agentcommander://plugin/acme.jira/issue?item=first")!))
+        let lastPluginLink = try #require(ContributedLink(url: URL(string: "agentcommander://plugin/acme.jira/issue?item=last")!))
+
         var presented = 0
-        var followed: [CommanderLink] = []
-        var shown: [CommanderOpenRequest] = []
+        var delivered: [String] = []
         let router = CommanderWindowRouter(present: { presented += 1 })
-        // A cold launch: the link arrives before the cockpit exists.
-        router.open(.run(Self.runID))
-        router.open(.project(Self.projectID))
-        #expect(presented == 2 && followed.isEmpty && router.waitingLink == .project(Self.projectID))
-        let token = router.attach({ shown.append($0) }, follow: { followed.append($0) })
-        #expect(followed == [.project(Self.projectID)] && router.waitingLink == nil && shown.isEmpty)
+        router.open(CommanderOpenRequest(place: "previous"))
+        router.open(CommanderOpenRequest(place: "latest"))
+        #expect(SystemPlugins.openWindowLinks([runURL], in: router))
+        #expect(SystemPlugins.openWindowLinks([runURL, joinURL, projectURL, strangerURL], in: router))
+        router.open(firstPluginLink)
+        router.open(lastPluginLink)
+        #expect(presented == 6 && delivered.isEmpty && router.waitingLink == projectURL)
+        #expect(router.waitingPluginLink == lastPluginLink)
 
-        // A list of URLs: join links and strangers are left alone.
-        let urls = try ["agentcommander://join?server=lab.example", "agentcommander://run/\(Self.runID)", "https://example.com"]
-            .map { try #require(URL(string: $0)) }
-        #expect(router.open(links: urls) && followed.last == .run(Self.runID))
-        #expect(!router.open(links: [urls[0], urls[2]]) && followed.count == 2)
+        let token = router.attach({ delivered.append($0.place) }, follow: { delivered.append($0.absoluteString) },
+                                  ask: { delivered.append($0.item ?? "") })
+        #expect(delivered == ["latest", projectURL.absoluteString, "last"])
+        #expect(router.waiting == nil && router.waitingLink == nil && router.waitingPluginLink == nil)
 
-        // A window that takes no links leaves one waiting; a closed window does too.
+        #expect(SystemPlugins.openWindowLinks([joinURL, runURL, strangerURL], in: router))
+        #expect(!SystemPlugins.openWindowLinks([joinURL, strangerURL], in: router))
+        #expect(delivered.last == runURL.absoluteString && delivered.count == 4 && presented == 7)
+
+        // An older window cannot detach its replacement, which still handles ordinary requests.
+        let replacement = router.attach { delivered.append($0.place) }
         router.detach(token)
-        router.open(.run(Self.runID))
-        router.attach { shown.append($0) }
-        #expect(router.waitingLink == .run(Self.runID) && followed.count == 2)
+        router.open(CommanderOpenRequest(place: "replacement"))
+        #expect(delivered.last == "replacement")
+        // A window that takes no navigation URLs leaves one waiting for the next capable window.
+        #expect(SystemPlugins.openWindowLinks([projectURL], in: router))
+        #expect(router.waitingLink == projectURL && delivered.count == 5)
+        router.detach(replacement)
+        #expect(SystemPlugins.openWindowLinks([runURL], in: router))
+        #expect(router.waitingLink == runURL && delivered.count == 5)
     }
 
     // MARK: The model

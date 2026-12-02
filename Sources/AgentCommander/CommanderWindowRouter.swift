@@ -9,8 +9,8 @@ import SwiftUI
 //   CommanderOpenCatalog       what exists now, so an unknown item falls back to its place
 //   CommanderOpenDestination   the place and item a request comes to, once checked
 //   CommanderWindowRouter      brings the cockpit forward, reopening it when closed, and hands the
-//                              request to the live window; it carries a run or project link
-//                              (`CommanderLink`, Projects.swift) the same way
+//                              request to the live window; it also carries admitted URLs and
+//                              contributed links
 //   CommanderOpenRequest.init(page:server:)   the tray's moved pages as requests
 //   CommanderOpenRequest.landingCrumbs        the breadcrumb to where a request lands, for a link's label
 
@@ -200,13 +200,13 @@ final class CommanderWindowRouter {
 
     private let present: @MainActor () -> Void
     private var show: (@MainActor (CommanderOpenRequest) -> Void)?
-    private var follow: (@MainActor (CommanderLink) -> Void)?
+    private var follow: (@MainActor (URL) -> Void)?
     private var ask: (@MainActor (ContributedLink) -> Void)?
     private var attachment = 0
     private(set) var waiting: CommanderOpenRequest?
-    /// An `agentcommander://run/…` or `agentcommander://project/…` link that arrived before the
-    /// window could take it: at a cold launch, or while the window was closed. Only the last waits.
-    private(set) var waitingLink: CommanderLink?
+    /// A navigation URL admitted by a system plugin before the window could take it.
+    /// Only the last waits.
+    private(set) var waitingLink: URL?
     /// An `agentcommander://plugin/…` link that waits for the window, which asks the person before
     /// anything opens. Only the last waits.
     private(set) var waitingPluginLink: ContributedLink?
@@ -222,11 +222,9 @@ final class CommanderWindowRouter {
         deliver()
     }
 
-    /// Shows a run or a project named by a link. The cockpit comes forward, reopening when it is
-    /// closed, and the window looks the target up on the service it is using. The router only
-    /// carries the link: nothing is started and no service is chosen.
-    func open(_ link: CommanderLink) {
-        waitingLink = link
+    /// Carries an admitted navigation URL to the window. Its owner resolves the target there.
+    func open(windowLink: URL) {
+        waitingLink = windowLink
         present()
         deliver()
     }
@@ -239,18 +237,9 @@ final class CommanderWindowRouter {
         deliver()
     }
 
-    /// Every run and project link in the list, in order; the last one is the one shown. Join
-    /// links and anything else are left for their own handler. Returns whether any was taken.
-    @discardableResult func open(links urls: [URL]) -> Bool {
-        let links = urls.compactMap { CommanderLink($0) }
-        guard let last = links.last else { return false }
-        open(last)
-        return true
-    }
-
     /// The window's own way to show a request, and to follow a link. Returns a token for `detach`.
     @discardableResult func attach(_ show: @escaping @MainActor (CommanderOpenRequest) -> Void,
-                                   follow: (@MainActor (CommanderLink) -> Void)? = nil,
+                                   follow: (@MainActor (URL) -> Void)? = nil,
                                    ask: (@MainActor (ContributedLink) -> Void)? = nil) -> Int {
         attachment += 1
         self.show = show

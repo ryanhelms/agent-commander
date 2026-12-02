@@ -198,7 +198,7 @@ final class SingleInstanceAppDelegate: NSObject, NSApplicationDelegate {
     /// on the service it is using. A system plugin takes only the links it names, so a link no
     /// plugin names opens nothing.
     func application(_ application: NSApplication, open urls: [URL]) {
-        CommanderWindowRouter.shared.open(links: urls)
+        SystemPlugins.openWindowLinks(urls, in: .shared)
         // A plugin's link opens nothing here: the window asks the person first.
         if let link = urls.lazy.compactMap(ContributedLink.init(url:)).first {
             CommanderWindowRouter.shared.open(link)

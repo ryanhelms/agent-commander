@@ -2318,9 +2318,8 @@ struct CockpitView: View {
                     // The sessions' own inputs say whether the person is an admin, so Admin is a place.
                     let places = LiveShell.places(network: ShellNetwork(model: network), inputs: sessions.navigationInputs)
                     request.destination(in: CommanderOpenCatalog(places: places, model: network)).show(in: ui, model: network)
-                }, follow: { link in
-                    // An agentcommander://run/… or …/project/… link, also one that waited for a cold launch.
-                    Self.follow(link, in: ui, model: model)
+                }, follow: { url in
+                    SystemPlugins.followWindowLink(url, in: ui, model: model)
                 }, ask: { link in
                     // An agentcommander://plugin/… link waits in a sheet for the person's answer.
                     model.contributionHost.pendingLink = link
@@ -2391,27 +2390,6 @@ struct CockpitView: View {
             .onChange(of: ui.splitFraction) { _, fraction in
                 UserDefaults.standard.set(fraction, forKey: Self.coordinatorSplitKey)
             }
-    }
-
-    /// Follows a run or project link: shows the run's wall or the project's overview, by exact ID,
-    /// on the service the app is using. It only navigates: nothing is started, stopped or sent,
-    /// and the service in use is never changed for a link. A target the service doesn't list yet
-    /// (a run just started from Terminal, whose stream hasn't arrived) is waited for, bounded;
-    /// one that never shows leaves the window where it is and says so. A newer link takes over.
-    /// The lookup is the window's Agents session's one task, so it ends when the window leaves the
-    /// router and never outlives the window.
-    @MainActor static func follow(_ link: CommanderLink, in ui: CockpitPresentationState, model: CommanderWindowServices) {
-        model.agentsSession.follow(link) { [weak model] result in
-            guard let model else { return }
-            switch result {
-            case .missing(let link, let serviceName):
-                model.notice = "Couldn’t open the link. \(link.subject) isn’t on \(serviceName)."
-            case .found(.run(let id)):
-                ui.showRun(id, current: model.selectedID, selectRun: { model.select($0) })
-            case .found(.project(let id)):
-                ui.showProject(id)
-            }
-        }
     }
 
     /// The window's sessions, one per system plugin, made once and kept for as long as the window

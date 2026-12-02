@@ -67,6 +67,36 @@ struct AgentsSystemPlugin: CommanderSystemPlugin {
             places: places)
     }
 
+    /// Claims the last run or project URL in this batch. Other URLs stay with their own handlers.
+    @MainActor @discardableResult
+    static func openWindowLinks(_ urls: [URL], in router: CommanderWindowRouter) -> Bool {
+        guard let url = urls.last(where: { CommanderLink($0) != nil }) else { return false }
+        router.open(windowLink: url)
+        return true
+    }
+
+    /// Follows a run or project link: shows the run's wall or the project's overview, by exact ID,
+    /// on the service the app is using. It only navigates: nothing is started, stopped or sent,
+    /// and the service in use is never changed for a link. A target the service doesn't list yet
+    /// (a run just started from Terminal, whose stream hasn't arrived) is waited for, bounded;
+    /// one that never shows leaves the window where it is and says so. A newer link takes over.
+    /// The lookup is the window's Agents session's one task, so it ends when the window leaves the
+    /// router and never outlives the window.
+    @MainActor static func followWindowLink(_ url: URL, in ui: CockpitPresentationState, model: CommanderWindowServices) {
+        guard let link = CommanderLink(url) else { return }
+        model.agentsSession.follow(link) { [weak model] result in
+            guard let model else { return }
+            switch result {
+            case .missing(let link, let serviceName):
+                model.notice = "Couldn’t open the link. \(link.subject) isn’t on \(serviceName)."
+            case .found(.run(let id)):
+                ui.showRun(id, current: model.selectedID, selectRun: { model.select($0) })
+            case .found(.project(let id)):
+                ui.showProject(id)
+            }
+        }
+    }
+
     // MARK: Pages
 
     /// A project's row is selected on its overview and on the wall of one of its runs, so the
