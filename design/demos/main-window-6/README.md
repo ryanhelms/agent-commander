@@ -6,7 +6,9 @@ The tray's "Open in Agent Commander" rows now use the window router. The [runnin
 
 On `develop` at `22fcc93`, all 46 tests in `MultiplayerOpenInWindowTests` and `CommanderWindowRouterTests` passed. The router test covers the exact remote worker and server.
 
-In the signed isolated app at `5d0a913`, the separate Commander network window opened Watch for the fixture's `sam-agent` on `ryan-mac`. Open Runs in Agent Commander closed that panel and zoomed to the same read-only worker inside the active run. Command+[ returned to its wall. The physical menu bar panel still needs the same Watch check.
+In the signed isolated app at `5d0a913`, the separate Commander network window opened Watch for the fixture's `sam-agent` on `ryan-mac`. Open Runs in Agent Commander closed that panel and zoomed to the same read-only worker inside the active run. Command+[ returned to its wall.
+
+On signed integration revision `7a058ea2`, the physical Commander menu-bar item opened the same Watch view from macOS menu-bar overflow. Open Runs in Agent Commander dismissed the tray and zoomed to the exact fixture worker on `ryan-mac`. The wall had two hand-offs for that worker, and the route opened its first matching tile. The other `sam-agent` on Studio Relay stayed out of the zoom. The check used the local Network fixture and did not submit a grant or suggestion. [Tray verification checklist](https://github.com/ryanhelms/agent-commander/pull/461)
 
 ## Draw the pictures again
 
