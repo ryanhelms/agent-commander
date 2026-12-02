@@ -4,6 +4,8 @@ Use this record before implementing each change. Begin with the user-visible beh
 
 The Go service owns domain operations. The native SwiftUI/AppKit cockpit, terminal client, Go CLI, and Go MCP server reach it through one versioned API. Go host helpers on macOS and Linux can execute work delegated to them under a run’s policy. The product serves one developer across a Mac and enrolled SSH hosts. Each row names the component responsible for the behavior. Milestones M1–M6 follow the [MVP plan](../MVP-PLAN.md).
 
+The merge-candidate verifier checks a supplied Git commit against exact ordered base and head object IDs. Its caller must obtain current trusted identities, run checks on that same candidate, and enforce freshness at merge time; the verifier does not configure CI or branch protection. [Verifier](../packaging/verify-merge-candidate.py) · [Tests](../packaging/test_verify_merge_candidate.py)
+
 The local API service and multiplayer device helper each take operating-system locks on their state directory and configured socket before recovering a stale listener. Concurrent launchers join the running service, and separate profiles can run concurrently with distinct sockets.
 
 The Agents CLI and managed MCP status adapters use the same projection and polling behavior over the existing run route. [Shared behavior](../internal/agents/status.go) · [CLI](../cmd/agentctl/agents_status_command.go)
