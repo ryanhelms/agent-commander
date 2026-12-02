@@ -77,21 +77,25 @@ let pluginRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_RENDER_D
         #expect(tally.installed == 3 && tally.problems == 1 && tally.tools == 6 && tally.grants == 5 && tally.hasMQTT)
         #expect(tally.summary == "3 installed, 6 tools, 5 grants, 1 refused")
         #expect(PluginTally().summary == "No plugin is installed")
+        var inventory = PluginsContext()
+        inventory.plugins = PluginFixture.plugins
+        let inputs = WindowSessions.values(plugins: inventory).navigationInputs
         let navigation = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: PluginPlace.installed,
-                                              needsYou: 0, network: ShellNetwork(), plugins: tally)
+                                              needsYou: 0, network: ShellNetwork(), inputs: inputs)
         let mode = navigation.modeItems[5]
         #expect(mode.mode.title == "Plugins" && mode.isSelected && mode.hotCount == 1 && mode.shortcut == 6)
         #expect(navigation.contextSections.map(\.group.title) == ["Plugins", "Panels"])
         #expect(navigation.contextSections.flatMap(\.items).map(\.place.title) == ["Problems", "Installed", "MQTT"])
         #expect(navigation.crumbs == ["Plugins", "Installed"])
         let panel = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: PluginPlace.mqtt,
-                                         needsYou: 0, network: ShellNetwork(), plugins: tally)
+                                         needsYou: 0, network: ShellNetwork(), inputs: inputs)
         #expect(panel.selection == PluginPlace.mqtt && panel.crumbs == ["Plugins", "Panels", "MQTT"])
         // Without a refused plugin or the MQTT plugin, those places leave and the mode stays open.
-        let quiet = PluginTally([PluginFixture.plugins[1]])
+        inventory.plugins = [PluginFixture.plugins[1]]
+        let quiet = WindowSessions.values(plugins: inventory).navigationInputs
         for place in [PluginPlace.problems, PluginPlace.mqtt] {
             let next = LiveShell.navigation(runs: [], openRunPath: nil, composing: false, place: place,
-                                            needsYou: 0, network: ShellNetwork(), plugins: quiet)
+                                            needsYou: 0, network: ShellNetwork(), inputs: quiet)
             #expect(next.selection == PluginPlace.installed && next.selectedModeID == PluginPlace.mode)
             #expect(next.contextSections.flatMap(\.items).map(\.place.title) == ["Installed"])
         }

@@ -10,6 +10,14 @@ final class PluginsWindowStore {
     let contributionHost: ContributionHost
     let pluginPanels: WebPanelService
 
+    /// Each plugin's name by ID, which the contribution mirror takes to title its sections.
+    var pluginNames: [String: String] { Self.names(of: plugins.plugins) }
+
+    /// A plugin without a name is left out, and the first of two with one ID gives the name.
+    nonisolated static func names(of plugins: [Plugin]) -> [String: String] {
+        Dictionary(plugins.filter { !$0.name.isEmpty }.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+    }
+
     init(reader: ServiceClient, projectPath: @escaping @MainActor () -> String?) {
         plugins = PluginFeed(api: PluginAPI(
             list: { try await reader.plugins() },
