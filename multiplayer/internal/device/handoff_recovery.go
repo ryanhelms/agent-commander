@@ -74,8 +74,16 @@ func (a *Agent) reconcileHandoff(ctx context.Context, s identity.Session, path s
 		s, err = a.readWithRenewal(ctx, s, read)
 	}
 	if err == nil {
-		return a.projectSubmission(s, path, record, res)
+		return a.projectSubmission(ctx, s, path, record, res)
 	}
+	var refresh *refreshError
+	if errors.Is(err, errSubmissionIdentityChanged) || errors.As(err, &refresh) && refresh.terminal {
+		return nil, err
+	}
+	if change := a.checkSubmissionSession(ctx, s); change != nil {
+		return nil, change
+	}
+	a.markCoordinatorRefreshUnknown(s, path, record)
 	var status statusError
 	if !errors.As(err, &status) || status.code != http.StatusNotFound {
 		if record.pendingAudit() && recoverableHandoffError(err) {
@@ -88,12 +96,6 @@ func (a *Agent) reconcileHandoff(ctx context.Context, s identity.Session, path s
 	}
 	if !record.pendingAudit() {
 		return handoffRecoveryView(record), nil
-	}
-	a.mu.Lock()
-	current := a.creds.Session
-	a.mu.Unlock()
-	if current.User != s.User || current.Device != s.Device {
-		return nil, errors.New("local identity changed")
 	}
 	now := time.Now().UTC()
 	expired := slices.ContainsFunc(record.Wire.Children, func(c control.Addressed) bool {
@@ -113,24 +115,24 @@ func (a *Agent) reconcileHandoff(ctx context.Context, s identity.Session, path s
 			}
 			entry.Ended = now
 		}
-		if err := save(path, record); err != nil {
+		if err := a.writeSubmission(path, record); err != nil {
 			return nil, err
 		}
 		a.updateRequesterAudit(s.User, record.Wire.ID, false)
 		return handoffRecoveryView(record), nil
 	}
 	record.HandoffRecovery.Replays++
-	if err := save(path, record); err != nil {
+	if err := a.writeSubmission(path, record); err != nil {
 		return nil, err
 	}
-	res, err = a.postSubmission(ctx, s, path, record)
+	res, err = a.postSubmission(ctx, s, path, record, false)
 	if err != nil {
 		if recoverableHandoffError(err) {
 			return handoffRecoveryView(record), nil
 		}
 		return nil, err
 	}
-	return a.projectSubmission(s, path, record, res)
+	return a.projectSubmission(ctx, s, path, record, res)
 }
 
 func handoffRecoveryView(record *sendRecord) map[string]any {

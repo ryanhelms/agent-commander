@@ -52,11 +52,13 @@ type outbound struct {
 	Children []control.Addressed `json:"children"`
 }
 type sendRecord struct {
-	Digest          string
-	Wire            outbound
-	Audit           []AuditEntry                             `json:"audit,omitempty"`
-	BuildChallenges map[string]actions.DesktopBuildChallenge `json:"buildChallenges,omitempty"`
-	HandoffRecovery *handoffRecovery                         `json:"handoffRecovery,omitempty"`
+	Digest                    string
+	Wire                      outbound
+	Audit                     []AuditEntry                             `json:"audit,omitempty"`
+	BuildChallenges           map[string]actions.DesktopBuildChallenge `json:"buildChallenges,omitempty"`
+	HandoffRecovery           *handoffRecovery                         `json:"handoffRecovery,omitempty"`
+	CoordinatorHandoffTargets map[string]string                        `json:"coordinatorCoordinatorHandoffTargets,omitempty"`
+	Coordinator               *coordinatorOperation                    `json:"coordinator,omitempty"`
 }
 
 type submissionGate struct {
@@ -106,7 +108,26 @@ func (a *Agent) lockSubmission(ctx context.Context, path string) (func(), error)
 	}
 }
 
+func (a *Agent) prepareSubmissionDir(dir string) error {
+	a.submissionWrites.RLock()
+	defer a.submissionWrites.RUnlock()
+	if a.submissionStopped.Load() {
+		return errSubmissionIdentityChanged
+	}
+	return privateDir(dir)
+}
+
+func (a *Agent) writeSubmission(path string, record *sendRecord) error {
+	a.submissionWrites.RLock()
+	defer a.submissionWrites.RUnlock()
+	if a.submissionStopped.Load() {
+		return errSubmissionIdentityChanged
+	}
+	return save(path, record)
+}
+
 func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any, error) {
+	ctx = a.bindSubmissionSession(ctx)
 	if !idPattern.MatchString(in.ID) || len(in.Targets) < 1 || len(in.Targets) > 32 {
 		return nil, errors.New("supply a stable id and 1–32 targets")
 	}
@@ -119,10 +140,14 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 	}
 	lockAcquired := time.Now()
 	defer unlock()
-	if e := privateDir(dir); e != nil {
-		return nil, e
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return nil, err
+	}
+	if err := a.prepareSubmissionDir(dir); err != nil {
+		return nil, err
 	}
 	var record sendRecord
+	firstAttempt := false
 	intent, e := json.Marshal(in)
 	if e != nil {
 		return nil, e
@@ -133,6 +158,9 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 	case e == nil:
 		if e = json.Unmarshal(data, &record); e != nil {
 			return nil, e
+		}
+		if err := a.checkCoordinatorSource(s, &record); err != nil {
+			return nil, err
 		}
 		if record.Digest != digest {
 			return nil, errors.New("submission id already binds a different intent")
@@ -201,6 +229,16 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 			if e != nil {
 				return nil, e
 			}
+			if _, coordinator := ctx.Value(coordinatorOriginKey{}).(coordinatorOrigin); coordinator &&
+				(t.Action == "agent.status" || t.Action == "agent.result") {
+				var target struct{ Run string }
+				if json.Unmarshal(t.Payload, &target) == nil && coordinatorReceiptID.MatchString(target.Run) {
+					if record.CoordinatorHandoffTargets == nil {
+						record.CoordinatorHandoffTargets = make(map[string]string)
+					}
+					record.CoordinatorHandoffTargets[id] = target.Run
+				}
+			}
 			if t.Action == "app.build" {
 				challenge, err := actions.ParseDesktopBuildChallenge(t.Payload)
 				if err != nil {
@@ -227,8 +265,13 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		if workspace {
 			record.HandoffRecovery = &handoffRecovery{Device: s.Device}
 		}
+		firstAttempt = true
+		record.Coordinator = a.newCoordinatorOperation(ctx, s, &record)
+		if err := a.checkSubmissionSession(ctx, s); err != nil {
+			return nil, err
+		}
 		saveStarted := time.Now()
-		e = save(path, record)
+		e = a.saveSubmission(path, &record)
 		traceSubmission(a, "journal", record.Wire, saveStarted, time.Now(), e == nil)
 		if e != nil {
 			return nil, e
@@ -246,22 +289,33 @@ func (a *Agent) submit(ctx context.Context, s identity.Session, in Submit) (any,
 		a.updateRequesterAudit(s.User, in.ID, true)
 	}
 	traceSubmission(a, "submit_lock", record.Wire, lockStarted, lockAcquired, true)
-	res, e := a.postSubmission(ctx, s, path, &record)
+	res, e := a.postSubmission(ctx, s, path, &record, firstAttempt)
 	if e != nil {
 		if record.HandoffRecovery != nil && recoverableHandoffError(e) {
 			return a.reconcileHandoff(ctx, s, path, &record, e)
 		}
 		return nil, e
 	}
-	return a.projectSubmission(s, path, &record, res)
+	return a.projectSubmission(ctx, s, path, &record, res)
 }
 
-func (a *Agent) postSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord) (control.Submission, error) {
+func (a *Agent) postSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord, firstAttempt bool) (control.Submission, error) {
 	var res control.Submission
 	submitStarted := time.Now()
 	e := a.remote(ctx, s, "POST", "/v1/submissions", record.Wire, &res)
 	traceSubmission(a, "submit_roundtrip", record.Wire, submitStarted, time.Now(), e == nil)
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return res, err
+	}
 	if e != nil {
+		if op := record.Coordinator; op != nil && op.SourceID == a.coordinatorSource(s) {
+			state := "delivery_unknown"
+			// A refusal on replay cannot settle the original submission.
+			if firstAttempt && firstCoordinatorRejection(e) {
+				state = "rejected"
+			}
+			a.markCoordinatorReceipts(path, record, state)
+		}
 		var rejected statusError
 		if errors.As(e, &rejected) && rejected.code >= 400 && rejected.code < 500 &&
 			(record.HandoffRecovery == nil || !recoverableHandoffError(e)) {
@@ -276,7 +330,7 @@ func (a *Agent) postSubmission(ctx context.Context, s identity.Session, path str
 				}
 				entry.Ended, entry.Summary = time.Now().UTC(), rejected.message
 			}
-			if err := save(path, record); err != nil {
+			if err := a.writeSubmission(path, record); err != nil {
 				return res, err
 			}
 			a.updateRequesterAudit(s.User, record.Wire.ID, false)
@@ -293,7 +347,21 @@ func header(c control.Child, kind string) devicekeys.Header {
 	}
 	return h
 }
-func (a *Agent) projectSubmission(s identity.Session, path string, record *sendRecord, sub control.Submission) (any, error) {
+func (a *Agent) markCoordinatorRefreshUnknown(s identity.Session, path string, record *sendRecord) {
+	if op := record.Coordinator; op != nil && op.SourceID == a.coordinatorSource(s) {
+		a.markCoordinatorReceipts(path, record, "delivery_unknown")
+	}
+}
+
+func (a *Agent) projectSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord, sub control.Submission) (_ any, err error) {
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			a.markCoordinatorRefreshUnknown(s, path, record)
+		}
+	}()
 	sent := record.Wire
 	updated := *record
 	updated.Audit = slices.Clone(record.Audit)
@@ -304,6 +372,16 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 	expected := make(map[string]control.Addressed, len(sent.Children))
 	for _, target := range sent.Children {
 		expected[target.ID] = target
+	}
+	op := record.Coordinator
+	if op == nil {
+		// An older scoped journal can acquire its owner binding only when
+		// an attested coordinator reads a matching authenticated receipt.
+		op = a.newCoordinatorOperation(ctx, s, record)
+	}
+	var receipts []coordinatorReceipt
+	if op != nil && op.SourceID == a.coordinatorSource(s) {
+		receipts = slices.Clone(op.Receipts)
 	}
 	out := []map[string]any{}
 	for _, c := range sub.Children {
@@ -321,6 +399,7 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 			return nil, errors.New("receipt sender differs from the pinned device")
 		}
 		row := map[string]any{"id": c.ID, "peer": c.Owner, "resource": c.Resource, "action": c.Action, "status": c.Status}
+		effective := c
 		challenge, hasChallenge := record.BuildChallenges[c.ID]
 		now := time.Now().UTC()
 		if c.Action == "app.build" && hasChallenge && !now.Before(challenge.ExpiresAt()) && len(c.Result) == 0 &&
@@ -328,6 +407,7 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 			// A claimed request can remain at the relay during a disconnect.
 			// This is local timeout evidence, not a signed peer outcome.
 			row["status"], row["buildEvidence"] = "expired", "expired"
+			effective.Status = "expired"
 		}
 		if c.Action == "app.build" && c.Status == "completed" {
 			row["buildEvidence"] = "invalid"
@@ -359,6 +439,17 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 				row["result"] = value
 			}
 		}
+		// A valid historical proof still settles the receipt, but cannot
+		// supply a current build sample. Invalid proof supplies neither.
+		if row["buildEvidence"] == "invalid" {
+			effective.Status = "delivery_unknown"
+		}
+		for i := range receipts {
+			if receipts[i].ID == c.ID {
+				receipts[i].observe(effective, value, record.CoordinatorHandoffTargets[c.ID])
+				break
+			}
+		}
 		if updated.updateAudit(c, value) {
 			changed = true
 		}
@@ -370,19 +461,27 @@ func (a *Agent) projectSubmission(s identity.Session, path string, record *sendR
 		updated.HandoffRecovery = &next
 		changed = true
 	}
+	if receipts != nil {
+		updated.Coordinator = op.withReceipts(receipts)
+		changed = changed || updated.Coordinator != record.Coordinator
+	}
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return nil, err
+	}
 	if changed {
-		if err := save(path, &updated); err != nil {
+		if err := a.saveSubmission(path, &updated); err != nil {
 			return nil, err
 		}
 		*record = updated
 	}
 	a.updateRequesterAudit(s.User, sub.ID, record.pendingAudit())
-	return map[string]any{"id": sub.ID, "children": out}, nil
+	return map[string]any{"id": sub.ID, "children": out}, a.checkSubmissionSession(ctx, s)
 }
 
 var errUnknownSubmission = errors.New("unknown coordinator submission")
 
 func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any, error) {
+	ctx = a.bindSubmissionSession(ctx)
 	path := filepath.Join(a.cfg.Dir, key(s.User), "submissions", key(id)+".json")
 	started := time.Now()
 	unlock, err := a.lockSubmission(ctx, path)
@@ -391,6 +490,9 @@ func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any
 	}
 	acquired := time.Now()
 	defer unlock()
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return nil, err
+	}
 	record, e := readSendRecord(path)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, errUnknownSubmission
@@ -405,6 +507,13 @@ func (a *Agent) receipt(ctx context.Context, s identity.Session, id string) (any
 // Callers hold this journal's gate so an older receipt cannot replace a newer
 // audit outcome.
 func (a *Agent) refreshSubmission(ctx context.Context, s identity.Session, path string, record *sendRecord) (any, error) {
+	ctx = a.bindSubmissionSession(ctx)
+	if err := a.checkSubmissionSession(ctx, s); err != nil {
+		return nil, err
+	}
+	if err := a.checkCoordinatorSource(s, record); err != nil {
+		return nil, err
+	}
 	if record.HandoffRecovery != nil {
 		return a.reconcileHandoff(ctx, s, path, record, nil)
 	}
@@ -417,9 +526,13 @@ func (a *Agent) refreshSubmission(ctx context.Context, s identity.Session, path 
 	e = a.remote(ctx, s, "GET", "/v1/submissions/"+part, nil, &res)
 	traceSubmission(a, "receipt_fetch", record.Wire, started, time.Now(), e == nil)
 	if e != nil {
+		if err := a.checkSubmissionSession(ctx, s); err != nil {
+			return nil, err
+		}
+		a.markCoordinatorRefreshUnknown(s, path, record)
 		return nil, e
 	}
-	return a.projectSubmission(s, path, record, res)
+	return a.projectSubmission(ctx, s, path, record, res)
 }
 func wait(ctx context.Context, d time.Duration) bool {
 	t := time.NewTimer(d)

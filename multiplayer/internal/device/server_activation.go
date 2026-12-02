@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"agentcommander.network/pilot/internal/devicekeys"
@@ -53,6 +54,7 @@ type serverActivation struct {
 	cancel             context.CancelFunc
 	starting           bool
 	waitingForKeychain bool
+	pinMismatch        atomic.Bool
 	done               chan struct{}
 }
 
@@ -186,12 +188,15 @@ func (m *Manager) openAgent(ctx context.Context, s Server, attempt *serverActiva
 		Pin: s.Pin, GoogleDesktopConfig: filepath.Join(m.cfg.Dir, "google-desktop-client.json"),
 		Log: m.logger().With("server", s.ID),
 		OnPinMismatch: func() {
+			attempt.pinMismatch.Store(true)
 			go func() {
+				m.edit.Lock()
+				defer m.edit.Unlock()
 				m.mu.Lock()
 				defer m.mu.Unlock()
 				if m.activations[s.ID] == attempt && ctx.Err() == nil {
 					m.certChanged[s.ID] = true
-					m.stop(s.ID)
+					_ = m.retireServer(s)
 				}
 			}()
 		},

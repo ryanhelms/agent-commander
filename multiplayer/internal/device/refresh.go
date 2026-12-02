@@ -202,9 +202,12 @@ func (a *Agent) renewRejectedSession(ctx context.Context, rejected identity.Sess
 	current := a.creds.Session
 	a.mu.Unlock()
 	if current.User == "" || current.User != rejected.User || current.Device != rejected.Device {
-		return rejected, errors.New("local identity changed")
+		return rejected, errSubmissionIdentityChanged
 	}
 	if err := ctx.Err(); err != nil {
+		return rejected, err
+	}
+	if err := a.checkSubmissionSession(ctx, rejected); err != nil {
 		return rejected, err
 	}
 	if current.AccessToken != rejected.AccessToken {
@@ -304,7 +307,7 @@ func (a *Agent) endSession(refreshToken string, status int) {
 		// Forget it in memory anyway; a restart tries the dead token once more.
 		a.logger().Error("session_clear", "err", errText(err))
 	}
-	a.creds = next
+	a.replaceEnrollment(next)
 	if a.sessionStop != nil {
 		a.sessionStop()
 	}

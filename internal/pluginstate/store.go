@@ -190,6 +190,14 @@ func (h *Handle) Get(project string) (json.RawMessage, error) {
 	return clone(value), err
 }
 
+// Forget drops a cached read so the next access can retry from disk. It
+// leaves the stored bytes untouched.
+func (h *Handle) Forget(project string) {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	delete(h.section.values, project)
+}
+
 // Set stores value, or removes the stored value when value is nil. It is
 // durable when it returns, whatever happens to the service's run state
 // afterwards.

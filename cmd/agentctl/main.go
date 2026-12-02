@@ -256,7 +256,7 @@ func serve(ctx context.Context, p localapi.Paths) error {
 	if err := os.Chmod(p.Socket, 0600); err != nil {
 		return err
 	}
-	server := http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	server := http.Server{Handler: handler, ConnContext: service.LocalConnContext, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	context.AfterFunc(ctx, func() { _ = server.Close() })
 	access, err := startup.prepareAccess(ctx, p.State, handler)
 	if err != nil {

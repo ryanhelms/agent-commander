@@ -365,7 +365,7 @@ func TestDesktopBuildReceiptStopsWaitingForOfflineOwner(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "submission.json")
 	for range 2 {
-		got, err := agent.projectSubmission(sender, path, &record, sub)
+		got, err := agent.projectSubmission(t.Context(), sender, path, &record, sub)
 		if err != nil {
 			t.Fatal(err)
 		}

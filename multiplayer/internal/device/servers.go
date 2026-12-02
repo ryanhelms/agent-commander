@@ -101,6 +101,8 @@ type ManagerConfig struct {
 	LogPath string
 	// discovery replaces the compiled-in discovery sources in tests.
 	discovery []registry.Entry[discoverySource]
+	// retirementDial replaces the outbox publisher's owner Unix dial in fixtures.
+	retirementDial func(context.Context, string, string) (net.Conn, error)
 }
 
 // Manager runs one Agent per enabled server and serves the tray.
@@ -112,6 +114,8 @@ type Manager struct {
 	servers     []Server
 	agents      map[string]*Agent
 	activations map[string]*serverActivation
+	retiring    map[string]chan struct{}
+	removing    map[string]bool // relay URLs reserved during credential cleanup
 	problems    map[string]error
 	certChanged map[string]bool
 	closed      bool
@@ -119,6 +123,11 @@ type Manager struct {
 	tailnet     tailnetState
 	disc        discoveryState
 	discovery   *registry.Point[discoverySource]
+
+	coordinatorOutboxMu   sync.Mutex
+	coordinatorOutboxWake chan struct{}
+	coordinatorOutboxStop context.CancelFunc
+	coordinatorOutboxDone chan struct{}
 
 	// automaticFriendChatClient is the owner's device-wide preference, guarded by mu.
 	automaticFriendChatClient string
@@ -176,6 +185,13 @@ func NewManager(ctx context.Context, c ManagerConfig) (*Manager, error) {
 	default:
 		return nil, e
 	}
+	if filepath.IsAbs(c.CommanderSocket) {
+		publisherCtx, cancel := context.WithCancel(ctx)
+		m.coordinatorOutboxWake = make(chan struct{}, 1)
+		m.coordinatorOutboxStop = cancel
+		m.coordinatorOutboxDone = make(chan struct{})
+		go m.runCoordinatorOutbox(publisherCtx)
+	}
 	m.mu.Lock()
 	for _, s := range m.servers {
 		m.start(s)
@@ -190,13 +206,17 @@ func NewManager(ctx context.Context, c ManagerConfig) (*Manager, error) {
 	return m, nil
 }
 
-// Close stops every connection.
+// Close stops every connection and the outbox publisher.
 func (m *Manager) Close() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.closed = true
 	for id := range m.activations {
 		m.stop(id)
+	}
+	m.mu.Unlock()
+	if m.coordinatorOutboxStop != nil {
+		m.coordinatorOutboxStop()
+		<-m.coordinatorOutboxDone
 	}
 }
 
@@ -244,7 +264,7 @@ func NormalizeRelay(raw string) (string, error) {
 
 // start schedules one activation per saved server. All callers hold m.mu.
 func (m *Manager) start(s Server) {
-	if m.closed || m.activations[s.ID] != nil {
+	if m.closed || m.activations[s.ID] != nil || m.retiring[s.ID] != nil {
 		return
 	}
 	if s.ID == m.servers[0].ID {
@@ -276,6 +296,43 @@ func (m *Manager) stop(id string) {
 		a.Close()
 		delete(m.agents, id)
 	}
+}
+
+// retireServer runs only for explicit relay changes and pin loss. Callers
+// hold both manager locks in edit/mu order. Reserve the relay until spooling
+// finishes so a replacement cannot write to the journal during the scan.
+func (m *Manager) retireServer(s Server) error {
+	if m.retiring == nil {
+		m.retiring = make(map[string]chan struct{})
+	}
+	done := make(chan struct{})
+	m.retiring[s.ID] = done
+	a := m.agents[s.ID]
+	if a != nil {
+		a.submissionStopped.Store(true)
+	}
+	m.stop(s.ID)
+	m.mu.Unlock()
+	m.edit.Unlock()
+
+	if a != nil {
+		// Wait only for local writes that passed the fence, including
+		// initial creation. An in-flight relay request holds no write lock.
+		a.submissionWrites.Lock()
+		a.submissionWrites.Unlock()
+	}
+	err := m.retireCoordinatorJournal(s.ID)
+
+	m.edit.Lock()
+	m.mu.Lock()
+	delete(m.retiring, s.ID)
+	close(done)
+	if err != nil {
+		err = fmt.Errorf("retire coordinator journal: %w", err)
+		m.problems[s.ID] = err
+		m.logger().Warn("coordinator_journal_retirement", "server", s.ID, "err", errText(err))
+	}
+	return err
 }
 
 func (m *Manager) find(id string) int {
@@ -527,7 +584,7 @@ type serverInput struct {
 	AutoConnect *bool  `json:"autoConnect"`
 }
 
-func (m *Manager) serverVerb(ctx context.Context, verb string, in serverInput) (any, error) {
+func (m *Manager) serverVerb(ctx context.Context, verb string, in serverInput) (_ any, err error) {
 	if verb == "servers" {
 		return map[string]any{"servers": m.Summaries()}, nil
 	}
@@ -535,8 +592,19 @@ func (m *Manager) serverVerb(ctx context.Context, verb string, in serverInput) (
 		return m.ProbeServer(ctx, in.URL)
 	}
 	m.edit.Lock()
-	defer m.edit.Unlock()
 	m.mu.Lock()
+	for done := m.retiring[in.Server]; done != nil; done = m.retiring[in.Server] {
+		m.mu.Unlock()
+		m.edit.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		m.edit.Lock()
+		m.mu.Lock()
+	}
+	defer m.edit.Unlock()
 	defer m.mu.Unlock()
 	if verb == "server-add" {
 		u, e := NormalizeRelay(in.URL)
@@ -545,6 +613,9 @@ func (m *Manager) serverVerb(ctx context.Context, verb string, in serverInput) (
 		}
 		if slices.ContainsFunc(m.servers, func(s Server) bool { return s.URL == u }) {
 			return nil, errors.New("that server is already in your list")
+		}
+		if m.removing[u] {
+			return nil, errors.New("Wait for the server removal to finish before adding it again.")
 		}
 		if in.Pin != "" && !strings.HasPrefix(in.Pin, "sha256/") {
 			return nil, errors.New("invalid certificate pin")
@@ -569,6 +640,24 @@ func (m *Manager) serverVerb(ctx context.Context, verb string, in serverInput) (
 	}
 	previous := m.servers[i]
 	s := previous
+	var retired *serverActivation
+	retire := func() error {
+		retired = m.activations[previous.ID]
+		return m.retireServer(previous)
+	}
+	defer func() {
+		if err == nil || retired == nil || !previous.AutoConnect {
+			return
+		}
+		// The saved config was restored and the retirement gate is open.
+		// A TLS callback may still be waiting for the edit lock.
+		if retired.pinMismatch.Load() {
+			m.certChanged[previous.ID] = true
+		}
+		if !m.certChanged[previous.ID] && m.ctx.Err() == nil {
+			m.start(previous)
+		}
+	}()
 	switch verb {
 	case "server-update":
 		if in.Name != "" {
@@ -581,22 +670,32 @@ func (m *Manager) serverVerb(ctx context.Context, verb string, in serverInput) (
 		if in.AutoConnect != nil && *in.AutoConnect != s.AutoConnect {
 			s.AutoConnect, restart = *in.AutoConnect, true
 		}
+		if restart && !s.AutoConnect {
+			if err := retire(); err != nil {
+				return nil, err
+			}
+			i = m.find(s.ID) // Other relays can move while retirement runs.
+		}
 		m.servers[i] = s
 		if e := m.persist(); e != nil {
 			m.servers[i] = previous
 			return nil, e
 		}
-		if restart {
-			m.stop(s.ID)
-			if s.AutoConnect {
-				m.start(s)
-			}
+		if restart && s.AutoConnect {
+			m.start(s)
+		}
+		if restart && !s.AutoConnect {
+			delete(m.problems, s.ID)
 		}
 		return m.summary(s), nil
 	case "server-trust":
 		if !strings.HasPrefix(in.Pin, "sha256/") {
 			return nil, errors.New("invalid certificate pin")
 		}
+		if err := retire(); err != nil {
+			return nil, err
+		}
+		i = m.find(s.ID)
 		s.Pin = in.Pin
 		m.servers[i] = s
 		if e := m.persist(); e != nil {
@@ -604,7 +703,7 @@ func (m *Manager) serverVerb(ctx context.Context, verb string, in serverInput) (
 			return nil, e
 		}
 		delete(m.certChanged, s.ID)
-		m.stop(s.ID)
+		delete(m.problems, s.ID)
 		if s.AutoConnect {
 			m.start(s)
 		}
@@ -613,22 +712,38 @@ func (m *Manager) serverVerb(ctx context.Context, verb string, in serverInput) (
 		if attempt := m.activations[s.ID]; attempt != nil && attempt.starting {
 			return nil, errors.New("Wait for the server to finish starting before removing it.")
 		}
-		if a := m.agents[s.ID]; a != nil {
-			m.mu.Unlock()
-			_ = a.signout(ctx)
-			m.mu.Lock()
+		a := m.agents[s.ID]
+		if err := retire(); err != nil {
+			return nil, err
 		}
-		m.stop(s.ID)
+		// Other relays can be edited while retirement runs.
+		i = m.find(s.ID)
+		saved := slices.Clone(m.servers)
+		m.servers = slices.Delete(m.servers, i, i+1)
+		if e := m.persist(); e != nil {
+			m.servers = saved
+			return nil, e
+		}
+		delete(m.problems, s.ID)
+		delete(m.certChanged, s.ID)
+		// Reserve this URL until credential cleanup finishes. Other relays
+		// can still be edited while remote sign-out is in progress.
+		if m.removing == nil {
+			m.removing = make(map[string]bool)
+		}
+		m.removing[s.URL] = true
+		m.mu.Unlock()
+		m.edit.Unlock()
+		if a != nil {
+			_ = a.signout(ctx)
+		}
 		if secrets, e := m.cfg.Secrets(s.URL); e == nil {
 			_ = secrets.Delete()
 		}
-		m.servers = slices.Delete(m.servers, i, i+1)
-		if e := m.persist(); e != nil {
-			return nil, e
-		}
 		_ = os.RemoveAll(filepath.Join(m.cfg.Dir, "servers", s.ID))
-		delete(m.problems, s.ID)
-		delete(m.certChanged, s.ID)
+		m.edit.Lock()
+		m.mu.Lock()
+		delete(m.removing, s.URL)
 		return struct{}{}, nil
 	}
 	return nil, fmt.Errorf("unknown server operation")
