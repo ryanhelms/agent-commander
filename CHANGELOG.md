@@ -8,6 +8,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 - Managed workers can inspect and wait for run status with `agentctl status`.
 - Managed coordinators can discover shared network resources with `agentctl network-discover`.
+- Managed coordinators can read or wait for network inbox messages with `agentctl network-inbox`.
 
 - Managed workers can report findings and coding handoff evidence with `agentctl result`.
 - Managed coding workers can commit selected paths with `agentctl commit`.
@@ -20,6 +21,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 - See the relays near you at the top of the network tray and in Add server: each relay found on your tailnet or local network, how it admits people, and a checklist that walks you through joining it. A new relay marks the menu bar icon and posts one notification, which you can turn off on the Network tab.
 - Managed workers can withdraw their own pending questions with `agentctl withdraw-question`.
 - Ask to join a relay that turned your sign-in away, with an optional note, and follow the request to its answer in the network tray. Relay admins approve or deny requests on the Admin page, and Hosting on this Mac can list your relay in the public directory under an https address.
+- Managed coordinators can invoke scoped extensions with `agentctl call-tool`.
 
 - Send a handoff to a paired workspace and see when the recipient stores it, when a coordinator accepts it, and when its result is verified. A workspace inbox keeps pending handoffs across restarts and can opt into starting a coordinator.
 - Read a plugin index from an HTTPS URL or a local file with `agentctl plugin index`. The command prints validated JSON and leaves installed plugins and trust settings unchanged.
@@ -33,6 +35,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Fixed
 
+- `agentctl` preserves large JSON numbers when displaying API responses.
 - The worker question-read endpoint now requires the requesting worker's credential or the local owner.
 - Managed MCP question waits now stop slow service requests at the requested timeout.
 - The Needs Attention picture-in-picture sits over the cockpit's workspace, also in a smaller window, and no longer pushes worker tiles aside when it opens or closes.

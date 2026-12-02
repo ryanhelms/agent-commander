@@ -261,7 +261,11 @@ From a Commander-managed worker, `agentctl send --idempotency-key KEY WORKER_ID 
 
 From a Commander-managed coordinator, `agentctl network-discover` lists peer resources and available actions through the network device.
 
+`agentctl network-inbox [--after-message-id ID] [--wait-seconds N]` reads that coordinator's messages. Omit the cursor to read the retained window and use the last returned message ID to continue. Wait is optional (0–10 seconds); a missing retained cursor can return a truncated window. A canceled or timed-out request reports an error.
+
 A managed worker can report findings with `agentctl result 'Reviewed the change.'`. To include a coding handoff, pass `--revision REV` and repeat `--test COMMAND OUTCOME` for each test. Test entries are recorded with the handoff when a revision is supplied. Use `--` before findings that begin with `--`.
+
+From a managed coordinator, provide a JSON invocation on standard input to `agentctl call-tool`, for example `printf '%s' '{"id":"linear.issue.read","version":1,"arguments":{"issue_id":"ENG-123"}}' | agentctl call-tool`. Commander checks the coordinator's access and validates the tool arguments. A write may wait for the developer's approval; a refusal is returned as JSON. The command accepts up to 1 MiB on stdin, and the service applies its own smaller request limit. If a connection fails after a write starts, check its outcome before retrying: scoped tool calls do not yet have retry receipts.
 
 ### Link a Go session adapter
 

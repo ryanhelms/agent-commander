@@ -185,7 +185,7 @@ Rules at the boundary:
 | 4 | #315, #317, #319, #321, #322, #324, #326, #384 | #347, #353 |
 | 5 | #305 when #304 is ready, then hand off client changes for #329 | #329, then #330 and #331; #346 when the phase 6 work is ready |
 
-Dependencies across lanes: finish #371 and #374 before lane refactors. Capture #377 before #378. #330 needs both allow-lists empty, including the MQTT entries from #305; #305 needs #304. The owner deferred #304 while the MQTT plugin repository is unidentified. Keep #305, #306 and the final closeout check in #330 pending, and continue work whose prerequisites are available.
+Dependencies across lanes: finish #371 and #374 before lane refactors. Capture #377 before #378. #330 needs both allow-lists empty, including the MQTT entries from #305; #305 needs #304. The declarative MQTT panel shipped in v1.0.1. Before integrating #305, verify that migrating an existing installation preserves its four legacy tool grants, their settings, and publisher trust. The published page-only release refuses an upgrade that would drop those grants. Complete #306 and the zero-entry closeout in #330 after the verified cutover. [Signed release](https://github.com/ryanhelms/agent-commander-plugin-mqtt/releases/tag/v1.0.1) · [Migration evidence](https://github.com/ryanhelms/agent-commander/issues/305#issuecomment-7352019976).
 
 Run Lane A shell changes in dependency order. After #376, Lane B runs items in parallel where actual file scopes are disjoint. Serialize changes to shared service files and to each lane’s ownership map and allow-list.
 
