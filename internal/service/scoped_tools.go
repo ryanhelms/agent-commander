@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentcommander/internal/argumentdigest"
 	"agentcommander/internal/toolregistry"
 )
 
@@ -75,8 +76,14 @@ func (s *service) listScopedTools(w http.ResponseWriter, r *http.Request) {
 func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 	body := http.MaxBytesReader(w, r.Body, scopedToolInput)
 	raw, err := io.ReadAll(body)
-	if err != nil || !uniqueInvocationFields(raw) {
+	if err != nil {
 		respondError(w, bad("expected a tool ID, version and arguments within the request size limit"))
+		return
+	}
+	// Validate the complete envelope without replacing the bytes that the
+	// existing decoder and tool argument validation will consume.
+	if _, err := argumentdigest.CanonicalV1(raw); err != nil {
+		respondError(w, bad("expected an unambiguous JSON tool invocation"))
 		return
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -213,41 +220,6 @@ func (s *service) callScopedTool(w http.ResponseWriter, r *http.Request) {
 
 func staleToolGrant() error {
 	return &apiError{http.StatusForbidden, "tool grant changed or is unavailable; check grants and start a new coordinator"}
-}
-
-// Go's JSON decoder accepts case-insensitive field names and duplicate keys.
-// Reject ambiguous invocation envelopes before using the ordinary typed decode.
-// The future argument adapter is responsible for canonical nested arguments.
-func uniqueInvocationFields(raw []byte) bool {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	start, err := decoder.Token()
-	if err != nil || start != json.Delim('{') {
-		return false
-	}
-	fields := []string{}
-	for decoder.More() {
-		token, err := decoder.Token()
-		field, ok := token.(string)
-		if err != nil || !ok || len(fields) >= 3 {
-			return false
-		}
-		for _, existing := range fields {
-			if strings.EqualFold(existing, field) {
-				return false
-			}
-		}
-		fields = append(fields, field)
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return false
-		}
-	}
-	end, err := decoder.Token()
-	if err != nil || end != json.Delim('}') {
-		return false
-	}
-	_, err = decoder.Token()
-	return errors.Is(err, io.EOF)
 }
 
 // writeApprover asks the local owner to approve one write tool call and
