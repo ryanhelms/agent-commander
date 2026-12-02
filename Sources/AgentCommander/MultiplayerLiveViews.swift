@@ -154,6 +154,53 @@ extension EnvironmentValues {
     }
 }
 
+/// What the window keeps for the network's readouts: how to reach a place, and whether its
+/// sidebar already holds the profile, so the toolbar leaves presence out.
+struct NetworkSurfaceInput {
+    var go: @MainActor (String) -> Void = { _ in }
+    var profileInSidebar = false
+}
+
+extension NetworkSystemPlugin {
+    /// The network's readouts after the service state, and the fixed time its rows count from:
+    /// a countdown drawn by the network's own rows counts from the window's fixed time, when it
+    /// has one. The plugin value is still declared with the shell (ShellSystemPlugins.swift).
+    @MainActor func windowSurfaces(in window: WindowSurfaceContext) -> WindowSurfaces {
+        let now = window.now
+        return WindowSurfaces(readouts: [readouts(in: window)],
+                              environment: [WindowEnvironment { AnyView($0.environment(\.multiplayerFixedNow, now)) }])
+    }
+
+    /// Server health, this Mac's relay, then presence, read from the network's window session
+    /// each time they are drawn. In a title bar they are three items: the servers button always,
+    /// the Hosting menu while this Mac has a relay, and the presence menu unless the sidebar
+    /// holds the profile. Drawn without a window they are one strip.
+    @MainActor private func readouts(in window: WindowSurfaceContext) -> WindowReadouts {
+        let plugin = id, sessions = window.sessions, theme = window.theme
+        let input = window[plugin, as: NetworkSurfaceInput.self] ?? NetworkSurfaceInput()
+        func draw(_ part: ShellToolbarReadouts.Part, showsPresence: Bool = true) -> ShellToolbarReadouts {
+            let network = sessions.network
+            return ShellToolbarReadouts(part: part, servers: network.health, profile: showsPresence ? network.profile : nil,
+                                        openServers: { input.go(LiveShell.servers) },
+                                        pickPresence: { sessions.networkActions.setPresence($0) },
+                                        host: network.host, hostIsSaved: network.hostIsSaved,
+                                        hosting: sessions.networkActions.hosting)
+        }
+        // Toolbar items don't inherit the window's theme, so it is handed on.
+        func item(_ name: String, _ part: ShellToolbarReadouts.Part,
+                  isShown: @escaping @MainActor () -> Bool) -> WindowToolbarItem {
+            WindowToolbarItem(id: "\(plugin).\(name)", isShown: isShown) {
+                AnyView(draw(part).environment(\.theme, theme))
+            }
+        }
+        return WindowReadouts(id: "\(plugin).readouts",
+                              items: [item("servers", .servers) { true },
+                                      item("host", .host) { sessions.network.host != nil },
+                                      item("presence", .presence) { !input.profileInSidebar }],
+                              strip: { AnyView(draw(.both, showsPresence: !input.profileInSidebar)) })
+    }
+}
+
 /// Time left, ticking each second, over a line that drains with it.
 struct MultiplayerCountdown: View {
     static let lineWidth: CGFloat = 56

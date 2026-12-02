@@ -4,7 +4,8 @@ import SwiftUI
 // The one place that names every compiled-in system plugin. Each plugin is declared with its
 // feature; the shell reads this list through the contribution registry and names none of them.
 // It also files, under each plugin's ID, what a window hands its plugins: the window sessions
-// (from fixed values, or the live window's), the navigation inputs and the window's own pages.
+// (from fixed values, or the live window's), the navigation inputs, the window's own pages and
+// what the window keeps for a plugin's sheets. The app's scenes are listed in SystemSceneList.swift.
 
 extension SystemPlugins {
     /// The compiled-in plugins, in registration order.
@@ -52,14 +53,33 @@ extension WindowSessions {
                      teamsPage: @escaping NetworkWindowSession.Page,
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
                      harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
+                     adapterUpdates: AdapterUpdateFeed? = nil,
                      plugins: @escaping @MainActor () -> PluginsContext?,
                      mqtt: @escaping @MainActor () -> MQTTContext?) {
         install(agents, for: AgentsSystemPlugin.pluginID)
         install(network, for: NetworkSystemPlugin.pluginID)
         install(TeamsWindowSession(page: teamsPage), for: TeamsSystemPlugin.pluginID)
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
-        install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown), for: HarnessesSystemPlugin.pluginID)
+        install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
+                for: HarnessesSystemPlugin.pluginID)
         install(PluginsWindowSession(plugins: plugins, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
+    }
+}
+
+extension WindowSurfaceContext {
+    /// What a window hands the plugins that add to its frame (ShellWindowSurfaces.swift), with
+    /// the values it keeps for one plugin filed under that plugin's ID. `plugins` is the Plugins
+    /// page's context, with the window's own checkouts; it is read only while a grant shows.
+    /// `go` takes the window to a place, and `profileInSidebar` is true while the window's
+    /// sidebar holds the profile: the network's readouts read both.
+    static func window(sessions: WindowSessions, theme: Theme, now: Date?,
+                       go: @escaping @MainActor (String) -> Void, profileInSidebar: Bool,
+                       plugins: @escaping @MainActor () -> PluginsContext) -> WindowSurfaceContext {
+        var context = WindowSurfaceContext(sessions: sessions, theme: theme, now: now)
+        context[NetworkSystemPlugin.pluginID, as: NetworkSurfaceInput.self] =
+            NetworkSurfaceInput(go: go, profileInSidebar: profileInSidebar)
+        context[PluginsSystemPlugin.pluginID, as: PluginsSurfaceInput.self] = PluginsSurfaceInput(context: plugins)
+        return context
     }
 }
 
