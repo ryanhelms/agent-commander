@@ -310,6 +310,37 @@ struct PrettyDeliverableCard: View {
     }
 }
 
+/// The exact recorded answer, in the open tool’s read-only result.
+struct PrettyAnsweredQuestionCard: View {
+    let questions: [PrettyAnsweredQuestion]
+    let metrics: PrettyMetrics
+    let hidesSecrets: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: metrics.blockSpacing) {
+            ForEach(questions) { question in
+                let asked = "Asked: “\(shown(question.question))”"
+                let chosen = "You chose: \(shown(question.choice))"
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: asked).font(metrics.body).foregroundStyle(Palette.foreground)
+                    Text(verbatim: chosen).font(metrics.body.weight(.medium)).foregroundStyle(Palette.foreground)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(asked) \(chosen)")
+            }
+        }
+        .padding(.horizontal, metrics.lineInset.width).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay { RoundedRectangle(cornerRadius: metrics.listRadius).strokeBorder(Palette.hairline, lineWidth: 1) }
+        .accessibilityIdentifier("pretty-answered-question")
+    }
+
+    private func shown(_ text: String) -> String {
+        PrettyAnsweredQuestion.display(text, hidesSecrets: hidesSecrets)
+    }
+}
+
 /// A call in the open: its sentence, which opens to the call's result and Source like any line,
 /// then its card. With no stored input the sentence stands alone.
 struct PrettyToolCardView<Detail: View>: View {

@@ -648,6 +648,8 @@ struct PrettyConsoleView: View {
     private func result(_ entry: TranscriptEntry, step: ActivityStep, metrics: PrettyMetrics) -> some View {
         let record = details?.record(worker: consoleID, key: entry.detailKey)
         let summary = details?.summary(worker: consoleID, key: entry.detailKey)
+        let answers = PrettyAnsweredQuestion.read(entry: entry, in: entries, worker: consoleID, record: record)
+        let hidesSecrets = details?.hidesSecrets ?? false
         return VStack(alignment: .leading, spacing: 0) {
             // The file and line this worker's own call reported, from its latest stored summary.
             if let location = summary?.openableLocation, let intents = access?.toolLocation {
@@ -655,9 +657,9 @@ struct PrettyConsoleView: View {
                                    metrics: metrics)
             }
             ActivityResultView(source: ActivityResultSource(entry: entry, step: step, record: record, summary: summary,
-                                                            hidesSecrets: details?.hidesSecrets ?? false),
-                               metrics: metrics, hidesSecrets: details?.settings.hideSecrets ?? false,
-                               hidesChangeText: details?.hidesSecrets, copy: copy)
+                                                            hidesSecrets: hidesSecrets),
+                               metrics: metrics, hidesSecrets: answers == nil ? details?.settings.hideSecrets ?? false : hidesSecrets,
+                               hidesChangeText: details?.hidesSecrets, copy: copy, answeredQuestions: answers)
                 .recordDetail(consoleID: consoleID, entry: entry, face: .pretty(below: false), density: density)
         }
         // The full record is read only now that the line is open.

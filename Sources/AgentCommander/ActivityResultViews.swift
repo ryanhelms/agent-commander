@@ -976,6 +976,8 @@ struct ActivityResultView: View {
     /// than `hidesSecrets`: the store's answer, which hides until the saved setting is read.
     var hidesChangeText: Bool? = nil
     var copy: (String) -> Void = { _ in }
+    /// Verified from the open Pretty console's own completed native tool record.
+    var answeredQuestions: [PrettyAnsweredQuestion]? = nil
     /// The contribution registry, for the shape a plugin declares for its own tool's result.
     @Environment(ContributionMirror.self) private var contributions: ContributionMirror?
 
@@ -1028,30 +1030,34 @@ struct ActivityResultView: View {
         let changes = selection.shape == .failure ? nil : source.changes
         let replaced = Self.replacesBody(selection, changes: changes)
         VStack(alignment: .leading, spacing: 10) {
-            // The end of the result is gone, or values were shortened that no tag below marks.
-            if !failed, images == nil, !replaced, let sentence = ResultShape.notice(selection, payload: payload).sentence {
-                ResultTruncationBanner(text: sentence, metrics: metrics)
-            }
-            if let changes {
-                ResultChangeList(changes: changes, metrics: metrics, hidesSecrets: hidesChangeText ?? hidesSecrets)
-            }
-            if let audio = source.audio {
-                ResultAudioRow(audio: audio, metrics: metrics)
-            }
-            if let images {
-                ResultImageRow(images: images, metrics: metrics)
-            } else if let declared {
-                DeclaredResultBody(drawing: declared.drawing, renderer: declared.renderer, payload: payload, metrics: metrics,
-                                   hidesSecrets: hidesSecrets, hidesChangeText: hidesChangeText ?? hidesSecrets)
-            } else if !replaced, !Self.isAbsentDiff(selection, changes: changes), !showsAudioOnly || selection.shape == .failure {
-                typed(selection, payload: payload, resultText: displayedSource.resultText)
-            }
-            if images == nil, let value = payload.value, !selection.remaining.isEmpty {
-                let rows = ResultField.rows(value, keys: selection.remaining, shortened: payload.shortened)
-                let empty = rows.filter { $0.kind == .empty }.count
-                ResultDisclosure(title: (rows.count == 1 ? "1 more field" : "\(rows.count) more fields")
-                                 + (empty > 0 ? ", \(empty) empty" : ""), metrics: metrics) {
-                    ResultFieldList(rows: rows, metrics: metrics, hidesSecrets: hidesSecrets)
+            if let answeredQuestions, !failed {
+                PrettyAnsweredQuestionCard(questions: answeredQuestions, metrics: metrics, hidesSecrets: hidesSecrets)
+            } else {
+                // The end of the result is gone, or values were shortened that no tag below marks.
+                if !failed, images == nil, !replaced, let sentence = ResultShape.notice(selection, payload: payload).sentence {
+                    ResultTruncationBanner(text: sentence, metrics: metrics)
+                }
+                if let changes {
+                    ResultChangeList(changes: changes, metrics: metrics, hidesSecrets: hidesChangeText ?? hidesSecrets)
+                }
+                if let audio = source.audio {
+                    ResultAudioRow(audio: audio, metrics: metrics)
+                }
+                if let images {
+                    ResultImageRow(images: images, metrics: metrics)
+                } else if let declared {
+                    DeclaredResultBody(drawing: declared.drawing, renderer: declared.renderer, payload: payload, metrics: metrics,
+                                       hidesSecrets: hidesSecrets, hidesChangeText: hidesChangeText ?? hidesSecrets)
+                } else if !replaced, !Self.isAbsentDiff(selection, changes: changes), !showsAudioOnly || selection.shape == .failure {
+                    typed(selection, payload: payload, resultText: displayedSource.resultText)
+                }
+                if images == nil, let value = payload.value, !selection.remaining.isEmpty {
+                    let rows = ResultField.rows(value, keys: selection.remaining, shortened: payload.shortened)
+                    let empty = rows.filter { $0.kind == .empty }.count
+                    ResultDisclosure(title: (rows.count == 1 ? "1 more field" : "\(rows.count) more fields")
+                                     + (empty > 0 ? ", \(empty) empty" : ""), metrics: metrics) {
+                        ResultFieldList(rows: rows, metrics: metrics, hidesSecrets: hidesSecrets)
+                    }
                 }
             }
             ResultSourceDisclosure(source: source, metrics: metrics, hidesSecrets: hidesSecrets, copy: copy)

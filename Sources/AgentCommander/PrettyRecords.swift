@@ -487,6 +487,67 @@ struct PrettyChoiceQuestion: Equatable, Identifiable {
     }
 }
 
+/// A completed stock Codex choice, shown only by the tool that recorded it.
+struct PrettyAnsweredQuestion: Equatable, Identifiable {
+    let id: String
+    let question: String
+    let choice: String
+
+    static func read(entry: TranscriptEntry, in entries: [TranscriptEntry], worker: String,
+                     record: ToolDetailRecord?) -> [Self]? {
+        guard !worker.isEmpty, case .tool("request_user_input", _, let result) = entry.kind,
+              ToolStatus(result: result) == .done,
+              let record, record.kind == "tool", record.name == "request_user_input", !record.key.isEmpty,
+              entry.detailKey == worker + ":" + record.key,
+              entries.lazy.filter({ $0.detailKey == entry.detailKey }).prefix(2).count == 1,
+              record.endedAt.flatMap(ToolDetailSummary.date) != nil,
+              let input = completeObject(record.input, field: "input", record: record),
+              let output = completeObject(record.result, field: "result", record: record),
+              output.count == 1, let answers = object(output["answers"]),
+              let questions = input["questions"]?.items, !questions.isEmpty, questions.count == answers.count else {
+            return nil
+        }
+
+        var seen: Set<String> = []
+        var resultRows: [Self] = []
+        for question in questions {
+            guard let item = object(question), let id = item["id"]?.string, !id.isEmpty, seen.insert(id).inserted,
+                  let prompt = item["question"]?.string, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let options = item["options"]?.items, !options.isEmpty,
+                  let answer = answers.first(where: { $0.key.utf8.elementsEqual(id.utf8) }),
+                  let response = object(answer.value), response.count == 1,
+                  let labels = response["answers"]?.items, labels.count == 1, let choice = labels.first?.string else { return nil }
+
+            var offered: Set<String> = []
+            var matches = false
+            for option in options {
+                guard let label = object(option)?["label"]?.string, !label.isEmpty, offered.insert(label).inserted else { return nil }
+                if label.utf8.elementsEqual(choice.utf8) { matches = true }
+            }
+            guard matches else { return nil }
+            resultRows.append(Self(id: id, question: prompt, choice: choice))
+        }
+        return resultRows
+    }
+
+    static func display(_ text: String, hidesSecrets: Bool) -> String {
+        guard hidesSecrets else { return text }
+        if SecretValues.valueLooksSecret(text) { return SecretValues.hidden(text) }
+        return SecretValues.masked(prose: text).text
+    }
+
+    private static func completeObject(_ text: String?, field: String, record: ToolDetailRecord) -> [String: OrderedJSON]? {
+        guard let text, record.truncated?.contains(field) != true, record.shortened?[field] == nil,
+              let reading = OrderedJSON.read(text), !reading.isCut else { return nil }
+        return object(reading.value)
+    }
+
+    private static func object(_ value: OrderedJSON?) -> [String: OrderedJSON]? {
+        guard let members = value?.members, Set(members.map(\.key)).count == members.count else { return nil }
+        return Dictionary(uniqueKeysWithValues: members.map { ($0.key, $0.value) })
+    }
+}
+
 struct PrettyDeliverable: Equatable {
     struct File: Equatable, Identifiable {
         let name: String

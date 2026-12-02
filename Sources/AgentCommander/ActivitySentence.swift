@@ -905,7 +905,7 @@ enum ActivityWords {
 
     static func provider(name: String, detail: String?, summary: ToolDetailSummary? = nil,
                          record: ToolDetailRecord? = nil, hidesSecrets: Bool = false) -> ActivityWording {
-        if let special = special(name: name, detail: detail, summary: summary, record: record) { return special }
+        if let special = special(name: name, detail: detail, summary: summary, record: record, hidesSecrets: hidesSecrets) { return special }
         let kind = providerKind(name)
         // Only the generic sentence of an unknown tool names the tool, and its help repeats it.
         let name = kind == .other ? shownName(name, hidesSecrets: hidesSecrets) : name
@@ -982,7 +982,8 @@ enum ActivityWords {
     /// The provider's own tools that are not a file, search, command or web call (section H).
     /// Matched on the tool's whole name, so an extension's `wait` is not read as the provider's.
     /// Each sentence names a value only when the stored call holds it.
-    static func special(name: String, detail: String?, summary: ToolDetailSummary?, record: ToolDetailRecord?) -> ActivityWording? {
+    static func special(name: String, detail: String?, summary: ToolDetailSummary?, record: ToolDetailRecord?,
+                        hidesSecrets: Bool = false) -> ActivityWording? {
         func make(_ running: ActivitySentence, _ done: ActivitySentence, _ failed: String, key: String, one: String,
                   many: String? = nil, tag: ActivityTag? = nil) -> ActivityWording {
             ActivityWording(running: running, done: done, fallback: done, failed: ActivitySentence(failed),
@@ -1034,7 +1035,8 @@ enum ActivityWords {
             return make(ActivitySentence("Running a script"), ActivitySentence("Ran a script"), "A script failed",
                         key: lower, one: "ran a script", many: "ran %d scripts")
         case "askuserquestion", "request_user_input":
-            let question = PrettyChoiceQuestion.questions(input: record?.input).first?.question ?? field("question")
+            let question = (PrettyChoiceQuestion.questions(input: record?.input).first?.question ?? field("question"))
+                .map { PrettyAnsweredQuestion.display($0, hidesSecrets: hidesSecrets) }
             return make(ActivitySentence("Asking"),
                         ActivitySentence(question.map { "Asked: " + quote($0) } ?? "Asked a question"),
                         "Couldn't ask", key: "askuser", one: "asked a question", many: "asked %d questions")
