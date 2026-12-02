@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"agentcommander/internal/argumentdigest"
+	"agentcommander.network/hostkit/argumentdigest"
 	"agentcommander/internal/hosted"
 	"github.com/google/jsonschema-go/jsonschema"
 	segmentjson "github.com/segmentio/encoding/json"

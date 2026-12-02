@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"agentcommander/internal/argumentdigest"
+	"agentcommander.network/hostkit/argumentdigest"
 	"agentcommander/internal/toolregistry"
 )
 

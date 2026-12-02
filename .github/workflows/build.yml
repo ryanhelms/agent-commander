@@ -230,8 +230,8 @@ jobs:
             go.sum
             multiplayer/go.sum
             multiplayer/hostkit/go.sum
-      - name: Test shared private store
-        run: GOWORK=off go -C multiplayer/hostkit test -race ./privatestore
+      - name: Test shared security primitives
+        run: GOWORK=off go -C multiplayer/hostkit test -race ./privatestore ./argumentdigest
       - name: Fetch pinned public Go inputs
         run: python3 packaging/sdk-inputs.py fetch
       - name: Test credential recovery

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agentcommander.network/hostkit/argumentdigest"
 	"agentcommander.network/hostkit/privatestore"
-	"agentcommander/internal/argumentdigest"
 )
 
 const credentialMigrationRecord = "worker-credentials-migration-v1.json"

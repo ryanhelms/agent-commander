@@ -56,7 +56,6 @@ internal/authorization/*.go                kernel      # generic authorization c
 internal/toolgrantmigration/*.go            kernel      # staged scoped-tool grant migration
 internal/workspacepolicy/*.go              workspaces  # workspace policy evaluation
 internal/contributions/*.go                 kernel      # the registry
-internal/argumentdigest/*.go                 kernel      # versioned canonical argument authentication primitive
 internal/events/*.go                        kernel      # the event bus
 internal/pluginstate/*.go                   kernel      # the state store: plugin state sections (item 5.1)
 internal/toolregistry/companion.go          companions  # the companion point is moved by item 5.14
