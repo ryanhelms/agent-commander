@@ -25,7 +25,7 @@ struct WindowWorkspace {
     let content: WorkspacePresentation
     /// The window's presentation state.
     let ui: CockpitPresentationState
-    let actions: CockpitActions
+    let actions: WorkspaceIntents
     /// The reply fields' drafts, focus and send. The workspace's own consoles use the same value,
     /// so a draft and its field's focus follow a request wherever it is answered.
     let reply: ReplyContext
@@ -116,12 +116,12 @@ extension ContributionRegistry {
 /// What a live window hands a plugin that keeps a window of its own beside it.
 @MainActor
 struct WindowCompanionContext {
-    let model: CockpitModel
+    let model: CommanderWindowServices
     let ui: CockpitPresentationState
-    let actions: CockpitActions
+    let actions: WorkspaceIntents
     private var inputs: [String: Any] = [:]
 
-    init(model: CockpitModel, ui: CockpitPresentationState, actions: CockpitActions) {
+    init(model: CommanderWindowServices, ui: CockpitPresentationState, actions: WorkspaceIntents) {
         self.model = model
         self.ui = ui
         self.actions = actions
