@@ -135,7 +135,7 @@ struct RunSetupCapabilities {
 struct NewRunView: View {
     private enum Field: Hashable { case title, task, directory }
 
-    let connection: CockpitModel.Connection
+    let connection: ServiceConnection.State
     let projectName: String?
     let capabilities: RunSetupCapabilities
     let create: @MainActor (_ path: String, _ task: String, _ title: String?, _ operationID: String) async throws -> Void
@@ -161,7 +161,7 @@ struct NewRunView: View {
     @State private var message: String?
     @FocusState private var focus: Field?
 
-    init(connection: CockpitModel.Connection, draft: NewRunDraft, projectName: String?,
+    init(connection: ServiceConnection.State, draft: NewRunDraft, projectName: String?,
          capabilities: RunSetupCapabilities = RunSetupCapabilities(),
          create: @escaping @MainActor (_ path: String, _ task: String, _ title: String?, _ operationID: String) async throws -> Void,
          cancel: @escaping () -> Void, signIn: ((String) -> Void)? = nil,
@@ -595,6 +595,9 @@ struct NewRunView: View {
                 if remembersDirectory, FileManager.default.fileExists(atPath: runPath) {
                     UserDefaults.standard.set(runPath, forKey: "recentProject")
                 }
+            } catch is CancellationError {
+                // The service in use changed while the run was starting. Nothing started and
+                // nothing failed: the draft stays as written, with no message.
             } catch {
                 message = error.localizedDescription
             }

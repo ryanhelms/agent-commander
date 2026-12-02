@@ -62,9 +62,9 @@ extension NeedsYouSystemPlugin {
 struct NeedsYouAttention {
     let workspace: WindowWorkspace
 
-    private var content: CockpitContent { workspace.content }
+    private var content: WorkspacePresentation { workspace.content }
     private var ui: CockpitPresentationState { workspace.ui }
-    private var actions: CockpitActions { workspace.actions }
+    private var actions: WorkspaceIntents { workspace.actions }
 
     /// A request answered inline in the focused worker is left out, so each request has exactly
     /// one reply field on screen.

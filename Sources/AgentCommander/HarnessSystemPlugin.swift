@@ -82,16 +82,25 @@ struct HarnessesSystemPlugin: CommanderSystemPlugin {
         if let feed = session.adapterUpdates {
             surfaces.toolbar = [AdapterUpdateToolbarItem.item(id: "\(id).adapter-updates", feed: feed)]
         }
+        // Every sheet is scoped: its presentation ends its own session when it leaves the
+        // window. The slot's dismissal names no session, so it ends nothing.
         surfaces.sheets = [WindowSheetSlot(id: "\(id).session", order: 300, item: {
-            session.harnesses?.session.map { shown in
-                WindowSheet(id: "\(shown.id)") {
-                    AnyView(HarnessSessionSheet(session: shown) { code, line in
-                        session.harnesses?.actions.endSession(code, line)
-                    }
-                    .environment(\.theme, theme))
-                }
-            }
-        }, dismiss: { session.harnesses?.actions.endSession(nil, nil) })]
+            session.harnesses.flatMap { Self.sheet(for: $0, theme: theme) }
+        }, dismiss: {})]
         return surfaces
+    }
+
+    /// The sheet for the session the harnesses show now. Terminal completion, Close and the
+    /// sheet's disappearance share one closure, which names this session and keeps the actions
+    /// it was shown with, so a sheet that ends after the service changed can't end the next
+    /// service's session. `endSession` ignores a session that already ended, so the
+    /// disappearance after Close or completion ends nothing more.
+    @MainActor static func sheet(for harnesses: HarnessesContext, theme: Theme) -> WindowSheet? {
+        guard let shown = harnesses.session else { return nil }
+        let end = harnesses.actions.endSession
+        let ended = { (code: Int32?, line: String?) in end(shown.id, code, line) }
+        return WindowSheet(id: "\(shown.id)", ended: { ended(nil, nil) }) {
+            AnyView(HarnessSessionSheet(session: shown, ended: ended).environment(\.theme, theme))
+        }
     }
 }
