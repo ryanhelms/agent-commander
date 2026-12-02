@@ -96,6 +96,8 @@ Check `promptCapabilities.image` and `promptCapabilities.audio` in the worker su
 
 Read `frontendTools` and `generation` from the worker summary. For a hosted app, the token and that worker's grant both need `commander:frontend-tools` in addition to the scopes for starting a run. Add the tool definitions to the AG-UI run input. Commander accepts bounded inline JSON Schema objects as `parameters`.
 
+Tool arguments must be a JSON object with valid UTF-8 and Unicode scalar values. Commander rejects duplicate decoded object keys at any depth, keys in the same object that match under Unicode simple case folding, and numeric tokens longer than 128 bytes. Accepted argument bytes are preserved for the app after schema validation. Apps must interpret the arguments according to the advertised schema; this check alone cannot make different JSON decoders or type coercions agree.
+
 ```js
 const tool = {
   name: 'select_document',
