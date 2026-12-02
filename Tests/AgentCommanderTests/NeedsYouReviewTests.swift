@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import AgentCommander
 
@@ -165,7 +166,7 @@ import Testing
 
     @Test func aNeedsYouLinkOpensItsRequestWhateverTheCatalogLists() throws {
         let link = try #require(NeedsYouRequestLink(id: "approval:srv-studio/ap-1"))
-        let request = CommanderOpenRequest(needsYou: link)
+        let request = link.openRequest
         #expect(request.place == LiveShell.needsYou && request.server == nil)
         // A cold start: nothing is listed yet, and the request keeps its item.
         let nothing = CommanderOpenCatalog(places: []) { _, _ in false }
@@ -174,23 +175,91 @@ import Testing
         #expect(request.landingCrumbs.last == "Needs you")
     }
 
-    @Test func aLinkedRequestWaitsInTheRouterForAColdWindow() throws {
+    @Test func linkedRequestsReachColdAndWarmWindows() throws {
         var presented = 0
         var shown: [CommanderOpenRequest] = []
         let router = CommanderWindowRouter(present: { presented += 1 })
-        let request = CommanderOpenRequest(needsYou: try #require(NeedsYouRequestLink(id: "Q-018")))
+        let catalog = CommanderOpenCatalog(places: []) { _, _ in false }
+        let model = MultiplayerModel(client: nil)
+        let ui = CockpitPresentationState()
+        let session = try #require(ui.pageSessions.needsYouSession)
+        ui.composingRun = true
+        ui.showingRunChooser = true
+        let request = try #require(NeedsYouRequestLink(id: "approval:srv-studio/ap-1")).openRequest
         router.open(request)
         #expect(presented == 1 && shown.isEmpty && router.waiting == request)
-        router.attach { shown.append($0) }
+        router.attach {
+            shown.append($0)
+            $0.destination(in: catalog).show(in: ui, model: model)
+        }
         #expect(shown == [request] && router.waiting == nil)
+        #expect(ui.shellPlace == LiveShell.needsYou && !ui.composingRun && !ui.showingRunChooser)
+        #expect(session.review.selectedID == "approval:srv-studio/ap-1" && !session.review.isSettled)
+
+        let next = try #require(NeedsYouRequestLink(id: "Q-021")).openRequest
+        router.open(next)
+        #expect(presented == 2 && shown == [request, next] && router.waiting == nil)
+        #expect(session.review.selectedID == "Q-021" && !session.review.isSettled)
     }
 
-    @Test func aLinkedRequestOpensUnsettledThenSettles() async {
+    @Test func aLinkedRequestSettlesAfterGraceAndStillLooksWhileConnecting() async throws {
         let ui = CockpitPresentationState()
-        ui.openNeedsYou(linked: "Q-018", grace: .milliseconds(30))
-        #expect(ui.needsYouReview.selectedID == "Q-018" && !ui.needsYouReview.isSettled)
-        #expect(await NetworkPagesTests.eventually { ui.needsYouReview.isSettled })
+        let session = try #require(ui.pageSessions.needsYouSession)
+        session.open(linked: "Q-018", grace: .milliseconds(30))
+        #expect(session.review.selectedID == "Q-018" && !session.review.isSettled)
+        #expect(await NetworkPagesTests.eventually { session.review.isSettled })
+        var content = WorkspacePresentation(connection: .connecting, isStopping: false, runs: [], pending: [], sending: [])
+        func context() -> NeedsYouReviewContext {
+            session.reviewContext(content: content, shell: ShellContext(), draft: { _ in .constant("") },
+                                  clearDraft: { _ in }, reply: { _, _ in false }, openSource: { _ in }, copy: { _ in })
+        }
+        #expect(!context().state.isSettled && session.review.isSettled)
+        content.connection = .online
+        #expect(context().state.isSettled)
         #expect(ui.shellPlace == LiveShell.wall, "the request alone doesn't move the window; the destination does")
+    }
+
+    @Test func aReviewReplyUsesTheSharedDraftAndKeepsItsAcceptedOutcome() async throws {
+        let ui = CockpitPresentationState()
+        let session = try #require(ui.pageSessions.needsYouSession)
+        var request = try #require(ShellLiveTests.pending.first)
+        request.hostIsReconnecting = true
+        let id = request.id
+        let content = WorkspacePresentation(connection: .online, isStopping: false, runs: [],
+                                            pending: [request], sending: [])
+        let inbox = NeedsYouLiveInbox.inbox(pending: content.pending, network: ShellNetwork(), now: Self.now)
+        let item = try #require(inbox.items.first)
+        let text = "  exact reply  "
+        var calls: [[String]] = []
+        var accepted = false
+        ui.drafts = [id: "existing draft", "other-request": "other draft"]
+        func context() -> NeedsYouReviewContext {
+            session.reviewContext(content: content, shell: ShellContext(now: Self.now),
+                                  draft: { id in Binding(get: { ui.drafts[id] ?? "" }, set: { ui.drafts[id] = $0 }) },
+                                  clearDraft: { ui.drafts[$0] = nil },
+                                  reply: { id, answer in
+                                      calls.append([id, answer])
+                                      return accepted
+                                  },
+                                  openSource: { _ in }, copy: { _ in })
+        }
+        context().open(id)
+        let review = context()
+        #expect(review.detail?.held == request.replyHeldStatement && review.detail?.held != nil)
+        #expect(review.draft.wrappedValue == "existing draft")
+        review.draft.wrappedValue = text
+        let remembered = try #require(review.state.remembering(item, detail: review.detail, now: Self.now))
+        review.remember(remembered)
+        review.answer(id, text)
+        #expect(await NetworkPagesTests.eventually { session.failures[id] != nil })
+        #expect(ui.drafts[id] == text)
+        accepted = true
+        review.answer(id, text)
+        #expect(await NetworkPagesTests.eventually { ui.drafts[id] == nil })
+        #expect(calls == [[id, text], [id, text]])
+        #expect(ui.drafts["other-request"] == "other draft" && session.failures[id] == nil)
+        #expect(session.review.subject(in: NeedsYouInbox(items: []), detail: nil, now: Self.now)?.phase
+                == .answered(.replied(text)))
     }
 
     @Test func onlyAJoinLinkIsAnInvite() throws {
@@ -218,7 +287,7 @@ import Testing
                 Issue.record("\(url) is a Needs you link")
                 continue
             }
-            #expect(CommanderOpenRequest(needsYou: link).item == .needsYou(request: id))
+            #expect(link.openRequest.item == .needsYou(request: id))
         }
     }
 
@@ -226,7 +295,7 @@ import Testing
 
     @Test func aNetworkRequestsDetailNamesWhoAsksAndWhatItReaches() throws {
         let network = ShellLiveTests.network
-        let approval = try #require(LiveShell.detail(for: "approval:srv-studio/ap-1", pending: [], network: network))
+        let approval = try #require(NeedsYouLiveInbox.detail(for: "approval:srv-studio/ap-1", pending: [], network: network))
         #expect(approval.reference == "ap-1" && approval.prompt.contains("Read docs/retries.md"))
         #expect(approval.identity.first { $0.label == "From" }?.value.contains("jonah") == true)
         #expect(approval.identity.contains { $0.label == "Request ID" && $0.value == "ap-1" && $0.isData })
@@ -235,17 +304,17 @@ import Testing
         #expect(approval.sourceTitle == "Open in Approvals")
 
         // Review leaves the page for the grant sheet, and the review says so.
-        let access = try #require(LiveShell.detail(for: "access:srv-studio/ac-1", pending: [], network: network))
+        let access = try #require(NeedsYouLiveInbox.detail(for: "access:srv-studio/ac-1", pending: [], network: network))
         #expect(access.leavesNote?.contains("grant sheet") == true && !access.answersHere)
 
-        let friend = try #require(LiveShell.detail(for: "friend:srv-studio/fr-1", pending: [], network: network))
+        let friend = try #require(NeedsYouLiveInbox.detail(for: "friend:srv-studio/fr-1", pending: [], network: network))
         #expect(friend.sourceTitle == "Open in People" && friend.prompt.contains("tomas"))
 
         let alert = HarnessAlert(harnessID: "claude", name: "Claude Code", expired: true, since: ShellLiveTests.now)
-        let signIn = try #require(LiveShell.detail(for: alert.inboxID, pending: [], network: network, harnessAlerts: [alert]))
+        let signIn = try #require(NeedsYouLiveInbox.detail(for: alert.inboxID, pending: [], network: network, harnessAlerts: [alert]))
         #expect(signIn.leavesNote?.contains("stays selected") == true && !signIn.answersHere)
 
-        #expect(LiveShell.detail(for: "approval:srv-studio/gone", pending: [], network: network) == nil)
+        #expect(NeedsYouLiveInbox.detail(for: "approval:srv-studio/gone", pending: [], network: network) == nil)
     }
 
     @Test func theSampleInboxHasADetailForEveryRow() {

@@ -24,7 +24,7 @@ import SwiftUI
 //                                  (+ RunChooser popover), from LiveShell.navigation
 //                      toolbar     ShellToolbarTitle, service state, the plugins' readouts
 //                                  (WindowSurfaces.readouts, ShellWindowSurfaces.swift)
-//                      canvas      banners over the wall above, LiveNeedsYouPage, PreferencesPage
+//                      canvas      banners over the wall above, inbox, PreferencesPage
 //                                  or ShellPlaceholderPage, by the selected place
 //   CockpitView    the live page: binds the window services to CockpitScreen and owns the subscription.
 
@@ -92,32 +92,12 @@ final class CockpitPresentationState {
     var contextListHidden = false
     /// The groups folded in a list sidebar that folds (Needs you first), by group ID.
     var foldedNavigationGroups = Set<String>()
-    /// Network requests answered in Needs you a moment ago, kept while their outcome shows.
-    var needsYouDecided: [NeedsYouItem] = []
-    /// Why the last answer to a network request didn't go through, by request.
-    var needsYouFailures: [String: String] = [:]
-    /// Network requests whose answer is still on its way.
-    var needsYouRunning = Set<String>()
-    /// The request open in Needs you, how each request is shown, and what was last seen of it.
-    var needsYouReview = NeedsYouReviewState()
-    /// How long a linked request may stay unlisted before it reads as not found: the lists that
-    /// would hold it are read after the window opens.
-    static let needsYouLinkGrace: Duration = .seconds(8)
-
-    /// Opens a request in Needs you from a link. Nothing is checked here: the page reads the
-    /// request from the live lists, and says it is looking until they have had time to arrive.
-    func openNeedsYou(linked id: String, grace: Duration = CockpitPresentationState.needsYouLinkGrace) {
-        needsYouReview.open(id, settled: false)
-        Task { [weak self] in
-            try? await Task.sleep(for: grace)
-            guard let self, self.needsYouReview.selectedID == id, !self.needsYouReview.isSettled else { return }
-            self.needsYouReview.isSettled = true
-        }
-    }
+    /// Page sessions that must receive routes before the live providers are installed.
+    let pageSessions: WindowSessions = .windowPageSessions()
     /// The network pages' own selections and each row's last result.
     let networkPages = NetworkPagesLiveState()
     /// The window's own place, reads and drafts on the Teams pages.
-    let teamsPages = TeamsPagesLiveState()
+    let teamsPages = SystemPlugins.makeTeamsWindowState()
     /// The harness shown in the Harnesses inspector. Nil shows the place's first.
     var harnessShown: String?
     /// The plugin shown in the Plugins inspector. Nil shows the place's first.
@@ -228,9 +208,6 @@ final class CockpitPresentationState {
     /// Worker whose provider-session panel is open. The console showing that worker presents it;
     /// the cockpit page starts and abandons the reading as this changes.
     var providerSessionWorkerID: String?
-    /// Worker whose input-request panel is open. The console showing that worker presents it; the
-    /// cockpit page starts and abandons the reading as this changes.
-    var elicitationWorkerID: String?
 
     /// Opens a worker's source inspector on its console, once the menu or list that asked for it
     /// has closed and, after a reveal, once that console is in place.
@@ -247,15 +224,6 @@ final class CockpitPresentationState {
         Task {
             try? await Task.sleep(for: delay)
             providerSessionWorkerID = workerID
-        }
-    }
-
-    /// Opens a worker's input-request panel on its console, once the menu that asked for it has
-    /// closed.
-    func presentElicitations(of workerID: String, after delay: Duration = .milliseconds(120)) {
-        Task {
-            try? await Task.sleep(for: delay)
-            elicitationWorkerID = workerID
         }
     }
 
@@ -751,8 +719,6 @@ struct CockpitScreen: View {
             .onChange(of: ui.sourceInspectorWorkerID) { _, workerID in actions.source?.inspect(workerID) }
             // The same for the provider-session panel: one worker at a time, read while it is open.
             .onChange(of: ui.providerSessionWorkerID) { _, workerID in actions.providerSession?.inspect(workerID) }
-            // And for input requests: read on opening and while open, dropped on closing.
-            .onChange(of: ui.elicitationWorkerID) { _, workerID in actions.elicitations?.inspect(workerID) }
             .onAppear { seedFocus() }
     }
 
@@ -851,9 +817,7 @@ struct CockpitScreen: View {
 
     /// The inbox as the navigation counts it: what waits now, without rows showing an outcome.
     private func shellNavigation(_ shell: ShellContext) -> CommanderNavigation {
-        let inbox = LiveShell.inbox(pending: content.pending, network: shell.sessions.network, now: shell.now ?? Date(),
-                                    decided: ui.needsYouDecided, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                    extra: shell.sessions.plugins?.hooks.inboxItems(now: shell.now ?? Date()) ?? [])
+        let inbox = SystemPlugins.inboxReadout(pending: content.pending, shell: shell, pages: ui.pageSessions)
         var navigation = LiveShell.navigation(runs: content.runs, openRunPath: run?.path, composing: ui.composingRun,
                                     place: ui.shellPlace, needsYou: inbox.pendingCount, network: shell.sessions.network,
                                     isOnline: isOnline, showsHosts: shell.sessions.hosts != nil,
@@ -976,26 +940,8 @@ struct CockpitScreen: View {
             wall: { AnyView(canvas) },
             // The overview of the project the window shows. Nil on the wall of one of its runs.
             project: { shownProject.map { AnyView(projectPage($0, shell)) } },
-            // The inbox, with the drafts, outcomes and review the window keeps for it.
-            needsYou: {
-                AnyView(LiveNeedsYouPage(pending: content.pending, network: shell.sessions.network, decided: ui.needsYouDecided,
-                                         failures: ui.needsYouFailures, harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                         // Operations a plugin's hook blocked, listed by the plugins' own model.
-                                         extra: { shell.sessions.plugins?.hooks.inboxItems(now: $0) ?? [] }, now: shell.now,
-                                         decide: { inbox, id, decision in decide(id, decision, in: inbox, shell) },
-                                         open: { id in openFromInbox(id, shell) },
-                                         reply: { id in
-                                             // A signed-out harness's one answer opens its own sign-in.
-                                             if let harness = HarnessAlert.harnessID(inboxID: id) {
-                                                 shell.sessions.harnesses?.actions.signIn(harness)
-                                             } else {
-                                                 openFromInbox(id, shell)
-                                             }
-                                         },
-                                         // The inbox's rows and review reply bind this window's focus.
-                                         focus: focus,
-                                         review: needsYouReview(shell)))
-            },
+            workspace: workspace, shell: shell,
+            openRequestSource: { openFromInbox($0, shell) }, show: { show(place: $0) }, copy: { copy($0) },
             // What the Preferences page reads: the window's choices, and the way to change them.
             preferences: {
                 PreferencesContext(projectName: run?.project ?? "", retention: "", retentionOptions: [],
@@ -1146,108 +1092,6 @@ struct CockpitScreen: View {
         ui.composingRun = false
         ui.shellPlace = LiveShell.wall
         open(request)
-    }
-
-    /// What Needs you needs to open a request in place. The state is the window's own; every
-    /// intent goes to the action that already owns it. While the service is still connecting, a
-    /// linked request that isn't listed reads as being looked for, never as missing.
-    private func needsYouReview(_ shell: ShellContext) -> NeedsYouReviewContext {
-        var state = ui.needsYouReview
-        if content.connection == .connecting { state.isSettled = false }
-        let id = state.selectedID
-        return NeedsYouReviewContext(
-            state: state,
-            detail: id.flatMap { LiveShell.detail(for: $0, pending: content.pending, network: shell.sessions.network,
-                                                  harnessAlerts: shell.sessions.harnesses?.alerts ?? [],
-                                                  extra: { shell.sessions.plugins?.hooks.detail(for: $0) }) },
-            now: shell.now ?? Date(),
-            // The request's one draft, by its ID: the same text the Attention surfaces hold.
-            draft: Binding(get: { id.flatMap { ui.drafts[$0] } ?? "" }, set: { if let id { ui.drafts[id] = $0 } }),
-            // A worker's reply in flight, or a network answer on its way through the network's actions.
-            isSending: id.map { content.sending.contains($0) || ui.needsYouRunning.contains($0) } ?? false,
-            isOnline: isOnline,
-            open: { ui.needsYouReview.open($0) },
-            close: { rows in ui.needsYouReview.close(rows: rows) },
-            setMode: { ui.needsYouReview.setMode($0) },
-            copy: { copy($0) },
-            answer: { id, text in answerFromReview(id, text) },
-            openSource: { openFromInbox($0, shell) },
-            remember: { ui.needsYouReview = $0 })
-    }
-
-    /// A worker's answer from the review: the text as written, or a choice's exact ID, through the
-    /// cockpit's one reply action. The model checks who answers the request at the moment of
-    /// sending. An accepted answer stays readable in the review; a refused one keeps the draft and
-    /// says so on the request.
-    private func answerFromReview(_ id: String, _ text: String) {
-        guard let request = content.pending.first(where: { $0.id == id }), !request.isWorkerDisconnected,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !content.sending.contains(id) else { return }
-        ui.needsYouFailures[id] = nil
-        Task {
-            if await actions.reply(id, text) {
-                ui.drafts[id] = nil
-                ui.needsYouReview.recordAnswer(id, .replied(text))
-            } else {
-                ui.needsYouFailures[id] = "The reply wasn’t accepted, so \(request.workerName) still waits. Your answer is kept here. Send it again."
-            }
-        }
-    }
-
-    /// One answer to a network request. The network model does the work and says how it ended
-    /// for this request alone: the row shows the outcome for a moment and then leaves, or says
-    /// why the answer didn't go through and keeps its answers.
-    private func decide(_ id: String, _ decision: NeedsYouDecision, in inbox: NeedsYouInbox, _ shell: ShellContext) {
-        guard var item = inbox.items.first(where: { $0.id == id }), item.isPending, !ui.needsYouRunning.contains(id) else { return }
-        // A blocked operation's answers belong to the plugins' own model, which shows how each ended.
-        if shell.sessions.plugins?.hooks.decide(id, decision) == true { return }
-        let network = shell.sessions.network, answers = shell.sessions.networkActions.answers
-        let work: @MainActor () async -> NetworkActionResult
-        switch (item.kind, decision) {
-        case (.networkApproval, .approved), (.networkApproval, .denied),
-             (.networkApproval, .startRequested), (.networkApproval, .declined):
-            // A workspace hand-off's Start and Decline take the same approve and deny calls, for this row alone.
-            guard let approval = network.approvals.first(where: { LiveShell.id($0) == id }) else { return }
-            let approve = decision == .approved || decision == .startRequested
-            work = { await answers.decide(approval.item, approval.server, approve) }
-        case (.accessRequest, .declined):
-            guard let request = network.access.first(where: { LiveShell.id($0) == id }) else { return }
-            work = { await answers.removeAccess(request.item, request.server, true) }
-        case (.accessRequest, .inReview):
-            // The grant sheet is the review. It opens beside the request in Approvals.
-            guard let request = network.access.first(where: { LiveShell.id($0) == id }) else { return }
-            if shell.sessions.networkActions.reviewAccess(request) { show(place: NetworkPlace.approvals) }
-            return
-        case (.friendRequest, .accepted), (.friendRequest, .declined):
-            guard let friend = network.friendRequests.first(where: { LiveShell.id($0) == id }) else { return }
-            if decision == .accepted {
-                work = { await answers.acceptFriend(friend.request, friend.server) }
-            } else {
-                guard let decline = answers.declineFriend else { return }
-                work = { await decline(friend.request, friend.server) }
-            }
-        default:
-            return
-        }
-        ui.needsYouRunning.insert(id)
-        ui.needsYouFailures[id] = nil
-        Task {
-            let result = await work()
-            ui.needsYouRunning.remove(id)
-            guard result.isDone else {
-                ui.needsYouFailures[id] = result.reason
-                return
-            }
-            // The network holds an answered approval or access request itself, with its outcome
-            // (`ShellNetwork.answers`), so the window keeps no copy and adds no time of its own.
-            guard item.kind == .friendRequest else { return }
-            // A friend request leaves the network's list at once. The window shows its outcome
-            // for as long as the network holds an answered row.
-            item.decision = decision
-            item.failure = nil
-            ui.needsYouDecided.append(item)
-            try? await Task.sleep(for: MultiplayerShareModel.answeredHold)
-            ui.needsYouDecided.removeAll { $0.id == id }
-        }
     }
 
     private var navigationGroups: [NavigationGroup] {
@@ -1834,7 +1678,7 @@ struct CockpitScreen: View {
                           reply: variant == .focused ? replyContext : nil, actions: tileActions,
                           menuPresented: menuPresented, source: sourceAccess(worker),
                           providerSession: providerSessionAccess(worker),
-                          elicitations: elicitationAccess(worker))
+                          actionAccessory: ui.workerActionAccessory(for: worker, copy: copy))
             .focusable()
             .focusEffectDisabled()
             .focused(focus.panes, equals: worker.id)
@@ -1908,31 +1752,6 @@ struct CockpitScreen: View {
             isCoordinator: worker.isCoordinator)
         return ProviderSessionAccess(workerID: id, workerName: worker.name, client: worker.client, session: session,
                                      open: { ui.presentProviderSession(of: id) }, panel: panel)
-    }
-
-    /// Input-request access for a worker console: a wall tile or the focused worker. Nil for a
-    /// worker without a bound session and where the service offers none. The reading is handed
-    /// over only when it is this worker's, and every reply and open names this worker; the model
-    /// checks each against the worker's bound session.
-    private func elicitationAccess(_ worker: WorkerPresentation) -> ElicitationAccess? {
-        guard !worker.isCoordinator, let session = worker.session, let intents = actions.elicitations else { return nil }
-        let id = worker.id
-        let isPresented = Binding(
-            get: { ui.elicitationWorkerID == id },
-            set: { shown in
-                if shown { ui.elicitationWorkerID = id }
-                else if ui.elicitationWorkerID == id { ui.elicitationWorkerID = nil }
-            })
-        let panel = ElicitationAccess.Panel(
-            isPresented: isPresented,
-            inspection: intents.inspection().flatMap { $0.workerID == id ? $0 : nil },
-            refresh: { intents.refresh() },
-            edit: { elicitationID, field, value in intents.edit(elicitationID, field, value) },
-            reply: { elicitationID, action in intents.reply(id, elicitationID, action) },
-            open: { elicitationID in intents.open(id, elicitationID) },
-            copy: { text in copy(text) })
-        return ElicitationAccess(workerID: id, workerName: worker.name, client: worker.client, session: session,
-                                 open: { ui.presentElicitations(of: id) }, panel: panel)
     }
 
     // MARK: Intents
@@ -2382,8 +2201,7 @@ struct CockpitScreen: View {
         ui.wallScrollOffset = 0
         ui.showingRunDetails = false
         ui.sourceInspectorWorkerID = nil
-        // A panel left open on the previous run's worker would keep reading it out of view.
-        ui.elicitationWorkerID = nil
+        ui.dismissWorkerActionAccessory()
         ui.returnFocusWorkerID = ui.zoomedWorkerID ?? run?.coordinator?.id
     }
 
@@ -2840,6 +2658,7 @@ struct CockpitView: View {
         let sessions = sessions
         guard !sessions.holdsLiveSessions else { return sessions }
         let ui = ui, model = model, network = network, actions = networkActions
+        ui.bindWorkerActionAccessory(using: self.actions)
         // Each is filed under its plugin's ID (SystemPluginList.swift).
         sessions.installLive(
             agents: model.agentsSession,
@@ -2852,16 +2671,7 @@ struct CockpitView: View {
                 // The wall's live work, read from the network model as values.
                 wall: { WallLiveWork(model: network, workers: model.workspacePresentation.selected?.wall.workers.map(\.id) ?? []) },
                 wallActions: .live(network, pages: ui.networkPages)),
-            teamsPage: { place, go in
-                AnyView(LiveTeamsPage(place: place, model: network, state: ui.teamsPages, go: go,
-                                      share: { resource, server in
-                                          // The grant sheet is the network pages' own, on Shared.
-                                          guard actions.answers.prepareGrant(server, nil, resource, []) else { return }
-                                          ui.networkPages.selection.grant = server
-                                          go(NetworkPlace.shared)
-                                      },
-                                      recommendations: model.pluginReleases.recommendationsContext(plugins: model.plugins)))
-            },
+            teamsPage: SystemPlugins.teamsPage(in: ui, model: model, network: network, actions: actions),
             hosts: { model.hostsContext },
             harnesses: { HarnessesContext(feed: model.harnesses) },
             harnessShown: Binding(get: { ui.harnessShown }, set: { ui.harnessShown = $0 }),

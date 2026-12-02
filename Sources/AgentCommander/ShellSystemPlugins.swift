@@ -6,14 +6,14 @@ import Foundation
 //
 //   SystemPlugins        the shared values: the Workspace group and a context-list row. The
 //                        compiled-in list, `SystemPlugins.all`, is in SystemPluginList.swift
-//   Needs you            the Needs you place and the pinned inbox, counted from its own input
 //   Network              the Network mode and its eight places. The window's network session
 //                        is beside the values it reads, in ShellLive.swift
 //
 // The other plugins hold their navigation, pages and commands in their own files:
 // AgentsSystemPlugin.swift, CommanderHostsSystemPlugin.swift, PeopleSystemPlugin.swift,
 // TeamsSystemPlugin.swift, HarnessSystemPlugin.swift, PluginsSystemPlugin.swift,
-// InboxSystemPlugin.swift, SettingsSystemPlugin.swift and AppearanceSystemPlugin.swift.
+// InboxSystemPlugin.swift, SettingsSystemPlugin.swift, AppearanceSystemPlugin.swift and
+// NeedsYouSystemPlugin.swift.
 //
 // A mode's `order` fixes its cell on the rail, so its ⌘-number never moves.
 // A plugin still declared here has its pages in ShellPages.swift and its commands, with their
@@ -34,27 +34,6 @@ enum SystemPlugins {
 extension ContributionRegistry {
     /// The registry of the live window: every system plugin, and no third party yet.
     static let system = ContributionRegistry(system: SystemPlugins.all)
-}
-
-/// What Needs you reads to build its place: how many requests wait now.
-struct NeedsYouNavigationInput: Equatable {
-    var waiting = 0
-}
-
-struct NeedsYouSystemPlugin: CommanderSystemPlugin {
-    static let pluginID = "commander.needs-you"
-    /// The inbox page. The window draws it from its own requests and drafts (CockpitPages).
-    static let inboxPage = "\(pluginID).inbox"
-    let id = NeedsYouSystemPlugin.pluginID
-    let name = "Needs you"
-
-    func navigation(_ state: ShellNavigationState) -> NavigationContribution {
-        let waiting = state[id, as: NeedsYouNavigationInput.self]?.waiting ?? 0
-        let place = CommanderPlace(id: LiveShell.needsYou, title: "Needs you", mark: .symbol("tray"),
-                                   count: waiting, isHot: waiting > 0)
-        return NavigationContribution(places: [.init(place: place, group: SystemPlugins.workspaceGroup, order: 10)],
-                                      inbox: CommanderInbox(placeID: LiveShell.needsYou, absorbs: [LiveShell.approvals]))
-    }
 }
 
 struct NetworkSystemPlugin: CommanderSystemPlugin {

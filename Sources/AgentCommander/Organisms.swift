@@ -20,8 +20,7 @@ import SwiftUI
 //                            CoordinatorConsole opens the same panel from its title-bar menu)
 //                         (+ FollowUpContextMenu and FollowUpContextChip in the focused follow-up's
 //                            PrettyComposer when the session accepts file links or snapshots)
-//                         (+ ElicitationPanel popover from the action list for a bound worker: the
-//                            agent's form and URL requests with accept, decline and cancel)
+//                         (+ a worker action accessory and its presentation anchor)
 //                         (identityOnly: the title bar and the status line alone, for the parent
 //                            pinned over an opened group in a short pane)
 //   NestedWorkerGroup   = disclosure header (+ Open group) + WorkerTile row
@@ -73,6 +72,15 @@ struct WorkerTileActions {
     var share: (() -> Void)? = nil
 }
 
+/// A feature's optional command in the worker menus and its separate title-bar presentation.
+struct WorkerActionAccessory {
+    let title: String
+    let symbol: String
+    let accessibilityLabel: String
+    let open: () -> Void
+    let presentation: AnyView
+}
+
 /// One worker. The wall and the focused (zoomed) view are variants of this single type, so identity,
 /// status, terminal output, actions and input ownership cannot drift apart between surfaces.
 struct WorkerTile: View {
@@ -99,9 +107,7 @@ struct WorkerTile: View {
     /// This worker's provider session: status, discovery and reattach. Both variants offer the
     /// same panel from the action list. Nil for a worker without a bound session.
     var providerSession: ProviderSessionAccess? = nil
-    /// This worker's structured requests from its agent. Both variants offer the same panel from
-    /// the action list. Nil for a worker without a bound session.
-    var elicitations: ElicitationAccess? = nil
+    var actionAccessory: WorkerActionAccessory? = nil
 
     /// The provider session when this console shows `PrettyACPConsole`: an ACP-bound worker, in
     /// either variant. Nil otherwise.
@@ -167,8 +173,7 @@ struct WorkerTile: View {
                 // The action list's own popover is on the button; the session panel is anchored
                 // beside it, so the two never share a presenter.
                 .background { Color.clear.modifier(ProviderSessionPresentation(access: providerSession)) }
-                // The input-request panel has its own anchor beside the same button.
-                .background { Color.clear.modifier(ElicitationPresentation(access: elicitations)) }
+                .background { actionAccessory?.presentation }
         }
     }
 
@@ -398,7 +403,7 @@ struct WorkerTile: View {
                 WorkerActionMenu(worker: worker, isFocused: isFocusedVariant, actions: actions,
                                  inspectSource: source?.open,
                                  openProviderSession: providerSession?.open,
-                                 openElicitations: elicitations?.open,
+                                 accessory: actionAccessory,
                                  dismiss: { menuPresented.wrappedValue = false })
             }
             .help("Actions for \(worker.name)")
@@ -417,7 +422,9 @@ struct WorkerTile: View {
                 Button(worker.isDisconnected ? "View request" : "Reply to request", action: openRequest)
             }
             if let source { Button("Inspect source…", action: source.open) }
-            if let elicitations { Button("Input requests…", action: elicitations.open) }
+            if let actionAccessory {
+                Button(LocalizedStringKey(actionAccessory.title), action: actionAccessory.open)
+            }
             if let providerSession { Button("Provider session…", action: providerSession.open) }
             if let share = actions.share { Button("Share…", action: share) }
             Divider()
@@ -501,8 +508,7 @@ struct WorkerActionMenu: View {
     var inspectSource: (() -> Void)? = nil
     /// Opens this worker's provider-session panel. Present only for a worker with a bound session.
     var openProviderSession: (() -> Void)? = nil
-    /// Opens this worker's input-request panel. Present only for a worker with a bound session.
-    var openElicitations: (() -> Void)? = nil
+    var accessory: WorkerActionAccessory? = nil
     let dismiss: () -> Void
 
     var body: some View {
@@ -528,10 +534,8 @@ struct WorkerActionMenu: View {
                 row("doc.text.magnifyingglass", "Inspect source…", label: "Inspect the source of \(worker.name)",
                     action: inspectSource)
             }
-            if let openElicitations {
-                row("list.bullet.rectangle", "Input requests…",
-                    label: "Structured input requests from the agent of \(worker.name)",
-                    action: openElicitations)
+            if let accessory {
+                row(accessory.symbol, accessory.title, label: accessory.accessibilityLabel, action: accessory.open)
             }
             if let openProviderSession {
                 row("arrow.triangle.2.circlepath", "Provider session…",

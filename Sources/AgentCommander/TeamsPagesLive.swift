@@ -88,7 +88,7 @@ enum TeamsLiveMapper {
 
 /// What the live window keeps for the Teams pages.
 @Observable @MainActor
-final class TeamsPagesLiveState {
+final class TeamsPagesLiveState: WindowSession {
     let pages = TeamsPagesState()
     /// The window's own reads, by key.
     var cards: [String: MultiplayerLoad<[MultiplayerCard]>] = [:]
