@@ -221,6 +221,197 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
         #expect(condition())
     }
 
+    // MARK: 2b. Work lists on the wall
+
+    /// A work list bound to a source the board page declares, and a tile bound to the same source.
+    static var checks: [ContractContribution] {
+        [
+            entry("pages", ["id": .string("acme.jira.checks.page"), "title": .string("Checks"), "kind": .string("declarative"),
+                            "sources": .array([.string("acme.jira.checks")])]),
+            entry(ContributedWorkList.point, ["id": .string("acme.jira.checks_list"), "title": .string("Checks to review"),
+                                              "page": .string("acme.jira.checks.page"), "source": .string("acme.jira.checks"),
+                                              "order": .number(1)]),
+        ]
+    }
+
+    static let checksPage = Page(plugin: plugin, page: "acme.jira.checks.page")
+
+    static func row(_ id: String = "merge_candidate", title: String = "Merge candidate", state: String? = "Running",
+                    tone: String? = "attention", opens: String? = "acme.jira.board", extra: [String: ContractJSON] = [:]) -> ContractJSON {
+        var fields: [String: ContractJSON] = ["id": .string(id), "title": .string(title), "detail": .string("Retry policy")]
+        if let state { fields["state"] = .string(state) }
+        if let tone { fields["tone"] = .string(tone) }
+        if let opens { fields["opens"] = .string(opens) }
+        return .object(fields.merging(extra) { _, new in new })
+    }
+
+    static func rows(_ rows: [ContractJSON]) -> ContractJSON { .object(["rows": .array(rows)]) }
+
+    @Test func aWorkListFollowsItsOwnDeclaredSourceAndReadsAClosedValue() throws {
+        var entries = Self.jira + Self.checks
+        // A page of another plugin, a source the page does not declare, and no title.
+        entries.append(Self.entry(ContributedWorkList.point, ["id": .string("acme.jira.foreign_list"), "title": .string("Foreign"),
+                                                              "page": .string("other.plugin.page"), "source": .string("other.plugin.rows")]))
+        entries.append(Self.entry(ContributedWorkList.point, ["id": .string("acme.jira.undeclared"), "title": .string("Undeclared"),
+                                                              "page": .string("acme.jira.checks.page"), "source": .string("acme.jira.open_count")]))
+        entries.append(Self.entry(ContributedWorkList.point, ["id": .string("acme.jira.untitled"), "page": .string("acme.jira.checks.page"),
+                                                              "source": .string("acme.jira.checks")]))
+        let registry = Self.registry(entries)
+        let lists = ContributedWorkList.list(in: registry)
+        #expect(lists.map(\.id) == ["acme.jira.checks_list"])
+        let list = try #require(lists.first)
+        #expect(list.page == Self.checksPage && list.source == "acme.jira.checks" && list.pluginName == "Jira")
+
+        let value = Self.rows([
+            Self.row(),
+            Self.row("merge_candidate", title: "Same ID again"),
+            Self.row("B-2", title: "Text only", state: nil, tone: nil, opens: nil),
+            Self.row("foreign", opens: "needs-you"),
+            Self.row("unlisted", opens: "acme.jira.nowhere"),
+            Self.row("extra", extra: ["command": .string("run")]),
+            Self.row("typed", extra: ["state": .number(3)]),
+            Self.row("toned", tone: "purple"),
+            Self.row("long", state: String(repeating: "x", count: 17)),
+            Self.row("-bad"),
+            Self.row("blank", title: "  "),
+        ])
+        let rows = list.rows(Self.data(value: value), in: registry)
+        #expect(rows.map(\.id) == ["acme.jira.checks_list/merge_candidate", "acme.jira.checks_list/B-2",
+                                   "acme.jira.checks_list/foreign", "acme.jira.checks_list/unlisted"])
+        #expect(rows[0].opens == "acme.jira.board" && rows[0].state == "Running" && rows[0].tone == .attention)
+        #expect(rows[0].spoken(from: "Jira") == "Merge candidate, Retry policy, Running, from Jira")
+        // No state, no tone and no target: a neutral text row. A target that is not the plugin's
+        // own listed place leaves a text row too.
+        #expect(rows[1].opens == nil && rows[1].state == nil && rows[1].tone == .neutral)
+        #expect(rows[2].opens == nil && rows[3].opens == nil)
+        // The value is `{"rows": [...]}` and nothing else, at most twenty rows.
+        #expect(list.rows(Self.data(value: .object(["rows": .array([Self.row()]), "more": .bool(true)])), in: registry).isEmpty)
+        #expect(list.rows(Self.data(value: .array([Self.row()])), in: registry).isEmpty)
+        #expect(list.rows(Self.data(title: "2 / 3"), in: registry).isEmpty)
+        let many = Self.rows((0..<40).map { Self.row("r\($0)") })
+        #expect(list.rows(Self.data(value: many), in: registry).count == ContributedLimits.listRows)
+        // What the host keeps of a followed value is the same closed list, bounded.
+        #expect(ContributedText.list(many) == Self.rows((0..<ContributedLimits.listRows).map { Self.row("r\($0)") }))
+        #expect(ContributedText.list(.object(["rows": .array([]), "more": .bool(true)])) == nil)
+        #expect(ContributedText.list(.string("rows")) == nil)
+        let kept = ContributedText.list(Self.rows([Self.row(), .string("not a row"), Self.row("big", title: String(repeating: "x", count: 300))]))
+        #expect(kept == Self.rows([Self.row()]))
+    }
+
+    @Test func onlyBackFromThePlaceAPressOpenedReturnsToItsControl() {
+        let left = WallContributionDeparture(runID: "R-1", key: WallContributionFocus.tile("acme.jira.x"), place: "acme.jira.board")
+        #expect(left.isWayBack(from: "acme.jira.board", composing: false))
+        // Another place, the wall itself and the new-run form are not the way back.
+        #expect(!left.isWayBack(from: "acme.jira.other", composing: false))
+        #expect(!left.isWayBack(from: LiveShell.wall, composing: false))
+        #expect(!left.isWayBack(from: "acme.jira.board", composing: true))
+
+        // Nothing is returned to without Back: a press alone, the wall showing again, or another run.
+        let wall = AgentsWallNavigation()
+        wall.leavesWall(from: left.key, runID: left.runID, to: left.place)
+        #expect(wall.contributionReturn == nil)
+        #expect(wall.takeContributionReturn(runID: left.runID) == nil)
+        wall.wallShown()
+        #expect(wall.contributionReturn == nil)
+    }
+
+    @Test func backFromAContributedPlaceReturnsToItsControlOnce() {
+        let ui = CockpitPresentationState()
+        let wall = AgentsWallNavigation()
+        let tile = WallContributionFocus.tile("acme.jira.x")
+        let place = "acme.jira.board"
+
+        // An ordinary visit: no way back, and Back is not taken.
+        ui.shellPlace = place
+        #expect(wall.wayBack(from: place, composing: false) == nil)
+        #expect(!wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(ui.shellPlace == place)
+
+        // After a press: the way back holds only on the exact place.
+        wall.leavesWall(from: tile, runID: "R-1", to: place)
+        #expect(wall.wayBack(from: place, composing: false) == "R-1")
+        #expect(wall.wayBack(from: "acme.jira.other", composing: false) == nil)
+        #expect(wall.wayBack(from: place, composing: true) == nil)
+        #expect(wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(ui.shellPlace == LiveShell.wall)
+        #expect(wall.wayBack(from: place, composing: false) == nil)
+        // The wall takes the return once.
+        #expect(wall.takeContributionReturn(runID: "R-1")?.key == tile)
+        #expect(wall.takeContributionReturn(runID: "R-1") == nil)
+
+        // Back from another place ends the press, and the place it opened is then an ordinary visit.
+        wall.leavesWall(from: tile, runID: "R-1", to: place)
+        ui.shellPlace = "acme.jira.other"
+        #expect(!wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(ui.shellPlace == "acme.jira.other")
+        ui.shellPlace = place
+        #expect(!wall.backFromContributedPlace(runID: "R-1", ui: ui))
+
+        // Another run's wall comes back with nothing to return to.
+        wall.leavesWall(from: tile, runID: "R-1", to: place)
+        #expect(wall.backFromContributedPlace(runID: "R-2", ui: ui))
+        #expect(ui.shellPlace == LiveShell.wall)
+        #expect(wall.contributionReturn == nil)
+
+        // A return the wall did not take within a second moves nothing later.
+        ui.shellPlace = place
+        wall.leavesWall(from: tile, runID: "R-1", to: place)
+        #expect(wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(wall.takeContributionReturn(runID: "R-1", now: Date().addingTimeInterval(2)) == nil)
+    }
+
+    @Test func backFromAPlaceAPiPRowOpenedReturnsOnlyToThatRequestsRow() throws {
+        let ui = CockpitPresentationState()
+        let wall = SystemPlugins.wallNavigation(for: ui)
+        let place = "acme.jira.board"
+        ui.activeRequestID = "Q-018"
+        ui.drafts["Q-018"] = "Wait for the merge checks"
+
+        // The press keeps the row, its request and the run, and changes nothing of the request.
+        SystemPlugins.pipRowWay(for: "Q-018", runID: "R-1", in: ui).leave("acme.jira.row", place)
+        ui.shellPlace = place
+        #expect(SystemPlugins.contributedWayBack(in: ui) == "R-1")
+        #expect(ui.contributedRowReturn == nil)
+        #expect(ui.activeRequestID == "Q-018")
+        #expect(ui.drafts["Q-018"] == "Wait for the merge checks")
+
+        // Back: the wall, a return for that request's row, and the coordinator for the window.
+        #expect(wall.backFromContributedPlace(runID: "R-1", ui: ui))
+        #expect(ui.shellPlace == LiveShell.wall)
+        #expect(SystemPlugins.pipRowWay(for: "Q-018", runID: "R-1", in: ui).returning?.row == "acme.jira.row")
+        // The PiP of a request that came after gets none.
+        #expect(SystemPlugins.pipRowWay(for: "Q-019", runID: "R-1", in: ui).returning == nil)
+        let back = try #require(wall.takeContributionReturn(runID: "R-1"))
+        #expect(back.key == nil)
+        #expect(ui.drafts["Q-018"] == "Wait for the merge checks")
+
+        // Taken once.
+        SystemPlugins.pipRowWay(for: "Q-018", runID: "R-1", in: ui).taken()
+        #expect(ui.contributedRowReturn == nil)
+
+        // With no run in the window there is no wall to return to, so the press keeps nothing.
+        SystemPlugins.pipRowWay(for: "Q-018", runID: nil, in: ui).leave("acme.jira.row", place)
+        ui.shellPlace = place
+        #expect(SystemPlugins.contributedWayBack(in: ui) == nil)
+
+        // A return older than a second is not acted on.
+        #expect(ContributedRowReturn(request: "Q-018", row: "acme.jira.row").isFresh())
+        #expect(!ContributedRowReturn(request: "Q-018", row: "acme.jira.row", at: Date().addingTimeInterval(-2)).isFresh())
+    }
+
+    @Test func theKeyboardGoesToTheNextContributedControlThenThePreviousOne() {
+        let old = ["work:a", "work:b", "tile:c"]
+        #expect(WindowFocusSuccessor.key(after: "work:a", in: old, surviving: ["work:b", "tile:c"]) == "work:b")
+        #expect(WindowFocusSuccessor.key(after: "work:a", in: old, surviving: ["tile:c"]) == "tile:c")
+        #expect(WindowFocusSuccessor.key(after: "tile:c", in: old, surviving: ["work:a", "work:b"]) == "work:b")
+        #expect(WindowFocusSuccessor.key(after: "work:b", in: old, surviving: []) == nil)
+        // A control that is still drawn, or was never there, moves nothing.
+        #expect(WindowFocusSuccessor.key(after: "work:a", in: old, surviving: old) == nil)
+        #expect(WindowFocusSuccessor.key(after: "tile:z", in: old, surviving: old) == nil)
+        // A row and a tile of one contribution ID are two stops.
+        #expect(WallContributionFocus.row("acme.jira.x") != WallContributionFocus.tile("acme.jira.x"))
+    }
+
     // MARK: 3. Result renderers
 
     static func source(tool: String?, result: String, failed: Bool = false) -> ActivityResultSource {
@@ -589,14 +780,33 @@ let pluginSurfaceRenderDirectory = ProcessInfo.processInfo.environment["PLUGIN_S
                 try await ShellRenderTests.write(ThemeCanvas { view }.environment(mirror).environment(host), name, theme: theme, to: folder, size: size)
             }
             // 6.10 The wall's band: plugin tiles alone, after an update, with remote work, offline.
+            // The wall's footer as Agents orders it: the network's band, the work lists, the tiles.
             func band(_ wall: WallLiveWork = WallLiveWork()) -> some View {
-                WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now, zoom: { _ in }, openHandoffs: {}, openWork: { _ in })
-                    .padding(24).frame(maxHeight: .infinity, alignment: .top)
+                VStack(spacing: 0) {
+                    WallRemoteBand(workers: wall.remoteWorkers, work: wall.work, now: wall.now, zoom: { _ in }, openHandoffs: {}, openWork: { _ in })
+                    WallContributedBand()
+                }
+                .padding(24).frame(maxHeight: .infinity, alignment: .top)
             }
             try await write(band(), "wall-tiles", CGSize(width: 900, height: 180))
             try await write(band(), "wall-tiles-updated", CGSize(width: 900, height: 180), host: updated)
             try await write(band(WallSample.work()), "wall-tiles-with-remote-work", CGSize(width: 900, height: 520))
             try await write(band(), "wall-tiles-offline", CGSize(width: 900, height: 180), mirror: offline)
+            // 6.10 A work list between the reviews and the tiles: running, passed, and offline.
+            let checks = Self.mirror(Self.jira + Self.checks)
+            let checksOffline = Self.mirror(Self.jira + Self.checks)
+            checksOffline.markOffline()
+            func list(_ state: String, _ tone: String) -> ContributionHost {
+                var pages = values
+                pages[Self.checksPage] = ["acme.jira.checks": Self.data(title: state == "Passed" ? "3 / 3" : "2 / 3",
+                                                                        tone: ContractTone(rawValue: tone),
+                                                                        value: Self.rows([Self.row(state: state, tone: tone)]))]
+                return ContributionHost(fixture: pages, granted: [Self.plugin])
+            }
+            try await write(band(WallSample.work()), "wall-work-list", CGSize(width: 900, height: 620), mirror: checks, host: list("Running", "attention"))
+            try await write(band(WallSample.work()), "wall-work-list-updated", CGSize(width: 900, height: 620), mirror: checks, host: list("Passed", "working"))
+            try await write(band(WallSample.work()), "wall-work-list-offline", CGSize(width: 900, height: 620), mirror: checksOffline,
+                            host: list("Running", "attention"))
             // 6.10 The PiP's rows, as they sit under a request.
             try await write(ContributedRows().padding(16).frame(maxHeight: .infinity, alignment: .top), "pip-rows", CGSize(width: 420, height: 90))
             // 6.13 Toolbar readouts, the link sheet, and the two provisional lists.

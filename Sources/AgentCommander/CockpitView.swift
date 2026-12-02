@@ -154,6 +154,9 @@ final class CockpitPresentationState {
     /// A deliberate request to type a reply in the floating window. The window's own view moves
     /// its keyboard focus there and clears this. Arrival of a request never sets it.
     var floatingReplyFocus: String?
+    /// Back left the plugin place a PiP row opened: the row the PiP returns the keyboard to. The
+    /// PiP that shows that request takes it and clears this. Only Back sets it.
+    var contributedRowReturn: ContributedRowReturn?
     /// Brings the floating window forward so it can take the keyboard. Set by its controller.
     var bringFloatingPanelForward: (() -> Void)?
     /// Where the cockpit's workspace is on screen, for the floating window to sit over it. A
@@ -893,7 +896,17 @@ struct CockpitScreen: View {
         // The run in front, for the page that composes its workspace.
         cockpit.run = runWorkspace
         return ShellPageContext(place: selection, crumbs: navigation.crumbs, title: navigation.selectedPlace?.title ?? "",
-                                shell: shell, show: { place in show(place: place) }, cockpit: cockpit)
+                                shell: shell, show: { place in show(place: place) }, cockpit: cockpit,
+                                back: contributedPlaceBack(from: selection))
+    }
+
+    /// The Back button of a plugin place that a wall tile, a work list row or a PiP row opened:
+    /// it names the run whose wall it returns to and does what Return to wall (⌘[) does there.
+    /// Nil on any other visit to the place.
+    private func contributedPlaceBack(from place: String) -> PageBack? {
+        guard place == ui.shellPlace, let run, SystemPlugins.contributedWayBack(in: ui) == run.id else { return nil }
+        return PageBack(title: "Back to \(run.title)", help: "Return to the wall of \(run.title) (⌘[)",
+                        action: { returnToWall() })
     }
 
     private var pluginCheckouts: [(path: String, name: String)] {
@@ -1431,6 +1444,9 @@ struct CockpitScreen: View {
     /// remote worker's way back returns to its own tile (`returnFromRemote`). From the wall itself,
     /// with nothing zoomed and no group open, back is the run's project.
     func returnToWall() {
+        // The plugin place a wall tile, a work list row or a PiP row opened goes back to the wall
+        // as it was left, with any zoom or group still as it was (rule 6, WallContributions.swift).
+        if backFromContributedPlace(runID: run?.id) { return }
         if let remoteID = ui.zoomedRemoteWorkerID {
             ui.zoomedRemoteWorkerID = nil
             returnFromRemote(remoteID)

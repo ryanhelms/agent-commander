@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentcommander.local/plugin-api/wall-work-list-data.schema.json",
+  "title": "wall.work_lists source value",
+  "description": "The value field of a page data snapshot followed by a wall work list. A snapshot replaces the list. Rows are drawn in array order with stable IDs unique within the list.",
+  "type": "object",
+  "required": ["rows"],
+  "additionalProperties": false,
+  "properties": {
+    "rows": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["id", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "\\S"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "The target or other context shown under the row title."
+          },
+          "state": {
+            "type": "string",
+            "maxLength": 16,
+            "description": "The short text at the trailing edge."
+          },
+          "tone": {
+            "enum": ["working", "attention", "failure", "focus", "neutral"]
+          },
+          "opens": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9_.:-]*$",
+            "description": "An enabled nav.places entry of the contributing plugin, opened on a press. A missing or unresolved target leaves the row as text."
+          }
+        }
+      }
+    }
+  }
+}

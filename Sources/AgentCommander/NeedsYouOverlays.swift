@@ -104,7 +104,8 @@ struct NeedsYouAttention {
                               showNext: { showNext(after: current) },
                               expand: { expand(current) },
                               close: { close(current) },
-                              source: ui.sourcePointer(for: current, reveal: { expand(current) }))
+                              source: ui.sourcePointer(for: current, reveal: { expand(current) }),
+                              rowWay: SystemPlugins.pipRowWay(for: current.id, runID: content.selected?.id, in: ui))
     }
 
     /// Shows the worker that raised the request, in its run.

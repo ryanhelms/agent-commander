@@ -104,6 +104,29 @@ extension SystemPlugins {
         agentsPresentation(for: ui).wall
     }
 
+    /// The run whose wall Back returns to from the plugin place the window shows, while a wall
+    /// tile, a work list row or a PiP row's press is how the window got there. Nil on any other
+    /// visit: the place then has no Back button and ⌘[ is as it was.
+    @MainActor static func contributedWayBack(in ui: CockpitPresentationState) -> String? {
+        wallNavigation(for: ui).wayBack(from: ui.shellPlace, composing: ui.composingRun)
+    }
+
+    /// The way back to a row of `request`'s PiP, for the surface that draws that PiP. A press is
+    /// kept with the run whose wall the window shows; with no run there is no wall to return to
+    /// and nothing is kept. The return Back sets is handed over only to the PiP of its own
+    /// request. `claimKeyboard` makes that PiP's window ready for the keyboard.
+    @MainActor static func pipRowWay(for request: String, runID: String?, in ui: CockpitPresentationState,
+                                     claimKeyboard: @escaping @MainActor () -> Bool = { true }) -> ContributedRowWay {
+        ContributedRowWay(
+            returning: ui.contributedRowReturn.flatMap { $0.request == request ? $0 : nil },
+            leave: { row, place in
+                guard let runID else { return }
+                wallNavigation(for: ui).leavesWall(from: row, runID: runID, to: place, request: request)
+            },
+            taken: { ui.contributedRowReturn = nil },
+            claimKeyboard: claimKeyboard)
+    }
+
     @MainActor static func remoteWallReturnTarget(_ id: String, listed: [String]) -> String? {
         WallFocus.remoteReturnTarget(id, listed: listed)
     }
@@ -142,6 +165,11 @@ extension CockpitScreen {
 
     func openWallGroup(_ id: String, in run: RunContent, from pane: String?) {
         wallNavigation.open(id, in: run, ui: ui, from: pane)
+    }
+
+    /// Back from the plugin place a contributed control opened. True when the wall came back.
+    func backFromContributedPlace(runID: String?) -> Bool {
+        wallNavigation.backFromContributedPlace(runID: runID, ui: ui)
     }
 
     func backOnLocalWall(in run: RunContent, refocus: (String) -> Void, reveal: (String) -> Void) -> Bool {

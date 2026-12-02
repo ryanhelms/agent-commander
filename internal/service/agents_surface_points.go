@@ -11,6 +11,7 @@ var agentsSurfacePoints = []struct{ id, schema string }{
 	{"transcript.result_renderers", "result-renderer"},
 	{"transcript.tool_kinds", "tool-kind"},
 	{"wall.tiles", "figure-entry"},
+	{"wall.work_lists", "wall-work-list"},
 	{"pip.rows", "figure-entry"},
 	{"composer.attachments", "composer-attachment"},
 	{"composer.commands", "composer-command"},

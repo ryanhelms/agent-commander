@@ -67,6 +67,9 @@ struct PageContribution: Identifiable, Sendable {
     /// Takes the window to another place.
     let show: (String) -> Void
     let cockpit: CockpitPages
+    /// The way back to where the place was opened from, when the window keeps one. A page that
+    /// can leads with it as a Back button. Nil on an ordinary visit.
+    var back: PageBack? = nil
 }
 
 /// The pages the cockpit window still draws from its own state: the run, the requests, the
@@ -112,7 +115,8 @@ extension ContributionRegistry {
             guard !isOffline else { return system }
             return [PageContribution(target.page, places: [place]) { context in
                 guard let pages = context.shell.pluginPages, let panels = pages.panels else { return nil }
-                return AnyView(WebPanelPlacePage(target: target, crumbs: context.crumbs, generation: pages.generation, service: panels)
+                return AnyView(WebPanelPlacePage(target: target, crumbs: context.crumbs, generation: pages.generation,
+                                                 service: panels, back: context.back)
                     .id(target.identity))
             }]
         }
@@ -120,7 +124,7 @@ extension ContributionRegistry {
         return [PageContribution(target.page, places: [place]) { context in
             context.shell.pluginPages.map { pages in
                 AnyView(PluginPlacePage(target: target, crumbs: context.crumbs, isOffline: isOffline,
-                                        generation: pages.generation, feed: pages.feed(target))
+                                        generation: pages.generation, feed: pages.feed(target), back: context.back)
                     // Another plugin's page starts with its own state.
                     .id(target.identity))
             }

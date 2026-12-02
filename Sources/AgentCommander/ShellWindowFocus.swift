@@ -12,6 +12,8 @@ import SwiftUI
 //                       focus state: scopes, and focus set after the views settle
 //   WindowFocusScope    one plugin's leaves of one kind, read and set by the plugin's own key
 //   View.focused        binds a view to a scope's key
+//   WindowFocusSuccessor, View.focusSuccession   the key that takes the keyboard when the one
+//                       that held it leaves a surface, and the report of that to the surface
 //   WindowFocusHolder   a holder for a view drawn alone, outside any window shell (a preview, a
 //                       render or a test); never made inside a window that has a holder
 //
@@ -105,10 +107,85 @@ struct WindowFocusScope {
     }
 }
 
+extension WindowFocusScope {
+    /// The same plugin's leaves of another kind, in the same window.
+    func sibling(kind: String) -> WindowFocusScope {
+        WindowFocusScope(state: state, plugin: plugin, kind: kind)
+    }
+
+    /// True when no leaf of the window has the keyboard, or this scope's `key` already does: the
+    /// key can take the keyboard without taking it from another leaf.
+    func isFree(for key: String) -> Bool {
+        state.wrappedValue == nil || state.wrappedValue == target(key)
+    }
+
+    /// Moves the keyboard to the first of `targets` that takes it, after the views settle. A leaf
+    /// that is not drawn, or is off, does not hold the keyboard, so the next one is tried. The
+    /// keyboard is never taken from another leaf, and `blocked` stops the move while it is true.
+    /// For a control that held the keyboard and has just left the screen.
+    func settle(on targets: [WindowFocusTarget], unless blocked: @escaping @MainActor () -> Bool = { false }) {
+        let state = state
+        Task { @MainActor in
+            for (index, target) in targets.enumerated() {
+                try? await Task.sleep(for: .milliseconds(index == 0 ? 90 : 130))
+                guard state.wrappedValue == nil, !blocked() else { return }
+                state.wrappedValue = target
+            }
+        }
+    }
+}
+
+/// Which key takes the keyboard when the one that held it leaves a surface: the next one in drawn
+/// order that is still there, then the one before it. Nil when none is left, or when `held` is
+/// still drawn or was never there.
+enum WindowFocusSuccessor {
+    static func key(after held: String, in old: [String], surviving new: [String]) -> String? {
+        guard let index = old.firstIndex(of: held), !new.contains(held) else { return nil }
+        let kept = Set(new)
+        return old[(index + 1)...].first(where: kept.contains) ?? old[..<index].last(where: kept.contains)
+    }
+}
+
+/// The keys of one surface that take the keyboard, in drawn order, with what happens when the key
+/// that holds it leaves. The surface gives `lost` the key to move to, or nil when none is left.
+/// A key that left the keyboard less than 0.4 seconds before it left the screen still counts as
+/// holding it, because a control that is going away gives the keyboard up first.
+private struct FocusSuccession: ViewModifier {
+    let keys: [String]
+    let scope: WindowFocusScope?
+    let lost: (_ successor: String?) -> Void
+    @State private var loss: (key: String, at: Date)?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: scope?.wrappedValue) { old, new in
+                if new != nil { loss = nil } else if let old { loss = (old, Date()) }
+            }
+            .onChange(of: keys) { old, new in
+                guard let scope else { return }
+                let recent = loss.flatMap { Date().timeIntervalSince($0.at) < 0.4 ? $0.key : nil }
+                guard let held = scope.wrappedValue ?? recent, old.contains(held), !new.contains(held) else { return }
+                loss = nil
+                lost(WindowFocusSuccessor.key(after: held, in: old, surviving: new))
+            }
+    }
+}
+
 extension View {
     /// Binds this view's keyboard focus to one key of a plugin's scope in the window.
     func focused(_ scope: WindowFocusScope, equals key: String) -> some View {
         focused(scope.state, equals: scope.target(key))
+    }
+
+    /// The same, for a surface that is also drawn where no window hands it a scope.
+    @ViewBuilder func focused(_ scope: WindowFocusScope?, key: String) -> some View {
+        if let scope { focused(scope, equals: key) } else { self }
+    }
+
+    /// Reports when the key that holds the keyboard leaves this surface (`FocusSuccession`).
+    func focusSuccession(_ keys: [String], in scope: WindowFocusScope?,
+                         lost: @escaping (_ successor: String?) -> Void) -> some View {
+        modifier(FocusSuccession(keys: keys, scope: scope, lost: lost))
     }
 }
 

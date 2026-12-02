@@ -57,6 +57,8 @@ enum ContributedLimits {
     static let readouts = 3
     static let rows = 3
     static let tiles = 6
+    /// Rows of one list a source's value holds.
+    static let listRows = 20
 }
 
 enum ContributedText {
@@ -87,6 +89,24 @@ enum ContributedText {
         }
         let block = String(kept).trimmingCharacters(in: .whitespacesAndNewlines)
         return block.isEmpty ? nil : block
+    }
+
+    /// A list a source's value holds, as the host keeps it: `{"rows": [...]}` and nothing else,
+    /// the first `ContributedLimits.listRows` rows, each an object of at most eight short strings.
+    /// A row of any other shape is left out, and any other value is nil. The surface that draws
+    /// the list reads the rows' own fields.
+    static func list(_ value: ContractJSON?) -> ContractJSON? {
+        guard let fields = value?.objectValue, fields.count == 1, case .array(let rows)? = fields["rows"] else { return nil }
+        let kept = rows.prefix(ContributedLimits.listRows).compactMap { row -> ContractJSON? in
+            guard let cells = row.objectValue, cells.count <= 8 else { return nil }
+            var next: [String: ContractJSON] = [:]
+            for (key, cell) in cells {
+                guard key.count <= 32, let text = cell.stringValue, text.count <= 256 else { return nil }
+                next[key] = .string(text)
+            }
+            return .object(next)
+        }
+        return .object(["rows": .array(kept)])
     }
 
     /// A local ID as the contract writes it.
@@ -616,12 +636,12 @@ final class ContributionHost {
         var next = values[page] ?? [:]
         for source in sources.prefix(PluginPageLimits.sources) {
             guard let value = source.value else { continue }
-            // Only what a figure reads is kept, so a large table never sits here.
+            // Only what a figure or a list reads is kept, so a large table never sits here.
             var kept = ContractPageData()
             kept.title = value.title
             kept.detail = value.detail
             kept.tone = value.tone
-            if case .bool? = value.value { kept.value = value.value }
+            if case .bool? = value.value { kept.value = value.value } else { kept.value = ContributedText.list(value.value) }
             next[source.source] = kept
         }
         if next != values[page] { values[page] = next }
@@ -830,24 +850,88 @@ struct ContributedRows: View {
     @Environment(\.theme) private var theme
     var point = ContributedFigure.pipRows
     var limit = ContributedLimits.rows
+    /// Room above the rows, taken only while a row is drawn.
+    var topGap: CGFloat = 0
+    /// The keyboard focus of the rows that open a place, by entry ID, in the window that draws
+    /// them. A row that is text takes no focus.
+    var focus: WindowFocusScope? = nil
+    /// The row that held the keyboard left and no other row is there to take it.
+    var lostFocus: () -> Void = {}
+    /// The way back to a row after it opened a place. The default keeps none.
+    var way = ContributedRowWay()
 
     var body: some View {
         let registry = mirror?.registry
         let figures = registry.map { ContributedFigure.list(point, in: $0, limit: limit) } ?? []
-        if !figures.isEmpty, registry?.thirdPartyIsOffline != true {
-            VStack(spacing: 0) {
-                ForEach(Array(figures.enumerated()), id: \.element.id) { index, figure in
-                    if index > 0 { ThemeRule() }
-                    ContributedFigureRow(figure: figure.resolved(host?.value(figure.source)),
-                                         open: figure.opens.map { place in { host?.open(place) } }, minHeight: 24)
+        let shows = !figures.isEmpty && registry?.thirdPartyIsOffline != true
+        // A stack of its own that stays while the rows come and go, so it can tell when the row
+        // that held the keyboard left. Empty, it takes no room.
+        VStack(spacing: 0) {
+            if shows {
+                VStack(spacing: 0) {
+                    ForEach(Array(figures.enumerated()), id: \.element.id) { index, figure in
+                        if index > 0 { ThemeRule() }
+                        ContributedFigureRow(figure: figure.resolved(host?.value(figure.source)),
+                                             open: figure.opens.map { place in { open(place, from: figure.id) } }, minHeight: 24)
+                            .focused(figure.opens == nil ? nil : focus, key: figure.id)
+                    }
                 }
+                .padding(.horizontal, Space.s)
+                .padding(.top, topGap)
+                .followsContributedPages(figures.pages, host: host)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("From plugins")
             }
-            .padding(.horizontal, Space.s)
-            .followsContributedPages(figures.pages, host: host)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("From plugins")
+        }
+        // The next row takes the keyboard, then the one before it, then what the surface names.
+        // A row that arrives, or whose figure changes, never takes it.
+        .focusSuccession(shows ? figures.filter { $0.opens != nil }.map(\.id) : [], in: focus) { successor in
+            if let successor, let focus { focus.settle(on: [focus.target(successor)]) } else { lostFocus() }
+        }
+        // Back from the place a row opened. The return is taken once, drawn or not. The row takes
+        // the keyboard only when it is still drawn, no other leaf of its window has the keyboard,
+        // and the surface says its window may have it. A row that is gone gets nothing here.
+        .onChange(of: way.returning, initial: true) { _, back in
+            guard let back else { return }
+            way.taken()
+            guard back.isFresh(), let focus, shows, figures.contains(where: { $0.id == back.row && $0.opens != nil }),
+                  focus.isFree(for: back.row), way.claimKeyboard() else { return }
+            focus.settle(on: [focus.target(back.row)])
         }
     }
+
+    /// Opens a place of the row's own plugin in the main window. The surface hears of the press
+    /// first, to keep the way back. Without a host nothing opens and nothing is kept.
+    private func open(_ place: String, from row: String) {
+        guard let host else { return }
+        way.leave(row, place)
+        host.open(place)
+    }
+}
+
+/// The row of one request's PiP that Back returns the keyboard to, after the row opened a place
+/// and Back left that place. It is taken within a second of Back or not at all, so a PiP that
+/// shows later, or shows another request, moves nothing.
+struct ContributedRowReturn: Equatable, Sendable {
+    let request: String
+    /// The row's entry ID.
+    let row: String
+    var at = Date()
+
+    func isFresh(at now: Date = Date()) -> Bool { now.timeIntervalSince(at) < 1 }
+}
+
+/// A surface's way back to one of its rows. The surface that draws the rows supplies it; the rows
+/// only report a press and take a return.
+struct ContributedRowWay {
+    /// The row to return the keyboard to. Nil when Back asked for none on this surface.
+    var returning: ContributedRowReturn? = nil
+    /// A row is about to open a place.
+    var leave: @MainActor (_ row: String, _ place: String) -> Void = { _, _ in }
+    /// The rows have read `returning`. The surface forgets it.
+    var taken: @MainActor () -> Void = {}
+    /// Makes the rows' window ready for the keyboard. False leaves the keyboard where it is.
+    var claimKeyboard: @MainActor () -> Bool = { true }
 }
 
 /// What a link would open. Nothing is opened and nothing is sent until the person chooses Open.
