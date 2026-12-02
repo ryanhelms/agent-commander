@@ -69,7 +69,7 @@ enum AdapterUpdateSnapshot {
 }
 
 enum AdapterUpdateStream {
-    static let path = "/v1/catalog/notices/events"
+    private static let route = ServiceRoutes.getCatalogNoticesEvents
     /// A notice frame is small. These bounds keep a misbehaving service from growing the buffer.
     static let lineLimit = 1 << 20
     static let eventLimit = 1 << 20
@@ -123,7 +123,7 @@ enum AdapterUpdateStream {
     /// silent for a minute is treated as gone and reopened.
     private static func read(socket: String, yield: ([AdapterUpdate]) -> Void) async throws {
         var reader = Reader()
-        try await ServiceEventStream.read(socket: socket, path: path) { byte in
+        try await ServiceEventStream.read(socket: socket, route: route) { byte in
             guard let output = try reader.consume(byte) else { return }
             try Task.checkCancellation()
             switch output {

@@ -646,28 +646,38 @@ extension ServiceClient {
     /// The worker's tool-detail summaries changed after `revision`. Not queued behind this
     /// client's other requests, and cancellable.
     nonisolated func toolDetails(_ workerID: String, after revision: UInt64) async throws -> ToolDetailPage {
-        try JSONDecoder().decode(ToolDetailPage.self, from: await read(Self.toolDetailsPath(workerID, after: revision), timeout: 6))
+        try JSONDecoder().decode(ToolDetailPage.self, from: await read(Self.toolDetailsRoute(workerID, after: revision), timeout: 6))
     }
 
     /// One full record, read when its line is opened.
     nonisolated func toolDetail(_ workerID: String, key: String) async throws -> ToolDetailRecord {
-        try JSONDecoder().decode(ToolDetailRecord.self, from: await read(Self.toolDetailPath(workerID, key: key), timeout: 10))
+        try JSONDecoder().decode(ToolDetailRecord.self, from: await read(Self.toolDetailRoute(workerID, key: key), timeout: 10))
     }
 
     nonisolated func transcriptSettings() async throws -> TranscriptSettings {
-        try JSONDecoder().decode(TranscriptSettings.self, from: await read("/v1/settings/transcript", timeout: 6))
+        try JSONDecoder().decode(TranscriptSettings.self, from: await read(ServiceRoutes.getSettingsTranscript, timeout: 6))
     }
 
     /// Applies to records stored from now on. Returns what the service kept.
     func setTranscriptSettings(_ settings: TranscriptSettings) throws -> TranscriptSettings {
-        try JSONDecoder().decode(TranscriptSettings.self, from: try request("/v1/settings/transcript", fields: settings))
+        try JSONDecoder().decode(TranscriptSettings.self, from: try request(ServiceRoutes.postSettingsTranscript, fields: settings))
     }
 
     nonisolated static func toolDetailsPath(_ workerID: String, after revision: UInt64) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/tool-details?after=\(revision)"
+        toolDetailsRoute(workerID, after: revision).path
     }
 
     nonisolated static func toolDetailPath(_ workerID: String, key: String) -> String {
-        "/v1/workers/\(percentEncoded(workerID))/tool-details?key=\(percentEncoded(key))"
+        toolDetailRoute(workerID, key: key).path
+    }
+
+    private nonisolated static func toolDetailsRoute(_ workerID: String, after revision: UInt64) -> ServiceRoute {
+        ServiceRoutes.getWorkersWorkerToolDetails(worker: workerID)
+            .appendingQuery([("after", String(revision))])
+    }
+
+    private nonisolated static func toolDetailRoute(_ workerID: String, key: String) -> ServiceRoute {
+        ServiceRoutes.getWorkersWorkerToolDetails(worker: workerID)
+            .appendingQuery([("key", key)])
     }
 }

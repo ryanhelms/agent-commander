@@ -106,7 +106,8 @@ extension ServiceClient {
     /// request exactly as before: a coordinator's own request, and the legacy owner reply.
     func reply(to requestID: String, answer: String, operationID: String, generation: Int? = nil,
                expecting expected: ServiceEndpoint.Selection) throws {
-        _ = try request("/v1/requests/\(requestID)/reply", fields: RequestReply(answer: answer, generation: generation),
+        _ = try request(ServiceRoutes.postRequestsQidReply(qid: requestID),
+                        fields: RequestReply(answer: answer, generation: generation),
                         operationID: operationID, expecting: expected)
     }
 

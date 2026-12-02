@@ -19,6 +19,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Changed
 
+- The Mac app uses the service route catalog for owner requests and event feeds, with the existing reconnect behavior and selected-host handling.
 - In the Pretty transcript, the last line shows three circling coral dots while an agent works on its turn, and a soft band of light sweeps across its label. A running background job's label shimmers the same way. Both stand still with Reduce Motion.
 - GitHub publishes pilot releases for public download. Source builds can fetch the pinned Go build inputs without a GitHub login.
 
