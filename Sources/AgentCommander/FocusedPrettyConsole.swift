@@ -941,7 +941,7 @@ struct PrettyRequestForm: View {
             .focusEffectDisabled()
             .focused(context.focus, equals: request.id)
             .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                guard isFocused, press.modifiers.isEmpty else { return .ignored }
+                guard isFocused, Self.isChoiceKey(press) else { return .ignored }
                 let direction = press.key == .downArrow ? 1 : -1
                 guard let id = Self.nextChoiceID(in: request.choices, from: keyboardChoiceID, direction: direction) else {
                     return .ignored
@@ -951,12 +951,12 @@ struct PrettyRequestForm: View {
                 return .handled
             }
             .onKeyPress(keys: [.pageUp, .pageDown], phases: [.down, .repeat]) { press in
-                guard isFocused, press.modifiers.isEmpty else { return .ignored }
+                guard isFocused, Self.isChoiceKey(press) else { return .ignored }
                 choiceStep.move(by: press.key == .pageDown ? layout.keyStep : -layout.keyStep)
                 return .handled
             }
             .onKeyPress(keys: [.space, .return], phases: .down) { press in
-                guard isFocused, press.modifiers.isEmpty,
+                guard isFocused, Self.isChoiceKey(press),
                       let choice = request.choices.first(where: { $0.id == keyboardChoiceID }) else { return .ignored }
                 sendChoice(choice, blocked: blocked)
                 return .handled
@@ -978,6 +978,11 @@ struct PrettyRequestForm: View {
             return direction > 0 ? first.id : last.id
         }
         return choices[min(max(index + direction, 0), choices.count - 1)].id
+    }
+
+    private static func isChoiceKey(_ press: KeyPress) -> Bool {
+        // macOS marks navigation keys as numeric-pad events, including the standalone arrows.
+        press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty
     }
 
     private func sendChoice(_ choice: QuestionChoice, blocked: Bool) {
