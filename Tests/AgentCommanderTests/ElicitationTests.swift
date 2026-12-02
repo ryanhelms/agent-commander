@@ -241,6 +241,56 @@ private func model(_ service: ScriptedService, opened: Opened = Opened()) -> Eli
 }
 
 @MainActor
+@Suite struct ElicitationAccessoryTests {
+    @Test func theWindowOffersInputRequestsOnlyForBoundDelegatedWorkers() throws {
+        let model = CommanderWindowServices()
+        let live = CockpitPresentationState()
+        let preview = CockpitPresentationState()
+        let boundWorker = worker("w-bound", session: bound)
+        let unboundWorker = worker("w-unbound", session: nil)
+        let coordinator = worker("w-lead", session: bound, isCoordinator: true)
+        let copy: (String) -> Void = { _ in }
+
+        live.bindWorkerActionAccessory(using: model.workspaceIntents)
+
+        let accessory = try #require(live.workerActionAccessory(for: boundWorker, copy: copy))
+        #expect(accessory.title == "Input requests…")
+        #expect(accessory.accessibilityLabel == "Structured input requests from the agent of w-bound")
+        #expect(live.workerActionAccessory(for: unboundWorker, copy: copy) == nil)
+        #expect(live.workerActionAccessory(for: coordinator, copy: copy) == nil)
+        #expect(preview.workerActionAccessory(for: boundWorker, copy: copy) == nil)
+        #expect(model.needsYou.elicitations.inspection == nil)
+    }
+
+    @Test func revealingTheInlineRequestsTracksTheExactFocusedWorker() throws {
+        let model = CommanderWindowServices()
+        let live = CockpitPresentationState()
+        let boundWorker = worker("w-bound", session: bound)
+        var revealed: [String] = []
+        live.bindWorkerActionAccessory(using: model.workspaceIntents)
+        let accessory = try #require(live.workerActionAccessory(
+            for: boundWorker, copy: { _ in }, reveal: { revealed.append(boundWorker.id) }))
+
+        #expect(accessory.inlineContent(21) == nil)
+        accessory.open()
+        #expect(revealed == [boundWorker.id])
+        #expect(accessory.inlineContent(21) != nil)
+        live.dismissWorkerActionAccessory(unlessFocused: boundWorker.id)
+        #expect(accessory.inlineContent(21) != nil)
+        live.dismissWorkerActionAccessory(unlessFocused: "w-other")
+        #expect(accessory.inlineContent(21) == nil)
+        #expect(model.needsYou.elicitations.inspection == nil)
+    }
+
+    private func worker(_ id: String, session: NativeSession?, isCoordinator: Bool = false) -> WorkerPresentation {
+        WorkerPresentation(id: id, shortID: id, name: id, client: .codex, host: "localhost", platform: .localMac,
+                           location: "main", locationIsBranch: true, task: "work", output: "", error: nil,
+                           state: .working, isCoordinator: isCoordinator, lineage: [id], control: .observing(holder: "lead"),
+                           request: nil, startedAt: nil, session: session)
+    }
+}
+
+@MainActor
 @Suite struct ElicitationModelTests {
     @MainActor @Test func overlappingRepliesFromThePreviousHostLeaveTheReopenedInspectorAlone() async throws {
         let first = InspectorMutationGate()

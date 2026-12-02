@@ -18,9 +18,22 @@ extension SystemPlugins {
         InboxSystemPlugin(source: ChatMailboxSource.live),
         SettingsSystemPlugin(), AppearanceSystemPlugin()
     ]
+
+    static func placeAfterWithdrawal(of selection: String, from old: Set<String>, to new: Set<String>) -> String? {
+        PluginPlace.afterWithdrawal(of: selection, from: old, to: new)
+    }
+
+    static func showsMQTTPanel(at place: String) -> Bool { place == PluginPlace.mqtt }
 }
 
 extension WindowSessions {
+    /// Installs page state needed even before live providers are attached to the window.
+    static func windowPageSessions() -> WindowSessions {
+        let sessions = WindowSessions()
+        sessions.install(NeedsYouWindowSession(), for: NeedsYouSystemPlugin.pluginID)
+        return sessions
+    }
+
     /// The sessions of a window drawn from fixed values: a preview, a render or a test. The live
     /// window files sessions that read its models instead (CockpitView). A value left out files
     /// no session, so its plugin shows what it shows with nothing to read. People's session reads
@@ -62,7 +75,7 @@ extension WindowSessions {
                      hosts: @escaping @MainActor () -> CommanderHostsContext?,
                      harnesses: @escaping @MainActor () -> HarnessesContext?, harnessShown: Binding<String?>,
                      adapterUpdates: AdapterUpdateFeed? = nil,
-                     plugins: @escaping @MainActor () -> PluginsContext?,
+                     pluginSource: CommanderWindowServices,
                      mqtt: @escaping @MainActor () -> MQTTContext?) {
         install(agents, for: AgentsSystemPlugin.pluginID)
         install(network, for: NetworkSystemPlugin.pluginID)
@@ -72,16 +85,22 @@ extension WindowSessions {
         install(HostsWindowSession(hosts: hosts), for: HostsSystemPlugin.pluginID)
         install(HarnessesWindowSession(harnesses: harnesses, shown: harnessShown, adapterUpdates: adapterUpdates),
                 for: HarnessesSystemPlugin.pluginID)
-        install(PluginsWindowSession(plugins: plugins, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
+        install(PluginsWindowSession(store: pluginSource.pluginStore, mqtt: mqtt), for: PluginsSystemPlugin.pluginID)
     }
 
-    /// What the window's sessions give its navigation themselves, each filed under the ID of the
-    /// plugin that reads it: the person's profile and whether they administer a server. The shell
-    /// passes it on unread (`LiveShell.navigation`).
+    /// The profile and installed plugin tally each go under the ID of the plugin that reads them.
+    /// The shell passes those inputs through to the registry (`LiveShell.navigation`).
     var navigationInputs: ShellNavigationState {
         var state = ShellNavigationState()
         state[PeopleSystemPlugin.pluginID, as: PeopleNavigationInput.self] = peopleSession?.navigationInput
+        state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins?.tally
         return state
+    }
+
+    /// A blocked operation opens its plugin in Installed, where its hooks are listed.
+    func blockedPluginDestination(inboxID: String) -> (plugin: String, place: String)? {
+        guard let plugin = plugins?.hooks.plugin(ofInboxID: inboxID) else { return nil }
+        return (plugin, PluginPlace.installed)
     }
 
     /// Picks the presence with that ID from the profile's choices. Nothing happens in a window
@@ -94,17 +113,17 @@ extension WindowSessions {
 
 extension WindowSurfaceContext {
     /// What a window hands the plugins that add to its frame (ShellWindowSurfaces.swift), with
-    /// the values it keeps for one plugin filed under that plugin's ID. `plugins` is the Plugins
-    /// page's context, with the window's own checkouts; it is read only while a grant shows.
+    /// the values it keeps for one plugin filed under that plugin's ID. The Plugins grant sheet
+    /// reads the window's own checkouts while it shows.
     /// `go` takes the window to a place, and `profileInSidebar` is true while the window's
     /// sidebar holds the profile: the network's readouts read both.
     static func window(sessions: WindowSessions, theme: Theme, now: Date?,
                        go: @escaping @MainActor (String) -> Void, profileInSidebar: Bool,
-                       plugins: @escaping @MainActor () -> PluginsContext) -> WindowSurfaceContext {
+                       pluginCheckouts: @escaping @MainActor () -> [(path: String, name: String)] = { [] }) -> WindowSurfaceContext {
         var context = WindowSurfaceContext(sessions: sessions, theme: theme, now: now)
         context[NetworkSystemPlugin.pluginID, as: NetworkSurfaceInput.self] =
             NetworkSurfaceInput(go: go, profileInSidebar: profileInSidebar)
-        context[PluginsSystemPlugin.pluginID, as: PluginsSurfaceInput.self] = PluginsSurfaceInput(context: plugins)
+        context[PluginsSystemPlugin.pluginID, as: PluginsSurfaceInput.self] = PluginsSurfaceInput(checkouts: pluginCheckouts)
         return context
     }
 }
@@ -135,11 +154,11 @@ extension WindowCompanionContext {
 extension ShellNavigationState {
     /// The navigation inputs of a window, each filed under the ID of the plugin that reads it.
     /// People and Teams read the network's. `inputs` is what the window's sessions filed
-    /// themselves (`WindowSessions.navigationInputs`): People's profile stays under People's ID,
-    /// and its admin fact goes into the network's input, where Teams reads it.
+    /// themselves (`WindowSessions.navigationInputs`). People's admin fact goes into the network's
+    /// input, where Teams reads it.
     static func system(isOnline: Bool, runCount: Int, projects: [ProjectEntry], canOpenFolder: Bool, needsYou: Int,
                        network: ShellNetwork, showsHosts: Bool, serviceHost: String?,
-                       harnesses: HarnessTally, plugins: PluginTally,
+                       harnesses: HarnessTally,
                        inputs: ShellNavigationState = ShellNavigationState()) -> ShellNavigationState {
         var state = inputs
         state.isOnline = isOnline
@@ -152,28 +171,68 @@ extension ShellNavigationState {
         state[HostsSystemPlugin.pluginID, as: HostsNavigationInput.self] =
             HostsNavigationInput(showsHosts: showsHosts, serviceHost: serviceHost)
         state[HarnessesSystemPlugin.pluginID, as: HarnessTally.self] = harnesses
-        state[PluginsSystemPlugin.pluginID, as: PluginTally.self] = plugins
         return state
     }
 }
 
 extension CockpitPages {
+    static func pluginInventory(sessions: WindowSessions, place: String, crumbs: [String],
+                                checkouts: [(path: String, name: String)], shown: Binding<String?>,
+                                openPanel: @escaping (String) -> Void) -> AnyView {
+        PluginsSystemPlugin.inventoryPage(sessions: sessions, place: place, crumbs: crumbs,
+                                          checkouts: checkouts, shown: shown, openPanel: openPanel)
+    }
+
     /// The pages the window draws from its own state, each filed under the ID of the page its
     /// plugin contributes. The window's views stay the window's: it hands over the builders, and
     /// each is called only when its page draws.
     static func window(wall: @escaping () -> AnyView, project: @escaping () -> AnyView?,
-                       needsYou: @escaping () -> AnyView, preferences: @escaping () -> PreferencesContext,
+                       workspace: WindowWorkspace, shell: ShellContext,
+                       openRequestSource: @escaping (String) -> Void, show: @escaping (String) -> Void,
+                       copy: @escaping (String) -> Void, preferences: @escaping () -> PreferencesContext,
                        plugins: @escaping () -> AnyView) -> CockpitPages {
         var pages = CockpitPages()
         // The coordinator wall, the new-run form or the empty state.
         pages.register(AgentsSystemPlugin.wallPage) { wall() }
         // The overview of the project the window shows. Nil on the wall of one of its runs.
         pages.register(AgentsSystemPlugin.projectPage, project)
-        // The inbox, with the drafts, outcomes and review the window keeps for it.
-        pages.register(NeedsYouSystemPlugin.inboxPage) { needsYou() }
+        pages.register(NeedsYouSystemPlugin.inboxPage) {
+            guard let session = workspace.ui.pageSessions.needsYouSession else { return nil }
+            return AnyView(session.page(in: workspace, shell: shell, openSource: openRequestSource, show: show, copy: copy))
+        }
         // What the Preferences page reads: the window's choices, and the way to change them.
         pages.register(SettingsSystemPlugin.preferencesPage) { AnyView(PreferencesPage(context: preferences())) }
         pages.register(PluginsSystemPlugin.pluginsPage) { plugins() }
         return pages
+    }
+}
+
+@MainActor
+extension SystemPlugins {
+    /// The inbox figures the window places in navigation.
+    static func inboxReadout(pending: [RequestPresentation], shell: ShellContext,
+                             pages: WindowSessions) -> (pendingCount: Int, summary: String?) {
+        pages.needsYouSession?.readout(pending: pending, shell: shell) ?? (0, nil)
+    }
+}
+
+extension CockpitPresentationState {
+    /// The destination can arrive before the window installs its live providers.
+    func openNeedsYou(linked id: String) {
+        pageSessions.needsYouSession?.open(linked: id)
+    }
+
+    func bindWorkerActionAccessory(using actions: WorkspaceIntents) {
+        actions.elicitations?(pageSessions)
+    }
+
+    func workerActionAccessory(for worker: WorkerPresentation, isOnline: Bool = true,
+                               copy: @escaping (String) -> Void,
+                               reveal: @escaping () -> Void = {}) -> WorkerActionAccessory? {
+        pageSessions.needsYouSession?.elicitationAccessory(for: worker, isOnline: isOnline, copy: copy, reveal: reveal)
+    }
+
+    func dismissWorkerActionAccessory(unlessFocused workerID: String? = nil) {
+        pageSessions.needsYouSession?.dismissElicitationPanel(unlessFocused: workerID)
     }
 }

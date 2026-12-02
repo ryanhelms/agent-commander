@@ -273,7 +273,7 @@ struct PrettyACPConsole: View {
     var waitingOwner: WorkerInputOwner? = nil
     /// The focused worker's input requests, drawn after the request form while the owner has
     /// them open (`ElicitationRequestArea.shown`). Nil on every other surface.
-    var inputRequests: ElicitationAccess? = nil
+    var requestAccessory: WorkerActionAccessory? = nil
 
     /// The form's own height at its floors and at its limits, as the form last reported it.
     @State private var formFit: PrettyFormFit? = nil
@@ -301,9 +301,9 @@ struct PrettyACPConsole: View {
                 .clipped()
             // The worker's structured input requests, on the one surface that is handed them
             // (the focused worker). Their drafts stay in `ElicitationModel`, never in the stream.
-            let inputPanel = fills ? ElicitationRequestArea.shown(inputRequests) : nil
+            let inlineContent = fills ? requestAccessory?.inlineContent(metrics.inset) : nil
             let answers = request != nil && reply != nil
-            if answers || inputPanel != nil {
+            if answers || inlineContent != nil {
                 // The request area is the stack's one last part: the form, then the input
                 // requests. It takes its own height when there is room. In less room the form's
                 // text and choices and the input requests shrink towards their floors and scroll
@@ -316,8 +316,8 @@ struct PrettyACPConsole: View {
                                           planDecision: planDecision(for: request, reply: reply, status: status))
                             .padding(.horizontal, metrics.inset).padding(.vertical, density == .regular ? 10 : 7)
                     }
-                    if let inputRequests, let inputPanel {
-                        ElicitationRequestArea(access: inputRequests, panel: inputPanel, inset: metrics.inset)
+                    if let inlineContent {
+                        inlineContent
                     }
                 }
                 if fills {
@@ -377,7 +377,7 @@ extension PrettyACPConsole {
     /// routes (the wall tile's request, the coordinator's waiting requests), or nothing.
     init(worker: WorkerPresentation, session: NativeSession, reply: ReplyContext? = nil,
          density: PrettyDensity = .regular, inset: CGFloat? = nil, stories: ActivityStoryContext? = nil,
-         inputRequests: ElicitationAccess? = nil) {
+         requestAccessory: WorkerActionAccessory? = nil) {
         self.init(consoleID: worker.id, name: worker.name, client: worker.client, state: worker.state,
                   entries: worker.transcript, session: session,
                   request: reply == nil ? nil : worker.request, reply: reply, density: density, inset: inset,
@@ -395,7 +395,7 @@ extension PrettyACPConsole {
                   exactApprovalToolID: worker.anchoringRequest?.exactApprovalToolID,
                   stories: stories ?? .form(for: worker.request, reply: reply),
                   background: worker.backgroundJobs, turnIsRunning: worker.turnIsRunning,
-                  waitingOwner: worker.waitsOnOwner, inputRequests: inputRequests)
+                  waitingOwner: worker.waitsOnOwner, requestAccessory: requestAccessory)
     }
 
     /// The asking worker's console in the PiP: its current turn, grouped as on the focused worker

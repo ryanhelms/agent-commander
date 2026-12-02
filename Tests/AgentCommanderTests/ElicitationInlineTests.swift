@@ -213,9 +213,16 @@ private struct ReplyHost<Content: View>: View {
             output: "", error: nil, state: request == nil ? .working : .needsInput, isCoordinator: false,
             lineage: ["Retry policy", "Lease tests"], control: .held, request: request, startedAt: nil,
             session: bound)
+        let accessory = WorkerActionAccessory(
+            title: "Input requests…", symbol: "list.bullet.rectangle",
+            accessibilityLabel: "Structured input requests", open: access.open,
+            inlineContent: { inset in
+                guard let panel = ElicitationRequestArea.shown(access) else { return nil }
+                return AnyView(ElicitationRequestArea(access: access, panel: panel, inset: inset))
+            })
         return ReplyHost { reply in
             WorkerTile(worker: worker, variant: .focused, reply: reply,
-                       actions: WorkerTileActions(sendInput: { _ in true }), elicitations: access)
+                       actions: WorkerTileActions(sendInput: { _ in true }), actionAccessory: accessory)
         }
     }
 

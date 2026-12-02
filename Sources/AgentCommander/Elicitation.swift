@@ -14,7 +14,6 @@ import SwiftUI
 //                   ElicitationReply             POST /v1/workers/{worker}/elicitations/{id}/reply
 //                   ElicitationInspection        what the panel draws for the one open worker
 //   Feature layer   ElicitationModel             scope, reads while open, drafts, replies, open
-//                   ElicitationIntents           the operations the cockpit emits
 //   Molecules       ElicitationFieldControl      one typed form field: text, number, switch, menu,
 //                                                checkboxes for a list of choices
 //                   ElicitationLinkView          the full address with its host marked
@@ -913,33 +912,6 @@ extension ElicitationModel {
     }
 }
 
-/// The feature layer's request operations, as the cockpit emits them.
-struct ElicitationIntents {
-    /// Opens the panel's reading on a worker by ID, or closes it with nil. The cockpit model
-    /// supplies the worker's bound session.
-    var inspect: @MainActor (_ workerID: String?) -> Void
-    /// The open reading. A surface draws it only when it is its own worker's.
-    var inspection: @MainActor () -> ElicitationInspection?
-    var refresh: @MainActor () -> Void
-    var edit: @MainActor (_ elicitationID: String, _ field: String, _ value: ElicitationValue?) -> Void
-    var reply: @MainActor (_ workerID: String, _ elicitationID: String, _ action: ElicitationAction) -> Void
-    var open: @MainActor (_ workerID: String, _ elicitationID: String) -> Void
-}
-
-extension NeedsYouStore {
-    var elicitationIntents: ElicitationIntents {
-        ElicitationIntents(
-            inspect: { [self] workerID in
-                elicitations.inspect(workerID, scope: workerID.flatMap { elicitationScope($0) })
-            },
-            inspection: { [self] in elicitations.inspection },
-            refresh: { [self] in elicitations.refresh() },
-            edit: { [self] id, field, value in elicitations.edit(id, field: field, value: value) },
-            reply: { [self] workerID, id, action in elicitations.reply(workerID, elicitationID: id, action: action) },
-            open: { [self] workerID, id in elicitations.open(workerID, elicitationID: id) })
-    }
-}
-
 // MARK: - Component values
 
 /// What one worker console needs to offer its requests: the action, and on the focused worker,
@@ -981,17 +953,6 @@ struct ElicitationAccess {
     static func keptOpen(_ open: String?, focused: String?) -> String? {
         guard let open, open == focused else { return nil }
         return open
-    }
-
-    /// The request area for a focused worker whose session Pretty does not draw: this worker's
-    /// own open panel at its own height, directly after the request form. Nothing while the
-    /// panel is closed or the reading is another worker's (`ElicitationRequestArea.shown`).
-    @MainActor @ViewBuilder
-    func fallbackArea(inset: CGFloat) -> some View {
-        if let panel = ElicitationRequestArea.shown(self) {
-            ElicitationRequestArea(access: self, panel: panel, inset: inset)
-                .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 

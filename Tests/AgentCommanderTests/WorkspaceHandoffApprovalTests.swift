@@ -54,7 +54,7 @@ import Testing
             summary: "Run the integration tests", arrived: now.addingTimeInterval(-10), workspaceHandoff: true))
         network.approvals.append(handoff)
 
-        let inbox = LiveShell.inbox(pending: [], network: network, now: now)
+        let inbox = NeedsYouLiveInbox.inbox(pending: [], network: network, now: now)
         let row = try #require(inbox.items.first { $0.id == LiveShell.id(handoff) })
         #expect(row.verbs == [.decline, .start] && row.verbs.last?.isPrimary == true)
         #expect(row.verbs.filter(\.isPrimary).count == 1)
@@ -67,18 +67,18 @@ import Testing
 
         // The network's answer settles this row alone, in the hand-off's own words.
         network.answers[LiveShell.id(handoff)] = .approved
-        var settled = LiveShell.inbox(pending: [], network: network, now: now)
+        var settled = NeedsYouLiveInbox.inbox(pending: [], network: network, now: now)
         #expect(settled.items.first { $0.id == row.id }?.decision == .startRequested)
         #expect(NeedsYouDecision.startRequested.title == "Start requested")
         #expect(settled.items.filter { $0.kind == .networkApproval && $0.isPending }.count == 2)
         network.answers[LiveShell.id(handoff)] = .denied
-        settled = LiveShell.inbox(pending: [], network: network, now: now)
+        settled = NeedsYouLiveInbox.inbox(pending: [], network: network, now: now)
         #expect(settled.items.first { $0.id == row.id }?.decision == .declined)
 
         // An ordinary approval's answer still reads Approved.
         let plain = try #require(network.approvals.first)
         network.answers[LiveShell.id(plain)] = .approved
-        settled = LiveShell.inbox(pending: [], network: network, now: now)
+        settled = NeedsYouLiveInbox.inbox(pending: [], network: network, now: now)
         #expect(settled.items.first { $0.id == LiveShell.id(plain) }?.decision == .approved)
     }
 
