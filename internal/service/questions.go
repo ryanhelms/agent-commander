@@ -155,7 +155,7 @@ func (s *service) reply(req *http.Request, actor string) (outcome, error) {
 		return outcome{}, missing("question")
 	}
 	_, w := s.worker(q.WorkerID)
-	if actor != "" && (actor == w.ID || (actor != r.CoordinatorID && actor != w.ParentID)) {
+	if actor != "" && (actor == w.ID || (actor != r.CoordinatorID && actor != w.ParentID) || !s.workerActorMayControl(r, actor)) {
 		return outcome{}, denied()
 	}
 	// Only the local owner approves a write tool call.
