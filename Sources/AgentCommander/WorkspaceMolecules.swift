@@ -11,6 +11,9 @@ import SwiftUI
 /// Page heading: where the page sits, its name, a sentence about it, and its primary actions.
 struct PageHeader<Actions: View>: View {
     let kicker: String
+    /// The crumb's parts as the page names them, where the page has them apart. A theme that
+    /// writes the crumb in sentence case shows these as they are.
+    var crumbs: [String]? = nil
     let title: String
     var subtitle: String? = nil
     @ViewBuilder let actions: Actions
@@ -19,7 +22,8 @@ struct PageHeader<Actions: View>: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: Space.l) {
             VStack(alignment: .leading, spacing: Space.s) {
-                Text(kicker).themeType(theme.type.label).foregroundStyle(.theme(\.surface.softInk))
+                Text(PageCrumb.text(kicker, parts: crumbs, as: theme.style.crumbCase))
+                    .themeType(theme.shell.crumbType).foregroundStyle(.theme(\.shell.crumbInk))
                 Text(title).themeType(theme.pageType.pageTitle).foregroundStyle(.theme(\.color.foreground))
                     .lineLimit(1).accessibilityAddTraits(.isHeader)
                 if let subtitle {
@@ -30,6 +34,47 @@ struct PageHeader<Actions: View>: View {
             Spacer(minLength: Space.m)
             HStack(spacing: 10) { actions }
         }
+    }
+}
+
+extension PageHeader {
+    /// A header whose crumb is the places above the page, each as its place is named. Written as
+    /// given it is in capitals with " / " between the parts, as a page's own kicker is.
+    init(crumbs: [String], title: String, subtitle: String? = nil, @ViewBuilder actions: () -> Actions) {
+        self.init(kicker: PageCrumb.kicker(crumbs), crumbs: crumbs, title: title, subtitle: subtitle, actions: actions)
+    }
+}
+
+/// How a page's crumb is written. Pages hand `PageHeader` one string, most of them in capitals
+/// with " / " between the parts ("TEAMS / WORKSPACES / STUDIO"). A theme that asks for sentence
+/// case gets "Teams › Workspaces › Studio". A part that already has a lower-case letter is a name
+/// the page wrote as it is, and is kept; so are the parts a page hands over apart (`crumbs`),
+/// which are never recased.
+enum PageCrumb {
+    /// Short forms that stay in capitals.
+    static let initialisms: Set<String> = ["AC", "ACP", "API", "CLI", "ID", "MCP", "MQTT", "SSH"]
+
+    /// The parts as one kicker: "PLUGINS / BROWSE".
+    static func kicker(_ parts: [String]) -> String {
+        parts.map { $0.uppercased() }.joined(separator: " / ")
+    }
+
+    static func text(_ kicker: String, parts: [String]? = nil, as style: Theme.Style.CrumbCase) -> String {
+        switch style {
+        case .asGiven: kicker
+        case .sentence: (parts ?? kicker.components(separatedBy: " / ").map(sentence)).joined(separator: " › ")
+        }
+    }
+
+    /// One part in sentence case. Only a part with no lower-case letter is rewritten.
+    static func sentence(_ part: String) -> String {
+        guard !part.contains(where: \.isLowercase) else { return part }
+        let words = part.split(separator: " ", omittingEmptySubsequences: false).enumerated().map { index, word in
+            if initialisms.contains(String(word)) { return String(word) }
+            let lowered = word.lowercased()
+            return index == 0 ? lowered.prefix(1).uppercased() + lowered.dropFirst() : lowered
+        }
+        return words.joined(separator: " ")
     }
 }
 

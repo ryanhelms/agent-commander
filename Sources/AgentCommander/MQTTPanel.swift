@@ -404,7 +404,7 @@ struct MQTTPanelPage: View {
 
     var body: some View {
         WorkspacePage {
-            PageHeader(kicker: crumbs.map { $0.uppercased() }.joined(separator: " / "), title: "MQTT", subtitle: summary) {
+            PageHeader(crumbs: crumbs, title: "MQTT", subtitle: summary) {
                 Button { context.actions.openWebUI() } label: {
                     Label("Open web UI", systemImage: "arrow.up.right.square")
                 }

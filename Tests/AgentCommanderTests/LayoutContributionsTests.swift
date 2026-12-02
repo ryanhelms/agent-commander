@@ -62,8 +62,16 @@ import Testing
         #expect(NavigationLayout() == NavigationLayout(template: .modeRail, density: .comfortable))
         // The comfortable sizes are the ones the rail was drawn at.
         #expect(LayoutDensity.comfortable.rowTrim == 0 && LayoutDensity.comfortable.rowGap == 2)
-        #expect(LayoutDensity.comfortable.railCell == ShellLayout.railCell && LayoutDensity.comfortable.railGap == Space.s - 2)
+        #expect(LayoutDensity.comfortable.railGap == Space.s - 2)
         #expect(LayoutDensity.comfortable.groupTrim == 0)
+        // The rail's cell is the theme's. Console and Black glass keep 32 pt, and compact holds
+        // any theme's cell to 28 pt. Quiet's cell is 28 pt at both densities.
+        for theme in [Theme.console, Theme.blackGlass] {
+            #expect(LayoutDensity.comfortable.railCell(in: theme) == ShellLayout.railCell)
+            #expect(LayoutDensity.compact.railCell(in: theme) == 28)
+        }
+        #expect(ShellLayout.railCell == 32)
+        #expect(LayoutDensity.comfortable.railCell(in: .quiet) == 28 && LayoutDensity.compact.railCell(in: .quiet) == 28)
 
         LayoutChoice.select(.needsYouFirst, in: defaults)
         #expect(LayoutCatalog.system.layout(for: LayoutChoice.stored(in: defaults)).template == .needsYouFirst)

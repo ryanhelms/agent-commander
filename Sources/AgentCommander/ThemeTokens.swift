@@ -9,9 +9,10 @@ import SwiftUI
 // each reading ink's contrast. The Appearance system plugin contributes all three, and a
 // third-party plugin contributes a theme as a token file (ThemeContributions.swift).
 //
-// Two roles are newer than the plugin token contract: `color.tertiary` and `space.statusDot`.
-// tokens.json holds them under "themes.stagedRoles", and a third-party theme takes the derived
-// values in ThemeContributions.swift until plugin-api/theme-tokens.schema.json carries them.
+// Some roles are newer than the plugin token contract: `color.tertiary`, `space.statusDot`, the
+// three `style` forms of the main window's frame and the whole `shell` group. tokens.json holds
+// them under "themes.stagedRoles", and a third-party theme takes the derived values in
+// ThemeContributions.swift until plugin-api/theme-tokens.schema.json carries them.
 //
 // The console, the terminal and the pretty view never read a Theme. They keep `Palette`, `Term`
 // and `TypeRole` from DesignTokens.swift, so a theme switch leaves them as they are.
@@ -152,10 +153,21 @@ struct Theme: Equatable, Sendable {
         enum ButtonShape: String, Sendable { case capsule, rectangle }
         enum StatusMark: String, Sendable { case dot, lamp }
         enum SwitchShape: String, Sendable { case native, square }
+        /// Figures under a page header: label over figure in ruled cells, or figure then label in a line.
+        enum ReadoutForm: String, Sendable { case cells, line }
+        /// Tabs: joined cells in a frame, or words on one hairline with a marker under the chosen one.
+        enum TabForm: String, Sendable { case cells, underline }
+        /// A page's crumb: as the page wrote it, or in sentence case with "›" between its parts.
+        enum CrumbCase: String, Sendable { case asGiven, sentence }
 
         let buttonShape: ButtonShape
         let statusMark: StatusMark
         let switchShape: SwitchShape
+        /// The three forms of the main window's frame. A theme that names none keeps the cells
+        /// and the crumb as written.
+        var readoutForm = ReadoutForm.cells
+        var tabForm = TabForm.cells
+        var crumbCase = CrumbCase.asGiven
     }
 
     struct Radius: Equatable, Sendable {
@@ -184,6 +196,32 @@ struct Theme: Equatable, Sendable {
         let pageInset, rowHeight: CGFloat
         /// The round mark of a status that is drawn as a dot beside its word.
         let statusDot: CGFloat
+    }
+
+    /// The main window's frame: the mode rail, the navigation's rows, groups and counts, the
+    /// canvas corner and a page's crumb. A size of 0 means the part is not drawn.
+    struct Shell: Equatable, Sendable {
+        /// A docked navigation surface, and the rule between it, the rail's list and the canvas.
+        let navigationFill: ThemeColor
+        let navigationRule: CGFloat
+        /// The canvas's top-leading corner, where it meets the navigation and the toolbar.
+        let canvasRadius: CGFloat
+        /// One square cell of the mode rail at the comfortable density, and its corner.
+        let railCell, railCellRadius: CGFloat
+        let railCellFill: ThemeColor
+        let railSelectedFill: ThemeFill
+        let rowSelectedFill: ThemeFill
+        /// The selected row's outline, drawn where the theme has no leading marker.
+        let rowSelectedEdge: ThemeColor
+        let rowMarker: CGFloat
+        /// Between two groups: a rule, or `groupGap` of space where the rule is 0.
+        let groupRule, groupGap: CGFloat
+        let groupType: ThemeFont
+        let groupInk: ThemeColor
+        let countType: ThemeFont
+        let countInk, countFill: ThemeColor
+        let crumbType: ThemeFont
+        let crumbInk: ThemeColor
     }
 
     /// The coordinator wall's own frame: its pane headings, their counts and the worker groups.
@@ -223,6 +261,7 @@ struct Theme: Equatable, Sendable {
     let type: TypeScale
     let pageType: PageType
     let space: Space
+    let shell: Shell
     let wall: Wall
     let motion: Motion
 
@@ -258,6 +297,8 @@ extension Theme {
                            tertiary: ink(0x7E818C), focus: ink(0xB5D6FF),
                            working: ink(0xA8E0C0), attention: ink(0xF1C587), failure: ink(0xEC9B92),
                            selection: ink(0x283344), onAccent: ink(0x101825), live: ink(0xD67B6A))
+        let selectedFill = ThemeFill(axis: .diagonal, stops: [ink(0x293344), ink(0x19212C)])
+        let heading = system(10, .semibold, tracking: 1.1, uppercase: true)
         return Theme(
             id: .blackGlass, name: "Black glass", color: color, contrast: .shared,
             material: Material(window: .glass, windowFill: ink(0x15161A),
@@ -274,7 +315,7 @@ extension Theme {
                 primaryFill: ThemeFill(axis: .vertical, stops: [ink(0xE4EFFF), ink(0xB5D5FB), ink(0x96B8EA)]),
                 primaryEdge: ink(0xD9EAFF),
                 chipFill: ink(0x1A1B22), tagFill: ink(0x16171E), tagEdge: ink(0x3C404E),
-                selectedFill: ThemeFill(axis: .diagonal, stops: [ink(0x293344), ink(0x19212C)]),
+                selectedFill: selectedFill,
                 selectedEdge: ink(0x8BA3C4),
                 unselectedFill: ink(0x111218, 0.55), unselectedEdge: ink(0xFFFFFF, 0.11),
                 footerFill: ink(0x17181F, 0.6), headerFill: ink(0xFFFFFF, 0.03),
@@ -287,7 +328,7 @@ extension Theme {
             radius: Radius(tile: 13, control: 9, chip: 5),
             line: Line(hairline: 1, selectedMarker: 0, focusedField: 1.5),
             type: TypeScale(title: system(14, .semibold), name: system(15, .semibold), body: system(14), sub: system(12.5),
-                            heading: system(10, .semibold, tracking: 1.1, uppercase: true), state: system(12, .semibold),
+                            heading: heading, state: system(12, .semibold),
                             data: system(14, .semibold), mono: mono(12), label: system(12, .semibold),
                             fingerprint: mono(10), figure: system(22, .semibold)),
             pageType: PageType(pageTitle: system(33, .semibold, tracking: -1.1), detailTitle: system(30, .semibold, tracking: -0.9),
@@ -297,6 +338,15 @@ extension Theme {
                          controlHeight: 31, controlHeightLarge: 35, fieldHeight: 40, rowIcon: 37,
                          tabHeight: 44, chipHeightMin: 24, chipHeightMax: 24, pageInset: 36, rowHeight: 54,
                          statusDot: 6),
+            // What the frame drew with before the roles existed. The navigation floats in this
+            // theme, so its docked fill is never drawn.
+            shell: Shell(navigationFill: color.well, navigationRule: 1, canvasRadius: 17,
+                         railCell: 32, railCellRadius: 9, railCellFill: color.window.opacity(0),
+                         railSelectedFill: selectedFill, rowSelectedFill: selectedFill,
+                         rowSelectedEdge: ink(0x8BA3C4), rowMarker: 0, groupRule: 0, groupGap: 16,
+                         groupType: heading, groupInk: color.secondary,
+                         countType: system(12, .semibold), countInk: color.foreground, countFill: color.hair,
+                         crumbType: system(12, .semibold), crumbInk: ink(0xD3D6E0)),
             wall: Wall(headingType: system(14, .semibold), headingInk: color.foreground,
                        countType: mono(10), countInk: ink(0xC4CFD0), countFill: ink(0xFFFFFF, 0.07),
                        countEdge: ink(0xFFFFFF, 0.12), countRadius: 4,
@@ -345,6 +395,14 @@ extension Theme {
                          controlHeight: 24, controlHeightLarge: 28, fieldHeight: 30, rowIcon: 28,
                          tabHeight: 34, chipHeightMin: 16, chipHeightMax: 18, pageInset: 24, rowHeight: 34,
                          statusDot: 6),
+            // What the frame drew with before the roles existed.
+            shell: Shell(navigationFill: color.well, navigationRule: 1, canvasRadius: 0,
+                         railCell: 32, railCellRadius: 2, railCellFill: color.window.opacity(0),
+                         railSelectedFill: .flat(color.selection), rowSelectedFill: .flat(color.selection),
+                         rowSelectedEdge: color.border, rowMarker: 2, groupRule: 1, groupGap: 17,
+                         groupType: type.heading, groupInk: color.secondary,
+                         countType: type.label, countInk: color.foreground, countFill: color.hair,
+                         crumbType: type.label, crumbInk: color.foreground),
             wall: Wall(headingType: type.heading, headingInk: color.secondary,
                        countType: type.heading, countInk: color.foreground, countFill: color.window.opacity(0),
                        countEdge: color.window.opacity(0), countRadius: 1,
@@ -353,8 +411,8 @@ extension Theme {
             motion: Motion(fast: 0.10, standard: 0.18, slow: 0.25, pulse: 1.4, travel: 6, curve: .easeOut))
     }()
 
-    /// "Two speeds": the foundations of DESIGN.md "Quiet theme". The window is the frame and the
-    /// content surface is one step up from it. Words are in the system face and sentence case;
+    /// "Two speeds": the foundations and the main-window frame of DESIGN.md "Quiet theme". The
+    /// window is the frame and the content surface is one step up from it. Words are in the system face and sentence case;
     /// mono is for values. `tertiary` is lifted from the proposed #7E818C, which does not reach
     /// 4.5:1 on the content surface (ThemeTests measures both).
     static let quiet: Theme = {
@@ -389,7 +447,10 @@ extension Theme {
                 hitFill: white.opacity(0.04), hitMarker: color.focus,
                 switchTint: color.working),
             // A state is a 7 pt dot and its word in body type; colour is kept for the state.
-            style: Style(buttonShape: .rectangle, statusMark: .dot, switchShape: .native),
+            // The page header's figures read in a line, its tabs sit on one hairline and its crumb
+            // is in sentence case.
+            style: Style(buttonShape: .rectangle, statusMark: .dot, switchShape: .native,
+                         readoutForm: .line, tabForm: .underline, crumbCase: .sentence),
             radius: Radius(tile: 12, control: 7, chip: 5),
             line: Line(hairline: 1, selectedMarker: 2, focusedField: 1.5),
             type: type,
@@ -399,6 +460,16 @@ extension Theme {
                          controlHeight: 26, controlHeightLarge: 30, fieldHeight: 32, rowIcon: 28,
                          tabHeight: 34, chipHeightMin: 18, chipHeightMax: 20, pageInset: 24, rowHeight: 34,
                          statusDot: 7),
+            // The navigation sits on the window with no rule against the canvas, which is the
+            // content surface with a rounded corner. A selected row is a wash and a selected mode
+            // a soft `focus` wash; neither has a marker or an outline.
+            shell: Shell(navigationFill: color.window, navigationRule: 0, canvasRadius: 12,
+                         railCell: 28, railCellRadius: 8, railCellFill: white.opacity(0.04),
+                         railSelectedFill: .flat(color.focus.opacity(0.16)), rowSelectedFill: .flat(white.opacity(0.07)),
+                         rowSelectedEdge: clear, rowMarker: 0, groupRule: 0, groupGap: 12,
+                         groupType: system(12, .medium), groupInk: color.tertiary,
+                         countType: mono(12), countInk: color.tertiary, countFill: clear,
+                         crumbType: system(12), crumbInk: color.tertiary),
             wall: Wall(headingType: system(13, .medium), headingInk: color.secondary,
                        countType: mono(12), countInk: color.tertiary, countFill: clear,
                        countEdge: clear, countRadius: 5,

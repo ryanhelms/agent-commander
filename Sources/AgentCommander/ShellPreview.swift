@@ -630,7 +630,7 @@ struct ShellPlaceholderPage: View {
 
     var body: some View {
         WorkspacePage {
-            PageHeader(kicker: crumbs.map { $0.uppercased() }.joined(separator: " / "), title: title) {
+            PageHeader(crumbs: crumbs, title: title) {
                 if let actionTitle {
                     Button(actionTitle, action: action).buttonStyle(ThemeButtonStyle())
                         .accessibilityIdentifier("shell-placeholder-action")

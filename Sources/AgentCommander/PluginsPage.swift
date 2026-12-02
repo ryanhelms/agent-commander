@@ -742,7 +742,7 @@ struct PluginsPage: View {
 
     private var list: some View {
         WorkspacePage {
-            PageHeader(kicker: crumbs.map { $0.uppercased() }.joined(separator: " / "), title: "Plugins", subtitle: summary) {
+            PageHeader(crumbs: crumbs, title: "Plugins", subtitle: summary) {
                 Button { Task { await context.actions.refresh(plugin?.id) } } label: {
                     Label(context.isRefreshing ? "Reading…" : "Refresh", systemImage: "arrow.clockwise")
                 }

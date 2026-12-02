@@ -7,7 +7,7 @@ import SwiftUI
 // the forms) are used as they are.
 //
 //   TeamsLayout           widths of the board and the forms (foundation)
-//   TeamsBandTabs         a workspace's bands as joined cells with their counts (molecule)
+//   TeamsBandTabs         a workspace's bands as a ShellTabBar with their counts (molecule)
 //   TeamsFacts            labelled values on one line (molecule)
 //   TeamsHolderBadge      who holds a claimed card (atom)
 //   TeamsBoardCardView    one card of the board (molecule)
@@ -28,7 +28,7 @@ enum TeamsLayout {
 
 // MARK: - Molecules
 
-/// A workspace's bands as joined cells. One band shows at a time; each cell carries its count.
+/// A workspace's bands as the page's tabs (`ShellTabBar`). One band shows at a time; each carries its count.
 struct TeamsBandTabs: View {
     struct Cell: Identifiable {
         let band: TeamsBand
@@ -38,48 +38,15 @@ struct TeamsBandTabs: View {
         var id: String { band.id }
     }
 
-    @Environment(\.theme) private var theme
     let cells: [Cell]
     let selection: TeamsBand
     let choose: (TeamsBand) -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.radius.control, style: .continuous)
-        HStack(spacing: 0) {
-            ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
-                let isOn = cell.band == selection
-                if index > 0 { ThemeRule(vertical: true) }
-                Button { choose(cell.band) } label: {
-                    HStack(spacing: Space.s) {
-                        Text(cell.band.title).themeType(theme.type.heading).textCase(nil)
-                            .foregroundStyle(.theme(isOn ? \.color.foreground : \.color.secondary))
-                        Text("\(cell.count)").themeType(theme.type.heading).monospacedDigit()
-                            .foregroundStyle(.theme(cell.count > 0 && cell.tone != .neutral ? cell.tone.role : \.color.foreground))
-                            .contentTransition(.numericText())
-                    }
-                    .lineLimit(1)
-                    .padding(.horizontal, theme.space.sectionInset)
-                    .frame(minHeight: theme.space.tabHeight)
-                    .background(isOn ? theme.color.panel.color : Color.clear)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(.theme(\.color.focus)).frame(height: isOn ? theme.line.selectedMarker : 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(cell.band.title), \(cell.count)")
-                .accessibilityValue(isOn ? "Selected" : "")
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-                .accessibilityIdentifier("teams-band-\(cell.band.id)")
-            }
-            Spacer(minLength: 0)
+        ShellTabBar(tabs: cells.map { ShellTab(id: $0.band.id, title: $0.band.title, count: $0.count, tone: $0.tone) },
+                    selection: selection.id, label: "Bands", identifierPrefix: "teams-band") { id in
+            if let band = TeamsBand(rawValue: id) { choose(band) }
         }
-        .background(theme.color.well.color)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(.theme(\.color.hair), lineWidth: theme.line.hairline) }
-        .animation(theme.motion.animation(theme.motion.fast), value: selection)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Bands")
     }
 }
 

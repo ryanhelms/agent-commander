@@ -72,7 +72,8 @@ import Testing
         var theme = try #require(themes[id.rawValue] as? [String: Any])
         let staged = try #require(themes["stagedRoles"] as? [String: Any])
         for (section, roles) in try #require(staged[id.rawValue] as? [String: Any]) {
-            var held = try #require(theme[section] as? [String: Any])
+            // A staged group the schema has no section for (`shell`) starts empty.
+            var held = theme[section] as? [String: Any] ?? [:]
             for (role, value) in try #require(roles as? [String: Any]) {
                 #expect(held[role] == nil, "\(id.rawValue).\(section).\(role) is staged and in the entry")
                 held[role] = value
@@ -174,6 +175,8 @@ import Testing
         #expect(Set(Self.tokens(of: .quiet).keys) == console)
         #expect(console.contains("color.tertiary"))
         #expect(console.contains("space.statusDot"))
+        #expect(console.contains("shell.navigationFill") && console.contains("shell.crumbInk"))
+        #expect(console.contains("style.readoutForm") && console.contains("style.tabForm") && console.contains("style.crumbCase"))
         #expect(Theme.named(.quiet) == .quiet)
         #expect(Theme.quiet.name == "Quiet")
     }
@@ -234,6 +237,116 @@ import Testing
         for (key, value) in tokens where key.hasPrefix("type.") || key.hasPrefix("pageType.") || key.hasSuffix("Type") {
             #expect(!value.hasSuffix("upper") && value.contains("tracking 0"), "quiet.\(key)")
         }
+    }
+
+    /// The main-window frame of DESIGN.md "Quiet theme", rollout step 2, spelled out.
+    @Test func quietFrameIsTheDesignDocument() {
+        let tokens = Self.tokens(of: .quiet)
+        let expected: [String: String] = [
+            // The navigation sits on the window, with no rule against the content surface.
+            "shell.navigationFill": "#16171B", "shell.navigationRule": "0", "shell.canvasRadius": "12",
+            // Mode rail: 28 pt cells, 8 pt corners, a soft focus wash on the selected one, no borders.
+            "shell.railCell": "28", "shell.railCellRadius": "8", "shell.railCellFill": "#FFFFFF@0.04",
+            "shell.railSelectedFill": "#B5D6FF@0.16",
+            // Sidebar: the selected row is a wash with the 7 pt control corner, no marker, no outline.
+            "shell.rowSelectedFill": "#FFFFFF@0.07", "shell.rowMarker": "0", "shell.rowSelectedEdge": "#16171B@0",
+            "radius.control": "7", "space.rowIcon": "28",
+            // No rules between groups; group names in 12 pt tertiary; counts in mono.
+            "shell.groupRule": "0", "shell.groupGap": "12",
+            "shell.groupType": "system 12 medium tracking 0", "shell.groupInk": "#8C8F9A",
+            "shell.countType": "mono 12 regular tracking 0", "shell.countInk": "#8C8F9A", "shell.countFill": "#16171B@0",
+            // Page header: a sentence-case crumb in tertiary, a 20 pt title, figures in a line.
+            "shell.crumbType": "system 12 regular tracking 0", "shell.crumbInk": "#8C8F9A",
+            "style.crumbCase": "sentence", "pageType.pageTitle": "system 20 semibold tracking 0",
+            "style.readoutForm": "line", "type.figure": "mono 13 medium tracking 0",
+            // Tabs: words on one hairline, 2 pt focus under the selected one.
+            "style.tabForm": "underline", "line.selectedMarker": "2", "line.hairline": "1",
+        ]
+        for (key, value) in expected { #expect(tokens[key] == value, "quiet.\(key)") }
+        #expect(Theme.quiet.shell.groupInk == Theme.quiet.color.tertiary)
+        #expect(Theme.quiet.shell.railSelectedFill == .flat(Theme.quiet.color.focus.opacity(0.16)))
+    }
+
+    /// Every ink the frame draws on a selection, hover or cell wash, measured on that wash
+    /// (WCAG 2). Words reach 4.5:1; a mode's symbol, which is not text, reaches 3:1.
+    @Test(arguments: ThemeID.builtIn) func frameInksReachContrastOnTheirWashes(_ id: ThemeID) {
+        let theme = Theme.named(id), color = theme.color, shell = theme.shell
+        // A docked navigation is opaque; a floating one is glass, measured on the window colour.
+        let ground = theme.navigationFloats ? color.window.hex : Self.composite(shell.navigationFill, over: color.window.hex)
+        func wash(_ fill: ThemeFill) -> [UInt32] { fill.stops.map { Self.composite($0, over: ground) } }
+        var table = "contrast \(id.rawValue) frame:"
+        func check(_ name: String, _ ink: ThemeColor, on grounds: [UInt32], atLeast floor: Double) {
+            let ratio = grounds.map { Self.contrast(ink, on: $0) }.min() ?? 0
+            table += " \(name) " + String(format: "%.2f", ratio)
+            #expect(ratio >= floor, "\(id.rawValue): \(name) is \(String(format: "%.2f", ratio)):1")
+        }
+        let row = wash(shell.rowSelectedFill), hover = [Self.composite(theme.surface.hitFill, over: ground)]
+        // A selected row: its title, its symbol and its quiet count.
+        check("title/selectedRow", color.foreground, on: row, atLeast: 4.5)
+        check("count/selectedRow", shell.countInk, on: row, atLeast: 4.5)
+        // A row under the pointer: its title in the soft ink, and its count.
+        check("title/hoverRow", theme.surface.softInk, on: hover, atLeast: 4.5)
+        check("count/hoverRow", shell.countInk, on: hover, atLeast: 4.5)
+        // At rest: a row's title, a group's name and a count on the navigation itself.
+        check("title/navigation", theme.surface.softInk, on: [ground], atLeast: 4.5)
+        check("group/navigation", shell.groupInk, on: [ground], atLeast: 4.5)
+        check("count/navigation", shell.countInk, on: [ground], atLeast: 4.5)
+        // The mode rail: the selected mode's symbol on its wash, and another's on the cell.
+        check("symbol/selectedMode", color.foreground, on: wash(shell.railSelectedFill), atLeast: 3)
+        let cell = Self.composite(shell.railCellFill, over: ground)
+        check("symbol/modeCell", color.secondary, on: [cell], atLeast: 3)
+        check("symbol/hoverModeCell", color.secondary, on: [Self.composite(theme.surface.hitFill, over: cell)], atLeast: 3)
+        // The page header on the content surface: crumb, tab words and counts, readout labels.
+        let page = theme.material.opaqueCanvasFill.hex
+        check("crumb/page", shell.crumbInk, on: [page], atLeast: 4.5)
+        check("tab/page", color.secondary, on: [page], atLeast: 4.5)
+        check("tabCount/page", shell.countInk, on: [page], atLeast: 4.5)
+        print(table)
+    }
+
+    /// Increase Contrast raises a frame ink with the quiet ink it holds, and gives the selected
+    /// row of a theme with no outline one.
+    @Test func increaseContrastRaisesTheFrameInks() {
+        for id in ThemeID.builtIn {
+            var environment = EnvironmentValues()
+            environment.theme = .named(id)
+            let theme = environment.theme
+            for role in [\Theme.shell.groupInk, \Theme.shell.countInk, \Theme.shell.crumbInk] as [KeyPath<Theme, ThemeColor> & Sendable] {
+                environment.increaseContrastOverride = false
+                #expect(ThemeInk(role: role).resolve(in: environment) == theme[keyPath: role].color)
+                environment.increaseContrastOverride = true
+                let value = theme[keyPath: role]
+                let raised = value == theme.color.secondary ? theme.contrast.strongSecondary
+                    : value == theme.color.tertiary ? theme.color.secondary : value
+                #expect(ThemeInk(role: role).resolve(in: environment) == raised.color, "\(id.rawValue)")
+            }
+        }
+        // Quiet's three frame inks are its tertiary, so each rises to secondary.
+        #expect(Theme.quiet.shell.groupInk == Theme.quiet.color.tertiary)
+        #expect(Theme.quiet.shell.countInk == Theme.quiet.color.tertiary)
+        #expect(Theme.quiet.shell.crumbInk == Theme.quiet.color.tertiary)
+        // Console's group name is its secondary ink, as `ThemeHeading` drew it.
+        #expect(Theme.console.shell.groupInk == Theme.console.color.secondary)
+    }
+
+    /// A crumb as given is untouched. In sentence case only a part in capitals is rewritten; a
+    /// name with a lower-case letter, and the parts a page hands over apart, stay as written.
+    @Test func crumbKeepsWhatThePageWrote() {
+        let given = "TEAMS / WORKSPACES / STUDIO"
+        #expect(PageCrumb.text(given, as: .asGiven) == given)
+        #expect(PageCrumb.text(given, as: .sentence) == "Teams › Workspaces › Studio")
+        #expect(PageCrumb.text("WORKSPACE / NEEDS YOU", as: .sentence) == "Workspace › Needs you")
+        #expect(PageCrumb.text("Workspace setup / Discovery", as: .sentence) == "Workspace setup › Discovery")
+        #expect(PageCrumb.text("relay-API / Project settings", as: .sentence) == "relay-API › Project settings")
+        #expect(PageCrumb.text("NETWORK / MCP SERVERS", as: .sentence) == "Network › MCP servers")
+        #expect(PageCrumb.text("Workspace", as: .sentence) == "Workspace")
+        // Parts handed over apart are a kicker in capitals as given, and themselves in sentence case.
+        let parts = ["Plugins", "AC Chat", "ryanhelms"]
+        #expect(PageCrumb.kicker(parts) == "PLUGINS / AC CHAT / RYANHELMS")
+        #expect(PageCrumb.text(PageCrumb.kicker(parts), parts: parts, as: .asGiven) == "PLUGINS / AC CHAT / RYANHELMS")
+        #expect(PageCrumb.text(PageCrumb.kicker(parts), parts: parts, as: .sentence) == "Plugins › AC Chat › ryanhelms")
+        #expect(Theme.console.style.crumbCase == .asGiven && Theme.blackGlass.style.crumbCase == .asGiven)
+        #expect(Theme.quiet.style.crumbCase == .sentence)
     }
 
     /// Console and Black glass hold the values they drew with before Quiet and the staged roles.

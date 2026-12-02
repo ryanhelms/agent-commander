@@ -8,7 +8,8 @@ import Testing
 //      first two have the tokens they had as enum cases.
 //   2. A token file reads into a Theme: design/system/tokens.json gives the built-in themes, and
 //      the plugin-api theme fixture gives black glass under its own ID and title. The roles the
-//      token contract does not carry yet (`color.tertiary`, `space.statusDot`) are derived.
+//      token contract does not carry yet (`color.tertiary`, `space.statusDot`, the `shell` group
+//      and the frame's three `style` forms) are derived.
 //   3. A third-party theme without tokens, missing a role, outside its plugin's namespace or
 //      under a taken ID is left out.
 //   4. A frame adds a theme and the next removes it. The cached theme is there with the service
@@ -50,12 +51,51 @@ import Testing
 
     // MARK: System themes
 
-    /// What the token contract cannot say yet, as `Theme.init(id:name:tokens:)` derives it.
-    static func throughTheContract(_ tokens: [String: String]) -> [String: String] {
-        var tokens = tokens
+    /// The main-window frame `Theme.init(id:name:tokens:)` derives for a theme with these roles.
+    static func contractShell(_ theme: Theme) -> Theme.Shell {
+        .contract(floats: theme.material.window == .glass, well: theme.color.well, hair: theme.color.hair,
+                  foreground: theme.color.foreground, secondary: theme.color.secondary,
+                  clear: theme.color.window.opacity(0), selectedFill: theme.surface.selectedFill,
+                  selectedEdge: theme.surface.selectedEdge, softInk: theme.surface.softInk,
+                  controlRadius: theme.radius.control, selectedMarker: theme.line.selectedMarker,
+                  sectionGap: theme.space.sectionGap, heading: theme.type.heading, label: theme.type.label)
+    }
+
+    /// What the token contract cannot say yet, as `Theme.init(id:name:tokens:)` derives it: the
+    /// tertiary ink, the status dot, and the main-window frame with its three forms.
+    static func throughTheContract(_ theme: Theme) -> [String: String] {
+        var tokens = ThemeTests.tokens(of: theme)
         tokens["color.tertiary"] = tokens["color.secondary"]
         tokens["space.statusDot"] = ThemeTests.number(Theme.contractStatusDot)
-        return tokens
+        var frame: [String: String] = [:]
+        ThemeTests.flatten(contractShell(theme), path: "shell", into: &frame)
+        ThemeTests.flatten(Theme.Style(buttonShape: theme.style.buttonShape, statusMark: theme.style.statusMark,
+                                       switchShape: theme.style.switchShape), path: "style", into: &frame)
+        return tokens.merging(frame) { $1 }
+    }
+
+    /// Console and Black glass hold the frame a token file without one is given, so the frame of
+    /// a third-party theme, and theirs, is what it was before the `shell` roles existed.
+    @Test func theEarlierThemesHoldTheContractFrame() {
+        for theme in [Theme.console, Theme.blackGlass] {
+            #expect(theme.shell == Self.contractShell(theme), "\(theme.name)")
+            #expect(theme.style.readoutForm == .cells && theme.style.tabForm == .cells && theme.style.crumbCase == .asGiven)
+        }
+        // The values the frame was drawn with: the well and a rule, the selection roles, the
+        // heading and label type, and the 32 pt cell.
+        let console = Theme.console.shell
+        #expect(console.navigationFill == Theme.console.color.well && console.navigationRule == 1 && console.canvasRadius == 0)
+        #expect(console.rowSelectedFill == Theme.console.surface.selectedFill && console.rowMarker == Theme.console.line.selectedMarker)
+        #expect(console.railCell == ShellLayout.railCell && console.railCellRadius == Theme.console.radius.control)
+        #expect(console.groupRule == 1 && console.groupType == Theme.console.type.heading)
+        #expect(console.countType == Theme.console.type.label && console.countFill == Theme.console.color.hair)
+        #expect(console.crumbType == Theme.console.type.label && console.crumbInk == Theme.console.surface.softInk)
+        let glass = Theme.blackGlass.shell
+        #expect(glass.canvasRadius == Radius.canvas && glass.groupRule == 0)
+        #expect(glass.groupGap == Theme.blackGlass.space.sectionGap - Space.s)
+        #expect(glass.rowMarker == 0 && glass.rowSelectedEdge == Theme.blackGlass.surface.selectedEdge)
+        // Quiet is the one theme that names its own frame.
+        #expect(Theme.quiet.shell != Self.contractShell(.quiet))
     }
 
     @Test func theBuiltInThemesAreContributionsOfTheAppearancePlugin() throws {
@@ -92,7 +132,7 @@ import Testing
         let tokens = try JSONDecoder().decode(ContractThemeTokens.self, from: JSONEncoder().encode(entry))
         let theme = try #require(Theme(id: id, name: tokens.name, tokens: tokens))
         #expect(theme.id == id)
-        #expect(ThemeTests.tokens(of: theme) == Self.throughTheContract(ThemeTests.tokens(of: .named(id))))
+        #expect(ThemeTests.tokens(of: theme) == Self.throughTheContract(.named(id)))
     }
 
     @Test func thePluginFixtureReadsAsBlackGlassUnderItsOwnIDAndTitle() throws {
@@ -102,12 +142,15 @@ import Testing
         #expect(theme.name == "Paper")
         // Without a plugin name the theme is described by its plugin's ID.
         #expect(offered.first?.detail == "From the acme plugin.")
-        var expected = Self.throughTheContract(ThemeTests.tokens(of: .blackGlass))
+        var expected = Self.throughTheContract(.blackGlass)
         expected["name"] = "Paper"
         #expect(ThemeTests.tokens(of: theme) == expected)
         // The roles its file cannot name: its own secondary ink, and the dot drawn before the role.
         #expect(theme.color.tertiary == theme.color.secondary)
         #expect(theme.space.statusDot == 6)
+        // Nor the main-window frame: it is Black glass's own, with cells and the crumb as given.
+        #expect(theme.shell == Theme.blackGlass.shell)
+        #expect(theme.style.readoutForm == .cells && theme.style.tabForm == .cells && theme.style.crumbCase == .asGiven)
     }
 
     @Test func aThemeThatCannotBeDrawnIsLeftOut() throws {
