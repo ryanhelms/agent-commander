@@ -109,6 +109,15 @@ these focused checks do not establish full parity.
 · [MCP binding test](../internal/mcpbridge/delegate_binding_test.go)
 · [Shared adapter](../internal/agentsoperations/delegate.go)
 
+The Operations inventory verifier uses a direct, versioned comparison function over
+caller-supplied snapshots and evidence. It freezes known registrations and requires
+explicit assertions for dynamic coverage and gap closures. It does not authenticate
+inputs or provide a protected parity gate; external trusted collection, evidence
+verification and serialized integration remain future work. Input files use
+descriptor-checked, no-symlink reads on macOS and Linux; other platforms fail
+closed. This does not isolate the verifier from a hostile same-user process.
+[Comparator](../internal/operationinventory/verifier.go) · [Trust boundary](../internal/operationinventory/README.md)
+
 The Agents delegation CLI derives its registered string flags from the same
 versioned descriptor contributed by Agents. Discovery inspects that parser,
 and the inventory records its option mappings and parser defaults. The service
