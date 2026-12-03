@@ -19,7 +19,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
+	"agentcommander.network/hostkit/argumentdigest"
 	points "agentcommander.network/pilot/internal/registry"
 	"agentcommander.network/pilot/internal/sharing"
 )
@@ -319,14 +321,97 @@ func save(path string, v any) error {
 	return parent.Sync()
 }
 func load(path string) (receipt, error) {
-	var r receipt
-	f, e := os.Open(path)
-	if e != nil {
-		return r, e
+	f, err := os.Open(path)
+	if err != nil {
+		return receipt{}, err
 	}
 	defer f.Close()
-	e = json.NewDecoder(io.LimitReader(f, 256<<10)).Decode(&r)
-	return r, e
+	return decodeReceipt(f)
+}
+
+// loadBudgetReceipt opens without blocking on a FIFO and checks the opened
+// object, so replacing a path after a separate stat cannot make preflight
+// wait on a special file. Same-user concurrent mutation is not fenced.
+func loadBudgetReceipt(path string) (receipt, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return receipt{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return receipt{}, ErrUnavailable
+	}
+	return decodeBudgetReceipt(f)
+}
+
+// The approval preflight conservatively rejects ambiguous or oversized legacy
+// values. Execute retains its existing decoder and remains the final check.
+func decodeBudgetReceipt(r io.Reader) (receipt, error) {
+	const maxReceipt = 256 << 10
+	raw, err := io.ReadAll(io.LimitReader(r, maxReceipt+1))
+	if err != nil || len(raw) > maxReceipt || argumentdigest.ValidateNetworkObject(raw) != nil {
+		return receipt{}, ErrUnavailable
+	}
+	// Go matches struct fields without case. Opaque result objects can contain
+	// case-distinct keys, but receipt field aliases must be unambiguous.
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return receipt{}, ErrUnavailable
+	}
+	known := []string{"digest", "grant", "resource", "action", "status", "result", "failure", "reason"}
+	seen := make(map[string]bool, len(known))
+	for name := range top {
+		for _, field := range known {
+			if strings.EqualFold(name, field) {
+				if seen[field] {
+					return receipt{}, ErrUnavailable
+				}
+				seen[field] = true
+				break
+			}
+		}
+	}
+	var value receipt
+	if err := json.Unmarshal(raw, &value); err != nil || len(value.Digest) != 64 ||
+		strings.TrimSpace(value.Grant) == "" || strings.ContainsFunc(value.Grant, unicode.IsControl) ||
+		(value.Status != "started" && value.Status != "completed" && value.Status != "failed") ||
+		(value.Resource != "" && !identifier.MatchString(value.Resource)) ||
+		(value.Action != "" && !identifier.MatchString(value.Action)) {
+		return receipt{}, ErrUnavailable
+	}
+	for _, b := range value.Digest {
+		if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') {
+			return receipt{}, ErrUnavailable
+		}
+	}
+	if len(value.Result) > 0 && bytes.HasPrefix(bytes.TrimSpace(value.Result), []byte("{")) {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(value.Result, &fields) != nil {
+			return receipt{}, ErrUnavailable
+		}
+		tokensSeen := false
+		for name, rawCount := range fields {
+			if !strings.EqualFold(name, "tokens") {
+				continue
+			}
+			if tokensSeen {
+				return receipt{}, ErrUnavailable
+			}
+			tokensSeen = true
+			var count int
+			if bytes.Equal(bytes.TrimSpace(rawCount), []byte("null")) || json.Unmarshal(rawCount, &count) != nil || count < 0 {
+				return receipt{}, ErrUnavailable
+			}
+		}
+	}
+	return value, nil
+}
+
+func decodeReceipt(r io.Reader) (receipt, error) {
+	var value receipt
+	err := json.NewDecoder(io.LimitReader(r, 256<<10)).Decode(&value)
+	return value, err
 }
 
 // reserve serializes admissions only. A process death after reservation never causes
@@ -416,6 +501,10 @@ func ResultTokens(result json.RawMessage) int {
 }
 
 func checkLimits(dir string, grant Grant) error {
+	return checkLimitsWithPreflight(dir, grant, false)
+}
+
+func checkLimitsWithPreflight(dir string, grant Grant, preflight bool) error {
 	if IsFollowUp(grant.Action) || grant.MaxUses == 0 && grant.BudgetTokens == 0 {
 		return nil
 	}
@@ -432,7 +521,12 @@ func checkLimits(dir string, grant Grant) error {
 		if filepath.Ext(entry.Name()) != ".json" {
 			continue
 		}
-		r, err := load(filepath.Join(dir, entry.Name()))
+		path := filepath.Join(dir, entry.Name())
+		read := load
+		if preflight {
+			read = loadBudgetReceipt
+		}
+		r, err := read(path)
 		if err != nil {
 			return err
 		}
@@ -460,11 +554,56 @@ func CheckBudget(cfg Config, req Request) error {
 		return nil
 	}
 	dir := receiptDir(cfg)
-	if _, err := os.Stat(filepath.Join(dir, receiptID(req.Peer, req.ID)+".json")); err == nil {
-		return nil // Execute checks the existing operation's digest on replay.
+	path := filepath.Join(dir, receiptID(req.Peer, req.ID)+".json")
+	if _, err := os.Stat(path); err == nil {
+		// Keep the replay exemption, but do not ask for approval when its
+		// persisted receipt cannot be read. Execute still checks its digest.
+		if _, err := loadBudgetReceipt(path); err != nil {
+			return ErrUnavailable
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ErrUnavailable
+	}
+	// A dangling ledger or ancestor symlink also reports not-exist through
+	// Stat and ReadDir. Only a genuinely absent ledger is an empty inventory.
+	if _, err := os.Stat(dir); err != nil {
+		if !errors.Is(err, os.ErrNotExist) || !missingLedgerAncestorsAreDirectories(dir) {
+			return ErrUnavailable
+		}
+		return nil
 	}
 	g.MaxUses = 0
-	return checkLimits(dir, g)
+	if err := checkLimitsWithPreflight(dir, g, true); err != nil {
+		if errors.Is(err, ErrBudgetExhausted) {
+			return ErrBudgetExhausted
+		}
+		return ErrUnavailable
+	}
+	return nil
+}
+
+// missingLedgerAncestorsAreDirectories distinguishes absent path components
+// from a dangling link or inaccessible existing ancestor. It does not fence
+// concurrent changes by another process.
+func missingLedgerAncestorsAreDirectories(path string) bool {
+	for {
+		info, err := os.Lstat(path)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				info, err = os.Stat(path)
+			}
+			return err == nil && info.IsDir()
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		next := filepath.Dir(path)
+		if next == path {
+			return false
+		}
+		path = next
+	}
 }
 
 // A display ID can be reused. Bind a receipt to the original target and only
