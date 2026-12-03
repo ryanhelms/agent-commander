@@ -44,6 +44,8 @@ type StdioWorkerGateway struct {
 	workerToken     string
 	admission       WorkerGatewayAdmission
 	requestSequence atomic.Uint64
+	activeHandlers  int
+	handlersDrained chan struct{}
 }
 
 // WorkerGatewayStage identifies when a trusted host checks current authority.
@@ -161,6 +163,60 @@ func (g *StdioWorkerGateway) Close() {
 	g.closeForward()
 }
 
+// WaitHandlers waits for admission-enabled HTTP handlers already in progress
+// when Close marked this gateway closed. Close must be called first; the nil
+// admission fixture has no tracked handlers. This does not wait for Close's
+// stream or forward cleanup, upstream work, or worker termination, and cannot
+// undo external effects. A handler tracked before Close may reach admission
+// and dispatch afterward; a trusted gate must independently deny a revoked
+// lease. Waiting to acquire the gateway mutex is not context-interruptible;
+// once acquired, ctx bounds the channel wait. A handler that does not return
+// can outlive ctx.
+func (g *StdioWorkerGateway) WaitHandlers(ctx context.Context) error {
+	if g == nil || ctx == nil {
+		return errors.New("gateway and wait context are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, context.Cause(ctx))
+	}
+	g.mu.Lock()
+	if !g.closed || g.admission == nil {
+		g.mu.Unlock()
+		return errors.New("gateway must be closed and admission enabled")
+	}
+	drained := g.handlersDrained
+	g.mu.Unlock()
+	if drained != nil {
+		select {
+		case <-drained:
+		case <-ctx.Done():
+		}
+	}
+	return errors.Join(ctx.Err(), context.Cause(ctx))
+}
+
+func (g *StdioWorkerGateway) beginHandler() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return false
+	}
+	if g.activeHandlers == 0 {
+		g.handlersDrained = make(chan struct{})
+	}
+	g.activeHandlers++
+	return true
+}
+
+func (g *StdioWorkerGateway) endHandler() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.activeHandlers--
+	if g.activeHandlers == 0 {
+		close(g.handlersDrained)
+	}
+}
+
 // Serve owns stream and the worker forward until ctx ends or the peer disconnects.
 func (g *StdioWorkerGateway) Serve(ctx context.Context, stream io.ReadWriteCloser) error {
 	g.mu.Lock()
@@ -269,6 +325,11 @@ func (g *StdioWorkerGateway) requestHandler(proxy http.Handler, slots chan struc
 				http.Error(w, "worker gateway is busy", http.StatusTooManyRequests)
 				return
 			}
+			if !g.beginHandler() {
+				http.Error(w, "worker gateway is closed", http.StatusServiceUnavailable)
+				return
+			}
+			defer g.endHandler()
 			ctx, cancel := context.WithTimeout(r.Context(), workerGatewayRequestTime)
 			defer cancel()
 			r = r.WithContext(ctx)
