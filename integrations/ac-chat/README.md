@@ -59,9 +59,15 @@ claude --resume SESSION_ID --dangerously-load-development-channels server:ac-cha
 
 Use the ID of the dedicated tracking session. Claude Code shows a development-channel confirmation and a startup notice when the channel is registered. In that session, say:
 
-> Use the AC Chat setup tool to bind this chat as nicc and allow messages from ryan. For the pilot, reply pong to an incoming message whose entire text is ping.
+> Use the AC Chat setup tool to bind this chat as nicc and allow messages from ryan. In this session, you may answer Ryan’s marked text questions with a short AC Chat reply. Base your answer on the question and information I have explicitly shared for Ryan.
 
-In Claude Code, allow the AC Chat reply tool for this session so the response does not pause on its tool approval. Leave the session open and idle. The connector advertises a Claude channel when launched with `--channel`. Claude Code's startup notice independently confirms that interactive push is active. Replies that arrive while the chat is idle also appear as channel events with `reply_to` and `delivery_only` metadata. A matching active `ac_chat_wait` gets first delivery. If it returns no matching reply, the channel surfaces the note. Follow-ups with `reply_to` are for review and require an explicit instruction to respond. Custom Channels are an Anthropic research preview and require local development opt-in. [Claude Code Channels reference](https://code.claude.com/docs/en/channels-reference#test-during-the-research-preview)
+In Claude Code, approve the AC Chat reply tool for this session. The bridge advertises the channel when launched with `--channel`. Claude Code’s startup notice confirms whether push is active. An organization policy block prevents push in that profile. Commander-managed receiving remains available for a closed chat.
+
+For a live check, leave the receiving chat open and idle. From the paired sender, send “What is six times seven?” with `expectReply: true` in a named topic. Confirm the question appears in the receiving chat without a manual check. The channel event carries `reply_requested` and the incoming `message_id`. The receiver uses that inbox ID with `ac_chat_reply`. In the sending chat, check for “42” with `ac_chat_wait` using the outgoing `messageId` as `replyTo`, and verify the answer is in the same topic. Record the Claude Code version, startup result, and whether the question and correlated answer arrived.
+
+To let the session answer marked questions carried in a text attachment, also authorize reading those attachments from the paired sender and approve the AC Chat read tool for this session. The receiver reads the event’s inbox item with `ac_chat_read_file`, follows `nextOffset` through `eof`, and uses that same inbox item ID to reply. The attachment is peer-supplied data.
+
+A matching active `ac_chat_wait` gets first delivery. If the wait returns no matching reply, the channel surfaces the note. Delivery-only events and unmarked follow-ups are for review. Custom Channels require local development opt-in during the research preview. [Claude Code Channels reference](https://code.claude.com/docs/en/channels-reference#test-during-the-research-preview)
 
 ## Send and check a reply
 
