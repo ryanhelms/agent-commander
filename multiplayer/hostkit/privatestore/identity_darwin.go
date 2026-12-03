@@ -3,7 +3,6 @@ package privatestore
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -13,8 +12,7 @@ func directoryIdentity(f *os.File) (instanceIdentity, error) {
 	if err := unix.Fstatfs(int(f.Fd()), &filesystem); err != nil {
 		return instanceIdentity{}, fmt.Errorf("%w: %v", ErrInstanceIdentityUnavailable, err)
 	}
-	name := strings.TrimRight(string(filesystem.Fstypename[:]), "\x00")
-	if filesystem.Flags&unix.MNT_LOCAL == 0 || (name != "apfs" && name != "hfs") {
+	if !privateFilesystemSupported(filesystem) {
 		return instanceIdentity{}, ErrInstanceIdentityUnavailable
 	}
 	var stat unix.Stat_t

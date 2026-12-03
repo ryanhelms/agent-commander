@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"strings"
 	"syscall"
 	"unsafe"
 
@@ -13,14 +12,15 @@ import (
 
 // checkACL reads ATTR_CMN_EXTENDED_SECURITY from the open file.
 // Deny-only ACLs cannot grant access beyond mode bits and are common on macOS
-// home-directory ancestors. Reject all grants and unknown formats.
+// home-directory ancestors. Reject all grants and unknown formats. Volumes
+// with ownership checks disabled are unavailable because mode and ACL checks
+// cannot establish protection there, including for legacy reads.
 func checkACL(file *os.File) error {
 	var filesystem unix.Statfs_t
 	if err := unix.Fstatfs(int(file.Fd()), &filesystem); err != nil {
 		return err
 	}
-	name := strings.TrimRight(string(filesystem.Fstypename[:]), "\x00")
-	if filesystem.Flags&unix.MNT_LOCAL == 0 || (name != "apfs" && name != "hfs") {
+	if !privateFilesystemSupported(filesystem) {
 		return errors.New("private store filesystem ACL semantics are unsupported")
 	}
 	attributes := struct {

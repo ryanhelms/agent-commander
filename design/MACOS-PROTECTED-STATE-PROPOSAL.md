@@ -30,6 +30,8 @@ Apple's [APFS documentation](https://support.apple.com/en-ie/guide/disk-utility/
 
 A read-only descriptor probe on one Mac found that the no-firmlink path attribute returned the same spelling for two known aliases and that both returned paths resolved to the held directory. The SDK marks this attribute unstable, and its manual warns of inconsistent results for hard-linked objects. This observation does not enumerate reverse aliases or unknown checkouts, establish mount stability or authorize persistence. [Probe](../multiplayer/hostkit/privatestore/broker_nofirmlink_probe_darwin_test.go)
 
+Darwin private-store validation also rejects local volumes reporting `MNT_IGNORE_OWNERSHIP`, because observed UID and mode cannot establish protection when ownership enforcement is disabled. This applies to held ancestors and legacy reads as well as a broker anchor; affected volumes become unavailable. The check does not establish who controls a mount or whether it aliases a checkout. [Filesystem check](../multiplayer/hostkit/privatestore/filesystem_darwin.go)
+
 ## Client and provider dependencies
 
 Protected operation requires an authenticated, enrolled client and session identity, with explicit reconnect, expiry, revocation and recovery behavior. The existing owner socket is owner-equivalent and does not identify an initiating client or session. The #483 software-client discovery increment does not establish human/session identity or execution authority. Neither can be presented to the broker as proof of an authenticated initiating session.
