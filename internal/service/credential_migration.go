@@ -205,6 +205,15 @@ func inspectLegacyCredentials(target credentialMigrationStore, source credential
 	if !bytes.Equal(got, expected) {
 		return ErrCredentialStageMismatch
 	}
+	// Compare the credential projection again after reading the target.
+	// Unrelated legacy state may change without invalidating this inspection.
+	_, after, err := readLegacyCredentialSource(source)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(expected, after) {
+		return ErrCredentialSourceChanged
+	}
 	return nil
 }
 
