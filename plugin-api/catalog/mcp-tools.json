@@ -182,6 +182,14 @@
         "coordinator",
         "worker"
       ]
+    },
+    {
+      "name": "commander_delegate_protected",
+      "case": "delegateProtected",
+      "roles": [
+        "coordinator",
+        "worker"
+      ]
     }
   ]
 }
