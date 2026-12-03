@@ -142,6 +142,30 @@ func TestRunProjectRejectsInvalidIdentifiersAndMissingTask(t *testing.T) {
 	}
 }
 
+func TestRunListProjectArguments(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		path string
+	}{
+		{[]string{"list"}, "/v1/runs"},
+		{[]string{"list", "--project", "p+one"}, "/v1/runs?project_id=p%2Bone"},
+	} {
+		call, err := listCommand.call(tc.args)
+		if err != nil || call.method != "GET" || call.path != tc.path {
+			t.Errorf("%q returned %+v, %v", tc.args, call, err)
+		}
+	}
+	for _, args := range [][]string{
+		{"list", "--project"}, {"list", "--project", ""},
+		{"list", "--project", "../other"}, {"list", "--project", " p-one"},
+		{"list", "--project", "p-one\n"}, {"list", "--project", "p-one", "extra"},
+	} {
+		if _, err := listCommand.call(args); err == nil {
+			t.Errorf("accepted invalid run listing arguments %q", args)
+		}
+	}
+}
+
 func TestProjectCockpitResultURL(t *testing.T) {
 	const id = "0123456789abcdef0123456789abcdef"
 	for kind, prefix := range map[string]string{"run": "r-", "project": "p-"} {

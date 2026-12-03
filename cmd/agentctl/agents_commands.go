@@ -116,12 +116,18 @@ func withCockpit(call apiCall, destination string) apiCall {
 
 var listCommand = command{
 	name:  "list",
-	usage: "  agentctl list                          List runs",
+	usage: "  agentctl list [--project PROJECT_ID]   List runs",
 	call: func(args []string) (apiCall, error) {
-		if len(args) != 1 {
+		if len(args) == 1 {
+			return apiCall{method: "GET", path: "/v1/runs"}, nil
+		}
+		if len(args) != 3 || args[1] != "--project" || strings.TrimSpace(args[2]) != args[2] || strings.ContainsFunc(args[2], unicode.IsControl) {
 			return apiCall{}, errInvalidArgs
 		}
-		return apiCall{method: "GET", path: "/v1/runs"}, nil
+		if _, err := localapi.Segment(args[2]); err != nil {
+			return apiCall{}, err
+		}
+		return apiCall{method: "GET", path: "/v1/runs?" + url.Values{"project_id": {args[2]}}.Encode()}, nil
 	},
 }
 

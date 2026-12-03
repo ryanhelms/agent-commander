@@ -67,8 +67,42 @@ func TestWorkerRunReadsStayWithinProjectAndPath(t *testing.T) {
 	if len(seen) != 2 || !seen["first"] || !seen["same-project"] {
 		t.Fatalf("unexpected visible runs: %+v", seen)
 	}
+	filtered := f.call("GET", "/v1/runs?project_id=p-one", token, nil, http.StatusOK, "")
+	if err := json.Unmarshal(filtered, &result); err != nil {
+		t.Fatal(err)
+	}
+	seen = make(map[string]bool)
+	for _, run := range result.Runs {
+		seen[run.ID] = true
+	}
+	if len(seen) != 2 || !seen["first"] || !seen["same-project"] {
+		t.Fatalf("project filter widened or lost worker visibility: %+v", seen)
+	}
+	inaccessible := f.call("GET", "/v1/runs?project_id=p-two", token, nil, http.StatusOK, "")
+	unknown := f.call("GET", "/v1/runs?project_id=p-unknown", token, nil, http.StatusOK, "")
+	if string(inaccessible) != "{\"runs\":[]}\n" || string(inaccessible) != string(unknown) {
+		t.Fatalf("filter revealed inaccessible project or returned runs: %s, %s", inaccessible, unknown)
+	}
+	if err := json.Unmarshal(f.call("GET", "/v1/runs?project_id=p-two", "", nil, http.StatusOK, ""), &result); err != nil || len(result.Runs) != 1 || result.Runs[0].ID != "other-project" {
+		t.Fatalf("owner project filter returned %+v: %v", result.Runs, err)
+	}
+	for _, path := range []string{
+		"/v1/runs?project_id=",
+		"/v1/runs?project_id=p-one&project_id=p-two",
+		"/v1/runs?project_id=p-two;ignored&project_id=p-one",
+		"/v1/runs?unrelated=bad;value",
+	} {
+		f.call("GET", path, token, nil, http.StatusBadRequest, "")
+	}
 
 	legacyToken := "token-legacy-one"
+	legacyList := f.call("GET", "/v1/runs", legacyToken, nil, http.StatusOK, "")
+	if err := json.Unmarshal(legacyList, &result); err != nil || len(result.Runs) != 1 || result.Runs[0].ID != "legacy-one" {
+		t.Fatalf("legacy own run disappeared from unfiltered list: %s (%v)", legacyList, err)
+	}
+	if got := f.call("GET", "/v1/runs?project_id=p-one", legacyToken, nil, http.StatusOK, ""); string(got) != "{\"runs\":[]}\n" {
+		t.Fatalf("legacy selector widened access: %s", got)
+	}
 	f.call("GET", "/v1/runs/legacy-one", legacyToken, nil, http.StatusOK, "")
 	f.call("GET", "/v1/runs/legacy-two", legacyToken, nil, http.StatusForbidden, "")
 	f.call("GET", "/v1/runs/known-legacy-path", legacyToken, nil, http.StatusForbidden, "")

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -191,10 +192,18 @@ func (s *service) own(req *http.Request, actor string) (*Run, *Worker, error) {
 	return r, w, nil
 }
 
-func (s *service) listRuns(_ *http.Request, actor string) (outcome, error) {
+func (s *service) listRuns(req *http.Request, actor string) (outcome, error) {
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return outcome{}, bad("invalid run query")
+	}
+	projectIDs, filtered := query["project_id"]
+	if filtered && (len(projectIDs) != 1 || projectIDs[0] == "") {
+		return outcome{}, bad("provide one nonempty project_id")
+	}
 	runs := []*Run{}
 	for _, r := range s.agentsState().Runs {
-		if s.canRead(actor, r) {
+		if s.canRead(actor, r) && (!filtered || r.ProjectID == projectIDs[0]) {
 			runs = append(runs, r)
 		}
 	}

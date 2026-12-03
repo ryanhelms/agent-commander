@@ -94,6 +94,28 @@ func TestWorkspaceListWithLocalService(t *testing.T) {
 	if err := json.Unmarshal(call("show", started.ID), &loaded); err != nil || loaded.ID != started.ID || loaded.ProjectID != project.ID {
 		t.Fatalf("saved run: %+v, %v", loaded, err)
 	}
+	var otherProject struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(call("project", "open", t.TempDir()), &otherProject); err != nil || otherProject.ID == "" || otherProject.ID == project.ID {
+		t.Fatalf("other project: %+v, %v", otherProject, err)
+	}
+	var otherRun service.Run
+	if err := json.Unmarshal(call("run", "--project", otherProject.ID, "Inspect another project"), &otherRun); err != nil || otherRun.ID == "" {
+		t.Fatalf("other project run: %+v, %v", otherRun, err)
+	}
+	var filtered struct {
+		Runs []service.Run `json:"runs"`
+	}
+	if err := json.Unmarshal(call("list", "--project", project.ID), &filtered); err != nil || len(filtered.Runs) != 1 || filtered.Runs[0].ID != started.ID {
+		t.Fatalf("project runs: %+v, %v", filtered.Runs, err)
+	}
+	if err := json.Unmarshal(call("list", "--project", "p-unknown"), &filtered); err != nil || len(filtered.Runs) != 0 {
+		t.Fatalf("unknown project runs: %+v, %v", filtered.Runs, err)
+	}
+	if err := json.Unmarshal(call("list", "--project", otherProject.ID), &filtered); err != nil || len(filtered.Runs) != 1 || filtered.Runs[0].ID != otherRun.ID {
+		t.Fatalf("other project runs: %+v, %v", filtered.Runs, err)
+	}
 	if _, err := invoke("run", "--project", "p-unknown", "task"); err == nil {
 		t.Fatal("run accepted an unknown project")
 	}
