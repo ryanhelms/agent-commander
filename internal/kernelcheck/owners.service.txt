@@ -165,6 +165,7 @@ cmd/agentctl/agents_frontend_call*.go       agents      # managed frontend invoc
 internal/frontendtools/*.go                 agents      # frontend call lifecycle
 cmd/agentctl/network_online*.go             network     # managed presence command and tests
 cmd/agentctl/network_receipt*.go            network     # coordinator receipt command and tests
+cmd/agentctl/network_board_list*.go         network     # managed board listing and tests
 cmd/agentctl/harnesses_commands.go          harnesses   # the catalog and ACP process subcommands
 cmd/agentctl/needs_you_commands.go          needs-you   # reply
 cmd/agentctl/needs_you_wait_command.go      needs-you   # bounded question wait
