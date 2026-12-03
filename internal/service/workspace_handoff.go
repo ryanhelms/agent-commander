@@ -188,7 +188,7 @@ func (s *service) postWorkspaceHandoff(req *http.Request, actor string) (outcome
 	for i := len(s.agentsState().Runs) - 1; !in.ChatReply && i >= 0; i-- {
 		r := s.agentsState().Runs[i]
 		if r.ID != anchor.ID && (r.WorkspaceHandoffDestination != in.Workspace ||
-			r.Path != anchor.Path || r.Client != anchor.Client) {
+			r.ProjectID != anchor.ProjectID || r.Path != anchor.Path || r.Client != anchor.Client) {
 			continue
 		}
 		if r.ID != anchor.ID && !in.AutoStart && !in.ManualStart {

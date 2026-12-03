@@ -42,6 +42,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 
 ### Fixed
 
+- Workspace handoffs no longer reuse a coordinator from a different identified project that shares the same checkout path.
 - Managed MCP network submissions retain the precision and spelling of numbers in payloads. An earlier submission ID may conflict if the stored intent used a rounded or differently formatted number; inspect its existing receipt before taking further action.
 
 - Workspace search moves focus to the first result when you press Down, so you can open it with Return.
