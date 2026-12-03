@@ -45,6 +45,7 @@ This file records user-facing changes in each Agent Commander release. Entries u
 - Managed MCP network submissions retain the precision and spelling of numbers in payloads. An earlier submission ID may conflict if the stored intent used a rounded or differently formatted number; inspect its existing receipt before taking further action.
 
 - Workspace search moves focus to the first result when you press Down, so you can open it with Return.
+- Remote thread reads and comments report unconfirmed or unsuccessful delivery instead of an empty success.
 - `agentctl` preserves large JSON numbers when displaying API responses.
 - Stopped worker credentials can no longer send, interrupt, stop, answer or reconcile replies on behalf of child workers.
 - The worker question-read endpoint now requires the requesting worker's credential or the local owner.
